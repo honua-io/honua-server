@@ -66,8 +66,9 @@ public class CogEndpointTests : IAsyncLifetime
     }
 
     private const string UtmObjectKey = "utm-drone.tif";
+    private const string RotatedObjectKey = "rotated.tif";
 
-    // Only the UTM object has readable metadata; every other object stays unscanned at registration.
+    // Only the UTM and rotated objects can be read; every other object stays unscanned at registration.
     private static ICloudRangeReader CreateRangeReaderWithUtmObject()
     {
         var reader = Substitute.For<ICloudRangeReader>();
@@ -76,6 +77,8 @@ public class CogEndpointTests : IAsyncLifetime
             .Returns(new CloudObjectMetadata { SizeBytes = 0 });
         reader.GetObjectMetadataAsync("test-bucket", UtmObjectKey, Arg.Any<CancellationToken>())
             .Returns(new CloudObjectMetadata { SizeBytes = 4096, ETag = "utm-etag" });
+        reader.GetObjectMetadataAsync("test-bucket", RotatedObjectKey, Arg.Any<CancellationToken>())
+            .Returns(new CloudObjectMetadata { SizeBytes = 4096, ETag = "rotated-etag" });
         return reader;
     }
 
@@ -95,7 +98,22 @@ public class CogEndpointTests : IAsyncLifetime
                 OverviewLevels: [new CogOverviewLevel(0, 512, 512, 8, [64, 128, 192, 256], [64, 64, 64, 64])],
                 Extent: new RasterExtent { XMin = 500000, YMin = 4100000, XMax = 500512, YMax = 4100512, Srid = 32610 },
                 PhotometricInterpretation: 2));
+        metadataReader.ReadMetadataAsync(Arg.Any<ICloudRangeReader>(), "test-bucket", RotatedObjectKey, Arg.Any<CancellationToken>())
+            .Returns<CogMetadata>(_ => throw new InvalidDataException("COG ModelTransformation is rotated."));
         return metadataReader;
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/cloud-rasters")]
+    public async Task RegisterCog_UnreadableHeader_Returns422WithoutParserDetail()
+    {
+        using var response = await RegisterObjectAsync(layerId: 1, RotatedObjectKey);
+
+        response.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
+        var body = await response.Content.ReadAsStringAsync();
+        using var problem = JsonDocument.Parse(body);
+        problem.RootElement.GetProperty("code").GetString().Should().Be("COG_INVALID_SOURCE");
+        body.Should().NotContain("ModelTransformation");
     }
 
     [IntegrationTest]

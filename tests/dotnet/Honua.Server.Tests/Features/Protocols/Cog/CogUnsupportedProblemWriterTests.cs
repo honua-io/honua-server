@@ -38,7 +38,7 @@ public sealed class CogUnsupportedProblemWriterTests
         ]);
         var unsupportedCrs = CogSupportMatrix.EvaluateTileMatrixSet("WorldCRS84Quad");
 
-        using var problem = await WriteAsync(new CogUnsupportedProblemWriter(workloads), unsupportedCrs);
+        using var problem = await WriteAsync(new CogUnsupportedProblemWriter(new NativeGeoprocessingWorkers(workloads)), unsupportedCrs);
 
         problem.RootElement.GetProperty("status").GetInt32().Should().Be(StatusCodes.Status422UnprocessableEntity);
         problem.RootElement.TryGetProperty("promotion", out var promotion).Should().Be(expectPromotion);

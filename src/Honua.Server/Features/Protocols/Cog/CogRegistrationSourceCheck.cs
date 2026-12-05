@@ -9,8 +9,9 @@ using Honua.Core.Features.Raster.Domain;
 namespace Honua.Server.Features.Protocols.Cog;
 
 // Reads the COG header at registration so a source that can never be served directly (wrong CRS,
-// untiled, unsupported codec) is refused with its reason instead of registering and then failing
-// every tile. A source that cannot be read yet is registered unscanned, as before.
+// off the WebMercatorQuad grid, untiled, unsupported codec, unparseable header) is refused with its
+// reason instead of registering and then failing every tile. A source the object store cannot
+// deliver yet is registered unscanned; the refresh endpoint and the tile path report that failure.
 internal sealed class CogRegistrationSourceCheck(
     IEnumerable<ICloudRangeReader> rangeReaders,
     ICogMetadataReader metadataReader,
@@ -20,13 +21,8 @@ internal sealed class CogRegistrationSourceCheck(
         CogRegistrationRequest request,
         CancellationToken cancellationToken)
     {
-        if (await TryReadMetadataAsync(request, cancellationToken).ConfigureAwait(false) is not { } metadata)
-        {
-            return null;
-        }
-
-        var evaluation = CogSupportMatrix.EvaluateSource(metadata);
-        if (evaluation.IsSupported)
+        var evaluation = await EvaluateSourceAsync(request, cancellationToken).ConfigureAwait(false);
+        if (evaluation is null || evaluation.IsSupported)
         {
             return null;
         }
@@ -35,7 +31,7 @@ internal sealed class CogRegistrationSourceCheck(
         return evaluation;
     }
 
-    private async Task<CogMetadata?> TryReadMetadataAsync(
+    private async Task<CogSupportEvaluation?> EvaluateSourceAsync(
         CogRegistrationRequest request,
         CancellationToken cancellationToken)
     {
@@ -54,18 +50,23 @@ internal sealed class CogRegistrationSourceCheck(
                 return null;
             }
 
-            return await metadataReader.ReadMetadataAsync(
+            var metadata = await metadataReader.ReadMetadataAsync(
                 new CogPinnedRangeReader(reader, objectMetadata.ETag),
                 request.Bucket,
                 request.ObjectKey,
                 cancellationToken).ConfigureAwait(false);
+            return CogSupportMatrix.EvaluateSource(metadata);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
         }
-        // Intentional catch-all: an unreadable source keeps the unscanned registration path; the
-        // refresh endpoint and the tile path report read failures.
+        catch (Exception ex) when (ex is InvalidDataException or NotSupportedException)
+        {
+            CogLog.RegistrationSourceUnreadable(logger, ex, request.LayerId);
+            return CogSupportMatrix.InvalidSource;
+        }
+        // Intentional catch-all: an object the store cannot deliver keeps the unscanned registration path.
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             CogLog.RegistrationSourceUnreadable(logger, ex, request.LayerId);

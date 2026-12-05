@@ -2,8 +2,6 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Text.Json.Serialization;
-using Honua.Core.Features.ControlPlane.Abstractions;
-using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Raster.Admission;
 using Honua.Core.Features.Raster.CogParser;
 using Honua.Infrastructure.Rendering;
@@ -11,20 +9,17 @@ using Microsoft.AspNetCore.WebUtilities;
 
 namespace Honua.Server.Features.Protocols.Cog;
 
-// Answers an unsupported COG with its reason. The GDAL promotion runs only on a native worker, and
-// a default install registers the managed serving image alone, so the promotion is offered only
-// when a native geoprocessing workload is registered.
-internal sealed class CogUnsupportedProblemWriter(IExecutionJobDefinitionRegistry? workloads = null)
+// Answers an unsupported COG with its reason, and with the GDAL promotion when a native worker can run it.
+internal sealed class CogUnsupportedProblemWriter(NativeGeoprocessingWorkers nativeWorkers)
 {
     private const string PromotionGuidance =
         "Promote this raster to an asynchronous GDAL geoprocessing job to warp, transcode, or tile it into WebMercatorQuad.";
 
     public async Task<IResult> CreateAsync(HttpContext context, CogSupportEvaluation evaluation, int statusCode)
     {
-        var promotionProcessId = evaluation.PromotionProcessId is { } processId
-            && await HasNativeWorkerAsync(context.RequestAborted).ConfigureAwait(false)
-                ? processId
-                : null;
+        var promotionProcessId = await nativeWorkers
+            .PromotionProcessIdAsync(evaluation.PromotionProcessId, context.RequestAborted)
+            .ConfigureAwait(false);
         var payload = new CogUnsupportedCapabilityProblem
         {
             Type = "https://honua.io/problems/cog-unsupported-capability",
@@ -49,19 +44,6 @@ internal sealed class CogUnsupportedProblemWriter(IExecutionJobDefinitionRegistr
             CogTileProblemJsonContext.Default.CogUnsupportedCapabilityProblem,
             contentType: RasterAdmissionHttpResults.ProblemMediaType,
             statusCode: statusCode);
-    }
-
-    private async Task<bool> HasNativeWorkerAsync(CancellationToken cancellationToken)
-    {
-        if (workloads is null)
-        {
-            return false;
-        }
-
-        var definitions = await workloads.ListAsync(cancellationToken).ConfigureAwait(false);
-        return definitions.Any(definition =>
-            definition.Kind == ExecutionJobKind.Geoprocessing
-            && string.Equals(RuntimeProfiles.Normalize(definition.RuntimeProfile), RuntimeProfiles.Native, StringComparison.Ordinal));
     }
 }
 

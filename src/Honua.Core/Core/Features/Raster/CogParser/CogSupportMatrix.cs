@@ -25,7 +25,8 @@ public enum CogSupportDisposition
     UntiledSource = 5,
     UnsupportedSampleLayout = 6,
     UnsupportedOutputFormat = 7,
-    MisalignedGrid = 8
+    MisalignedGrid = 8,
+    InvalidSource = 9
 }
 
 public sealed record CogSupportMatrixCell
@@ -96,6 +97,15 @@ public static class CogSupportMatrix
         new() { Compression = "JPEG", Predictor = 1, PixelType = "uint8", BandCount = 3, PhotometricInterpretation = 6, PlanarConfiguration = 1, Srid = 3857, OutputFormats = JpegOnlyFormats, FixtureName = "jpeg_ycbcr_rgb_uint8.tif" }
     ];
 
+    public static CogSupportEvaluation InvalidSource { get; } = new()
+    {
+        IsSupported = false,
+        Disposition = CogSupportDisposition.InvalidSource,
+        Code = "COG_INVALID_SOURCE",
+        Reason = "The file's GeoTIFF header is malformed or uses a layout this server cannot read, such as a " +
+            "rotated or sheared transform. Rebuild it with gdal_translate -of COG -co TILING_SCHEME=GoogleMapsCompatible."
+    };
+
     public static bool IsSupportedTileMatrixSet(string? tileMatrixSetId)
     {
         if (string.IsNullOrWhiteSpace(tileMatrixSetId))
@@ -136,7 +146,24 @@ public static class CogSupportMatrix
 
         return EvaluateContainerStructure(metadata)
             ?? EvaluateCodecAndLayout(metadata)
+            ?? EvaluateJpegLayout(metadata)
+            ?? EvaluateGridAlignment(metadata)
             ?? Supported();
+    }
+
+    private static CogSupportEvaluation? EvaluateGridAlignment(CogMetadata metadata)
+    {
+        if (!CogWebMercatorGrid.IsKnown(metadata) || CogWebMercatorGrid.IsAligned(metadata))
+        {
+            return null;
+        }
+
+        return Unsupported(
+            CogSupportDisposition.MisalignedGrid,
+            "COG_MISALIGNED_GRID",
+            "Managed COG tile serving requires the full-resolution tiles to sit on the WebMercatorQuad grid. " +
+            "Rebuild the file with gdal_translate -of COG -co TILING_SCHEME=GoogleMapsCompatible, " +
+            "or import it as a GeoTIFF raster instead.");
     }
 
     private static CogSupportEvaluation? EvaluateContainerStructure(CogMetadata metadata)
@@ -214,17 +241,29 @@ public static class CogSupportMatrix
             $"Pixel layout ({metadata.PixelType}, {metadata.BandCount} band(s), photometric {metadata.PhotometricInterpretation}) cannot be directly encoded as {format}. Request GeoTIFF instead.");
     }
 
-    private static CogSupportEvaluation EvaluateJpegCompatibility(CogMetadata metadata, CogTileOutputFormat format)
+    private static CogSupportEvaluation? EvaluateJpegLayout(CogMetadata metadata)
     {
+        if (!string.Equals(metadata.Compression, "JPEG", StringComparison.Ordinal))
+        {
+            return null;
+        }
+
         var validJpegLayout = metadata.BitsPerSample == 8
             && ((metadata.BandCount == 1 && metadata.PhotometricInterpretation is 0 or 1)
                 || (metadata.BandCount == 3 && metadata.PhotometricInterpretation is 2 or 6));
-        if (!validJpegLayout)
-        {
-            return Unsupported(
+        return validJpegLayout
+            ? null
+            : Unsupported(
                 CogSupportDisposition.UnsupportedSampleLayout,
                 "COG_UNSUPPORTED_JPEG_LAYOUT",
                 "Managed JPEG COG serving supports 8-bit chunky grayscale, RGB, and YCbCr tiles only.");
+    }
+
+    private static CogSupportEvaluation EvaluateJpegCompatibility(CogMetadata metadata, CogTileOutputFormat format)
+    {
+        if (EvaluateJpegLayout(metadata) is { } layoutFailure)
+        {
+            return layoutFailure;
         }
 
         if (format != CogTileOutputFormat.Jpeg)

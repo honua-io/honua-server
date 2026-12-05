@@ -51,7 +51,8 @@ internal static class CogServiceCollectionExtensions
 
     private static void AddCogTileServing(IServiceCollection services)
     {
-        services.AddSingleton(sp => new CogUnsupportedProblemWriter(sp.GetService<IExecutionJobDefinitionRegistry>()));
+        services.AddSingleton(sp => new NativeGeoprocessingWorkers(sp.GetService<IExecutionJobDefinitionRegistry>()));
+        services.AddSingleton(sp => new CogUnsupportedProblemWriter(sp.GetRequiredService<NativeGeoprocessingWorkers>()));
         services.AddScoped(sp => new CogRegistrationSourceCheck(
             sp.GetServices<ICloudRangeReader>(),
             sp.GetRequiredService<ICogMetadataReader>(),
@@ -64,7 +65,8 @@ internal static class CogServiceCollectionExtensions
             Cache = sp.GetRequiredService<IMemoryCache>(),
             Logger = sp.GetRequiredService<ILogger<CogTileResolver>>(),
             LicenseEntitlementService = sp.GetService<ILicenseEntitlementService>(),
-            AdmissionPolicy = sp.GetService<IRasterAdmissionPolicy>()
+            AdmissionPolicy = sp.GetService<IRasterAdmissionPolicy>(),
+            NativeWorkers = sp.GetRequiredService<NativeGeoprocessingWorkers>()
         }));
         services.AddScoped<ICogTileResolver>(sp => sp.GetRequiredService<CogTileResolver>());
         services.AddScoped(sp => new CogTileEndpointService(new CogTileEndpointDependencies

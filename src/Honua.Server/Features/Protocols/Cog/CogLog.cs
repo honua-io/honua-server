@@ -88,7 +88,7 @@ internal static partial class CogLog
     [LoggerMessage(
         EventId = 7928,
         Level = LogLevel.Warning,
-        Message = "COG registration for layer {LayerId} could not read the source metadata; it is registered unscanned")]
+        Message = "COG registration for layer {LayerId} could not read the source metadata")]
     public static partial void RegistrationSourceUnreadable(ILogger logger, Exception ex, int layerId);
 
     [LoggerMessage(
