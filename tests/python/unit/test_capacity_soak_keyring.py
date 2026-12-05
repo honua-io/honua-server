@@ -49,7 +49,7 @@ case "$1" in
       [[ ${FAIL:-} != second || $count == 0 ]] || exit 1
       if [[ ${FAIL:-} == duplicate ]]; then count=0; fi
       if [[ ${FAIL:-} == malformed ]]; then echo 'arn:aws:kms:us-east-1:000000000000:key/'; exit 0; fi
-      echo "arn:aws:kms:us-east-1:000000000000:key/11111111-1111-4111-8111-11111111111$count"
+      echo "arn:aws:kms:${!#}:000000000000:key/11111111-1111-4111-8111-11111111111$count"
     fi ;;
   port) echo 127.0.0.1:45999 ;;
   rm) true ;;
@@ -79,6 +79,18 @@ def test_provisioner_creates_separate_symmetric_keys_and_exposes_the_correct_end
     assert env["Operations__SecretChannel__AwsKmsKeyArn"] != env["Operations__SecretChannel__AwsKmsConnectionKeyArn"]
     assert sum("create-key --key-spec SYMMETRIC_DEFAULT --key-usage ENCRYPT_DECRYPT" in call for call in calls) == 2
     assert ("--network test-net" if network else "-p 127.0.0.1::4566") in calls[0]
+
+
+def test_projected_identity_provisioner_supplies_regional_keys_without_ambient_credentials(kms_run):
+    result, calls = kms_run("test-net", "--web-identity")
+    assert result.returncode == 0, result.stderr
+    env = dict(line.split("=", 1) for line in result.stdout.splitlines())
+    assert env["AWS_ENDPOINT_URL_STS"] == env["AWS_ENDPOINT_URL_KMS"] == "http://test-kms:4566"
+    assert env["AWS_ROLE_ARN"] and env["AWS_WEB_IDENTITY_TOKEN_FILE"].startswith("/")
+    assert {"AWS_REGION", "AWS_DEFAULT_REGION", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"}.isdisjoint(env)
+    assert ":kms:us-west-2:" in env["Operations__SecretChannel__AwsKmsKeyArn"]
+    assert ":kms:us-west-2:" in env["Operations__SecretChannel__AwsKmsConnectionKeyArn"]
+    assert "SERVICES=kms,sts" in calls[0]
 
 
 @pytest.mark.parametrize("failure", ["collision", "duplicate", "malformed", "second"])

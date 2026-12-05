@@ -6,6 +6,7 @@ import argparse
 import json
 import re
 import subprocess
+import tempfile
 import time
 import uuid
 from pathlib import Path
@@ -14,6 +15,9 @@ REFUSAL = "Migration safety gate blocked pending contract-phase migration(s) on 
 CONTRACT = "038_DropV1MetadataGraphTables"
 CONTAINER_LIMITS = ("--memory", "1g", "--memory-swap", "1g", "--cpus", "1", "--pids-limit", "256",
                     "--log-opt", "max-size=10m", "--log-opt", "max-file=1")
+TOKEN_PATH = "/tmp/honua-refusal.jwt"
+# LocalStack accepts this unsigned, synthetic token on the isolated test network.
+LOCALSTACK_TOKEN = "eyJhbGciOiJub25lIn0.eyJzdWIiOiJob251YS1yZWZ1c2FsIiwiYXVkIjoic3RzLmFtYXpvbmF3cy5jb20ifQ."
 DUMP_LIMIT_BYTES = 64 * 1024 * 1024
 
 
@@ -40,9 +44,24 @@ def docker(*args: str, timeout: int = 60, input: str | None = None) -> str:
 
 def kms_docker_args(container: str, network: str) -> list[str]:
     script = Path(__file__).resolve().with_name("start-test-kms.sh")
-    result = subprocess.run(["bash", str(script), container, network], check=True,
+    result = subprocess.run(["bash", str(script), container, network, "--web-identity"], check=True,
                             stdout=subprocess.PIPE, text=True, timeout=240)
-    return [arg for entry in result.stdout.splitlines() for arg in ("--env", entry)]
+    entries = result.stdout.splitlines()
+    if f"AWS_WEB_IDENTITY_TOKEN_FILE={TOKEN_PATH}" not in entries or has_ambient_aws_identity(entries):
+        raise ValueError("native AWS test requires a projected token and no ambient credentials or region")
+    return [arg for entry in entries for arg in ("--env", entry)]
+
+
+def has_ambient_aws_identity(entries: list[str]) -> bool:
+    keys = {"AWS_REGION", "AWS_DEFAULT_REGION", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN",
+            "AWS_PROFILE", "AWS_SHARED_CREDENTIALS_FILE", "AWS_CONFIG_FILE", "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI",
+            "AWS_CONTAINER_CREDENTIALS_FULL_URI"}
+    return any(name in keys and value for name, _, value in (entry.partition("=") for entry in entries))
+
+
+def projected_identity_observed(logs: str) -> bool:
+    operations = ("sts.AssumeRoleWithWebIdentity", "kms.Encrypt", "kms.Decrypt")
+    return all(re.search(rf"\bAWS {re.escape(operation)} => 200\b", logs) for operation in operations)
 
 
 def validate(exit_code: int, logs: str, dumps: list[str], oom: bool) -> None:
@@ -92,6 +111,8 @@ def main() -> None:
             raise ValueError("image revision does not match requested source SHA")
         # Never inherit approval/skip settings, including from a caller's environment.
         env = image["Config"].get("Env") or []
+        if has_ambient_aws_identity(env):
+            raise ValueError("image bakes in AWS credentials or a region that masks projected identity behavior")
         forbidden = ("honua_skip_migrations", "honua_approve_contract_migrations", "database__migrationsafety__")
         if any(value.split("=", 1)[0].lower().startswith(forbidden) for value in env):
             raise ValueError("image bakes in migration skip, approval, or safety overrides")
@@ -121,6 +142,11 @@ def main() -> None:
                "-e", "DOTNET_DbgMiniDumpName=/tmp/gated-boot.dmp",
                "-e", "COMPlus_DbgMiniDumpName=/tmp/gated-boot.dmp",
                *kms_env, image["Id"])
+        with tempfile.TemporaryDirectory() as tmp:
+            token = Path(tmp) / "token"
+            token.write_text(LOCALSTACK_TOKEN, encoding="ascii")
+            token.chmod(0o644)  # The server image runs as a non-root user.
+            docker("cp", str(token), f"{server}:{TOKEN_PATH}")
         docker("start", server)
         docker("wait", server, timeout=args.timeout)
         state = json.loads(docker("inspect", server))[0]["State"]
@@ -133,6 +159,10 @@ def main() -> None:
         receipt.update(exit_code=state["ExitCode"], oom_killed=state["OOMKilled"], dumps=dumps,
                        refusal_observed=REFUSAL in logs, pending_contract_observed=CONTRACT in logs,
                        container_changes=changes)
+        result = subprocess.run(["docker", "logs", kms], capture_output=True, text=True, check=True, timeout=30)
+        receipt["projected_identity_observed"] = projected_identity_observed(result.stdout + result.stderr)
+        if not receipt["projected_identity_observed"]:
+            raise ValueError("missing successful STS projected-role exchange or KMS round-trip evidence")
         validate(state["ExitCode"], logs, dumps, state["OOMKilled"])
         journal = docker("exec", pg, "psql", "-At", "-U", "postgres", "-d", "honua_refusal",
                          "-c", "SELECT scriptname FROM public.schema_versions ORDER BY scriptname")

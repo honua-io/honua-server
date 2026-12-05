@@ -6,18 +6,36 @@ using Amazon;
 using Amazon.KeyManagementService;
 using Amazon.KeyManagementService.Model;
 using Amazon.Runtime;
+using Amazon.Runtime.SharedInterfaces;
+using Amazon.SecurityToken;
 using Honua.ControlPlane.Security;
 
 namespace Honua.Aws.Security;
 
-internal sealed class AwsKmsWrappingKey(string keyArn) : IManagedWrappingKey, IDisposable
+internal sealed class AwsKmsWrappingKey : IManagedWrappingKey, IDisposable
 {
-    private readonly AmazonKeyManagementServiceClient _client = new(new AmazonKeyManagementServiceConfig
+    private readonly string _keyArn;
+    private readonly AmazonKeyManagementServiceClient _client;
+    private readonly RegionalWebIdentityCredentials? _webIdentity;
+
+    private AwsKmsWrappingKey(string keyArn)
     {
-        RegionEndpoint = RegionEndpoint.GetBySystemName(keyArn.Split(':')[3]),
-        MaxErrorRetry = 2,
-        Timeout = TimeSpan.FromSeconds(10)
-    });
+        _keyArn = keyArn;
+        var region = RegionEndpoint.GetBySystemName(keyArn.Split(':')[3]);
+        var config = new AmazonKeyManagementServiceConfig
+        {
+            RegionEndpoint = region,
+            MaxErrorRetry = 2,
+            Timeout = TimeSpan.FromSeconds(10)
+        };
+        _webIdentity = RegionalWebIdentityCredentials.CreateIfConfigured(region,
+            Environment.GetEnvironmentVariable(AssumeRoleWithWebIdentityCredentials.WebIdentityTokenFileEnvVariable),
+            Environment.GetEnvironmentVariable(AssumeRoleWithWebIdentityCredentials.RoleArnEnvVariable),
+            Environment.GetEnvironmentVariable(AssumeRoleWithWebIdentityCredentials.RoleSessionNameEnvVariable));
+        _client = _webIdentity is null
+            ? new AmazonKeyManagementServiceClient(config)
+            : new AmazonKeyManagementServiceClient(_webIdentity, config);
+    }
 
     public static IManagedWrappingKey Create(string keyArn) => new AwsKmsWrappingKey(keyArn);
 
@@ -30,7 +48,7 @@ internal sealed class AwsKmsWrappingKey(string keyArn) : IManagedWrappingKey, ID
         {
             var response = await _client.EncryptAsync(new EncryptRequest
             {
-                KeyId = keyArn,
+                KeyId = _keyArn,
                 Plaintext = input,
                 EncryptionContext = GetEncryptionContext(context)
             }, timeout.Token).ConfigureAwait(false);
@@ -53,7 +71,7 @@ internal sealed class AwsKmsWrappingKey(string keyArn) : IManagedWrappingKey, ID
         {
             var response = await _client.DecryptAsync(new DecryptRequest
             {
-                KeyId = keyArn,
+                KeyId = _keyArn,
                 CiphertextBlob = input,
                 EncryptionContext = GetEncryptionContext(context)
             }, timeout.Token).ConfigureAwait(false);
@@ -84,5 +102,55 @@ internal sealed class AwsKmsWrappingKey(string keyArn) : IManagedWrappingKey, ID
         return context;
     }
 
-    public void Dispose() => _client.Dispose();
+    public void Dispose()
+    {
+        _client.Dispose();
+        _webIdentity?.Dispose();
+    }
+
+    // The SDK handles token rotation and credential refresh. Construct the regional STS client
+    // explicitly because its default factory discovers STS through reflection in untrimmed builds.
+    internal sealed class RegionalWebIdentityCredentials : AssumeRoleWithWebIdentityCredentials
+    {
+        private RegionalWebIdentityCredentials(RegionEndpoint region, string tokenFile, string roleArn, string? session)
+            : base(tokenFile, roleArn, session)
+        {
+            Sts = new AmazonSecurityTokenServiceClient(new AnonymousAWSCredentials(), new AmazonSecurityTokenServiceConfig
+            {
+                RegionEndpoint = region,
+                MaxErrorRetry = 2,
+                Timeout = TimeSpan.FromSeconds(10)
+            });
+        }
+
+        internal AmazonSecurityTokenServiceClient Sts { get; }
+
+        internal static RegionalWebIdentityCredentials? CreateIfConfigured(
+            RegionEndpoint region, string? tokenFile, string? roleArn, string? session)
+        {
+            if (string.IsNullOrWhiteSpace(tokenFile) && string.IsNullOrWhiteSpace(roleArn))
+            {
+                return null;
+            }
+
+            if (string.IsNullOrWhiteSpace(tokenFile) || string.IsNullOrWhiteSpace(roleArn))
+            {
+                throw new InvalidOperationException("Projected AWS identity requires both a token file and a role ARN.");
+            }
+
+            return new RegionalWebIdentityCredentials(region, tokenFile, roleArn, session);
+        }
+
+        protected override ICoreAmazonSTS CreateClient() => Sts;
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                Sts.Dispose();
+            }
+
+            base.Dispose(disposing);
+        }
+    }
 }
