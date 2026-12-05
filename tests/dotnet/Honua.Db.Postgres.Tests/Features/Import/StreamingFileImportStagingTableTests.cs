@@ -209,7 +209,6 @@ public sealed partial class StreamingFileImportStagingTableTests(PostgresFixture
                 SourceSrid = 4326,
                 TargetSrid = 4326,
                 LoadMode = loadMode,
-                OverwriteExisting = loadMode == ImportLoadMode.Replace,
             });
 
             result.Success.Should().BeTrue(result.ErrorMessage);
@@ -261,7 +260,7 @@ public sealed partial class StreamingFileImportStagingTableTests(PostgresFixture
                 await create.ExecuteNonQueryAsync();
             }
 
-            var result = await ImportOverwriteGuardFixtureAsync(schema, overwriteExisting: true);
+            var result = await ImportOverwriteGuardFixtureAsync(schema, ImportLoadMode.Replace);
 
             result.Success.Should().BeFalse();
             result.ErrorCode.Should().Be("IMPORT_TARGET_HAS_DEPENDENCIES");
@@ -279,7 +278,7 @@ public sealed partial class StreamingFileImportStagingTableTests(PostgresFixture
     }
 
     [IntegrationTest]
-    public async Task ImportFileAsync_ExistingTarget_WithOverwriteFalse_DoesNotReplaceLiveRows()
+    public async Task ImportFileAsync_ExistingTarget_WithAppend_DoesNotReplaceLiveRows()
     {
         var schema = await fixture.CreateIsolatedSchemaAsync("overwrite_guard");
         try
@@ -288,7 +287,7 @@ public sealed partial class StreamingFileImportStagingTableTests(PostgresFixture
             await SeedOverwriteGuardTargetAsync(schema);
             var relationIdBefore = await ReadRelationIdAsync(schema, OverwriteGuardPhysicalTable);
 
-            var result = await ImportOverwriteGuardFixtureAsync(schema, overwriteExisting: false);
+            var result = await ImportOverwriteGuardFixtureAsync(schema, ImportLoadMode.Append);
 
             result.Success.Should().BeTrue(result.ErrorMessage);
             result.FeatureCount.Should().Be(2);
@@ -318,7 +317,7 @@ public sealed partial class StreamingFileImportStagingTableTests(PostgresFixture
     }
 
     [IntegrationTest]
-    public async Task ImportFileAsync_ExistingTarget_WithOverwriteTrue_ReplacesLiveRows()
+    public async Task ImportFileAsync_ExistingTarget_WithReplace_ReplacesLiveRows()
     {
         var schema = await fixture.CreateIsolatedSchemaAsync("overwrite_guard_replace");
         try
@@ -328,7 +327,7 @@ public sealed partial class StreamingFileImportStagingTableTests(PostgresFixture
             await MarkImporterOwnedAsync(schema, OverwriteGuardPhysicalTable);
             var relationIdBefore = await ReadRelationIdAsync(schema, OverwriteGuardPhysicalTable);
 
-            var result = await ImportOverwriteGuardFixtureAsync(schema, overwriteExisting: true);
+            var result = await ImportOverwriteGuardFixtureAsync(schema, ImportLoadMode.Replace);
 
             result.Success.Should().BeTrue(result.ErrorMessage);
             result.FeatureCount.Should().Be(2);
@@ -381,7 +380,7 @@ public sealed partial class StreamingFileImportStagingTableTests(PostgresFixture
                     TargetSchema = schema,
                     SourceSrid = 4326,
                     TargetSrid = 4326,
-                    OverwriteExisting = true,
+                    LoadMode = ImportLoadMode.Replace,
                 });
                 seedResult.Success.Should().BeTrue(seedResult.ErrorMessage);
             }
@@ -399,7 +398,7 @@ public sealed partial class StreamingFileImportStagingTableTests(PostgresFixture
                 TargetSchema = schema,
                 SourceSrid = 4326,
                 TargetSrid = 4326,
-                OverwriteExisting = true,
+                LoadMode = ImportLoadMode.Replace,
             });
 
             await using var connection = await fixture.DataSource.OpenConnectionAsync();
@@ -488,7 +487,6 @@ public sealed partial class StreamingFileImportStagingTableTests(PostgresFixture
                 SourceSrid = 4326,
                 TargetSrid = 4326,
                 LoadMode = ImportLoadMode.Replace,
-                OverwriteExisting = true,
             });
 
             bool stagingExists = await TableExistsAsync(schema, stagingTable);
@@ -552,7 +550,6 @@ public sealed partial class StreamingFileImportStagingTableTests(PostgresFixture
                 SourceSrid = 4326,
                 TargetSrid = 4326,
                 LoadMode = ImportLoadMode.Replace,
-                OverwriteExisting = true
             };
             var action = () => service.ImportFileAsync(request, progress, cancellation.Token);
             if (cancel)
@@ -602,7 +599,6 @@ public sealed partial class StreamingFileImportStagingTableTests(PostgresFixture
                 SourceSrid = 4326,
                 TargetSrid = 4326,
                 LoadMode = ImportLoadMode.Replace,
-                OverwriteExisting = true
             });
 
             result.Success.Should().BeFalse();
@@ -641,7 +637,6 @@ public sealed partial class StreamingFileImportStagingTableTests(PostgresFixture
                 SourceSrid = 4326,
                 TargetSrid = 4326,
                 LoadMode = ImportLoadMode.Replace,
-                OverwriteExisting = true
             });
 
             result.Success.Should().BeFalse();
@@ -674,7 +669,6 @@ public sealed partial class StreamingFileImportStagingTableTests(PostgresFixture
                 SourceSrid = 4326,
                 TargetSrid = 4326,
                 LoadMode = ImportLoadMode.Replace,
-                OverwriteExisting = true
             });
 
             result.Success.Should().BeFalse();
@@ -719,7 +713,6 @@ public sealed partial class StreamingFileImportStagingTableTests(PostgresFixture
                 SourceSrid = 4326,
                 TargetSrid = 4326,
                 LoadMode = ImportLoadMode.Append,
-                OverwriteExisting = false
             }, progress);
 
             result.Success.Should().BeFalse();
@@ -755,7 +748,6 @@ public sealed partial class StreamingFileImportStagingTableTests(PostgresFixture
                 SourceSrid = 4326,
                 TargetSrid = 4326,
                 LoadMode = ImportLoadMode.Append,
-                OverwriteExisting = false
             });
 
             result.Success.Should().BeTrue(result.ErrorMessage);
@@ -887,7 +879,6 @@ public sealed partial class StreamingFileImportStagingTableTests(PostgresFixture
                 SourceSrid = 4326,
                 TargetSrid = 4326,
                 LoadMode = ImportLoadMode.Replace,
-                OverwriteExisting = true
             }, progress);
             result.Success.Should().BeTrue(result.ErrorMessage);
             result.FeatureCount.Should().Be(count);
@@ -978,7 +969,7 @@ public sealed partial class StreamingFileImportStagingTableTests(PostgresFixture
         await command.ExecuteNonQueryAsync();
     }
 
-    private async Task<ImportResult> ImportOverwriteGuardFixtureAsync(string schema, bool overwriteExisting)
+    private async Task<ImportResult> ImportOverwriteGuardFixtureAsync(string schema, ImportLoadMode loadMode)
     {
         var provider = new TestConnectionProvider(fixture.DataSource, schema);
         var service = new StreamingFileImportService(
@@ -1008,8 +999,7 @@ public sealed partial class StreamingFileImportStagingTableTests(PostgresFixture
             TargetSchema = schema,
             SourceSrid = 4326,
             TargetSrid = 4326,
-            // The reported shape: the legacy flag alone, with LoadMode left at its default.
-            OverwriteExisting = overwriteExisting,
+            LoadMode = loadMode,
         });
     }
 
@@ -1133,7 +1123,6 @@ public sealed partial class StreamingFileImportStagingTableTests(PostgresFixture
                 SourceSrid = 4326,
                 TargetSrid = 4326,
                 LoadMode = ImportLoadMode.Replace,
-                OverwriteExisting = true,
             });
             await firstStream.WaitForReadStartedAsync();
 
@@ -1147,7 +1136,6 @@ public sealed partial class StreamingFileImportStagingTableTests(PostgresFixture
                 SourceSrid = 4326,
                 TargetSrid = 4326,
                 LoadMode = ImportLoadMode.Replace,
-                OverwriteExisting = true,
             });
 
             // Give the second request a chance to contend while the first owns the target's
@@ -1263,7 +1251,7 @@ public sealed partial class StreamingFileImportStagingTableTests(PostgresFixture
                 SourceSrid = 4326,
                 TargetSrid = 4326,
                 // Exercise the default without requesting overwrite.
-                OverwriteExisting = false,
+                LoadMode = ImportLoadMode.Append,
             });
 
             result.Success.Should().BeTrue(result.ErrorMessage);
@@ -1631,7 +1619,7 @@ public sealed partial class StreamingFileImportStagingTableTests(PostgresFixture
                 TargetSchema = schema,
                 SourceSrid = 4326,
                 TargetSrid = 4326,
-                OverwriteExisting = true,
+                LoadMode = ImportLoadMode.Replace,
             });
 
             result.Success.Should().BeFalse();

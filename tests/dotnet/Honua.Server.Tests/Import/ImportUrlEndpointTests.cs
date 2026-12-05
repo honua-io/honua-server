@@ -131,7 +131,7 @@ public sealed class ImportUrlEndpointTests : IAsyncLifetime
             {
               "sourceUrl": "https://s3.amazonaws.com/sample-bucket/test.geojson",
               "tableName": "remote_url_import_table",
-              "overwriteExisting": true
+              "loadMode": "Replace"
             }
             """));
 
@@ -151,7 +151,7 @@ public sealed class ImportUrlEndpointTests : IAsyncLifetime
             {
               "sourceUrl": "https://s3.amazonaws.com/sample-bucket/test.geojson",
               "tableName": "plural_remote_url_import_table",
-              "overwriteExisting": true
+              "loadMode": "Replace"
             }
             """));
 

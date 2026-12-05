@@ -42,7 +42,6 @@ public class CogImportEndpointTests : IAsyncLifetime
         content.Add(emptyFile);
         content.Add(new StringContent("1"), "layerId");
         content.Add(new StringContent("test-cog"), "name");
-        content.Add(new StringContent("CloudOptimizedGeoTiff"), "format");
 
         // Act
         var response = await _client.PostAsync("/api/v1/admin/import/raster", content);
@@ -67,7 +66,6 @@ public class CogImportEndpointTests : IAsyncLifetime
         content.Add(fileContent);
         content.Add(new StringContent("1"), "layerId");
         content.Add(new StringContent("test-cog"), "name");
-        content.Add(new StringContent("CloudOptimizedGeoTiff"), "format");
 
         // Act
         var response = await _client.PostAsync("/api/v1/admin/import/raster", content);
@@ -92,7 +90,6 @@ public class CogImportEndpointTests : IAsyncLifetime
         content.Add(fileContent);
         content.Add(new StringContent("1"), "layerId");
         content.Add(new StringContent("test-cog"), "name");
-        content.Add(new StringContent("CloudOptimizedGeoTiff"), "format");
 
         // Act
         var response = await _client.PostAsync("/api/v1/admin/import/raster", content);
@@ -120,7 +117,6 @@ public class CogImportEndpointTests : IAsyncLifetime
         content.Add(fileContent);
         content.Add(new StringContent("1"), "layerId");
         content.Add(new StringContent("test-bigtiff-cog"), "name");
-        content.Add(new StringContent("CloudOptimizedGeoTiff"), "format");
 
         // Act
         var response = await _client.PostAsync("/api/v1/admin/import/raster", content);

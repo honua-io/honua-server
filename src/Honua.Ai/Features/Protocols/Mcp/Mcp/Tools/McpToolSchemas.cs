@@ -337,7 +337,7 @@ internal static class McpToolSchemas
             "format": {
               "type": "string",
               "enum": ["csv", "geojson"],
-              "description": "Caller-supplied. Inline data format: \"csv\" (text with a header row) or \"geojson\" (a GeoJSON FeatureCollection document)."
+              "description": "Caller-supplied. Inline data format."
             },
             "data": {
               "type": "string",
@@ -370,6 +370,11 @@ internal static class McpToolSchemas
             "addressColumn": {
               "type": "string",
               "description": "CSV only: column holding freeform addresses to geocode into point geometry server-side (up to 100 rows; requires the geocoding.batch entitlement). Mutually exclusive with longitudeColumn/latitudeColumn."
+            },
+            "loadMode": {
+              "type": "string",
+              "enum": ["createOnly", "append", "replace"],
+              "description": "createOnly (default) refuses an existing table; append adds rows; replace swaps them."
             }
           }
         }
