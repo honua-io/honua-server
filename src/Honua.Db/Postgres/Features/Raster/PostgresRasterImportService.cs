@@ -150,6 +150,8 @@ internal sealed class PostgresRasterImportService : IRasterImportService
                 {
                     ReportProgress(progress, operationId, startedAt, RasterImportPhase.GeneratingTiles, OperationStatus.Processing,
                         "Pre-generating tiles", rasterId: rasterId);
+                    await EnsureGdalDriversEnabledAsync(connection, [PostgresRasterGdalDriverProbe.Png], cancellationToken)
+                        .ConfigureAwait(false);
 
                     tilesGenerated = await GenerateAndStoreTilesAsync(
                         connection, transaction, rasterId, srid, request.TileZoomLevels,
@@ -276,32 +278,29 @@ internal sealed class PostgresRasterImportService : IRasterImportService
             DatabaseSchemaRequirement.RasterExternalStorage,
             cancellationToken).ConfigureAwait(false);
 
+        await EnsureGdalDriversEnabledAsync(connection, [ReaderDriver(request.Format)], cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    private static async Task EnsureGdalDriversEnabledAsync(
+        DbConnection connection,
+        IReadOnlyCollection<string> requiredDrivers,
+        CancellationToken cancellationToken)
+    {
         var disabledDrivers = await PostgresRasterGdalDriverProbe.FindDisabledAsync(
-            connection, RequiredGdalDrivers(request), cancellationToken).ConfigureAwait(false);
+            connection, requiredDrivers, cancellationToken).ConfigureAwait(false);
         if (disabledDrivers.Count > 0)
         {
             throw RasterStorageUnavailableException.ForDisabledGdalDrivers(disabledDrivers);
         }
     }
 
-    internal static IReadOnlyCollection<string> RequiredGdalDrivers(RasterImportRequest request)
+    internal static string ReaderDriver(SupportedRasterFormat format) => format switch
     {
-        var drivers = new SortedSet<string>(StringComparer.Ordinal)
-        {
-            request.Format switch
-            {
-                SupportedRasterFormat.PngWorldFile => PostgresRasterGdalDriverProbe.Png,
-                SupportedRasterFormat.JpegWorldFile => PostgresRasterGdalDriverProbe.Jpeg,
-                _ => PostgresRasterGdalDriverProbe.GeoTiff,
-            },
-        };
-        if (request.TileZoomLevels.Length > 0)
-        {
-            drivers.Add(PostgresRasterGdalDriverProbe.Png);
-        }
-
-        return drivers;
-    }
+        SupportedRasterFormat.PngWorldFile => PostgresRasterGdalDriverProbe.Png,
+        SupportedRasterFormat.JpegWorldFile => PostgresRasterGdalDriverProbe.Jpeg,
+        _ => PostgresRasterGdalDriverProbe.GeoTiff,
+    };
 
     // =============================================================================
     // Validation

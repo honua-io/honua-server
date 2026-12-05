@@ -340,18 +340,35 @@ public sealed class PostgresRasterImportServiceTests(PostgresFixture fixture)
         enabledDrivers.Should().BeEmpty();
     }
 
-    [UnitTest]
-    public void RequiredGdalDrivers_ForJpegWithTiles_NeedsJpegAndPng()
+    [IntegrationTest]
+    public async Task ImportAsync_WithOnlyThePngReaderEnabledAndNoTiles_Imports()
     {
-        var request = CreateRequest("unused.jpg", srid: 4326, tileZoomLevels: [0]) with
+        var schemaName = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresRasterImportServiceTests));
+        var filePath = await CreatePngRasterFileAsync();
+        await using var restricted = CreateDataSourceWithGdalDrivers(PostgresRasterGdalDriverProbe.Png);
+        try
         {
-            Format = SupportedRasterFormat.JpegWorldFile,
-        };
+            await CreateRasterImportSchemaAsync(schemaName);
+            await InsertLayerAsync(schemaName);
 
-        PostgresRasterImportService.RequiredGdalDrivers(request).Should().Equal(
-            PostgresRasterGdalDriverProbe.Jpeg, PostgresRasterGdalDriverProbe.Png);
-        PostgresRasterImportService.RequiredGdalDrivers(request with { Format = SupportedRasterFormat.GeoTiff, TileZoomLevels = [] })
-            .Should().Equal(PostgresRasterGdalDriverProbe.GeoTiff);
+            var result = await CreateService(schemaName, restricted).ImportAsync(CreateRequest(filePath, srid: 4326));
+
+            result.Success.Should().BeTrue(result.ErrorMessage);
+        }
+        finally
+        {
+            TryDeleteFile(filePath);
+            await fixture.DropSchemaAsync(schemaName);
+        }
+    }
+
+    [UnitTest]
+    public void ReaderDriver_MapsEachImportFormatToItsGdalDriver()
+    {
+        PostgresRasterImportService.ReaderDriver(SupportedRasterFormat.GeoTiff).Should().Be(PostgresRasterGdalDriverProbe.GeoTiff);
+        PostgresRasterImportService.ReaderDriver(SupportedRasterFormat.CloudOptimizedGeoTiff).Should().Be(PostgresRasterGdalDriverProbe.GeoTiff);
+        PostgresRasterImportService.ReaderDriver(SupportedRasterFormat.PngWorldFile).Should().Be(PostgresRasterGdalDriverProbe.Png);
+        PostgresRasterImportService.ReaderDriver(SupportedRasterFormat.JpegWorldFile).Should().Be(PostgresRasterGdalDriverProbe.Jpeg);
     }
 
     private NpgsqlDataSource CreateDataSourceWithGdalDrivers(string enabledDrivers)
