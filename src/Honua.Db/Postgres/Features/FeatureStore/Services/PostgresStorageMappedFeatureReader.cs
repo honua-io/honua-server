@@ -65,6 +65,8 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
     private readonly int? _layerDiscriminatorValue;
     private string? _resolvedBoundConnectionString;
 
+    internal bool ForceCustomPlanForPointViewports { get; init; }
+
     public PostgresStorageMappedFeatureReader(
         IAdoNetDatabaseConnectionProvider connectionProvider,
         ObjectPool<Dictionary<string, object?>> dictionaryPool,

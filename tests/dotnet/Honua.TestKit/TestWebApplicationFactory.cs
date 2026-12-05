@@ -138,6 +138,7 @@ public sealed class TestWebApplicationFactory : WebApplicationFactory<Program>
                 ["Geocoding:Nominatim:BaseUrl"] = StableTestGeocodingBaseUrl,
                 ["Geocoding:Providers:Nominatim:BaseUrl"] = StableTestGeocodingBaseUrl,
                 ["HONUA_SKIP_MIGRATIONS"] = "true",
+                ["Database:StartupResilience:DatabaseStartingWait"] = "00:00:00",
                 ["HONUA_SERVE_API_DOCS"] = "true",
                 // Non-Test environments (e.g. Development/Production startup tests) run the production
                 // Postgres data source factory whose default MinConnectionPoolSize=20 would pre-warm

@@ -35,12 +35,12 @@ public class ConfigurationExtensionsTests
         var config = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
             {
-                ["HONUA_OBSERVABILITY"] = "1"
+                ["HONUA_SKIP_MIGRATIONS"] = "1"
             })
             .Build();
 
         // Act
-        var result = config.IsFeatureEnabled("OBSERVABILITY");
+        var result = config.IsFeatureEnabled("SKIP_MIGRATIONS");
 
         // Assert
         Assert.True(result);
