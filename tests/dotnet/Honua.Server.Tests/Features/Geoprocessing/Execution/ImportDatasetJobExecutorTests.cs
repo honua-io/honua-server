@@ -119,6 +119,17 @@ public sealed class ImportDatasetJobExecutorTests : IAsyncLifetime
                 "all three imported features must be materialized in the configured operational schema");
         }
 
+        // Published fields are the key and the typed attributes; the properties document would
+        // carry attributes the layer hides, and created_at is bookkeeping.
+        await using (var connection = await _fixture.Postgres.GetConnectionAsync())
+        {
+            await using var command = new NpgsqlCommand(
+                "SELECT array_agg(field_name::text) FROM honua.layer_fields WHERE layer_id = @layerId", connection);
+            command.Parameters.AddWithValue("layerId", layerId);
+            var fields = (string[])(await command.ExecuteScalarAsync())!;
+            fields.Should().Contain("name").And.NotContain(["properties", "created_at"]);
+        }
+
         // The extent-refresh step populated a non-null layer extent.
         var hasExtent = await LayerHasExtentAsync(layerId);
         hasExtent.Should().BeTrue("the extent refresh step must compute the layer extent");

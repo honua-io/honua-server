@@ -207,7 +207,7 @@ Bulk, layer-level mutation workflows. `delete-features` and `calculate-field` ar
 
 | Process ID | Description | Key parameters | Entry points |
 | --- | --- | --- | --- |
-| `import.dataset` | End-to-end durable import: stage → import/chunk → publish with source attributes in a JSON properties column → optional raster tiling → extent/MVT refresh → provenance. The canonical execution layer the geospatial-mcp `publish_data` family submits into. Managed. | `connection`, `sourcePath`, `fileName`, `tableName`, `layerName`, `serviceName`, `targetSrid`, `rasterLayerId`, … | job, workflow |
+| `import.dataset` | End-to-end durable import: stage → import/chunk → publish with one field per typed source attribute → optional raster tiling → extent/MVT refresh → provenance. The canonical execution layer the geospatial-mcp `publish_data` family submits into. Managed. | `connection`, `sourcePath`, `fileName`, `tableName`, `layerName`, `serviceName`, `targetSrid`, `rasterLayerId`, … | job, workflow |
 
 ## Transform (12)
 
