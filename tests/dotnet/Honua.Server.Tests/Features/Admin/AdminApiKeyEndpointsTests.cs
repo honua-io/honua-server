@@ -378,7 +378,7 @@ public sealed class AdminApiKeyEndpointsTests(AdminApiKeyEndpointsTests.ApiKeyHo
         // (admin / * / admin:*) nor a layer-scoped write: grant — must NOT be
         // silently elevated to full admin. It authenticates but is
         // forbidden from the admin surface guarded by RequireAdminAuthorization.
-        var scoped = await CreateApiKeyAsync("scoped-read-key", permissions: ["read:layers"]);
+        var scoped = await CreateApiKeyAsync("scoped-read-key", permissions: [$"read:{WebAppFixture.TestServiceId}"]);
         using var scopedClient = CreateApiKeyClient(scoped.Key);
 
         var response = await scopedClient.GetAsync("/api/v1/admin/api-keys");
