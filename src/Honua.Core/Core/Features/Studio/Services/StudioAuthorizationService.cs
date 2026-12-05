@@ -203,6 +203,15 @@ public sealed class StudioAuthorizationService : IStudioAuthorizationService
             return StudioAuthorizationDecision.Allow();
         }
 
+        if (operation == StudioAuthorizationOperation.ReadSharedPublication)
+        {
+            return principal.Identity is { IsAuthenticated: true }
+                ? StudioAuthorizationDecision.Allow()
+                : StudioAuthorizationDecision.Deny(
+                    AuthenticationRequiredCode,
+                    "Sign in to read a map shared with your team or organization.");
+        }
+
         if (!IsEndUserAuthorizationEnabled)
         {
             return StudioAuthorizationDecision.Deny(
@@ -326,6 +335,7 @@ public sealed class StudioAuthorizationService : IStudioAuthorizationService
         {
             StudioAuthorizationOperation.ReadDraft
                 or StudioAuthorizationOperation.ReadContentItem
+                or StudioAuthorizationOperation.ReadSharedPublication
                 or StudioAuthorizationOperation.ListOwn
                 or StudioAuthorizationOperation.ValidateDraft => OperatorOperation.Read,
             StudioAuthorizationOperation.PublishRequest => OperatorOperation.Publish,

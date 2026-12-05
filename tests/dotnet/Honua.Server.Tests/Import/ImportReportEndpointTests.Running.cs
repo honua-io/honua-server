@@ -20,11 +20,13 @@ public sealed partial class ImportReportEndpointTests
         using var file = new StringContent(upload.Body, Encoding.UTF8, "application/octet-stream");
         using var table = new StringContent(upload.Table);
         using var background = new StringContent(upload.Background ? "true" : "false");
+        using var loadMode = new StringContent(upload.LoadMode);
         using var sourceSrid = new StringContent(upload.SourceSrid?.ToString(CultureInfo.InvariantCulture) ?? string.Empty);
         using var content = new MultipartFormDataContent();
         content.Add(file, "File", upload.FileName);
         content.Add(table, "TableName");
         content.Add(background, "ForceBackground");
+        content.Add(loadMode, "LoadMode");
         if (upload.SourceSrid is not null)
         {
             content.Add(sourceSrid, "SourceSrid");

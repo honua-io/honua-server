@@ -5,5 +5,6 @@ namespace Honua.Db.Postgres.Features.FileImport;
 
 internal sealed class ImportTargetExistsException() : InvalidOperationException(SafeMessage)
 {
-    public const string SafeMessage = "Create-only import requires a new target table.";
+    public const string SafeMessage =
+        "A table with this name already exists. Choose a new table name, or ask for the rows to be appended to it or to replace its rows.";
 }

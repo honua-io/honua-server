@@ -78,7 +78,7 @@ public partial class StreamingImportTests : IAsyncLifetime
         };
         content.Add(fileContent);
         content.Add(new StringContent("streaming_test_table"), "TableName");
-        content.Add(new StringContent("true"), "OverwriteExisting");
+        content.AddLoadMode("Replace");
 
         // Act
         using var response = await _client.PostAsync("/api/v1/admin/import/upload", content);
@@ -140,7 +140,7 @@ public partial class StreamingImportTests : IAsyncLifetime
         };
         content.Add(fileContent);
         content.Add(new StringContent("mixed_geometry_table"), "TableName");
-        content.Add(new StringContent("true"), "OverwriteExisting");
+        content.AddLoadMode("Replace");
 
         // Act
         using var response = await _client.PostAsync("/api/v1/admin/import/upload", content);
@@ -218,7 +218,7 @@ public partial class StreamingImportTests : IAsyncLifetime
         content.Add(fileContent);
         content.Add(new StringContent("wkt_import_table"), "TableName");
         content.Add(new StringContent("4326"), "SourceSrid");
-        content.Add(new StringContent("true"), "OverwriteExisting");
+        content.AddLoadMode("Replace");
 
         // Act
         using var response = await _client.PostAsync("/api/v1/admin/import/upload", content);
@@ -251,7 +251,7 @@ public partial class StreamingImportTests : IAsyncLifetime
         };
         content.Add(fileContent);
         content.Add(new StringContent("esrijson_import_table"), "TableName");
-        content.Add(new StringContent("true"), "OverwriteExisting");
+        content.AddLoadMode("Replace");
 
         using var response = await _client.PostAsync("/api/v1/admin/import/upload", content);
 
@@ -282,7 +282,7 @@ public partial class StreamingImportTests : IAsyncLifetime
         content.Add(fileContent);
         content.Add(new StringContent("wkb_import_table"), "TableName");
         content.Add(new StringContent("4326"), "SourceSrid");
-        content.Add(new StringContent("true"), "OverwriteExisting");
+        content.AddLoadMode("Replace");
 
         using var response = await _client.PostAsync("/api/v1/admin/import/upload", content);
 
@@ -315,7 +315,7 @@ public partial class StreamingImportTests : IAsyncLifetime
         };
         content.Add(fileContent);
         content.Add(new StringContent("gpx_import_table"), "TableName");
-        content.Add(new StringContent("true"), "OverwriteExisting");
+        content.AddLoadMode("Replace");
 
         using var response = await _client.PostAsync("/api/v1/admin/import/upload", content);
 
@@ -356,7 +356,7 @@ public partial class StreamingImportTests : IAsyncLifetime
         content.Add(new StringContent("csv_import_table"), "TableName");
         using var sourceSrid = new StringContent("4326");
         content.Add(sourceSrid, "SourceSrid");
-        content.Add(new StringContent("true"), "OverwriteExisting");
+        content.AddLoadMode("Replace");
 
         using var response = await _client.PostAsync("/api/v1/admin/import/upload", content);
 
@@ -496,7 +496,7 @@ public partial class StreamingImportTests : IAsyncLifetime
         };
         content.Add(fileContent);
         content.Add(new StringContent("kml_import_table"), "TableName");
-        content.Add(new StringContent("true"), "OverwriteExisting");
+        content.AddLoadMode("Replace");
 
         // Act
         using var response = await _client.PostAsync("/api/v1/admin/import/upload", content);
@@ -555,7 +555,7 @@ public partial class StreamingImportTests : IAsyncLifetime
         };
         content.Add(fileContent);
         content.Add(new StringContent("kmz_import_table"), "TableName");
-        content.Add(new StringContent("true"), "OverwriteExisting");
+        content.AddLoadMode("Replace");
 
         using var response = await _client.PostAsync("/api/v1/admin/import/upload", content);
 
@@ -677,7 +677,7 @@ public partial class StreamingImportTests : IAsyncLifetime
         };
         content.Add(fileContent);
         content.Add(new StringContent("gpx_import_table"), "TableName");
-        content.Add(new StringContent("true"), "OverwriteExisting");
+        content.AddLoadMode("Replace");
 
         // Act
         using var response = await _client.PostAsync("/api/v1/admin/import/upload", content);
@@ -809,7 +809,7 @@ public partial class StreamingImportTests : IAsyncLifetime
         };
         content.Add(fileContent);
         content.Add(new StringContent("background_table"), "TableName");
-        content.Add(new StringContent("true"), "OverwriteExisting");
+        content.AddLoadMode("Replace");
         content.Add(new StringContent("true"), "ForceBackground");
 
         // Act
@@ -853,7 +853,7 @@ public partial class StreamingImportTests : IAsyncLifetime
         };
         content.Add(fileContent);
         content.Add(new StringContent("invalid_test_table"), "TableName");
-        content.Add(new StringContent("true"), "OverwriteExisting");
+        content.AddLoadMode("Replace");
 
         // Act
         using var response = await _client.PostAsync("/api/v1/admin/import/upload", content);
@@ -893,7 +893,7 @@ public partial class StreamingImportTests : IAsyncLifetime
         };
         content.Add(fileContent);
         content.Add(new StringContent("missing_geometry_table"), "TableName");
-        content.Add(new StringContent("true"), "OverwriteExisting");
+        content.AddLoadMode("Replace");
 
         using var response = await _client.PostAsync("/api/v1/admin/import/upload", content);
 
@@ -936,7 +936,7 @@ public partial class StreamingImportTests : IAsyncLifetime
         content.Add(fileContent);
         content.Add(new StringContent("bad_target_srid_table"), "TableName");
         content.Add(new StringContent("999999"), "TargetSrid");
-        content.Add(new StringContent("true"), "OverwriteExisting");
+        content.AddLoadMode("Replace");
 
         using var response = await _client.PostAsync("/api/v1/admin/import/upload", content);
 
@@ -979,7 +979,7 @@ public partial class StreamingImportTests : IAsyncLifetime
         content.Add(new StringContent("reprojected_geojson_table"), "TableName");
         content.Add(new StringContent("3857"), "SourceSrid");
         content.Add(new StringContent("4326"), "TargetSrid");
-        content.Add(new StringContent("true"), "OverwriteExisting");
+        content.AddLoadMode("Replace");
 
         using var response = await _client.PostAsync("/api/v1/admin/import/upload", content);
 
@@ -1037,7 +1037,7 @@ public partial class StreamingImportTests : IAsyncLifetime
         content.Add(fileContent);
         content.Add(new StringContent("flatgeobuf_import_test"), "TableName");
         content.Add(new StringContent("4326"), "SourceSrid");
-        content.Add(new StringContent("true"), "OverwriteExisting");
+        content.AddLoadMode("Replace");
 
         // Act
         using var response = await _client.PostAsync("/api/v1/admin/import/upload", content);
@@ -1080,7 +1080,7 @@ public partial class StreamingImportTests : IAsyncLifetime
         };
         content.Add(fileContent);
         content.Add(new StringContent("empty_table"), "TableName");
-        content.Add(new StringContent("true"), "OverwriteExisting");
+        content.AddLoadMode("Replace");
 
         // Act
         using var response = await _client.PostAsync("/api/v1/admin/import/upload", content);
@@ -1121,7 +1121,7 @@ public partial class StreamingImportTests : IAsyncLifetime
         content.Add(new StringContent(tableName), "TableName");
         using var sourceSrid = new StringContent("4326");
         content.Add(sourceSrid, "SourceSrid");
-        content.Add(new StringContent("true"), "OverwriteExisting");
+        content.AddLoadMode("Replace");
 
         using var response = await _client.PostAsync("/api/v1/admin/import/upload", content);
 
@@ -1160,7 +1160,7 @@ public partial class StreamingImportTests : IAsyncLifetime
                     content.Add(file, "file", "keyed.geojson");
                     content.Add(new StringContent(logicalName), "TableName");
                     content.Add(new StringContent("honua_data"), "TargetSchema");
-                    content.Add(new StringContent("true"), "OverwriteExisting");
+                    content.AddLoadMode("Replace");
                     using var response = await _client.PostAsync("/api/v1/admin/import/upload", content);
                     response.BeSuccessful();
                     var created = DeserializeImportResult(await response.Content.ReadAsStringAsync());
@@ -1178,7 +1178,6 @@ public partial class StreamingImportTests : IAsyncLifetime
                     SourceSrid = 4326,
                     TargetSrid = 4326,
                     LoadMode = mode,
-                    OverwriteExisting = true,
                     KeyColumns = mode == ImportLoadMode.Upsert ? ["key"] : []
                 });
                 result.Success.Should().BeTrue(result.ErrorMessage);

@@ -31,6 +31,7 @@ public sealed record ImportCoordinateSystem
             {
                 ImportCrsProvenance.FileMetadata => "file-metadata",
                 ImportCrsProvenance.FormatDefined => "format-defined",
+                ImportCrsProvenance.Assumed => "assumed",
                 _ => "unknown"
             },
             EffectiveSourceSrid = srid,
@@ -43,5 +44,8 @@ public enum ImportCrsProvenance
 {
     Unknown,
     FileMetadata,
-    FormatDefined
+    FormatDefined,
+
+    // Nothing in the file names a coordinate system, and every coordinate fits longitude/latitude, so WGS 84 is assumed.
+    Assumed
 }

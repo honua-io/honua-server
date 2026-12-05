@@ -1434,8 +1434,8 @@ public sealed class OperationsToolsetTests
         var definition = AdminConnectImportOperationCatalog.Definitions.Single(
             item => item.OperationId == "admin.connections.create");
         var executor = new AdminConnectImportOperationExecutor(
-            definition, factory, accessor, credentialStore, TimeProvider.System,
-            new OperationLineageAttestationStore(TimeProvider.System));
+            definition,
+            ConnectImportTestDependencies.Create(factory, accessor, credentialStore));
 
         var handle = await executor.SubmitAsync(
             new OperationRequest
@@ -1476,9 +1476,8 @@ public sealed class OperationsToolsetTests
         var definition = AdminConnectImportOperationCatalog.Definitions.Single(
             item => item.OperationId == "admin.connections.test-draft");
         var executor = new AdminConnectImportOperationExecutor(
-            definition, Substitute.For<IHttpClientFactory>(), Substitute.For<IHttpContextAccessor>(),
-            new InMemoryAdminApiKeyStore(TimeProvider.System), TimeProvider.System,
-            new OperationLineageAttestationStore(TimeProvider.System));
+            definition,
+            ConnectImportTestDependencies.Create(Substitute.For<IHttpClientFactory>(), Substitute.For<IHttpContextAccessor>()));
         var parameters = new Dictionary<string, string?>
         {
             ["name"] = "roads",
@@ -1598,8 +1597,8 @@ public sealed class OperationsToolsetTests
         accessor.HttpContext.Returns(current);
         var definition = AdminConnectImportOperationCatalog.Definitions.Single(item => item.OperationId == operationId);
         return (new AdminConnectImportOperationExecutor(
-            definition, factory, accessor, credentialStore, TimeProvider.System,
-            new OperationLineageAttestationStore(TimeProvider.System)), current);
+            definition,
+            ConnectImportTestDependencies.Create(factory, accessor, credentialStore)), current);
     }
 
     private static System.Security.Claims.ClaimsPrincipal ApiKeyPrincipal(IEnumerable<string>? permissions) => new(

@@ -31,10 +31,10 @@ public partial class StreamingImportTests
             FileName = "null-geometry.geojson"
         };
         using var tableName = new StringContent("null_geometry_table");
-        using var overwrite = new StringContent("true");
+        using var overwrite = new StringContent("Replace");
         content.Add(fileContent);
         content.Add(tableName, "TableName");
-        content.Add(overwrite, "OverwriteExisting");
+        content.Add(overwrite, "LoadMode");
 
         using var response = await _client.PostAsync("/api/v1/admin/import/upload", content);
 

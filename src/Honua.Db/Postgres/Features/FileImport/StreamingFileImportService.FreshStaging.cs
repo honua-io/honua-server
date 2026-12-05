@@ -43,7 +43,7 @@ internal sealed partial class StreamingFileImportService
     // Replace and staged append keep the shared sibling cleanup, which also reclaims its sequence and indexes.
     private static Task DropLoadStagingAsync(NpgsqlConnection connection,
         (ImportLoadMode Mode, string Schema, string Table, string Staging) tables, CancellationToken cancellationToken)
-        => tables.Mode == ImportLoadMode.CreateOnly
+        => tables.Mode == ImportLoadMode.CreateValidated
             ? DiscardStagingAsync(connection, (tables.Schema, tables.Staging), cancellationToken)
             : DropStagingTableAsync(connection, tables.Schema, tables.Table, cancellationToken);
 
@@ -92,10 +92,10 @@ internal sealed partial class StreamingFileImportService
     private async IAsyncEnumerable<IFeature> ReadGeoJsonFeatures(
         Stream source, ImportLoadMode loadMode, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        var reader = loadMode == ImportLoadMode.CreateOnly
+        var reader = loadMode == ImportLoadMode.CreateValidated
             ? new StreamingGeoJsonReader(_limits with { MaxFeaturesPerFile = 0 })
             : _geoJsonReader;
-        int? expectedCount = loadMode == ImportLoadMode.CreateOnly
+        int? expectedCount = loadMode == ImportLoadMode.CreateValidated
             ? await ValidateCreateOnlyGeoJsonAsync(reader, source, cancellationToken)
             : null;
         var count = 0;

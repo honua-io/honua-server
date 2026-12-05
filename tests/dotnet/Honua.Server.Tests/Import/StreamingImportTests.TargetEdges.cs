@@ -58,7 +58,7 @@ public partial class StreamingImportTests
         (await UploadPointsAsync(logical, ["a"])).Success.Should().BeTrue();
         await ExecuteImportSchemaSqlAsync(
             $"SELECT setval(pg_get_serial_sequence('{ImportDataSchema}.imported_{logical}', 'id'), 2147483646);");
-        using var upload = PointsUpload(logical, ["b", "c"], ("ForceBackground", "true"));
+        using var upload = PointsUpload(logical, ["b", "c"], ("ForceBackground", "true"), ("LoadMode", "Append"));
         var jobId = await QueueBackgroundImportAsync(_client, upload);
         try
         {
@@ -118,7 +118,7 @@ public partial class StreamingImportTests
 
     private async Task<ImportFailureBody> UploadRefusedPointsAsync(string logicalTable, IReadOnlyList<string> names, HttpStatusCode expectedStatus)
     {
-        using var upload = PointsUpload(logicalTable, names);
+        using var upload = PointsUpload(logicalTable, names, ("LoadMode", "Append"));
         using var response = await _client.PostAsync("/api/v1/admin/import/upload", upload);
         return await ImportFailureBody.ReadAsync(response, expectedStatus);
     }

@@ -21,7 +21,7 @@ namespace Honua.Db.Postgres.Features.FileImport;
 
 internal sealed partial class StreamingFileImportService
 {
-    private async Task<(int imported, int failed, int repaired, string[] warnings, IReadOnlyList<ImportValidationIssue> rowIssues, string physicalTableName, bool replacementBlocked, IReadOnlyList<ImportTypedColumn> typedColumns, int storedSrid)> ImportStreamingAsync(
+    private async Task<(int imported, int failed, int repaired, string[] warnings, IReadOnlyList<ImportValidationIssue> rowIssues, string physicalTableName, bool replacementBlocked, IReadOnlyList<ImportTypedColumn> typedColumns, int storedSrid, ImportTargetChange? targetChange)> ImportStreamingAsync(
         ImportRequest request,
         Stream fileStream,
         SupportedFileFormat format,
@@ -46,7 +46,7 @@ internal sealed partial class StreamingFileImportService
         var targetSchema = ResolveTargetSchema(request.TargetSchema);
         var allowedTableName = await ResolvePhysicalTableNameAsync(
             connection, targetSchema, request.TableName, cancellationToken);
-        var loadMode = request.EffectiveLoadMode;
+        var loadMode = request.LoadMode;
 
         // Every load mode shares one staging name per logical target. Hold the replace
         // advisory lock for append and upsert too, so a concurrent replace cannot drop
@@ -77,7 +77,7 @@ internal sealed partial class StreamingFileImportService
             var loadTableName = target.LoadTableName;
             var hadExistingTarget = target.HadExistingTarget;
             appendUsesStaging = target.AppendUsesStaging;
-            var directGuard = loadMode is ImportLoadMode.Replace or ImportLoadMode.CreateOnly || appendUsesStaging
+            var directGuard = loadMode.SwapsInWholeTable() || appendUsesStaging
                 ? null
                 : new DirectImportGuard(target.LiveIdentity!.Value, coordinateEpoch);
             var directBatchAttempted = false;
@@ -109,6 +109,7 @@ internal sealed partial class StreamingFileImportService
                 var batchesCommitted = 0;
                 var repairTally = new GeometryRepairTally();
                 var unreadableFeatures = new UnreadableSourceFeatures(_limits);
+                var rowScreen = new SourceRowScreen(new(request, format, sourceSrid) { Limits = _limits }, typedColumnInference);
                 var startTime = DateTimeOffset.UtcNow;
                 var sourceRows = 0;
                 var batchSourceRows = new List<int>(_limits.BatchSize);
@@ -122,11 +123,10 @@ internal sealed partial class StreamingFileImportService
                 // Collects CSV rows whose mapped geometry column held a value that could not be parsed
                 // (e.g. malformed WKT). Surfaced as a completion warning so the loss is never silent.
                 var csvGeometryDiagnostics = format == SupportedFileFormat.Csv ? new CsvGeometryDiagnostics() : null;
-                string? csvSourceIdAlias = null;
                 var hiddenSourceWarnings = new Dictionary<string, string>(StringComparer.Ordinal);
-                var incompatibleCsvAliases = format == SupportedFileFormat.Csv && hadExistingTarget && loadMode != ImportLoadMode.Replace
-                    ? await ReadIncompatibleCsvAliasesAsync(connection, (targetSchema, allowedTableName), cancellationToken)
-                    : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var sourceIds = new SourceIdColumn(csvGeometryDiagnostics, hadExistingTarget && loadMode != ImportLoadMode.Replace
+                    ? await ReadIncompatibleSourceIdAliasesAsync(connection, (targetSchema, allowedTableName), cancellationToken)
+                    : []);
 
                 // Collects WKT records that could not be parsed (bad WKT/EWKT, stray header lines, a
                 // truncated multi-line tail). Surfaced as a completion warning so the loss is never silent.
@@ -140,7 +140,7 @@ internal sealed partial class StreamingFileImportService
                     Shapefile = shapefileScratch,
                     FileGdbPath = fileGdbScratch?.GdbPath,
                 }, cancellationToken);
-                await foreach (var feature in unreadableFeatures.Readable(featureStream).WithCancellation(cancellationToken))
+                await foreach (var feature in unreadableFeatures.Readable(rowScreen.Screen(featureStream)).WithCancellation(cancellationToken))
                 {
                     // FileGDB included: the resolved/explicit source SRID must win over whatever the
                     // reader's geometry factory carried. CSV is the exception: an EWKT/EWKB
@@ -157,16 +157,11 @@ internal sealed partial class StreamingFileImportService
                         feature.Geometry.SRID = sourceSrid;
                     }
 
-                    if (format == SupportedFileFormat.Csv)
-                    {
-                        csvSourceIdAlias ??= ResolveCsvSourceIdAlias(csvGeometryDiagnostics!.Headers, incompatibleCsvAliases);
-                        PreserveCsvSourceId(feature, typedColumnInference, csvSourceIdAlias);
-                    }
-
-                    ObserveHiddenSourceProperties(feature, hiddenSourceWarnings, format);
-                    batchSourceRows.Add(++sourceRows + unreadableFeatures.Count);
+                    batchSourceRows.Add(++sourceRows + unreadableFeatures.Count + rowScreen.Rejected);
+                    sourceIds.Preserve(feature, batchSourceRows[^1], typedColumnInference);
+                    ObserveHiddenSourceProperties(feature, hiddenSourceWarnings);
                     batch.Add(feature);
-                    ObserveTypedColumns(typedColumnInference, feature);
+                    ObserveTypedColumns(typedColumnInference, feature, batchSourceRows[^1]);
 
                     // Process batch when full
                     if (batch.Count >= _limits.BatchSize)
@@ -261,15 +256,15 @@ internal sealed partial class StreamingFileImportService
                 // Parser skips never enter a batch, so count them before deciding whether
                 // the staging dataset is complete enough to replace an existing target.
                 totalFailed += wktGeometryDiagnostics?.UnparseableRecords ?? 0;
-                totalFailed += unreadableFeatures.Count;
-                ReportReaderRows(request, sourceRows, unreadableFeatures.Count + (wktGeometryDiagnostics?.UnparseableRecords ?? 0));
+                totalFailed += unreadableFeatures.Count + rowScreen.Rejected;
+                ReportReaderRows(request, sourceRows + rowScreen.Rejected, unreadableFeatures.Count + (wktGeometryDiagnostics?.UnparseableRecords ?? 0));
 
-                if (loadMode == ImportLoadMode.CreateOnly && csvGeometryDiagnostics is not null)
+                if (loadMode == ImportLoadMode.CreateValidated && csvGeometryDiagnostics is not null)
                 {
                     ThrowIfCreateOnlyCsvIncomplete(csvGeometryDiagnostics);
                 }
 
-                if (loadMode == ImportLoadMode.CreateOnly && (totalFailed > 0 || totalImported == 0))
+                if (loadMode == ImportLoadMode.CreateValidated && (totalFailed > 0 || totalImported == 0))
                 {
                     throw new InvalidDataException("Create-only import requires a nonempty dataset with every source feature imported.");
                 }
@@ -284,7 +279,7 @@ internal sealed partial class StreamingFileImportService
                 // Append into an owned target uses the same sibling and merges only after the
                 // whole file has loaded, so a failure before that merge leaves the live table as it was.
                 var replacementBlocked = loadMode == ImportLoadMode.Replace && hadExistingTarget && totalFailed > 0;
-                var stagesIntoSibling = loadMode is ImportLoadMode.Replace or ImportLoadMode.CreateOnly || appendUsesStaging;
+                var stagesIntoSibling = loadMode.SwapsInWholeTable() || appendUsesStaging;
                 IReadOnlyList<ImportTypedColumn> typedColumns = [];
                 IReadOnlyList<string> appendFitWarnings = [];
                 ImportAddedColumns.AppendedTable? appendedTable = null;
@@ -293,7 +288,7 @@ internal sealed partial class StreamingFileImportService
                     cancellationToken.ThrowIfCancellationRequested();
                 }
 
-                if (loadMode is ImportLoadMode.Replace or ImportLoadMode.CreateOnly)
+                if (loadMode.SwapsInWholeTable())
                 {
                     if (replacementBlocked || totalImported == 0)
                     {
@@ -409,7 +404,7 @@ internal sealed partial class StreamingFileImportService
 
                 if (dataCommitted)
                 {
-                    if (loadMode is not (ImportLoadMode.Replace or ImportLoadMode.CreateOnly))
+                    if (!loadMode.SwapsInWholeTable())
                     {
                         // Append and upsert write to the live table. Refresh their projections
                         // before reporting completion, even if cancellation arrived after commit.
@@ -435,9 +430,10 @@ internal sealed partial class StreamingFileImportService
 
                 // After promotion, so the warnings match the columns the table publishes.
                 completionWarningsBuilder.AddRange(typedColumnInference.SkippedNameWarnings(dataCommitted ? typedColumns : null));
-                if (dataCommitted && csvSourceIdAlias is not null)
+                if (dataCommitted)
                 {
-                    completionWarningsBuilder.Add(BuildCsvSourceIdWarning(csvSourceIdAlias, typedColumns));
+                    completionWarningsBuilder.AddRange(sourceIds.Warnings(typedColumns));
+                    completionWarningsBuilder.AddRange(typedColumnInference.ValueWarnings(typedColumns));
                 }
 
                 if (dataCommitted && cancellationToken.IsCancellationRequested)
@@ -472,7 +468,7 @@ internal sealed partial class StreamingFileImportService
                     Warnings = completionWarnings,
                     CurrentPhase = "Import completed"
                 };
-                if (dataCommitted && loadMode == ImportLoadMode.CreateOnly)
+                if (dataCommitted && loadMode == ImportLoadMode.CreateValidated)
                 {
                     ReportCommittedCompletion(progress, completion);
                 }
@@ -481,7 +477,8 @@ internal sealed partial class StreamingFileImportService
                     progress?.Report(completion);
                 }
 
-                return (totalImported, totalFailed, repairTally.Repaired, completionWarnings, rowIssues, allowedTableName, replacementBlocked, typedColumns, request.TargetSrid!.Value);
+                var targetChange = dataCommitted ? await TargetAfterLoadAsync(connection, target.Change, (targetSchema, allowedTableName)) : target.Change;
+                return (totalImported, totalFailed, repairTally.Repaired, completionWarnings, rowIssues, allowedTableName, replacementBlocked, typedColumns, request.TargetSrid!.Value, targetChange);
             }
             catch when (directBatchAttempted)
             {
@@ -504,7 +501,7 @@ internal sealed partial class StreamingFileImportService
 
                 throw;
             }
-            catch when ((loadMode is ImportLoadMode.Replace or ImportLoadMode.CreateOnly || appendUsesStaging) && !dataCommitted)
+            catch when ((loadMode.SwapsInWholeTable() || appendUsesStaging) && !dataCommitted)
             {
                 try
                 {

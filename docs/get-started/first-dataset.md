@@ -47,7 +47,7 @@ Upload `cities.geojson` with the Honua CLI (`@honua/sdk-js@0.5.2`), which calls 
 ```bash
 HONUA_ADMIN_KEY="$HONUA_API_KEY" npx --yes -p @honua/sdk-js@0.5.2 \
   honua admin import uploadImportFile \
-  --body '{"file":"@cities.geojson","tableName":"hawaii_cities","targetSrid":4326,"overwriteExisting":true}' \
+  --body '{"file":"@cities.geojson","tableName":"hawaii_cities","targetSrid":4326}' \
   --yes > import.json
 python3 - <<'PY'
 import json

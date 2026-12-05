@@ -227,6 +227,34 @@ public sealed class McpPromptCatalogTests
         setup.Should().Contain("view \"configure\"").And.Contain("view \"setup\"");
     }
 
+    [UnitTheory]
+    [InlineData("permit_review")]
+    [InlineData("setup_and_publish")]
+    public void Get_ChangingPrompts_SendTheAgentToConsoleApprovalsInsteadOfPromisingToFinishAlone(string prompt)
+    {
+        var text = McpPromptCatalog.Get(prompt, new Dictionary<string, string>
+        {
+            ["parcel"] = "100",
+            ["permitType"] = "ADU",
+            ["source"] = "parcels.geojson",
+        }).Messages[0].Content.Text ?? string.Empty;
+
+        text.Should().Contain("Console Approvals").And.Contain("proposalId");
+        text.Should().NotContain("finish configuration").And.NotContain("Do not hand that call")
+            .And.NotContain("Console and browser Studio are not required");
+    }
+
+    [UnitTest]
+    public void Get_SetupAndPublish_SendsTheAgentToTheConsoleWhenSecretReferencesAreNotConfigured()
+    {
+        var text = McpPromptCatalog.Get("setup_and_publish", new Dictionary<string, string>
+        {
+            ["source"] = "parcels.geojson",
+        }).Messages[0].Content.Text ?? string.Empty;
+
+        text.Should().Contain("ConnectionSecretPrefix").And.Contain("register the connection in the Console");
+    }
+
     [UnitTest]
     public void Get_DescriptorArguments_MatchTheRequiredArgumentsEnforcedAtRender()
     {

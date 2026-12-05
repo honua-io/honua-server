@@ -23,6 +23,22 @@ public sealed class StudioTenantOwnershipAuthorizationTests
     private const string DefaultTenant = "public";
 
     [UnitTest]
+    public async Task AuthorizeAsync_SharedPublicationOfAnotherTenant_IsDenied()
+    {
+        var service = BuildService(requestTenantId: TenantB);
+
+        var decision = await service.AuthorizeAsync(
+            new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "reader-b")], authenticationType: "Test")),
+            "reader-b",
+            StudioAuthorizationOperation.ReadSharedPublication,
+            resourceOwnerId: "owner-a",
+            resourceTenantId: TenantA);
+
+        Assert.False(decision.IsAllowed);
+        Assert.Equal(StudioAuthorizationService.CrossTenantDeniedCode, decision.Code);
+    }
+
+    [UnitTest]
     public async Task AuthorizeAsync_TenantScopedAdmin_AnotherTenantsResource_IsDeniedBeforeTheAdminBypass()
     {
         var service = BuildService(requestTenantId: TenantB);

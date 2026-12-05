@@ -44,9 +44,8 @@ Run `POST /api/v1/admin/import/upload` with these form values:
 | `file` | `parcels.geojson` |
 | `tableName` | `parcels` |
 | `targetSrid` | `4326` |
-| `overwriteExisting` | `true` |
 
-Without `overwriteExisting`, an import whose `tableName` already names an imported table appends its rows to that table; set it to `true` to replace the table's contents. When layers are already published from the table, a replacement file must keep every published field with the same kind of value (whole number, decimal number, text, date and so on); otherwise the import fails, names the layers and fields, and leaves the table as it was. Layer extents follow the new data. A replacement renumbers object IDs in file order, so IDs that clients saved before the replacement can point at different features afterwards.
+An import creates a new table. When `tableName` already names a table, the import answers `409 Conflict` with code `import.target_exists` and changes nothing, unless `loadMode` says what to do: `Append` adds the file's rows to the table and `Replace` replaces its contents (`CreateOnly` is the default). The result's `targetChange` gives the load mode used, whether the table existed, and its row count before and after the import, and the saved import report records the load mode. The MCP `honua_ingest_dataset` tool takes the same choice as `loadMode` (`createOnly`, `append` or `replace`) and returns `loadMode`, `targetExisted`, `rowsBefore` and `rowsAfter`. When layers are already published from the table, a replacement file must keep every published field with the same kind of value (whole number, decimal number, text, date and so on); otherwise the import fails, names the layers and fields, and leaves the table as it was. Layer extents follow the new data. A replacement renumbers object IDs in file order, so IDs that clients saved before the replacement can point at different features afterwards.
 
 Optional form fields: `sourceSrid` (when CRS auto-detection fails), `sourceLayer` (the feature layer to import from a multi-layer GeoPackage, or the shapefile to import from a zip that holds several), `encoding` (CSV only: the text encoding, such as `windows-1252`, `shift_jis` or a code page number such as `1252`), `targetSchema`, `forceBackground`. `targetSchema` must be a configured operational schema: the default (`honua_data`, set by `Database__DefaultOperationalSchema`), `public`, or a schema listed in `Database__OperationalSchemas__0`, `Database__OperationalSchemas__1`, and so on. Any other schema, and always the server metadata schema (`honua`) and PostgreSQL system schemas, returns `400 Bad Request`. Files above the background-job threshold (see `GET /api/v1/admin/import/limits`) return `202 Accepted` with a `jobId` instead of a synchronous result.
 
@@ -92,7 +91,7 @@ Run `POST /api/v1/admin/import/upload-url` with this JSON body:
   "sourceUrl": "https://s3.amazonaws.com/example-bucket/parcels.gdb.zip",
   "tableName": "parcels",
   "targetSrid": 4326,
-  "overwriteExisting": true
+  "loadMode": "Replace"
 }
 ```
 
@@ -265,8 +264,11 @@ to report the file metadata. Results report `sourceSrid`, `storedSrid` and `repr
 
 GeoJSON without a legacy CRS declaration, KML and GPX use their format-defined WGS 84
 coordinate system. GeoParquet without a CRS member uses its format-defined CRS84 default.
-Plain WKT and CSV without embedded CRS metadata require `sourceSrid`; a target does not
-substitute for an unknown source. Unsupported or heterogeneous source systems must be
+Plain WKT, GML and CSV without embedded CRS metadata are read as WGS 84 longitude/latitude, with a
+warning, when their coordinates fit; the preview reports the same assumption as `assumed`. When most
+coordinates cannot be degrees they require `sourceSrid`; a target does not substitute for an unknown source.
+In any geographic source system, a row with a longitude beyond ±180 or a latitude beyond ±90 is rejected
+and listed in the import report. Unsupported or heterogeneous source systems must be
 resolved or split before importing. Existing callers that explicitly send a target retain
 that choice.
 

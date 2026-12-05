@@ -8,6 +8,13 @@ description: "How to generate a client from the checked-in admin OpenAPI contrac
 This guide covers migration for the Honua control-plane (admin) API only. For SDK support windows and
 release-channel expectations, see [Server + SDK compatibility](../concepts/ecosystem.md).
 
+## Import load mode
+
+File imports no longer accept `OverwriteExisting`. There is no alias.
+
+- `POST /api/v1/admin/import/upload` takes the form field `LoadMode`, and `ImportFileFromUrlRequest` and `ImportFileFromObjectStoreRequest` take `loadMode`: `CreateOnly` (the default), `Append` or `Replace`.
+- An import into a table that already exists is refused with `409 Conflict` and code `import.target_exists` unless `loadMode` is `Append` or `Replace`. A client that relied on a repeat import adding rows sends `Append`; a client that sent `OverwriteExisting=true` sends `Replace`.
+
 ## Exports admin API
 
 Paired publications move out of the tile-operations API and become Exports under `/api/v1/admin/exports` (read routes under `/api/v1/exports/{exportId}/...`). There are no aliases for the retired fields or routes.

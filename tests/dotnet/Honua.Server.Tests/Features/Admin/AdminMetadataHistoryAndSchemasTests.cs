@@ -218,7 +218,7 @@ public sealed class AdminMetadataHistoryAndSchemasTests : IAsyncLifetime
     private async Task<HttpClient> CreateStoredKeyClientAsync(string keyKind)
     {
         using var keyPayload = new StringContent(
-            JsonSerializer.Serialize(new { name = $"metadata-{keyKind}-{Guid.NewGuid():N}", kind = keyKind }),
+            JsonSerializer.Serialize(new { name = $"metadata-{keyKind}-{Guid.NewGuid():N}", kind = keyKind, permissions = new[] { "admin:*" } }),
             Encoding.UTF8,
             "application/json");
         using var createKeyResp = await _fixture.CreateAdminClient().PostAsync("/api/v1/admin/api-keys", keyPayload);

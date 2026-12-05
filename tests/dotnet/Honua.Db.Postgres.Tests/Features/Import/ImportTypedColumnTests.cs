@@ -135,7 +135,8 @@ public sealed partial class ImportTypedColumnTests(PostgresFixture fixture)
             ("population", "bigint"),
             ("active", "boolean"),
             ("founded", "date"),
-            ("observed", "timestamp with time zone")
+            ("observed", "timestamp with time zone"),
+            ("source_id", "text")
         ]);
 
         await using var connection = await fixture.DataSource.OpenConnectionAsync();
@@ -824,7 +825,6 @@ public sealed partial class ImportTypedColumnTests(PostgresFixture fixture)
             SourceSrid = 4326,
             TargetSrid = 4326,
             LoadMode = mode,
-            OverwriteExisting = mode != ImportLoadMode.Append,
             KeyColumns = keyColumns
         });
         result.Success.Should().Be(expectedSuccess, result.ErrorMessage);
