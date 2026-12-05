@@ -35,7 +35,7 @@ public sealed class ExportMcpToolsIntegrationTests
             structured.GetProperty("status").GetString().Should().Be("Completed", structured.GetRawText());
             structured.GetProperty("details").GetProperty("response").GetString().Should().NotBeNullOrWhiteSpace();
 
-            using var reader = await KeyClientAsync(fixture, admin, "read:layers");
+            using var reader = await KeyClientAsync(fixture, admin, "read:*");
             foreach (var (tool, arguments) in ExportToolCalls())
             {
                 var denied = await CallAsync(reader, tool, arguments);

@@ -20,7 +20,6 @@ public sealed class AdminApiKeyKindTests
     [InlineData("agent", new[] { "admin:read" }, new[] { "agent", "admin:read" })]
     [InlineData("agent", new[] { "agent", "read:*" }, new[] { "agent", "read:*" })]
     [InlineData(null, new[] { "agent", "read:*" }, new[] { "agent", "read:*" })]
-    [InlineData("agent", new string[0], new[] { "agent", "admin:*" })]
     public void Person_GetsTheRequestedKind(string? kind, string[] requested, string[] expected)
     {
         var result = AdminApiKeyKind.Resolve(Request(kind, requested, AdminApiKeyCaller.Person));
@@ -32,7 +31,6 @@ public sealed class AdminApiKeyKindTests
     [UnitTheory]
     [InlineData(null, new[] { "admin:write" }, new[] { "agent", "admin:write" })]
     [InlineData("agent", new[] { "admin:write" }, new[] { "agent", "admin:write" })]
-    [InlineData(null, new string[0], new[] { "agent", "admin:*" })]
     public void Agent_AlwaysGetsAnAgentKey(string? kind, string[] requested, string[] expected)
     {
         var result = AdminApiKeyKind.Resolve(Request(kind, requested, AdminApiKeyCaller.Agent));

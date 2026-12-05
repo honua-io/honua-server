@@ -5,6 +5,7 @@ using System.ComponentModel.DataAnnotations;
 using Honua.Server.Features.Infrastructure.Validation;
 using Honua.Core.Features.AuditLog;
 using Honua.Core.Features.AuditLog.Abstractions;
+using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Server.Features.Admin.Models;
 using Honua.Server.Features.Operations;
 using Honua.Infrastructure.Authentication;
@@ -74,6 +75,7 @@ internal static partial class AdminApiKeyEndpoints
         HandleCreateApiKey(
             CreateAdminApiKeyRequest request,
             [FromServices] IAdminApiKeyStore store,
+            [FromServices] IMetadataV2GraphProvider graphProvider,
             [FromServices] ILogger<AdminApiKeyEndpointsLog> logger,
             HttpContext context)
     {
@@ -81,6 +83,12 @@ internal static partial class AdminApiKeyEndpoints
             !TryValidateRestrictionLists(request.AllowedReferrers, request.AllowedIpRanges, out var restrictions, out validationMessage))
         {
             return TypedResults.BadRequest(ApiResponse<object>.Failure(validationMessage));
+        }
+
+        var snapshot = await graphProvider.GetCurrentAsync(context.RequestAborted).ConfigureAwait(false);
+        if (AdminApiKeyGrantVocabulary.Refusal(requested, snapshot.Graph.Services) is { } grantRefusal)
+        {
+            return TypedResults.BadRequest(ApiResponse<object>.Failure(grantRefusal));
         }
 
         var kind = ResolveKind(request, requested, context);
@@ -324,6 +332,12 @@ internal static partial class AdminApiKeyEndpoints
         if (request.Permissions is null)
         {
             validationMessage = "Validation failed: permissions are required";
+            return false;
+        }
+
+        if (request.Permissions.Count == 0)
+        {
+            validationMessage = "Validation failed: at least one permission is required";
             return false;
         }
 

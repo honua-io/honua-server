@@ -67,7 +67,7 @@ public sealed class OperatorJourneyMcpIntegrationTests
 
             using var createdKey = await admin.PostAsJsonAsync(
                 "/api/v1/admin/api-keys",
-                new { name = $"reader-{suffix}", permissions = new[] { "read:layers" } });
+                new { name = $"reader-{suffix}", permissions = new[] { "read:*" } });
             var createdKeyBody = await createdKey.Content.ReadAsStringAsync();
             createdKey.StatusCode.Should().Be(HttpStatusCode.Created, createdKeyBody);
             using var createdKeyDocument = JsonDocument.Parse(createdKeyBody);
