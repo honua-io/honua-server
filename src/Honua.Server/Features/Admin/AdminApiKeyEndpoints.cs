@@ -72,13 +72,9 @@ internal static partial class AdminApiKeyEndpoints
     }
 
     private static async Task<Results<Created<ApiResponse<AdminApiKeySecretResponse>>, BadRequest<ApiResponse<object>>>>
-        HandleCreateApiKey(
-            CreateAdminApiKeyRequest request,
-            [FromServices] IAdminApiKeyStore store,
-            [FromServices] IMetadataV2GraphProvider graphProvider,
-            [FromServices] ILogger<AdminApiKeyEndpointsLog> logger,
-            HttpContext context)
+        HandleCreateApiKey(CreateAdminApiKeyRequest request, [AsParameters] CreateApiKeyScope scope)
     {
+        var (store, graphProvider, logger, context) = (scope.Store, scope.GraphProvider, scope.Logger, scope.Context);
         if (!TryValidateCreateRequest(request, out var requested, out var validationMessage) ||
             !TryValidateRestrictionLists(request.AllowedReferrers, request.AllowedIpRanges, out var restrictions, out validationMessage))
         {
@@ -494,4 +490,18 @@ internal static partial class AdminApiKeyEndpoints
     [LoggerMessage(EventId = 4563, Level = LogLevel.Information,
         Message = "Updated admin API key {ApiKeyId} restrictions (referrer={HasReferrer}, ip={HasIp})")]
     private static partial void LogApiKeyRestrictionsUpdated(ILogger logger, Guid apiKeyId, bool hasReferrer, bool hasIp);
+}
+
+internal sealed class CreateApiKeyScope
+{
+    [FromServices]
+    public IAdminApiKeyStore Store { get; init; } = null!;
+
+    [FromServices]
+    public IMetadataV2GraphProvider GraphProvider { get; init; } = null!;
+
+    [FromServices]
+    public ILogger<AdminApiKeyEndpoints.AdminApiKeyEndpointsLog> Logger { get; init; } = null!;
+
+    public HttpContext Context { get; init; } = null!;
 }

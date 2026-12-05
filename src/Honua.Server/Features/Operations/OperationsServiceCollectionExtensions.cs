@@ -182,13 +182,16 @@ internal static class OperationsServiceCollectionExtensions
                 }
                 services.AddDeferredOperationExecutor(definition.OperationId, sp => new AdminConnectImportOperationExecutor(
                     definition,
-                    sp.GetRequiredService<IHttpClientFactory>(),
-                    sp.GetRequiredService<IHttpContextAccessor>(),
-                    sp.GetRequiredService<Honua.Infrastructure.Authentication.IAdminApiKeyStore>(),
-                    sp.GetRequiredService<TimeProvider>(),
-                    sp.GetRequiredService<OperationLineageAttestationStore>(),
-                    sp.GetRequiredService<Honua.Core.Features.Security.Abstractions.IRequestSecretReferenceResolver>(),
-                    sp.GetService<Honua.Core.Features.FileImport.Abstractions.IImportJobService>()));
+                    new AdminConnectImportDependencies
+                    {
+                        HttpClientFactory = sp.GetRequiredService<IHttpClientFactory>(),
+                        HttpContextAccessor = sp.GetRequiredService<IHttpContextAccessor>(),
+                        AdminApiKeyStore = sp.GetRequiredService<Honua.Infrastructure.Authentication.IAdminApiKeyStore>(),
+                        Clock = sp.GetRequiredService<TimeProvider>(),
+                        LineageAttestationStore = sp.GetRequiredService<OperationLineageAttestationStore>(),
+                        SecretReferences = sp.GetRequiredService<Honua.Core.Features.Security.Abstractions.IRequestSecretReferenceResolver>(),
+                        ImportJobs = sp.GetService<Honua.Core.Features.FileImport.Abstractions.IImportJobService>(),
+                    }));
             }
             AdminOperationLoopbackTls.AddClient(services, AdminConnectImportOperationExecutor.HttpClientName);
             services.TryAddSingleton<IHttpContextAccessor, HttpContextAccessor>();

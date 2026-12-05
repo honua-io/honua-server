@@ -6,6 +6,7 @@ using FluentAssertions;
 using Honua.Core.Features.Catalog.Domain;
 using Honua.Core.Features.Security;
 using Honua.Infrastructure.Authentication;
+using Honua.TestKit.Attributes;
 using Honua.Infrastructure.Validation;
 
 namespace Honua.Server.Tests.Features.Security;
@@ -67,7 +68,7 @@ public sealed class AccessPolicyEvaluatorTests
         decision.RequiresAuthentication.Should().BeFalse();
     }
 
-    [Theory]
+    [UnitTheory]
     [InlineData(AccessScope.Read)]
     [InlineData(AccessScope.Write)]
     public void Evaluate_RoleListsTheAdministratorLacks_AdministratorPasses(AccessScope scope)
@@ -79,7 +80,7 @@ public sealed class AccessPolicyEvaluatorTests
         decision.IsAllowed.Should().BeTrue();
     }
 
-    [Fact]
+    [UnitTest]
     public void Evaluate_RoleList_ReadOnlyAdministrativeKeyStillRefused()
     {
         var decision = _evaluator.Evaluate(

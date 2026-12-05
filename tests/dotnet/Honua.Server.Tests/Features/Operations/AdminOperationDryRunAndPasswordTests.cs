@@ -94,15 +94,18 @@ public sealed class AdminOperationDryRunAndPasswordTests
         var definition = AdminConnectImportOperationCatalog.Definitions.Single(item => item.OperationId == "admin.connections.create");
         var executor = new AdminConnectImportOperationExecutor(
             definition,
-            Substitute.For<IHttpClientFactory>(),
-            Substitute.For<IHttpContextAccessor>(),
-            Substitute.For<IAdminApiKeyStore>(),
-            TimeProvider.System,
-            new OperationLineageAttestationStore(TimeProvider.System),
-            new RequestSecretReferenceResolver(
-                Substitute.For<IConnectionSecretResolver>(),
-                new RequestSecretReferenceOptions(),
-                NullLogger<RequestSecretReferenceResolver>.Instance));
+            new AdminConnectImportDependencies
+            {
+                HttpClientFactory = Substitute.For<IHttpClientFactory>(),
+                HttpContextAccessor = Substitute.For<IHttpContextAccessor>(),
+                AdminApiKeyStore = Substitute.For<IAdminApiKeyStore>(),
+                Clock = TimeProvider.System,
+                LineageAttestationStore = new OperationLineageAttestationStore(TimeProvider.System),
+                SecretReferences = new RequestSecretReferenceResolver(
+                    Substitute.For<IConnectionSecretResolver>(),
+                    new RequestSecretReferenceOptions(),
+                    NullLogger<RequestSecretReferenceResolver>.Instance),
+            });
 
         var validation = await executor.ValidateAsync(
             new OperationRequest
@@ -203,13 +206,16 @@ public sealed class AdminOperationDryRunAndPasswordTests
         var definition = AdminConnectImportOperationCatalog.Definitions.Single(item => item.OperationId == operationId);
         return new AdminConnectImportOperationExecutor(
             definition,
-            Substitute.For<IHttpClientFactory>(),
-            Substitute.For<IHttpContextAccessor>(),
-            Substitute.For<IAdminApiKeyStore>(),
-            TimeProvider.System,
-            new OperationLineageAttestationStore(TimeProvider.System),
-            new PermitAllSecretReferences(),
-            jobs);
+            new AdminConnectImportDependencies
+            {
+                HttpClientFactory = Substitute.For<IHttpClientFactory>(),
+                HttpContextAccessor = Substitute.For<IHttpContextAccessor>(),
+                AdminApiKeyStore = Substitute.For<IAdminApiKeyStore>(),
+                Clock = TimeProvider.System,
+                LineageAttestationStore = new OperationLineageAttestationStore(TimeProvider.System),
+                SecretReferences = new PermitAllSecretReferences(),
+                ImportJobs = jobs,
+            });
     }
 
     private static OperationHandle Handle(OperationHandleStatus status, string? jobId) => new()

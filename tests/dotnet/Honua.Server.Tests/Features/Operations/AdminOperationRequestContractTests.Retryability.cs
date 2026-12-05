@@ -35,12 +35,7 @@ public sealed partial class AdminOperationRequestContractTests
         factory.CreateClient(AdminConnectImportOperationExecutor.HttpClientName).Returns(client);
         var executor = new AdminConnectImportOperationExecutor(
             AdminConnectImportOperationCatalog.Definitions.Single(d => d.OperationId == "admin.connections.list"),
-            factory,
-            accessor,
-            new InMemoryAdminApiKeyStore(TimeProvider.System),
-            TimeProvider.System,
-            new OperationLineageAttestationStore(TimeProvider.System),
-            new PermitAllSecretReferences());
+            ConnectImportTestDependencies.Create(factory, accessor));
 
         var handle = await executor.SubmitAsync(
             new OperationRequest { OperationId = executor.OperationId },

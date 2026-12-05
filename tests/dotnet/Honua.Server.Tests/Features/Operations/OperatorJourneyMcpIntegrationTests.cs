@@ -108,27 +108,7 @@ public sealed class OperatorJourneyMcpIntegrationTests
             DeniedCode(inlineSecret).Should().Be("invalid_argument", inlineSecret.GetRawText());
             inlineSecret.GetRawText().Should().NotContain("inline-value-must-not-be-echoed");
             (await ConnectionNamesAsync(admin)).Should().NotContain(inlineName);
-
-            // A reference outside the allowlist would only fail after a person approved it, so
-            // it is refused before any proposal is filed and the agent is sent to the Console.
-            var refusedName = $"refused{suffix}";
-            var refusedReference = await CallAsync(admin, "honua_admin_connections_create", new
-            {
-                name = refusedName,
-                host = builder.Host,
-                port = builder.Port,
-                databaseName = builder.Database,
-                username = builder.Username,
-                secretReference = "env:HONUA_REFERENCE_NOT_ALLOWED",
-                secretType = "env",
-                sslRequired = false,
-                sslMode = "Disable",
-            });
-            DeniedCode(refusedReference).Should().Be("invalid_argument", refusedReference.GetRawText());
-            refusedReference.GetRawText().Should().Contain("Console")
-                .And.NotContain("proposalId").And.NotContain("HONUA_REFERENCE_NOT_ALLOWED");
-            (await ConnectionNamesAsync(admin)).Should().NotContain(refusedName);
-
+            await AssertReferenceOutsideAllowlistFilesNothingAsync(admin, builder, $"refused{suffix}");
             using var connectionBody = await ProposeThenApplyAsync(admin, ("honua_admin_connections_create", "connections"), new
             {
                 name = connectionName,
@@ -308,6 +288,29 @@ public sealed class OperatorJourneyMcpIntegrationTests
         structured.GetProperty("requiresApproval").GetBoolean().Should().BeFalse(structured.GetRawText());
         structured.GetProperty("status").GetString().Should().Be("Completed", structured.GetRawText());
         return structured.Clone();
+    }
+
+    // A reference outside the allowlist would only fail after a person approved it, so it is
+    // refused before any proposal is filed and the agent is sent to the Console.
+    private static async Task AssertReferenceOutsideAllowlistFilesNothingAsync(
+        HttpClient admin, NpgsqlConnectionStringBuilder builder, string refusedName)
+    {
+        var refusedReference = await CallAsync(admin, "honua_admin_connections_create", new
+        {
+            name = refusedName,
+            host = builder.Host,
+            port = builder.Port,
+            databaseName = builder.Database,
+            username = builder.Username,
+            secretReference = "env:HONUA_REFERENCE_NOT_ALLOWED",
+            secretType = "env",
+            sslRequired = false,
+            sslMode = "Disable",
+        });
+        DeniedCode(refusedReference).Should().Be("invalid_argument", refusedReference.GetRawText());
+        refusedReference.GetRawText().Should().Contain("Console")
+            .And.NotContain("proposalId").And.NotContain("HONUA_REFERENCE_NOT_ALLOWED");
+        (await ConnectionNamesAsync(admin)).Should().NotContain(refusedName);
     }
 
     private static async Task<JsonElement> CallAsync(
