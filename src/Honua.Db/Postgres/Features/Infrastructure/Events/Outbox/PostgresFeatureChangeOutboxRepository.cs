@@ -38,21 +38,22 @@ internal sealed class PostgresFeatureChangeOutboxRepository : IFeatureChangeOutb
         ArgumentNullException.ThrowIfNull(entry);
 
         var npgsql = connection.RequireNpgsqlConnection();
-        await using var command = BuildInsertCommand(npgsql, entry);
-        command.Transaction = (NpgsqlTransaction)transaction;
-        _ = await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
-
-        await JoinChangeLogRowAsync((NpgsqlTransaction)transaction, entry, cancellationToken).ConfigureAwait(false);
+        await using var batch = new NpgsqlBatch(npgsql, (NpgsqlTransaction)transaction);
+        batch.BatchCommands.Add(BuildInsertCommand(entry));
+        var join = BuildChangeLogJoinCommand(entry);
+        batch.BatchCommands.Add(join);
+        await batch.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        if (join.Rows != 1)
+        {
+            throw new InvalidOperationException($"Feature event {entry.EventId} did not join exactly one change-log row.");
+        }
 
         // Wake this process's idle dispatcher. This runs before the caller commits, so the woken pass can miss
         // the row; the pacer is back on its short interval, so the next pass (about 1 s later) claims it.
         _wake?.Wake();
     }
 
-    private static async Task JoinChangeLogRowAsync(
-        NpgsqlTransaction transaction,
-        FeatureChangeOutboxEntry entry,
-        CancellationToken cancellationToken)
+    private static NpgsqlBatchCommand BuildChangeLogJoinCommand(FeatureChangeOutboxEntry entry)
     {
         const string joinSql = @"
 UPDATE honua.feature_changes
@@ -64,7 +65,7 @@ SET event_id = @event_id,
 WHERE generation = currval('honua.sync_generation')
   AND layer_id = @layer_id
   AND objectid = @object_id";
-        await using var join = new NpgsqlCommand(joinSql, transaction.Connection, transaction);
+        var join = new NpgsqlBatchCommand(joinSql);
         join.Parameters.AddWithValue("event_id", NpgsqlDbType.Text, entry.EventId);
         join.Parameters.AddWithValue("operation_instance_id", NpgsqlDbType.Text, (object?)entry.OperationInstanceId ?? DBNull.Value);
         join.Parameters.AddWithValue("correlation_id", NpgsqlDbType.Text, (object?)entry.CorrelationId ?? DBNull.Value);
@@ -72,11 +73,7 @@ WHERE generation = currval('honua.sync_generation')
         join.Parameters.AddWithValue("proposal_id", NpgsqlDbType.Text, (object?)entry.ProposalId ?? DBNull.Value);
         join.Parameters.AddWithValue("layer_id", NpgsqlDbType.Integer, entry.LayerId);
         join.Parameters.AddWithValue("object_id", NpgsqlDbType.Bigint, entry.ObjectId);
-        var joinedRows = await join.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
-        if (joinedRows != 1)
-        {
-            throw new InvalidOperationException($"Feature event {entry.EventId} did not join exactly one change-log row.");
-        }
+        return join;
     }
 
     public async Task<IReadOnlyList<FeatureChangeOutboxEntry>> ClaimPendingAsync(
@@ -247,7 +244,7 @@ WHERE status <> 'dispatched'";
         };
     }
 
-    private static NpgsqlCommand BuildInsertCommand(NpgsqlConnection connection, FeatureChangeOutboxEntry entry)
+    private static NpgsqlBatchCommand BuildInsertCommand(FeatureChangeOutboxEntry entry)
     {
         const string sql = @"
 INSERT INTO honua.feature_change_outbox
@@ -259,7 +256,7 @@ VALUES
      @event_id, @event_payload::jsonb, @status, @retry_count, @created_at,
      @operation_instance_id, @correlation_id, @audit_id, @proposal_id)";
 
-        var command = new NpgsqlCommand(sql, connection);
+        var command = new NpgsqlBatchCommand(sql);
         command.Parameters.AddWithValue("outbox_id", NpgsqlDbType.Uuid, entry.OutboxId);
         command.Parameters.AddWithValue("service_id", NpgsqlDbType.Text, entry.ServiceId);
         command.Parameters.AddWithValue("layer_id", NpgsqlDbType.Integer, entry.LayerId);

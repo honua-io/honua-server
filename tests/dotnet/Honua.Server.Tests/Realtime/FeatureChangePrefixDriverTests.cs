@@ -33,6 +33,12 @@ public sealed class FeatureChangePrefixDriverTests(FeatureChangeDatabaseFixture 
                 ADD COLUMN IF NOT EXISTS correlation_id text,
                 ADD COLUMN IF NOT EXISTS audit_id text,
                 ADD COLUMN IF NOT EXISTS proposal_id text;
+            ALTER TABLE honua.feature_changes
+                ADD COLUMN IF NOT EXISTS event_id text,
+                ADD COLUMN IF NOT EXISTS operation_instance_id text,
+                ADD COLUMN IF NOT EXISTS correlation_id text,
+                ADD COLUMN IF NOT EXISTS audit_id text,
+                ADD COLUMN IF NOT EXISTS proposal_id text;
             TRUNCATE honua.feature_changes, honua.feature_change_outbox;
             ALTER SEQUENCE honua.sync_generation RESTART WITH 1;
             UPDATE honua.feature_change_prefix SET published = 0, pending = NULL, fence = NULL, pending_writers = NULL;
@@ -202,14 +208,6 @@ public sealed class FeatureChangePrefixDriverTests(FeatureChangeDatabaseFixture 
     [IntegrationTest(Timeout = 120000)]
     public async Task WriteOutboxRow_WakesTheDispatcherSignal_AndTheRowIsClaimedAfterCommit()
     {
-        await ExecuteAsync("""
-            ALTER TABLE honua.feature_changes
-                ADD COLUMN IF NOT EXISTS event_id text,
-                ADD COLUMN IF NOT EXISTS operation_instance_id text,
-                ADD COLUMN IF NOT EXISTS correlation_id text,
-                ADD COLUMN IF NOT EXISTS audit_id text,
-                ADD COLUMN IF NOT EXISTS proposal_id text;
-            """);
         var wake = new PollWakeSignal<IFeatureChangeOutboxRepository>();
         await using var provider = new GatedProvider(database.ConnectionString);
         var repository = new PostgresFeatureChangeOutboxRepository(provider, wake);
@@ -217,12 +215,53 @@ public sealed class FeatureChangePrefixDriverTests(FeatureChangeDatabaseFixture 
         await using var transaction = await writer.BeginTransactionAsync();
         await AllocateAsync(writer);
 
-        await repository.WriteOutboxRowAsync(writer, transaction, NewEntry("wake-event"), CancellationToken.None);
+        var entry = NewEntry("wake-event") with
+        {
+            OperationInstanceId = "operation",
+            CorrelationId = "correlation",
+            AuditId = "audit",
+            ProposalId = "proposal"
+        };
+        await repository.WriteOutboxRowAsync(writer, transaction, entry, CancellationToken.None);
+        await using var check = new NpgsqlCommand("""
+            SELECT ARRAY[event_id, operation_instance_id, correlation_id, audit_id, proposal_id]
+            FROM honua.feature_changes WHERE generation = currval('honua.sync_generation');
+            """, writer, transaction);
+        ((string[])(await check.ExecuteScalarAsync())!).Should()
+            .Equal("wake-event", "operation", "correlation", "audit", "proposal");
 
         wake.Version.Should().Be(1, "a local outbox write must end the dispatcher's idle wait");
         (await TickAsync(repository)).Should().BeEmpty("the row is not visible before the writer commits");
         await transaction.CommitAsync();
         (await TickAsync(repository)).Should().ContainSingle().Which.EventId.Should().Be("wake-event");
+    }
+
+    [IntegrationTheory(Timeout = 120000)]
+    [InlineData(0)]
+    [InlineData(2)]
+    public async Task WriteOutboxRow_InvalidJoinCardinality_ReportsEventWithoutWakingDispatcher(int matches)
+    {
+        var wake = new PollWakeSignal<IFeatureChangeOutboxRepository>();
+        await using var provider = new GatedProvider(database.ConnectionString);
+        var repository = new PostgresFeatureChangeOutboxRepository(provider, wake);
+        await using var writer = await database.DataSource.OpenConnectionAsync();
+        await using var transaction = await writer.BeginTransactionAsync();
+        await AllocateAsync(writer);
+        await using var seed = new NpgsqlCommand("""
+            INSERT INTO honua.feature_changes (generation, layer_id, objectid, operation, changed_at)
+            SELECT currval('honua.sync_generation'), 734401, 2, 1, now() FROM generate_series(1, $1);
+            """, writer, transaction);
+        seed.Parameters.AddWithValue(matches);
+        await seed.ExecuteNonQueryAsync();
+        var entry = NewEntry("invalid-join") with { ObjectId = 2 };
+
+        var write = () => repository.WriteOutboxRowAsync(writer, transaction, entry, CancellationToken.None);
+
+        await write.Should().ThrowAsync<InvalidOperationException>()
+            .WithMessage("Feature event invalid-join did not join exactly one change-log row.");
+        wake.Version.Should().Be(0);
+        await transaction.RollbackAsync();
+        (await TickAsync(repository)).Should().BeEmpty();
     }
 
     private static FeatureChangeOutboxEntry NewEntry(string eventId) => new()
