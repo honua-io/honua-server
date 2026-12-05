@@ -158,7 +158,7 @@ public sealed class FeatureQueryBuilderFlatGeobufTests
     {
         var resource = CreateResource(Field("opened", MetadataV2FieldType.DateTime), Field("closed", MetadataV2FieldType.Date));
         var logger = new RecordingLogger();
-        Feature Row(long id, object opened, object closed)
+        static Feature Row(long id, object opened, object closed)
             => Feature.Create(id, null, ImmutableDictionary<string, object?>.Empty.Add("opened", opened).Add("closed", closed));
 
         var payload = FlatGeobufFeatureWriter.Write(

@@ -152,7 +152,7 @@ public sealed class GeoPackageExportWriterTests
     public async Task WriteAsync_DatesOutsideTheGeoPackageRange_KeepsTheTextAndCountsThemPerField()
     {
         var tempPath = CreateTempGeoPackagePath();
-        Feature Row(long id, object opened)
+        static Feature Row(long id, object opened)
             => Feature.Create(id, null, ImmutableDictionary<string, object?>.Empty.Add("opened", opened).Add("closed", "2024-05-01"));
 
         try
