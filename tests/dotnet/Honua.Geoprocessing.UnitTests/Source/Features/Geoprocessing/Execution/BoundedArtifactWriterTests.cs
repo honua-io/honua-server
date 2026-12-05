@@ -17,7 +17,8 @@ public sealed class BoundedArtifactWriterTests
     [UnitTest]
     public void Write_AtExactUtf8Boundary_SucceedsAndOneByteLessFails()
     {
-        const string expected = "{\"type\":\"FeatureCollection\",\"processId\":\"proof\",\"featureCount\":0,\"features\":[]}";
+        const string expected = "{\"type\":\"FeatureCollection\",\"processId\":\"proof\",\"featureCount\":0,\"features\":[],"
+            + "\"honua:spatialReference\":{\"schemaVersion\":\"honua.feature-crs/v1\",\"state\":\"unknown\"}}";
         var expectedBytes = Encoding.UTF8.GetBytes(expected);
         BoundedArtifactWriter.WriteFeatureCollection([], "proof", expectedBytes.Length, CancellationToken.None)
             .Should().Equal(expectedBytes);
@@ -45,6 +46,18 @@ public sealed class BoundedArtifactWriterTests
         result.GetProperty("properties").GetProperty("name").GetString().Should().Be("Kīlauea 日本");
         result.GetProperty("properties").GetProperty("missing").ValueKind.Should().Be(JsonValueKind.Null);
         result.GetProperty("properties").GetProperty("serial").GetInt64().Should().Be(9007199254740993L);
+    }
+
+    [UnitTest]
+    public void Write_UnlabelledGeometry_DeclaresAnUnknownFrameThatReadsBackUnlabelled()
+    {
+        var unlabelled = new Feature(new Point(6_000_000, 2_000_000), new AttributesTable());
+        var bytes = BoundedArtifactWriter.WriteFeatureCollection([unlabelled], "proof", 1024, CancellationToken.None);
+
+        using var json = JsonDocument.Parse(bytes);
+        json.RootElement.GetProperty("honua:spatialReference").GetProperty("state").GetString().Should().Be("unknown");
+        FeatureCollectionArtifact.TryParseJson(Encoding.UTF8.GetString(bytes), out var parsed, out _).Should().BeTrue();
+        parsed.Single().Geometry.SRID.Should().Be(0, "an unverified frame is not WGS 84");
     }
 
     [UnitTest]

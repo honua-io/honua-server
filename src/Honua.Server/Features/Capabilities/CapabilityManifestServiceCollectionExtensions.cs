@@ -29,14 +29,7 @@ internal static class CapabilityManifestServiceCollectionExtensions
             options.FromRegistry = configuration.GetValue<bool>(
                 CapabilityManifestFeatureOptions.FromRegistryConfigKey));
         services.TryAddSingleton<RealtimeCapabilityLimits>();
-        services.AddSingleton(sp =>
-        {
-            var snapshot = ActivatorUtilities.CreateInstance<CapabilityManifestOptionsSnapshot>(sp);
-            snapshot.ApplyRuntimeProtocols(
-                configuration,
-                sp.GetService<Microsoft.Extensions.Options.IOptions<Honua.Ai.Protocols.Mcp.McpOptions>>()?.Value);
-            return snapshot;
-        });
+        services.AddSingleton(sp => CreateOptionsSnapshot(sp, configuration));
         services.AddSingleton<DeploymentCapabilityProfile>();
         services.AddSingleton<DeploymentIdentity>();
         services.AddSingleton<DeploymentCapabilityRouteCatalog>();
@@ -51,5 +44,15 @@ internal static class CapabilityManifestServiceCollectionExtensions
         services.AddScoped<CapabilityManifestRuntimeInventory>();
         services.AddScoped<ICapabilityManifestService, CapabilityManifestService>();
         return services;
+    }
+
+    private static CapabilityManifestOptionsSnapshot CreateOptionsSnapshot(IServiceProvider services, IConfiguration configuration)
+    {
+        var snapshot = ActivatorUtilities.CreateInstance<CapabilityManifestOptionsSnapshot>(services);
+        snapshot.ApplyRuntimeProtocols(
+            configuration,
+            services.GetService<Microsoft.Extensions.Options.IOptions<Honua.Ai.Protocols.Mcp.McpOptions>>()?.Value);
+        snapshot.ApplyImportLimits(services.GetService<Honua.Core.Features.Import.Domain.ImportLimits>());
+        return snapshot;
     }
 }

@@ -289,7 +289,7 @@ class ComposeQuickstartTests(QuickstartFixture, unittest.TestCase):
             for broken in (files / 'missing', files / 'empty'):
                 with self.subTest(case=broken.name):
                     refused = subprocess.run(command, capture_output=True, text=True,
-                                             env=dict(env, HONUA_SECRET_FILE__HONUA_MASTER_KEY=str(broken)))
+                                             env=dict(env, HONUA_SECRET_FILE__HONUA_ADMIN_PASSWORD=str(broken)))
                     self.assertNotEqual(0, refused.returncode, 'A missing or empty secret must stop startup')
                     self.assertEqual('', refused.stdout, 'The server must not start')
 
@@ -306,7 +306,7 @@ class ComposeQuickstartTests(QuickstartFixture, unittest.TestCase):
     def test_rc1_env_secrets_migrate_into_files_unchanged(self):
         with tempfile.TemporaryDirectory() as directory:
             path = self.prepare(directory)
-            pfx = (path / 'secrets/keyring.pfx').read_bytes()
+            manifest = (path / 'managed-keys.json').read_bytes()
             legacy = self.rc1_env(path)
             initialize(path)
             self.assertEqual({key: legacy[key] for key in ALL_SECRET_KEYS}, self.secrets_of(path),
@@ -317,7 +317,7 @@ class ComposeQuickstartTests(QuickstartFixture, unittest.TestCase):
             settings = {key: value for key, value in legacy.items() if key not in ALL_SECRET_KEYS}
             self.assertEqual(settings, dict(line.split('=', 1) for line in migrated.splitlines()),
                              'Migration must keep every non-secret setting')
-            self.assertEqual(pfx, (path / 'secrets/keyring.pfx').read_bytes())
+            self.assertEqual(manifest, (path / 'managed-keys.json').read_bytes())
             self.assertEqual(0o640, (path / '.env').stat().st_mode & 0o777)
             before = (path / '.env').read_bytes()
             initialize(path)
@@ -378,16 +378,14 @@ class ComposeQuickstartTests(QuickstartFixture, unittest.TestCase):
                     if location == 'rc.1 .env':
                         self.assertFalse((path / 'secrets/postgres_password').exists(), 'Refusal must precede migration')
 
-    def test_private_keyring_can_be_initialized_with_only_required_capabilities(self):
+    def test_private_secrets_can_be_initialized_with_only_required_capabilities(self):
         with tempfile.TemporaryDirectory() as directory:
             path = self.prepare(directory)
             command = ['docker', 'compose']
             try:
-                result = subprocess.run(command + ['run', '--rm', '--no-deps', 'keyring-init'],
+                result = subprocess.run(command + ['run', '--rm', '--no-deps', 'secrets-init'],
                                         cwd=path, env=self.compose_env(path), capture_output=True, text=True)
-                self.assertEqual(0, result.returncode, 'Key-ring init must traverse the private install group')
-                self.assertEqual(0o640, (path / 'secrets/keyring.pfx').stat().st_mode & 0o777)
-                self.assertEqual(1001, (path / 'secrets/keyring.pfx').stat().st_gid)
+                self.assertEqual(0, result.returncode, 'Secret init must traverse the private install group')
                 for key in ALL_SECRET_KEYS:
                     secret = (path / 'secrets' / key.lower()).stat()
                     # The containers read through gid 1001; the installing user keeps ownership.
@@ -426,8 +424,7 @@ class ComposeQuickstartTests(QuickstartFixture, unittest.TestCase):
                                                  read_secret(path, 'HONUA_MANAGER_ADMIN_PASSWORD')),
                              'Serving and management credentials must differ')
             serving = {entry['source'] for entry in services['honua']['secrets']}
-            self.assertFalse(serving & {entry['source'] for entry in services['compose-manager']['secrets']}
-                             - {'honua_keyring_password'}, 'The serving container must not mount manager secrets')
+            self.assertFalse(serving & {entry['source'] for entry in services['compose-manager']['secrets']}, 'The serving container must not mount manager secrets')
             self.assertEqual(self.compose_env(path)['COMPOSE_FILE'],
                              executor['environment']['ControlPlane__ComposeExecutor__ComposeFileList'])
 
@@ -441,32 +438,118 @@ class ComposeQuickstartTests(QuickstartFixture, unittest.TestCase):
             self.assertFalse(any(hmac.compare_digest(before[key], other[key]) for key in ALL_SECRET_KEYS),
                              'Installations must not share saved credentials')
             self.assertEqual(0, (a / '.env').stat().st_mode & 0o007)
-            self.assertEqual(0, (a / 'secrets/keyring.pfx').stat().st_mode & 0o007)
+            self.assertEqual(0, (a / 'managed-keys.json').stat().st_mode & 0o077)
+            self.assertFalse((a / 'secrets/keyring.pfx').exists())
             for key in ALL_SECRET_KEYS:
                 self.assertEqual(0, (a / 'secrets' / key.lower()).stat().st_mode & 0o007)
             self.assertEqual(len(ALL_SECRET_KEYS), len(set(before.values())))
             values = dict(line.split('=', 1) for line in (a / '.env').read_text().splitlines())
             self.assertEqual(EXECUTOR, values['HONUA_EXECUTOR_IMAGE'])
 
-    def test_failed_certificate_export_can_be_retried(self):
+    def test_missing_or_reused_managed_keys_refuse_before_generating_secrets(self):
+        prefix = 'Operations__SecretChannel__'
+        multi_region_key_id = 'mrk-' + 'a' * 32
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory)
-            package(path, PACKAGE_IMAGES, '2026.1-rc.2')
-            run_openssl = subprocess.run
+            package(path, PACKAGE_IMAGES, 'test')
+            for settings in ({prefix + 'KeyRingProvider': ''}, {prefix + 'AwsKmsKeyArn': ''},
+                             {prefix + 'AwsKmsConnectionKeyArn': os.environ[prefix + 'AwsKmsKeyArn']},
+                             {prefix + 'AwsKmsKeyArn': f'arn:aws:kms:us-east-1:123456789012:key/{multi_region_key_id}',
+                              prefix + 'AwsKmsConnectionKeyArn':
+                                  f'arn:aws:kms:us-west-2:123456789012:key/{multi_region_key_id}'}):
+                with self.subTest(settings=list(settings)), patch.dict(os.environ, settings):
+                    with self.assertRaises(ValueError):
+                        initialize(path)
+                    self.assertFalse((path / 'managed-keys.json').exists())
+                    self.assertFalse((path / '.env').exists())
+                    self.assertFalse((path / 'secrets/postgres_password').exists())
 
-            def fail_export(command, **kwargs):
-                if command[1] == 'pkcs12':
-                    Path(command[command.index('-out') + 1]).write_bytes(b'partial')
-                    return subprocess.CompletedProcess(command, 1)
-                return run_openssl(command, **kwargs)
-
-            with patch('compose_quickstart.subprocess.run', side_effect=fail_export):
-                with self.assertRaises(RuntimeError):
+    def test_replacement_or_missing_manifest_refuses_to_change_an_install(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = self.prepare(directory)
+            before = (path / '.env').read_bytes()
+            key = 'Operations__SecretChannel__AwsKmsKeyArn'
+            with patch.dict(os.environ, {key: os.environ[key][:-1] + '0'}):
+                with self.assertRaisesRegex(ValueError, 'differ'):
                     initialize(path)
-            self.assertFalse((path / 'secrets/keyring.pfx').exists(),
-                             'Failed exports must not leave an apparently complete certificate')
+            (path / 'managed-keys.json').unlink()
+            with self.assertRaisesRegex(ValueError, 'no managed key manifest'):
+                initialize(path)
+            self.assertEqual(before, (path / '.env').read_bytes())
+            self.assertFalse((path / 'managed-keys.json').exists())
+
+    def test_vault_install_persists_references_and_accepts_a_new_workload_role(self):
+        prefix = 'Operations__SecretChannel__'
+        settings = {prefix + key: value for key, value in {
+            'KeyRingProvider': 'VaultTransit', 'VaultAddress': 'https://vault.example.com',
+            'VaultTransitKey': 'ring', 'VaultTransitConnectionKey': 'connections',
+            'VaultRole': 'serving', 'VaultJwtFile': '/run/honua/identity/token',
+        }.items()}
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, settings):
+            path = Path(directory)
+            package(path, PACKAGE_IMAGES, 'test')
+            (path / 'identity').mkdir()
             initialize(path)
-            self.assertGreater((path / 'secrets/keyring.pfx').stat().st_size, 100)
+            manifest = json.loads((path / 'managed-keys.json').read_text())
+            self.assertEqual('connections', manifest['VaultTransitConnectionKey'])
+            self.assertNotIn('VaultRole', manifest)
+            self.assertNotIn('HONUA_IDENTITY_DIRECTORY', manifest)
+            self.assertIn(f'HONUA_IDENTITY_DIRECTORY={path / "identity"}\n', (path / '.env').read_text())
+            with patch.dict(os.environ, {prefix + 'VaultRole': 'restored'}):
+                initialize(path)
+            self.assertEqual(manifest, json.loads((path / 'managed-keys.json').read_text()))
+            self.assertIn(prefix + 'VaultRole=restored', (path / '.env').read_text())
+
+    def test_projected_identity_is_bound_from_saved_settings_for_host_and_executor(self):
+        prefix = compose_quickstart.KEY_PREFIX
+        aws = {'AWS_ROLE_ARN': 'arn:aws:iam::123456789012:role/honua',
+               'AWS_WEB_IDENTITY_TOKEN_FILE': '/run/honua/identity/token'}
+        vault = {prefix + key: value for key, value in {
+            'KeyRingProvider': 'VaultTransit', 'VaultAddress': 'https://vault.example.com',
+            'VaultTransitKey': 'ring', 'VaultTransitConnectionKey': 'connections', 'VaultRole': 'serving',
+        }.items()}
+        clean = {'PATH': os.environ['PATH']}
+        for settings in (aws, vault):
+            with self.subTest(provider=settings.get(prefix + 'KeyRingProvider', 'AwsKms')), \
+                    tempfile.TemporaryDirectory() as directory:
+                parent = Path(directory).resolve()
+                path, identity = parent / 'install', parent / 'projected identity'
+                identity.mkdir()
+                (identity / 'token').write_text('private-test-token')
+                package(path, PACKAGE_IMAGES, 'test')
+                with patch.dict(os.environ, dict(settings, HONUA_IDENTITY_DIRECTORY=str(identity))):
+                    initialize(path)
+                saved = (path / '.env').read_text()
+                self.assertIn(f'HONUA_IDENTITY_DIRECTORY={identity}\n', saved)
+                self.assertNotIn('private-test-token', saved)
+                with patch.dict(os.environ, clean, clear=True), patch.object(sys, 'argv', ['quickstart', '--directory', str(path)]), \
+                        patch('compose_quickstart.subprocess.call', return_value=0) as start:
+                    self.assertEqual(0, compose_quickstart.main())
+                    self.assertEqual(str(identity), start.call_args.kwargs['env']['HONUA_IDENTITY_DIRECTORY'])
+                self.assert_projected_identity_render(path, identity, clean)
+
+    def assert_projected_identity_render(self, path, identity, env):
+        command = ['docker', 'compose', '--project-directory', str(path), '--project-name', 'identity-test']
+        for name in ('compose.yaml', 'compose.executor.yaml', 'compose.executor.image.yaml'):
+            command.extend(('-f', str(path / name)))
+        result = subprocess.run(command + ['config', '--format', 'json'], cwd=path.parent, env=env, capture_output=True, text=True)
+        self.assertEqual(0, result.returncode, 'Executor must render from the saved installation settings')
+        self.assertNotIn('private-test-token', result.stdout)
+        services = json.loads(result.stdout)['services']
+        for name in ('honua', 'compose-manager'):
+            mount = next(item for item in services[name]['volumes'] if item['target'] == '/run/honua/identity')
+            self.assertEqual(('bind', str(identity), True), (mount['type'], mount['source'], mount['read_only']))
+
+    def test_invalid_projected_identity_is_refused_before_initialization(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            package(path, PACKAGE_IMAGES, 'test')
+            for identity in ('relative/path', str(path / 'absent'), str(path / 'bad:$PATH\nCOMPOSE_FILE=elsewhere')):
+                with self.subTest(identity=identity), patch.dict(os.environ, {'HONUA_IDENTITY_DIRECTORY': identity}):
+                    with self.assertRaisesRegex(ValueError, 'HONUA_IDENTITY_DIRECTORY'):
+                        initialize(path)
+                    self.assertFalse((path / '.env').exists())
+                    self.assertFalse((path / 'managed-keys.json').exists())
 
     def test_package_ships_the_agent_guide_from_its_docs_page(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -480,7 +563,7 @@ class ComposeQuickstartTests(QuickstartFixture, unittest.TestCase):
             self.assertEqual(page.split(begin, 1)[1].split(end, 1)[0].strip() + '\n', guide,
                              'The packaged guide must be the published docs page text, not a fork')
             for rule in ('docker compose config --environment', '--no-interpolate', 'configure',
-                         'Never approve your own proposal', 'honua_propose_rollback', 'deploymentRevision'):
+                         'never approve a proposal, including one you filed', 'honua_propose_rollback', 'deploymentRevision'):
                 self.assertIn(rule, guide)
             self.assertNotIn('](', guide, 'Relative docs links do not resolve inside the package')
             self.assertIn('AGENTS.md', (path / 'README.md').read_text())

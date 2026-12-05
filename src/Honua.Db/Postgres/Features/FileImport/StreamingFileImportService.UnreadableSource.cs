@@ -12,7 +12,7 @@ internal sealed partial class StreamingFileImportService
 {
     // Parsers raise these while reading the caller's file, so they describe the data, not the server.
     // Damage below a GeoPackage header (a corrupt feature page) is found only while rows are read.
-    private static bool IsUnreadableSource(Exception exception)
+    internal static bool IsUnreadableSource(Exception exception)
         => exception is InvalidDataException or JsonException or XmlException or FormatException
             or EndOfStreamException or ParseException
             || (exception is SqliteException sqlite && IsDamagedGeoPackage(sqlite));

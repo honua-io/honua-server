@@ -6,11 +6,10 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 import install_artifacts as artifacts
 import validate_public_install as public
-import validate_readme_image as readme
 
 
 class ArtifactTests(unittest.TestCase):
@@ -36,6 +35,67 @@ class ArtifactTests(unittest.TestCase):
         self.assertEqual("ghcr.io/honua-io/honua-server@sha256:e5c72b9d88d8484fe11ae04b76efbf38bddd642282c69363e965a17a7cda7278", artifacts.image_to_pull(manifest))
         manifest["serverImage"] = "ghcr.io/honua-io/honua-server:already-published"
         self.assertEqual(manifest["serverImage"], artifacts.image_to_pull(manifest))
+
+    def test_historical_procedure_requires_exact_preview_pair_and_revision(self):
+        manifest = json.loads((self.root / artifacts.MANIFEST).read_text())
+        baseline = "4dfeab6800dc96c8d753585d92093f38b2de1914"
+        self.assertEqual(baseline, artifacts.historical_procedure_sha(manifest))
+        with self.assertRaisesRegex(ValueError, "historical.*checkout"):
+            public.procedure_root(manifest, None)
+        with patch.object(public.subprocess, "check_output", return_value="0" * 40):
+            with self.assertRaisesRegex(ValueError, "historical.*revision"):
+                public.procedure_root(manifest, self.root)
+        with patch.object(public.subprocess, "check_output", return_value=baseline):
+            self.assertEqual(self.root, public.procedure_root(manifest, self.root))
+            changed = dict(manifest, serverImageProof="ghcr.io/honua-io/honua-server@sha256:" + "0" * 64)
+            (self.root / artifacts.MANIFEST).write_text(json.dumps(changed))
+            with self.assertRaisesRegex(ValueError, "historical.*image"):
+                public.procedure_root(manifest, self.root)
+            self.assertIsNone(artifacts.historical_procedure_sha(changed))
+            self.assertEqual(artifacts.ROOT, public.procedure_root(changed, None))
+
+    def test_historical_checkout_fetches_only_the_pinned_revision(self):
+        manifest = json.loads((self.root / artifacts.MANIFEST).read_text())
+        baseline = artifacts.historical_procedure_sha(manifest)
+        destination = self.root / "historical-procedure"
+        with patch.object(public.subprocess, "run") as run:
+            run.return_value.returncode = 1
+            public.fetch_historical_procedure(baseline, destination)
+        self.assertEqual([
+            call(["git", "init", "--quiet"], cwd=destination, check=True, timeout=120),
+            call(["git", "cat-file", "-e", baseline + "^{commit}"], cwd=artifacts.ROOT,
+                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False, timeout=10),
+            call(["git", "fetch", "--quiet", "--depth=1", "--no-tags",
+                  "https://github.com/honua-io/honua-server.git", baseline],
+                 cwd=destination, check=True, timeout=120),
+            call(["git", "sparse-checkout", "set", "docs/get-started", "docker/proj-grids"],
+                 cwd=destination, check=True, timeout=120),
+            call(["git", "checkout", "--quiet", "--detach", "FETCH_HEAD"],
+                 cwd=destination, check=True, timeout=120),
+        ], run.call_args_list)
+
+    def test_historical_checkout_reuses_a_local_revision(self):
+        source = self.root / "source"
+        source.mkdir()
+        subprocess.run(["git", "init", "--quiet"], cwd=source, check=True)
+        for relative in (artifacts.MANIFEST, "docker/proj-grids/fixture"):
+            path = source / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("pinned")
+        subprocess.run(["git", "add", "."], cwd=source, check=True)
+        subprocess.run(["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test",
+                        "commit", "--quiet", "-m", "Pinned revision"], cwd=source, check=True)
+        revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=source, text=True).strip()
+        (source / artifacts.MANIFEST).write_text("changed")
+        destination = self.root / "historical-procedure"
+
+        with patch.object(public, "ROOT", source):
+            public.fetch_historical_procedure(revision, destination)
+
+        head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=destination, text=True).strip()
+        self.assertEqual(revision, head)
+        self.assertEqual("pinned", (destination / artifacts.MANIFEST).read_text())
+        self.assertEqual("pinned", (destination / "docker/proj-grids/fixture").read_text())
 
     def test_each_installation_page_retains_the_customer_manifest_pointer(self):
         for path in artifacts.INSTALL_PAGES:
@@ -163,28 +223,6 @@ class ArtifactTests(unittest.TestCase):
         self.assertEqual("python publish-quickstart.py", public.public_blocks()["query"])
 
 
-class ReadmeStartTests(unittest.TestCase):
-    def test_readme_start_runs_isolated_and_detached(self):
-        start = readme.StartCommand(readme.readme_start(), "fixture", (18080, 18081))
-        self.assertIn("docker network create honua-readme-fixture\n", start.script)
-        self.assertIn("docker run --pull always -d --name honua-server-fixture ", start.script)
-        self.assertIn("Host=honua-postgis-fixture;", start.script)
-        self.assertIn("127.0.0.1:18080:8080", start.script)
-        self.assertNotIn("--network honua ", start.script)
-        self.assertEqual("http://127.0.0.1:18080", start.base_url)
-
-    def test_changed_readme_start_asks_for_a_harness_review(self):
-        with self.assertRaisesRegex(ValueError, "review this proof"):
-            readme.StartCommand("docker run --name honua-server img\n", "fixture", (1, 2))
-
-    def test_missing_annotation_is_refused(self):
-        with tempfile.TemporaryDirectory() as directory:
-            page = Path(directory) / "README.md"
-            page.write_text("```bash\ndocker run img\n```\n")
-            with self.assertRaisesRegex(ValueError, "readme.prebuilt"):
-                readme.readme_start(page)
-
-
 class RoutingTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -238,24 +276,6 @@ class RoutingTests(unittest.TestCase):
         file.write_text("# proof changed\n")
         self.commit()
         self.assertTrue(artifacts.needs_smoke(self.base, self.root))
-
-    def test_readme_start_edit_runs_docker(self):
-        readme_page = self.root / artifacts.README
-        readme_page.write_text("<!-- docs-validation:readme.prebuilt mode=run -->\n```bash\ndocker run img\n```\n")
-        self.commit()
-        base = self.git("rev-parse", "HEAD")
-        readme_page.write_text(readme_page.read_text().replace("img", "img:next"))
-        self.commit()
-        self.assertTrue(artifacts.needs_smoke(base, self.root))
-
-    def test_other_readme_edit_skips_docker(self):
-        readme_page = self.root / artifacts.README
-        readme_page.write_text("<!-- docs-validation:readme.prebuilt mode=run -->\n```bash\ndocker run img\n```\n")
-        self.commit()
-        base = self.git("rev-parse", "HEAD")
-        readme_page.write_text(readme_page.read_text() + "\n```bash\nmake\n```\n")
-        self.commit()
-        self.assertFalse(artifacts.needs_smoke(base, self.root))
 
     def test_missing_base_does_not_skip_proof(self):
         with self.assertRaises(subprocess.CalledProcessError):

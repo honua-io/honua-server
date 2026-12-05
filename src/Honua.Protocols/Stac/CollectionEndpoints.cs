@@ -142,8 +142,8 @@ internal static class CollectionEndpoints
         {
             StacTelemetry.RecordException(activity, ex);
             StacLog.OperationFailed(logger, ex);
-            return StandardErrorHelpers.CreateInternalServerError(
-                context, "An error occurred while retrieving STAC collections.");
+            return StandardErrorHelpers.CreateReadFailure(
+                context, ex, "An error occurred while retrieving STAC collections.");
         }
     }
 
@@ -209,7 +209,7 @@ internal static class CollectionEndpoints
                     TypeInfo = StacJsonContext.Default.StacCollection,
                     BuildAsync = () => StacMappingService.MapResourceToCollectionAsync(
                         resolvedEntry,
-                        new(featureReader, baseUrl, coordinateTransformService),
+                        new(featureReader, baseUrl, coordinateTransformService) { Http = context },
                         cancellationToken)
                 }).ConfigureAwait(false);
 
@@ -231,8 +231,8 @@ internal static class CollectionEndpoints
         {
             StacTelemetry.RecordException(activity, ex);
             StacLog.OperationFailed(logger, ex);
-            return StandardErrorHelpers.CreateInternalServerError(
-                context, "An error occurred while retrieving the STAC collection.");
+            return StandardErrorHelpers.CreateReadFailure(
+                context, ex, "An error occurred while retrieving the STAC collection.");
         }
     }
 
@@ -376,7 +376,10 @@ internal static class CollectionEndpoints
     {
         var listing = new StacCollectionListing(args.Context, args.Logger);
         var mapping = new StacMappingService.CollectionMappingContext(
-            args.FeatureReader, args.BaseUrl, args.CoordinateTransformService);
+            args.FeatureReader, args.BaseUrl, args.CoordinateTransformService)
+        {
+            Http = args.Context
+        };
         var collections = listing.Complete(await OgcCommonUtilities.ProjectWithLimitedConcurrencyAsync(
             args.Visible,
             (resolved, ct) => listing.MapAsync(resolved, mapping, ct),

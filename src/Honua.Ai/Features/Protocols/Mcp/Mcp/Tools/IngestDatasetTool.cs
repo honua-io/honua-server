@@ -297,7 +297,7 @@ internal sealed partial class IngestDatasetTool : IMcpApprovedReplayTool
         var allowFailover = LicenseGate
             .CheckEntitlement(httpContext.RequestServices, GeocodeTool.FailoverEntitlementKey)
             .IsActive;
-        var sourceSrid = validated.SourceSrid ?? GeocodedSourceSrid;
+        // Geocoders answer in WGS 84; the import keeps geocoded points there whatever sourceSrid says.
         return new CsvImportOptions
         {
             AddressColumn = validated.AddressColumn,
@@ -309,7 +309,7 @@ internal sealed partial class IngestDatasetTool : IMcpApprovedReplayTool
                     var request = new ForwardGeocodeRequest(
                         Query: address,
                         MaxResults: 1,
-                        SpatialReferenceWkid: sourceSrid);
+                        SpatialReferenceWkid: GeocodedSourceSrid);
                     var result = await coordinator
                         .ForwardGeocodeAsync(request, providerName: null, allowFailover, cancellationToken)
                         .ConfigureAwait(false);

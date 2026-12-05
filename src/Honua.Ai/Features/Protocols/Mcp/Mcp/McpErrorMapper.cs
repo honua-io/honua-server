@@ -195,15 +195,7 @@ internal static class McpErrorMapper
 
         GroundingException groundingEx => MapGrounding(groundingEx),
 
-        RasterRenderingUnavailableException renderEx => new McpJsonRpcError
-        {
-            Code = JsonRpcServerError,
-            Message = renderEx.Message,
-            Data = new McpErrorData
-            {
-                Code = Codes.FailedPrecondition
-            }
-        },
+        RasterRenderingUnavailableException or SourceSchemaDriftException => MapFailedPrecondition(ex),
 
         // Must run before InvalidOperationException because transient database failures
         // can arrive wrapped in an InvalidOperationException from data/pool layers.
@@ -247,6 +239,13 @@ internal static class McpErrorMapper
             }
         };
     }
+
+    private static McpJsonRpcError MapFailedPrecondition(Exception exception) => new()
+    {
+        Code = JsonRpcServerError,
+        Message = exception.Message,
+        Data = new McpErrorData { Code = Codes.FailedPrecondition }
+    };
 
     private static McpJsonRpcError MapAdmission(GeoprocessingAdmissionException exception) => new()
     {

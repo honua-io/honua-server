@@ -44,6 +44,10 @@ internal sealed class PostgresOpsNotificationStore(
     // pass can miss a finding another still reports. An episode closes only after no replica has seen it for longer.
     internal static readonly TimeSpan FindingAbsenceGrace = TimeSpan.FromMinutes(10);
 
+    // A subject that reopens within this window continues its closed episode: same episode id, notice
+    // number and next notice time, so a flapping finding still sends at most one Warning a day.
+    internal static readonly TimeSpan EpisodeReopenCoolDown = TimeSpan.FromHours(24);
+
     internal static DateTimeOffset FirstNotice(OpsFindingSeverity severity, DateTimeOffset firstSeen)
         => severity >= OpsFindingSeverity.Critical ? firstSeen : firstSeen + WarningSettle;
 
@@ -148,15 +152,15 @@ internal sealed class PostgresOpsNotificationStore(
                     (source, subject_id, episode_id, first_seen_at, severity, next_notice_at, last_seen_at)
                 VALUES (@source, @subject, @episode, @now, @severity, @first_notice, @now)
                 ON CONFLICT (source, subject_id) DO UPDATE SET
-                    episode_id = CASE WHEN schedule.closed_at IS NOT NULL THEN EXCLUDED.episode_id ELSE schedule.episode_id END,
-                    first_seen_at = CASE WHEN schedule.closed_at IS NOT NULL THEN @now ELSE schedule.first_seen_at END,
-                    notice_number = CASE WHEN schedule.closed_at IS NOT NULL THEN 0 ELSE schedule.notice_number END,
+                    episode_id = CASE WHEN schedule.closed_at <= @reopen_before THEN EXCLUDED.episode_id ELSE schedule.episode_id END,
+                    first_seen_at = CASE WHEN schedule.closed_at <= @reopen_before THEN @now ELSE schedule.first_seen_at END,
+                    notice_number = CASE WHEN schedule.closed_at <= @reopen_before THEN 0 ELSE schedule.notice_number END,
                     next_notice_at = CASE
-                        -- A reopened Warning waits for the settle window and for any notice still pending from an
-                        -- earlier episode's daily cadence, so a flapping alarm sends at most one Warning a day.
-                        WHEN schedule.closed_at IS NOT NULL AND @first_notice > @now
+                        -- A new episode of a Warning waits for the settle window and for any notice still pending
+                        -- from the earlier episode's daily cadence.
+                        WHEN schedule.closed_at <= @reopen_before AND @first_notice > @now
                             THEN GREATEST(@first_notice, schedule.next_notice_at)
-                        WHEN schedule.closed_at IS NOT NULL THEN @first_notice
+                        WHEN schedule.closed_at <= @reopen_before THEN @first_notice
                         WHEN @severity > schedule.severity THEN @now
                         WHEN @severity < schedule.severity THEN @now + interval '24 hours'
                         ELSE schedule.next_notice_at END,
@@ -169,6 +173,7 @@ internal sealed class PostgresOpsNotificationStore(
             command.Parameters.AddWithValue("severity", (int)subject.Severity);
             command.Parameters.AddWithValue("now", now);
             command.Parameters.AddWithValue("first_notice", FirstNotice(subject.Severity, now));
+            command.Parameters.AddWithValue("reopen_before", now - EpisodeReopenCoolDown);
             return await command.ExecuteNonQueryAsync(token).ConfigureAwait(false);
         }, StatementRepeat.SafeToRepeat, cancellationToken);
 

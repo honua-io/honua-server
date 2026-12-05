@@ -74,6 +74,7 @@ public sealed class RedisOffDirectStylePresetHostTests : IAsyncLifetime
 
         _fixture
             .UseEnvironment(Environments.Production)
+            .UseInProcessTestKeyCustody()
             .ConfigureWebHost(builder =>
             {
                 builder.UseSetting("Licensing:Mode", "Disabled");

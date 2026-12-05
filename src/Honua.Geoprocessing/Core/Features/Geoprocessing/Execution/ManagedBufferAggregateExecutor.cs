@@ -17,6 +17,7 @@ internal sealed class ManagedBufferAggregateExecutor(
 {
     internal const string HandledProcessId = "analytics.buffer-aggregate-managed";
     internal const string CountAttribute = "COUNT";
+    private const double MetersPerMeter = 1.0;
 
     protected override string ProcessId => HandledProcessId;
 
@@ -26,8 +27,10 @@ internal sealed class ManagedBufferAggregateExecutor(
         CancellationToken cancellationToken)
     {
         var distance = inputs.ReadDistance();
-        var distanceMeters = distance * inputs.ReadUnitFactor();
-        var sourceSrid = ReadSourceSrid(inputs);
+        var unitFactor = inputs.ReadUnitFactor();
+        var distanceMeters = distance * unitFactor;
+        var declaredSrid = ReadSourceSrid(inputs);
+        var sourceSrid = declaredSrid ?? ResolveInputSrid(source, distance, unitFactor);
         var useGeodesicBuffer = ShouldUseGeodesicBuffer(inputs, distance, sourceSrid);
         var effectiveDistance = useGeodesicBuffer || sourceSrid is not { } projectedSrid
             ? distanceMeters
@@ -51,6 +54,11 @@ internal sealed class ManagedBufferAggregateExecutor(
             if (bufferedGeometry is null || bufferedGeometry.IsEmpty)
             {
                 continue;
+            }
+
+            if (declaredSrid is { } declared)
+            {
+                bufferedGeometry.SRID = declared;
             }
 
             buffered.Add(new BufferedInput(feature, bufferedGeometry, BuildGroupKey(feature, groupByFields)));
@@ -151,11 +159,44 @@ internal sealed class ManagedBufferAggregateExecutor(
         if (sourceSrid is not null && !isGeographicSource)
         {
             throw new TransformInputException(
-                $"'geodesic' buffering needs longitude/latitude input, but 'sourceCrs' EPSG:{sourceSrid} is projected; "
+                $"'geodesic' buffering needs longitude/latitude input, but the input CRS EPSG:{sourceSrid} is projected; "
                 + "omit 'geodesic' to buffer in that CRS's linear unit");
         }
 
         return true;
+    }
+
+    // Without 'sourceCrs' the input's own frame decides the units; an unlabelled input is only
+    // buffered when the distance is already in metres, the one unit that needs no CRS to apply.
+    private static int? ResolveInputSrid(FeatureCollection source, double distance, double unitFactor)
+    {
+        var inputSrids = source
+            .Select(feature => feature.Geometry)
+            .Where(geometry => geometry is { IsEmpty: false })
+            .Select(geometry => geometry!.SRID)
+            .Distinct()
+            .ToList();
+
+        if (inputSrids.Count > 1)
+        {
+            throw new TransformInputException(
+                "the input mixes coordinate systems (SRIDs " + string.Join(", ", inputSrids.Order()) + "); "
+                + "reproject it to one CRS first");
+        }
+
+        if (inputSrids is [> 0 and var inputSrid])
+        {
+            return inputSrid;
+        }
+
+        if (inputSrids.Count == 1 && distance > 0d && Math.Abs(unitFactor - MetersPerMeter) > double.Epsilon)
+        {
+            throw new TransformInputException(
+                "the input has no known coordinate system, so a distance in feet, kilometers or miles cannot be applied; "
+                + "set 'sourceCrs' to the input's EPSG code or give the distance in meters");
+        }
+
+        return null;
     }
 
     private static int? ReadSourceSrid(StepInputReader inputs)

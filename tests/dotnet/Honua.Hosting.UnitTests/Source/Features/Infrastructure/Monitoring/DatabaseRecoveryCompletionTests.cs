@@ -215,6 +215,70 @@ public sealed class DatabaseRecoveryCompletionTests
     }
 
     [UnitTest]
+    public async Task Recovery_WhenCustodyPreflightIsTransient_RetriesBeforeMigrationAndReadiness()
+    {
+        var context = new DegradedStartupContext();
+        context.MarkDegraded(migrationsPending: true, Assembly.GetExecutingAssembly());
+        var steps = new List<string>();
+        using var services = CreateCustodyRecoveryServices(
+            context, steps, new DeferredDatabaseUnavailableException("connection timeout"));
+        using var recovery = Service(context, new MigrationState(), services, new StartupResilienceOptions(), lambda: true);
+
+        (await recovery.TryRecoverOnReadinessProbeAsync(TimeSpan.FromSeconds(5), CancellationToken.None))
+            .Should().BeFalse();
+        steps.Should().Equal("validate custody");
+        context.IsAwaitingDatabase.Should().BeTrue();
+        context.RecoveryFailure.Should().BeNull();
+
+        (await recovery.TryRecoverOnReadinessProbeAsync(TimeSpan.FromSeconds(5), CancellationToken.None))
+            .Should().BeTrue();
+        steps.Should().Equal("validate custody", "validate custody", "migrate", "verify migrated ring");
+        context.IsRecovered.Should().BeTrue();
+    }
+
+    [UnitTest]
+    public async Task Recovery_WhenCustodyPreflightPermanentlyFails_KeepsMigrationAndReadinessBlocked()
+    {
+        var context = new DegradedStartupContext();
+        context.MarkDegraded(migrationsPending: true, Assembly.GetExecutingAssembly());
+        var steps = new List<string>();
+        using var services = CreateCustodyRecoveryServices(
+            context, steps, new InvalidOperationException("The original wrapping key is required."));
+        using var recovery = Service(context, new MigrationState(), services, new StartupResilienceOptions(), lambda: true);
+
+        (await recovery.TryRecoverOnReadinessProbeAsync(TimeSpan.FromSeconds(5), CancellationToken.None))
+            .Should().BeFalse();
+        steps.Should().Equal("validate custody");
+        context.IsAwaitingDatabase.Should().BeTrue();
+        context.RecoveryFailure.Should().NotBeNullOrWhiteSpace();
+    }
+
+    private static ServiceProvider CreateCustodyRecoveryServices(
+        DegradedStartupContext context, List<string> steps, Exception initialFailure)
+    {
+        var runner = Substitute.For<IDatabaseMigrationRunner>();
+        runner.RunMigrationsAsync(Arg.Any<string>(), Arg.Any<Assembly>(), Arg.Any<CancellationToken>())
+            .Returns(_ =>
+            {
+                steps.Add("migrate");
+                return Task.FromResult(DatabaseMigrationResult.Succeeded([]));
+            });
+        return new ServiceCollection()
+            .AddSingleton(runner)
+            .AddSingleton(new DeferredDatabaseRecoveryCheck(() =>
+            {
+                context.IsAwaitingDatabase.Should().BeTrue();
+                steps.Add("verify migrated ring");
+            }))
+            .AddSingleton(new DeferredDatabaseRecoveryCheck(_ =>
+            {
+                steps.Add("validate custody");
+                return steps.Count == 1 ? Task.FromException(initialFailure) : Task.CompletedTask;
+            }, DeferredDatabaseRecoveryStage.PreMigration))
+            .BuildServiceProvider();
+    }
+
+    [UnitTest]
     public async Task Recovery_WhenMigrationHitsLockTimeout_RetriesAndRecoversWhenPeerCompletesAsNoOp()
     {
         var context = new DegradedStartupContext();

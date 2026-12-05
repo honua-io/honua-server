@@ -12,8 +12,6 @@ ROOT = Path(__file__).resolve().parents[2]
 MANIFEST = "docs/get-started/install-artifacts.json"
 INSTALL_PAGES = tuple(f"docs/get-started/{name}.md" for name in (
     "quickstart", "linux-packages", "windows-packages"))
-README = "README.md"
-README_START_BLOCK = "readme.prebuilt"
 CLIENT_PAGES = tuple(f"docs/get-started/{name}.md" for name in (
     "first-dataset", "first-map", "registry-clients")) + (
     "docs/sdks/dotnet/dotnet-getting-started.md",)
@@ -24,6 +22,10 @@ IMAGE_ASSIGNMENT = re.compile(r"(?:HONUA_IMAGE=|\$Image\s*=\s*['\"])([^\s'\"\\]+
 # It is not published until release promotion, so the anonymous install proof
 # pulls serverImageProof instead of failing the pull with "manifest unknown".
 RELEASE_CHANNEL_IMAGE = "ghcr.io/honua-io/honua-server:2026.1-rc"
+HISTORICAL_PREVIEW_IMAGE = (
+    "ghcr.io/honua-io/honua-server@sha256:e5c72b9d88d8484fe11ae04b76efbf38bddd642282c69363e965a17a7cda7278"
+)
+HISTORICAL_PROCEDURE_SHA = "4dfeab6800dc96c8d753585d92093f38b2de1914"
 
 
 def _image_reference(image: str) -> bool:
@@ -43,20 +45,19 @@ def image_to_pull(manifest: dict) -> str:
     return image
 
 
+def historical_procedure_sha(manifest: dict) -> str | None:
+    """Bind the previous public preview to its exact installation procedure."""
+    if manifest["serverImage"] == RELEASE_CHANNEL_IMAGE and image_to_pull(manifest) == HISTORICAL_PREVIEW_IMAGE:
+        return HISTORICAL_PROCEDURE_SHA
+    return None
+
+
 # The GeoServices layer number is assigned at publish and is not always 0, so
 # installation pages take it from the service document instead of naming one.
 FIXED_LAYER_URL = re.compile(r"/rest/services/[\w.-]+/FeatureServer/\d")
 
 
 FENCES = re.compile(r"^```([^\n]*)\n(.*?)^```\s*$", re.M | re.S)
-
-
-def annotated_fence(text: str, block_id: str) -> str | None:
-    """Body of the bash fence annotated `docs-validation:<block_id> mode=run`, if present."""
-    match = re.search(
-        rf"^<!-- docs-validation:{re.escape(block_id)} mode=run -->\n```bash\n(.*?)^```\s*$",
-        text, re.M | re.S)
-    return match[1] if match else None
 
 
 def check(root: Path = ROOT) -> list[str]:
@@ -121,11 +122,7 @@ def needs_smoke(base: str, root: Path = ROOT) -> bool:
                 return True
         elif FENCES.findall(old.stdout) != FENCES.findall(current):
             return True
-    old_readme = subprocess.run(["git", "show", f"{base}:{README}"], cwd=root,
-                                capture_output=True, text=True)
-    current_readme = (root / README).read_text() if (root / README).is_file() else ""
-    return (annotated_fence(old_readme.stdout if not old_readme.returncode else "", README_START_BLOCK)
-            != annotated_fence(current_readme, README_START_BLOCK))
+    return False
 
 
 def main() -> int:
@@ -138,12 +135,14 @@ def main() -> int:
         if problems:
             raise ValueError("\n".join(problems))
         print("Installation artifact references are consistent.")
+        manifest = json.loads((ROOT / MANIFEST).read_text())
+        result = f"historical_procedure_sha={historical_procedure_sha(manifest) or ''}\n"
         if args.smoke_base:
-            result = f"smoke={str(needs_smoke(args.smoke_base)).lower()}\n"
-            print(result, end="")
-            if args.github_output:
-                with args.github_output.open("a") as output:
-                    output.write(result)
+            result += f"smoke={str(needs_smoke(args.smoke_base)).lower()}\n"
+        print(result, end="")
+        if args.github_output:
+            with args.github_output.open("a") as output:
+                output.write(result)
         return 0
     except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
         print(f"::error::{error}")

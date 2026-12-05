@@ -17,9 +17,11 @@ using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.FeatureStore.Abstractions;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Core.Features.Geoprocessing.Raster;
 using Honua.Core.Features.Metadata.Abstractions;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.NlQuery.Services;
 using Honua.Core.Features.Query;
 using Honua.Core.Queries.Filters;
@@ -31,13 +33,22 @@ internal sealed partial class AnalysisContentService(
     IAnalysisContentStore store,
     IMetadataV2GraphProvider metadataV2GraphProvider,
     IQueryProcessor queryProcessor,
-    IFeatureReader featureReader,
+    StorageLayerFeatureReaders layerReaders,
     IGeoprocessingJobService geoprocessingJobService,
     IEnumerable<IExecutionLogStore> logStores,
     TimeProvider timeProvider,
     ILogger<AnalysisContentService> logger,
     ILayerAccessAuthorizer layerAccessAuthorizer)
 {
+    private async Task<IFeatureReader> ResolveLayerReaderAsync(
+        MetadataV2GraphSnapshot? snapshot,
+        int layerId,
+        CancellationToken cancellationToken)
+    {
+        snapshot ??= await metadataV2GraphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
+        return await layerReaders.ResolveAsync(snapshot, layerId, cancellationToken).ConfigureAwait(false);
+    }
+
     private const int DefaultPreviewLimit = 25;
     private const int MaxPreviewLimit = 200;
     private const int DefaultListLimit = 50;
@@ -235,7 +246,8 @@ internal sealed partial class AnalysisContentService(
             var unresolved = false;
             try
             {
-                var layerEstimate = await featureReader.GetEstimatesAsync(layerId, cancellationToken).ConfigureAwait(false);
+                var layerReader = await ResolveLayerReaderAsync(null, layerId, cancellationToken).ConfigureAwait(false);
+                var layerEstimate = await layerReader.GetEstimatesAsync(layerId, cancellationToken).ConfigureAwait(false);
                 layerCount = layerEstimate.EstimatedCount;
                 estimatedInputFeatures = (estimatedInputFeatures ?? 0) + layerEstimate.EstimatedCount;
             }
@@ -454,7 +466,8 @@ internal sealed partial class AnalysisContentService(
 
                 var optimized = queryProcessor.OptimizeQuery(query, resource);
                 var featureQuery = queryProcessor.ToFeatureQuery(optimized, resource);
-                var result = await featureReader.QueryAsync(savedQuery.LayerId, featureQuery, cancellationToken).ConfigureAwait(false);
+                var layerReader = await ResolveLayerReaderAsync(snapshot, savedQuery.LayerId, cancellationToken).ConfigureAwait(false);
+                var result = await layerReader.QueryAsync(savedQuery.LayerId, featureQuery, cancellationToken).ConfigureAwait(false);
 
                 var artifactId = CreatePreviewArtifactId();
                 var binding = new ArtifactBindingRef

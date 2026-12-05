@@ -43,61 +43,74 @@ public sealed class NativeWorkerPublicApiTests(ITestOutputHelper output)
         registration.GetServices<IProcessExecutor>().Should().Contain(e => e.ProcessIds.Contains("pcloud.translate"));
 
         var image = Environment.GetEnvironmentVariable("HONUA_WORKER_IMAGE")!;
-        var fixture = PostgresJobHost.Create();
-        await PostgresJobHost.StartAsync(fixture);
-        await using var nativeWorker = new ContainerBuilder()
-            .WithImage(image)
-            .WithExtraHost(DockerHostAlias, "host-gateway")
-            .WithEnvironment(
-                "ConnectionStrings__DefaultConnection",
-                ConnectionStringReachableFromContainer(fixture.Postgres.ConnectionString))
-            .Build();
+        var fixture = PostgresJobHost.Create().UsePrivateDatabase();
         try
         {
+            await PostgresJobHost.StartAsync(fixture);
+            var networkName = $"honua-native-api-{Guid.NewGuid():N}";
+            await using var network = new NetworkBuilder().WithName(networkName).Build();
+            await network.CreateAsync();
+            await using var kms = await TestAwsKmsContainer.StartKeyRingAsync(networkName);
+            await kms.SeedServingKeyRingAsync(fixture.Postgres);
+            await using var nativeWorker = new ContainerBuilder()
+                .WithImage(image)
+                .WithNetwork(networkName)
+                .WithExtraHost(DockerHostAlias, "host-gateway")
+                .WithEnvironment(
+                    "ConnectionStrings__DefaultConnection",
+                    ConnectionStringReachableFromContainer(fixture.Postgres.ConnectionString))
+                .WithEnvironment(kms.Environment)
+                .WithEnvironment("Licensing__Mode", "Disabled")
+                .WithEnvironment("DOTNET_ENVIRONMENT", "Production")
+                .Build();
             await nativeWorker.StartAsync();
-            output.WriteLine($"Production worker image: {image}");
-
-            using var client = fixture.CreateAdminClient();
-            // Independent CSV input and explicitly specified GeoJSON oracle: a passthrough,
-            // dropped Z, swapped axes, missing row, or changed attribute cannot satisfy this.
-            const string csv = "WKT,name,value\n\"POINT Z (12.25 -4.5 7.75)\",alpha,17\n\"POINT Z (-23.5 8.25 -2.5)\",beta,29\n";
-            var source = Convert.ToBase64String(Encoding.UTF8.GetBytes(csv));
-            var body = $$$"""{"response":"document","inputs":{"source":"{{{source}}}","sourceFormat":"CSV","targetFormat":"GeoJSON"}}""";
-            using var request = new HttpRequestMessage(HttpMethod.Post, "/ogc/processes/processes/gdal.ogr2ogr/execution");
-            request.Headers.Add("Prefer", "respond-async");
-            request.Content = new StringContent(body, Encoding.UTF8, "application/json");
-            using var submit = await client.SendAsync(request);
-            var submitBody = await submit.Content.ReadAsStringAsync();
-            submit.StatusCode.Should().Be(HttpStatusCode.Created, submitBody);
-            using var submitted = JsonDocument.Parse(submitBody);
-            var jobId = submitted.RootElement.GetProperty("jobID").GetString()!;
-            using var terminal = await PollUntilTerminalAsync(client, jobId);
-            terminal.RootElement.GetProperty("status").GetString().Should().Be("successful", terminal.RootElement.GetRawText());
-            using var response = await client.GetAsync($"/ogc/processes/jobs/{jobId}/results");
-            response.StatusCode.Should().Be(HttpStatusCode.OK);
-            using var results = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-            var processOutput = results.RootElement.EnumerateObject().Should().ContainSingle().Which.Value;
-            processOutput.GetProperty("mediaType").GetString().Should().Be("application/geo+json");
-            var collection = processOutput.GetProperty("value");
-            collection.GetProperty("type").GetString().Should().Be("FeatureCollection");
-            var features = collection.GetProperty("features").EnumerateArray().ToArray();
-            features.Should().HaveCount(2);
-            AssertPoint(features, "alpha", "17", [12.25, -4.5, 7.75]);
-            AssertPoint(features, "beta", "29", [-23.5, 8.25, -2.5]);
-        }
-        finally
-        {
             try
+            {
+                output.WriteLine($"Production worker image: {image}");
+                using var client = fixture.CreateAdminClient();
+                await AssertVectorConversionAsync(client);
+            }
+            finally
             {
                 var logs = await nativeWorker.GetLogsAsync();
                 output.WriteLine(logs.Stdout);
                 output.WriteLine(logs.Stderr);
             }
-            finally
-            {
-                await fixture.DisposeAsync();
-            }
         }
+        finally
+        {
+            await fixture.DisposeAsync();
+        }
+    }
+
+    private static async Task AssertVectorConversionAsync(HttpClient client)
+    {
+        // Independent CSV input and explicitly specified GeoJSON oracle: a passthrough,
+        // dropped Z, swapped axes, missing row, or changed attribute cannot satisfy this.
+        const string csv = "WKT,name,value\n\"POINT Z (12.25 -4.5 7.75)\",alpha,17\n\"POINT Z (-23.5 8.25 -2.5)\",beta,29\n";
+        var source = Convert.ToBase64String(Encoding.UTF8.GetBytes(csv));
+        var body = $$$"""{"response":"document","inputs":{"source":"{{{source}}}","sourceFormat":"CSV","targetFormat":"GeoJSON"}}""";
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/ogc/processes/processes/gdal.ogr2ogr/execution");
+        request.Headers.Add("Prefer", "respond-async");
+        request.Content = new StringContent(body, Encoding.UTF8, "application/json");
+        using var submit = await client.SendAsync(request);
+        var submitBody = await submit.Content.ReadAsStringAsync();
+        submit.StatusCode.Should().Be(HttpStatusCode.Created, submitBody);
+        using var submitted = JsonDocument.Parse(submitBody);
+        var jobId = submitted.RootElement.GetProperty("jobID").GetString()!;
+        using var terminal = await PollUntilTerminalAsync(client, jobId);
+        terminal.RootElement.GetProperty("status").GetString().Should().Be("successful", terminal.RootElement.GetRawText());
+        using var response = await client.GetAsync($"/ogc/processes/jobs/{jobId}/results");
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        using var results = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var processOutput = results.RootElement.EnumerateObject().Should().ContainSingle().Which.Value;
+        processOutput.GetProperty("mediaType").GetString().Should().Be("application/geo+json");
+        var collection = processOutput.GetProperty("value");
+        collection.GetProperty("type").GetString().Should().Be("FeatureCollection");
+        var features = collection.GetProperty("features").EnumerateArray().ToArray();
+        features.Should().HaveCount(2);
+        AssertPoint(features, "alpha", "17", [12.25, -4.5, 7.75]);
+        AssertPoint(features, "beta", "29", [-23.5, 8.25, -2.5]);
     }
 
     private static void AssertPoint(JsonElement[] features, string name, string value, double[] coordinates)

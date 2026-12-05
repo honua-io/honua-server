@@ -197,7 +197,7 @@ npx --yes -p @honua/sdk-js@0.5.2 honua query "$HONUA_SERVICE/$HONUA_LAYER_ID" --
 - **`Invalid table name`** — pass a `tableName` of letters, digits and underscores that does not start with a digit.
 - **`Table 'honua_data.hawaii_cities' was not found`** on publish — publish the physical `imported_hawaii_cities` name, not the logical one you imported under.
 - **`could not determine executable to run`** from `npx` — use `-p @honua/sdk-js@0.5.2 honua <command>`.
-- **`Master key not configured`** — set `Security__ConnectionEncryption__MasterKey` to a 32-or-more-character value before saving connection credentials.
+- **Saved connection credentials cannot be read after a restart**. If the instance uses ephemeral protection, recreate the disposable local state. For persistent installations, configure [managed wrapping keys](../guides/deploy/configuration.md#managed-wrapping-keys).
 - **Publishing cannot find the connection** — pass `connection.connection_id` or the name from step 3. The route accepts either.
 - **The collection is missing** — confirm the publish result says `enabled=true`, then run `honua services` and `honua layers "$HONUA_SERVICE"` again.
 

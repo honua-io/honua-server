@@ -8,6 +8,7 @@ using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
+using Honua.Core.Features.Validation.Abstractions;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Models;
 using Microsoft.Extensions.Logging;
@@ -253,24 +254,35 @@ internal static class OgcMapsResourceResolver
     }
 
     public static MetadataV2Service? ResolveOgcApiMapsService(MetadataV2GraphSnapshot snapshot, MetadataV2Object resource, string? tenantId = null)
+        => EnumerateOgcApiMapsPublications(snapshot, resource, tenantId).Select(static source => source.Service).FirstOrDefault();
+
+    // The authorized service's publication bound to the requested storage layer, so a layer published from a
+    // customer's table is drawn from that table under the policy that admitted the request.
+    public static MetadataV2ServiceLayerTriple? ResolveRenderSource(
+        MetadataV2GraphSnapshot snapshot,
+        (int StorageLayerId, MetadataV2Object Resource, MetadataV2Service? Service) layer,
+        string? tenantId)
+        => EnumerateOgcApiMapsPublications(snapshot, layer.Resource, tenantId)
+            .Where(source => string.Equals(source.Service.Metadata.Id, layer.Service?.Metadata.Id, StringComparison.Ordinal)
+                && snapshot.ResolveStorageLayerId(source.Publication, layer.Resource) == layer.StorageLayerId)
+            .Select(source => (MetadataV2ServiceLayerTriple?)(source with { StorageLayerId = layer.StorageLayerId, Snapshot = snapshot }))
+            .FirstOrDefault();
+
+    private static IEnumerable<MetadataV2ServiceLayerTriple> EnumerateOgcApiMapsPublications(
+        MetadataV2GraphSnapshot snapshot,
+        MetadataV2Object resource,
+        string? tenantId)
     {
         foreach (var publication in TenantScopeHelpers.FilterVisiblePublications(
                      snapshot, snapshot.Index.PublicationsByResource[resource.Metadata.Id], tenantId))
         {
-            if (!snapshot.IsRoutable(publication))
+            if (snapshot.IsRoutable(publication) &&
+                snapshot.Index.ServicesById.TryGetValue(publication.ServiceId, out var candidate) &&
+                IsProtocolEnabled(candidate, OgcApiMapsProtocol))
             {
-                continue;
-            }
-            if (!snapshot.Index.ServicesById.TryGetValue(publication.ServiceId, out var candidate))
-            {
-                continue;
-            }
-            if (IsProtocolEnabled(candidate, OgcApiMapsProtocol))
-            {
-                return candidate;
+                yield return new MetadataV2ServiceLayerTriple(candidate, publication, resource);
             }
         }
-        return null;
     }
 
     public static bool IsProtocolEnabled(MetadataV2Service? service, string protocol)

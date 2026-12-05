@@ -72,7 +72,8 @@ internal sealed partial class ExternalPostgisDagSource : IDagFeatureSource
         BindFilterParameters(command, predicate);
 
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
-        var geometryOrdinal = reader.GetOrdinal("__honua_geom_geojson");
+        var geometryOrdinal = reader.GetOrdinal(GeometryGeoJsonAlias);
+        var sridOrdinal = reader.GetOrdinal(GeometrySridAlias);
 
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
@@ -82,10 +83,17 @@ internal sealed partial class ExternalPostgisDagSource : IDagFeatureSource
                 ? null
                 : reader.GetString(geometryOrdinal);
 
+            int? geometrySrid = null;
+            if (!await reader.IsDBNullAsync(sridOrdinal, cancellationToken).ConfigureAwait(false)
+                && reader.GetInt32(sridOrdinal) is > 0 and var srid)
+            {
+                geometrySrid = srid;
+            }
+
             var attributes = new Dictionary<string, object?>(StringComparer.Ordinal);
             for (var i = 0; i < reader.FieldCount; i++)
             {
-                if (i == geometryOrdinal)
+                if (i == geometryOrdinal || i == sridOrdinal)
                 {
                     continue;
                 }
@@ -106,6 +114,7 @@ internal sealed partial class ExternalPostgisDagSource : IDagFeatureSource
             yield return new DagSourceFeature
             {
                 GeometryGeoJson = geometryGeoJson,
+                Srid = geometrySrid,
                 Attributes = attributes
             };
         }
@@ -157,6 +166,9 @@ internal sealed partial class ExternalPostgisDagSource : IDagFeatureSource
             }
         }
     }
+
+    private const string GeometryGeoJsonAlias = "__honua_geom_geojson";
+    private const string GeometrySridAlias = "__honua_geom_srid";
 
     private sealed record SourceTable(string Schema, string Table, string GeometryColumn);
 
@@ -214,7 +226,11 @@ internal sealed partial class ExternalPostgisDagSource : IDagFeatureSource
         // geometry library; the alias is filtered out of the attribute projection.
         sql.Append("SELECT *, ST_AsGeoJSON(\"")
             .Append(sourceTable.GeometryColumn)
-            .Append("\") AS __honua_geom_geojson FROM \"")
+            .Append("\") AS ").Append(GeometryGeoJsonAlias)
+            .Append(", ST_SRID(\"")
+            .Append(sourceTable.GeometryColumn)
+            .Append("\") AS ").Append(GeometrySridAlias)
+            .Append(" FROM \"")
             .Append(sourceTable.Schema)
             .Append("\".\"")
             .Append(sourceTable.Table)

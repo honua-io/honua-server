@@ -7,6 +7,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using FluentAssertions;
+using Honua.TestKit;
 using Npgsql;
 using Xunit;
 using Xunit.Abstractions;
@@ -234,30 +235,24 @@ public sealed class CandidateODataDeltaCertificationTests
 
         private readonly ImageIdentity _image;
         private readonly ITestOutputHelper _output;
-        private readonly string _networkName;
-        private readonly string _postgresContainerName;
-        private readonly string _candidateContainerName;
-        private readonly string _postgresConnectionStringFromHost;
-        private readonly int _candidateHostPort;
+        private readonly CandidateResources _resources;
 
-        private CandidateODataEnvironment(
-            ImageIdentity image,
-            ITestOutputHelper output,
-            string networkName,
-            string postgresContainerName,
-            string candidateContainerName,
-            string postgresConnectionStringFromHost,
-            int candidateHostPort)
+        private CandidateODataEnvironment(ImageIdentity image, ITestOutputHelper output, CandidateResources resources)
         {
             _image = image;
             _output = output;
-            _networkName = networkName;
-            _postgresContainerName = postgresContainerName;
-            _candidateContainerName = candidateContainerName;
-            _postgresConnectionStringFromHost = postgresConnectionStringFromHost;
-            _candidateHostPort = candidateHostPort;
-            HttpClient = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{candidateHostPort.ToString(CultureInfo.InvariantCulture)}") };
+            _resources = resources;
+            HttpClient = new HttpClient
+            {
+                BaseAddress = new Uri($"http://127.0.0.1:{resources.Server.HostPort.ToString(CultureInfo.InvariantCulture)}")
+            };
         }
+
+        private sealed record ContainerNames(string Network, string Postgres, string Candidate);
+
+        private sealed record CandidateResources(ContainerNames Containers, string PostgresConnectionString, CandidateEndpoint Server);
+
+        private sealed record CandidateEndpoint(int HostPort, TestAwsKmsContainer Kms);
 
         public HttpClient HttpClient { get; }
 
@@ -269,6 +264,7 @@ public sealed class CandidateODataDeltaCertificationTests
             var candidateContainerName = $"honua-cod-server-{suffix}";
 
             await Docker.RunCheckedAsync(["network", "create", networkName]);
+            TestAwsKmsContainer? kms = null;
             try
             {
                 await Docker.RunCheckedAsync(
@@ -293,29 +289,25 @@ public sealed class CandidateODataDeltaCertificationTests
                 // a real deployment would; only then seed and activate the V1-to-V2 projection
                 // against the live database, which the running candidate resolves on its very next
                 // request with no restart or cache-invalidation race.
+                kms = await TestAwsKmsContainer.StartAsync(networkName);
                 var candidateHostPort = LoopbackTcpPort.GetFree();
                 await Docker.RunCheckedAsync(
                 [
                     "run", "-d", "--name", candidateContainerName, "--network", networkName,
                     "-p", $"127.0.0.1:{candidateHostPort.ToString(CultureInfo.InvariantCulture)}:{CandidateContainerPort.ToString(CultureInfo.InvariantCulture)}",
-                    "-e", "ASPNETCORE_ENVIRONMENT=Production",
-                    "-e", $"ConnectionStrings__DefaultConnection=Host={postgresContainerName};Port=5432;Database=honua;Username=honua;Password={DatabasePassword}",
-                    "-e", "HONUA_ADMIN_PASSWORD=Candidate-3872-Odata-Delta!admin",
-                    "-e", CandidateServer.KeyRingSecretSetting,
-                    "-e", "Security__ConnectionEncryption__MasterKey=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-                    "-e", "HostValidation__AllowedHosts__0=127.0.0.1",
-                    "-e", "HostValidation__AllowedHosts__1=localhost",
+                    .. CandidateServer.ProductionSettings(
+                        $"Host={postgresContainerName};Port=5432;Database=honua;Username=honua;Password={DatabasePassword}",
+                        "Candidate-3872-Odata-Delta!admin", kms),
                     image.Id
                 ]);
 
                 var env = new CandidateODataEnvironment(
                     image,
                     output,
-                    networkName,
-                    postgresContainerName,
-                    candidateContainerName,
-                    postgresConnectionStringFromHost,
-                    candidateHostPort);
+                    new CandidateResources(
+                        new ContainerNames(networkName, postgresContainerName, candidateContainerName),
+                        postgresConnectionStringFromHost,
+                        new CandidateEndpoint(candidateHostPort, kms)));
                 await env.WaitForCandidateReadyAsync();
 
                 await SeedV1CatalogAsync(postgresConnectionStringFromHost);
@@ -327,12 +319,17 @@ public sealed class CandidateODataDeltaCertificationTests
             {
                 await Docker.RunAsync(["rm", "-f", candidateContainerName]);
                 await Docker.RunAsync(["rm", "-f", postgresContainerName]);
+                if (kms is not null)
+                {
+                    await kms.DisposeAsync();
+                }
+
                 await Docker.RunAsync(["network", "rm", networkName]);
                 throw;
             }
         }
 
-        public Task<NpgsqlConnection> OpenPostgresConnectionAsync() => OpenConnectionAsync(_postgresConnectionStringFromHost);
+        public Task<NpgsqlConnection> OpenPostgresConnectionAsync() => OpenConnectionAsync(_resources.PostgresConnectionString);
 
         private static async Task<NpgsqlConnection> OpenConnectionAsync(string connectionString)
         {
@@ -390,8 +387,8 @@ public sealed class CandidateODataDeltaCertificationTests
 
         public async Task RestartCandidateAsync()
         {
-            _output.WriteLine($"Restarting the candidate container '{_candidateContainerName}'.");
-            await Docker.RunCheckedAsync(["restart", _candidateContainerName]);
+            _output.WriteLine($"Restarting the candidate container '{_resources.Containers.Candidate}'.");
+            await Docker.RunCheckedAsync(["restart", _resources.Containers.Candidate]);
             await WaitForCandidateReadyAsync();
         }
 
@@ -436,7 +433,7 @@ public sealed class CandidateODataDeltaCertificationTests
                 await Task.Delay(TimeSpan.FromSeconds(2));
             }
 
-            throw new TimeoutException($"Candidate container '{_candidateContainerName}' never reached /healthz/ready.");
+            throw new TimeoutException($"Candidate container '{_resources.Containers.Candidate}' never reached /healthz/ready.");
         }
 
         private static async Task WaitForPgReadyAsync(string containerName)
@@ -515,9 +512,10 @@ public sealed class CandidateODataDeltaCertificationTests
         public async ValueTask DisposeAsync()
         {
             HttpClient.Dispose();
-            await Docker.RunAsync(["rm", "-f", _candidateContainerName]);
-            await Docker.RunAsync(["rm", "-f", _postgresContainerName]);
-            await Docker.RunAsync(["network", "rm", _networkName]);
+            await Docker.RunAsync(["rm", "-f", _resources.Containers.Candidate]);
+            await Docker.RunAsync(["rm", "-f", _resources.Containers.Postgres]);
+            await _resources.Server.Kms.DisposeAsync();
+            await Docker.RunAsync(["network", "rm", _resources.Containers.Network]);
         }
     }
 

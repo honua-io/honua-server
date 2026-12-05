@@ -11,12 +11,21 @@ namespace Honua.Alerts;
 
 internal interface ISnsPublisher
 {
-    Task<SnsPublishResult> PublishAsync(
-        string topicArn,
-        string message,
-        string? subject,
-        Dictionary<string, string> attributes,
-        CancellationToken cancellationToken);
+    Task<SnsPublishResult> PublishAsync(SnsMessage message, CancellationToken cancellationToken);
+}
+
+// MessageStructure "json" makes Message a JSON object holding one body per subscription protocol.
+internal sealed record SnsMessage
+{
+    public required string TopicArn { get; init; }
+
+    public required string Message { get; init; }
+
+    public string? Subject { get; init; }
+
+    public Dictionary<string, string> Attributes { get; init; } = [];
+
+    public string? MessageStructure { get; init; }
 }
 
 internal sealed record SnsPublishResult(bool Succeeded, bool Retryable, string? Error);
@@ -32,21 +41,17 @@ internal sealed class AwsSnsPublisher : ISnsPublisher, IDisposable
 
     public void Dispose() => _client.Dispose();
 
-    public async Task<SnsPublishResult> PublishAsync(
-        string topicArn,
-        string message,
-        string? subject,
-        Dictionary<string, string> attributes,
-        CancellationToken cancellationToken)
+    public async Task<SnsPublishResult> PublishAsync(SnsMessage message, CancellationToken cancellationToken)
     {
         // AWS SDK v4 leaves request collections null (AWSConfigs.InitializeCollections is false), so the
         // attribute map is built here rather than filled through the indexer.
         var request = new PublishRequest
         {
-            TopicArn = topicArn,
-            Message = message,
-            Subject = subject,
-            MessageAttributes = attributes.ToDictionary(
+            TopicArn = message.TopicArn,
+            Message = message.Message,
+            Subject = message.Subject,
+            MessageStructure = message.MessageStructure,
+            MessageAttributes = message.Attributes.ToDictionary(
                 static pair => pair.Key,
                 static pair => new MessageAttributeValue
                 {
@@ -117,12 +122,8 @@ internal sealed partial class AwsSnsAlertDeliverySink : IAlertDeliverySink
 
         try
         {
-            var result = await _publisher.PublishAsync(
-                topicArn,
-                alertEvent.PayloadJson,
-                $"Honua Alert: {alertEvent.TriggerType} ({alertEvent.Severity})",
-                AlertDeliveryMetadata.BuildStringAttributes(alertEvent),
-                cancellationToken).ConfigureAwait(false);
+            var result = await _publisher.PublishAsync(SnsAlertMessage.Build(topicArn, alertEvent), cancellationToken)
+                .ConfigureAwait(false);
 
             return new AlertDeliveryResult
             {

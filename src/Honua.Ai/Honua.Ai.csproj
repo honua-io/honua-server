@@ -60,6 +60,7 @@
          Mirrors the honua-devops agent's Bedrock provider. Confined to Honua.Ai so
          Honua.Core / Honua.Hosting / Honua.Server stay SDK-free (CloudSdkIsolationTests). -->
     <PackageReference Include="AWSSDK.BedrockRuntime" />
+    <PackageReference Include="AWSSDK.KeyManagementService" />
     <!-- Microsoft.Extensions.AI abstractions (IChatClient / ChatMessage / ChatResponseUpdate) are
          the provider-neutral chat surface the Studio AI proxy's Bedrock adapter bridges onto. -->
     <PackageReference Include="Microsoft.Extensions.AI" />

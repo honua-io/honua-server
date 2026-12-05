@@ -52,7 +52,7 @@ internal static class PostgresSharedStateRegistration
             provider.GetRequiredService<NpgsqlDataSource>(),
             configuration[SystemSchemaKey])
         {
-            Secrets = provider.GetService<IExecutionJobSecretProtector>() ?? UnprotectedExecutionJobSecrets.Instance,
+            Secrets = provider.GetRequiredService<IExecutionJobSecretProtector>(),
         });
         // One wake signal per store kind, shared by the store that rings it and the loops that wait on it.
         services.TryAddSingleton(typeof(PollWakeSignal<>));
@@ -74,14 +74,12 @@ internal static class PostgresSharedStateRegistration
         services.TryAddSingleton(provider => new PostgresOperationSecretStore(
             provider.GetRequiredService<NpgsqlDataSource>(),
             provider.GetRequiredService<JobStoreDatabase>(),
-            provider.GetRequiredService<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>()));
+            provider.GetRequiredService<ManagedDataProtection>()));
         services.TryAddSingleton<PostgresUniversalProgressStore>();
         services.TryAddSingleton(provider => new PostgresTokenReplayStore(
             provider.GetRequiredService<NpgsqlDataSource>(),
             provider.GetRequiredService<JobStoreDatabase>()));
-        services.TryAddSingleton(provider => new PostgresSecurityTokenStore(
-            provider.GetRequiredService<JobStoreDatabase>(),
-            provider.GetRequiredService<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>()));
+        services.TryAddSingleton<PostgresSecurityTokenStore>();
         services.AddSharedOrLocal<ISecurityTokenStore, PostgresSecurityTokenStore>(static () => new InMemorySecurityTokenStore());
         services.AddSharedOrLocal<IIdempotencyReservationStore, PostgresIdempotencyReservationStore>(
             static () => new InMemoryIdempotencyReservationStore());

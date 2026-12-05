@@ -179,7 +179,7 @@ internal sealed class LayerBufferAggregateExecutor : LayerSourcedFeatureExecutor
 
         var layerId = RequireLayerId(inputs, "layerId");
         var snapshot = await metadataProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
-        var srid = snapshot.ResolveStorageSrid(layerId)
+        var storageSrid = snapshot.ResolveStorageSrid(layerId)
             ?? throw new TransformInputException(
                 $"layer {layerId}'s storage CRS could not be resolved; the layer may not exist or have no relational storage binding.");
 
@@ -195,6 +195,7 @@ internal sealed class LayerBufferAggregateExecutor : LayerSourcedFeatureExecutor
             }
 
             LayerComputationBudget.EnsureTopologyWork(geometry.NumPoints, geometry.NumPoints, maxTopologyWork);
+            var srid = geometry.SRID > 0 ? geometry.SRID : storageSrid;
 
             byte[] bufferedWkb;
             try
@@ -211,6 +212,7 @@ internal sealed class LayerBufferAggregateExecutor : LayerSourcedFeatureExecutor
             }
 
             var buffered = wkbReader.Read(bufferedWkb);
+            buffered.SRID = srid;
             outputVertices += buffered.NumPoints;
             if (maxOutputVertices is { } budget && outputVertices > budget)
             {
