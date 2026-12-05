@@ -37,13 +37,18 @@ internal sealed record ExportFields
     {
         var primary = resource.FindPrimaryIdField();
         var declared = primary is { Type: MetadataV2FieldType.String, Hidden: false } ? primary : null;
-        var field = requested ?? declared?.Name ?? primary?.Name ?? FieldNames.ObjectId;
+        var objectId = primary?.Name ?? FieldNames.ObjectId;
+        var field = string.Equals(requested, objectId, StringComparison.OrdinalIgnoreCase)
+            ? objectId
+            : requested ?? declared?.Name ?? objectId;
         var stable = declared is not null && string.Equals(declared.Name, field, StringComparison.Ordinal);
         return (field, stable);
     }
 
     public static ExportFields Resolve(MetadataV2Object resource, string identityField)
     {
+        var identity = ChooseIdentity(resource, identityField);
+        identityField = identity.Field;
         var geometry = resource.FindPrimaryGeometryField();
         var source = resource.SchemaFields
             .Where(field => field.Type is not (MetadataV2FieldType.Geometry or MetadataV2FieldType.Geography)
@@ -68,7 +73,7 @@ internal sealed record ExportFields
             ParquetFields = parquetFields,
             ObjectIdField = objectIdField,
             IdentityField = identityField,
-            Stable = ChooseIdentity(resource, identityField).Stable
+            Stable = identity.Stable
         };
     }
 

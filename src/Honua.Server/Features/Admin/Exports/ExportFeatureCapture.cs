@@ -152,6 +152,12 @@ internal sealed class ExportFeatureCapture
             throw new ExportException("Export needs features whose geometries cover an area.");
         }
 
+        if (envelope.MinX is not (>= -180 and <= 180) || envelope.MaxX is not (>= -180 and <= 180) ||
+            envelope.MinY is not (>= -90 and <= 90) || envelope.MaxY is not (>= -90 and <= 90))
+        {
+            throw new ExportException("Export needs finite WGS 84 bounds within longitude and latitude limits.");
+        }
+
         return ([envelope.MinX, envelope.MinY, envelope.MaxX, envelope.MaxY], types.ToList());
     }
 }

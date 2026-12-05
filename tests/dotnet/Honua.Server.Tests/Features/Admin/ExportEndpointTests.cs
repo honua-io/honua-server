@@ -143,6 +143,7 @@ public sealed partial class ExportEndpointTests(ExportEndpointTests.ExportHost h
         using (var reader = ArrowParquetTestReader.Open(parquet))
         {
             reader.Schema.Metadata[ExportFeatureCapture.CaptureIdMetadataKey].Should().Be(published.CaptureId);
+            reader.Schema.GetFieldByName("objectid").DataType.Should().BeOfType<Int64Type>();
             reader.Schema.FieldsList.Select(field => field.Name).Should().NotContain(HiddenField);
             reader.ParquetReader.FileMetaData.NumRows.Should().Be(descriptor.Capture.FeatureCount);
         }
@@ -160,15 +161,29 @@ public sealed partial class ExportEndpointTests(ExportEndpointTests.ExportHost h
         metadata["vector_layers"]![0]!["fields"]!.AsObject().Select(field => field.Key).Should().NotContain(HiddenField);
     }
 
-    [IntegrationTest]
+    [IntegrationTheory]
     [Endpoint("POST /api/v1/admin/exports")]
-    public async Task Export_CanonicalServiceId_WritesTextObjectIdentity()
+    [InlineData(null, "objectid")]
+    [InlineData("OBJECTID", "objectid")]
+    [InlineData("parcel_id", "parcel_id")]
+    public async Task Export_CanonicalServiceId_WritesTextObjectIdentity(string? requested, string expected)
     {
         const string serviceId = "svc-test-feature";
+        if (expected == "parcel_id")
+        {
+            _fixture.UpdateV2ResourceSchemaField(WebAppFixture.TestLayerId, new MetadataV2Field
+            {
+                Name = expected,
+                Type = MetadataV2FieldType.BigInteger,
+                SemanticRoles = ["id.primary"]
+            });
+        }
+
         var (status, json) = await RunAsync(new
         {
             source = new { kind = "layer", serviceId, layerId = WebAppFixture.TestLayerId },
             exportId = _exportId,
+            identityField = requested,
             minZoom = 0,
             maxZoom = 0
         });
@@ -178,6 +193,7 @@ public sealed partial class ExportEndpointTests(ExportEndpointTests.ExportHost h
             new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
         var descriptor = await ReadCollectionAsync(published.CollectionKey);
         descriptor.SourceLayer.Service.Should().Be(serviceId);
+        descriptor.Identity.Field.Should().Be(expected);
         var parquet = await ReadBytesAsync(ArtifactKey(published, descriptor.Artifacts.Geoparquet.Href));
         var archive = await ReadBytesAsync(ArtifactKey(published, descriptor.Artifacts.Pmtiles.Href));
 

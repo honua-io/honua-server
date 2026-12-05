@@ -784,7 +784,7 @@ internal sealed partial class TileOperationExecutionCore
             {
                 EnforcedMaskedFields = inputs.MaskedFields,
                 EnforcedSqlFilter = inputs.Filter,
-                TileObjectIdAsText = inputs.ObjectIdAsText
+                TileTextObjectIdField = inputs.TextObjectIdField
             };
         var tileLimits = inputs?.Limits ?? _tileLimits;
 
@@ -873,9 +873,9 @@ internal sealed partial class TileOperationExecutionCore
 
         var layerName = resource?.Metadata.Title ?? resource?.Metadata.Name ?? $"Layer {layerId}";
         var vectorFields = BuildVectorFields(resource);
-        if (inputs?.ObjectIdAsText == true)
+        if (inputs?.TextObjectIdField is { } textObjectIdField)
         {
-            vectorFields[FieldNames.ObjectId] = "string";
+            vectorFields[textObjectIdField] = "string";
         }
 
         var metadata = new PMTilesArchiveMetadata
@@ -1288,7 +1288,7 @@ internal sealed partial class TileOperationExecutionCore
     {
         public SqlFragment? Filter { get; init; }
         public double[]? CapturedBounds { get; init; }
-        public bool ObjectIdAsText { get; init; }
+        public string? TextObjectIdField { get; init; }
     }
 
     private sealed record PMTilesBuildResult

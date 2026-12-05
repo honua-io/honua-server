@@ -731,18 +731,17 @@ internal sealed partial class FeatureQueryBuilder : IFeatureQueryBuilder
             var attributesSelect = budgetStep.OmitAttributes
                 ? null
                 : BuildMaskedAttributesColumn(
-                    MvtAttributeMask(query),
+                    ResolveMaskedFields(query ?? new FeatureQuery()),
                     ref paramIndex,
                     parameters);
 
-            var objectIdSelect = MvtObjectIdSelect(query);
             if (attributesSelect is null)
             {
                 sql.Append(CultureInfo.InvariantCulture, $@"
             SELECT ST_AsMVT(tile, 'layer', $6, 'geom') AS mvt
             FROM (
                 SELECT
-                    {objectIdSelect},
+                    {DatabaseSchema.ObjectIdColumn},
                     {MvtTileBudget.EncodeGeometry(geometryForTile, originalGeometryForTile, new(tileEnvelope, "$6", "$7"))} AS geom
                 FROM {_tableName} f
                 WHERE {DatabaseSchema.LayerIdColumn} = $1");
@@ -753,7 +752,7 @@ internal sealed partial class FeatureQueryBuilder : IFeatureQueryBuilder
             SELECT ST_AsMVT(tile, 'layer', $6, 'geom') AS mvt
             FROM (
                 SELECT
-                    {objectIdSelect},
+                    {DatabaseSchema.ObjectIdColumn},
                     {attributesSelect},
                     {MvtTileBudget.EncodeGeometry(geometryForTile, originalGeometryForTile, new(tileEnvelope, "$6", "$7"))} AS geom
                 FROM {_tableName} f
@@ -888,18 +887,17 @@ internal sealed partial class FeatureQueryBuilder : IFeatureQueryBuilder
             var attributesSelect = budgetStep.OmitAttributes
                 ? null
                 : BuildMaskedAttributesColumn(
-                    MvtAttributeMask(query),
+                    ResolveMaskedFields(query ?? new FeatureQuery()),
                     ref paramIndex,
                     parameters);
 
-            var objectIdSelect = MvtObjectIdSelect(query);
             if (attributesSelect is null)
             {
                 sql.Append(CultureInfo.InvariantCulture, $@"
             SELECT ST_AsMVT(tile, 'layer', $3, 'geom') AS mvt
             FROM (
                 SELECT
-                    {objectIdSelect},
+                    {DatabaseSchema.ObjectIdColumn},
                     {MvtTileBudget.EncodeGeometry(geometryForTile, originalGeometryForTile, new(tileEnvelope, "$3", "$4"))} AS geom
                 FROM {_tableName} f
                 WHERE {DatabaseSchema.LayerIdColumn} = $1");
@@ -910,7 +908,7 @@ internal sealed partial class FeatureQueryBuilder : IFeatureQueryBuilder
             SELECT ST_AsMVT(tile, 'layer', $3, 'geom') AS mvt
             FROM (
                 SELECT
-                    {objectIdSelect},
+                    {DatabaseSchema.ObjectIdColumn},
                     {attributesSelect},
                     {MvtTileBudget.EncodeGeometry(geometryForTile, originalGeometryForTile, new(tileEnvelope, "$3", "$4"))} AS geom
                 FROM {_tableName} f
@@ -937,22 +935,6 @@ internal sealed partial class FeatureQueryBuilder : IFeatureQueryBuilder
             _stringBuilderPool.Return(sql);
         }
     }
-
-    private static HashSet<string> MvtAttributeMask(FeatureQuery? query)
-    {
-        var fields = ResolveMaskedFields(query.GetValueOrDefault());
-        if (query is { TileObjectIdAsText: true })
-        {
-            fields.Add(DatabaseSchema.ObjectIdColumn);
-        }
-
-        return fields;
-    }
-
-    private static string MvtObjectIdSelect(FeatureQuery? query)
-        => query is { TileObjectIdAsText: true }
-            ? $"{DatabaseSchema.ObjectIdColumn}::text AS {DatabaseSchema.ObjectIdColumn}"
-            : DatabaseSchema.ObjectIdColumn;
 
     private static string BuildGeographicTileEnvelope(TileBounds tileBounds)
         => FormattableString.Invariant(

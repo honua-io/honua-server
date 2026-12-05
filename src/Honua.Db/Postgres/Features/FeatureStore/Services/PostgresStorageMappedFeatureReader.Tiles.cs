@@ -225,6 +225,23 @@ internal sealed partial class PostgresStorageMappedFeatureReader : ITileProvider
             : DatumTransformSql.BuildTransformExpression(bufferedEnvelope, _storageSrid, DatumOutputSelection.Inverse(selection), targetSrid);
     }
 
+    private (string Id, string? Attributes) BuildMvtIdentityProjection(SqlBuilder sql, string? attributes, string? field)
+    {
+        var objectId = $"{_primaryKeyColumn}::bigint AS objectid";
+        if (field is null)
+        {
+            return (objectId, attributes);
+        }
+
+        var key = $"{sql.AddParameter(field)}::text";
+        var isCanonical = field.Equals("objectid", StringComparison.OrdinalIgnoreCase);
+        var value = isCanonical ? $"{_primaryKeyColumn}::text"
+            : attributes is { } source ? $"({source} ->> {key})" : "NULL::text";
+        var identity = $"jsonb_build_object({key}, {value}) AS honua_identity";
+        var remaining = attributes is { } json ? $"({json} - {key} - 'objectid')" : null;
+        return (isCanonical ? identity : $"{objectId}, {identity}", remaining);
+    }
+
     private void AppendTileSelectSql(SqlBuilder sql, TileBuildSpec spec, TileGeometryExpressions geom)
     {
         var req = spec.Request;
@@ -232,14 +249,16 @@ internal sealed partial class PostgresStorageMappedFeatureReader : ITileProvider
         var bufferParam = sql.AddParameter(req.TileOptions.TileBuffer);
         var attributes = geom.Step.OmitAttributes ? null : BuildAttributesJsonbExpression(spec.EffectiveQuery, sql);
         var geomSql = MvtTileBudget.EncodeGeometry(geom.GeometryForTile, geom.OriginalGeometryForTile, new(geom.TileEnvelope, extentParam, bufferParam));
-        var objectIdType = spec.EffectiveQuery.TileObjectIdAsText ? "text" : "bigint";
+        var projection = BuildMvtIdentityProjection(
+            sql, attributes, spec.EffectiveQuery.TileTextObjectIdField);
+        attributes = projection.Attributes;
         var attrColumn = attributes is null ? string.Empty : $",\n                        {attributes} AS attributes";
 
         sql.Append(CultureInfo.InvariantCulture, $"""
             SELECT ST_AsMVT(tile, 'layer', {extentParam}, 'geom')
             FROM (
                 SELECT
-                    {_primaryKeyColumn}::{objectIdType} AS objectid{attrColumn},
+                    {projection.Id}{attrColumn},
                     {geomSql} AS geom
                 FROM {BuildFeatureSource(spec.EffectiveQuery, sql)}
             """);

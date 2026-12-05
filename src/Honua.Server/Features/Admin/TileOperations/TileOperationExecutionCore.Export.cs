@@ -5,13 +5,13 @@ using System.Collections.Immutable;
 using System.Globalization;
 using System.Security.Cryptography;
 using Honua.Core.Configuration;
+using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Exports;
 using Honua.Core.Features.Styling.Abstractions;
-using Honua.Core.Features.Shared.Models;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Progress;
 using Honua.Infrastructure.Services;
@@ -107,6 +107,11 @@ internal sealed partial class TileOperationExecutionCore
         }
 
         var reader = await context.Source.ResolveReaderAsync(graphProvider, services, cancellationToken).ConfigureAwait(false);
+        if (reader is not ITileProvider tileProvider)
+        {
+            throw new ExportException("Export requires vector tiles from the managed feature binding.");
+        }
+
         var capture = await ExportFeatureCapture.ReadAsync(
             reader, context.Source.StorageLayerId, context.Fields, cancellationToken).ConfigureAwait(false);
         var limits = services.GetRequiredService<IOptions<LimitsOptions>>().Value;
@@ -115,12 +120,17 @@ internal sealed partial class TileOperationExecutionCore
         var inputs = new PMTilesBuildInputs(extensions, [.. context.Fields.Hidden, .. capture.UndeclaredAttributes], UnbudgetedTileLimits())
         {
             CapturedBounds = capture.Bounds,
-            ObjectIdAsText = context.Fields.UsesObjectIdIdentity &&
-                string.Equals(context.Fields.ObjectIdField, FieldNames.ObjectId, StringComparison.OrdinalIgnoreCase)
+            TextObjectIdField = context.Fields.UsesObjectIdIdentity
+                ? context.Fields.ObjectIdField
+                : null
+        };
+        var capturedSources = new Dictionary<int, TileSource>
+        {
+            [request.LayerId.Value] = new(tileProvider, context.Source.StorageLayerId) { Resource = context.Source.Resource }
         };
         var build = await BuildPMTilesArchiveAsync(
             TileCacheExecutionSpecBuilder.ExportOperation, progress, CapturedTileRequest(request, capture.Bounds),
-            request.LayerId.Value, tileSources, graphProvider, inputs, cancellationToken).ConfigureAwait(false);
+            request.LayerId.Value, capturedSources, graphProvider, inputs, cancellationToken).ConfigureAwait(false);
         if (!build.HasArchive)
         {
             return build.Progress;
