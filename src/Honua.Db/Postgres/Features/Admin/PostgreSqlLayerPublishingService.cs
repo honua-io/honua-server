@@ -381,6 +381,10 @@ internal sealed partial class PostgreSqlLayerPublishingService(
             ("Polygon", "MULTIPOLYGON") => "MultiPolygon",
             _ => geometryType
         };
+        if (isManagedStore)
+        {
+            geometryType = ManagedCopyGeometryType(geometryType);
+        }
 
         var serviceSrid = await ResolveExistingServiceSridAsync(connection, serviceName, cancellationToken)
             .ConfigureAwait(false);
@@ -589,6 +593,12 @@ internal sealed partial class PostgreSqlLayerPublishingService(
                     cancellationToken);
                 Log.LayerMaterialized(_logger, layerId, materializedCount);
 
+                if (storage.IsManagedStore)
+                {
+                    await NormalizeManagedRowsToMultiAsync(
+                        transaction, new ManagedLayerRows(storage.Schema, layerId, effectiveGeometryType), cancellationToken).ConfigureAwait(false);
+                }
+
                 if (managedSchema is not null)
                 {
                     await PrepareManagedCopyAsync(connection, transaction, layerId, managedSchema, primaryKeyColumn!.Name,
@@ -655,7 +665,8 @@ internal sealed partial class PostgreSqlLayerPublishingService(
                     MetadataRevision = metadataMutation?.PersistedGraph.Revision,
                     StorageMode = storage.IsManagedStore ? ManagedStorageModeName : SourceStorageModeName,
                     Capabilities = publicationCapabilities,
-                    Warnings = publishedNames?.Warnings is { Count: > 0 } warnings ? warnings : null
+                    Warnings = publishedNames?.Warnings is { Count: > 0 } warnings ? warnings : null,
+                    InvalidGeometryCheck = validation.Checks.FirstOrDefault(static check => check.Code == "invalid-geometries")
                 };
             }
             catch (MetadataV2GraphConcurrencyException) when (request.ExpectedMetadataRevision is not null)

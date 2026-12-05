@@ -4,20 +4,32 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
 using Honua.Core.Features.Geoprocessing.Abstractions;
+using Honua.Core.Features.Import.Domain;
+using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Queries.Filters;
+using Honua.Db.Postgres.Features.Infrastructure;
+using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using NpgsqlTypes;
 
-using Honua.Db.Postgres.Features.Infrastructure;
 namespace Honua.Db.Postgres.Features.Geoprocessing;
 
-internal sealed partial class PostgresHonuaLayerSink(NpgsqlDataSource dataSource) : IHonuaLayerSink
+internal sealed partial class PostgresHonuaLayerSink(
+    NpgsqlDataSource dataSource,
+    IServiceScopeFactory serviceScopeFactory,
+    PostgresSchemaConfiguration schemaConfiguration) : IHonuaLayerSink
 {
     private const int InsertChunkSize = 5000;
     private const string ReceiptsTableName = "__honua_layer_sink_receipts";
 
     private readonly NpgsqlDataSource _dataSource = dataSource
         ?? throw new ArgumentNullException(nameof(dataSource));
+
+    private readonly IServiceScopeFactory _serviceScopeFactory = serviceScopeFactory
+        ?? throw new ArgumentNullException(nameof(serviceScopeFactory));
+
+    private readonly PostgresSchemaConfiguration _schemaConfiguration = schemaConfiguration
+        ?? throw new ArgumentNullException(nameof(schemaConfiguration));
 
     public async Task<HonuaLayerSinkOutcome> LoadAsync(
         HonuaLayerSinkRequest request,
@@ -42,6 +54,12 @@ internal sealed partial class PostgresHonuaLayerSink(NpgsqlDataSource dataSource
         if (string.IsNullOrWhiteSpace(request.BatchId))
         {
             throw new ArgumentException("BatchId is required for a repeat-safe commit receipt.", nameof(request));
+        }
+
+        if (ImportTargetSchemaPolicy.IsReserved(request.Schema, _schemaConfiguration.MetadataSchemas))
+        {
+            throw new HonuaLayerSinkTargetRefusedException(
+                $"schema '{request.Schema}' is reserved for the server and cannot be a pipeline output.");
         }
 
         try
@@ -71,7 +89,17 @@ internal sealed partial class PostgresHonuaLayerSink(NpgsqlDataSource dataSource
     private async Task<HonuaLayerSinkOutcome> LoadValidatedAsync(LayerSinkLoad load, CancellationToken cancellationToken)
     {
         var request = load.Request;
+        using var scope = _serviceScopeFactory.CreateScope();
+        var serverOwnedTables = scope.ServiceProvider.GetRequiredService<IServerOwnedTableCheck>();
+        if (serverOwnedTables is ServerFeatureTable serverFeatureTable)
+        {
+            // Captured before the writer is rented, so the check on the writer never needs a second lease from this pool.
+            await serverFeatureTable.CaptureAsync(cancellationToken).ConfigureAwait(false);
+        }
+
         await using var connection = await _dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await RefuseServerOwnedTargetAsync(new LayerSinkTarget(connection, request), serverOwnedTables, cancellationToken)
+            .ConfigureAwait(false);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
 
         await EnsureReceiptsTableAsync(connection, transaction, request.Schema, cancellationToken).ConfigureAwait(false);
@@ -100,6 +128,20 @@ internal sealed partial class PostgresHonuaLayerSink(NpgsqlDataSource dataSource
         await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
 
         return new HonuaLayerSinkOutcome(written, request.Schema, request.Table, request.BatchId);
+    }
+
+    private sealed record LayerSinkTarget(NpgsqlConnection Writer, HonuaLayerSinkRequest Request);
+
+    // Checked on the connection that writes, before any DDL, so it judges the exact database the rows would reach.
+    private static async Task RefuseServerOwnedTargetAsync(
+        LayerSinkTarget target, IServerOwnedTableCheck serverOwnedTables, CancellationToken cancellationToken)
+    {
+        var table = new DatabaseTableName(target.Request.Schema, target.Request.Table);
+        if (await serverOwnedTables.IsServerOwnedAsync(target.Writer, table, cancellationToken).ConfigureAwait(false))
+        {
+            throw new HonuaLayerSinkTargetRefusedException(
+                $"'{table.Schema}.{table.Table}' is a server-owned table and cannot be a pipeline output.");
+        }
     }
 
     private static async Task<LayerSinkTable> ResolveTableAsync(
