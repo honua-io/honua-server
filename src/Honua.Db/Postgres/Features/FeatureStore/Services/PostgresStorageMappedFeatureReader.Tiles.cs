@@ -66,6 +66,9 @@ internal sealed partial class PostgresStorageMappedFeatureReader : ITileProvider
                 step => BuildMvtTileSql(spec, step),
                 ExecuteTilePooledAsync)
             {
+                BuildGeometryRetries = request.TileLimits.MaxFeaturesPerTile > 0
+                    ? step => BuildMvtGeometryRetriesSql(spec, step)
+                    : null,
                 HasPointTypmod = effectiveQuery.VersionContext is not { IsDefault: false } &&
                     _resource.ReadGeometryType() == MetadataV2GeometryType.Point
                     ? HasPointTypmodAsync
@@ -270,18 +273,22 @@ internal sealed partial class PostgresStorageMappedFeatureReader : ITileProvider
                 FROM {BuildFeatureSource(spec.EffectiveQuery, sql)}
             """);
 
+        AppendTileFilterAndLimit(sql, spec, geom);
+        sql.Append(CultureInfo.InvariantCulture, " ) AS tile");
+    }
+
+    private void AppendTileFilterAndLimit(SqlBuilder sql, TileBuildSpec spec, TileGeometryExpressions geom)
+    {
         AppendFilter(sql, spec.EffectiveQuery);
         sql.Append(CultureInfo.InvariantCulture,
             $" {BuildWhereJoiner(sql)} {geom.Geometry} && {geom.EnvelopeForFilter} AND ST_Intersects({geom.Geometry}, {geom.EnvelopeForFilter})"
             + $" AND {FiniteGeometrySql.IsFinite(geom.Geometry)}");
 
-        if (req.TileLimits.MaxFeaturesPerTile > 0)
+        if (spec.Request.TileLimits.MaxFeaturesPerTile > 0)
         {
             sql.Append(CultureInfo.InvariantCulture,
-                $" ORDER BY {_primaryKeyColumn} LIMIT {sql.AddParameter(req.TileLimits.MaxFeaturesPerTile)}");
+                $" ORDER BY {_primaryKeyColumn} LIMIT {sql.AddParameter(spec.Request.TileLimits.MaxFeaturesPerTile)}");
         }
-
-        sql.Append(CultureInfo.InvariantCulture, " ) AS tile");
     }
 
     private async Task<PooledTileData?> ExecuteTilePooledAsync(SqlBuilder sql, long maxTileSize, CancellationToken token)

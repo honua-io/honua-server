@@ -12,6 +12,7 @@ internal readonly record struct MvtTileBudgetStep(int Index, double SimplifyScal
 {
     public static MvtTileBudgetStep Full { get; } = new(0, 1d, false);
     public bool IsFull => Index == 0;
+    internal bool IsGeometryRetry => Index >= 2;
 
     public MvtTileBudgetStep? Next() => Index switch
     {
@@ -25,7 +26,10 @@ internal readonly record struct MvtTileBudgetStep(int Index, double SimplifyScal
     };
 }
 
-internal readonly record struct MvtGeometryEncoding(string Envelope, string Extent, string Buffer);
+internal readonly record struct MvtGeometryEncoding(string Envelope, string Extent, string Buffer)
+{
+    internal string Clip(string geometry) => $"ST_AsMVTGeom({geometry}, {Envelope}, {Extent}, {Buffer})";
+}
 
 // SQL fragments for a budget pass. The full pass reproduces the existing simplification
 // rule so a tile that already fits retains its geometry and attributes.
@@ -95,15 +99,12 @@ internal static class MvtTileBudget
     // Keep the original visibility set: simplification must neither add nor remove a feature.
     internal static string EncodeGeometry(string geometrySql, string originalSql, MvtGeometryEncoding encoding)
     {
-        var encoded = $"ST_AsMVTGeom({geometrySql}, {encoding.Envelope}, {encoding.Extent}, {encoding.Buffer})";
-        if (geometrySql == originalSql)
-        {
-            return encoded;
-        }
-
-        var original = $"ST_AsMVTGeom({originalSql}, {encoding.Envelope}, {encoding.Extent}, {encoding.Buffer})";
-        return $"CASE WHEN {original} IS NULL THEN NULL ELSE COALESCE({encoded}, {original}) END";
+        var encoded = encoding.Clip(geometrySql);
+        return geometrySql == originalSql ? encoded : PreserveVisibility(encoded, encoding.Clip(originalSql));
     }
+
+    internal static string PreserveVisibility(string encoded, string original)
+        => $"CASE WHEN {original} IS NULL THEN NULL ELSE COALESCE({encoded}, {original}) END";
 }
 
 // Re-encodes a vector tile with progressively stricter passes until it fits the byte budget.
@@ -116,6 +117,16 @@ internal readonly record struct MvtTileBudgetRead<TQuery>(
     Func<TQuery, long, CancellationToken, Task<PooledTileData?>> Execute)
 {
     internal Func<CancellationToken, Task<bool>>? HasPointTypmod { get; init; }
+
+    internal Func<MvtTileBudgetStep, TQuery>? BuildGeometryRetries { get; init; }
+
+    internal TQuery BuildQuery(MvtTileBudgetStep step)
+        => step.IsGeometryRetry && BuildGeometryRetries is { } buildRetries
+            ? buildRetries(step)
+            : Build(step);
+
+    internal MvtTileBudgetStep? NextStep(MvtTileBudgetStep step)
+        => step.IsGeometryRetry && BuildGeometryRetries is not null ? null : step.Next();
 
     // Simplification cannot shrink a point tile once its optional attributes have been removed.
     internal Task<bool> IsUnsimplifiablePointTileAsync(MvtTileBudgetStep step, CancellationToken cancellationToken)
@@ -160,9 +171,9 @@ internal static class MvtTileBudgetFitter
             PooledTileData? tile;
             try
             {
-                tile = await read.Execute(read.Build(step), read.MaxTileSize, cancellationToken).ConfigureAwait(false);
+                tile = await read.Execute(read.BuildQuery(step), read.MaxTileSize, cancellationToken).ConfigureAwait(false);
             }
-            catch (TileSizeLimitExceededException ex) when (step.Next() is { } next)
+            catch (TileSizeLimitExceededException ex) when (read.NextStep(step) is { } next)
             {
                 if (await read.IsUnsimplifiablePointTileAsync(step, cancellationToken).ConfigureAwait(false))
                 {
@@ -180,7 +191,7 @@ internal static class MvtTileBudgetFitter
             }
 
             tile?.Dispose();
-            step = step.Next() ?? throw (refusal ?? new TileSizeLimitExceededException(-1, read.MaxTileSize));
+            step = read.NextStep(step) ?? throw (refusal ?? new TileSizeLimitExceededException(-1, read.MaxTileSize));
         }
     }
 }

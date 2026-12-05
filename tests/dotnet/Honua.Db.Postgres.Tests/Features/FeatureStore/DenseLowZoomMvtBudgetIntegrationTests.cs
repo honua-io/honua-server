@@ -233,8 +233,8 @@ public sealed partial class DenseLowZoomMvtBudgetIntegrationTests : IAsyncLifeti
     }
 
     [IntegrationTest]
-    public Task GetMvtTile_OverBudgetGenericColumnPublishedAsPoint_TriesEveryEncode()
-        => AssertPointLayerRefusalAsync(expectedReads: 8);
+    public Task GetMvtTile_OverBudgetGenericColumnPublishedAsPoint_SharesGeometryRetries()
+        => AssertPointLayerRefusalAsync(expectedReads: 4);
 
     private async Task AssertPointLayerRefusalAsync(int expectedReads)
     {
