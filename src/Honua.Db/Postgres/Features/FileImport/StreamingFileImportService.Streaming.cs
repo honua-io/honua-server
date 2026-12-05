@@ -56,10 +56,9 @@ internal sealed partial class StreamingFileImportService
         var appendUsesStaging = false;
         try
         {
-            replaceLock = await ImportedDatasetSpatialMetadata.AcquireSessionLockAsync(
+            replaceLock = await ImportedDatasetSpatialMetadata.AcquireImportSessionLockAsync(
                 connection,
-                targetSchema,
-                allowedTableName,
+                (targetSchema, allowedTableName),
                 cancellationToken);
 
             var target = await PrepareImportTargetAsync(

@@ -32,6 +32,8 @@ internal sealed partial class StreamingFileImportService
     private sealed record ShapefileArchiveSource(Stream Stream, string FileName)
     {
         public string? SourceLayer { get; init; }
+
+        public int? SampleRecords { get; init; }
     }
 
     private sealed record GeoPackageScratch(string DirectoryPath, string FilePath);
