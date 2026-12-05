@@ -20,7 +20,7 @@ internal static class StoredSslModeApplier
             || string.IsNullOrWhiteSpace(connection.SecretRef)
             || connection.SslMode < CoreSslMode.Require
             || !IsPostgresFamily(connection.Provider)
-            || !TryParse(connectionString, out var builder))
+            || Parse(connectionString) is not { } builder)
         {
             return connectionString;
         }
@@ -38,17 +38,15 @@ internal static class StoredSslModeApplier
     private static bool IsPostgresFamily(string? provider)
         => DataProviderNames.Normalize(provider) is DataProviderNames.Postgis or DataProviderNames.PostgreSql or DataProviderNames.Redshift;
 
-    private static bool TryParse(string connectionString, out NpgsqlConnectionStringBuilder builder)
+    private static NpgsqlConnectionStringBuilder? Parse(string connectionString)
     {
         try
         {
-            builder = new NpgsqlConnectionStringBuilder(connectionString);
-            return true;
+            return new NpgsqlConnectionStringBuilder(connectionString);
         }
         catch (ArgumentException)
         {
-            builder = null!;
-            return false;
+            return null;
         }
     }
 }

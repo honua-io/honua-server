@@ -479,18 +479,10 @@ internal static partial class SecureConnectionEndpoints
                 }
             }
 
-            // A secret reference is resolved and checked now, as a draft test does, so a connection that
-            // cannot be used is refused here rather than failing later when its tables are opened.
-            if (usesSecretReference)
+            if (usesSecretReference && await RefuseUnusableSecretReferenceAsync(
+                    new DraftConnectionCheck(DraftConnection(request, parsedSslMode), "connection.create", governance), context) is { } refusal)
             {
-                var check = new DraftConnectionCheck(DraftConnection(request, parsedSslMode), "connection.create", governance);
-                var resolution = await ResolveDraftSecretAsync(check, context);
-                var refusal = resolution.Refusal
-                    ?? await RefuseInsecureConnectionStringAsync(check, resolution.ConnectionString!, context);
-                if (refusal is not null)
-                {
-                    return TypedResults.BadRequest(ApiResponse<object>.Failure(refusal));
-                }
+                return TypedResults.BadRequest(ApiResponse<object>.Failure(refusal));
             }
 
             DataConnection connection;

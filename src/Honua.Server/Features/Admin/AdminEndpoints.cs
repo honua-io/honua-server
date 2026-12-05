@@ -211,6 +211,13 @@ internal static class AdminEndpoints
         }
     }
 
+    private static IResult CreateUnusableConnectionProblem(HttpContext context, DataConnectionUnusableException exception)
+        => exception.Reason == ConnectionFailureReason.CredentialsUnreadable
+            ? ProblemDetailsHelpers.CreateAdminProblem(
+                context, StatusCodes.Status503ServiceUnavailable, "Connection credentials unavailable", exception.ClientMessage)
+            : ProblemDetailsHelpers.CreateAdminProblem(
+                context, StatusCodes.Status422UnprocessableEntity, "Connection cannot be used", exception.ClientMessage);
+
     private static IResult CreateTableDiscoveryProblem(HttpContext context, Exception exception)
     {
         if (exception is DataConnectionInactiveException)
@@ -224,17 +231,7 @@ internal static class AdminEndpoints
 
         if (exception is DataConnectionUnusableException unusable)
         {
-            return unusable.Reason == ConnectionFailureReason.CredentialsUnreadable
-                ? ProblemDetailsHelpers.CreateAdminProblem(
-                    context,
-                    StatusCodes.Status503ServiceUnavailable,
-                    "Connection credentials unavailable",
-                    unusable.ClientMessage)
-                : ProblemDetailsHelpers.CreateAdminProblem(
-                    context,
-                    StatusCodes.Status422UnprocessableEntity,
-                    "Connection cannot be used",
-                    unusable.ClientMessage);
+            return CreateUnusableConnectionProblem(context, unusable);
         }
 
         if (exception is ServiceUnavailableException)

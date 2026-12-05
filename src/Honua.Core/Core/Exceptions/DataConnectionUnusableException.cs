@@ -5,7 +5,7 @@ using Honua.Core.Features.Security.Domain;
 
 namespace Honua.Core.Exceptions;
 
-/// <summary>A registered data connection cannot be used for a reason the operator can fix.</summary>
+// A registered data connection cannot be used for a reason the operator can fix.
 public sealed class DataConnectionUnusableException : InvalidOperationException
 {
     public DataConnectionUnusableException()

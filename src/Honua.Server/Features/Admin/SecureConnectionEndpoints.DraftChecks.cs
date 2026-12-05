@@ -45,6 +45,15 @@ internal static partial class SecureConnectionEndpoints
         return new SecretResolution(validator.ApplyStoredSslMode(check.Draft, resolved), null);
     }
 
+    // Create resolves and checks a secret reference as a draft test does, so a connection that cannot be used
+    // is refused before it is stored rather than failing later when its tables are opened.
+    private static async Task<string?> RefuseUnusableSecretReferenceAsync(DraftConnectionCheck check, HttpContext context)
+    {
+        var resolution = await ResolveDraftSecretAsync(check, context);
+        return resolution.Refusal
+            ?? await RefuseInsecureConnectionStringAsync(check, resolution.ConnectionString!, context);
+    }
+
     // Returns the client-safe refusal, after auditing it, or null when the string may be used.
     private static async Task<string?> RefuseInsecureConnectionStringAsync(
         DraftConnectionCheck check, string connectionString, HttpContext context)

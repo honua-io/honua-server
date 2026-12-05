@@ -3,7 +3,7 @@
 
 namespace Honua.Core.Features.Security.Domain;
 
-/// <summary>Why a data connection cannot be used, in terms an operator can act on.</summary>
+// Why a data connection cannot be used, in terms an operator can act on.
 public enum ConnectionFailureReason
 {
     Unknown,
@@ -21,7 +21,7 @@ public enum ConnectionFailureReason
     SecurityPolicy,
 }
 
-/// <summary>The result of testing a data connection, with the failure reason when it is unhealthy.</summary>
+// The result of testing a data connection, with the failure reason when it is unhealthy.
 public sealed record ConnectionTestOutcome
 {
     public static ConnectionTestOutcome Healthy { get; } = new() { IsHealthy = true };
@@ -33,8 +33,8 @@ public sealed record ConnectionTestOutcome
     public static ConnectionTestOutcome Failed(ConnectionFailureReason reason) => new() { FailureReason = reason };
 }
 
-/// <summary>Stable codes and client-safe messages for each connection failure reason.</summary>
-/// <remarks>Messages name no host, address, user or secret, so they can be returned to any admin caller.</remarks>
+// Stable codes and client-safe messages for each connection failure reason.
+// Messages name no host, address, user or secret, so they can be returned to any admin caller.
 public static class ConnectionFailureDescriptions
 {
     public const string HealthyMessage = "Connection is healthy";

@@ -41,12 +41,7 @@ internal static class SecretValueExtractor
                 return connectionString!;
             }
 
-            if (TryBuildConnectionString(root, out connectionString))
-            {
-                return connectionString!;
-            }
-
-            return rawSecret;
+            return BuildConnectionString(root) ?? rawSecret;
         }
         catch (JsonException)
         {
@@ -70,30 +65,21 @@ internal static class SecretValueExtractor
 
     // AWS's JSON form for database secrets: {username, password, host, port, engine, dbname?}. RDS-created secrets
     // omit dbname, and sslmode is optional; without it the connection's own SSL mode applies later.
-    private static bool TryBuildConnectionString(JsonElement root, out string? connectionString)
+    private static string? BuildConnectionString(JsonElement root)
     {
-        connectionString = null;
-        if (root.ValueKind != JsonValueKind.Object)
-        {
-            return false;
-        }
-
-        if (!TryGetStringProperty(root, "username", out var username) ||
+        if (root.ValueKind != JsonValueKind.Object ||
+            !TryGetStringProperty(root, "username", out var username) ||
             !TryGetStringProperty(root, "password", out var password) ||
-            !TryGetStringProperty(root, "host", out var host))
+            !TryGetStringProperty(root, "host", out var host) ||
+            ReadPort(root) is not { } port)
         {
-            return false;
+            return null;
         }
 
         if (!TryGetStringProperty(root, "dbname", out var database) &&
             !TryGetStringProperty(root, "database", out database))
         {
             database = DefaultDatabase;
-        }
-
-        if (!TryGetPort(root, out var port))
-        {
-            return false;
         }
 
         // Build via NpgsqlConnectionStringBuilder so values containing ';' or '='
@@ -108,39 +94,46 @@ internal static class SecretValueExtractor
             Database = database
         };
 
-        if (TryGetStringProperty(root, "sslmode", out var sslMode))
-        {
-            if (!TryParseSslMode(sslMode!, out var parsedSslMode))
-            {
-                return false;
-            }
-
-            builder.SslMode = parsedSslMode;
-        }
-
-        connectionString = builder.ConnectionString;
-        return true;
+        return ApplySecretSslMode(root, builder) ? builder.ConnectionString : null;
     }
 
-    // AWS writes the port as a number; hand-written secrets often quote it.
-    private static bool TryGetPort(JsonElement root, out int port)
+    // False when the secret names an SSL mode that is not one.
+    private static bool ApplySecretSslMode(JsonElement root, NpgsqlConnectionStringBuilder builder)
     {
-        port = DefaultPort;
-        if (!root.TryGetProperty("port", out var property))
+        if (!TryGetStringProperty(root, "sslmode", out var sslMode))
         {
             return true;
         }
 
+        if (ParseSslMode(sslMode!) is not { } parsedSslMode)
+        {
+            return false;
+        }
+
+        builder.SslMode = parsedSslMode;
+        return true;
+    }
+
+    // AWS writes the port as a number; hand-written secrets often quote it. Null when the port is unreadable.
+    private static int? ReadPort(JsonElement root)
+    {
+        if (!root.TryGetProperty("port", out var property))
+        {
+            return DefaultPort;
+        }
+
         return property.ValueKind switch
         {
-            JsonValueKind.Number => property.TryGetInt32(out port),
-            JsonValueKind.String => int.TryParse(property.GetString(), NumberStyles.None, CultureInfo.InvariantCulture, out port),
-            _ => false,
+            JsonValueKind.Number when property.TryGetInt32(out var number) => number,
+            JsonValueKind.String when int.TryParse(property.GetString(), NumberStyles.None, CultureInfo.InvariantCulture, out var quoted) => quoted,
+            _ => null,
         };
     }
 
     // Accepts libpq spellings ("verify-full") as well as Npgsql's ("VerifyFull").
-    private static bool TryParseSslMode(string value, out SslMode sslMode)
-        => Enum.TryParse(value.Replace("-", string.Empty, StringComparison.Ordinal), ignoreCase: true, out sslMode)
-            && Enum.IsDefined(sslMode);
+    private static SslMode? ParseSslMode(string value)
+        => Enum.TryParse<SslMode>(value.Replace("-", string.Empty, StringComparison.Ordinal), ignoreCase: true, out var sslMode)
+            && Enum.IsDefined(sslMode)
+                ? sslMode
+                : null;
 }
