@@ -63,7 +63,7 @@ internal sealed class ExportLayerSource
         }
 
         var layerId = request.LayerId!.Value;
-        var published = PMTilesProxySourceResolver.ResolveForPublish(snapshot, request.ServiceId, layerId)
+        var published = PMTilesProxySourceResolver.ResolveForExport(snapshot, request.ServiceId, layerId)
             ?? throw new ExportException("The export target is not a routable layer of the service.");
 
         if (snapshot.ResolveStorageBinding(published.Publication) is not { } binding

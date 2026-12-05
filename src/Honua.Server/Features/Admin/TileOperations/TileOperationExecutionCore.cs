@@ -1126,7 +1126,7 @@ internal sealed partial class TileOperationExecutionCore
         // vector_layers describe the resource the caller asked for, and only
         // then fall back to the global storage-layer index.
         if (!string.IsNullOrWhiteSpace(request.ServiceId) &&
-            snapshot.FindServiceByNameOrId(request.ServiceId) is { } service)
+            snapshot.FindService(request.ServiceId) is { } service)
         {
             var publication = snapshot.PublicationsForService(service.Metadata.Id)
                 .Where(candidate => candidate.LayerIndex == layerId || snapshot.ResolveStorageLayerId(candidate) == layerId)

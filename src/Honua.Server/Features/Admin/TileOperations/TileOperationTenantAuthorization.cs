@@ -54,7 +54,7 @@ internal static class TileOperationTenantAuthorization
         MetadataV2GraphSnapshot snapshot,
         TileOperationStartRequest request)
     {
-        var service = snapshot.FindServiceByNameOrId(request.ServiceId!);
+        var service = snapshot.FindService(request.ServiceId!);
         if (service is null || !TenantScopeHelpers.IsTenantVisible(context, resource: null, service))
         {
             return false;

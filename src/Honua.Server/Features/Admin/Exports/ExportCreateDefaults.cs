@@ -45,7 +45,7 @@ internal static class ExportCreateDefaults
             return Refuse("Property 'source' needs 'serviceId' and 'layerId'.", StatusCodes.Status400BadRequest);
         }
 
-        var published = PMTilesProxySourceResolver.ResolveForPublish(snapshot, source.ServiceId, source.LayerId.Value);
+        var published = PMTilesProxySourceResolver.ResolveForExport(snapshot, source.ServiceId, source.LayerId.Value);
         if (published is null)
         {
             return Refuse("The source is not a routable Layer of that Service.", StatusCodes.Status404NotFound);

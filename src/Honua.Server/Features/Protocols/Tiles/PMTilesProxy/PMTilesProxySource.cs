@@ -28,18 +28,10 @@ internal static class PMTilesProxySourceResolver
     {
         ArgumentNullException.ThrowIfNull(snapshot);
 
-        if (!string.IsNullOrWhiteSpace(serviceName))
+        if (!string.IsNullOrWhiteSpace(serviceName) &&
+            ResolveServiceLayer(snapshot, snapshot.FindService(serviceName), layerId) is { } named)
         {
-            var service = snapshot.FindServiceByNameOrId(serviceName);
-            if (service is null || !service.IsRoutable())
-            {
-                return null;
-            }
-
-            var publication = FindLayerPublication(snapshot, service.Metadata.Id, layerId);
-            return publication is not null && snapshot.ResolveResource(publication) is { } resource
-                ? new PMTilesPublishedSource(resource, service, publication)
-                : null;
+            return named;
         }
 
         if (!snapshot.Index.ResourcesByStorageLayerId.TryGetValue(layerId, out var resourceByStorage))
@@ -66,6 +58,30 @@ internal static class PMTilesProxySourceResolver
         }
 
         return null;
+    }
+
+    internal static PMTilesPublishedSource? ResolveForExport(
+        MetadataV2GraphSnapshot snapshot,
+        string? serviceId,
+        int layerId)
+        => string.IsNullOrWhiteSpace(serviceId)
+            ? null
+            : ResolveServiceLayer(snapshot, snapshot.FindServiceByNameOrId(serviceId), layerId);
+
+    private static PMTilesPublishedSource? ResolveServiceLayer(
+        MetadataV2GraphSnapshot snapshot,
+        MetadataV2Service? service,
+        int layerId)
+    {
+        if (service is null || !service.IsRoutable())
+        {
+            return null;
+        }
+
+        var publication = FindLayerPublication(snapshot, service.Metadata.Id, layerId);
+        return publication is not null && snapshot.ResolveResource(publication) is { } resource
+            ? new PMTilesPublishedSource(resource, service, publication)
+            : null;
     }
 
     internal static PMTilesPublishedSource? Resolve(
