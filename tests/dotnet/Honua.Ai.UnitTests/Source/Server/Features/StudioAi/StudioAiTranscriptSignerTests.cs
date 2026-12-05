@@ -3,13 +3,17 @@
 
 using System.Security.Cryptography;
 using System.Text.Json;
+using Amazon.KeyManagementService;
+using Amazon.KeyManagementService.Model;
 using FluentAssertions;
+using Honua.Ai.Signing;
 using Honua.Ai.StudioAiProxy;
 using Honua.Ai.StudioAiProxy.Domain;
-using Honua.Ai.Signing;
 using Honua.Tests.Signing;
 using Microsoft.Extensions.Options;
 using NSubstitute;
+using Org.BouncyCastle.Asn1.Nist;
+using Org.BouncyCastle.Asn1.X509;
 
 namespace Honua.Server.Tests.Features.StudioAi;
 
@@ -77,6 +81,62 @@ public sealed class StudioAiTranscriptSignerTests
         canonical[^2] ^= 1;
         LocalMlDsaSigningKey.Verify(key.PublicKey, canonical, Convert.FromBase64String(signed.Signature)).Should().BeFalse(
             "post-signature mutation must invalidate the detached signature");
+    }
+
+    [Fact]
+    public async Task ManagedSigning_LargeTranscriptUsesExternalMuAndVerifiesWithPublicKey()
+    {
+        var local = new LocalMlDsaSigningKey();
+        var publicKey = local.PublicKey;
+        var message = RandomNumberGenerator.GetBytes(8192);
+        var expectedSignature = await local.SignAsync(publicKey, message, CancellationToken.None);
+        var expectedMuInput = new byte[66 + message.Length];
+        Shake256.HashData(publicKey, expectedMuInput.AsSpan(0, 64));
+        message.CopyTo(expectedMuInput.AsSpan(66));
+        var expectedMu = Shake256.HashData(expectedMuInput, 64);
+        var keyInfo = new SubjectPublicKeyInfo(new AlgorithmIdentifier(NistObjectIdentifiers.id_ml_dsa_65), publicKey);
+        using var keyData = new MemoryStream(keyInfo.GetDerEncoded());
+        using var signatureData = new MemoryStream(expectedSignature);
+
+        var client = Substitute.For<IAmazonKeyManagementService>();
+        client.GetPublicKeyAsync(Arg.Is<GetPublicKeyRequest>(request => request.KeyId == LocalMlDsaSigningKey.KeyArn),
+            Arg.Any<CancellationToken>()).Returns(new GetPublicKeyResponse
+        {
+            KeyId = LocalMlDsaSigningKey.KeyArn,
+            KeySpec = KeySpec.ML_DSA_65,
+            KeyUsage = KeyUsageType.SIGN_VERIFY,
+            SigningAlgorithms = [SigningAlgorithmSpec.ML_DSA_SHAKE_256],
+            PublicKey = keyData
+        });
+        client.SignAsync(Arg.Any<SignRequest>(), Arg.Any<CancellationToken>()).Returns(call =>
+        {
+            var request = call.Arg<SignRequest>();
+            request.KeyId.Should().Be(LocalMlDsaSigningKey.KeyArn);
+            request.SigningAlgorithm.Should().Be(SigningAlgorithmSpec.ML_DSA_SHAKE_256);
+            request.MessageType.Should().Be(MessageType.EXTERNAL_MU);
+            request.Message.ToArray().Should().Equal(expectedMu);
+            return new SignResponse
+            {
+                KeyId = LocalMlDsaSigningKey.KeyArn,
+                SigningAlgorithm = SigningAlgorithmSpec.ML_DSA_SHAKE_256,
+                Signature = signatureData
+            };
+        });
+
+        using var managed = new AwsKmsMlDsaSigningKey(LocalMlDsaSigningKey.KeyArn, client);
+        var managedPublicKey = await managed.GetPublicKeyAsync(CancellationToken.None);
+        managedPublicKey.Should().Equal(publicKey);
+        var result = await managed.SignAsync(managedPublicKey, message, CancellationToken.None);
+        result.Should().Equal(expectedSignature);
+
+        client.SignAsync(Arg.Any<SignRequest>(), Arg.Any<CancellationToken>()).Returns(new SignResponse
+        {
+            KeyId = LocalMlDsaSigningKey.KeyArn,
+            SigningAlgorithm = SigningAlgorithmSpec.ML_DSA_SHAKE_256,
+            Signature = null
+        });
+        var signWithoutSignature = () => managed.SignAsync(managedPublicKey, message, CancellationToken.None);
+        await signWithoutSignature.Should().ThrowAsync<InvalidOperationException>();
     }
 
     [Theory]

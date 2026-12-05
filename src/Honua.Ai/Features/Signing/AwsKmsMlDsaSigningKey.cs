@@ -19,8 +19,23 @@ internal interface IManagedMlDsaSigningKey
     Task<byte[]> SignAsync(byte[] publicKey, ReadOnlyMemory<byte> message, CancellationToken cancellationToken);
 }
 
-internal sealed class AwsKmsMlDsaSigningKey(string keyArn, IAmazonKeyManagementService client) : IManagedMlDsaSigningKey, IDisposable
+internal sealed class AwsKmsMlDsaSigningKey : IManagedMlDsaSigningKey, IDisposable
 {
+    private readonly string _keyArn;
+    private readonly IAmazonKeyManagementService _client;
+
+    internal AwsKmsMlDsaSigningKey(string keyArn, IAmazonKeyManagementService client)
+    {
+        _keyArn = keyArn;
+        _client = client;
+    }
+
+    private AwsKmsMlDsaSigningKey(string keyArn, RegionEndpoint region)
+    {
+        _keyArn = keyArn;
+        _client = new AmazonKeyManagementServiceClient(region);
+    }
+
     internal static bool IsKeyArn(string value)
     {
         var parts = value.Split(':');
@@ -44,14 +59,14 @@ internal sealed class AwsKmsMlDsaSigningKey(string keyArn, IAmazonKeyManagementS
         }
 
         var region = RegionEndpoint.GetBySystemName(keyArn.Split(':')[3]);
-        return new AwsKmsMlDsaSigningKey(keyArn, new AmazonKeyManagementServiceClient(region));
+        return new AwsKmsMlDsaSigningKey(keyArn, region);
     }
 
     public async Task<byte[]> GetPublicKeyAsync(CancellationToken cancellationToken)
     {
-        var response = await client.GetPublicKeyAsync(new GetPublicKeyRequest { KeyId = keyArn }, cancellationToken)
+        var response = await _client.GetPublicKeyAsync(new GetPublicKeyRequest { KeyId = _keyArn }, cancellationToken)
             .ConfigureAwait(false);
-        if (!string.Equals(response.KeyId, keyArn, StringComparison.Ordinal)
+        if (!string.Equals(response.KeyId, _keyArn, StringComparison.Ordinal)
             || response.KeySpec != KeySpec.ML_DSA_65
             || response.KeyUsage != KeyUsageType.SIGN_VERIFY
             || response.SigningAlgorithms?.Contains(SigningAlgorithmSpec.ML_DSA_SHAKE_256) != true
@@ -62,7 +77,7 @@ internal sealed class AwsKmsMlDsaSigningKey(string keyArn, IAmazonKeyManagementS
 
         var info = SubjectPublicKeyInfo.GetInstance(Asn1Object.FromByteArray(response.PublicKey.ToArray()));
         var publicKey = info.PublicKey.GetOctets();
-        if (!info.Algorithm.Algorithm.Equals(NistObjectIdentifiers.IdMlDsa65)
+        if (!info.Algorithm.Algorithm.Equals(NistObjectIdentifiers.id_ml_dsa_65)
             || info.Algorithm.Parameters is not null
             || publicKey.Length != MlDsa65.PublicKeySize)
         {
@@ -75,15 +90,15 @@ internal sealed class AwsKmsMlDsaSigningKey(string keyArn, IAmazonKeyManagementS
     public async Task<byte[]> SignAsync(byte[] publicKey, ReadOnlyMemory<byte> message, CancellationToken cancellationToken)
     {
         using var input = new MemoryStream(ComputeExternalMu(publicKey, message.Span), writable: false);
-        var response = await client.SignAsync(new SignRequest
+        var response = await _client.SignAsync(new SignRequest
         {
-            KeyId = keyArn,
+            KeyId = _keyArn,
             SigningAlgorithm = SigningAlgorithmSpec.ML_DSA_SHAKE_256,
             MessageType = MessageType.EXTERNAL_MU,
             Message = input
         }, cancellationToken).ConfigureAwait(false);
         var signature = response.Signature?.ToArray();
-        if (!string.Equals(response.KeyId, keyArn, StringComparison.Ordinal)
+        if (!string.Equals(response.KeyId, _keyArn, StringComparison.Ordinal)
             || response.SigningAlgorithm != SigningAlgorithmSpec.ML_DSA_SHAKE_256
             || signature is null
             || !MlDsa65.Verify(publicKey, message.Span, signature))
@@ -110,5 +125,5 @@ internal sealed class AwsKmsMlDsaSigningKey(string keyArn, IAmazonKeyManagementS
         return representative;
     }
 
-    public void Dispose() => client.Dispose();
+    public void Dispose() => _client.Dispose();
 }
