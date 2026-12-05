@@ -252,7 +252,7 @@ public sealed class McpPromptCatalogTests
             ["source"] = "parcels.geojson",
         }).Messages[0].Content.Text ?? string.Empty;
 
-        text.Should().Contain("register the connection in the Console");
+        text.Should().Contain("ConnectionSecretPrefix").And.Contain("register the connection in the Console");
     }
 
     [UnitTest]

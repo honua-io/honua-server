@@ -34,7 +34,7 @@ public static class RequestSecretReferenceResolverExtensions
         var decision = resolver.Evaluate(reference);
         return decision.IsPermitted
             ? null
-            : $"secretReference: {decision.Reason} Ask a person to register the connection in the Console.";
+            : $"secretReference: {decision.Reason} Use a secret under the install's connection prefix, or ask a person to register the connection in the Console.";
     }
 }
 
