@@ -109,7 +109,11 @@ internal sealed partial class StreamingFileImportService
                 var batchesCommitted = 0;
                 var repairTally = new GeometryRepairTally();
                 var unreadableFeatures = new UnreadableSourceFeatures(_limits);
-                var rowScreen = new SourceRowScreen(new(request, format, sourceSrid) { Limits = _limits }, typedColumnInference);
+                // Collects WKT records that could not be parsed (bad WKT/EWKT, stray header lines, a
+                // truncated multi-line tail). Surfaced as a completion warning so the loss is never silent.
+                var wktGeometryDiagnostics = format == SupportedFileFormat.Wkt ? new WktGeometryDiagnostics() : null;
+                var rowScreen = new SourceRowScreen(
+                    new(request, format, sourceSrid) { Limits = _limits, WktDiagnostics = wktGeometryDiagnostics }, typedColumnInference);
                 var startTime = DateTimeOffset.UtcNow;
                 var sourceRows = 0;
                 var batchSourceRows = new List<int>(_limits.BatchSize);
@@ -127,10 +131,6 @@ internal sealed partial class StreamingFileImportService
                 var sourceIds = new SourceIdColumn(csvGeometryDiagnostics, hadExistingTarget && loadMode != ImportLoadMode.Replace
                     ? await ReadIncompatibleSourceIdAliasesAsync(connection, (targetSchema, allowedTableName), cancellationToken)
                     : []);
-
-                // Collects WKT records that could not be parsed (bad WKT/EWKT, stray header lines, a
-                // truncated multi-line tail). Surfaced as a completion warning so the loss is never silent.
-                var wktGeometryDiagnostics = format == SupportedFileFormat.Wkt ? new WktGeometryDiagnostics() : null;
 
                 var featureStream = ReadImportFeatures(new FeatureReadContext(fileStream, format, loadMode)
                 {
@@ -157,7 +157,8 @@ internal sealed partial class StreamingFileImportService
                         feature.Geometry.SRID = sourceSrid;
                     }
 
-                    batchSourceRows.Add(++sourceRows + unreadableFeatures.Count + rowScreen.Rejected);
+                    sourceRows++;
+                    batchSourceRows.Add(rowScreen.ReleasedRow);
                     sourceIds.Preserve(feature, batchSourceRows[^1], typedColumnInference);
                     ObserveHiddenSourceProperties(feature, hiddenSourceWarnings);
                     batch.Add(feature);
