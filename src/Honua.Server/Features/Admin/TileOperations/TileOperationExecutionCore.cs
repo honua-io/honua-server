@@ -861,6 +861,11 @@ internal sealed partial class TileOperationExecutionCore
         await WriteProgressAsync(current, cancellationToken).ConfigureAwait(false);
 
         var coverage = BuildTileCoverage(writtenCoordinates);
+        if (inputs?.CapturedBounds is [var west, var south, var east, var north])
+        {
+            coverage = new TileCoverage(coverage.MinZoom, coverage.MaxZoom, west, south, east, north);
+        }
+
         var layerName = resource?.Metadata.Title ?? resource?.Metadata.Name ?? $"Layer {layerId}";
         var vectorFields = BuildVectorFields(resource);
 
@@ -1111,7 +1116,7 @@ internal sealed partial class TileOperationExecutionCore
         // vector_layers describe the resource the caller asked for, and only
         // then fall back to the global storage-layer index.
         if (!string.IsNullOrWhiteSpace(request.ServiceId) &&
-            snapshot.FindService(request.ServiceId) is { } service)
+            snapshot.FindServiceByNameOrId(request.ServiceId) is { } service)
         {
             var publication = snapshot.PublicationsForService(service.Metadata.Id)
                 .Where(candidate => candidate.LayerIndex == layerId || snapshot.ResolveStorageLayerId(candidate) == layerId)
@@ -1273,6 +1278,7 @@ internal sealed partial class TileOperationExecutionCore
         TileLimits Limits)
     {
         public SqlFragment? Filter { get; init; }
+        public double[]? CapturedBounds { get; init; }
     }
 
     private sealed record PMTilesBuildResult

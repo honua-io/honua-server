@@ -83,8 +83,7 @@ public static partial class GeoParquetFeatureWriter
             {
                 DisposeWriterOnly();
                 var (emptyStream, _) = CreateEmptyGeoParquet(
-                    encoding.Resource, encoding.Options.ObjectIdFieldName, encoding.Options.ReturnGeometry,
-                    encoding.Options.OutFields, encoding.Options.OutputSrid, encoding.Limits, encoding.Options.FileMetadata);
+                    encoding.Resource, encoding.Options, encoding.Limits);
                 return emptyStream;
             }
 
@@ -240,9 +239,7 @@ public static partial class GeoParquetFeatureWriter
         private void OpenWriterForCurrentSchema()
         {
             var built = BuildSchema(
-                encoding.Resource, encoding.Options.ObjectIdFieldName, encoding.Options.ReturnGeometry,
-                encoding.Options.OutFields, encoding.Options.OutputSrid, _runtimeFields, _geometryTypes,
-                includeCovering: _includeCovering);
+                encoding.Resource, encoding.Options, _runtimeFields, _geometryTypes, includeCovering: _includeCovering);
             _schema = DocumentedSchema(built.schema, new ArtifactNotes
             {
                 FileMetadata = encoding.Options.FileMetadata,

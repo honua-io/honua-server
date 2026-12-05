@@ -95,13 +95,11 @@ public static partial class GeoParquetFeatureWriter
         MetadataV2Object resource,
         GeoParquetStreamEncodingOptions options)
     {
-        var objectIdFieldName = options.ObjectIdFieldName;
         var returnGeometry = options.ReturnGeometry;
         var outputSrid = options.OutputSrid;
         var returnZ = options.ReturnZ;
         var returnM = options.ReturnM;
         var geometryLimits = options.GeometryLimits;
-        var outFields = options.OutFields;
         var logger = options.Logger;
         var encodingLimits = options.EncodingLimits;
         var fileMetadata = options.FileMetadata;
@@ -135,7 +133,7 @@ public static partial class GeoParquetFeatureWriter
         }
         if (features.Length == 0)
         {
-            return CreateEmptyGeoParquet(resource, objectIdFieldName, returnGeometry, outFields, outputSrid, encodingLimits, fileMetadata);
+            return CreateEmptyGeoParquet(resource, options, encodingLimits);
         }
 
         var runtimeFields = DetectRuntimeFields(features, resource);
@@ -167,8 +165,7 @@ public static partial class GeoParquetFeatureWriter
         }
 
         var (schema, fieldsToInclude, resolvedObjectIdFieldName, geometryColumnName, bboxColumnName) = BuildSchema(
-            resource, objectIdFieldName, returnGeometry, outFields, outputSrid,
-            runtimeFields, geometryTypes, includeCovering: includeCovering);
+            resource, options, runtimeFields, geometryTypes, includeCovering: includeCovering);
         schema = DocumentedSchema(schema, new ArtifactNotes
         {
             FileMetadata = fileMetadata,
@@ -283,21 +280,17 @@ public static partial class GeoParquetFeatureWriter
 
     private static (Stream response, string contentType) CreateEmptyGeoParquet(
         MetadataV2Object resource,
-        string objectIdFieldName,
-        bool returnGeometry,
-        string[]? outFields,
-        int? outputSrid,
-        GeoParquetLimits encodingLimits,
-        IReadOnlyDictionary<string, string>? fileMetadata)
+        GeoParquetStreamEncodingOptions options,
+        GeoParquetLimits encodingLimits)
     {
         var (schema, _, _, _, _) = BuildSchema(
-            resource, objectIdFieldName, returnGeometry, outFields, outputSrid, isEmpty: true);
+            resource, options, isEmpty: true);
 
-        var includeGeometry = returnGeometry && resource.HasGeometry();
+        var includeGeometry = options.ReturnGeometry && resource.HasGeometry();
         return (WriteArrowParquet(
             DocumentedSchema(schema, new ArtifactNotes
             {
-                FileMetadata = fileMetadata,
+                FileMetadata = options.FileMetadata,
                 Limits = encodingLimits,
                 RowOrder = encodingLimits.OrderByBboxHilbert && includeGeometry ? HilbertBboxCenterOrder : SourceOrder,
             }),
@@ -325,15 +318,14 @@ public static partial class GeoParquetFeatureWriter
 
     private static (Schema schema, List<MetadataV2Field> fieldsToInclude, string objectIdFieldName, string geometryColumnName, string bboxColumnName) BuildSchema(
         MetadataV2Object resource,
-        string objectIdFieldName,
-        bool returnGeometry,
-        string[]? outFields,
-        int? outputSrid,
+        GeoParquetStreamEncodingOptions options,
         IReadOnlyList<(string name, IArrowType type)>? runtimeFields = null,
         IReadOnlyCollection<string>? geometryTypes = null,
         bool isEmpty = false,
         bool includeCovering = true)
     {
+        var objectIdFieldName = options.ObjectIdFieldName;
+        var outFields = options.OutFields;
         var resolvedFields = ResolveSelectedFields(resource, objectIdFieldName, outFields);
 
         var fieldsToInclude = resolvedFields
@@ -342,7 +334,7 @@ public static partial class GeoParquetFeatureWriter
 
         var schemaFields = new List<Field>
         {
-            new Field(objectIdFieldName, new Int64Type(), false)
+            new Field(objectIdFieldName, options.WriteObjectIdAsText ? StringType.Default : Int64Type.Default, false)
         };
 
 
@@ -375,20 +367,20 @@ public static partial class GeoParquetFeatureWriter
         }
         var geometryColumnName = AllocateGeneratedColumnName(GeometryColumnName, occupiedNames);
         var bboxColumnName = AllocateGeneratedColumnName(BboxColumnName, occupiedNames);
-        if (returnGeometry && resource.HasGeometry())
+        if (options.ReturnGeometry && resource.HasGeometry())
         {
             schemaFields.Insert(1, new Field(geometryColumnName, new BinaryType(), true));
         }
 
         // GeoParquet 1.1 covering bbox column. Declared last so attribute/runtime ordering stays
         // stable; the `geo` metadata `covering` maps xmin/ymin/xmax/ymax onto this struct.
-        if (includeCovering && returnGeometry && resource.HasGeometry())
+        if (includeCovering && options.ReturnGeometry && resource.HasGeometry())
         {
             schemaFields.Add(new Field(bboxColumnName, CreateBboxStructType(), nullable: true));
         }
 
         var schema = new Schema(schemaFields, BuildGeoParquetMetadata(
-            resource, returnGeometry, outputSrid, geometryTypes, isEmpty, geometryColumnName, bboxColumnName, includeCovering));
+            resource, options.ReturnGeometry, options.OutputSrid, geometryTypes, isEmpty, geometryColumnName, bboxColumnName, includeCovering));
         return (schema, fieldsToInclude, objectIdFieldName, geometryColumnName, bboxColumnName);
     }
 
@@ -678,7 +670,9 @@ public static partial class GeoParquetFeatureWriter
         {
             if (field.Name == objectIdFieldName)
             {
-                arrays.Add(BuildObjectIdArray(features, objectIdFieldName));
+                arrays.Add(field.DataType is StringType
+                    ? BuildTextObjectIdArray(features, objectIdFieldName)
+                    : BuildObjectIdArray(features, objectIdFieldName));
             }
             else if (field.Name == geometryColumnName && returnGeometry && geometryArray != null)
             {
@@ -704,6 +698,22 @@ public static partial class GeoParquetFeatureWriter
 
         return arrays.ToArray();
     }
+
+    private static StringArray BuildTextObjectIdArray(ImmutableArray<Feature> features, string objectIdFieldName)
+    {
+        var builder = new StringArray.Builder();
+        foreach (var feature in features)
+        {
+            builder.Append(ResolveTextObjectIdValue(feature, objectIdFieldName));
+        }
+
+        return builder.Build();
+    }
+
+    public static string ResolveTextObjectIdValue(Feature feature, string objectIdFieldName)
+        => feature.Attributes.TryGetValue(objectIdFieldName, out var attribute)
+            ? Convert.ToString(attribute, CultureInfo.InvariantCulture) ?? string.Empty
+            : feature.Id.ToString(CultureInfo.InvariantCulture);
 
     private static Int64Array BuildObjectIdArray(ImmutableArray<Feature> features, string objectIdFieldName)
     {

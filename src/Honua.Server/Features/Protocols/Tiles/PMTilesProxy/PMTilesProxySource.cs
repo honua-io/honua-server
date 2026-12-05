@@ -28,16 +28,18 @@ internal static class PMTilesProxySourceResolver
     {
         ArgumentNullException.ThrowIfNull(snapshot);
 
-        if (!string.IsNullOrWhiteSpace(serviceName) &&
-            snapshot.FindService(serviceName) is { } named &&
-            named.IsRoutable())
+        if (!string.IsNullOrWhiteSpace(serviceName))
         {
-            var publication = FindLayerPublication(snapshot, named.Metadata.Id, layerId);
-            if (publication is not null &&
-                snapshot.ResolveResource(publication) is { } resource)
+            var service = snapshot.FindServiceByNameOrId(serviceName);
+            if (service is null || !service.IsRoutable())
             {
-                return new PMTilesPublishedSource(resource, named, publication);
+                return null;
             }
+
+            var publication = FindLayerPublication(snapshot, service.Metadata.Id, layerId);
+            return publication is not null && snapshot.ResolveResource(publication) is { } resource
+                ? new PMTilesPublishedSource(resource, service, publication)
+                : null;
         }
 
         if (!snapshot.Index.ResourcesByStorageLayerId.TryGetValue(layerId, out var resourceByStorage))

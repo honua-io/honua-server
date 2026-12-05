@@ -111,7 +111,10 @@ internal sealed partial class TileOperationExecutionCore
         var limits = services.GetRequiredService<IOptions<LimitsOptions>>().Value;
         var extensions = ExportMetadata(context.Run);
         var parquet = capture.EncodeGeoParquet(context.Source.Resource, context.Fields, limits, extensions);
-        var inputs = new PMTilesBuildInputs(extensions, [.. context.Fields.Hidden, .. capture.UndeclaredAttributes], UnbudgetedTileLimits());
+        var inputs = new PMTilesBuildInputs(extensions, [.. context.Fields.Hidden, .. capture.UndeclaredAttributes], UnbudgetedTileLimits())
+        {
+            CapturedBounds = capture.Bounds
+        };
         var build = await BuildPMTilesArchiveAsync(
             TileCacheExecutionSpecBuilder.ExportOperation, progress, CapturedTileRequest(request, capture.Bounds),
             request.LayerId.Value, tileSources, graphProvider, inputs, cancellationToken).ConfigureAwait(false);

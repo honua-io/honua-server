@@ -146,9 +146,39 @@ public sealed partial class ExportEndpointTests(ExportEndpointTests.ExportHost h
 
         var archive = await ReadBytesAsync(ArtifactKey(published, descriptor.Artifacts.Pmtiles.Href));
         var header = PMTilesHeader.ReadFrom(archive);
+        double[] archiveBounds =
+        [
+            header.MinLonE7 / 1e7, header.MinLatE7 / 1e7,
+            header.MaxLonE7 / 1e7, header.MaxLatE7 / 1e7
+        ];
+        archiveBounds.Should().Equal(descriptor.Bounds, (actual, expected) => Math.Abs(actual - expected) <= 1e-7);
         var metadata = JsonNode.Parse(ArchiveMetadata(archive, header))!;
         metadata[ExportFeatureCapture.CaptureIdMetadataKey]!.GetValue<string>().Should().Be(published.CaptureId);
         metadata["vector_layers"]![0]!["fields"]!.AsObject().Select(field => field.Key).Should().NotContain(HiddenField);
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/exports")]
+    public async Task Export_CanonicalServiceId_WritesTextObjectIdentity()
+    {
+        const string serviceId = "svc-test-feature";
+        var (status, json) = await RunAsync(new
+        {
+            source = new { kind = "layer", serviceId, layerId = WebAppFixture.TestLayerId },
+            exportId = _exportId,
+            minZoom = 0,
+            maxZoom = 0
+        });
+        using var completed = json!;
+        status.Should().Be(OperationStatus.Completed, Property(completed.RootElement, "errorMessage").ToString());
+        var published = Property(completed.RootElement, "publishedExportVersion").Deserialize<PublishedExportVersion>(
+            new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+        var descriptor = await ReadCollectionAsync(published.CollectionKey);
+        descriptor.SourceLayer.Service.Should().Be(serviceId);
+        var parquet = await ReadBytesAsync(ArtifactKey(published, descriptor.Artifacts.Geoparquet.Href));
+        using var reader = ArrowParquetTestReader.Open(parquet);
+        reader.Schema.FieldsList.Single(field => field.Name == descriptor.Identity.Field)
+            .DataType.Should().BeOfType<Apache.Arrow.Types.StringType>();
     }
 
     [IntegrationTest]

@@ -99,6 +99,12 @@ revision rather than transferring the old decision.
 
 - **Approval denied:** verify the environment, interactive sign-in, and approval
   grant. Adding scopes to an API key does not create a human session.
+- **Approval link returns 404:** open the Console for the server that issued the
+  proposal, sign in, and find the returned proposal ID in the Inbox. For a
+  Console mounted at `/console/`, configure `Mcp:ApprovalConsoleUrl` with that
+  mount path. The static host must serve the Console app for direct navigation
+  to `/console/inbox?proposalId=…`. Confirm the signed-in Inbox shows the
+  expected proposal and revision before deciding.
 - **Requester approval refused:** check that the installation includes the
   one-human model. Older separation-of-duties behavior needs the coordinated
   upgrade; do not create a second identity as a workaround.

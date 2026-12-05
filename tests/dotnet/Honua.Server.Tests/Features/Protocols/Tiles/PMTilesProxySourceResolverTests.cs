@@ -213,16 +213,27 @@ public sealed class PMTilesProxySourceResolverTests
         }).Should().BeNull();
     }
 
-    [UnitTest]
-    public async Task ResolveForPublish_NamedService_BindsThatServicesLayer()
+    [UnitTheory]
+    [InlineData("parcels")]
+    [InlineData("svc-parcels")]
+    public async Task ResolveForPublish_ServiceAddress_BindsThatServicesLayer(string service)
     {
         var snapshot = await SnapshotAsync(SampleGraph());
 
-        var source = PMTilesProxySourceResolver.ResolveForPublish(snapshot, "parcels", 0);
+        var source = PMTilesProxySourceResolver.ResolveForPublish(snapshot, service, 0);
 
         source.Should().NotBeNull();
         source!.Service.Metadata.Id.Should().Be("svc-parcels");
         source.Publication.Metadata.Id.Should().Be("pub-parcels");
+    }
+
+    [UnitTest]
+    public async Task ResolveForPublish_UnknownService_DoesNotUseStorageLayerFallback()
+    {
+        var snapshot = await SnapshotAsync(SharedLayerGraph());
+
+        PMTilesProxySourceResolver.ResolveForPublish(snapshot, null, 0).Should().NotBeNull();
+        PMTilesProxySourceResolver.ResolveForPublish(snapshot, "unknown", 0).Should().BeNull();
     }
 
     private static Dictionary<string, string> StampedMetadata() => new()
