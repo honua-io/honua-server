@@ -1,4 +1,6 @@
-# Client Certification Fixture Contract (2026.1)
+# Client Compatibility Test Fixture Contract (2026.1)
+
+> These pages record tested compatibility with third-party clients. Honua makes no certification claim for any client; "certification" in identifiers and file names names the test program, not a claim.
 
 This is the prose half of the frozen 2026.1 client-certification fixture, server-configuration,
 and auth-policy contract. Its machine-readable half is
@@ -302,7 +304,7 @@ is `spec-owned-fixture`.
 
 ## 10. Scope fence
 
-Exhaustive geometry, schema, raster, topography, cloud-native, and 3D fixture depth is 2026.2
+Exhaustive geometry, schema, raster, topography, cloud-native, and 3D fixture depth is 2027.1
 expansion work owned by [honua-server#3435](https://github.com/honua-io/honua-server/issues/3435).
 Its absence is recorded here as governed gaps and must not block the 2026.1 core.
 

@@ -4125,7 +4125,7 @@
   ],
   "outOfScope": {
     "issue": "https://github.com/honua-io/honua-server/issues/3435",
-    "statement": "Exhaustive geometry, schema, raster, topography, cloud-native, and 3D fixture depth is 2026.2 expansion work tracked by honua-server#3435. Its absence is recorded here as governed gaps and must not block the 2026.1 core.",
+    "statement": "Exhaustive geometry, schema, raster, topography, cloud-native, and 3D fixture depth is 2027.1 expansion work tracked by honua-server#3435. Its absence is recorded here as governed gaps and must not block the 2026.1 core.",
     "dimensions": [
       "exhaustive-geometry",
       "exhaustive-schema",

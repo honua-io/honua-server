@@ -1,4 +1,6 @@
-# Cross-Client Certification Matrix
+# Cross-Client Compatibility Test Matrix
+
+> These pages record tested compatibility with third-party clients. Honua makes no certification claim for any client; "certification" in identifiers and file names names the test program, not a claim.
 
 This matrix defines the shared certification vocabulary for cross-client interoperability testing. It establishes a common core of test cases that all client lanes must address, plus lane-specific extensions.
 
