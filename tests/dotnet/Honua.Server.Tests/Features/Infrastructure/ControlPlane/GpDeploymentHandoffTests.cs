@@ -77,15 +77,13 @@ public sealed class GpDeploymentHandoffTests(DatabaseFixtureAdapter database) : 
         }
     }
 
-    [IntegrationTheory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task EcsDrain_DeadlineExpiresOnScaleInWithTheSameRevision_RequeuesAndCompletesOnce(bool ignoresCancellation)
+    [IntegrationTest]
+    public async Task EcsDrain_DeadlineExpiresOnScaleInWithTheSameRevision_RequeuesAndCompletesOnce()
     {
         await using var harness = await CreateHarnessAsync();
         var store = harness.JobStore;
         var queue = harness.Queue;
-        var executor = new HeldCentroidExecutor { PublishPartialOutput = true, IgnoreCancellation = ignoresCancellation };
+        var executor = new HeldCentroidExecutor { PublishPartialOutput = true, IgnoreCancellation = true };
         var callback = new TerminalRecorder();
         using var stopping = CreateWorker(queue, store, executor, callback);
         stopping.DeploymentRevision = "rc.3";

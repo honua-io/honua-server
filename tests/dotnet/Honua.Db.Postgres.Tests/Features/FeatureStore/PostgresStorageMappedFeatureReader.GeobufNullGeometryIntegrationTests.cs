@@ -69,26 +69,24 @@ public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsInte
         private static List<(int Field, ulong Value, byte[]? Payload)> Fields(byte[] data)
         {
             var fields = new List<(int, ulong, byte[]?)>();
-            var position = 0;
-            while (position < data.Length)
+            var cursor = new ProtobufCursor(data);
+            while (!cursor.AtEnd)
             {
-                var key = ReadVarint(data, ref position);
+                var key = cursor.ReadVarint();
                 var field = (int)(key >> 3);
                 switch ((int)(key & 7))
                 {
                     case 0:
-                        fields.Add((field, ReadVarint(data, ref position), null));
+                        fields.Add((field, cursor.ReadVarint(), null));
                         break;
                     case 2:
-                        var length = (int)ReadVarint(data, ref position);
-                        fields.Add((field, 0, data[position..(position + length)]));
-                        position += length;
+                        fields.Add((field, 0, cursor.ReadBytes((int)cursor.ReadVarint())));
                         break;
                     case 1:
-                        position += 8;
+                        cursor.Skip(8);
                         break;
                     case 5:
-                        position += 4;
+                        cursor.Skip(4);
                         break;
                     default:
                         throw new InvalidDataException($"Unexpected protobuf wire type in field {field}.");
@@ -97,13 +95,20 @@ public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsInte
 
             return fields;
         }
+    }
 
-        private static ulong ReadVarint(byte[] data, ref int position)
+    private sealed class ProtobufCursor(byte[] data)
+    {
+        private int _position;
+
+        public bool AtEnd => _position >= data.Length;
+
+        public ulong ReadVarint()
         {
             ulong value = 0;
             for (var shift = 0; ; shift += 7)
             {
-                var next = data[position++];
+                var next = data[_position++];
                 value |= (ulong)(next & 0x7F) << shift;
                 if ((next & 0x80) == 0)
                 {
@@ -111,5 +116,14 @@ public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsInte
                 }
             }
         }
+
+        public byte[] ReadBytes(int length)
+        {
+            var bytes = data[_position..(_position + length)];
+            _position += length;
+            return bytes;
+        }
+
+        public void Skip(int length) => _position += length;
     }
 }

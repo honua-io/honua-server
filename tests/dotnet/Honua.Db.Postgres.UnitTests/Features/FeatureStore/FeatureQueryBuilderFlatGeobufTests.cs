@@ -39,14 +39,17 @@ public sealed class FeatureQueryBuilderFlatGeobufTests
     }
 
     [Theory]
-    [InlineData(false, false, "'GEOMETRYCOLLECTION EMPTY'::geometry")]
-    [InlineData(true, false, "'GEOMETRYCOLLECTION Z EMPTY'::geometry")]
-    [InlineData(true, true, "'GEOMETRYCOLLECTION ZM EMPTY'::geometry")]
-    public void BuildSelectGeobufQuery_RowWithoutGeometry_IsEncodedWithTheLayerDimensions(bool hasZ, bool hasM, string empty)
+    [InlineData("XY", "'GEOMETRYCOLLECTION EMPTY'::geometry")]
+    [InlineData("XYZ", "'GEOMETRYCOLLECTION Z EMPTY'::geometry")]
+    [InlineData("XYZM", "'GEOMETRYCOLLECTION ZM EMPTY'::geometry")]
+    public void BuildSelectGeobufQuery_RowWithoutGeometry_IsEncodedWithTheLayerDimensions(string dimensions, string empty)
     {
         var queryBuilder = new FeatureQueryBuilder(
             new DefaultObjectPoolProvider().Create(new FeatureStoreStringBuilderPooledObjectPolicy()), new GeometryProcessor());
-        var resource = CreateResource() with { Display = new MetadataV2ObjectDisplay { HasZ = hasZ, HasM = hasM } };
+        var resource = CreateResource() with
+        {
+            Display = new MetadataV2ObjectDisplay { HasZ = dimensions.Contains('Z'), HasM = dimensions.Contains('M') }
+        };
 
         var result = queryBuilder.BuildSelectGeobufQuery(resource, layerId: 1, query: new FeatureQuery());
 
