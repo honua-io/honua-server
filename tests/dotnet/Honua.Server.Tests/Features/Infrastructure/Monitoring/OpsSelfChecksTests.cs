@@ -4,6 +4,7 @@
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
+using Honua.Core.Features.Alerts.Abstractions;
 using Honua.Core.Features.Observability.Domain;
 using Honua.Infrastructure.Monitoring;
 using Honua.TestKit.Attributes;
@@ -316,6 +317,68 @@ public sealed class OpsSelfChecksTests
         Assert.Equal(expected, OpsSelfChecks.DescribeFailure(exception));
     }
 
+    [UnitTheory]
+    [InlineData(1, 0, "Operations email not confirmed: alerts are going nowhere")]
+    [InlineData(0, 0, "No operations email: alerts are going nowhere")]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task AlertSubscription_NobodyConfirmed_RaisesCriticalFinding(int pending, int confirmed, string title)
+    {
+        var source = new FakeSource { MonitorsAlertSubscription = true, AlertSubscription = new(pending, confirmed) };
+        using var checks = new OpsSelfChecks(new TestClock(), source);
+
+        var finding = Assert.Single(await checks.EvaluateAsync());
+
+        Assert.Equal(OpsSelfChecks.AlertSubscriptionRule, finding.Rule);
+        Assert.Equal(OpsFindingSeverity.Critical, finding.Severity);
+        Assert.Equal(title, finding.Title);
+        Assert.Contains("reach nobody", finding.Explanation, StringComparison.Ordinal);
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task AlertSubscription_ConfirmedOrUnreadable_ProducesNoFinding()
+    {
+        var source = new FakeSource { MonitorsAlertSubscription = true, AlertSubscription = new(1, 1) };
+        var clock = new TestClock();
+        using var checks = new OpsSelfChecks(clock, source);
+        Assert.Empty(await checks.EvaluateAsync());
+
+        source.AlertSubscription = null;
+        clock.Advance(TimeSpan.FromMinutes(5));
+        Assert.Empty(await checks.EvaluateAsync());
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task AlertSubscription_BecomesUnreadable_KeepsFindingAndReportsSourceUnavailable()
+    {
+        var source = new FakeSource { MonitorsAlertSubscription = true, AlertSubscription = new(1, 0) };
+        var clock = new TestClock();
+        using var checks = new OpsSelfChecks(clock, source);
+        Assert.Single(await checks.EvaluateAsync());
+
+        source.AlertSubscription = null;
+        clock.Advance(TimeSpan.FromMinutes(5));
+        var evaluation = await checks.EvaluateWithEvidenceAsync();
+
+        Assert.Equal(OpsSelfChecks.AlertSubscriptionRule, Assert.Single(evaluation.Findings).Rule);
+        var evidence = Assert.Single(evaluation.Sources, item => item.SourceId.EndsWith("alert-subscription", StringComparison.Ordinal));
+        Assert.Equal(EvidencePostureVocabulary.Completeness.Unavailable, evidence.Completeness);
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task AlertSubscription_NotMonitored_PublishesNoEvidenceSource()
+    {
+        var source = new FakeSource { AlertSubscription = new(1, 0) };
+        using var checks = new OpsSelfChecks(new TestClock(), source);
+
+        var evaluation = await checks.EvaluateWithEvidenceAsync();
+
+        Assert.Empty(evaluation.Findings);
+        Assert.DoesNotContain(evaluation.Sources, item => item.SourceId.EndsWith("alert-subscription", StringComparison.Ordinal));
+    }
+
     private static readonly Uri ReleaseNotes = new("https://github.com/honua-io/honua-server/releases/tag/v2026.2");
 
     private sealed class TestClock : TimeProvider
@@ -356,5 +419,11 @@ public sealed class OpsSelfChecksTests
             ReleaseReads++;
             return ReleaseFailure is null ? Task.FromResult(Release) : Task.FromException<OpsPublishedRelease?>(ReleaseFailure);
         }
+
+        public bool MonitorsAlertSubscription { get; init; }
+        public AlertSubscriptionHealth? AlertSubscription { get; set; }
+
+        public Task<AlertSubscriptionHealth?> ReadAlertSubscriptionAsync(CancellationToken cancellationToken)
+            => Task.FromResult(AlertSubscription);
     }
 }

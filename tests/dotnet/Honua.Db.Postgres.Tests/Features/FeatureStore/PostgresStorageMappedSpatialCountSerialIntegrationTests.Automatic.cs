@@ -22,6 +22,27 @@ namespace Honua.Db.Postgres.Tests.Features.FeatureStore;
 
 public sealed partial class PostgresStorageMappedSpatialCountSerialIntegrationTests
 {
+    [IntegrationTheory]
+    [InlineData(null, "force_generic_plan")]
+    [InlineData("false", "force_generic_plan")]
+    [InlineData("true", "force_custom_plan")]
+    public async Task RawPointViewport_RegisteredPolicyInheritsSessionUnlessEnabled(string? configured, string expectedMode)
+    {
+        await using var services = CreatePlanningServices(null, null, configured);
+        await using var scope = services.CreateAsyncScope();
+        var reader = (IPagedRawGeoServicesFeatureStore)CreateRegisteredPlanningReader(scope.ServiceProvider);
+
+        var page = await reader.QueryGeoServicesRawPointPageAsync(1, BboxQuery());
+        page.Items.Select(feature => feature.Id).Should().Equal(1L, 2L, 3L);
+        await AssertObservedAsync("0");
+
+        await using var connection = await _source.OpenConnectionAsync();
+        await using var modes = new NpgsqlCommand($"SELECT array_agg(DISTINCT plan_mode) FROM {_schema}.observations", connection);
+        ((string[])(await modes.ExecuteScalarAsync())!).Should().Equal(expectedMode);
+        await using var restored = new NpgsqlCommand("SHOW plan_cache_mode", connection);
+        (await restored.ExecuteScalarAsync()).Should().Be("force_generic_plan");
+    }
+
     [IntegrationTest]
     public async Task AutomaticBoundedRead_DefaultPoliciesScopePageAndCountOnly()
     {
@@ -239,7 +260,7 @@ public sealed partial class PostgresStorageMappedSpatialCountSerialIntegrationTe
         (await reader.CountAsync(1, BboxQuery())).Should().Be(3);
     }
 
-    private ServiceProvider CreatePlanningServices(string? reads, string? counts)
+    private ServiceProvider CreatePlanningServices(string? reads, string? counts, string? customViewportPlans = null)
     {
         var values = new Dictionary<string, string?>
         {
@@ -252,6 +273,10 @@ public sealed partial class PostgresStorageMappedSpatialCountSerialIntegrationTe
         if (counts is not null)
         {
             values["Database:PreferSerialSourceSpatialCounts"] = counts;
+        }
+        if (customViewportPlans is not null)
+        {
+            values["Database:ForceCustomPlanForPointViewports"] = customViewportPlans;
         }
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(values).Build();
         var services = new ServiceCollection();

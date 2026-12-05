@@ -37,20 +37,41 @@ public sealed partial class DirectImportCrsContractTests
 
     [IntegrationTest]
     [Endpoint("POST /api/v1/admin/import/upload")]
-    public async Task ImportFile_CsvMappedCoordinates_ValidatesSelectedGeometryBeforeCreatingTable()
+    public async Task ImportFile_CsvMappedCoordinates_IgnoresTheUnreadWktColumnSrid()
     {
-        await using var stream = new MemoryStream(Encoding.UTF8.GetBytes("lon,lat,wkt\n174,-41,SRID=2193;POINT (1740000 5420000)\n"));
+        var result = await ImportCsvAsync(
+            "lon,lat,wkt\n174,-41,SRID=2193;POINT (1740000 5420000)\n",
+            new CsvImportOptions { LongitudeColumn = "lon", LatitudeColumn = "lat" });
+
+        result.Success.Should().BeTrue(result.ErrorMessage);
+        result.StoredSrid.Should().Be(4326);
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/import/upload")]
+    public async Task ImportFile_CsvRowsInDifferentCoordinateSystems_NamesTheDisagreeingRow()
+    {
+        var result = await ImportCsvAsync(
+            "name,wkt\na,SRID=2193;POINT (1740000 5420000)\nb,SRID=3857;POINT (1 2)\n", csvOptions: null);
+
+        result.Success.Should().BeFalse();
+        result.ErrorCode.Should().Be(ImportValidationErrorCodes.SourceSridHeterogeneous);
+        result.ErrorMessage.Should().StartWith("Row 2 is in EPSG:3857, but the file is read as EPSG:2193.");
+    }
+
+    private async Task<ImportResult> ImportCsvAsync(string csv, CsvImportOptions? csvOptions)
+    {
+        await using var stream = new MemoryStream(Encoding.UTF8.GetBytes(csv));
         await using var scope = _fixture.Services.CreateAsyncScope();
         var result = await scope.ServiceProvider.GetRequiredService<IFileImportService>().ImportFileAsync(new ImportRequest
         {
             FileStream = stream,
             FileName = "mapped.csv",
             TableName = $"mapped_crs_{Guid.NewGuid():N}",
-            CsvOptions = new CsvImportOptions { LongitudeColumn = "lon", LatitudeColumn = "lat" }
+            CsvOptions = csvOptions
         });
         if (result.Success) _importedTables.Add((result.Schema!, result.PhysicalTableName!));
-        result.Success.Should().BeFalse();
-        result.ErrorCode.Should().Be(ImportValidationErrorCodes.SourceSridHeterogeneous);
+        return result;
     }
 
     [IntegrationTheory]

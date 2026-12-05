@@ -35,7 +35,13 @@ public readonly record struct FeatureQuery
 
     public ImmutableArray<string>? OutFields { get; init; }
 
+    // Project physical columns as one PostgreSQL record when building raw point properties.
+    public bool PreferRecordPointAttributes { get; init; }
+
     public bool ExcludeAttributes { get; init; }
+
+    // A JSON field's top-level number reads back as its stored JSON value, not a rounded long or double.
+    public ImmutableArray<string>? JsonFields { get; init; }
 
     public SpatialFilter? SpatialFilter { get; init; }
 
@@ -100,6 +106,15 @@ public readonly record struct FeatureQuery
 
     // A background job's streaming read runs under the job's budget instead of the serving statement timeout.
     public TimeSpan? StatementBudget { get; init; }
+
+    public static ImmutableArray<string>? JsonFieldsOf(IReadOnlyList<MetadataV2Field> fields)
+    {
+        ArgumentNullException.ThrowIfNull(fields);
+        var jsonFields = fields.Where(static field => field.Type == MetadataV2FieldType.Json)
+            .Select(static field => field.Name)
+            .ToImmutableArray();
+        return jsonFields.IsEmpty ? null : jsonFields;
+    }
 
     public static FeatureQuery WithWhere(string where)
         => new() { Where = where };

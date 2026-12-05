@@ -59,7 +59,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         await using (var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
         {
             var ordinals = ResolveSnapshotOrdinals(reader);
-            var attributesReader = new FeatureAttributeReadContext();
+            var attributesReader = new FeatureAttributeReadContext(_jsonFields);
             while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
             {
                 items.Add(ReadManagedSnapshotFeature(reader, ordinals, attributesReader));

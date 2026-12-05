@@ -469,6 +469,8 @@ internal sealed partial class StreamingFileImportService : IFileImportService
                 }
             }
 
+            detectedSrid = ReadsOnlyMappedCsvColumns(format.Value, request.CsvOptions) ? null : detectedSrid;
+
             // FlatGeobuf CRS detection reads the binary header, advancing stream position.
             // Reset so Deserialize can read from the start (magic bytes at offset 0).
             if (format.Value == SupportedFileFormat.FlatGeobuf && fileStream.CanSeek)
@@ -531,14 +533,14 @@ internal sealed partial class StreamingFileImportService : IFileImportService
                     shouldDisposeStream = true;
                     totalBytes = seekable.Length;
                 }
-                if (!await HasUniformSourceCrsAsync(
+                if (await FindMixedSourceCrsAsync(
                         fileStream,
                         new SourceCrsUniformityCheck(format.Value, sourceSrid.Value, request.CsvOptions),
-                        cancellationToken))
+                        cancellationToken) is { } mixedSourceCrs)
                 {
-                    return ImportResult.CreateFailure(request.TableName, format.Value, MixedSourceCrsMessage,
+                    return ImportResult.CreateFailure(request.TableName, format.Value, mixedSourceCrs,
                         stopwatch.Elapsed, warnings, ImportValidationErrorCodes.SourceSridHeterogeneous,
-                        [ImportValidationIssue.Create(ImportValidationErrorCodes.SourceSridHeterogeneous, MixedSourceCrsMessage)]);
+                        [ImportValidationIssue.Create(ImportValidationErrorCodes.SourceSridHeterogeneous, mixedSourceCrs)]);
                 }
             }
 
@@ -753,18 +755,21 @@ internal sealed partial class StreamingFileImportService : IFileImportService
                 stopwatch.Elapsed, warnings, ImportValidationErrorCodes.TargetExists);
             return result;
         }
-        catch (Exception ex) when (IsUnreadableSource(ex))
+        catch (Exception ex) when (ex is UnreadableSourceAfterSkippedFeaturesException || IsUnreadableSource(ex))
         {
             // Preserve the specific message (e.g. "Row X in row group Y contains
             // invalid WKB geometry data") after stripping unsafe environment details.
-            ImportLog.ImportFailedWithException(_logger, ex, jobId, request.TableName);
-            errorMessage = UnreadableSourceMessage(ex);
+            var skipped = ex as UnreadableSourceAfterSkippedFeaturesException;
+            var cause = skipped?.InnerException ?? ex;
+            ImportLog.ImportFailedWithException(_logger, cause, jobId, request.TableName);
+            errorMessage = UnreadableSourceMessage(cause);
             result = ImportResult.CreateFailure(
                 request.TableName,
                 format ?? SupportedFileFormat.GeoJson,
                 errorMessage,
                 stopwatch.Elapsed,
-                warnings);
+                skipped is null ? warnings : [.. warnings, skipped.SkippedWarning],
+                validationErrors: skipped?.SkippedIssues);
             return result;
         }
         catch (Npgsql.PostgresException ex)

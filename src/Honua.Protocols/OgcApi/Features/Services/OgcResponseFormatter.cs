@@ -794,7 +794,7 @@ internal static partial class OgcResponseFormatter
                 continue;
             }
 
-            var safeKey = OutputText.EscapeXml(key.Replace(" ", "_", StringComparison.Ordinal));
+            var safeKey = EscapeXmlAttribute(key);
             var safeValue = OutputText.EscapeXml(value.ToString());
 
             builder.AppendLine($"{indent}<app:property name=\"{safeKey}\">{safeValue}</app:property>");
@@ -881,6 +881,14 @@ internal static partial class OgcResponseFormatter
         return geometryMarkup.Insert(insertAt, $" gml:id=\"{safeId}\"");
     }
 
+    // XML attribute-value normalisation turns a literal tab or line break into a space, so they are written as
+    // character references to reach the reader unchanged.
+    private static string EscapeXmlAttribute(string value)
+        => OutputText.EscapeXml(value)!
+            .Replace("\t", "&#9;", StringComparison.Ordinal)
+            .Replace("\n", "&#10;", StringComparison.Ordinal)
+            .Replace("\r", "&#13;", StringComparison.Ordinal);
+
     private static void WriteGmlProperties(TextWriter writer, ImmutableDictionary<string, object?> properties, string indent, IReadOnlySet<string>? hiddenFields)
     {
         if (properties.IsEmpty)
@@ -895,7 +903,7 @@ internal static partial class OgcResponseFormatter
                 continue;
             }
 
-            var safeKey = OutputText.EscapeXml(key.Replace(" ", "_", StringComparison.Ordinal));
+            var safeKey = EscapeXmlAttribute(key);
             var safeValue = OutputText.EscapeXml(value.ToString());
 
             writer.WriteLine($"{indent}<app:property name=\"{safeKey}\">{safeValue}</app:property>");

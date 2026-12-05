@@ -2373,13 +2373,19 @@ async Task RunPostGisPreflightCheckAsync()
     Honua.Core.Features.Infrastructure.Domain.DatabaseCompatibilityResult result;
     try
     {
-        // A transient result (no free connection slots, timeout) is retried twice, quickly; it is
-        // never retried without bound at startup.
-        result = await Honua.Infrastructure.Monitoring.StartupDatabasePreflight.CheckWithBoundedRetryAsync(
-            checker,
-            connectionString,
+        // A degraded start recovers in the background, so only a fail-fast start waits for a starting database.
+        var resilience = app.Services.GetRequiredService<Honua.Core.Configuration.StartupResilienceOptions>();
+        var retry = new Honua.Infrastructure.Monitoring.StartupPreflightRetry(
             Honua.Infrastructure.Monitoring.StartupDatabasePreflight.TransientRetryDelays,
-            static (delay, cancellationToken) => Task.Delay(delay, cancellationToken),
+            resilience.DegradedStartEnabled ? TimeSpan.Zero : resilience.DatabaseStartingWait,
+            static (delay, cancellationToken) => Task.Delay(delay, cancellationToken))
+        {
+            OnRetry = attempt => Honua.Infrastructure.Logging.Log.PostGisPreflightRetrying(
+                app.Logger, attempt.Attempt, attempt.Cause),
+        };
+        result = await Honua.Infrastructure.Monitoring.StartupDatabasePreflight.CheckWithBoundedRetryAsync(
+            token => checker.CheckCompatibilityAsync(connectionString, token),
+            retry,
             app.Lifetime.ApplicationStopping);
     }
     catch (Exception ex) when (ex is not OutOfMemoryException)

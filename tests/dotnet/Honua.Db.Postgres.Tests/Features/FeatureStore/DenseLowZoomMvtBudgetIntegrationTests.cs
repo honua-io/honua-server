@@ -21,7 +21,7 @@ using FeatureStoreStringBuilderPooledObjectPolicy = Honua.Db.Postgres.Features.F
 namespace Honua.Db.Postgres.Tests.Features.FeatureStore;
 
 [Collection("Database")]
-public sealed class DenseLowZoomMvtBudgetIntegrationTests : IAsyncLifetime
+public sealed partial class DenseLowZoomMvtBudgetIntegrationTests : IAsyncLifetime
 {
     private const int Budget = 32_768;
     private const int WideBudget = 2_000_000;
@@ -273,6 +273,31 @@ public sealed class DenseLowZoomMvtBudgetIntegrationTests : IAsyncLifetime
             CreateReader().GetMvtTileAsync(1, 0, 0, 0, query, options, limits));
     }
 
+    [IntegrationTest]
+    public async Task GetMvtTile_OverBudgetPointColumn_SkipsFiveEncodes()
+    {
+        await _fixture.ExecuteAsync($"""
+            DELETE FROM {_schema}.dense_features WHERE ST_GeometryType(geom) <> 'ST_Point';
+            ALTER TABLE {_schema}.dense_features ALTER COLUMN geom TYPE geometry(Point,4326);
+            """);
+        await AssertPointLayerRefusalAsync(expectedReads: 3);
+    }
+
+    [IntegrationTest]
+    public Task GetMvtTile_OverBudgetGenericColumnPublishedAsPoint_TriesEveryEncode()
+        => AssertPointLayerRefusalAsync(expectedReads: 8);
+
+    private async Task AssertPointLayerRefusalAsync(int expectedReads)
+    {
+        var provider = new FixtureConnectionProvider(_fixture.ConnectionString);
+        var reader = CreateReader(provider, MetadataV2GeometryType.Point);
+        var refusal = await Assert.ThrowsAsync<TileSizeLimitExceededException>(() =>
+            reader.GetMvtTileAsync(1, 0, 0, 0, new FeatureQuery { OutputSrid = 4326 }, Options,
+                new TileLimits { MaxTileSize = 1, MaxFeaturesPerTile = 1000 }));
+        refusal.EncodedBytes.Should().BeGreaterThan(1);
+        provider.Opens.Should().Be(expectedReads, "one read verifies the typmod after the attribute-free tile exceeds its budget");
+    }
+
     private static void AssertWithinBudget(byte[]? payload)
     {
         payload.Should().NotBeNull();
@@ -349,7 +374,8 @@ public sealed class DenseLowZoomMvtBudgetIntegrationTests : IAsyncLifetime
         return new FeatureQueryBuilder(pool, new GeometryProcessor(), _schema);
     }
 
-    private PostgresStorageMappedFeatureReader CreateReader()
+    private PostgresStorageMappedFeatureReader CreateReader(
+        FixtureConnectionProvider? provider = null, MetadataV2GeometryType geometryType = MetadataV2GeometryType.Polygon)
     {
         var resource = new MetadataV2Object
         {
@@ -358,7 +384,7 @@ public sealed class DenseLowZoomMvtBudgetIntegrationTests : IAsyncLifetime
             Spatial = new MetadataV2ObjectSpatial
             {
                 SpatialReference = MetadataV2SpatialReference.Wgs84,
-                GeometryType = MetadataV2GeometryType.Polygon,
+                GeometryType = geometryType,
                 PrimaryGeometryField = "geom",
             },
             SchemaFields =
@@ -380,7 +406,7 @@ public sealed class DenseLowZoomMvtBudgetIntegrationTests : IAsyncLifetime
             ProviderOptions: null);
 
         return new PostgresStorageMappedFeatureReader(
-            new FixtureConnectionProvider(_fixture.ConnectionString),
+            provider ?? new FixtureConnectionProvider(_fixture.ConnectionString),
             DictionaryPool,
             resource,
             mapping,
@@ -394,10 +420,13 @@ public sealed class DenseLowZoomMvtBudgetIntegrationTests : IAsyncLifetime
 
         public FixtureConnectionProvider(string connectionString) => _connectionString = connectionString;
 
+        public int Opens { get; private set; }
+
         public string GetConnectionString() => _connectionString;
 
         public async Task<DbConnection> OpenConnectionAsync(CancellationToken cancellationToken = default)
         {
+            Opens++;
             var connection = new NpgsqlConnection(_connectionString);
             await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
             return connection;

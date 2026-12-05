@@ -38,10 +38,10 @@ internal sealed partial class DeployWorkflowService
     private async Task<DeployHumanApproval> VerifyManualApprovalAsync(
         WorkflowOperationRecord operation, string action, string? actor, CancellationToken cancellationToken)
     {
-        if (_humanApprovalAuthority is null || string.IsNullOrWhiteSpace(actor))
+        if (_humanApprovalAuthority is null)
             throw new HumanApprovalRequiredException();
         var verified = await _humanApprovalAuthority.VerifyDeployAsync(operation, action,
-            new OperationProposalApprovalContext { ApprovedBy = actor, TenantId = operation.Audit.TenantId ?? string.Empty },
+            new OperationProposalApprovalContext { ApprovedBy = actor ?? string.Empty, TenantId = operation.Audit.TenantId ?? string.Empty },
             cancellationToken).ConfigureAwait(false);
         return verified;
     }
