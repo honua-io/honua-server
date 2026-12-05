@@ -276,7 +276,7 @@ public sealed partial class DirectImportCrsContractTests : IAsyncLifetime
     private static Dictionary<string, string> NewImportFields() => new()
     {
         ["TableName"] = $"crs_contract_{Guid.NewGuid():N}"[..40],
-        ["OverwriteExisting"] = "true",
+        ["LoadMode"] = "Replace",
     };
 
     private static string QualifiedTable(string schema, string table)

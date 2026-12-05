@@ -87,6 +87,7 @@ internal sealed partial class IngestDatasetTool : IMcpApprovedReplayTool
             + "CSV needs a header row and longitude/latitude columns (auto-detected: lon/lng/long/longitude/x and lat/latitude/y; "
             + "override with longitudeColumn/latitudeColumn), or a WKT column named wkt/geom/geometry/shape. "
             + "Undeclared CRS requires sourceSrid. Omit targetSrid to keep the source CRS. "
+            + "An existing table is refused unless loadMode is append or replace. "
             + "For address-only CSV, first use honua_geocode_addresses, or set addressColumn for server-side geocoding "
             + "(up to 100 rows; addressColumn requires the Enterprise edition and 'geocoding.batch'; Community and Pro must use coordinates or GeoJSON). "
             + "An agent's call files a proposal; nothing is written until one person approves it. Read honua://proposals/{proposalId} "
@@ -94,8 +95,8 @@ internal sealed partial class IngestDatasetTool : IMcpApprovedReplayTool
             + "Above 4 MB, import from a URL with honua_admin_import_upload_url.",
         InputSchema = McpToolSchemas.IngestDatasetArgumentSchema,
         OutputSchema = McpToolOutputSchemas.IngestDatasetOutputSchema,
-        // Write tool: it creates or replaces a table in the catalog database once a person approves.
-        Annotations = McpToolAnnotationSets.Write("Ingest dataset", destructive: false, idempotent: false)
+        // Destructive because loadMode replace swaps out the rows of a published table once a person approves.
+        Annotations = McpToolAnnotationSets.Write("Ingest dataset", destructive: true, idempotent: false)
     };
 
     public async Task<McpToolsCallResult> InvokeAsync(
@@ -111,6 +112,7 @@ internal sealed partial class IngestDatasetTool : IMcpApprovedReplayTool
 
         var argument = McpToolHelpers.ParseArguments(arguments, McpJsonContext.Default.McpIngestDatasetArgument);
         var validated = ValidateArguments(argument);
+        var loadMode = ResolveLoadMode(argument.LoadMode);
 
         var importService = httpContext.RequestServices.GetService<IFileImportService>();
         if (importService is null)
@@ -136,8 +138,7 @@ internal sealed partial class IngestDatasetTool : IMcpApprovedReplayTool
                 SourceKind = "mcp-inline",
                 SourceSrid = validated.SourceSrid ?? (validated.AddressColumn is not null ? GeocodedSourceSrid : null),
                 TargetSrid = validated.TargetSrid,
-                OverwriteExisting = true,
-                LoadMode = ImportLoadMode.Replace,
+                LoadMode = loadMode,
                 CsvOptions = csvOptions
             };
 
@@ -167,7 +168,9 @@ internal sealed partial class IngestDatasetTool : IMcpApprovedReplayTool
 
         await McpCentralApprovalGate.EnsureToolAuthorizedAsync(httpContext, this, cancellationToken)
             .ConfigureAwait(false);
-        _ = ValidateArguments(McpToolHelpers.ParseArguments(arguments, McpJsonContext.Default.McpIngestDatasetArgument));
+        var argument = McpToolHelpers.ParseArguments(arguments, McpJsonContext.Default.McpIngestDatasetArgument);
+        _ = ValidateArguments(argument);
+        _ = ResolveLoadMode(argument.LoadMode);
         return await McpApprovedToolCall.ProposeAsync(
             httpContext,
             new McpToolCallProposal
@@ -387,6 +390,10 @@ internal sealed partial class IngestDatasetTool : IMcpApprovedReplayTool
             Reprojected = importResult.Reprojected,
             GeometryColumn = ImportedGeometryColumn,
             PrimaryKey = ImportedPrimaryKey,
+            LoadMode = importResult.TargetChange is { } change ? JsonNamingPolicy.CamelCase.ConvertName(change.LoadMode.ToString()) : null,
+            TargetExisted = importResult.TargetChange?.TargetExisted,
+            RowsBefore = importResult.TargetChange?.RowsBefore,
+            RowsAfter = importResult.TargetChange?.RowsAfter,
             Warnings = warnings,
             RowErrors = rowErrors
         };
@@ -404,6 +411,14 @@ internal sealed partial class IngestDatasetTool : IMcpApprovedReplayTool
     }
 
     private readonly record struct CatalogConnectionMatch(string? ConnectionId, bool Ambiguous);
+
+    private static ImportLoadMode ResolveLoadMode(string? loadMode) => NormalizeOption(loadMode) switch
+    {
+        null or "createOnly" => ImportLoadMode.CreateOnly,
+        "append" => ImportLoadMode.Append,
+        "replace" => ImportLoadMode.Replace,
+        _ => throw new GeoprocessingValidationException("'loadMode' must be \"createOnly\", \"append\" or \"replace\"."),
+    };
 
     private static string? NormalizeOption(string? value)
         => string.IsNullOrWhiteSpace(value) ? null : value.Trim();

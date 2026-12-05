@@ -27,7 +27,7 @@ public partial class StreamingImportTests
                 LargePointCollection(80_000),
                 ("TableName", $"restart_{Guid.NewGuid():N}"[..24]),
                 ("TargetSrid", "4326"),
-                ("OverwriteExisting", "true"),
+                ("LoadMode", "Replace"),
                 ("ForceBackground", "true"));
             var jobId = await QueueBackgroundImportAsync(host.Client, upload);
             await WaitForImportStatusAsync(host.Client, jobId, static status => status == ImportStatus.Processing);

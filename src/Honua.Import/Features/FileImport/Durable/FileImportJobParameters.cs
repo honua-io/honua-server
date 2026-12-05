@@ -20,7 +20,6 @@ internal static class FileImportJobParameters
     public const string DatumTransformationWkid = "import.datum_transformation_wkid";
     public const string CoordinateEpoch = "import.coordinate_epoch";
     public const string TargetSrid = "import.target_srid";
-    public const string OverwriteExisting = "import.overwrite_existing";
     public const string LoadMode = "import.load_mode";
     public const string KeyColumns = "import.key_columns";
     public const string SourceKind = "import.source_kind";
@@ -66,7 +65,6 @@ internal static class FileImportJobParameters
             [FileName] = request.FileName,
             [FileSizeBytes] = fileSizeBytes.ToString(CultureInfo.InvariantCulture),
             [TableName] = request.TableName,
-            [OverwriteExisting] = request.OverwriteExisting ? "true" : "false",
             [LoadMode] = request.LoadMode.ToString(),
             [SourceKind] = request.SourceKind,
         };
@@ -144,7 +142,7 @@ internal static class FileImportJobParameters
             return false;
         }
 
-        var loadMode = ImportLoadMode.Replace;
+        var loadMode = ImportLoadMode.CreateOnly;
         if (Get(parameters, LoadMode) is { } loadModeText
             && !Enum.TryParse(loadModeText, ignoreCase: false, out loadMode))
         {
@@ -171,7 +169,6 @@ internal static class FileImportJobParameters
             CsvOptions = Get(parameters, CsvEncoding) is { } csvEncoding ? new CsvImportOptions { Encoding = csvEncoding } : null,
             CoordinateEpoch = datum.Epoch,
             TargetSrid = spatialReferences.Target,
-            OverwriteExisting = string.Equals(Get(parameters, OverwriteExisting), "true", StringComparison.Ordinal),
             LoadMode = loadMode,
             KeyColumns = Get(parameters, KeyColumns) is { } keys
                 ? keys.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)

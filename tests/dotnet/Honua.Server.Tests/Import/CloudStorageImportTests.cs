@@ -115,7 +115,7 @@ public sealed class CloudStorageImportTests : IAsyncLifetime
             {
               "sourceUrl": "https://s3.amazonaws.com/bucket/test.geojson",
               "tableName": "{{tableName}}",
-              "overwriteExisting": true
+              "loadMode": "Replace"
             }
             """));
 
@@ -139,7 +139,7 @@ public sealed class CloudStorageImportTests : IAsyncLifetime
               "tableName": "{{tableName}}",
               "fileName": "test.gdb.zip",
               "targetSrid": 4326,
-              "overwriteExisting": true
+              "loadMode": "Replace"
             }
             """));
 
@@ -161,7 +161,7 @@ public sealed class CloudStorageImportTests : IAsyncLifetime
               "tableName": "{{tableName}}",
               "sourceSrid": 3750,
               "targetSrid": 4326,
-              "overwriteExisting": true
+              "loadMode": "Replace"
             }
             """));
 

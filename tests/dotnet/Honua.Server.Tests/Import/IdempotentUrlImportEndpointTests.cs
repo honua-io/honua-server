@@ -53,7 +53,7 @@ public sealed class IdempotentUrlImportEndpointTests : IAsyncLifetime
     {
         var key = Guid.NewGuid().ToString("N");
         var table = $"idem_{key[..12]}";
-        var body = $$"""{"sourceUrl":"https://s3.amazonaws.com/sample-bucket/test.geojson","tableName":"{{table}}","overwriteExisting":false}""";
+        var body = $$"""{"sourceUrl":"https://s3.amazonaws.com/sample-bucket/test.geojson","tableName":"{{table}}","loadMode": "Append"}""";
         using var first = await SendAsync(firstPath, key, body);
         var firstBody = await first.Content.ReadAsStringAsync();
         Assert.True(first.StatusCode == HttpStatusCode.OK, firstBody);
@@ -88,7 +88,7 @@ public sealed class IdempotentUrlImportEndpointTests : IAsyncLifetime
     {
         var key = Guid.NewGuid().ToString("N");
         var table = $"bgidem_{key[..12]}";
-        var body = $$"""{"sourceUrl":"https://s3.amazonaws.com/sample-bucket/test.geojson","fileName":"test.geojson","tableName":"{{table}}","overwriteExisting":false,"forceBackground":true,"trackProgress":true}""";
+        var body = $$"""{"sourceUrl":"https://s3.amazonaws.com/sample-bucket/test.geojson","fileName":"test.geojson","tableName":"{{table}}","loadMode": "Append","forceBackground":true,"trackProgress":true}""";
         _clients.HoldDownload();
         var accepting = SendAsync(firstPath, key, body);
         try

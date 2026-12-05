@@ -370,6 +370,11 @@ internal static class McpToolSchemas
             "addressColumn": {
               "type": "string",
               "description": "CSV only: column holding freeform addresses to geocode into point geometry server-side (up to 100 rows; requires the geocoding.batch entitlement). Mutually exclusive with longitudeColumn/latitudeColumn."
+            },
+            "loadMode": {
+              "type": "string",
+              "enum": ["createOnly", "append", "replace"],
+              "description": "What to do with the table. createOnly (the default) refuses a table that already exists; append adds the rows to it; replace replaces its rows."
             }
           }
         }

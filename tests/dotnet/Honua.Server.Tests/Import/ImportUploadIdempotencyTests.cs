@@ -44,7 +44,7 @@ public sealed class ImportUploadIdempotencyTests
             (await retry.Content.ReadAsStringAsync()).Should().Be(firstBody);
             (await DurableImportTestData.CountImportedRowsAsync(fixture, table)).Should().Be(3);
 
-            using var changed = await client.PostAsync(Upload, Form("data.geojson", file, ("TableName", table), ("OverwriteExisting", "true")));
+            using var changed = await client.PostAsync(Upload, Form("data.geojson", file, ("TableName", table), ("LoadMode", "Replace")));
             changed.StatusCode.Should().Be(HttpStatusCode.Conflict);
             (await DurableImportTestData.CountImportedRowsAsync(fixture, table)).Should().Be(3);
         }
@@ -65,7 +65,7 @@ public sealed class ImportUploadIdempotencyTests
             var client = new ImportClient(fixture.Client, key);
             var table = $"idem_fix_{key[..12]}";
 
-            using var refused = await client.PostAsync(Upload, Form("data.geojson", GeoJson(1), ("TableName", table), ("OverwriteExisting", "yes")));
+            using var refused = await client.PostAsync(Upload, Form("data.geojson", GeoJson(1), ("TableName", table), ("LoadMode", "yes")));
             refused.StatusCode.Should().Be(HttpStatusCode.BadRequest);
             using var corrected = await client.PostAsync(Upload, Form("data.geojson", GeoJson(1), ("TableName", table)));
 

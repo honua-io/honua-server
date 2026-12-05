@@ -176,7 +176,7 @@ public sealed class GeoPackagePreviewTests
                 FileName = "sample.gpkg",
                 TableName = "multi_layer_gpkg",
                 TargetSrid = 4326,
-                OverwriteExisting = true
+                LoadMode = ImportLoadMode.Replace
             });
 
             result.Success.Should().BeFalse();

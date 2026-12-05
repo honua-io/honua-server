@@ -91,8 +91,8 @@ public sealed class UploadRequestHandlingTests : IAsyncLifetime
     }
 
     [IntegrationTheory]
-    [InlineData("OverwriteExisting", "1")]
-    [InlineData("OverwriteExisting", "yes")]
+    [InlineData("LoadMode", "Upsert")]
+    [InlineData("OverwriteExisting", "true")]
     [InlineData("ForceBackground", "on")]
     [InlineData("Overwrite", "true")]
     [InlineData("TableName", "second_table")]
@@ -111,7 +111,7 @@ public sealed class UploadRequestHandlingTests : IAsyncLifetime
     [IntegrationTheory]
     [InlineData(UploadUrl, """{"sourceUrl":"https://s3.amazonaws.com/sample-bucket/ok.geojson","tableName":"json_opt","overwrite":true}""", "overwrite")]
     [InlineData(UploadUrl, """{"sourceUrl":"https://s3.amazonaws.com/sample-bucket/ok.geojson","tableName":"json_opt","OverwriteExisting":true}""", "OverwriteExisting")]
-    [InlineData(UploadUrl, """{"sourceUrl":"https://s3.amazonaws.com/sample-bucket/ok.geojson","tableName":"json_opt","overwriteExisting":"yes"}""", "overwriteExisting")]
+    [InlineData(UploadUrl, """{"sourceUrl":"https://s3.amazonaws.com/sample-bucket/ok.geojson","tableName":"json_opt","loadMode":"Upsert"}""", "loadMode")]
     [InlineData(PreviewUrl, """{"sourceUrl":"https://s3.amazonaws.com/sample-bucket/ok.geojson","sheet":"1"}""", "sheet")]
     [InlineData(UploadObject, """{"connectionId":"6f1f7e86-6a7b-4bb0-8f0e-3cb7d4c4f001","key":"a.geojson","tableName":"json_opt","replace":true}""", "replace")]
     [Endpoint("POST /api/v1/admin/import/upload-url")]
