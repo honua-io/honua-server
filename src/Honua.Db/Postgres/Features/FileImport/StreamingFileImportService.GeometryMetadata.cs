@@ -66,6 +66,7 @@ internal sealed partial class StreamingFileImportService
             ? await connection.BeginTransactionAsync(cancellationToken)
             : null;
         transaction ??= ownedTransaction!;
+        await ImportStatementBudget.ApplyToStatementsAsync(transaction, cancellationToken);
         if (!await ClearImportedGeometryTypeAsync(connection, transaction, schema, table, cancellationToken))
         {
             return;
@@ -74,8 +75,8 @@ internal sealed partial class StreamingFileImportService
         var qualified = $"{SqlIdentifier.QuoteIdentifier(schema)}.{SqlIdentifier.QuoteIdentifier(table)}";
         // DROP CONSTRAINT holds the table lock until commit, so concurrent writes
         // cannot change the inferred set between this scan and constraint validation.
-        // Both passes can read the whole import. Match typed-column promotion's
-        // bulk timeout policy; cancellation still follows the import commit path.
+        // Both passes can read the whole import, so they run under the import statement
+        // budget; cancellation still follows the import commit path.
         string? geometryType = null;
         var hasMultiPoint = false;
         await using (var command = new NpgsqlCommand($"""

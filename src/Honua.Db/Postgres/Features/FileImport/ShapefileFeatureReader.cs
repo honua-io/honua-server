@@ -59,7 +59,21 @@ internal static class ShapefileFeatureReader
             return new UnreadableSourceFeature(recordIndex, "the shape's coordinates could not be read");
         }
 
+        AsCalendarDates(feature.Attributes);
         return UnreadableSourceFeature.AtIndex(ShapefilePolygons.Normalize(feature, () => source.Structure.ReadRings(recordIndex)), recordIndex);
+    }
+
+    // A DBF date field holds a calendar day with no time or zone. The reader surfaces it as midnight DateTime, which
+    // would be stored as a UTC timestamp and shown a day early west of UTC; it stays a date, as CSV and GeoPackage dates do.
+    private static void AsCalendarDates(IAttributesTable attributes)
+    {
+        foreach (var name in attributes.GetNames())
+        {
+            if (attributes[name] is DateTime value)
+            {
+                attributes[name] = DateOnly.FromDateTime(value);
+            }
+        }
     }
 
     private static (bool Deleted, IFeature Feature)? ReadRecord(ShapefileReader reader, int recordIndex)

@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Runtime.CompilerServices;
 using Honua.Core.Features.FileImport.Domain;
 using Honua.Core.Features.FileImport.Services;
 using Honua.Core.Features.Import.Domain;
@@ -47,9 +48,35 @@ internal sealed partial class StreamingFileImportService
             SupportedFileFormat.GeoParquet => GeoParquetReader.ReadStreamingAsync(context.Source, _limits, cancellationToken),
             _ => throw new NotSupportedException($"Streaming not supported for format: {context.Format}")
         };
+        var sourceFeatures = WithoutRejectedRowDiagnostics(features, cancellationToken);
         return context.LoadMode == ImportLoadMode.CreateValidated
-            ? EnforceCreateOnlyFeatureLimit(features, cancellationToken)
-            : features;
+            ? EnforceCreateOnlyFeatureLimit(sourceFeatures, cancellationToken)
+            : sourceFeatures;
+    }
+
+    // Importing a corrected rejected-rows download is the intended way to retry rejected rows; the reasons it
+    // carries are diagnostics, not data, and never become columns or published fields.
+    private static async IAsyncEnumerable<IFeature> WithoutRejectedRowDiagnostics(
+        IAsyncEnumerable<IFeature> features, [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        await foreach (var feature in features.WithCancellation(cancellationToken))
+        {
+            RemoveRejectedRowDiagnostics(feature.Attributes);
+            yield return feature;
+        }
+    }
+
+    private static void RemoveRejectedRowDiagnostics(IAttributesTable? attributes)
+    {
+        if (attributes is null)
+        {
+            return;
+        }
+
+        foreach (var name in attributes.GetNames().Where(ImportRejectedRowColumns.IsDiagnostic))
+        {
+            attributes.DeleteAttribute(name);
+        }
     }
 
     // Coordinate columns are longitude/latitude unless the caller names the source CRS; then they are in that CRS.
