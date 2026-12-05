@@ -38,7 +38,7 @@ public sealed class OperationApprovalCoverageTests
     }
 
     [UnitTest]
-    public async Task Submit_CoverageThatDoesNotVerify_StillNeedsApproval()
+    public async Task Submit_CoverageThatDoesNotVerify_IsNotRunAndStillNeedsApproval()
     {
         var executor = Executor();
         var dispatcher = Dispatcher(executor, RequireApproval(), coverageVerifies: false);
@@ -71,11 +71,13 @@ public sealed class OperationApprovalCoverageTests
         policy.EvaluateAsync(Arg.Any<IOperationDescriptor>(), Arg.Any<OperationRequest>(),
                 Arg.Any<OperationPolicyContext>(), Arg.Any<CancellationToken>())
             .Returns(decision);
-        var verifier = Substitute.For<IOperationApprovalReplayVerifier>();
-        verifier.VerifyAsync(Coverage.ProposalId, Coverage.OperationInstanceId, Coverage.PlanHash, Arg.Any<CancellationToken>())
+        var verifier = Substitute.For<IOperationApprovalCoverageVerifier>();
+        verifier.CoversAsync(
+                Arg.Is<OperationCoverageClaim>(claim => claim.Coverage == Coverage && claim.OperationId == OperationId),
+                Arg.Any<CancellationToken>())
             .Returns(coverageVerifies);
         return new OperationDispatcher(Catalog(), [executor], policy, TimeProvider.System,
-            guards: new OperationActuationGuards { ApprovalReplayVerifier = verifier });
+            guards: new OperationActuationGuards { ApprovalCoverageVerifier = verifier });
     }
 
     private static IOperationCatalog Catalog()

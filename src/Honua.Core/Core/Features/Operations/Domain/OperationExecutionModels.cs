@@ -95,8 +95,8 @@ public sealed record OperationPolicyContext
     // Protocol adapters must never set the proposal identity; only the canonical proposal runtime does.
     public string? ApprovedProposalId { get; init; }
 
-    // Set only by an approved proposal's executor for an operation it runs as part of that proposal.
-    // The dispatcher re-verifies it; a verified coverage satisfies an approval requirement, never a denial.
+    // Set only by an approved proposal's executor for an operation it runs as part of that proposal. One
+    // person's approval then covers that step: once re-verified it satisfies an approval requirement, never a denial.
     public OperationApprovalCoverage? CoveringApproval { get; init; }
 
     // ApprovedPlanHash is only a lookup claim. Actuation re-reads the proposal and recomputes the sealed-plan hash.
