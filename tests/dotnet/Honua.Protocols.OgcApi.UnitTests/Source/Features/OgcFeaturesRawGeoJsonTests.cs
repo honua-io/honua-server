@@ -150,6 +150,34 @@ public sealed class OgcFeaturesRawGeoJsonTests
     }
 
     [UnitTest]
+    public void CreateRawPointFeatureCollectionPayload_NativeAndResidualPropertiesMatchJsonProjection()
+    {
+        var resource = CreateResource(
+            new MetadataV2Field { Name = "id", Type = MetadataV2FieldType.Integer },
+            new MetadataV2Field { Name = "rating", Type = MetadataV2FieldType.Double },
+            new MetadataV2Field { Name = "label", Type = MetadataV2FieldType.String });
+        var context = new OgcFeaturesQueryHandler.RawPayloadContext(resource, ImmutableArray<Link>.Empty, 1);
+        var json = RawGeoServicesFeature.Create(987,
+            """{"id":123,"rating":123456789.01234567890123456789,"label":null,"category":"<park>","secret":7}""", 1.25, 2.5);
+        var native = json with
+        {
+            AttributesJson = """{"rating":123456789.01234567890123456789}""",
+            NativeAttributes = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["ID"] = 123L,
+                ["LABEL"] = null,
+                ["CATEGORY"] = "<park>",
+                ["secret"] = 7L
+            }
+        };
+        var expected = OgcFeaturesQueryHandler.CreateRawPointFeatureCollectionPayload([json], context);
+        var actual = OgcFeaturesQueryHandler.CreateRawPointFeatureCollectionPayload([native], context);
+
+        actual.Bytes.Span[..actual.StableHashLength].SequenceEqual(
+            expected.Bytes.Span[..expected.StableHashLength]).Should().BeTrue();
+    }
+
+    [UnitTest]
     public void CreateRawFeatureCollectionPayload_StablePrefixExcludesVolatileTimeStamp()
     {
         var etagService = new ETagService();

@@ -35,6 +35,9 @@ public readonly record struct FeatureQuery
 
     public ImmutableArray<string>? OutFields { get; init; }
 
+    // Raw point consumers can opt into separately decoded physical fields alongside residual JSON.
+    public bool PreferNativePointAttributes { get; init; }
+
     public bool ExcludeAttributes { get; init; }
 
     public SpatialFilter? SpatialFilter { get; init; }

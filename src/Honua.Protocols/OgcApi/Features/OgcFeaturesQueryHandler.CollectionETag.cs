@@ -183,11 +183,11 @@ internal sealed partial class OgcFeaturesQueryHandler
             writer.WriteStartObject();
             writer.WriteString("type", "Feature");
             writer.WritePropertyName("id");
-            WriteRawFeatureId(writer, feature.Id, feature.PublicIdJson, propertiesElement, publicIdPropertyName);
+            WriteRawFeatureId(writer, feature.Id, feature.PublicIdJson, propertiesElement, publicIdPropertyName, feature.NativeAttributes);
             writer.WritePropertyName("geometry");
             WriteRawPointGeometry(writer, feature);
             writer.WritePropertyName("properties");
-            WriteSchemaProperties(writer, propertiesElement, schemaWriter);
+            WriteSchemaProperties(writer, propertiesElement, schemaWriter, feature.NativeAttributes);
             writer.WriteEndObject();
         }
 

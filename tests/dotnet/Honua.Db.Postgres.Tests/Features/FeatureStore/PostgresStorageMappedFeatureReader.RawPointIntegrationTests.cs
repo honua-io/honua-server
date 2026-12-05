@@ -59,6 +59,26 @@ public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsInte
     }
 
     [IntegrationTest]
+    public async Task QueryGeoServicesRawPointPageAsync_NativePropertiesHonorProjectionAndMasks()
+    {
+        var raw = CreateReader().Should().BeAssignableTo<IPagedRawGeoServicesFeatureStore>().Subject;
+        var page = await raw.QueryGeoServicesRawPointPageAsync(1, new FeatureQuery
+        {
+            PreferNativePointAttributes = true,
+            OutFields = ["name", "population"],
+            EnforcedMaskedFields = ["population"],
+            Limit = 1
+        });
+
+        var feature = page.Items.Should().ContainSingle().Subject;
+        var attributes = feature.NativeAttributes!;
+        attributes.Keys.Should().Equal("name");
+        attributes["name"].Should().Be("Honolulu");
+        feature.AttributesJson.Should().BeNull();
+        page.HasMoreResults.Should().BeTrue();
+    }
+
+    [IntegrationTest]
     public async Task QueryGeoServicesRawPointPageAsync_JsonbAttributes_PreservesNumericJson()
     {
         var raw = CreateReader(attributesColumn: "attributes", includeNamespacedField: true)
@@ -66,6 +86,7 @@ public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsInte
 
         var page = await raw.QueryGeoServicesRawPointPageAsync(1, new FeatureQuery
         {
+            PreferNativePointAttributes = true,
             Limit = 10,
             ObjectIds = ImmutableArray.Create(1L),
         });
