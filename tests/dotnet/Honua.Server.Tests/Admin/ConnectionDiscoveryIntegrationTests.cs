@@ -88,10 +88,6 @@ public sealed class ConnectionDiscoveryIntegrationTests : IAsyncLifetime
             throw new InvalidOperationException("Connection string is missing required connection details.");
         }
 
-        var host = builder.Host!;
-        var databaseName = builder.Database!;
-        var username = builder.Username!;
-
         var connectionId = Guid.NewGuid();
         var encrypted = await encryptionService.EncryptConnectionStringAsync(connectionId, connectionString);
         var keyVersion = await encryptionService.GetCurrentKeyVersionAsync();
@@ -100,10 +96,10 @@ public sealed class ConnectionDiscoveryIntegrationTests : IAsyncLifetime
 
         var connection = DataConnection.CreateWithEncryptedCredentials(
             name: $"separate-db-{Guid.NewGuid():N}",
-            host: host,
+            host: builder.Host!,
             port: builder.Port,
-            databaseName: databaseName,
-            username: username,
+            databaseName: builder.Database!,
+            username: builder.Username!,
             encryptedConnectionString: encrypted,
             encryptionKeyVersion: keyVersion,
             createdBy: "connection-discovery-test",

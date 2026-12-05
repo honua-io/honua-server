@@ -235,33 +235,24 @@ public sealed class CandidateODataDeltaCertificationTests
 
         private readonly ImageIdentity _image;
         private readonly ITestOutputHelper _output;
-        private readonly string _networkName;
-        private readonly string _postgresContainerName;
-        private readonly string _candidateContainerName;
-        private readonly string _postgresConnectionStringFromHost;
-        private readonly int _candidateHostPort;
-        private readonly TestAwsKmsContainer _kms;
+        private readonly CandidateResources _resources;
 
-        private CandidateODataEnvironment(
-            ImageIdentity image,
-            ITestOutputHelper output,
-            string networkName,
-            string postgresContainerName,
-            string candidateContainerName,
-            string postgresConnectionStringFromHost,
-            int candidateHostPort,
-            TestAwsKmsContainer kms)
+        private CandidateODataEnvironment(ImageIdentity image, ITestOutputHelper output, CandidateResources resources)
         {
             _image = image;
             _output = output;
-            _networkName = networkName;
-            _postgresContainerName = postgresContainerName;
-            _candidateContainerName = candidateContainerName;
-            _postgresConnectionStringFromHost = postgresConnectionStringFromHost;
-            _candidateHostPort = candidateHostPort;
-            _kms = kms;
-            HttpClient = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{candidateHostPort.ToString(CultureInfo.InvariantCulture)}") };
+            _resources = resources;
+            HttpClient = new HttpClient
+            {
+                BaseAddress = new Uri($"http://127.0.0.1:{resources.Server.HostPort.ToString(CultureInfo.InvariantCulture)}")
+            };
         }
+
+        private sealed record ContainerNames(string Network, string Postgres, string Candidate);
+
+        private sealed record CandidateResources(ContainerNames Containers, string PostgresConnectionString, CandidateEndpoint Server);
+
+        private sealed record CandidateEndpoint(int HostPort, TestAwsKmsContainer Kms);
 
         public HttpClient HttpClient { get; }
 
@@ -313,12 +304,10 @@ public sealed class CandidateODataDeltaCertificationTests
                 var env = new CandidateODataEnvironment(
                     image,
                     output,
-                    networkName,
-                    postgresContainerName,
-                    candidateContainerName,
-                    postgresConnectionStringFromHost,
-                    candidateHostPort,
-                    kms);
+                    new CandidateResources(
+                        new ContainerNames(networkName, postgresContainerName, candidateContainerName),
+                        postgresConnectionStringFromHost,
+                        new CandidateEndpoint(candidateHostPort, kms)));
                 await env.WaitForCandidateReadyAsync();
 
                 await SeedV1CatalogAsync(postgresConnectionStringFromHost);
@@ -340,7 +329,7 @@ public sealed class CandidateODataDeltaCertificationTests
             }
         }
 
-        public Task<NpgsqlConnection> OpenPostgresConnectionAsync() => OpenConnectionAsync(_postgresConnectionStringFromHost);
+        public Task<NpgsqlConnection> OpenPostgresConnectionAsync() => OpenConnectionAsync(_resources.PostgresConnectionString);
 
         private static async Task<NpgsqlConnection> OpenConnectionAsync(string connectionString)
         {
@@ -398,8 +387,8 @@ public sealed class CandidateODataDeltaCertificationTests
 
         public async Task RestartCandidateAsync()
         {
-            _output.WriteLine($"Restarting the candidate container '{_candidateContainerName}'.");
-            await Docker.RunCheckedAsync(["restart", _candidateContainerName]);
+            _output.WriteLine($"Restarting the candidate container '{_resources.Containers.Candidate}'.");
+            await Docker.RunCheckedAsync(["restart", _resources.Containers.Candidate]);
             await WaitForCandidateReadyAsync();
         }
 
@@ -444,7 +433,7 @@ public sealed class CandidateODataDeltaCertificationTests
                 await Task.Delay(TimeSpan.FromSeconds(2));
             }
 
-            throw new TimeoutException($"Candidate container '{_candidateContainerName}' never reached /healthz/ready.");
+            throw new TimeoutException($"Candidate container '{_resources.Containers.Candidate}' never reached /healthz/ready.");
         }
 
         private static async Task WaitForPgReadyAsync(string containerName)
@@ -523,10 +512,10 @@ public sealed class CandidateODataDeltaCertificationTests
         public async ValueTask DisposeAsync()
         {
             HttpClient.Dispose();
-            await Docker.RunAsync(["rm", "-f", _candidateContainerName]);
-            await Docker.RunAsync(["rm", "-f", _postgresContainerName]);
-            await _kms.DisposeAsync();
-            await Docker.RunAsync(["network", "rm", _networkName]);
+            await Docker.RunAsync(["rm", "-f", _resources.Containers.Candidate]);
+            await Docker.RunAsync(["rm", "-f", _resources.Containers.Postgres]);
+            await _resources.Server.Kms.DisposeAsync();
+            await Docker.RunAsync(["network", "rm", _resources.Containers.Network]);
         }
     }
 

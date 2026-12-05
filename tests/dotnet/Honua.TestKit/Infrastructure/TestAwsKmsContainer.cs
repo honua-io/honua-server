@@ -56,7 +56,17 @@ internal sealed class TestAwsKmsContainer : IAsyncDisposable
         }
     }
 
-    public static async Task<TestAwsKmsContainer> StartAsync(string network, bool keyRingOnly = false)
+    private enum FixtureKeys
+    {
+        KeyRing,
+        Server
+    }
+
+    public static Task<TestAwsKmsContainer> StartAsync(string network) => StartAsync(network, FixtureKeys.Server);
+
+    public static Task<TestAwsKmsContainer> StartKeyRingAsync(string network) => StartAsync(network, FixtureKeys.KeyRing);
+
+    private static async Task<TestAwsKmsContainer> StartAsync(string network, FixtureKeys keys)
     {
         var kms = new TestAwsKmsContainer(network);
         try
@@ -64,7 +74,7 @@ internal sealed class TestAwsKmsContainer : IAsyncDisposable
             using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(3));
             await kms._container.StartAsync(timeout.Token);
             kms.RingKeyArn = await kms.CreateKeyAsync(timeout.Token);
-            if (!keyRingOnly)
+            if (keys == FixtureKeys.Server)
             {
                 kms.ConnectionKeyArn = await kms.CreateKeyAsync(timeout.Token);
             }
@@ -104,7 +114,7 @@ internal sealed class TestAwsKmsContainer : IAsyncDisposable
     // The production worker is read-only. The test seeds an initial key as its serving-host counterpart.
     private sealed class RingWriter(TestAwsKmsContainer kms) : IManagedWrappingKey
     {
-        public async Task<byte[]> WrapAsync(byte[] plaintext, string purpose, string? connectionId, CancellationToken cancellationToken)
+        public async Task<byte[]> WrapAsync(byte[] plaintext, ManagedKeyContext context, CancellationToken cancellationToken)
         {
             var input = $"/tmp/honua-kms-plaintext-{Guid.NewGuid():N}";
             await kms._container.CopyAsync(plaintext, input,
@@ -115,12 +125,12 @@ internal sealed class TestAwsKmsContainer : IAsyncDisposable
                     trap 'rm -f "$1"' EXIT
                     awslocal kms encrypt --key-id "$2" --plaintext "fileb://$1" \
                         --encryption-context "HonuaPurpose=$3" --query CiphertextBlob --output text
-                    """, "encrypt", input, kms.RingKeyArn, purpose,
+                    """, "encrypt", input, kms.RingKeyArn, context.Purpose,
                 ], cancellationToken);
             return Convert.FromBase64String(ciphertext);
         }
 
-        public Task<byte[]> UnwrapAsync(byte[] ciphertext, string purpose, string? connectionId, CancellationToken cancellationToken)
+        public Task<byte[]> UnwrapAsync(byte[] ciphertext, ManagedKeyContext context, CancellationToken cancellationToken)
             => throw new NotSupportedException();
     }
 }

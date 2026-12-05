@@ -25,16 +25,12 @@ public sealed class PostgresDataProtectionKeyRepositoryTests(DatabaseFixtureAdap
         await using var original = await CreateHarnessAsync();
         await using var restored = await CreateHarnessAsync();
         var key = RandomNumberGenerator.GetBytes(32);
-        var connectionId = Guid.NewGuid();
-        var credentialsKey = RandomNumberGenerator.GetBytes(32);
-        using var credentials = new ManagedConnectionEncryptionService(new FakeWrappingKey(credentialsKey));
         string payload;
         using (var firstNode = BuildManagedNode(original, new FakeWrappingKey(key)))
         {
             payload = firstNode.GetDataProtector("two-node").Protect("shared secret");
         }
 
-        var encrypted = await credentials.EncryptConnectionStringAsync(connectionId, "Password=restored");
         var sourceRows = original.CreateKeyRepository().GetAllElements();
         var restoredRepository = restored.CreateKeyRepository();
         foreach (var element in sourceRows)
@@ -49,17 +45,26 @@ public sealed class PostgresDataProtectionKeyRepositoryTests(DatabaseFixtureAdap
             recoveredNode.GetDataProtector("two-node").Unprotect(payload).Should().Be("shared secret");
         }
 
-        using var recoveredCredentials = new ManagedConnectionEncryptionService(new FakeWrappingKey(credentialsKey));
-        var version = await recoveredCredentials.GetCurrentKeyVersionAsync();
-        (await recoveredCredentials.DecryptConnectionStringAsync(connectionId, encrypted, version)).Should().Be("Password=restored");
-        var swappedCredentials = () => recoveredCredentials.DecryptConnectionStringAsync(Guid.NewGuid(), encrypted, version);
-        await swappedCredentials.Should().ThrowAsync<CryptographicException>();
-
         using var wrongNode = BuildManagedNode(restored, new FakeWrappingKey(RandomNumberGenerator.GetBytes(32)));
         var validateWrongKey = () => ManagedKeyRingProtection.ValidateAsync(restoredRepository.GetAllElements(),
             wrongNode.GetRequiredService<ManagedKeyRingProtection>());
         await validateWrongKey.Should().ThrowAsync<CryptographicException>();
         restoredRepository.GetAllElements().Should().BeEquivalentTo(sourceRows);
+    }
+
+    [Fact]
+    public async Task DecryptConnectionString_WithAnotherConnectionId_Throws()
+    {
+        var connectionId = Guid.NewGuid();
+        var credentialsKey = RandomNumberGenerator.GetBytes(32);
+        using var credentials = new ManagedConnectionEncryptionService(new FakeWrappingKey(credentialsKey));
+        var encrypted = await credentials.EncryptConnectionStringAsync(connectionId, "Password=restored");
+
+        using var recoveredCredentials = new ManagedConnectionEncryptionService(new FakeWrappingKey(credentialsKey));
+        var version = await recoveredCredentials.GetCurrentKeyVersionAsync();
+        (await recoveredCredentials.DecryptConnectionStringAsync(connectionId, encrypted, version)).Should().Be("Password=restored");
+        var swappedCredentials = () => recoveredCredentials.DecryptConnectionStringAsync(Guid.NewGuid(), encrypted, version);
+        await swappedCredentials.Should().ThrowAsync<CryptographicException>();
     }
 
     [IntegrationTest]
@@ -122,14 +127,14 @@ public sealed class PostgresDataProtectionKeyRepositoryTests(DatabaseFixtureAdap
 
     private sealed class FakeWrappingKey(byte[] key) : IManagedWrappingKey
     {
-        public Task<byte[]> WrapAsync(byte[] plaintext, string purpose, string? connectionId, CancellationToken cancellationToken)
+        public Task<byte[]> WrapAsync(byte[] plaintext, ManagedKeyContext context, CancellationToken cancellationToken)
             {
             using var aes = Aes.Create();
             aes.Key = key;
             return Task.FromResult(aes.EncryptKeyWrapPadded(plaintext));
         }
 
-        public Task<byte[]> UnwrapAsync(byte[] ciphertext, string purpose, string? connectionId, CancellationToken cancellationToken)
+        public Task<byte[]> UnwrapAsync(byte[] ciphertext, ManagedKeyContext context, CancellationToken cancellationToken)
             {
             using var aes = Aes.Create();
             aes.Key = key;
