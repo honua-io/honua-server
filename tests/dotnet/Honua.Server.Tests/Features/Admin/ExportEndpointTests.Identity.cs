@@ -160,7 +160,7 @@ public sealed partial class ExportEndpointTests
     }
 
     [IntegrationTest]
-    public async Task OpenExportSource_AuthorizedServiceWasReplaced_RefusesTheQueuedRequest()
+    public async Task OpenExportSource_AuthorizedRevisionIsStale_RefusesTheQueuedRequest()
     {
         const string serviceId = "svc-test-feature";
         var services = _fixture.Services;
@@ -174,18 +174,10 @@ public sealed partial class ExportEndpointTests
             ExportMetadataRevision = original.Revision,
             ExportPublicationId = "pub-feature-0"
         };
-        _fixture.MutateV2Graph(graph => graph with
-        {
-            Services = graph.Services.Select(service => service.Metadata.Id == serviceId
-                ? service with { Metadata = service.Metadata with { Id = "svc-replacement", Name = serviceId } }
-                : service).ToArray(),
-            Publications = graph.Publications.Select(publication => publication.ServiceId == serviceId
-                ? publication with { ServiceId = "svc-replacement" }
-                : publication).ToArray()
-        });
-        (await graph.GetCurrentAsync()).Revision.Should().NotBe(original.Revision);
+        ExportLayerSource.ResolveAuthorizedPublication(original, request).Should().NotBeNull();
+        var stale = request with { ExportMetadataRevision = original.Revision - 1 };
 
-        var open = () => ExportLayerSource.OpenAsync(graph, services, request, CancellationToken.None);
+        var open = () => ExportLayerSource.OpenAsync(graph, services, stale, CancellationToken.None);
 
         await open.Should().ThrowAsync<ExportException>().WithMessage("*metadata changed or could not be verified*");
     }

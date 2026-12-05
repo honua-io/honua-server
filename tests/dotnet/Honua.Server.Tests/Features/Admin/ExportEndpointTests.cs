@@ -13,13 +13,13 @@ using Microsoft.AspNetCore.TestHost;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Authorization;
+using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.Exports;
 using Honua.Core.Features.Tiles.PMTiles;
 using Honua.Server.Features.Admin.Exports;
 using Honua.Server.Features.Admin.TileOperations;
 using Honua.Infrastructure.Progress;
 using Honua.Core.Features.Metadata.Domain.V2;
-using Honua.Core.Features.Metadata.Abstractions;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
@@ -207,23 +207,12 @@ public sealed partial class ExportEndpointTests(ExportEndpointTests.ExportHost h
         var original = completed.RootElement.Deserialize<TileOperationProgress>(new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
         var current = pointerMoved ? await PublishAsync(IdentityField) : original.PublishedExportVersion!;
         using var scope = _fixture.Services.CreateScope();
-        var graph = scope.ServiceProvider.GetRequiredService<IMetadataV2GraphProvider>();
-        var snapshot = await graph.GetCurrentAsync();
-        var request = new TileOperationStartRequest
-        {
-            Operation = "export",
-            ServiceId = "svc-test-feature",
-            LayerId = WebAppFixture.TestLayerId,
-            ExportId = _exportId,
-            IdentityField = IdentityField,
-            ExportMetadataRevision = snapshot.Revision,
-            ExportPublicationId = "pub-feature-0",
-            TileMatrixSetId = "WebMercatorQuad",
-            MinZoom = 0,
-            MaxZoom = 2,
-            MaxTiles = 50
-        };
         using var systemRead = JobSecurityScope.BeginSystem();
+        var jobs = scope.ServiceProvider.GetRequiredService<IExecutionJobStore>();
+        var job = await jobs.GetAsync(original.JobId);
+        job.Should().NotBeNull();
+        TileCacheExecutionSpecBuilder.TryParse(job!.Spec.Parameters, out var request, out _, out var error)
+            .Should().BeTrue(error);
         var core = ActivatorUtilities.CreateInstance<TileOperationExecutionCore>(scope.ServiceProvider, NullLogger.Instance, 100);
 
         var replayed = await core.ExecuteAsync(original with
