@@ -88,7 +88,7 @@ internal sealed partial class IngestDatasetTool : IMcpApprovedReplayTool
             + "CSV needs a header row and lon/lat columns or a WKT column named wkt/geom/geometry/shape. "
             + "For address-only CSV, first use honua_geocode_addresses, or set addressColumn for server-side geocoding "
             + "(addressColumn requires the Enterprise edition; up to 100 rows). "
-            + "An agent's call files a proposal; nothing is written until one person approves it. Read honua://proposals/{proposalId} "
+            + "An agent's call files a proposal (up to 256 KB of data); nothing is written until one person approves it. Read honua://proposals/{proposalId} "
             + "until Succeeded for the table. "
             + "Above 4 MB, import from a URL with honua_admin_import_upload_url.",
         InputSchema = McpToolSchemas.IngestDatasetArgumentSchema,
