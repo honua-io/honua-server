@@ -49,7 +49,8 @@ public sealed class ApprovedReplayLoopbackTests
         current.Features.Set(new RateLimitAdmission());
         var executor = new AdminConnectImportOperationExecutor(
             AdminConnectImportOperationCatalog.Definitions.Single(item => item.OperationId == "admin.import.upload-url"),
-            factory, new HttpContextAccessor { HttpContext = current }, keys, TimeProvider.System, lineage);
+            factory, new HttpContextAccessor { HttpContext = current }, keys, TimeProvider.System, lineage,
+            new PermitAllSecretReferences());
 
         var execute = () => executor.SubmitAsync(new OperationRequest
         {
@@ -97,7 +98,7 @@ public sealed class ApprovedReplayLoopbackTests
         var executor = new AdminConnectImportOperationExecutor(
             AdminConnectImportOperationCatalog.Definitions.Single(item => item.OperationId == "admin.connections.delete"),
             factory, new HttpContextAccessor { HttpContext = current }, new InMemoryAdminApiKeyStore(), TimeProvider.System,
-            new OperationLineageAttestationStore(TimeProvider.System));
+            new OperationLineageAttestationStore(TimeProvider.System), new PermitAllSecretReferences());
         await executor.SubmitAsync(new OperationRequest
         {
             OperationId = executor.OperationId,

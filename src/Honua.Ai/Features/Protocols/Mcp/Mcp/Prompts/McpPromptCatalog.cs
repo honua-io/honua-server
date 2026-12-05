@@ -104,7 +104,8 @@ internal static class McpPromptCatalog
             Template:
                 "You are reviewing a {permitType} permit for parcel {parcel}.\n"
                 + "Check it against these constraints: {constraints}.\n"
-                + "Select tools/list view \"analyze\" for the review. You are an admin and finish this review in this session.\n\n"
+                + "Select tools/list view \"analyze\" for the review. You run the review in this session; "
+                + "publishing its decision layer needs a person's approval.\n\n"
                 + "Drive the workflow with the honua MCP tools on that view:\n"
                 + "1. Call honua_query_features to retrieve the parcel geometry and attributes.\n"
                 + "2. Call honua_geocode_address if only an address is known to resolve the parcel.\n"
@@ -112,7 +113,8 @@ internal static class McpPromptCatalog
                 + "4. When the plan buffers a published layer, use process analytics.buffer-aggregate with the plan's layerId, which identifies storage; map-tool serviceLayerIndex identifies a service publication. "
                 + "geometry.buffer accepts one WKB geometry and must not be used to buffer a published layer.\n"
                 + "5. To publish the decision layer, switch tools/list to view \"configure\" and call only honua_publish_service. "
-                + "It returns the published service. Do not hand that call to anyone else.\n"
+                + "Over MCP it files a proposal: give the person its proposalId and ask them to review that exact proposal "
+                + "in Console Approvals. The service is published once they approve it.\n"
                 + "Summarize each constraint as pass/fail with the supporting honua://jobs/{jobId}/results evidence."),
 
         new McpPromptDefinition(
@@ -157,7 +159,7 @@ internal static class McpPromptCatalog
             Title: "Set up and publish",
             Description:
                 "Take a cold server to a published service and a saved, reopenable map or dashboard "
-                + "with a submitted publication, entirely through MCP tool calls.",
+                + "with a submitted publication, through MCP tool calls and a person's approvals in Console.",
             Arguments:
             [
                 new McpPromptArgumentDefinition(
@@ -176,16 +178,16 @@ internal static class McpPromptCatalog
             Template:
                 "You are setting up this Honua server and publishing {source} as the service {serviceName}, "
                 + "delivered as a {deliverable}.\n"
-                + "Select tools/list view \"configure\". You are an admin and finish configuration and publication in this "
-                + "session; the Studio publication itself is an approval proposal.\n"
-                + "Work only through MCP tool calls; the Console and browser Studio are not required.\n\n"
+                + "Select tools/list view \"configure\". Every change you make over MCP files a proposal: give the person "
+                + "each proposalId, ask them to review that exact proposal in Console Approvals, and continue once it is approved.\n\n"
                 + "Drive the workflow with the honua MCP tools on that view:\n"
                 + "1. Either call honua_ingest_dataset with inline CSV or GeoJSON content (up to 4 MB), its format "
                 + "and a datasetName, then honua_publish_service; or, for a completed built-in job whose artifact is inline GeoJSON "
                 + "with no table binding, call honua_ingest_job_artifact with kind server-job-artifact and the job/artifact identities "
                 + "(not the bytes or a path), then honua_publish_service. honua_publish_result remains only for an already materialized table; "
                 + "or create a PostGIS connection by secret reference with honua_admin_connections_create "
-                + "(secretReference and secretType, never a password), confirm it with honua_admin_connections_test "
+                + "(secretReference and secretType, never a password); if the server refuses the reference because none are "
+                + "configured, ask the person to register the connection in the Console and use its id. Confirm it with honua_admin_connections_test "
                 + "(the connection argument is id), import a small file with honua_admin_import_upload_url, "
                 + "publish the table with honua_admin_layer_publish using flat fields connectionId, schema, table, "
                 + "and layerName, and set anonymous read with honua_admin_services_access_policy_set "
@@ -206,7 +208,7 @@ internal static class McpPromptCatalog
                 + "when you need another draft.\n"
                 + "6. Call honua_studio_propose_publication with a route that starts with '/'. Every MCP call returns an approval "
                 + "proposal; the route is served only after it is approved in Console.\n"
-                + "Report the published service and layer identifiers, the saved version, the route, and the proposalId."),
+                + "Report the published service and layer identifiers, the saved version, the route, and every proposalId."),
     ];
 
     private static readonly Dictionary<string, McpPromptDefinition> ByName =

@@ -187,6 +187,7 @@ internal static class OperationsServiceCollectionExtensions
                     sp.GetRequiredService<Honua.Infrastructure.Authentication.IAdminApiKeyStore>(),
                     sp.GetRequiredService<TimeProvider>(),
                     sp.GetRequiredService<OperationLineageAttestationStore>(),
+                    sp.GetRequiredService<Honua.Core.Features.Security.Abstractions.IRequestSecretReferenceResolver>(),
                     sp.GetService<Honua.Core.Features.FileImport.Abstractions.IImportJobService>()));
             }
             AdminOperationLoopbackTls.AddClient(services, AdminConnectImportOperationExecutor.HttpClientName);

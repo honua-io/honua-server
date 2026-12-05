@@ -39,7 +39,8 @@ public sealed partial class AdminOperationRequestContractTests
             accessor,
             new InMemoryAdminApiKeyStore(TimeProvider.System),
             TimeProvider.System,
-            new OperationLineageAttestationStore(TimeProvider.System));
+            new OperationLineageAttestationStore(TimeProvider.System),
+            new PermitAllSecretReferences());
 
         var handle = await executor.SubmitAsync(
             new OperationRequest { OperationId = executor.OperationId },

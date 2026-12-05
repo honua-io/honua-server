@@ -9,6 +9,7 @@ using Honua.Core.Features.FileImport.Abstractions;
 using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.Operations.Abstractions;
 using Honua.Core.Features.Operations.Domain;
+using Honua.Core.Features.Security.Abstractions;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.RateLimiting;
 
@@ -21,6 +22,7 @@ internal sealed class AdminConnectImportOperationExecutor(
     IAdminApiKeyStore adminApiKeyStore,
     TimeProvider clock,
     OperationLineageAttestationStore lineageAttestationStore,
+    IRequestSecretReferenceResolver secretReferences,
     IImportJobService? importJobs = null) : IOperationExecutor, IOperationDryRunExecutor
 {
     public const string HttpClientName = "admin-connect-import-operation-loopback";
@@ -40,6 +42,12 @@ internal sealed class AdminConnectImportOperationExecutor(
         if (AdminConnectImportApprovalPayload.HasInlinePassword(request.Parameters))
         {
             messages.Add("Inline passwords cannot be persisted for approval; use secretReference.");
+        }
+        var secretReference = request.Parameters
+            .FirstOrDefault(static pair => string.Equals(pair.Key, "secretReference", StringComparison.OrdinalIgnoreCase)).Value;
+        if (secretReferences.RefusalFor(secretReference) is { } refusal)
+        {
+            messages.Add(refusal);
         }
         if (request.Parameters.TryGetValue("file", out var encodedFile) && !string.IsNullOrWhiteSpace(encodedFile))
         {
