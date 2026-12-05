@@ -138,14 +138,14 @@ public sealed partial class CdnCacheTagTests
         {
             Folders = [new MetadataV2Folder { Metadata = new() { Id = "folder-planning", Name = "Planning" } }],
             Services = [.. graph.Services.Select(service => service.Metadata.Name == "parcels" ? service with { FolderId = "folder-planning" } : service)],
-            ServicePathAliases = [new MetadataV2ServicePathAlias { FolderName = "Archive", PublicName = "parcels", TargetFacetIds = ["svc-parcels"] }],
+            ServicePathAliases = [new MetadataV2ServicePathAlias { FolderName = "archive", PublicName = "parcels", TargetFacetIds = ["svc-parcels"] }],
         };
         var invalidation = Invalidation(Service(new SharedLeases(_time), new SharedCacheOptions()), graph);
 
         await invalidation.InvalidateEditedLayerAsync("parcels", 0, CancellationToken.None);
 
         _cloudFront.Accepted.Should().ContainSingle().Which.Should().Contain(
-            ["/rest/services/Planning/parcels-public/*", "/rest/services/planning/parcels-public/*", "/rest/services/Archive/parcels/*"]);
+            ["/rest/services/Planning/parcels-public/*", "/rest/services/planning/parcels-public/*", "/rest/services/archive/parcels/*"]);
     }
 
     [UnitTest]
