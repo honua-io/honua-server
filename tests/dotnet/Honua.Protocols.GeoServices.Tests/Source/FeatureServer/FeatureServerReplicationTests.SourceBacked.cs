@@ -59,7 +59,7 @@ public sealed partial class FeatureServerReplicationTests
             .Select(publication => publication.ResourceId)
             .ToHashSet(StringComparer.Ordinal);
         resourceIds.Should().NotBeEmpty();
-        var sourceBacked = JsonDocument.Parse("true").RootElement.Clone();
+        var sourceBacked = JsonElement.Parse("true");
         var provider = (TestMetadataV2GraphProvider)fixture.GetService<IMetadataV2GraphProvider>();
         provider.SetGraph(snapshot.Graph with
         {
