@@ -408,7 +408,8 @@ Keep `secrets/`. Losing it means losing the database and audit-chain verificatio
 For AWS KMS, create two symmetric encrypt/decrypt keys and enable automatic rotation.
 Grant the serving and management workload roles KMS encrypt/decrypt on those two keys.
 Use full key ARNs. On EC2 the SDK can use an instance role. For web identity, mount the
-rotating token directory read-only with `HONUA_IDENTITY_DIRECTORY`, and set
+rotating token directory read-only with `HONUA_IDENTITY_DIRECTORY` set to its absolute
+host path, and set
 `AWS_ROLE_ARN` and `AWS_WEB_IDENTITY_TOKEN_FILE=/run/honua/identity/token`.
 Add these non-secret settings to the installation's `.env`, replacing both example ARNs.
 
@@ -433,6 +434,9 @@ Operations__SecretChannel__VaultRole=honua-server
 Operations__SecretChannel__VaultJwtFile=/run/honua/identity/token
 HONUA_IDENTITY_DIRECTORY=/var/run/honua-workload
 ```
+
+The packaged initializer saves the absolute directory path in `.env` so restarts and
+executor-driven recreations mount the same directory. The host keeps renewing `token` there.
 
 <!-- docs-validation:install.keyring mode=run -->
 ```bash

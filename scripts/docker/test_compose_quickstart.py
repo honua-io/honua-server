@@ -486,14 +486,70 @@ class ComposeQuickstartTests(QuickstartFixture, unittest.TestCase):
             'VaultRole': 'serving', 'VaultJwtFile': '/run/honua/identity/token',
         }.items()}
         with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, settings):
-            path = self.prepare(directory)
+            path = Path(directory)
+            package(path, PACKAGE_IMAGES, 'test')
+            (path / 'identity').mkdir()
+            initialize(path)
             manifest = json.loads((path / 'managed-keys.json').read_text())
             self.assertEqual('connections', manifest['VaultTransitConnectionKey'])
             self.assertNotIn('VaultRole', manifest)
+            self.assertNotIn('HONUA_IDENTITY_DIRECTORY', manifest)
+            self.assertIn(f'HONUA_IDENTITY_DIRECTORY={path / "identity"}\n', (path / '.env').read_text())
             with patch.dict(os.environ, {prefix + 'VaultRole': 'restored'}):
                 initialize(path)
             self.assertEqual(manifest, json.loads((path / 'managed-keys.json').read_text()))
             self.assertIn(prefix + 'VaultRole=restored', (path / '.env').read_text())
+
+    def test_projected_identity_is_bound_from_saved_settings_for_host_and_executor(self):
+        prefix = compose_quickstart.KEY_PREFIX
+        aws = {'AWS_ROLE_ARN': 'arn:aws:iam::123456789012:role/honua',
+               'AWS_WEB_IDENTITY_TOKEN_FILE': '/run/honua/identity/token'}
+        vault = {prefix + key: value for key, value in {
+            'KeyRingProvider': 'VaultTransit', 'VaultAddress': 'https://vault.example.com',
+            'VaultTransitKey': 'ring', 'VaultTransitConnectionKey': 'connections', 'VaultRole': 'serving',
+        }.items()}
+        clean = {'PATH': os.environ['PATH']}
+        for settings in (aws, vault):
+            with self.subTest(provider=settings.get(prefix + 'KeyRingProvider', 'AwsKms')), \
+                    tempfile.TemporaryDirectory() as directory:
+                parent = Path(directory).resolve()
+                path, identity = parent / 'install', parent / 'projected identity'
+                identity.mkdir()
+                (identity / 'token').write_text('private-test-token')
+                package(path, PACKAGE_IMAGES, 'test')
+                with patch.dict(os.environ, dict(settings, HONUA_IDENTITY_DIRECTORY=str(identity))):
+                    initialize(path)
+                saved = (path / '.env').read_text()
+                self.assertIn(f'HONUA_IDENTITY_DIRECTORY={identity}\n', saved)
+                self.assertNotIn('private-test-token', saved)
+                with patch.dict(os.environ, clean, clear=True), patch.object(sys, 'argv', ['quickstart', '--directory', str(path)]), \
+                        patch('compose_quickstart.subprocess.call', return_value=0) as start:
+                    self.assertEqual(0, compose_quickstart.main())
+                    self.assertEqual(str(identity), start.call_args.kwargs['env']['HONUA_IDENTITY_DIRECTORY'])
+                self.assert_projected_identity_render(path, identity, parent, clean)
+
+    def assert_projected_identity_render(self, path, identity, cwd, env):
+        command = ['docker', 'compose', '--project-directory', str(path), '--project-name', 'identity-test']
+        for name in ('compose.yaml', 'compose.executor.yaml', 'compose.executor.image.yaml'):
+            command.extend(('-f', str(path / name)))
+        result = subprocess.run(command + ['config', '--format', 'json'], cwd=cwd, env=env, capture_output=True, text=True)
+        self.assertEqual(0, result.returncode, 'Executor must render from the saved installation settings')
+        self.assertNotIn('private-test-token', result.stdout)
+        services = json.loads(result.stdout)['services']
+        for name in ('honua', 'compose-manager'):
+            mount = next(item for item in services[name]['volumes'] if item['target'] == '/run/honua/identity')
+            self.assertEqual(('bind', str(identity), True), (mount['type'], mount['source'], mount['read_only']))
+
+    def test_invalid_projected_identity_is_refused_before_initialization(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            package(path, PACKAGE_IMAGES, 'test')
+            for identity in ('relative/path', str(path / 'absent'), str(path / 'bad:$PATH\nCOMPOSE_FILE=elsewhere')):
+                with self.subTest(identity=identity), patch.dict(os.environ, {'HONUA_IDENTITY_DIRECTORY': identity}):
+                    with self.assertRaisesRegex(ValueError, 'HONUA_IDENTITY_DIRECTORY'):
+                        initialize(path)
+                    self.assertFalse((path / '.env').exists())
+                    self.assertFalse((path / 'managed-keys.json').exists())
 
     def test_package_ships_the_agent_guide_from_its_docs_page(self):
         with tempfile.TemporaryDirectory() as directory:

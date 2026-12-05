@@ -273,6 +273,7 @@ def openssl_runner(environment):
 
 KEY_PREFIX = 'Operations__SecretChannel__'
 KEY_MANIFEST = 'managed-keys.json'
+IDENTITY_DIRECTORY = 'HONUA_IDENTITY_DIRECTORY'
 
 
 IMMUTABLE_KEY_SETTINGS = ('KeyRingProvider', 'AwsKmsKeyArn', 'AwsKmsConnectionKeyArn',
@@ -297,6 +298,20 @@ def aws_workload_identity(env):
     if bool(role) != bool(jwt) or (jwt and jwt != '/run/honua/identity/token'):
         raise ValueError('Set AWS_ROLE_ARN with AWS_WEB_IDENTITY_TOKEN_FILE=/run/honua/identity/token')
     return {'AWS_ROLE_ARN': role, 'AWS_WEB_IDENTITY_TOKEN_FILE': jwt} if role else {}
+
+
+def projected_identity_directory(directory, configured, required):
+    if not configured and not required:
+        return {}
+    value = configured or str(directory / 'identity')
+    path = Path(value)
+    if (not path.is_absolute() or value != value.strip() or value.splitlines() != [value]
+            or re.search(r"""[:$#'"\\\x00-\x1f\x7f]""", value)):
+        raise ValueError(f'Set {IDENTITY_DIRECTORY} to an absolute directory without Compose or dotenv metacharacters')
+    if not path.is_dir():
+        raise ValueError(f'{IDENTITY_DIRECTORY} must refer to an existing host directory')
+    # Keep the directory bind stable so existing containers can read renewed token files.
+    return {IDENTITY_DIRECTORY: value}
 
 
 def vault_wrapping_keys(setting):
@@ -338,6 +353,9 @@ def managed_key_settings(directory, saved):
     if ring.lower() == connections.lower():
         raise ValueError('Use distinct managed keys for the key ring and saved connections')
 
+    configured_identity = os.environ.get(IDENTITY_DIRECTORY) or saved.get(IDENTITY_DIRECTORY)
+    needs_projection = provider == 'VaultTransit' or 'AWS_WEB_IDENTITY_TOKEN_FILE' in settings
+    settings.update(projected_identity_directory(directory, configured_identity, needs_projection))
     roots = {name: settings[KEY_PREFIX + name] for name in IMMUTABLE_KEY_SETTINGS if KEY_PREFIX + name in settings}
     validate_managed_key_manifest(directory, saved, roots)
     return settings, roots
