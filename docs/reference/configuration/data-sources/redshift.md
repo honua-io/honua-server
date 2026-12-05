@@ -89,33 +89,19 @@ operation and lets the driver pool transparently. The default Redshift port is `
 
 ### Per-Layer Storage Mapping
 
-Layers that should be served from Redshift use the existing `LayerStorageMapping` model plus a
-`DataConnection` whose provider name resolves to `redshift` (aliases `amazon-redshift`,
-`amazon_redshift`, `redshiftdb`, `aws-redshift`).
+There is no top-level `Layers` configuration section. Declare a Redshift layer in the Metadata v2
+catalog: a data connection whose provider name resolves to `redshift` (aliases `amazon-redshift`, `amazon_redshift`, `redshiftdb`, `aws-redshift`), and a
+relational-table storage binding that references that connection and names the table and schema.
+The binding's `options` map the columns:
 
-```json
-{
-  "Layers": [
-    {
-      "Id": 100,
-      "Name": "Parcels",
-      "GeometryType": "Polygon",
-      "StorageMapping": {
-        "TableName": "parcels",
-        "SchemaName": "public",
-        "PrimaryKeyColumn": "id",
-        "GeometryColumn": "geom",
-        "StorageSrid": 4326,
-        "ProviderOptions": {
-          "geometryType": "geometry"
-        }
-      }
-    }
-  ]
-}
-```
+| Option | Value |
+|---|---|
+| `primaryKeyColumn` | The key column. Defaults to the resource's ID field, then `OBJECTID`. |
+| `geometryColumn` | The geometry column. Defaults to the resource's primary geometry field. |
+| `storageSrid` (or `srid`) | The stored SRID. Defaults to the resource's storage CRS, then the resource's SRID. |
+| `geometryType` | `geometry` (default) or `geography`; see below. |
 
-`ProviderOptions["geometryType"]` accepts:
+The `geometryType` option accepts:
 
 - `"geometry"` (default) — planar Redshift `GEOMETRY` column. Distances are in CRS units.
 - `"geography"` — geodetic Redshift `GEOGRAPHY` column. Distances are in meters on the reference

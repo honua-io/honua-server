@@ -23,7 +23,9 @@ Honua connects in place to existing databases. PostGIS is the full read/write ba
 | Oracle | Read/query only | Oracle provider config alongside the primary backend | Standard `SDO_GEOMETRY` tables (12c+). ArcSDE `ST_Geometry` and versioned tables are detected and refused. See [Oracle](../../reference/configuration/data-sources/oracle.md). |
 | MySQL / MariaDB | Read/query only | MySQL provider config alongside the primary backend | MySQL 8.0.12+ / MariaDB 10.6+. No edits, statistics, temporal filters, KNN, or cross-SRID transforms. See [MySQL/MariaDB](../../reference/configuration/data-sources/mysql-mariadb.md). |
 
-For the read-only providers, follow the linked reference page to configure the provider section and restart the server — the rest of this guide covers the PostGIS admin-API path.
+> **Image boundary:** the default Honua image includes only the PostGIS store and refuses to start when another provider is the primary data source, when another provider's section carries settings and is not marked `Enabled=false`, when an experimental warehouse provider is switched on, or when a registered data-store connection uses another provider. To serve from DuckDB, SQL Server or MySQL/MariaDB, run the JIT full variant (`nightly-jit-full`, `nightly-jit-<sha7>-full` or a release's `-ecs-jit-full` tag) or build with `HONUA_STORE_PROFILE=full`. Oracle is in no published image: it needs a custom JIT build (see [Oracle](../../reference/configuration/data-sources/oracle.md)). On a container platform, switching an existing service to an extra provider without changing the image leaves the new tasks unable to start. See [data-store variants](../operate/nightly-images.md#data-store-variants).
+
+For the read-only providers, run an image that includes the provider, follow the linked reference page to configure the provider section, and restart the server. The rest of this guide covers the PostGIS admin-API path.
 
 ## Steps
 
@@ -45,7 +47,9 @@ In the authorized [API explorer](../../reference/openapi-and-explorer.md), run `
 
 The login needs `SELECT` on the tables you publish. Publishing also keeps Honua's layer catalog in this database (the `honua` schema, created on first publish), so the login needs `CREATE` on the database and write access to that schema. A read-only login can be registered, tested and browsed, but publishing from it is refused with a message that names the missing rights. To serve data from a database where Honua may not write, import the data instead.
 
-Credentials are encrypted at rest and never returned by the API. Use `secretReference` + `secretType` instead of `password` to pull credentials from a secret manager. The reference must be a whole `provider:identifier` value (for example `aws:secretsmanager:honua/connections/warehouse`) that the operator has permitted under `Security__RequestSecretReferences__*` ([References supplied in a request](../deploy/configuration.md#references-supplied-in-a-request)); a literal connection string is not accepted in `secretReference`.
+Credentials are encrypted at rest and never returned by the API. To pull credentials from a secret manager instead, use `secretReference` + `secretType` in place of `password`. The reference must be a whole `provider:identifier` value (for example `aws:secretsmanager:honua/connections/warehouse`); a literal connection string is not accepted in `secretReference`.
+
+Secret references are refused until the operator permits them: with no `Security__RequestSecretReferences__*` entry configured, the server rejects every reference. Before using `secretReference`, add an entry that covers it, for example `Security__RequestSecretReferences__AllowedSecretReferencePrefixes__0=aws:secretsmanager:honua/connections/` ([References supplied in a request](../deploy/configuration.md#references-supplied-in-a-request)). The AWS Launch Stack does not configure these entries yet, so secret references are refused on a Launch Stack install; use `password` there.
 
 ### 2. Test the connection
 
@@ -58,6 +62,8 @@ Run `POST /api/v1/admin/connections/{connectionId}/test`, substituting the id re
 Run `GET /api/v1/admin/connections/{connectionId}/tables`.
 
 Lists spatial tables with schema, geometry column, geometry type, and SRID. The `{id}` segment accepts the connection GUID or its name.
+
+Discovery and publishing cover `public`, the default operational schema (`honua_data`, set by `Database__DefaultOperationalSchema`), the schemas listed in `Database__OperationalSchemas__0`, `Database__OperationalSchemas__1`, and so on, and the schema of the request's active schema context. Discovery lists the spatial tables in those schemas that the connection's login can see. Spatial tables in other schemas are not listed; the response names those schemas in `hiddenSchemas`, with the reason, when it can detect them. Add a schema to `Database__OperationalSchemas` and restart to cover it.
 
 ### 4. Publish a table as a layer
 
@@ -87,8 +93,8 @@ Newly published layers default to authenticated access. Query `GET /ogc/features
 
 - **Connection test fails** — verify host/port reachability from the server container and that `sslMode` matches the database TLS setup (`Disable`, `Allow`, `Prefer`, `Require`, `VerifyCA`, `VerifyFull`). When `sslRequired` is `true` (the default in Production), `sslMode` must require encrypted transport (`Require`, `VerifyCA`, or `VerifyFull`) or the request returns `400 Bad Request` (`SSL mode must require encrypted transport when SSL is required`).
 - **`Cannot specify both Password and SecretReference` (400)** — supply exactly one credential mechanism.
-- **`secretReference` rejected (400)** — the value is not a whole `provider:identifier` reference, or the operator has not permitted it under `Security__RequestSecretReferences__*`.
-- **Table missing from discovery** — discovery lists tables with a registered geometry column; confirm the table has a typed geometry column and the connection user has SELECT on it.
+- **`secretReference` rejected (400)** — the value is not a whole `provider:identifier` reference, or no `Security__RequestSecretReferences__*` entry permits it (none is configured by default).
+- **Table missing from discovery** — discovery lists tables with a registered geometry column in `public`, the default operational schema and the schemas in `Database__OperationalSchemas`. Check `hiddenSchemas` in the response, confirm the table has a typed geometry column, and confirm the connection user has SELECT on it.
 - **Publish returns `409 Conflict`** — inspect the error and check the connection’s published layers. A source-backed table may already be published under a different display name; reuse that publication. Changing `layerName` does not bypass the one-layer-per-source-table rule.
 - **Read-only provider table cannot be edited** — DuckDB, SQL Server, Oracle, and MySQL providers reject edits by design; copy data into PostGIS for editable layers.
 

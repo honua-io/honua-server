@@ -81,7 +81,7 @@ Use the environment id from `Metadata__Environment` for `METADATA_ENV`; if neith
 | Compose PostGIS | `docker compose exec postgres pg_isready -U honua_user -d honua_dev` | `accepting connections` |
 | Honua per-replica cache | Run `GET /api/v1/admin/cache/status` in the authorized [API explorer](../../reference/openapi-and-explorer.md) | `isHealthy: true`; `isUsingFallback: false` |
 | Runtime config | Run `GET /api/v1/admin/config` in the authorized API explorer | Effective env-derived config is visible |
-| Performance and license health | Open Honua Console's **Operate → Health** view (backed by `/healthz/metrics`) | JSON status is `healthy` |
+| Operational health | Open Honua Console's **Operate → Health** view (backed by `GET /api/v1/admin/observability/ops-health`) | `overallStatus` is `Healthy` |
 
 If `/healthz/ready` returns `503` and the body is `Not Ready`, use `/api/v1/admin/cache/status`, database logs, and server logs to identify whether the failing check is migrations, PostGIS, the local cache, or feature-change storage.
 

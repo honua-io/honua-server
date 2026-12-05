@@ -118,7 +118,6 @@ class ProductionComposeTests(unittest.TestCase):
             "Cache__DefaultTtlSeconds": "321",
             "SecurityHeaders__HstsMaxAge": "654321",
             "Limits__Query__MaxRecordCount": "4321",
-            "HONUA_OBSERVABILITY": "false",
             "Database__MigrationSafety__ContractApplyPolicy": "Auto",
         }
         values.pop("HONUA_MASTER_KEY")
@@ -139,7 +138,7 @@ class ProductionComposeTests(unittest.TestCase):
                         "HONUA_ADMIN_PASSWORD"):
                 self.assertTrue(hmac.compare_digest(environment[key], values[key]), key)
             for key in ("Cors__AllowedOrigins__1", "Cache__DefaultTtlSeconds", "SecurityHeaders__HstsMaxAge",
-                        "Limits__Query__MaxRecordCount", "HONUA_OBSERVABILITY", "Database__MigrationSafety__ContractApplyPolicy"):
+                        "Limits__Query__MaxRecordCount", "Database__MigrationSafety__ContractApplyPolicy"):
                 self.assertEqual(environment[key], values[key])
 
     def test_missing_required_inputs_fail_before_container_creation(self):

@@ -6,7 +6,7 @@ resource: "https://github.com/honua-io/honua-server/pkgs/container/honua-server"
 ---
 # Quickstart: install, publish, and query
 
-> Docker Compose is the local evaluation path; see [rc.2 deployment scope](../guides/deploy/cloud-deployments.md#pick-a-pattern) for the certified production target.
+> Docker Compose is the local evaluation path; see [2026.1 deployment scope](../guides/deploy/cloud-deployments.md#pick-a-pattern) for the certified production target.
 
 See the [Honua vocabulary](../concepts/domain/README.md) for the meanings of Connection, Dataset, Layer, Service, Folder, and Environment.
 
@@ -233,8 +233,8 @@ The clients are pinned:
 [honua-admin 0.3.3](https://pypi.org/project/honua-admin/0.3.3/) and
 [honua-sdk 0.3.3](https://pypi.org/project/honua-sdk/0.3.3/).
 
-For a certified rc.2 production deployment, continue to
-[ECS Fargate](../guides/deploy/cloud-deployments.md#pick-a-pattern). For a locked-down
+For a certified 2026.1 production deployment, install ECS Fargate with the
+[AWS Launch Stack](../guides/deploy/cloud-deployments.md#launch-stack-aws). For a locked-down
 single-host install of the same image and pinned clients, with startup and
 recovery checks scripted, see [Linux](linux-packages.md) or
 [Windows](windows-packages.md).

@@ -10,9 +10,14 @@ GeoServer import is a Preview capability in Honua 2026.1.
 
 Use `honua-migrate` to scan a GeoServer catalog, complete a server-validated dry-run plan, apply the reviewed catalog with explicit acknowledgement, and monitor the resulting Honua job.
 
-**Prerequisites:** a running Honua server ([quickstart](../../get-started/quickstart.md)), admin credentials ([authentication](../secure/authentication.md)), a Honua Enterprise license with the `import.geoserver` entitlement, the `honua-migrate` CLI (`pipx install honua-migrate` - pipx keeps it isolated,
-which avoids the [console-script collision](https://github.com/honua-io/honua-migrate/blob/trunk/docs/console-script-collision.md)
-with `honua-sdk`'s legacy launcher), durable jobs, and GeoServer REST credentials.
+**Prerequisites:** a running Honua server ([quickstart](../../get-started/quickstart.md)), admin credentials ([authentication](../secure/authentication.md)), the `import.geoserver` entitlement (an Enterprise license, or `Licensing__Mode=Disabled`), the `honua-migrate` CLI version 0.10.1 (below), durable jobs, and GeoServer REST credentials.
+
+Install the CLI from its 0.10.1 release; the package index still serves 0.9.1. pipx keeps the CLI isolated, which avoids the [console-script collision](https://github.com/honua-io/honua-migrate/blob/trunk/docs/console-script-collision.md) with `honua-sdk`'s legacy launcher:
+
+```bash
+pipx install https://github.com/honua-io/honua-migrate/releases/download/honua-migrate-v0.10.1/honua_migrate-0.10.1-py3-none-any.whl
+honua-migrate services geoserver --help
+```
 
 Set the local Honua credential and source details:
 
@@ -22,7 +27,7 @@ export HONUA_API_KEY=your-admin-api-key
 export GEOSERVER_URL=https://geoserver.example.com/geoserver/rest
 ```
 
-The CLI resolves `env:HONUA_API_KEY` locally for Honua authentication. The GeoServer password reference is interpreted by Honua, so its environment must contain the referenced variable and the operator must permit it under `Security__RequestSecretReferences__*` ([References supplied in a request](../deploy/configuration.md#references-supplied-in-a-request)); nothing is permitted by default.
+The CLI resolves `env:HONUA_API_KEY` locally for Honua authentication. The GeoServer password reference is interpreted by Honua, so its environment must contain the referenced variable and the operator must permit it under `Security__RequestSecretReferences__*`, for example `Security__RequestSecretReferences__AllowedEnvironmentVariables__0=GEOSERVER_PASSWORD` ([References supplied in a request](../deploy/configuration.md#references-supplied-in-a-request)). Nothing is permitted by default, and the AWS Launch Stack does not configure these entries yet. `plan` and `apply` require the reference.
 
 ## 1. Assess with a read-only catalog scan
 
@@ -97,7 +102,7 @@ honua-migrate services geoserver resume \
   --output geoserver-terminal.json
 ```
 
-`status`, `list`, and `resume` are read-only. `resume` polls only the existing job and never creates a replacement. List all jobs with `honua-migrate services geoserver list` and cancel only with the explicit `--acknowledge-cancel` flag.
+`status`, `list`, and `resume` are read-only. `resume` polls only the existing job and never creates a replacement. List active jobs with `honua-migrate services geoserver list --honua-url "$HONUA_URL" --honua-api-key-ref env:HONUA_API_KEY`, and cancel only with `honua-migrate services geoserver cancel` and the explicit `--acknowledge-cancel` flag.
 
 ## 5. Reconcile and repoint clients
 
@@ -120,15 +125,31 @@ honua query "my-service/$LAYER_ID" --limit 5 --format geojson
 
 Compare counts, schemas, extents, representative records, relationships, and metadata with GeoServer or a source-native desktop client. Repoint WFS clients to `$HONUA_URL/wfs`, WMS clients to `$HONUA_URL/ogc/services/my-service/wms`, and WMTS clients to `$HONUA_URL/ogc/services/my-service/wmts` after validation.
 
-The GeoServer service adapter now records a durable `MigrationRun` and emits the portable source/target snapshot bundle (`--run-out`, `--source-snapshot`, `--target-snapshot`) so `honua-migrate reconcile compare` validates counts, schemas, extents, and metadata end-to-end:
+`honua-migrate reconcile compare` checks counts, schemas, extents, and metadata end to end from three inputs: a `MigrationRun` file and source and target snapshots. CLI 0.10.1 cannot write these for a GeoServer import: the `apply` options that do (`--run-out`, `--source-snapshot` and `--target-snapshot`) are in the CLI's source but in no release yet. Once a release includes them, add the three options to the step 3 command, all together and each to a new path:
 
 ```bash
-honua-migrate reconcile compare \
-  --run geoserver-run.json \
+honua-migrate services geoserver apply \
+  --honua-url "$HONUA_URL" \
+  --honua-api-key-ref env:HONUA_API_KEY \
+  --plan geoserver-plan.json \
+  --geoserver-password-ref env:GEOSERVER_PASSWORD \
+  --acknowledge-apply \
+  --output geoserver-apply.json \
+  --run-out geoserver-run.json \
+  --source-snapshot geoserver-source-snapshot.json \
+  --target-snapshot geoserver-target-snapshot.json
+```
+
+Then pass the run file as the first argument, not as an option:
+
+```bash
+honua-migrate reconcile compare geoserver-run.json \
   --source geoserver-source-snapshot.json \
   --target geoserver-target-snapshot.json \
   --output geoserver-reconciliation.json
 ```
+
+With 0.10.1, reconcile by hand as described above.
 
 ## Troubleshoot
 
