@@ -3,7 +3,7 @@
 
 using Honua.Core.Features.Security.Abstractions;
 
-namespace Honua.Server.Tests.Features.Operations;
+namespace Honua.Server.Tests.Features.OperationsToolset;
 
 internal sealed class PermitAllSecretReferences : IRequestSecretReferenceResolver
 {
