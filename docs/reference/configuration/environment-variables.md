@@ -273,7 +273,7 @@ The effective import limits are also served at `GET /api/v1/admin/import/limits`
 | --- | --- | --- |
 | `Observability__Prometheus__Path` | `/metrics` | Native Prometheus scrape endpoint path. Metrics are always collected and the endpoint is always mapped; it requires the `Admin` policy. Health probes (`/healthz/live`, `/healthz/ready`) are always registered. |
 | `Tracing__Enabled` | `true` | OpenTelemetry distributed tracing. Spans are exported once `Tracing__OtlpEndpoint` or, failing that, `OTEL_EXPORTER_OTLP_ENDPOINT` is set; set `false` to turn tracing off. |
-| `Tracing__SamplingRatio` | `1.0` | Fraction of root traces sampled, from `0.0` to `1.0`, when adaptive sampling is not configured. `0` turns sampling off and `1` samples everything; a value in between samples root traces and lets child spans follow their parent. |
+| `Tracing__SamplingRatio` | `0.1` | Fraction of root traces sampled, from `0.0` to `1.0`, when adaptive sampling is not configured; the shipped `appsettings.json` sets `0.1`. `0` turns sampling off and `1` samples everything; a value in between samples root traces and lets child spans follow their parent. |
 
 ## CORS
 
