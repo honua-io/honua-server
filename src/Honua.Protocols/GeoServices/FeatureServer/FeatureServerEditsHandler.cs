@@ -327,10 +327,11 @@ internal sealed partial class FeatureServerEditsHandler(
                 ambientTransaction?.HeldReservations.Add((replayScope, reservationToken));
             }
 
-            // Partial updates are assembled from a read snapshot. Guard ordinary single-row
-            // updates with that snapshot's token, then re-read, merge and validate again only
-            // after a confirmed precondition failure. Never retry an ambiguous commit or a
-            // caller-supplied precondition, and never replay a multi-operation request.
+            // Partial updates are assembled from a read snapshot. Guard a single-row update, and
+            // every row of a batch whose rules or contingent values read other stored fields, with
+            // that snapshot's token. After a confirmed precondition failure with nothing committed,
+            // re-read, merge and validate again. Never retry an ambiguous commit or a
+            // caller-supplied precondition, and never replay a request that also adds or deletes.
             // Collaborative-editing lock enforcement. A lease handed out by
             // /collaboration/feature-locks is binding on this write path: an update or
             // delete of a feature another editor currently holds is rejected with the
@@ -340,7 +341,8 @@ internal sealed partial class FeatureServerEditsHandler(
             var lockScope = await ResolveEditLockScopeAsync(
                 httpContext, service, publication, layerId, cancellationToken).ConfigureAwait(false);
 
-            var retryStaleUpdate = request.Updates is { Length: 1 } &&
+            var retryStaleUpdate = request.Updates is { Length: > 0 } updatesToGuard &&
+                (updatesToGuard.Length == 1 || UpdatesReadStoredFields(resource)) &&
                 request.Adds is not { Length: > 0 } && request.Deletes is not { Length: > 0 } &&
                 request.Preconditions.IsDefaultOrEmpty && versionContext is not { IsDefault: false };
             EditOperationContext editContext;
@@ -380,8 +382,7 @@ internal sealed partial class FeatureServerEditsHandler(
                     ambientTransaction?.Transaction);
                 writeOutcome.MayHaveCommitted = editResult.MayHaveCommitted;
                 if (!retryStaleUpdate || attempt >= 15 || editResult.MayHaveCommitted ||
-                    editResult.UpdateResults is not { Length: 1 } ||
-                    editResult.UpdateResults[0].ErrorCode != EditOperationResult.PreconditionFailedErrorCode)
+                    !HasPreconditionFailure(editResult.UpdateResults))
                 {
                     break;
                 }
@@ -790,12 +791,11 @@ internal sealed partial class FeatureServerEditsHandler(
                 {
                     // QueryAsync masks in SQL and does not stamp ReadStateToken. GetAsync
                     // hashes the full row first, then strips masked keys before returning.
-                    var precondition = await TryCreateGuardedUpdatePreconditionAsync(
-                        _featureReader,
-                        storageLayerId,
-                        internalObjectId,
-                        cancellationToken).ConfigureAwait(false);
-                    if (precondition is not { } guarded)
+                    // The merge, rules and validation below use this same read, so the token
+                    // guards exactly the row they were computed from.
+                    var guardedRow = await _featureReader.GetAsync(storageLayerId, internalObjectId, cancellationToken)
+                        .ConfigureAwait(false);
+                    if (guardedRow is not { } guardedSnapshot)
                     {
                         context.HasValidationErrors = true;
                         context.UpdateResults![i] = CreateFailureResult(
@@ -806,7 +806,8 @@ internal sealed partial class FeatureServerEditsHandler(
                         continue;
                     }
 
-                    context.UpdateSnapshotPreconditions[internalObjectId] = guarded;
+                    context.UpdateSnapshotPreconditions[internalObjectId] = GuardedUpdatePrecondition(guardedSnapshot);
+                    existingFeature = guardedSnapshot;
                 }
                 // Capture request intent BEFORE BuildFeatureFromGeoServicesAsync runs;
                 // that helper preserves existingFeature.Geometry when update.Geometry is
@@ -2151,18 +2152,21 @@ internal sealed partial class FeatureServerEditsHandler(
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(reader);
-        if (await reader.GetAsync(storageLayerId, storageFeatureId, cancellationToken).ConfigureAwait(false)
-            is not { } editSnapshot)
-        {
-            return null;
-        }
-
-        return new FeatureEditPrecondition
-        {
-            ObjectId = editSnapshot.Id,
-            ExpectedStateToken = FeatureStateToken.FromReadSnapshot(editSnapshot)
-        };
+        return await reader.GetAsync(storageLayerId, storageFeatureId, cancellationToken).ConfigureAwait(false)
+            is { } editSnapshot
+            ? GuardedUpdatePrecondition(editSnapshot)
+            : null;
     }
+
+    private static FeatureEditPrecondition GuardedUpdatePrecondition(Feature editSnapshot)
+        => new() { ObjectId = editSnapshot.Id, ExpectedStateToken = FeatureStateToken.FromReadSnapshot(editSnapshot) };
+
+    private static bool UpdatesReadStoredFields(MetadataV2Object resource)
+        => resource.AttributeRules.Count > 0 || resource.ContingentValueGroups.Count > 0;
+
+    private static bool HasPreconditionFailure(ImmutableArray<EditOperationResult> results)
+        => !results.IsDefaultOrEmpty && results.Any(static result =>
+            result.IsPreconditionFailure || result.ErrorCode == EditOperationResult.PreconditionFailedErrorCode);
 
     // A null owner load means this caller does not need the stored owner, so inserts and administrators skip the query.
     private async Task<IReadOnlyDictionary<long, OwnerFieldSnapshot>?> ReadOwnerSnapshotsAsync(
