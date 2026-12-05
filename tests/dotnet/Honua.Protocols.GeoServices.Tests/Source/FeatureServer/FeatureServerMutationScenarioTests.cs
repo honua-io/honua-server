@@ -637,7 +637,7 @@ public sealed partial class FeatureServerMutationScenarioTests : IAsyncLifetime
     [Operation(Operations.ApplyEdits, Operations.Query)]
     [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/applyEdits")]
     [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/query")]
-    public async Task ApplyEdits_MultiRowUpdateWithCalculationRule_DerivesFromInputsCommittedAfterPreRead()
+    public async Task ApplyEdits_MultiRowUpdateWithCalculationRule_NeverDerivesFromAStalePreRead()
     {
         _fixture.UpdateV2ResourceSchemaField(0, new MetadataV2Field { Name = "a", Type = MetadataV2FieldType.Integer });
         _fixture.UpdateV2ResourceSchemaField(0, new MetadataV2Field { Name = "b", Type = MetadataV2FieldType.Integer });
@@ -669,20 +669,23 @@ public sealed partial class FeatureServerMutationScenarioTests : IAsyncLifetime
         }
 
         var pending = PostJsonAsync(path,
-            $$$"""{"updates":[{"attributes":{"objectid":{{{firstId}}},"a":5}},{"attributes":{"objectid":{{{secondId}}},"a":5}}]}""");
+            $$$"""{"rollbackOnFailure":false,"updates":[{"attributes":{"objectid":{{{firstId}}},"a":5}},{"attributes":{"objectid":{{{secondId}}},"a":5}}]}""");
         var waiting = await WaitForBlockedWritersAsync(connection, transaction, expected: 1);
         await transaction.CommitAsync();
         waiting.Should().BeGreaterThanOrEqualTo(1, "the batch must pre-read before the concurrent edit commits");
 
         using (var response = await pending)
         {
-            var result = await DeserializeEditsAsync(response);
-            result.UpdateResults.Should().HaveCount(2).And.OnlyContain(edit => edit.Success,
-                await response.Content.ReadAsStringAsync());
+            var body = await response.Content.ReadAsStringAsync();
+            response.StatusCode.Should().Be(HttpStatusCode.OK, body);
+            var result = JsonSerializer.Deserialize(body, FeatureServerJsonContext.Default.ApplyEditsResponse)!;
+            var updates = result.UpdateResults!.ToDictionary(edit => edit.ObjectId!.Value);
+            updates[firstId].Error?.Code.Should().Be(GeoServicesEditErrorCodes.UpdateConflict, body);
+            updates[secondId].Success.Should().BeTrue(body);
         }
 
-        var stored = await ReadIntegerAttributesAsync(firstId, "a", "b", "total");
-        stored.Should().Equal(5, 10, 15);
+        (await ReadIntegerAttributesAsync(firstId, "a", "b", "total")).Should().Equal([1, 10, 11],
+            "a rule evaluated on the pre-read b=1 would store total=6 over the committed b=10");
         (await ReadIntegerAttributesAsync(secondId, "a", "b", "total")).Should().Equal(5, 1, 6);
     }
 

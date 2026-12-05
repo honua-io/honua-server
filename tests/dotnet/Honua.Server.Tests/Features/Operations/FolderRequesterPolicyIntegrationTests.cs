@@ -56,7 +56,7 @@ public sealed partial class FolderOperationIntegrationTests
         var evidence = proposal.Plan.FolderAuthorization!;
         evidence.RequesterId.Should().Be(proposal.RequestedBy);
         evidence.OperationId.Should().Be("service.move");
-        evidence.SnapshotEtag.Should().Be(before.Etag);
+        evidence.SnapshotEtag.Should().Be(FolderCatalogPrecondition.Compute(before.Graph));
         evidence.PolicyRevision.Should().HaveLength(64);
         evidence.ServiceIds.Should().BeEquivalentTo(before.Graph.Services.Where(service => service.Metadata.Name == "test")
             .Select(service => service.Metadata.Id));
