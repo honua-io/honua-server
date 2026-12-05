@@ -24,6 +24,10 @@ public enum StudioAuthorizationOperation
 
     ReadContentItem,
 
+    // A team or organization publication: any signed-in reader of the owning tenant, whether
+    // or not end users may author in Studio.
+    ReadSharedPublication,
+
     ReopenVersion,
 
     PublishRequest,
