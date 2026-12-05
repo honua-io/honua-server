@@ -410,12 +410,6 @@ internal static partial class ServiceSettingsEndpoints
                 return extrusionRefusal;
             }
 
-            if (request.Display is { } previewDisplay
-                && !AdminLayerAuthoringEndpoints.TryApplyDisplay(resource, previewDisplay, out _, out var displayError))
-            {
-                return TypedResults.BadRequest(ApiResponse<object>.Failure(displayError ?? "Invalid display settings."));
-            }
-
             var extrusion = NormalizeExtrusionUnit(request.Extrusion);
 
             var connections = context.RequestServices.GetRequiredService<IAdoNetDatabaseConnectionProvider>();
@@ -427,16 +421,7 @@ internal static partial class ServiceSettingsEndpoints
                     request.Editing),
                 next =>
                 {
-                    if (request.Display is { } incomingDisplay)
-                    {
-                        if (!AdminLayerAuthoringEndpoints.TryApplyDisplay(next, incomingDisplay, out var displayUpdated, out var displayValidationError))
-                        {
-                            throw new ArgumentException(displayValidationError ?? "Invalid display settings.");
-                        }
-
-                        next = displayUpdated;
-                    }
-
+                    next = request.Display is { } display ? AdminLayerAuthoringEndpoints.ApplyDisplay(next, display) : next;
                     if (request.AccessPolicy is { } incomingAccessPolicy)
                     {
                         var existingAccessPolicy = next.AccessPolicy ?? new AccessPolicy();
@@ -452,27 +437,7 @@ internal static partial class ServiceSettingsEndpoints
                         };
                     }
 
-                    if (request.TimeInfo is { } incomingTimeInfo)
-                    {
-                        var existingTemporal = next.Temporal;
-                        var startTimeField = incomingTimeInfo.StartTimeField is ""
-                            ? null
-                            : incomingTimeInfo.StartTimeField ?? existingTemporal?.StartTimeField;
-                        var endTimeField = incomingTimeInfo.EndTimeField is ""
-                            ? null
-                            : incomingTimeInfo.EndTimeField ?? existingTemporal?.EndTimeField;
-                        var trackIdField = incomingTimeInfo.TrackIdField is ""
-                            ? null
-                            : incomingTimeInfo.TrackIdField ?? existingTemporal?.TrackIdField;
-                        next = next with
-                        {
-                            Temporal = ToV2Temporal(
-                                startTimeField,
-                                endTimeField,
-                                trackIdField,
-                                existing: existingTemporal)
-                        };
-                    }
+                    next = request.TimeInfo is { } timeInfo ? AdminLayerAuthoringEndpoints.ApplyTimeInfo(next, timeInfo) : next;
 
                     next = next with
                     {
@@ -509,17 +474,13 @@ internal static partial class ServiceSettingsEndpoints
             await InvalidateServiceCatalogCacheAsync(context, graphProvider, serviceName, logger,
                 request.Editing is not null || request.Display is not null ? persistedResource.Metadata.Id : null).ConfigureAwait(false);
 
-            var persistedTarget = mutation.SavedSnapshot is not null
-                ? ResolveFeatureLayerTarget(mutation.SavedSnapshot, serviceName, serviceLayerIndex)
-                : target;
-            var response = BuildLayerMetadataResponse(
-                serviceLayerIndex,
-                persistedResource,
-                persistedTarget.Service ?? target.Service,
-                persistedTarget.Publication ?? target.Publication);
+            var persistedTarget = mutation.SavedSnapshot is null
+                ? target
+                : ResolveFeatureLayerTarget(mutation.SavedSnapshot, serviceName, serviceLayerIndex);
+            var response = BuildLayerMetadataResponse(serviceLayerIndex, persistedTarget with { Resource = persistedResource });
             return TypedResults.Ok(ApiResponse<LayerMetadataResponse>.CreateSuccess(response));
         }
-        catch (ArgumentException ex) when (request.Editing is not null || request.Display is not null)
+        catch (ArgumentException ex) when (request.Editing is not null || request.Display is not null || request.TimeInfo is not null)
         {
             return TypedResults.BadRequest(ApiResponse<object>.Failure(ex.Message));
         }
@@ -653,48 +614,19 @@ internal static partial class ServiceSettingsEndpoints
         };
     }
 
-    private static LayerMetadataResponse BuildLayerMetadataResponse(
-        int serviceLayerIndex,
-        MetadataV2Object resource,
-        MetadataV2Service? service = null,
-        MetadataV2Layer? publication = null)
+    private static LayerMetadataResponse BuildLayerMetadataResponse(int serviceLayerIndex, FeatureLayerTarget target)
     {
+        var resource = target.Resource!;
         var metadata = resource.Metadata;
         var accessPolicy = resource.AccessPolicy;
         var timeInfo = resource.Temporal;
-        var display = resource.Display ?? new MetadataV2ObjectDisplay();
-        var allowCreate = service is not null && publication is not null
-            && MetadataV2EditCapabilities.Supports(service, publication, MetadataV2EditCapabilities.Create);
-        var allowUpdate = service is not null && publication is not null
-            && MetadataV2EditCapabilities.Supports(service, publication, MetadataV2EditCapabilities.Update);
-        var allowDelete = service is not null && publication is not null
-            && MetadataV2EditCapabilities.Supports(service, publication, MetadataV2EditCapabilities.Delete);
-        var supportsAttachments = MetadataV2EditingConfiguration.SupportsAttachments(resource);
-
         return new LayerMetadataResponse
         {
             ServiceLayerIndex = serviceLayerIndex,
             LayerName = metadata.Name,
             Editing = resource.Editing,
-            EditingPolicy = new LayerMetadataEditingPolicyResponse
-            {
-                AllowCreate = allowCreate,
-                AllowUpdate = allowUpdate,
-                AllowDelete = allowDelete,
-                SupportsAttachments = supportsAttachments,
-                GlobalIdField = resource.Editing?.GlobalIdField,
-                CanModify = resource.Editing?.CanModify ?? (allowCreate || allowUpdate || allowDelete)
-            },
-            Display = new LayerMetadataDisplayResponse
-            {
-                MinScale = display.MinScale,
-                MaxScale = display.MaxScale,
-                DefaultVisibility = display.DefaultVisibility,
-                DisplayField = display.DisplayField,
-                Queryable = display.Queryable,
-                HasZ = display.HasZ,
-                HasM = display.HasM
-            },
+            EditingPolicy = BuildEditingPolicy(target),
+            Display = BuildDisplayResponse(resource.Display ?? new MetadataV2ObjectDisplay()),
             License = metadata.License,
             Attribution = metadata.Attribution,
             Publisher = metadata.Publisher,
@@ -1035,31 +967,5 @@ internal static partial class ServiceSettingsEndpoints
         Bound,
         NotFound,
         Conflict,
-    }
-
-    // Creates the V2 MetadataV2ObjectTemporal block. Treats an entirely-empty time info as
-    // "clear temporal" — returns null so the resource turns non-temporal — to preserve
-    // clear-on-empty-PUT semantics. Preserves an existing declared extent when
-    // only the field names are changing.
-    private static MetadataV2ObjectTemporal? ToV2Temporal(
-        string? startTimeField,
-        string? endTimeField,
-        string? trackIdField,
-        MetadataV2ObjectTemporal? existing)
-    {
-        if (string.IsNullOrEmpty(startTimeField)
-            && string.IsNullOrEmpty(endTimeField)
-            && string.IsNullOrEmpty(trackIdField))
-        {
-            return null;
-        }
-
-        return new MetadataV2ObjectTemporal
-        {
-            StartTimeField = startTimeField,
-            EndTimeField = endTimeField,
-            TrackIdField = trackIdField,
-            Extent = existing?.Extent,
-        };
     }
 }

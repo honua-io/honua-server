@@ -8,7 +8,6 @@ using Honua.Core.Features.Validation.Abstractions;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Models;
 using Honua.Server.Features.Admin.Models;
-using Microsoft.AspNetCore.Mvc;
 
 namespace Honua.Server.Features.Admin;
 
@@ -18,22 +17,19 @@ internal static partial class AdminLayerAuthoringEndpoints
 {
     private sealed record PublishedTableLayer(int StorageLayerId, string ResourceId, string LayerName);
 
-    private static async Task<IResult> HandleGetForeignKeys(
-        int storageLayerId,
-        HttpContext context,
-        [FromServices] IResourceValidator resourceValidator,
-        [FromServices] IMetadataV2GraphStore graphStore,
-        [FromServices] ILayerTableIntrospectionService? introspection,
-        [FromServices] ILogger<AdminLayerAuthoringEndpointsLog> logger)
+    private static async Task<IResult> HandleGetForeignKeys(int storageLayerId, HttpContext context)
     {
-        var layerResult = await ServiceResourceValidationHelpers.ValidateAdminStorageLayerAsync((storageLayerId, context), resourceValidator, context.RequestAborted).ConfigureAwait(false);
+        var services = context.RequestServices;
+        var layerResult = await ServiceResourceValidationHelpers.ValidateAdminStorageLayerAsync(
+            (storageLayerId, context), services.GetRequiredService<IResourceValidator>(), context.RequestAborted).ConfigureAwait(false);
         if (layerResult.Problem != null || layerResult.Resource == null)
         {
             return layerResult.Problem!;
         }
 
-        var snapshot = await graphStore.GetCurrentAsync(context.RequestAborted).ConfigureAwait(false);
+        var snapshot = await services.GetRequiredService<IMetadataV2GraphStore>().GetCurrentAsync(context.RequestAborted).ConfigureAwait(false);
         var table = AdminLayerTableTargetResolver.ResolvePostgresTable(snapshot, layerResult.Resource, storageLayerId).Target;
+        var introspection = services.GetService<ILayerTableIntrospectionService>();
         if (table is null || introspection is null)
         {
             return ForeignKeysResponse(new LayerForeignKeysResponse { StorageLayerId = storageLayerId });
@@ -46,7 +42,8 @@ internal static partial class AdminLayerAuthoringEndpoints
         }
         catch (Exception ex) when (ex is Npgsql.NpgsqlException or InvalidOperationException)
         {
-            AdminLayerAuthoringLog.ForeignKeyIntrospectionFailed(logger, storageLayerId, ex);
+            AdminLayerAuthoringLog.ForeignKeyIntrospectionFailed(
+                services.GetRequiredService<ILogger<AdminLayerAuthoringEndpointsLog>>(), storageLayerId, ex);
             return ProblemDetailsHelpers.CreateAdminProblem(
                 context, StatusCodes.Status503ServiceUnavailable, "The layer's database could not be read to list its foreign keys.");
         }
@@ -56,7 +53,7 @@ internal static partial class AdminLayerAuthoringEndpoints
             StorageLayerId = storageLayerId,
             SchemaName = table.SchemaName,
             TableName = table.TableName,
-            ForeignKeys = BuildForeignKeyCandidates(layerResult.Resource, table, foreignKeys, PublishedTablesOnSameDatabase(table, snapshot, context)),
+            ForeignKeys = BuildForeignKeyCandidates(layerResult.Resource, foreignKeys, PublishedTablesOnSameDatabase(table, snapshot, context)),
         });
     }
 
@@ -67,7 +64,6 @@ internal static partial class AdminLayerAuthoringEndpoints
 
     internal static LayerForeignKeyCandidate[] BuildForeignKeyCandidates(
         MetadataV2Object resource,
-        LayerTableIntrospectionTarget table,
         IReadOnlyList<IntrospectedForeignKey> foreignKeys,
         IReadOnlyDictionary<(string Schema, string Table), PublishedTableLayer> publishedTables)
     {

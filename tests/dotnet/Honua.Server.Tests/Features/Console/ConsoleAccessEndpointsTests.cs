@@ -10,6 +10,7 @@ using Honua.Core.Features.Identity.Abstractions;
 using Honua.Core.Features.Identity.Domain;
 using Honua.Infrastructure.Models;
 using Honua.Server.Features.Admin.Models;
+using Honua.Server.Features.Console;
 using Honua.Server.Features.Console.Models;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
@@ -560,4 +561,16 @@ public sealed class ConsoleAccessEndpointsTests : IAsyncLifetime
         var message = Assert.IsType<string>(envelope.Message);
         Assert.Contains("unique across environments", message, StringComparison.OrdinalIgnoreCase);
     }
+
+    [Theory]
+    [InlineData("view-public", "query")]
+    [InlineData("read", "query")]
+    [InlineData("comment", "insert")]
+    [InlineData("draft", "update")]
+    [InlineData("publish", "approve")]
+    [InlineData("manage-roles", "admin")]
+    [InlineData(" Export ", "export")]
+    [InlineData("*", "*")]
+    public void ToCanonicalOperation_MapsConsoleKeysToAuthorizationOperations(string permissionKey, string operation)
+        => Assert.Equal(operation, ConsoleAccessEndpoints.ToCanonicalOperation(permissionKey));
 }

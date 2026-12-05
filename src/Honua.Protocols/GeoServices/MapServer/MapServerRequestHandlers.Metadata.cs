@@ -17,6 +17,7 @@ using Honua.Core.Features.Shared.Models;
 using Honua.Core.Features.Tiles;
 using Honua.Core.Features.Validation.Abstractions;
 using Honua.Infrastructure.Authentication;
+using Honua.Infrastructure.Caching;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Models;
 using Honua.Protocols.GeoServices.FeatureServer;
@@ -36,6 +37,11 @@ internal static partial class MapServerEndpoints
     private const string DefaultMapServerCapabilities = "Map,Query,Data,Extract";
 
     internal const int CachedMapSpatialReferenceId = 3857;
+
+    private static IResult MetadataJson<T>(HttpContext context, T response, JsonTypeInfo<T> typeInfo)
+        => IndentedJson.IsRequested(context.Request.Query)
+            ? Results.Bytes(IndentedJson.Serialize(response, typeInfo), "application/json")
+            : Results.Json(response, typeInfo, contentType: "application/json");
 
     internal sealed record MapServerMetadataLayerDescriptor(
         int PublicLayerId,
@@ -125,7 +131,7 @@ internal static partial class MapServerEndpoints
             scope.SetSuccess(visibleLayers.Length);
             scope.CategorizeLatency(stopwatch.Elapsed.TotalMilliseconds);
 
-            return SerializeMetadataJson(context, response, MapServerJsonContext.Default.MapServerResponse);
+            return MetadataJson(context, response, MapServerJsonContext.Default.MapServerResponse);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -225,7 +231,7 @@ internal static partial class MapServerEndpoints
             scope.SetSuccess(1);
             scope.CategorizeLatency(stopwatch.Elapsed.TotalMilliseconds);
 
-            return SerializeMetadataJson(context, response, MapServerJsonContext.Default.MapServerLayerResponse);
+            return MetadataJson(context, response, MapServerJsonContext.Default.MapServerLayerResponse);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -237,26 +243,6 @@ internal static partial class MapServerEndpoints
             throw;
         }
     }
-
-    private static IResult SerializeMetadataJson<T>(HttpContext context, T response, JsonTypeInfo<T> typeInfo)
-    {
-        if (!IsPrettyJsonRequest(context.Request.Query))
-        {
-            return Results.Json(response, typeInfo, contentType: "application/json");
-        }
-
-        using var stream = new MemoryStream();
-        using (var writer = new Utf8JsonWriter(stream, new JsonWriterOptions { Indented = true }))
-        {
-            JsonSerializer.Serialize(writer, response, typeInfo);
-        }
-
-        return Results.Bytes(stream.ToArray(), "application/json");
-    }
-
-    private static bool IsPrettyJsonRequest(IQueryCollection query)
-        => query.TryGetValue("f", out var formatValues)
-           && string.Equals(formatValues.ToString().Trim(), "pjson", StringComparison.OrdinalIgnoreCase);
 
     private static bool TryValidateMetadataFormat(IQueryCollection query, out string? error)
         => TryValidateMetadataFormat(query.TryGetValue("f", out var formatValues) ? formatValues.ToString() : null, out error);

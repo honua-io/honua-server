@@ -404,7 +404,6 @@ internal static class ConsoleAccessEndpoints
         string permissionKey)
     {
         var canonical = ToCanonicalOperation(permissionKey);
-        var legacy = ToLegacyOperation(permissionKey);
         foreach (var grant in grants)
         {
             if (!IsApplicable(grant, environmentId))
@@ -413,9 +412,7 @@ internal static class ConsoleAccessEndpoints
             }
 
             var operation = grant.Operation.Trim();
-            if (operation is "*"
-                || string.Equals(operation, canonical, StringComparison.OrdinalIgnoreCase)
-                || (legacy is not null && string.Equals(operation, legacy, StringComparison.OrdinalIgnoreCase)))
+            if (operation is "*" || string.Equals(operation, canonical, StringComparison.OrdinalIgnoreCase))
             {
                 return true;
             }
@@ -602,8 +599,7 @@ internal static class ConsoleAccessEndpoints
         return $"console_access_role:{hash[..32]}";
     }
 
-    // Maps Console UI permission keys to canonical AuthorizationOperation wire names
-    // (AuthorizationOperationExtensions.ToWireName: query, insert, update, delete, export, metadata, admin, approve, *).
+    // Console permission keys become the operation names authorization checks (AuthorizationOperationExtensions.ToWireName).
     internal static string ToCanonicalOperation(string permissionKey) => permissionKey?.Trim().ToLowerInvariant() switch
     {
         "view-public" or "query" or "read" => "query",
@@ -616,15 +612,6 @@ internal static class ConsoleAccessEndpoints
         "manage-roles" or "admin" => "admin",
         "*" => "*",
         _ => permissionKey ?? string.Empty,
-    };
-
-    private static string? ToLegacyOperation(string permissionKey) => permissionKey switch
-    {
-        "comment" => "write",
-        "draft" => "edit",
-        "publish" => "publish",
-        "manage-roles" => "administer",
-        _ => null,
     };
 
     private static string? NormalizeDescription(string? description) =>

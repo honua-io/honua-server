@@ -9,7 +9,6 @@ using Honua.Core.Features.Validation.Abstractions;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Models;
 using Honua.Server.Features.Admin.Models;
-using Microsoft.AspNetCore.Mvc;
 
 namespace Honua.Server.Features.Admin;
 
@@ -17,19 +16,17 @@ namespace Honua.Server.Features.Admin;
 // fields and catalog graph, and the response names the fields that changed.
 internal static partial class AdminLayerFieldConfigurationEndpoints
 {
-    private static async Task<IResult> HandleSyncLayerSchema(
-        int storageLayerId,
-        HttpContext context,
-        [FromServices] IResourceValidator resourceValidator,
-        [FromServices] IMetadataV2GraphStore graphStore,
-        CancellationToken cancellationToken)
+    private static async Task<IResult> HandleSyncLayerSchema(int storageLayerId, HttpContext context)
     {
+        var cancellationToken = context.RequestAborted;
+        var resourceValidator = context.RequestServices.GetRequiredService<IResourceValidator>();
         var layerResult = await ServiceResourceValidationHelpers.ValidateAdminStorageLayerAsync((storageLayerId, context), resourceValidator, cancellationToken).ConfigureAwait(false);
         if (layerResult.Problem != null || layerResult.Resource == null)
         {
             return layerResult.Problem!;
         }
 
+        var graphStore = context.RequestServices.GetRequiredService<IMetadataV2GraphStore>();
         var snapshot = await graphStore.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
         var connectionKey = ResolveSourceConnectionKey(snapshot, layerResult.Resource, storageLayerId);
         if (connectionKey is null)

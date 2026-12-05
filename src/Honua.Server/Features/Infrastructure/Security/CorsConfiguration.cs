@@ -64,7 +64,11 @@ public static class CorsConfiguration
         // host's ILoggerFactory instead of a factory that would outlive the host.
         services.AddOptions<CorsOptions>().Configure<ILoggerFactory>((options, loggerFactory) =>
         {
-            var logger = loggerFactory.CreateLogger(LoggerCategory);
+            if (!environment.IsDevelopment() && ResolveAllowedOrigins(configuration).Length == 0)
+            {
+                CorsLog.NoCorsOriginsConfigured(loggerFactory.CreateLogger(LoggerCategory));
+            }
+
             // Development policy - controlled development origins only
             options.AddPolicy(DevelopmentPolicy, policy =>
             {
@@ -90,20 +94,20 @@ public static class CorsConfiguration
                     else
                     {
                         // No dev origins configured - use production policy
-                        ConfigureProductionPolicy(policy, configuration, environment, logger);
+                        ConfigureProductionPolicy(policy, configuration);
                     }
                 }
                 else
                 {
                     // Fall back to production policy in non-dev environments
-                    ConfigureProductionPolicy(policy, configuration, environment, logger);
+                    ConfigureProductionPolicy(policy, configuration);
                 }
             });
 
             // Production policy - security-focused with specific allowed origins
             options.AddPolicy(ProductionPolicy, policy =>
             {
-                ConfigureProductionPolicy(policy, configuration, environment, logger);
+                ConfigureProductionPolicy(policy, configuration);
             });
 
             // Restricted policy - most secure, minimal permissions
@@ -121,15 +125,8 @@ public static class CorsConfiguration
         });
     }
 
-    private static void ConfigureProductionPolicy(CorsPolicyBuilder policy, IConfiguration configuration, IWebHostEnvironment environment, ILogger logger)
-    {
-        var settings = ConfiguredProductionSettings(configuration);
-        ApplyProductionSettings(policy, configuration, settings);
-        if (settings.AllowedOrigins.Count == 0 && !environment.IsDevelopment())
-        {
-            CorsLog.NoCorsOriginsConfigured(logger);
-        }
-    }
+    private static void ConfigureProductionPolicy(CorsPolicyBuilder policy, IConfiguration configuration)
+        => ApplyProductionSettings(policy, configuration, ConfiguredProductionSettings(configuration));
 
     internal static RuntimeCorsSettings ConfiguredProductionSettings(IConfiguration configuration) => new()
     {
@@ -177,23 +174,17 @@ public static class CorsConfiguration
 
     // The production policy honours explicit origins and, without credentials, subdomain wildcards; anything else
     // would be ignored by it, so a runtime change naming it is refused instead.
-    internal static string? DescribeUnsupportedOrigin(string origin, bool allowCredentials)
-    {
-        if (IsExplicitOrigin(origin))
-        {
-            return null;
-        }
+    internal static string? DescribeUnsupportedOrigin(string origin)
+        => IsExplicitOrigin(origin) || TryParseWildcardOrigin(origin, out _, out _)
+            ? null
+            : $"Origin '{origin}' is not supported. Use an explicit origin such as https://app.example.com"
+              + " or, without credentials, a subdomain wildcard such as https://*.example.com.";
 
-        if (TryParseWildcardOrigin(origin, out _, out _))
-        {
-            return allowCredentials
-                ? $"Origin '{origin}' is a wildcard; only explicit origins are allowed when credentials are allowed."
-                : null;
-        }
-
-        return $"Origin '{origin}' is not supported. Use an explicit origin such as https://app.example.com"
-            + " or, without credentials, a subdomain wildcard such as https://*.example.com.";
-    }
+    internal static string? DescribeUnsupportedCredentialedOrigin(string origin)
+        => IsExplicitOrigin(origin)
+            ? null
+            : DescribeUnsupportedOrigin(origin)
+              ?? $"Origin '{origin}' is a wildcard; only explicit origins are allowed when credentials are allowed.";
 
     private static bool IsExplicitOrigin(string origin)
         => Uri.TryCreate(origin, UriKind.Absolute, out var uri)

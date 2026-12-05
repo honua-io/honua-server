@@ -92,10 +92,11 @@ internal static class RuntimeCorsEndpoints
             return $"preflightMaxAgeMinutes must be between 0 and {MaxPreflightMaxAgeMinutes}.";
         }
 
+        Func<string, string?> describeUnsupported = request.AllowCredentials
+            ? CorsConfiguration.DescribeUnsupportedCredentialedOrigin
+            : CorsConfiguration.DescribeUnsupportedOrigin;
         return request.AllowedOrigins
-            .Select(origin => string.IsNullOrWhiteSpace(origin)
-                ? "Allowed origins cannot be blank."
-                : CorsConfiguration.DescribeUnsupportedOrigin(origin.Trim(), request.AllowCredentials))
+            .Select(origin => string.IsNullOrWhiteSpace(origin) ? "Allowed origins cannot be blank." : describeUnsupported(origin.Trim()))
             .FirstOrDefault(error => error is not null);
     }
 

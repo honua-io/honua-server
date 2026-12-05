@@ -19,42 +19,44 @@ internal static partial class ServiceSettingsEndpoints
         var target = ResolveFeatureLayerTarget(snapshot, serviceName, serviceLayerIndex);
         if (target.Error is not null)
             return target.Error;
-        var resource = target.Resource!;
         context.Response.Headers.ETag = snapshot.Etag;
-        return Results.Json(
-            ApiResponse<LayerMetadataResponse>.CreateSuccess(
-                BuildLayerMetadataResponse(serviceLayerIndex, resource, target.Service, target.Publication)),
+        return Results.Json(ApiResponse<LayerMetadataResponse>.CreateSuccess(BuildLayerMetadataResponse(serviceLayerIndex, target)),
             ServiceSettingsJsonContext.Default.ApiResponseLayerMetadataResponse);
     }
 
-    private sealed record FeatureLayerTarget(
-        MetadataV2Object? Resource,
-        MetadataV2Service? Service,
-        MetadataV2Layer? Publication,
-        IResult? Error);
+    private sealed record FeatureLayerTarget
+    {
+        public MetadataV2Object? Resource { get; init; }
+
+        public MetadataV2Service? Service { get; init; }
+
+        public MetadataV2Layer? Publication { get; init; }
+
+        public IResult? Error { get; init; }
+    }
 
     private static FeatureLayerTarget ResolveFeatureLayerTarget(MetadataV2GraphSnapshot snapshot, string serviceName, int serviceLayerIndex)
     {
         if (!TryResolveServicesByName(snapshot, serviceName, out var services))
-            return new(null, null, null, TypedResults.NotFound(ApiResponse<object>.Failure($"Service '{serviceName}' not found.")));
+            return new() { Error = TypedResults.NotFound(ApiResponse<object>.Failure($"Service '{serviceName}' not found.")) };
         var serviceIds = FindFeatureServiceIds(snapshot.Graph, services);
         if (serviceIds.Count == 0)
-            return new(null, null, null, TypedResults.Problem(title: "FeatureServer service not found",
-                detail: $"Service '{serviceName}' does not resolve to a FeatureServer service.", statusCode: 409));
+            return new() { Error = TypedResults.Problem(title: "FeatureServer service not found",
+                detail: $"Service '{serviceName}' does not resolve to a FeatureServer service.", statusCode: 409) };
         var publications = FindLayerMetadataPublications(snapshot, serviceIds, serviceLayerIndex);
         var resourceIds = publications.Select(publication => publication.ResourceId).Distinct(StringComparer.Ordinal).ToArray();
         if (resourceIds.Length > 1)
-            return new(null, null, null, TypedResults.Problem(title: "Ambiguous FeatureServer layer",
-                detail: $"Layer {serviceLayerIndex} in service '{serviceName}' resolves to multiple resources.", statusCode: 409));
+            return new() { Error = TypedResults.Problem(title: "Ambiguous FeatureServer layer",
+                detail: $"Layer {serviceLayerIndex} in service '{serviceName}' resolves to multiple resources.", statusCode: 409) };
         if (resourceIds.Length == 1 && snapshot.Index.ResourcesById.TryGetValue(resourceIds[0], out var resource))
         {
             var publication = publications[0];
             var service = services.FirstOrDefault(candidate =>
                 string.Equals(candidate.Metadata.Id, publication.ServiceId, StringComparison.Ordinal));
-            return new(resource, service, publication, null);
+            return new() { Resource = resource, Service = service, Publication = publication };
         }
 
-        return new(null, null, null, TypedResults.NotFound(ApiResponse<object>.Failure($"Layer {serviceLayerIndex} not found in service '{serviceName}'.")));
+        return new() { Error = TypedResults.NotFound(ApiResponse<object>.Failure($"Layer {serviceLayerIndex} not found in service '{serviceName}'.")) };
     }
 
     private static HashSet<string> FindFeatureServiceIds(MetadataV2Graph graph, IEnumerable<MetadataV2Service> services) =>
@@ -68,6 +70,37 @@ internal static partial class ServiceSettingsEndpoints
             publication.PublicationType == MetadataV2LayerType.EsriFeatureLayer &&
             snapshot.IsRoutable(publication) && publication.LayerIndex == serviceLayerIndex)
         .ToArray();
+
+    // Edit capabilities come from the service and publication; attachment support from the resource.
+    private static LayerMetadataEditingPolicyResponse BuildEditingPolicy(FeatureLayerTarget target)
+    {
+        bool Supports(string capability) => target is { Service: { } service, Publication: { } publication }
+            && MetadataV2EditCapabilities.Supports(service, publication, capability);
+        var resource = target.Resource!;
+        var allowCreate = Supports(MetadataV2EditCapabilities.Create);
+        var allowUpdate = Supports(MetadataV2EditCapabilities.Update);
+        var allowDelete = Supports(MetadataV2EditCapabilities.Delete);
+        return new LayerMetadataEditingPolicyResponse
+        {
+            AllowCreate = allowCreate,
+            AllowUpdate = allowUpdate,
+            AllowDelete = allowDelete,
+            SupportsAttachments = MetadataV2EditingConfiguration.SupportsAttachments(resource),
+            GlobalIdField = resource.Editing?.GlobalIdField,
+            CanModify = resource.Editing?.CanModify ?? (allowCreate || allowUpdate || allowDelete)
+        };
+    }
+
+    private static LayerMetadataDisplayResponse BuildDisplayResponse(MetadataV2ObjectDisplay display) => new()
+    {
+        MinScale = display.MinScale,
+        MaxScale = display.MaxScale,
+        DefaultVisibility = display.DefaultVisibility,
+        DisplayField = display.DisplayField,
+        Queryable = display.Queryable,
+        HasZ = display.HasZ,
+        HasM = display.HasM
+    };
 
     private static string[] FindLayerMetadataResourceIds(MetadataV2GraphSnapshot snapshot,
         HashSet<string> serviceIds, int serviceLayerIndex) =>
