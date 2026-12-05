@@ -24,7 +24,8 @@ namespace Honua.Server.Tests.Features.OperationsToolset;
 // service's role list, or missing update rights on it, must still refuse the proposal.
 public sealed partial class FolderOperationIntegrationTests
 {
-    private const string CatalogPublisherRole = "catalog-publisher";
+    // Deleted roles keep their name as a tombstone, so every test needs a fresh one.
+    private readonly string _catalogPublisherRole = $"catalog-publisher-{Guid.NewGuid():N}";
     private const string ServiceOwnerRole = "service-owner";
     private const string AffectedServiceRefusal = "The requester does not have access to every affected service.";
 
@@ -43,7 +44,7 @@ public sealed partial class FolderOperationIntegrationTests
             await ApplyAsync("service.move", new() { ["folderId"] = folderId, ["If-Match"] = created.Etag });
 
         var restricted = await RestrictServiceAsync(readOnlyMember
-            ? new AccessPolicy { AllowedRoles = [CatalogPublisherRole, ServiceOwnerRole], AllowedWriteRoles = [ServiceOwnerRole] }
+            ? new AccessPolicy { AllowedRoles = [_catalogPublisherRole, ServiceOwnerRole], AllowedWriteRoles = [ServiceOwnerRole] }
             : new AccessPolicy { AllowedRoles = [ServiceOwnerRole], AllowedWriteRoles = [ServiceOwnerRole] });
         var parameters = new Dictionary<string, string?> { ["If-Match"] = restricted.Etag };
         if (operationId == "service.move") parameters["folderId"] = folderId;
@@ -134,7 +135,7 @@ public sealed partial class FolderOperationIntegrationTests
         var roles = scope.ServiceProvider.GetRequiredService<IRoleStore>();
         var role = await roles.CreateRoleAsync(new RoleDefinition
         {
-            Name = CatalogPublisherRole,
+            Name = _catalogPublisherRole,
             Permissions =
             [
                 new PermissionGrant
@@ -145,7 +146,7 @@ public sealed partial class FolderOperationIntegrationTests
                 },
             ],
         });
-        _memberships.Current = new PrincipalMembership(true, [CatalogPublisherRole]);
+        _memberships.Current = new PrincipalMembership(true, [_catalogPublisherRole]);
         try
         {
             await WithRequesterContextAsync(payload, context =>
