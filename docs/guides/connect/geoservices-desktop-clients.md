@@ -45,6 +45,14 @@ const credential = await portal.generateToken({
 
 The credential contains `token`, `expires`, and `ssl`.
 
+When the desktop client asks for a username and password, enter any username and a Console API key as the password:
+
+- A full-administrator key signs in as an administrator.
+- A key whose grants are layer writes (`write:{service}` or `write:{service}/{layer}`) signs in with exactly those grants. The token edits only those layers; reading a secured layer needs a `read:` grant on the same key.
+- A key with referrer or IP restrictions, or any other scoped key, cannot be exchanged for a token. Send it in the `X-API-Key` header instead.
+
+The token is named after the key, so editor-tracking fields record the key's name. Give each editor their own key. The `admin` username with the administrator password works only from a permitted network path, and `generateToken` does not accept a person's identity-provider password.
+
 Reuse the token on any `/rest/services/*` request as `?token=<opaque>`, `Authorization: Bearer <opaque>`, `X-Esri-Authorization: Bearer <opaque>`, or a form-encoded POST `token` field. Token issuance is HTTPS-only by default; see your deployment's auth configuration if you need it on plain HTTP for local testing.
 
 ### Native SDKs

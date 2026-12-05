@@ -56,6 +56,7 @@ internal sealed partial class PortalTokenIssuer(
             RolesRequireClaimsMappingEntitlement = request.RolesRequireClaimsMappingEntitlement,
             RolesDependOnlyOnRoleClaimSelection = request.RolesDependOnlyOnRoleClaimSelection,
             RolesWithoutClaimsMapping = request.RolesWithoutClaimsMapping?.ToArray(),
+            Permissions = request.Permissions.Count == 0 ? null : request.Permissions.ToArray(),
             TenantRequiresClaimsMappingEntitlement = request.TenantRequiresClaimsMappingEntitlement,
             ClientType = request.ClientType,
             BindingValue = NormalizeBindingValue(request.ClientType, request.BindingValue),
@@ -141,6 +142,7 @@ internal sealed partial class PortalTokenIssuer(
             RolesRequireClaimsMappingEntitlement = presented.RolesRequireClaimsMappingEntitlement,
             RolesDependOnlyOnRoleClaimSelection = presented.RolesDependOnlyOnRoleClaimSelection,
             RolesWithoutClaimsMapping = presented.RolesWithoutClaimsMapping,
+            Permissions = presented.Permissions,
             TenantRequiresClaimsMappingEntitlement = presented.TenantRequiresClaimsMappingEntitlement,
             ClientType = clientType,
             BindingValue = NormalizeBindingValue(clientType, bindingValue),
@@ -401,10 +403,18 @@ internal sealed partial class PortalTokenIssuer(
         [
             new(ClaimTypes.Name, record.PrincipalId),
             new(ClaimTypes.NameIdentifier, record.PrincipalId),
-            new("auth_type", AuthTypeClaimValue),
             new(BindingClaimType, record.ClientType.ToString()),
             .. FederatedIdentityClaims(record.Source),
         ];
+
+        if (LayerWriteKeyGrants(record, roles) is { } grants)
+        {
+            claims.AddRange(LayerWriteKeyClaims(record, grants));
+        }
+        else
+        {
+            claims.Add(new Claim("auth_type", AuthTypeClaimValue));
+        }
 
         if (!string.IsNullOrWhiteSpace(record.DisplayName))
         {
@@ -435,6 +445,28 @@ internal sealed partial class PortalTokenIssuer(
     }
 
     // A token exchanged from a federated sign-in keeps its provider, so owner checks qualify it like the original bearer.
+    // Only a token minted from a managed layer-scoped write key carries grants, and only beside that key's role.
+    private static string[]? LayerWriteKeyGrants(PortalTokenRecord record, string[] roles)
+        => record.Permissions is { Length: > 0 } grants
+            && record.Source is { Kind: PortalCredentialSourceKind.ManagedApiKey }
+            && roles.Contains(LayerScopedWriteKey.Role, StringComparer.Ordinal)
+                ? grants
+                : null;
+
+    // The same authentication type, scope marker and grants the API-key handler gives the key, so every
+    // layer-scoped write check treats the token exactly like the key presented directly.
+    private static IEnumerable<Claim> LayerWriteKeyClaims(PortalTokenRecord record, string[] grants)
+    {
+        yield return new Claim("auth_type", LayerScopedWriteKey.AuthType);
+        yield return new Claim(LayerScopedWriteKey.ScopeClaimType, LayerScopedWriteKey.AuthType);
+        yield return new Claim("api_key_id", record.Source!.Reference ?? string.Empty);
+        yield return new Claim("api_key_name", record.PrincipalId);
+        foreach (var grant in grants)
+        {
+            yield return new Claim("permission", grant);
+        }
+    }
+
     private static IEnumerable<Claim> FederatedIdentityClaims(PortalTokenSourceRecord? source)
     {
         if (source is not { Kind: PortalCredentialSourceKind.FederatedToken, Reference: { } reference })
@@ -515,6 +547,9 @@ internal sealed class PortalTokenRecord
     public string[]? RolesWithoutClaimsMapping { get; init; }
 
     public bool? TenantRequiresClaimsMappingEntitlement { get; init; }
+
+    // Resource grants of the layer-scoped write key the token was minted from; null for every other token.
+    public string[]? Permissions { get; init; }
 
     public required PortalTokenClientType ClientType { get; init; }
 
