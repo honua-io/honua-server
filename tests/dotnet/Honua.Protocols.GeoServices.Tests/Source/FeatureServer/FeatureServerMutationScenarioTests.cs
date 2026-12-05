@@ -633,6 +633,148 @@ public sealed partial class FeatureServerMutationScenarioTests : IAsyncLifetime
         reader.GetInt32(3).Should().Be(expected);
     }
 
+    [IntegrationTest]
+    [Operation(Operations.ApplyEdits, Operations.Query)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/applyEdits")]
+    [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/query")]
+    public async Task ApplyEdits_MultiRowUpdateWithCalculationRule_DerivesFromInputsCommittedAfterPreRead()
+    {
+        _fixture.UpdateV2ResourceSchemaField(0, new MetadataV2Field { Name = "a", Type = MetadataV2FieldType.Integer });
+        _fixture.UpdateV2ResourceSchemaField(0, new MetadataV2Field { Name = "b", Type = MetadataV2FieldType.Integer });
+        _fixture.UpdateV2ResourceSchemaField(0, new MetadataV2Field { Name = "total", Type = MetadataV2FieldType.Integer });
+        await _fixture.UpdateV2ResourceAttributeRulesAsync(TestLayerId,
+        [
+            new MetadataV2AttributeRule
+            {
+                Name = "total", Type = MetadataV2AttributeRuleType.Calculation,
+                FieldName = "total", ScriptExpression = "$feature.a + $feature.b", IsEnabled = true,
+            },
+        ]);
+        const string path = "/rest/services/test/FeatureServer/0/applyEdits";
+        using var add = await PostJsonAsync(path,
+            """{"adds":[{"attributes":{"name":"first","a":1,"b":1},"geometry":{"x":-122.25,"y":37.75,"spatialReference":{"wkid":4326}}},{"attributes":{"name":"second","a":1,"b":1},"geometry":{"x":-121.25,"y":38.75,"spatialReference":{"wkid":4326}}}]}""");
+        var added = await DeserializeEditsAsync(add);
+        added.AddResults.Should().HaveCount(2).And.OnlyContain(result => result.Success);
+        var firstId = added.AddResults![0].ObjectId!.Value;
+        var secondId = added.AddResults[1].ObjectId!.Value;
+
+        await using var connection = await _fixture.Postgres.DataSource.OpenConnectionAsync();
+        await using var transaction = await connection.BeginTransactionAsync();
+        await using (var concurrent = new Npgsql.NpgsqlCommand(
+            $"UPDATE {QuotedSchema()}.features SET attributes = attributes || '{{\"b\":10,\"total\":11}}'::jsonb WHERE layer_id=0 AND objectid=@id",
+            connection, transaction))
+        {
+            concurrent.Parameters.AddWithValue("id", firstId);
+            (await concurrent.ExecuteNonQueryAsync()).Should().Be(1);
+        }
+
+        var pending = PostJsonAsync(path,
+            $$$"""{"updates":[{"attributes":{"objectid":{{{firstId}}},"a":5}},{"attributes":{"objectid":{{{secondId}}},"a":5}}]}""");
+        var waiting = await WaitForBlockedWritersAsync(connection, transaction, expected: 1);
+        await transaction.CommitAsync();
+        waiting.Should().BeGreaterThanOrEqualTo(1, "the batch must pre-read before the concurrent edit commits");
+
+        using (var response = await pending)
+        {
+            var result = await DeserializeEditsAsync(response);
+            result.UpdateResults.Should().HaveCount(2).And.OnlyContain(edit => edit.Success,
+                await response.Content.ReadAsStringAsync());
+        }
+
+        var stored = await ReadIntegerAttributesAsync(firstId, "a", "b", "total");
+        stored.Should().Equal(5, 10, 15);
+        (await ReadIntegerAttributesAsync(secondId, "a", "b", "total")).Should().Equal(5, 1, 6);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Calculate, Operations.Query)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/calculate")]
+    [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/query")]
+    public async Task Calculate_RowChangedAfterCandidateRead_EvaluatesTheCommittedRow()
+    {
+        _fixture.UpdateV2ResourceSchemaField(0, new MetadataV2Field { Name = "visits", Type = MetadataV2FieldType.Integer });
+        const string path = "/rest/services/test/FeatureServer/0/applyEdits";
+        using var add = await PostJsonAsync(path,
+            """{"adds":[{"attributes":{"name":"counted","visits":5},"geometry":{"x":-122.25,"y":37.75,"spatialReference":{"wkid":4326}}}]}""");
+        var objectId = (await DeserializeEditsAsync(add)).AddResults.Should().ContainSingle(result => result.Success)
+            .Subject.ObjectId!.Value;
+
+        await using var connection = await _fixture.Postgres.DataSource.OpenConnectionAsync();
+        await using var transaction = await connection.BeginTransactionAsync();
+        await using (var concurrent = new Npgsql.NpgsqlCommand(
+            $"UPDATE {QuotedSchema()}.features SET attributes = attributes || '{{\"visits\":10}}'::jsonb WHERE layer_id=0 AND objectid=@id",
+            connection, transaction))
+        {
+            concurrent.Parameters.AddWithValue("id", objectId);
+            (await concurrent.ExecuteNonQueryAsync()).Should().Be(1);
+        }
+
+        using var form = new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["f"] = "json",
+            ["where"] = $"objectid = {objectId}",
+            ["calcExpression"] = """[{"field":"visits","sqlExpression":"visits + 1"}]"""
+        });
+        var pending = _fixture.Client.PostAsync("/rest/services/test/FeatureServer/0/calculate", form);
+        var waiting = await WaitForBlockedWritersAsync(connection, transaction, expected: 1);
+        await transaction.CommitAsync();
+        waiting.Should().BeGreaterThanOrEqualTo(1, "calculate must read its candidates before the concurrent edit commits");
+
+        using var response = await pending;
+        var body = await response.Content.ReadAsStringAsync();
+        var visits = (await ReadIntegerAttributesAsync(objectId, "visits")).Single();
+        if (response.StatusCode == HttpStatusCode.OK && body.Contains("\"success\":true", StringComparison.Ordinal))
+        {
+            visits.Should().Be(11, body);
+        }
+        else
+        {
+            visits.Should().Be(10, "a refused calculate must leave the concurrent edit in place: " + body);
+        }
+    }
+
+    private string QuotedSchema()
+    {
+        using var builder = new Npgsql.NpgsqlCommandBuilder();
+        return builder.QuoteIdentifier(_fixture.CurrentSchema!);
+    }
+
+    private static async Task<long> WaitForBlockedWritersAsync(
+        Npgsql.NpgsqlConnection connection, Npgsql.NpgsqlTransaction transaction, long expected)
+    {
+        var waiting = 0L;
+        var deadline = DateTime.UtcNow.AddSeconds(15);
+        while (waiting < expected && DateTime.UtcNow < deadline)
+        {
+            await using (var refresh = new Npgsql.NpgsqlCommand("SELECT pg_stat_clear_snapshot()", connection, transaction))
+            {
+                await refresh.ExecuteNonQueryAsync();
+            }
+
+            await using var command = new Npgsql.NpgsqlCommand(
+                "SELECT count(*) FROM pg_stat_activity WHERE @lockPid = ANY(pg_blocking_pids(pid))",
+                connection, transaction);
+            command.Parameters.AddWithValue("lockPid", connection.ProcessID);
+            waiting = (long)(await command.ExecuteScalarAsync())!;
+            if (waiting < expected)
+            {
+                await Task.Delay(25);
+            }
+        }
+
+        return waiting;
+    }
+
+    private async Task<int[]> ReadIntegerAttributesAsync(long objectId, params string[] fields)
+    {
+        var response = await _fixture.Client.GetAsync(
+            $"/rest/services/{TestServiceId}/FeatureServer/{TestLayerId}/query?f=json&objectIds={objectId}&outFields=*");
+        response.Be200Ok();
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var attributes = document.RootElement.GetProperty("features").EnumerateArray().Single().GetProperty("attributes");
+        return fields.Select(field => attributes.GetProperty(field).GetInt32()).ToArray();
+    }
+
     private async Task<HttpResponseMessage> PostJsonAsync(string path, string json)
     {
         using var content = new StringContent(json, Encoding.UTF8, "application/json");
