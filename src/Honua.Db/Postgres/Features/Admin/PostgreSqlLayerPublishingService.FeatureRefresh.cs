@@ -58,7 +58,8 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 $"Layer {layerId.ToString(CultureInfo.InvariantCulture)} keeps its features in the managed feature store and has no source table to refresh from.");
         }
 
-        return await RefreshSourceLayerAsync(new(connectionString, [metadata], connectionId), cancellationToken).ConfigureAwait(false);
+        var refresh = await DescribeSourceRefreshAsync(new(connectionString, [metadata], connectionId), cancellationToken).ConfigureAwait(false);
+        return await RefreshSourceLayerAsync(refresh, cancellationToken).ConfigureAwait(false);
     }
 
     public Task<IReadOnlyList<MaterializedFeatureRefreshResult>> RefreshMaterializedFeaturesForSourceTableAsync(
@@ -87,7 +88,8 @@ internal sealed partial class PostgreSqlLayerPublishingService
 
         await ValidateTenantAccessAsync(null, layerMetadata.Select(metadata => metadata.LayerId).ToHashSet(), new LayerStorageScope(connectionId), cancellationToken)
             .ConfigureAwait(false);
-        if (await FollowSourceColumnChangesAsync(new(connectionString, layerMetadata, connectionId), cancellationToken).ConfigureAwait(false))
+        var refresh = await DescribeSourceRefreshAsync(new(connectionString, layerMetadata, connectionId), cancellationToken).ConfigureAwait(false);
+        if (await FollowSourceColumnChangesAsync(refresh, cancellationToken).ConfigureAwait(false))
         {
             layerMetadata = await ResolveMaterializeRefreshMetadataBySourceAsync(connectionString, schema, table, cancellationToken)
                 .ConfigureAwait(false);
@@ -96,7 +98,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         var results = new List<MaterializedFeatureRefreshResult>(layerMetadata.Count);
         foreach (var metadata in layerMetadata)
         {
-            var result = await RebuildLayerSnapshotAsync(connectionString, metadata, connectionId, cancellationToken).ConfigureAwait(false);
+            var result = await RebuildLayerSnapshotAsync(refresh, metadata, cancellationToken).ConfigureAwait(false);
             if (result != null)
             {
                 results.Add(result);
@@ -107,10 +109,10 @@ internal sealed partial class PostgreSqlLayerPublishingService
     }
 
     private async Task<MaterializedFeatureRefreshResult?> RebuildLayerSnapshotAsync(
-        string connectionString,
-        MaterializeRefreshMetadata metadata,
-        Guid? connectionId, CancellationToken cancellationToken)
+        SourceRefresh refresh, MaterializeRefreshMetadata metadata, CancellationToken cancellationToken)
     {
+        var connectionString = refresh.ConnectionString;
+        var connectionId = refresh.ConnectionId;
         await ValidateTenantAccessAsync(null, new HashSet<int> { metadata.LayerId }, new LayerStorageScope(connectionId), cancellationToken).ConfigureAwait(false);
         // Re-introspect the live source table so the rebuilt snapshot picks up any source
         // schema changes and so the projected attributes match what the layer published.
@@ -127,8 +129,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
             return null;
         }
 
-        var sourceColumns = await ReadSourceColumnsAsync(
-            new RefreshedSource(connectionId, [new(metadata.LayerId, metadata.Schema, metadata.Table)]), cancellationToken).ConfigureAwait(false);
+        var sourceColumns = await ReadSourceColumnsAsync(refresh.SourceOf([metadata]), cancellationToken).ConfigureAwait(false);
         var snapshotAttributes = SelectMaterializedAttributes(
             tableInfo,
             metadata.FieldNames
