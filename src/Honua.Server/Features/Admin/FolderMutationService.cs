@@ -99,7 +99,8 @@ internal static class FolderMutationService
             {
                 OperatorPrincipal = operatorPrincipal,
                 FolderTenant = folderTenant,
-                IsReplay = replay is not null
+                IsReplay = replay is not null,
+                SealedServiceIds = replay?.Proposal.Plan.FolderAuthorization?.ServiceIds
             }, attempt, cancellationToken).ConfigureAwait(false);
             if (attempted is not null) return attempted;
         }
@@ -112,6 +113,10 @@ internal static class FolderMutationService
         var services = execution.Services;
         var tenant = services.GetService<ITenantContext>()?.TenantId;
         var mutation = execution.Command.Apply(snapshot.Graph, save.FolderTenant);
+        if (save.SealedServiceIds is { } sealedServiceIds &&
+            !mutation.AffectedServices(snapshot.Graph).Select(service => service.Metadata.Id).Order(StringComparer.Ordinal)
+                .SequenceEqual(sealedServiceIds, StringComparer.Ordinal))
+            return new(null, null, new FolderExecutionFailure.Mutation(FolderMutationFailure.RequesterAuthorizationChanged));
         var authorization = await FolderServiceAuthorization.EvaluateAsync(new FolderAuthorizationContext
         {
             Original = snapshot.Graph,
@@ -240,6 +245,7 @@ internal sealed record FolderSaveAttempt(
 {
     public required ClaimsPrincipal OperatorPrincipal { get; init; }
     public string? FolderTenant { get; init; }
+    public IReadOnlyList<string>? SealedServiceIds { get; init; }
     public bool IsReplay { get; init; }
 }
 

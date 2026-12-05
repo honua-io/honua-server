@@ -722,15 +722,9 @@ public sealed partial class FeatureServerMutationScenarioTests : IAsyncLifetime
 
         using var response = await pending;
         var body = await response.Content.ReadAsStringAsync();
-        var visits = (await ReadIntegerAttributesAsync(objectId, "visits")).Single();
-        if (response.StatusCode == HttpStatusCode.OK && body.Contains("\"success\":true", StringComparison.Ordinal))
-        {
-            visits.Should().Be(11, body);
-        }
-        else
-        {
-            visits.Should().Be(10, "a refused calculate must leave the concurrent edit in place: " + body);
-        }
+        response.StatusCode.Should().Be(HttpStatusCode.OK, body);
+        body.Should().Contain("\"success\":true");
+        (await ReadIntegerAttributesAsync(objectId, "visits")).Single().Should().Be(11, body);
     }
 
     private string QuotedSchema()

@@ -328,9 +328,9 @@ internal sealed partial class FeatureServerEditsHandler(
             }
 
             // Partial updates are assembled from a read snapshot. Guard a single-row update, and
-            // every row of a batch whose rules or contingent values read other stored fields, with
-            // that snapshot's token. After a confirmed precondition failure with nothing committed,
-            // re-read, merge and validate again. Never retry an ambiguous commit or a
+            // every update on a layer whose rules or contingent values read other stored fields,
+            // with that snapshot's token. After a confirmed precondition failure with nothing
+            // committed, re-read, merge and validate again. Never retry an ambiguous commit or a
             // caller-supplied precondition, and never replay a request that also adds or deletes.
             // Collaborative-editing lock enforcement. A lease handed out by
             // /collaboration/feature-locks is binding on this write path: an update or
@@ -341,10 +341,12 @@ internal sealed partial class FeatureServerEditsHandler(
             var lockScope = await ResolveEditLockScopeAsync(
                 httpContext, service, publication, layerId, cancellationToken).ConfigureAwait(false);
 
-            var retryStaleUpdate = request.Updates is { Length: > 0 } updatesToGuard &&
-                (updatesToGuard.Length == 1 || UpdatesReadStoredFields(resource)) &&
-                request.Adds is not { Length: > 0 } && request.Deletes is not { Length: > 0 } &&
+            var guardableUpdates = request.Updates is { Length: > 0 } &&
                 request.Preconditions.IsDefaultOrEmpty && versionContext is not { IsDefault: false };
+            var updatesOnly = request.Adds is not { Length: > 0 } && request.Deletes is not { Length: > 0 };
+            var guardUpdateSnapshot = guardableUpdates &&
+                ((updatesOnly && request.Updates!.Length == 1) || UpdatesReadStoredFields(resource));
+            var retryStaleUpdate = guardUpdateSnapshot && updatesOnly;
             EditOperationContext editContext;
             FeatureEditResult editResult;
             for (var attempt = 0; ; attempt++)
@@ -357,12 +359,12 @@ internal sealed partial class FeatureServerEditsHandler(
                         StorageLayerId = storageLayerId.Value,
                         Principal = editPrincipal,
                         LockScope = lockScope,
-                        GuardUpdateSnapshot = retryStaleUpdate,
+                        GuardUpdateSnapshot = guardUpdateSnapshot,
                         VersionContext = versionContext,
                         StorageBinding = snapshot.ResolveStorageBinding(publication)
                     },
                     cancellationToken);
-                editContext.GuardUpdateSnapshot = retryStaleUpdate;
+                editContext.GuardUpdateSnapshot = guardUpdateSnapshot;
                 await ApplyPluginEditPipelineAsync(serviceId, layerId, resource, editContext, cancellationToken)
                     .ConfigureAwait(false);
                 if (editContext.HasValidationErrors && request.RollbackOnFailure)
@@ -738,6 +740,8 @@ internal sealed partial class FeatureServerEditsHandler(
             cancellationToken,
             versionContext).ConfigureAwait(false);
 
+        // A row named by several slots is guarded by one read, so every slot merges from the token's row.
+        var guardedRows = new Dictionary<long, Feature?>();
         for (var i = 0; i < request.Updates.Length; i++)
         {
             if (slotObjectIds[i] is not { } objectId)
@@ -793,8 +797,10 @@ internal sealed partial class FeatureServerEditsHandler(
                     // hashes the full row first, then strips masked keys before returning.
                     // The merge, rules and validation below use this same read, so the token
                     // guards exactly the row they were computed from.
-                    var guardedRow = await _featureReader.GetAsync(storageLayerId, internalObjectId, cancellationToken)
-                        .ConfigureAwait(false);
+                    var guardedRow = guardedRows.TryGetValue(internalObjectId, out var earlierRead)
+                        ? earlierRead
+                        : await _featureReader.GetAsync(storageLayerId, internalObjectId, cancellationToken)
+                            .ConfigureAwait(false);
                     if (guardedRow is not { } guardedSnapshot)
                     {
                         context.HasValidationErrors = true;
@@ -806,6 +812,7 @@ internal sealed partial class FeatureServerEditsHandler(
                         continue;
                     }
 
+                    guardedRows[internalObjectId] = guardedSnapshot;
                     context.UpdateSnapshotPreconditions[internalObjectId] = GuardedUpdatePrecondition(guardedSnapshot);
                     existingFeature = guardedSnapshot;
                 }

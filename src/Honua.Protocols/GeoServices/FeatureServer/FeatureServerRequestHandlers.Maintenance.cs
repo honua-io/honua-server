@@ -633,7 +633,9 @@ internal static partial class FeatureServerEndpoints
                 return outcome.Result;
             }
 
-            if (attempt >= CalculateMaxAttempts)
+            // A keyed calculate is not re-planned: its per-batch receipts belong to the candidate set
+            // read first, so the caller retries the whole request under the same key instead.
+            if (attempt >= CalculateMaxAttempts || calculateIdempotencyKey is not null)
             {
                 return StandardErrorHelpers.CreateConflict(context,
                     "Features matching the calculate filter kept changing during the calculate. Retry the request.");
