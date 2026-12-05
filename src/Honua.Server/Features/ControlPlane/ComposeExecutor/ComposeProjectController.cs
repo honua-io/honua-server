@@ -9,6 +9,7 @@ using System.Text;
 using System.Text.Json;
 using Honua.Core.Features.Infrastructure.Migrations;
 using Honua.Core.Features.ControlPlane.Restore;
+using Honua.Server.Features.Protocols.Grpc;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Honua.ControlPlane;
@@ -140,7 +141,7 @@ internal sealed partial class ComposeProjectController : IDisposable
         CancellationToken cancellationToken)
         => request.Op switch
         {
-            "converge" or "rollback" or "restart" when File.Exists(RestoreHoldPath) => RestoreHold(request),
+            "converge" or "rollback" or "restart" when IsRestoreHeld() => RestoreHold(request),
             "observe" => await ObserveServicesAsync(request, cancellationToken).ConfigureAwait(false),
             "status" => await StatusAsync(request, cancellationToken).ConfigureAwait(false),
             "converge" => await ConvergeAsync(request, cancellationToken).ConfigureAwait(false),
@@ -547,6 +548,8 @@ internal sealed partial class ComposeProjectController : IDisposable
             // The database cannot tell which grants were revoked or which effects ran after its snapshot.
             // Persist the hold outside it before the first destructive command, including across executor restarts.
             await File.WriteAllTextAsync(RestoreHoldPath, manifest.BackupId, cancellationToken).ConfigureAwait(false);
+            // Stopping the service fences issuance. Its last attachment links still work with the restored key ring.
+            await File.WriteAllTextAsync(AttachmentFencePath, manifest.BackupId, cancellationToken).ConfigureAwait(false);
             var dropped = await ComposeAsync(CommandTimeout, ["exec", "-T", "--", _options.PostgresService, "dropdb", "-U", _options.DatabaseUser, "--force", "--if-exists", _options.DatabaseName], cancellationToken)
                 .ConfigureAwait(false);
             if (dropped.ExitCode != 0)
@@ -603,13 +606,19 @@ internal sealed partial class ComposeProjectController : IDisposable
 
     private string RestoreHoldPath => Path.Join(_options.BackupDirectory, "restore-pending");
 
+    private string AttachmentFencePath => Path.Join(_options.BackupDirectory, "attachment-issuance-stopped");
+
+    private bool IsRestoreHeld() =>
+        File.Exists(RestoreHoldPath) ||
+        DateTime.UtcNow - File.GetLastWriteTimeUtc(AttachmentFencePath) <= AttachmentDownloadLinks.Lifetime;
+
     private static ComposeExecutorResponse RestoreHold(ComposeExecutorRequest? request) =>
         Refuse(request, PreMigrationRestoreCodes.RestoreIncomplete,
-            "The database restore requires operator reconciliation. Follow the backup and restore guide before clearing restore-pending.");
+            "Keep the service stopped until restored credentials are reconciled and outstanding attachment links have expired. Follow the backup and restore guide.");
 
     internal async Task<ComposeExecutorResponse?> StartImageAsync(string image, CancellationToken cancellationToken)
     {
-        if (File.Exists(RestoreHoldPath))
+        if (IsRestoreHeld())
         {
             return RestoreHold(null);
         }

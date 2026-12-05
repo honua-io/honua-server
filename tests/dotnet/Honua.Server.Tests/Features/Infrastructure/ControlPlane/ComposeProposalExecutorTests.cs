@@ -145,6 +145,13 @@ public sealed partial class ComposeProposalExecutorTests
         using var restarted = new ComposeProjectController(options, docker);
         Assert.Equal(PreMigrationRestoreCodes.RestoreIncomplete,
             (await restarted.StartImageAsync(Digest('b'), CancellationToken.None))?.Code);
+        File.Delete(Path.Join(options.BackupDirectory, "restore-pending"));
+        Assert.Equal(PreMigrationRestoreCodes.RestoreIncomplete,
+            (await restarted.StartImageAsync(Digest('b'), CancellationToken.None))?.Code);
+        var expiryFence = Path.Join(options.BackupDirectory, "attachment-issuance-stopped");
+        Assert.True(File.Exists(expiryFence));
+        File.SetLastWriteTimeUtc(expiryFence, DateTime.UtcNow.AddMinutes(-6));
+        Assert.Null(await restarted.StartImageAsync(Digest('b'), CancellationToken.None));
         docker.RemainingSecrets = "1";
         var retained = await controller.ApplyDumpAsync(manifest, CancellationToken.None);
         Assert.Equal(PreMigrationRestoreCodes.RestoreIncomplete, retained?.Code);
