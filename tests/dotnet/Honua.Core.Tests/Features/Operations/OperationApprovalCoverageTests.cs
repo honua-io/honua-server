@@ -29,7 +29,7 @@ public sealed class OperationApprovalCoverageTests
     public async Task Submit_StepOfAnExecutingApprovedProposal_RunsWithoutASecondApproval()
     {
         var executor = Executor();
-        var dispatcher = Dispatcher(executor, RequireApproval(), coverageVerifies: true);
+        var dispatcher = Dispatcher(executor, RequireApproval(), CoveringVerifier());
 
         var result = await dispatcher.SubmitAsync(new OperationRequest { OperationId = OperationId }, Approver);
 
@@ -41,7 +41,7 @@ public sealed class OperationApprovalCoverageTests
     public async Task Submit_CoverageThatDoesNotVerify_IsNotRunAndStillNeedsApproval()
     {
         var executor = Executor();
-        var dispatcher = Dispatcher(executor, RequireApproval(), coverageVerifies: false);
+        var dispatcher = Dispatcher(executor, RequireApproval(), Substitute.For<IOperationApprovalCoverageVerifier>());
 
         var result = await dispatcher.SubmitAsync(new OperationRequest { OperationId = OperationId }, Approver);
 
@@ -54,7 +54,7 @@ public sealed class OperationApprovalCoverageTests
     {
         var executor = Executor();
         var deny = new PolicyDecision { Kind = PolicyDecisionKind.Deny, Reason = "operators refuse this" };
-        var dispatcher = Dispatcher(executor, deny, coverageVerifies: true);
+        var dispatcher = Dispatcher(executor, deny, CoveringVerifier());
 
         var result = await dispatcher.SubmitAsync(new OperationRequest { OperationId = OperationId }, Approver);
 
@@ -65,19 +65,27 @@ public sealed class OperationApprovalCoverageTests
     private static PolicyDecision RequireApproval()
         => new() { Kind = PolicyDecisionKind.RequireApproval, Reason = "publishes are reviewed" };
 
-    private static OperationDispatcher Dispatcher(IOperationExecutor executor, PolicyDecision decision, bool coverageVerifies)
+    private static OperationDispatcher Dispatcher(
+        IOperationExecutor executor,
+        PolicyDecision decision,
+        IOperationApprovalCoverageVerifier verifier)
     {
         var policy = Substitute.For<IOperationPolicyDecisionPoint>();
         policy.EvaluateAsync(Arg.Any<IOperationDescriptor>(), Arg.Any<OperationRequest>(),
                 Arg.Any<OperationPolicyContext>(), Arg.Any<CancellationToken>())
             .Returns(decision);
+        return new OperationDispatcher(Catalog(), [executor], policy, TimeProvider.System,
+            guards: new OperationActuationGuards { ApprovalCoverageVerifier = verifier });
+    }
+
+    private static IOperationApprovalCoverageVerifier CoveringVerifier()
+    {
         var verifier = Substitute.For<IOperationApprovalCoverageVerifier>();
         verifier.CoversAsync(
                 Arg.Is<OperationCoverageClaim>(claim => claim.Coverage == Coverage && claim.OperationId == OperationId),
                 Arg.Any<CancellationToken>())
-            .Returns(coverageVerifies);
-        return new OperationDispatcher(Catalog(), [executor], policy, TimeProvider.System,
-            guards: new OperationActuationGuards { ApprovalCoverageVerifier = verifier });
+            .Returns(true);
+        return verifier;
     }
 
     private static IOperationCatalog Catalog()
