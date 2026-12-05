@@ -785,7 +785,7 @@ internal sealed partial class TileOperationExecutionCore
                 EnforcedMaskedFields = inputs.MaskedFields,
                 EnforcedSqlFilter = inputs.Filter,
                 PreserveDeclaredObjectId = inputs.PreserveDeclaredObjectId,
-                TileTextObjectIdField = inputs.TextObjectIdField
+                ExportTextObjectIdField = inputs.TextObjectIdField
             };
         var tileLimits = inputs?.Limits ?? _tileLimits;
 

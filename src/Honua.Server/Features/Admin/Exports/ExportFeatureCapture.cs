@@ -122,8 +122,8 @@ internal sealed class ExportFeatureCapture
     {
         EnforcedMaskedFields = fields.Hidden,
         PreserveDeclaredObjectId = fields.PreserveDeclaredObjectId,
+        ExportTextObjectIdField = fields.WriteObjectIdAsText ? fields.ObjectIdField : null,
         OutputSrid = SpatialReference.WGS84.Wkid,
-        OrderBy = [new OrderByClause { Field = fields.ObjectIdField }],
         Offset = offset,
         Limit = PageSize
     };

@@ -106,6 +106,38 @@ public sealed class ExportAdminTenantIsolationTests
     }
 
     [UnitTest]
+    public async Task CreateAsync_CanonicalServiceIdWithoutLayerGrant_RefusesSubmission()
+    {
+        var fixture = await ExportTenantHarness.CreateAsync(
+            new CallerIdentity(TwoTenantGraphFixture.TenantA, "admin", TenantContextSource.Claim));
+        var graph = fixture.HttpContext.RequestServices.GetRequiredService<IMetadataV2GraphProvider>();
+        var snapshot = await graph.GetCurrentAsync();
+        graph.GetCurrentAsync(Arg.Any<CancellationToken>()).Returns(new MetadataV2GraphSnapshot(
+            snapshot.Graph with
+            {
+                Services = snapshot.Graph.Services
+                    .Select(service => service.Metadata.Id == TwoTenantGraphFixture.ServiceA
+                        ? service with { Metadata = service.Metadata with { Name = "alpha-features" } }
+                        : service).ToArray()
+            }, "\"export-scope\"", DateTimeOffset.UnixEpoch));
+        fixture.HttpContext.User = new ClaimsPrincipal(new ClaimsIdentity(
+            [
+                new Claim(ClaimTypes.Role, LayerScopedWriteKey.ScopedKeyRole),
+                new Claim("permission", "read:alpha-features/another-layer")
+            ], "Test"));
+
+        var result = await fixture.CreateAsync(new ExportCreateRequest
+        {
+            Source = new ExportSourceRequest { Kind = "layer", ServiceId = TwoTenantGraphFixture.ServiceA, LayerId = 0 },
+            ExportId = "export-without-grant"
+        });
+
+        StatusOf(result).Should().Be(StatusCodes.Status403Forbidden);
+        await fixture.TileJobs.DidNotReceive().SubmitAsync(
+            Arg.Any<TileOperationSubmission>(), Arg.Any<CancellationToken>());
+    }
+
+    [UnitTest]
     public async Task DeleteAsync_TenantAdmin_RefusesForeignExportAndUnpublishesOwnExport()
     {
         var fixture = await ExportTenantHarness.CreateAsync(

@@ -228,7 +228,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : ITileProvider
     private string BuildMvtAttributeProjection(SqlBuilder sql, FeatureQuery query, string? attributes)
     {
         var objectId = query.PreserveDeclaredObjectId ? string.Empty : $"{_primaryKeyColumn}::bigint AS objectid, ";
-        if (query.TileTextObjectIdField is not { } field)
+        if (query.ExportTextObjectIdField is not { } field)
         {
             return objectId + (attributes is null ? string.Empty : $"{attributes} AS attributes, ");
         }

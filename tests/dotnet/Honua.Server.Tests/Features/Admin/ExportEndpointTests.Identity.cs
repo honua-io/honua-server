@@ -5,12 +5,14 @@ using System.Text.Json;
 using Apache.Arrow;
 using Apache.Arrow.Types;
 using FluentAssertions;
+using Honua.Core.Configuration;
 using Honua.Core.Features.Exports;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Shared.Models;
 using Honua.Core.Features.Tiles.PMTiles;
 using Honua.Infrastructure.Services;
 using Honua.Server.Features.Admin.Exports;
@@ -69,6 +71,47 @@ public sealed partial class ExportEndpointTests
 
     [IntegrationTest]
     [Endpoint("POST /api/v1/admin/exports")]
+    public async Task Export_LegacyJsonIntegerIdentity_JoinsBothArtifactsExactly()
+    {
+        const string field = "id";
+        var legacyId = new MetadataV2Field
+        {
+            Name = field,
+            Type = MetadataV2FieldType.BigInteger
+        };
+        _fixture.MutateV2Graph(graph => graph with
+        {
+            Resources = graph.Resources.Select(resource => resource.Metadata.Id == "res-layer-0"
+                ? resource with { SchemaFields = [legacyId, .. resource.SchemaFields] }
+                : resource).ToArray()
+        });
+        await _fixture.Postgres.ExecuteAsync($$"""
+            UPDATE "{{_fixture.CurrentSchema}}".features
+            SET attributes = attributes || jsonb_build_object('id',
+                CASE objectid WHEN 1 THEN 42.0 WHEN 2 THEN 9007199254740993.0 ELSE objectid::numeric END)
+            WHERE layer_id = 0 AND objectid BETWEEN 1 AND 5;
+            """);
+        try
+        {
+            var (descriptor, parquet, archive) = await PublishCanonicalAsync(field);
+            descriptor.Identity.Field.Should().Be(field);
+            var parquetIds = await ReadParquetIdentitiesAsync(parquet, field);
+            parquetIds.Should().BeEquivalentTo(new[] { "42", "9007199254740993", "3", "4", "5" });
+            MvtTileDecoder.Decode(ReadOnlyTile(archive)).Layer("layer").Features
+                .Select(feature => feature.Attributes[field].Should().BeOfType<string>().Which)
+                .Should().BeEquivalentTo(new[] { "42", "9007199254740993", "4", "5" });
+        }
+        finally
+        {
+            await _fixture.Postgres.ExecuteAsync($$"""
+                UPDATE "{{_fixture.CurrentSchema}}".features SET attributes = attributes - 'id'
+                WHERE layer_id = 0 AND objectid BETWEEN 1 AND 5;
+                """);
+        }
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/exports")]
     public async Task Export_DeclaredTextObjectId_PreservesTheStableAttribute()
     {
         ConfigurePrimaryField("objectid", MetadataV2FieldType.String);
@@ -81,7 +124,14 @@ public sealed partial class ExportEndpointTests
 
             var parquetIds = await ReadParquetIdentitiesAsync(parquet, "objectid");
             parquetIds.Should().BeEquivalentTo("parcel-1", "parcel-2", "parcel-3", "parcel-4", "parcel-5");
-            (await ReadStreamedObjectIdsAsync()).Should().BeEquivalentTo(parquetIds);
+            var query = new FeatureQuery { PreserveDeclaredObjectId = true };
+            (await ReadStreamedObjectIdsAsync(query)).Should().BeEquivalentTo(parquetIds);
+            (await ReadStreamedObjectIdsAsync(query with { ObjectIds = [long.MaxValue] })).Should().BeEmpty();
+            (await ReadStreamedObjectIdsAsync(query, new GeoParquetLimits
+            {
+                OrderByBboxHilbert = true,
+                MaxRowsPerBatch = 2
+            })).Should().BeEquivalentTo(parquetIds);
             var tile = MvtTileDecoder.Decode(ReadOnlyTile(archive));
             tile.Layer("layer").Features
                 .Select(feature => feature.Attributes["objectid"].Should().BeOfType<string>().Which)
@@ -139,7 +189,7 @@ public sealed partial class ExportEndpointTests
         await open.Should().ThrowAsync<ExportException>().WithMessage("*metadata changed or could not be verified*");
     }
 
-    private async Task<IReadOnlyList<string>> ReadStreamedObjectIdsAsync()
+    private async Task<IReadOnlyList<string>> ReadStreamedObjectIdsAsync(FeatureQuery query, GeoParquetLimits? limits = null)
     {
         var services = _fixture.Services;
         var graph = services.GetRequiredService<IMetadataV2GraphProvider>();
@@ -154,19 +204,24 @@ public sealed partial class ExportEndpointTests
         var source = await ExportLayerSource.OpenAsync(graph, services, request, CancellationToken.None);
         var reader = await source.ResolveReaderAsync(graph, services, CancellationToken.None);
         var streaming = reader.Should().BeAssignableTo<IStreamingFeatureStore>().Which;
-        var features = streaming.StreamFeaturesAsync(source.StorageLayerId, new FeatureQuery { PreserveDeclaredObjectId = true });
+        var features = streaming.StreamFeaturesAsync(source.StorageLayerId, query);
         var (stream, _) = await GeoParquetFeatureWriter.FormatAsGeoParquetStreamAsync(
             features, source.Resource, new GeoParquetStreamEncodingOptions
             {
                 ObjectIdFieldName = "objectid",
-                WriteObjectIdAsText = true
+                WriteObjectIdAsText = true,
+                ReturnGeometry = true,
+                OutputSrid = SpatialReference.WGS84.Wkid,
+                EncodingLimits = limits
             });
 
         await using (stream)
         using (var bytes = new MemoryStream())
         {
             await stream.CopyToAsync(bytes);
-            return await ReadParquetIdentitiesAsync(bytes.ToArray(), "objectid");
+            return await ReadParquetIdentitiesAsync(bytes.ToArray(), "objectid", limits?.OrderByBboxHilbert == true
+                ? GeoParquetFeatureWriter.HilbertBboxCenterOrder
+                : null);
         }
     }
 
@@ -207,10 +262,15 @@ public sealed partial class ExportEndpointTests
             await ReadBytesAsync(ArtifactKey(published, descriptor.Artifacts.Pmtiles.Href)));
     }
 
-    private static async Task<IReadOnlyList<string>> ReadParquetIdentitiesAsync(byte[] parquet, string field)
+    private static async Task<IReadOnlyList<string>> ReadParquetIdentitiesAsync(byte[] parquet, string field, string? rowOrder = null)
     {
         using var reader = ArrowParquetTestReader.Open(parquet);
         reader.Schema.FieldsList.Single(column => column.Name == field).DataType.Should().BeOfType<StringType>();
+        if (rowOrder is not null)
+        {
+            reader.Schema.Metadata[GeoParquetFeatureWriter.RowOrderMetadataKey].Should().Be(rowOrder);
+        }
+
         using var batches = reader.GetRecordBatchReader();
         var ids = new List<string>();
         while (await batches.ReadNextRecordBatchAsync() is { } batch)

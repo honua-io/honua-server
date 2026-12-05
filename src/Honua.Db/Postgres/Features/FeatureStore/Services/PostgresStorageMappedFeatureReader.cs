@@ -705,13 +705,33 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             return "'{}'::jsonb";
         }
 
-        return BuildAttributesJsonbExpression(
-            fields,
-            useMapping: true,
-            sql.AddParameter,
-            !query.PreserveDeclaredObjectId && (query.Distinct || _mapping.StoresAttributesAsDocument)
-                ? _primaryKeyColumn
-                : _documentStorePrimaryIdName is not null ? _primaryKeyColumn : null);
+        var physicalId = (!query.PreserveDeclaredObjectId && (query.Distinct || _mapping.StoresAttributesAsDocument))
+            || _documentStorePrimaryIdName is not null ? _primaryKeyColumn : null;
+        var projection = BuildAttributesJsonbExpression(fields, useMapping: true, sql.AddParameter, physicalId);
+        if (_mapping.AttributesColumn is not { Length: > 0 } document ||
+            query.ExportTextObjectIdField is not { } identity ||
+            (physicalId is not null && identity.Equals(_primaryIdFieldName, StringComparison.OrdinalIgnoreCase)) ||
+            !fields.Any(field => field.Name.Equals(identity, StringComparison.Ordinal) &&
+                field.Type is MetadataV2FieldType.Integer or MetadataV2FieldType.BigInteger))
+        {
+            return projection;
+        }
+
+        var key = $"{sql.AddParameter(identity)}::text";
+        var value = BuildLegacyExportIdentityExpression(ValidateAndQuoteIdentifier(document), key);
+        return $"({projection} || jsonb_build_object({key}, {value}))";
+    }
+
+    private static string BuildLegacyExportIdentityExpression(string document, string key)
+    {
+        var json = $"({document} -> {key})";
+        var number = $"({json}::numeric)";
+        return $"""
+            CASE jsonb_typeof({json})
+                WHEN 'number' THEN CASE WHEN {number} = trunc({number}) THEN trim_scale({number})::text END
+                WHEN 'string' THEN {document} ->> {key}
+            END
+            """;
     }
 
     private string BuildAttributesJsonbExpression(
