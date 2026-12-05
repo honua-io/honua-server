@@ -10,6 +10,7 @@ import tempfile
 import time
 import uuid
 from pathlib import Path
+from typing import NamedTuple
 
 REFUSAL = "Migration safety gate blocked pending contract-phase migration(s) on an existing database:"
 CONTRACT = "038_DropV1MetadataGraphTables"
@@ -80,6 +81,119 @@ def is_dump(path: str) -> bool:
     return name == "core" or name.startswith("core.") or name.endswith((".dmp", ".mdmp", ".core"))
 
 
+class Resources(NamedTuple):
+    network: str
+    postgres: str
+    kms: str
+    server: str
+
+
+def image_identity(image: dict) -> dict:
+    return {"image_id": image["Id"], "repo_digests": image.get("RepoDigests", []),
+            "image_source_sha": (image["Config"].get("Labels") or {}).get("org.opencontainers.image.revision")}
+
+
+def verify_image(image: dict, source_sha: str) -> None:
+    labels = image["Config"].get("Labels") or {}
+    if labels.get("honua.runtime.compilation") != "native-aot":
+        raise ValueError("image must declare native-aot compilation")
+    if image["Config"].get("Entrypoint") != ["/app/Honua.Server"]:
+        raise ValueError("expected production native entrypoint")
+    if image_identity(image)["image_source_sha"] != source_sha:
+        raise ValueError("image revision does not match requested source SHA")
+    # Never inherit approval/skip settings, including from a caller's environment.
+    env = image["Config"].get("Env") or []
+    if has_ambient_aws_identity(env):
+        raise ValueError("image bakes in AWS credentials or a region that masks projected identity behavior")
+    forbidden = ("honua_skip_migrations", "honua_approve_contract_migrations", "database__migrationsafety__")
+    if any(value.split("=", 1)[0].lower().startswith(forbidden) for value in env):
+        raise ValueError("image bakes in migration skip, approval, or safety overrides")
+
+
+def start_postgres(resources: Resources) -> None:
+    docker("network", "create", "--internal", resources.network)
+    docker("run", "-d", "--name", resources.postgres, "--network", resources.network, *CONTAINER_LIMITS,
+           "-e", "POSTGRES_PASSWORD=refusal-test", "-e", "POSTGRES_DB=honua_refusal",
+           "postgis/postgis:16-3.4")
+    deadline = time.monotonic() + 120
+    while True:
+        try:
+            docker("exec", resources.postgres, "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "honua_refusal", timeout=10)
+            break
+        except subprocess.CalledProcessError:
+            if time.monotonic() >= deadline:
+                raise TimeoutError("PostGIS did not become ready")
+            time.sleep(2)
+    docker("exec", "-i", resources.postgres, "psql", "-v", "ON_ERROR_STOP=1", "-U", "postgres",
+           "-d", "honua_refusal", input=SEED)
+
+
+def run_native_server(resources: Resources, image_id: str, timeout: int) -> None:
+    # Managed custody verifies both keys before checking the migration gate.
+    kms_env = kms_docker_args(resources.kms, resources.network)
+    docker("create", "--name", resources.server, "--network", resources.network, *CONTAINER_LIMITS,
+           "--ulimit", f"core={DUMP_LIMIT_BYTES}", "--ulimit", f"fsize={DUMP_LIMIT_BYTES}",
+           "-e", "ASPNETCORE_ENVIRONMENT=Production", "-e", "DOTNET_ENVIRONMENT=Production",
+           "-e", f"ConnectionStrings__DefaultConnection=Host={resources.postgres};Database=honua_refusal;Username=postgres;Password=refusal-test",
+           "-e", "DataSource__Provider=postgis", "-e", "HONUA_ADMIN_PASSWORD=GatedBoot-Refusal-1a",
+           "-e", "DOTNET_DbgEnableMiniDump=1", "-e", "COMPlus_DbgEnableMiniDump=1",
+           "-e", "DOTNET_DbgMiniDumpName=/tmp/gated-boot.dmp",
+           "-e", "COMPlus_DbgMiniDumpName=/tmp/gated-boot.dmp",
+           *kms_env, image_id)
+    with tempfile.TemporaryDirectory() as tmp:
+        token = Path(tmp) / "token"
+        token.write_text(LOCALSTACK_TOKEN, encoding="ascii")
+        token.chmod(0o644)  # The server image runs as a non-root user.
+        docker("cp", str(token), f"{resources.server}:{TOKEN_PATH}")
+    docker("start", resources.server)
+    docker("wait", resources.server, timeout=timeout)
+
+
+def collect_refusal_evidence(resources: Resources, output: Path) -> tuple[dict, str]:
+    state = json.loads(docker("inspect", resources.server))[0]["State"]
+    # docker logs splits stdout/stderr; retain both streams for positive evidence.
+    result = subprocess.run(["docker", "logs", resources.server], capture_output=True, text=True, check=True, timeout=30)
+    logs = result.stdout + result.stderr
+    (output / "server.log").write_text(logs)
+    changes = docker("diff", resources.server).splitlines()
+    dumps = [line[2:] for line in changes if line[:1] in ("A", "C") and is_dump(line[2:])]
+    result = subprocess.run(["docker", "logs", resources.kms], capture_output=True, text=True, check=True, timeout=30)
+    return {"exit_code": state["ExitCode"], "oom_killed": state["OOMKilled"], "dumps": dumps,
+            "refusal_observed": REFUSAL in logs, "pending_contract_observed": CONTRACT in logs,
+            "container_changes": changes, "projected_identity_observed": projected_identity_observed(result.stdout + result.stderr)}, logs
+
+
+def verify_refusal(receipt: dict, logs: str) -> None:
+    if not receipt["projected_identity_observed"]:
+        raise ValueError("missing successful STS projected-role exchange or KMS round-trip evidence")
+    validate(receipt["exit_code"], logs, receipt["dumps"], receipt["oom_killed"])
+
+
+def read_journal(resources: Resources) -> list[str]:
+    journal = docker("exec", resources.postgres, "psql", "-At", "-U", "postgres", "-d", "honua_refusal",
+                     "-c", "SELECT scriptname FROM public.schema_versions ORDER BY scriptname")
+    return journal.splitlines()
+
+
+def save_receipt_and_cleanup(resources: Resources, receipt: dict, output: Path) -> None:
+    # Preserve logs even on timeout; forcibly remove only this invocation's resources.
+    try:
+        result = subprocess.run(["docker", "logs", resources.server], capture_output=True, text=True, timeout=30)
+        if result.returncode == 0:
+            (output / "server.log").write_text(result.stdout + result.stderr)
+    finally:
+        (output / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
+        cleanup_errors = []
+        cleanup = (("rm", "-f", resources.server, resources.kms, resources.postgres), ("network", "rm", resources.network))
+        for command in cleanup:
+            try:
+                subprocess.run(["docker", *command], capture_output=True, timeout=60, check=False)
+            except (subprocess.TimeoutExpired, OSError) as error:
+                cleanup_errors.append(f"{command}: {error}")
+        if cleanup_errors:
+            (output / "receipt.json").write_text(json.dumps({**receipt, "cleanup_errors": cleanup_errors}, indent=2) + "\n")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--image", required=True)
@@ -91,7 +205,7 @@ def main() -> None:
         parser.error("source SHA must be full lowercase SHA; timeout must be 1..600 seconds")
     args.output.mkdir(parents=True, exist_ok=True)
     suffix = uuid.uuid4().hex[:12]
-    network, pg, kms, server = (f"honua-refusal-{kind}-{suffix}" for kind in ("net", "pg", "kms", "server"))
+    resources = Resources(*(f"honua-refusal-{kind}-{suffix}" for kind in ("net", "pg", "kms", "server")))
     receipt: dict = {"schema": "honua.native-migration-refusal/v1", "source_sha": args.source_sha,
                      "requested_image": args.image, "passed": False,
                      "dump_file_limit_bytes": DUMP_LIMIT_BYTES,
@@ -100,74 +214,15 @@ def main() -> None:
                      "core_pattern": Path("/proc/sys/kernel/core_pattern").read_text().strip()}
     try:
         image = json.loads(docker("image", "inspect", args.image))[0]
-        labels = image["Config"].get("Labels") or {}
-        receipt.update(image_id=image["Id"], repo_digests=image.get("RepoDigests", []),
-                       image_source_sha=labels.get("org.opencontainers.image.revision"))
-        if labels.get("honua.runtime.compilation") != "native-aot":
-            raise ValueError("image must declare native-aot compilation")
-        if image["Config"].get("Entrypoint") != ["/app/Honua.Server"]:
-            raise ValueError("expected production native entrypoint")
-        if receipt["image_source_sha"] != args.source_sha:
-            raise ValueError("image revision does not match requested source SHA")
-        # Never inherit approval/skip settings, including from a caller's environment.
-        env = image["Config"].get("Env") or []
-        if has_ambient_aws_identity(env):
-            raise ValueError("image bakes in AWS credentials or a region that masks projected identity behavior")
-        forbidden = ("honua_skip_migrations", "honua_approve_contract_migrations", "database__migrationsafety__")
-        if any(value.split("=", 1)[0].lower().startswith(forbidden) for value in env):
-            raise ValueError("image bakes in migration skip, approval, or safety overrides")
-        docker("network", "create", "--internal", network)
-        docker("run", "-d", "--name", pg, "--network", network, *CONTAINER_LIMITS,
-               "-e", "POSTGRES_PASSWORD=refusal-test", "-e", "POSTGRES_DB=honua_refusal",
-               "postgis/postgis:16-3.4")
-        deadline = time.monotonic() + 120
-        while True:
-            try:
-                docker("exec", pg, "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "honua_refusal", timeout=10)
-                break
-            except subprocess.CalledProcessError:
-                if time.monotonic() >= deadline:
-                    raise TimeoutError("PostGIS did not become ready")
-                time.sleep(2)
-        docker("exec", "-i", pg, "psql", "-v", "ON_ERROR_STOP=1", "-U", "postgres",
-               "-d", "honua_refusal", input=SEED)
-        # Managed custody verifies both keys before checking the migration gate.
-        kms_env = kms_docker_args(kms, network)
-        docker("create", "--name", server, "--network", network, *CONTAINER_LIMITS,
-               "--ulimit", f"core={DUMP_LIMIT_BYTES}", "--ulimit", f"fsize={DUMP_LIMIT_BYTES}",
-               "-e", "ASPNETCORE_ENVIRONMENT=Production", "-e", "DOTNET_ENVIRONMENT=Production",
-               "-e", f"ConnectionStrings__DefaultConnection=Host={pg};Database=honua_refusal;Username=postgres;Password=refusal-test",
-               "-e", "DataSource__Provider=postgis", "-e", "HONUA_ADMIN_PASSWORD=GatedBoot-Refusal-1a",
-               "-e", "DOTNET_DbgEnableMiniDump=1", "-e", "COMPlus_DbgEnableMiniDump=1",
-               "-e", "DOTNET_DbgMiniDumpName=/tmp/gated-boot.dmp",
-               "-e", "COMPlus_DbgMiniDumpName=/tmp/gated-boot.dmp",
-               *kms_env, image["Id"])
-        with tempfile.TemporaryDirectory() as tmp:
-            token = Path(tmp) / "token"
-            token.write_text(LOCALSTACK_TOKEN, encoding="ascii")
-            token.chmod(0o644)  # The server image runs as a non-root user.
-            docker("cp", str(token), f"{server}:{TOKEN_PATH}")
-        docker("start", server)
-        docker("wait", server, timeout=args.timeout)
-        state = json.loads(docker("inspect", server))[0]["State"]
-        # docker logs splits stdout/stderr; retain both streams for positive evidence.
-        result = subprocess.run(["docker", "logs", server], capture_output=True, text=True, check=True, timeout=30)
-        logs = result.stdout + result.stderr
-        (args.output / "server.log").write_text(logs)
-        changes = docker("diff", server).splitlines()
-        dumps = [line[2:] for line in changes if line[:1] in ("A", "C") and is_dump(line[2:])]
-        receipt.update(exit_code=state["ExitCode"], oom_killed=state["OOMKilled"], dumps=dumps,
-                       refusal_observed=REFUSAL in logs, pending_contract_observed=CONTRACT in logs,
-                       container_changes=changes)
-        result = subprocess.run(["docker", "logs", kms], capture_output=True, text=True, check=True, timeout=30)
-        receipt["projected_identity_observed"] = projected_identity_observed(result.stdout + result.stderr)
-        if not receipt["projected_identity_observed"]:
-            raise ValueError("missing successful STS projected-role exchange or KMS round-trip evidence")
-        validate(state["ExitCode"], logs, dumps, state["OOMKilled"])
-        journal = docker("exec", pg, "psql", "-At", "-U", "postgres", "-d", "honua_refusal",
-                         "-c", "SELECT scriptname FROM public.schema_versions ORDER BY scriptname")
-        receipt["journal_after"] = journal.splitlines()
-        if journal != "Honua.Server.Migrations.002_CreateAttachmentsTable.sql":
+        receipt.update(image_identity(image))
+        verify_image(image, args.source_sha)
+        start_postgres(resources)
+        run_native_server(resources, image["Id"], args.timeout)
+        evidence, logs = collect_refusal_evidence(resources, args.output)
+        receipt.update(evidence)
+        verify_refusal(receipt, logs)
+        receipt["journal_after"] = read_journal(resources)
+        if receipt["journal_after"] != ["Honua.Server.Migrations.002_CreateAttachmentsTable.sql"]:
             raise ValueError("refused boot changed the seeded migration journal")
         receipt["passed"] = True
         print(json.dumps(receipt, indent=2))
@@ -175,23 +230,7 @@ def main() -> None:
         receipt["error"] = str(error)
         raise
     finally:
-        # Preserve logs even on timeout; forcibly remove only this invocation's resources.
-        try:
-            result = subprocess.run(["docker", "logs", server], capture_output=True, text=True, timeout=30)
-            if result.returncode == 0:
-                (args.output / "server.log").write_text(result.stdout + result.stderr)
-        finally:
-            (args.output / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
-            cleanup_errors = []
-            cleanup = (("rm", "-f", server, kms, pg), ("network", "rm", network))
-            for command in cleanup:
-                try:
-                    subprocess.run(["docker", *command], capture_output=True, timeout=60, check=False)
-                except (subprocess.TimeoutExpired, OSError) as error:
-                    cleanup_errors.append(f"{command}: {error}")
-            if cleanup_errors:
-                receipt["cleanup_errors"] = cleanup_errors
-                (args.output / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
+        save_receipt_and_cleanup(resources, receipt, args.output)
 
 
 if __name__ == "__main__":

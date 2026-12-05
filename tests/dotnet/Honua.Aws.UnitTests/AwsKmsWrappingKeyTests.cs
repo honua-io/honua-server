@@ -16,11 +16,12 @@ public sealed class AwsKmsWrappingKeyTests
     public void CreateIfConfigured_WithProjectedIdentity_SelectsRegionalSts(string region, string partition)
     {
         using var credentials = AwsKmsWrappingKey.RegionalWebIdentityCredentials.CreateIfConfigured(
-            RegionEndpoint.GetBySystemName(region), Path.GetFullPath("projected.jwt"),
-            $"arn:{partition}:iam::123456789012:role/honua", null);
+            RegionEndpoint.GetBySystemName(region), new AwsKmsWrappingKey.ProjectedRole(Path.GetFullPath("projected.jwt"),
+            $"arn:{partition}:iam::123456789012:role/honua", null));
 
         Assert.NotNull(credentials);
         Assert.Equal(region, credentials.Sts.Config.RegionEndpoint.SystemName);
+        Assert.Equal(region, credentials.Sts.Config.AuthenticationRegion);
     }
 
     [UnitTheory]
@@ -28,14 +29,18 @@ public sealed class AwsKmsWrappingKeyTests
     [InlineData(null, "arn:aws:iam::123456789012:role/honua")]
     public void CreateIfConfigured_WithPartialIdentity_RefusesFallback(string? token, string? role)
     {
-        Assert.Throws<InvalidOperationException>(() => AwsKmsWrappingKey.RegionalWebIdentityCredentials
-            .CreateIfConfigured(RegionEndpoint.USWest2, token, role, null));
+        Assert.Throws<InvalidOperationException>(() =>
+        {
+            using var credentials = AwsKmsWrappingKey.RegionalWebIdentityCredentials.CreateIfConfigured(
+                RegionEndpoint.USWest2, new AwsKmsWrappingKey.ProjectedRole(token, role, null));
+        });
     }
 
     [UnitTest]
     public void CreateIfConfigured_WithoutProjectedIdentity_UsesDefaultCredentialChain()
     {
-        Assert.Null(AwsKmsWrappingKey.RegionalWebIdentityCredentials.CreateIfConfigured(
-            RegionEndpoint.USWest2, "", "", null));
+        using var credentials = AwsKmsWrappingKey.RegionalWebIdentityCredentials.CreateIfConfigured(
+            RegionEndpoint.USWest2, new AwsKmsWrappingKey.ProjectedRole("", "", null));
+        Assert.Null(credentials);
     }
 }

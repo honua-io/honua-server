@@ -25,16 +25,17 @@ internal sealed class AwsKmsWrappingKey : IManagedWrappingKey, IDisposable
         var config = new AmazonKeyManagementServiceConfig
         {
             RegionEndpoint = region,
+            AuthenticationRegion = region.SystemName,
             MaxErrorRetry = 2,
             Timeout = TimeSpan.FromSeconds(10)
         };
-        _webIdentity = RegionalWebIdentityCredentials.CreateIfConfigured(region,
+        _webIdentity = RegionalWebIdentityCredentials.CreateIfConfigured(region, new ProjectedRole(
             Environment.GetEnvironmentVariable(AssumeRoleWithWebIdentityCredentials.WebIdentityTokenFileEnvVariable),
             Environment.GetEnvironmentVariable(AssumeRoleWithWebIdentityCredentials.RoleArnEnvVariable),
-            Environment.GetEnvironmentVariable(AssumeRoleWithWebIdentityCredentials.RoleSessionNameEnvVariable));
+            Environment.GetEnvironmentVariable(AssumeRoleWithWebIdentityCredentials.RoleSessionNameEnvVariable)));
         _client = _webIdentity is null
             ? new AmazonKeyManagementServiceClient(config)
-            : new AmazonKeyManagementServiceClient(_webIdentity, config);
+            : new AmazonKeyManagementServiceClient(_webIdentity.Credentials, config);
     }
 
     public static IManagedWrappingKey Create(string keyArn) => new AwsKmsWrappingKey(keyArn);
@@ -108,49 +109,52 @@ internal sealed class AwsKmsWrappingKey : IManagedWrappingKey, IDisposable
         _webIdentity?.Dispose();
     }
 
+    internal readonly record struct ProjectedRole(string? TokenFile, string? RoleArn, string? SessionName);
+
     // The SDK handles token rotation and credential refresh. Construct the regional STS client
     // explicitly because its default factory discovers STS through reflection in untrimmed builds.
-    internal sealed class RegionalWebIdentityCredentials : AssumeRoleWithWebIdentityCredentials
+    internal sealed class RegionalWebIdentityCredentials : IDisposable
     {
-        private RegionalWebIdentityCredentials(RegionEndpoint region, string tokenFile, string roleArn, string? session)
-            : base(tokenFile, roleArn, session)
+        private RegionalWebIdentityCredentials(RegionEndpoint region, ProjectedRole role)
         {
             Sts = new AmazonSecurityTokenServiceClient(new AnonymousAWSCredentials(), new AmazonSecurityTokenServiceConfig
             {
                 RegionEndpoint = region,
+                AuthenticationRegion = region.SystemName,
                 MaxErrorRetry = 2,
                 Timeout = TimeSpan.FromSeconds(10)
             });
+            Credentials = new RefreshingCredentials(Sts, role);
         }
 
         internal AmazonSecurityTokenServiceClient Sts { get; }
+        internal AssumeRoleWithWebIdentityCredentials Credentials { get; }
 
-        internal static RegionalWebIdentityCredentials? CreateIfConfigured(
-            RegionEndpoint region, string? tokenFile, string? roleArn, string? session)
+        internal static RegionalWebIdentityCredentials? CreateIfConfigured(RegionEndpoint region, ProjectedRole role)
         {
-            if (string.IsNullOrWhiteSpace(tokenFile) && string.IsNullOrWhiteSpace(roleArn))
+            if (string.IsNullOrWhiteSpace(role.TokenFile) && string.IsNullOrWhiteSpace(role.RoleArn))
             {
                 return null;
             }
 
-            if (string.IsNullOrWhiteSpace(tokenFile) || string.IsNullOrWhiteSpace(roleArn))
+            if (string.IsNullOrWhiteSpace(role.TokenFile) || string.IsNullOrWhiteSpace(role.RoleArn))
             {
                 throw new InvalidOperationException("Projected AWS identity requires both a token file and a role ARN.");
             }
 
-            return new RegionalWebIdentityCredentials(region, tokenFile, roleArn, session);
+            return new RegionalWebIdentityCredentials(region, role);
         }
 
-        protected override ICoreAmazonSTS CreateClient() => Sts;
-
-        protected override void Dispose(bool disposing)
+        public void Dispose()
         {
-            if (disposing)
-            {
-                Sts.Dispose();
-            }
+            Credentials.Dispose();
+            Sts.Dispose();
+        }
 
-            base.Dispose(disposing);
+        private sealed class RefreshingCredentials(ICoreAmazonSTS sts, ProjectedRole role)
+            : AssumeRoleWithWebIdentityCredentials(role.TokenFile, role.RoleArn, role.SessionName)
+        {
+            protected override ICoreAmazonSTS CreateClient() => sts;
         }
     }
 }
