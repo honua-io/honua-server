@@ -204,6 +204,23 @@ public sealed class DescriptiveMetadataResolverTests
 
     [UnitTest]
     [Operation(Operations.Metadata)]
+    public void ForDataset_DatasetEditedAfterPublication_MetadataDateIsTheEdit()
+    {
+        var published = new DateTimeOffset(2024, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        var edited = published.AddDays(30);
+        var graph = CrosswalkFixtures.Graph(resource: CrosswalkFixtures.FullDataset with { UpdatedAt = edited });
+        var layer = new MetadataV2Layer
+        {
+            Metadata = new MetadataV2ObjectMetadata { Id = "layer.trails", Name = "0", CreatedAt = published, UpdatedAt = published },
+        };
+
+        var record = DescriptiveMetadataResolver.ForDataset(graph, new(graph.Resources[0], graph.Services[0], layer));
+
+        record.MetadataDate.Should().Be(edited);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Metadata)]
     public void ForService_NoTitle_KeepsPublicNameAndInheritsGovernance()
     {
         var graph = CrosswalkFixtures.Graph(folder: Folder);

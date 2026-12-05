@@ -201,10 +201,11 @@ internal static class AdminDiscoveryMetadataEndpoints
         if (CustomFieldsError(snapshot, target.Resource!, request) is { } customError)
             return Problem(context, 400, customError);
 
+        var editedAt = (context.RequestServices.GetService<TimeProvider>() ?? TimeProvider.System).GetUtcNow();
         MetadataV2GraphSnapshot saved;
         try
         {
-            saved = await store.SaveAsync(target.Resource!.Apply(snapshot.Graph, request),
+            saved = await store.SaveAsync(target.Resource!.Apply(snapshot.Graph, request, editedAt),
                 snapshot.Etag, context.RequestAborted).ConfigureAwait(false);
         }
         catch (MetadataV2GraphConcurrencyException)
