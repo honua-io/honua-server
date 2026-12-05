@@ -39,7 +39,7 @@ public sealed class StoredConnectionKeyCheckTests
     [UnitTest]
     public async Task FindRefusalAsync_NoStoredConnections_PassesWithoutResolvingEncryption()
     {
-        IConnectionEncryptionService ResolveWithoutMasterKey()
+        static IConnectionEncryptionService ResolveWithoutMasterKey()
             => throw new InvalidOperationException("no master key is configured");
 
         (await StoredConnectionKeyCheck.FindRefusalAsync(new InMemorySecureConnectionRegistry(), ResolveWithoutMasterKey))
@@ -63,7 +63,7 @@ public sealed class StoredConnectionKeyCheckTests
         return registry;
     }
 
-    private static Task AddConnectionAsync(InMemorySecureConnectionRegistry registry, (string Name, byte Marker) stored)
+    private static Task<DataConnection> AddConnectionAsync(InMemorySecureConnectionRegistry registry, (string Name, byte Marker) stored)
         => registry.CreateConnectionAsync(new DataConnection
         {
             ConnectionId = Guid.NewGuid(),
