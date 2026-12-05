@@ -10,18 +10,16 @@ using Honua.ControlPlane.Security;
 
 namespace Honua.Aws.Security;
 
-internal sealed class AwsKmsWrappingKey(IAmazonKeyManagementService client, string keyArn) : IManagedWrappingKey, IDisposable
+internal sealed class AwsKmsWrappingKey(string keyArn) : IManagedWrappingKey, IDisposable
 {
-    public static IManagedWrappingKey Create(string keyArn)
+    private readonly AmazonKeyManagementServiceClient _client = new(new AmazonKeyManagementServiceConfig
     {
-        var region = keyArn.Split(':')[3];
-        return new AwsKmsWrappingKey(new AmazonKeyManagementServiceClient(new AmazonKeyManagementServiceConfig
-        {
-            RegionEndpoint = RegionEndpoint.GetBySystemName(region),
-            MaxErrorRetry = 2,
-            Timeout = TimeSpan.FromSeconds(10)
-        }), keyArn);
-    }
+        RegionEndpoint = RegionEndpoint.GetBySystemName(keyArn.Split(':')[3]),
+        MaxErrorRetry = 2,
+        Timeout = TimeSpan.FromSeconds(10)
+    });
+
+    public static IManagedWrappingKey Create(string keyArn) => new AwsKmsWrappingKey(keyArn);
 
     public async Task<byte[]> WrapAsync(byte[] plaintext, string purpose, string? connectionId, CancellationToken cancellationToken)
     {
@@ -30,7 +28,7 @@ internal sealed class AwsKmsWrappingKey(IAmazonKeyManagementService client, stri
         timeout.CancelAfter(TimeSpan.FromSeconds(15));
         try
         {
-            var response = await client.EncryptAsync(new EncryptRequest
+            var response = await _client.EncryptAsync(new EncryptRequest
             {
                 KeyId = keyArn,
                 Plaintext = input,
@@ -53,7 +51,7 @@ internal sealed class AwsKmsWrappingKey(IAmazonKeyManagementService client, stri
         timeout.CancelAfter(TimeSpan.FromSeconds(15));
         try
         {
-            var response = await client.DecryptAsync(new DecryptRequest
+            var response = await _client.DecryptAsync(new DecryptRequest
             {
                 KeyId = keyArn,
                 CiphertextBlob = input,
@@ -86,5 +84,5 @@ internal sealed class AwsKmsWrappingKey(IAmazonKeyManagementService client, stri
         return context;
     }
 
-    public void Dispose() => client.Dispose();
+    public void Dispose() => _client.Dispose();
 }

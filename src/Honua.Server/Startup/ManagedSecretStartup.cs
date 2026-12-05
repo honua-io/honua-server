@@ -88,13 +88,14 @@ internal static class ManagedSecretStartup
             .ConfigureAwait(false);
         await ValidateStepAsync("the persisted key ring", async ct =>
         {
+            // Read references first. A writer publishes a new key before persisting its ciphertext.
+            var references = await ManagedSecretKeyReferences.ReadAsync(dataSource, database, ct).ConfigureAwait(false);
             var entries = await repository.ReadAllElementsAsync(allowMissing: true, ct).ConfigureAwait(false);
             await ManagedKeyRingProtection.ValidateAsync(entries, ring, ct).ConfigureAwait(false);
-            if (!entries.Any(entry => entry.Name == "key")
-                && (await HasProtectedRowsAsync(dataSource, database.Table("operation_secrets"), ct).ConfigureAwait(false)
-                    || await HasProtectedRowsAsync(dataSource, database.Table("configuration_documents"), ct).ConfigureAwait(false)
-                    || await HasProtectedRowsAsync(dataSource, database.Table("configuration_document_revisions"), ct)
-                        .ConfigureAwait(false)))
+            var keyIds = entries.Where(entry => entry.Name == "key")
+                .Select(entry => Guid.Parse((string?)entry.Attribute("id") ?? string.Empty))
+                .ToHashSet();
+            if (!references.KeyIds.IsSubsetOf(keyIds) || keyIds.Count == 0 && references.HasExecutionJobs)
             {
                 throw new InvalidOperationException("The protected records require the original key ring.");
             }
@@ -116,20 +117,6 @@ internal static class ManagedSecretStartup
                 throw new InvalidOperationException("Data Protection key ring verification failed.");
             }
         }, token);
-
-    private static async Task<bool> HasProtectedRowsAsync(NpgsqlDataSource dataSource, string table,
-        CancellationToken token)
-    {
-        try
-        {
-            await using var command = dataSource.CreateCommand($"SELECT EXISTS (SELECT 1 FROM {table})");
-            return (bool)(await command.ExecuteScalarAsync(token).ConfigureAwait(false))!;
-        }
-        catch (PostgresException error) when (error.SqlState is PostgresErrorCodes.UndefinedTable or PostgresErrorCodes.InvalidSchemaName)
-        {
-            return false;
-        }
-    }
 
     private static async Task ValidateSavedConnectionsAsync(NpgsqlDataSource dataSource,
         ManagedConnectionEncryptionService saved, CancellationToken token)
