@@ -44,7 +44,7 @@ public sealed class FolderMutationServiceTests
             Services = services,
             Principal = principal,
             Command = new FolderMutationCommand.Create("survey", default),
-            ExpectedEtag = "before"
+            ExpectedEtag = FolderCatalogPrecondition.Compute(new MetadataV2Graph())
         };
 
         var first = await FolderMutationService.ExecuteAsync(execution);
@@ -56,6 +56,46 @@ public sealed class FolderMutationServiceTests
             .Which.Refusal.Should().Be(FolderMutationFailure.SnapshotChanged);
         current.Graph.Folders.Should().ContainSingle(folder => folder.Metadata.Name == "survey");
         await store.Received(1).SaveAsync(Arg.Any<MetadataV2Graph>(), "before", Arg.Any<CancellationToken>());
+    }
+
+    [UnitTest]
+    public async Task ExecuteAsync_UnrelatedWriteBeforeSave_RereadsAndSavesOnTheFreshGraph()
+    {
+        var principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "operator")], "test"));
+        var authorization = Substitute.For<IOperatorAuthorizationEvaluator>();
+        authorization.EvaluateAsync(principal, Arg.Any<OperatorAuthorizationRequest>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult(AccessDecision.Allowed()));
+        var approvals = Substitute.For<IOperatorApprovalEvaluator>();
+        approvals.Evaluate(principal, Arg.Any<OperatorAuthorizationRequest>()).Returns(ApprovalRequirement.NotRequired());
+        var listed = new MetadataV2Graph();
+        var unrelated = listed with { Revision = 7, Services = [new MetadataV2Service { Metadata = new MetadataV2ObjectMetadata { Id = "roads", Name = "roads" } }] };
+        var current = new MetadataV2GraphSnapshot(listed, "listed", DateTimeOffset.UtcNow);
+        var store = Substitute.For<IMetadataV2GraphStore>();
+        store.GetCurrentAsync(Arg.Any<CancellationToken>()).Returns(_ => current);
+        store.SaveAsync(Arg.Any<MetadataV2Graph>(), "listed", Arg.Any<CancellationToken>()).Returns<Task<MetadataV2GraphSnapshot>>(_ =>
+        {
+            current = new MetadataV2GraphSnapshot(unrelated, "unrelated", DateTimeOffset.UtcNow);
+            throw new MetadataV2GraphConcurrencyException("Metadata v2 etag mismatch.", "listed", "unrelated");
+        });
+        store.SaveAsync(Arg.Any<MetadataV2Graph>(), "unrelated", Arg.Any<CancellationToken>()).Returns(call =>
+        {
+            current = new MetadataV2GraphSnapshot(call.Arg<MetadataV2Graph>(), "saved", DateTimeOffset.UtcNow);
+            return Task.FromResult(current);
+        });
+        await using var services = new ServiceCollection().AddSingleton(store)
+            .AddSingleton(new OperatorApprovalGate(authorization, approvals, NullLogger<OperatorApprovalGate>.Instance)).BuildServiceProvider();
+
+        var result = await FolderMutationService.ExecuteAsync(new FolderMutationExecution
+        {
+            Services = services,
+            Principal = principal,
+            Command = new FolderMutationCommand.Create("survey", default),
+            ExpectedEtag = FolderCatalogPrecondition.Compute(listed)
+        });
+
+        result.Failure.Should().BeNull();
+        current.Graph.Folders.Should().ContainSingle(folder => folder.Metadata.Name == "survey");
+        current.Graph.Services.Should().ContainSingle(service => service.Metadata.Name == "roads");
     }
 
     [UnitTest]

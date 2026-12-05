@@ -44,12 +44,12 @@ public sealed partial class FolderOperationIntegrationTests
     public async Task ServiceMove_Submission_PersistsSealedAuthorizationForEveryFacet()
     {
         var initial = await SnapshotAsync();
-        await ApplyAsync("folder.create", new() { ["name"] = "Destination", ["If-Match"] = initial.Etag });
+        await ApplyAsync("folder.create", new() { ["name"] = "Destination", ["If-Match"] = FolderCatalogPrecondition.Compute(initial.Graph) });
         var before = await SnapshotAsync();
         var proposalId = await ProposeAsync("service.move", new()
         {
             ["folderId"] = before.Graph.Folders.Single().Metadata.Id,
-            ["If-Match"] = before.Etag
+            ["If-Match"] = FolderCatalogPrecondition.Compute(before.Graph)
         });
         var proposal = (await _proposals.GetAsync(proposalId))!;
         proposal.Plan.FolderAuthorization.Should().NotBeNull();
@@ -74,7 +74,7 @@ public sealed partial class FolderOperationIntegrationTests
     public async Task FolderCreate_RolePolicyChangesWithoutCatalogChange_RequiresFreshProposal()
     {
         var before = await SnapshotAsync();
-        var proposalId = await ProposeAsync("folder.create", new() { ["name"] = "Pending", ["If-Match"] = before.Etag });
+        var proposalId = await ProposeAsync("folder.create", new() { ["name"] = "Pending", ["If-Match"] = FolderCatalogPrecondition.Compute(before.Graph) });
         using var scope = _fixture.Services.CreateScope();
         var roles = scope.ServiceProvider.GetRequiredService<IRoleStore>();
         var created = await roles.CreateRoleAsync(new RoleDefinition { Name = "folder-policy-" + Guid.NewGuid().ToString("N") });
@@ -103,7 +103,7 @@ public sealed partial class FolderOperationIntegrationTests
     public async Task FolderCreate_RequesterRestrictionsChange_RequiresFreshProposal()
     {
         var before = await SnapshotAsync();
-        var proposalId = await ProposeAsync("folder.create", new() { ["name"] = "Pending", ["If-Match"] = before.Etag });
+        var proposalId = await ProposeAsync("folder.create", new() { ["name"] = "Pending", ["If-Match"] = FolderCatalogPrecondition.Compute(before.Graph) });
         var keys = _fixture.Services.GetRequiredService<IAdminApiKeyStore>();
         var requester = await keys.ValidateAsync(_proposer.DefaultRequestHeaders.GetValues("X-API-Key").Single(), CancellationToken.None);
         requester.Should().NotBeNull();
@@ -134,7 +134,7 @@ public sealed partial class FolderOperationIntegrationTests
             OperationId = "folder.create",
             TenantId = "public",
             SchemaName = _fixture.CurrentSchema,
-            Parameters = new() { ["name"] = "SubjectFolder", ["If-Match"] = before.Etag }
+            Parameters = new() { ["name"] = "SubjectFolder", ["If-Match"] = FolderCatalogPrecondition.Compute(before.Graph) }
         };
         await WithRequesterContextAsync(payload, async context =>
         {
@@ -188,7 +188,7 @@ public sealed partial class FolderOperationIntegrationTests
             OperationId = "folder.create",
             TenantId = "public",
             SchemaName = _fixture.CurrentSchema,
-            Parameters = new() { ["name"] = "First", ["If-Match"] = before.Etag }
+            Parameters = new() { ["name"] = "First", ["If-Match"] = FolderCatalogPrecondition.Compute(before.Graph) }
         };
         await WithRequesterContextAsync(payload, async context =>
         {
