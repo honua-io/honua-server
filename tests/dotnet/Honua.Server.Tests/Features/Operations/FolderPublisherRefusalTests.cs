@@ -67,6 +67,28 @@ public sealed partial class FolderOperationIntegrationTests
         (await SnapshotAsync()).Etag.Should().Be(restricted.Etag);
     }
 
+    // The publisher holds the operator grant, so only the service's role list decides; with write access the proposal is accepted.
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/operations/{id}/submit")]
+    public async Task SubmitFolderOperation_PublisherWithServiceWriteAccess_AcceptsProposal()
+    {
+        var initial = await SnapshotAsync();
+        await ApplyAsync("folder.create", new() { ["name"] = "Destination", ["If-Match"] = initial.Etag });
+        var created = await SnapshotAsync();
+        var restricted = await RestrictServiceAsync(
+            new AccessPolicy { AllowedRoles = [_catalogPublisherRole], AllowedWriteRoles = [_catalogPublisherRole] });
+        var payload = FolderPayload("service.move", new()
+        {
+            ["folderId"] = created.Graph.Folders.Single().Metadata.Id,
+            ["If-Match"] = restricted.Etag
+        });
+        await WithCatalogPublisherAsync(payload, async context =>
+        {
+            var result = await CreateRequesterProposalAsync(context, ProposalRequest(context, payload));
+            result.ProposalId.Should().NotBeNull(result.Message);
+        });
+    }
+
     [IntegrationTest]
     [Endpoint("POST /api/v1/operations/{id}/submit")]
     public async Task ServiceMove_PublisherSuppliedPlanCannotBorrowAdministratorAuthorization()
@@ -143,6 +165,12 @@ public sealed partial class FolderOperationIntegrationTests
                     Service = nameof(OperatorResourceType.Catalog),
                     Layer = "*",
                     Operation = nameof(OperatorOperation.Publish),
+                },
+                new PermissionGrant
+                {
+                    Service = nameof(OperatorResourceType.PublishedService),
+                    Layer = "*",
+                    Operation = nameof(OperatorOperation.Update),
                 },
             ],
         });

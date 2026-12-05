@@ -26,9 +26,11 @@ public sealed class CandidatePackageCoverageAotCertificationTests(ITestOutputHel
     private const string LineWkbBase64 = "AQIAAAACAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACRAAAAAAAAAAAA=";
     private const string SquareWkbBase64 =
         "AQMAAAABAAAABQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAkQAAAAAAAAAAAAAAAAAAAJEAAAAAAAAAkQAAAAAAAAAAAAAAAAAAAJEAAAAAAAAAAAAAAAAAAAAAA";
-    private const string PointTenTenWkbBase64 = "AQEAAAAAAAAAAAAkQAAAAAAAACRA";
-    private const double WebMercatorXAtTenDegrees = 1113194.9079327357;
-    private const double WebMercatorYAtTenDegrees = 1118889.9748579597;
+    // Unequal sides and coordinates, so a swapped axis changes the expected result.
+    private const string TenByFourRectangleWkbBase64 = "AQMAAAABAAAABQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAkQAAAAAAAAAAAAAAAAAAAJEAAAAAAAAAQQAAAAAAAAAAAAAAAAAAAEEAAAAAAAAAAAAAAAAAAAAAA";
+    private const string PointTenEastTwentyNorthWkbBase64 = "AQEAAAAAAAAAAAAkQAAAAAAAADRA";
+    private const double WebMercatorXAtTenDegreesEast = 1113194.9079327357;
+    private const double WebMercatorYAtTwentyDegreesNorth = 2273030.926987689;
     private const double ProjectedToleranceMeters = 1e-3;
     private const string ConsolePath = "/api/v1/console";
     private static readonly TimeSpan JobDeadline = TimeSpan.FromMinutes(4);
@@ -51,7 +53,7 @@ public sealed class CandidatePackageCoverageAotCertificationTests(ITestOutputHel
         await RecordAsync(failures, "workflow-geometry-binding", () => RunWiredWorkflowAsync(api, server));
         await RecordAsync(failures, "planar-measures-projected", () => MeasurePlanarAsync(api, PlanarExpectation.ProjectedMeters));
         await RecordAsync(failures, "planar-measures-geographic", () => MeasurePlanarAsync(api, PlanarExpectation.GeographicDegrees));
-        await RecordAsync(failures, "centroid-exact", () => AssertSquareCentroidAsync(api));
+        await RecordAsync(failures, "centroid-exact", () => AssertRectangleCentroidAsync(api));
         await RecordAsync(failures, "reprojection-exact", () => AssertWebMercatorProjectionAsync(api));
 
         var reflectionFailures = await server.CountLogOccurrencesAsync(ReflectionDisabledMessage);
@@ -192,19 +194,20 @@ public sealed class CandidatePackageCoverageAotCertificationTests(ITestOutputHel
             "every vertex lies 10 CRS units from the origin: {0}", buffered);
     }
 
-    private static async Task AssertSquareCentroidAsync(AdminApi api)
+    private static async Task AssertRectangleCentroidAsync(AdminApi api)
     {
-        var centroid = await ExecuteProcessAsync(api, "geometry.centroid", new JsonObject { ["wkb"] = SquareWkbBase64, ["srid"] = "3857" });
-        PointCoordinates(centroid).Should().Be((5d, 5d), "the 10 by 10 square is centred on (5, 5): {0}", centroid);
+        var centroid = await ExecuteProcessAsync(
+            api, "geometry.centroid", new JsonObject { ["wkb"] = TenByFourRectangleWkbBase64, ["srid"] = "3857" });
+        PointCoordinates(centroid).Should().Be((5d, 2d), "the 10 by 4 rectangle is centred on (5, 2): {0}", centroid);
     }
 
     private static async Task AssertWebMercatorProjectionAsync(AdminApi api)
     {
         var projected = await ExecuteProcessAsync(
-            api, "geometry.project", new JsonObject { ["wkb"] = PointTenTenWkbBase64, ["fromSrid"] = "4326", ["toSrid"] = "3857" });
+            api, "geometry.project", new JsonObject { ["wkb"] = PointTenEastTwentyNorthWkbBase64, ["fromSrid"] = "4326", ["toSrid"] = "3857" });
         var (x, y) = PointCoordinates(projected);
-        x.Should().BeApproximately(WebMercatorXAtTenDegrees, ProjectedToleranceMeters, "10 degrees east in EPSG:3857: {0}", projected);
-        y.Should().BeApproximately(WebMercatorYAtTenDegrees, ProjectedToleranceMeters, "10 degrees north in EPSG:3857: {0}", projected);
+        x.Should().BeApproximately(WebMercatorXAtTenDegreesEast, ProjectedToleranceMeters, "10 degrees east in EPSG:3857: {0}", projected);
+        y.Should().BeApproximately(WebMercatorYAtTwentyDegreesNorth, ProjectedToleranceMeters, "20 degrees north in EPSG:3857: {0}", projected);
     }
 
     private static (double X, double Y) PointCoordinates(JsonNode results)
