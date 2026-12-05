@@ -15,7 +15,7 @@
     },
     {
       "path": "src/Honua.Server/appsettings.json",
-      "sha256": "d9e8aad6a3986845a848783e222f34ca9215b59c4dbcbae1b31a7f3c67788f74"
+      "sha256": "2c14095c163bf6e91c302c520682fb601d9e744411b764cc6b8fe739ddf54f33"
     },
     {
       "path": "eng/Honua.ProtocolProfiles.props",

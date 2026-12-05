@@ -1788,6 +1788,25 @@ public sealed partial class OpsFindingsServiceTests
         Assert.Equal(2, finding.EvidenceRefs.Count);
     }
 
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task Evaluate_FailedSystemJobBehindAPageOfImports_IsStillReported()
+    {
+        var jobStore = Substitute.For<IExecutionJobStore>();
+        var import = BuildJob("import", ExecutionJobStatus.Failed, "local") with
+        {
+            Spec = BuildJob("import", ExecutionJobStatus.Failed, "local").Spec with { Kind = ExecutionJobKind.FileImport },
+        };
+        jobStore.QueryAsync(Arg.Is<ExecutionJobQuery>(query => query.Cursor == null), Arg.Any<CancellationToken>())
+            .Returns(new ExecutionJobPage { Items = [import], NextCursor = "next" });
+        jobStore.QueryAsync(Arg.Is<ExecutionJobQuery>(query => query.Cursor == "next"), Arg.Any<CancellationToken>())
+            .Returns(new ExecutionJobPage { Items = [BuildJob("system", ExecutionJobStatus.Failed, "aws-batch")] });
+
+        var findings = await CreateService(jobStore: jobStore).EvaluateAsync();
+
+        Assert.Single(findings, f => f.Rule == OpsFindingsService.RuleBackgroundJobFailed);
+    }
+
     private static ExecutionJobRecord BuildJob(string id, ExecutionJobStatus status, string backend)
         => new()
         {

@@ -17,7 +17,9 @@ internal sealed partial class OpsFindingsService
     // Long-queued or long-running jobs can fail days after they were created.
     private static readonly TimeSpan FailedJobCreatedWindow = TimeSpan.FromDays(7);
 
-    private const int FailedJobScanLimit = 200;
+    private const int FailedJobPageSize = 200;
+
+    private const int FailedJobPageLimit = 10;
 
     private async Task EvaluateFailedJobsAsync(DateTimeOffset now, List<OpsFinding> findings, CancellationToken cancellationToken)
     {
@@ -26,14 +28,27 @@ internal sealed partial class OpsFindingsService
             return;
         }
 
-        var page = await _jobStore.QueryAsync(new ExecutionJobQuery
+        var recentFailures = new List<ExecutionJobRecord>();
+        string? cursor = null;
+        for (var pageNumber = 0; pageNumber < FailedJobPageLimit; pageNumber++)
         {
-            Statuses = [ExecutionJobStatus.Failed],
-            CreatedFrom = now - FailedJobCreatedWindow,
-            Limit = FailedJobScanLimit,
-        }, cancellationToken).ConfigureAwait(false);
-        findings.AddRange(page.Items
-            .Where(job => job.Spec.Kind != ExecutionJobKind.FileImport && job.UpdatedAt >= now - FailedJobWindow)
+            var page = await _jobStore.QueryAsync(new ExecutionJobQuery
+            {
+                Statuses = [ExecutionJobStatus.Failed],
+                CreatedFrom = now - FailedJobCreatedWindow,
+                Cursor = cursor,
+                Limit = FailedJobPageSize,
+            }, cancellationToken).ConfigureAwait(false);
+            recentFailures.AddRange(page.Items.Where(job =>
+                job.Spec.Kind != ExecutionJobKind.FileImport && job.UpdatedAt >= now - FailedJobWindow));
+            cursor = page.NextCursor;
+            if (cursor is null)
+            {
+                break;
+            }
+        }
+
+        findings.AddRange(recentFailures
             .GroupBy(job => job.Spec.WorkloadName, StringComparer.Ordinal)
             .Select(group => FailedJobFinding(group.Key, group.OrderByDescending(job => job.UpdatedAt).ToArray())));
     }

@@ -8,7 +8,7 @@
   },
   "summary": {
     "operationCount": 565,
-    "unresolvedCount": 0,
+    "unresolvedCount": 1,
     "capabilityCount": 25,
     "perSpec": {
       "admin-api": 467,
@@ -5700,5 +5700,12 @@
       "catalogEntryId": "post-api-v1-studio-kind-id-export"
     }
   ],
-  "unresolved": []
+  "unresolved": [
+    {
+      "spec": "admin-api",
+      "method": "POST",
+      "path": "/api/v1/admin/observability/findings/{findingId}/acknowledge",
+      "operationId": "acknowledgeOpsFinding"
+    }
+  ]
 }

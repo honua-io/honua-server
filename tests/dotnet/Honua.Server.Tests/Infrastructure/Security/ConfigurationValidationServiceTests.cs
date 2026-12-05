@@ -5,6 +5,7 @@ using FluentAssertions;
 using Honua.Server.Features.Admin.Services;
 using Honua.TestKit.Attributes;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
@@ -314,25 +315,35 @@ public sealed class ConfigurationValidationServiceTests
     }
 
     [UnitTheory]
-    [InlineData("Local", "/tmp/honua/storage", true)]
-    [InlineData(null, "/var/tmp/honua", true)]
-    [InlineData("Local", "/var/lib/honua/storage", false)]
-    [InlineData("AwsS3", "/tmp/honua/storage", false)]
-    public void ValidateConfiguration_NonDevelopment_RefusesLocalStorageOnATemporaryPath(
-        string? provider, string? basePath, bool refused)
+    [InlineData("Local", "/tmp/honua/storage")]
+    [InlineData(null, "/var/tmp/honua")]
+    public void ValidateConfiguration_LocalStorageOnATemporaryPath_IsRefusedOnlyOutsideDevelopment(string? provider, string basePath)
     {
-        var configuration = BuildConfiguration(new Dictionary<string, string?>
+        var configuration = StorageConfiguration(provider, basePath);
+
+        TemporaryStorageRefusals(configuration, Environments.Production).Should().ContainSingle();
+        TemporaryStorageRefusals(configuration, Environments.Development).Should().BeEmpty();
+    }
+
+    [UnitTheory]
+    [InlineData("Local", "/var/lib/honua/storage")]
+    [InlineData("AwsS3", "/tmp/honua/storage")]
+    public void ValidateConfiguration_LastingOrCloudStorage_IsAccepted(string provider, string basePath)
+    {
+        TemporaryStorageRefusals(StorageConfiguration(provider, basePath), Environments.Production).Should().BeEmpty();
+    }
+
+    private static IConfiguration StorageConfiguration(string? provider, string basePath)
+        => BuildConfiguration(new Dictionary<string, string?>
         {
             ["FileStorage:Provider"] = provider,
             ["FileStorage:LocalStorage:BasePath"] = basePath,
         });
 
-        var production = ConfigurationValidationService.ValidateConfiguration(configuration, NullLogger.Instance, isDevelopment: false);
-        var development = ConfigurationValidationService.ValidateConfiguration(configuration, NullLogger.Instance, isDevelopment: true);
-
-        production.Any(error => error.Contains("is a temporary directory", StringComparison.Ordinal)).Should().Be(refused);
-        development.Should().NotContain(error => error.Contains("is a temporary directory", StringComparison.Ordinal));
-    }
+    private static IEnumerable<string> TemporaryStorageRefusals(IConfiguration configuration, string environmentName)
+        => ConfigurationValidationService.ValidateConfiguration(
+                configuration, NullLogger.Instance, isDevelopment: environmentName == Environments.Development)
+            .Where(error => error.Contains("is a temporary directory", StringComparison.Ordinal));
 
     private static IConfiguration BuildConfiguration(IDictionary<string, string?>? overrides = null)
     {

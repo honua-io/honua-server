@@ -255,15 +255,22 @@ public sealed class OpsExternalEventTests
     }
 
     [UnitTheory]
-    [InlineData("aws.acm", "ACM Certificate Expired", "{}", OpsFindingSeverity.Critical)]
-    [InlineData("aws.acm", "ACM Certificate Renewal Action Required", "{}", OpsFindingSeverity.Warning)]
-    [InlineData("aws.rds", "RDS DB Instance Event", "{\"EventCategories\":[\"failure\"]}", OpsFindingSeverity.Critical)]
-    [InlineData("aws.rds", "RDS DB Instance Event", "{\"EventCategories\":[\"availability\"]}", OpsFindingSeverity.Warning)]
+    [InlineData("ACM Certificate Expired", OpsFindingSeverity.Critical)]
+    [InlineData("ACM Certificate Renewal Action Required", OpsFindingSeverity.Warning)]
     [Operation(Operations.TestInfrastructure)]
-    public void Map_SeriousCertificateAndDatabaseEvents_AreNotDropped(string source, string type, string detail,
-        OpsFindingSeverity severity)
+    public void Map_SeriousCertificateEvents_AreNotDropped(string type, OpsFindingSeverity severity)
     {
-        OpsExternalEventMapper.Map(Envelope(source, type, detail))!.Severity.Should().Be(severity);
+        OpsExternalEventMapper.Map(Envelope("aws.acm", type, "{}"))!.Severity.Should().Be(severity);
+    }
+
+    [UnitTheory]
+    [InlineData("failure", OpsFindingSeverity.Critical)]
+    [InlineData("availability", OpsFindingSeverity.Warning)]
+    [Operation(Operations.TestInfrastructure)]
+    public void Map_SeriousDatabaseEvents_AreNotDropped(string category, OpsFindingSeverity severity)
+    {
+        var detail = "{\"EventCategories\":[\"" + category + "\"]}";
+        OpsExternalEventMapper.Map(Envelope("aws.rds", "RDS DB Instance Event", detail))!.Severity.Should().Be(severity);
     }
 
     [UnitTest]
