@@ -14,6 +14,9 @@ internal sealed partial class OpsFindingsService
     // is reported on the Dataset's import report instead.
     internal static readonly TimeSpan FailedJobWindow = TimeSpan.FromHours(24);
 
+    // Long-queued or long-running jobs can fail days after they were created.
+    private static readonly TimeSpan FailedJobCreatedWindow = TimeSpan.FromDays(7);
+
     private const int FailedJobScanLimit = 200;
 
     private async Task EvaluateFailedJobsAsync(DateTimeOffset now, List<OpsFinding> findings, CancellationToken cancellationToken)
@@ -26,11 +29,11 @@ internal sealed partial class OpsFindingsService
         var page = await _jobStore.QueryAsync(new ExecutionJobQuery
         {
             Statuses = [ExecutionJobStatus.Failed],
-            CreatedFrom = now - FailedJobWindow,
+            CreatedFrom = now - FailedJobCreatedWindow,
             Limit = FailedJobScanLimit,
         }, cancellationToken).ConfigureAwait(false);
         findings.AddRange(page.Items
-            .Where(job => job.Spec.Kind != ExecutionJobKind.FileImport)
+            .Where(job => job.Spec.Kind != ExecutionJobKind.FileImport && job.UpdatedAt >= now - FailedJobWindow)
             .GroupBy(job => job.Spec.WorkloadName, StringComparer.Ordinal)
             .Select(group => FailedJobFinding(group.Key, group.OrderByDescending(job => job.UpdatedAt).ToArray())));
     }

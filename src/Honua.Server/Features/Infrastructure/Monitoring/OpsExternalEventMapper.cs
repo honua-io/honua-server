@@ -125,6 +125,8 @@ internal static class OpsExternalEventMapper
         "ecs-task-oom",
         "backup-job-failed",
         "backup-copy-failed",
+        "rds-failover",
+        "rds-availability",
     };
 
     // A resource whose latest state is one of these is healthy: the event closes that resource's
@@ -144,7 +146,7 @@ internal static class OpsExternalEventMapper
         var rule when rule.StartsWith("cloudwatch-alarm", StringComparison.Ordinal) => "cloudwatch-alarm",
         var rule when rule.StartsWith("ecs-deployment-", StringComparison.Ordinal) => "ecs-deployment",
         var rule when rule.StartsWith(HealthFamily, StringComparison.Ordinal) => HealthFamily,
-        "rds-failover" or "rds-storage" or "rds-failure" or "rds-availability" or "rds-recovered" => "rds",
+        "rds-failure" or "rds-availability" or "rds-recovered" => "rds",
         _ => null,
     };
 

@@ -1772,6 +1772,7 @@ public sealed partial class OpsFindingsServiceTests
                 [
                     BuildJob("first", ExecutionJobStatus.Failed, "aws-batch") with { ErrorMessage = "Out of disk" },
                     BuildJob("second", ExecutionJobStatus.Failed, "aws-batch"),
+                    BuildJob("stale", ExecutionJobStatus.Failed, "aws-batch") with { UpdatedAt = DateTimeOffset.UtcNow.AddDays(-2) },
                     import,
                 ],
             });

@@ -273,15 +273,28 @@ public sealed class OpsExternalEventTests
         var healthOpen = OpsExternalEventMapper.Parse(Envelope("aws.health", "AWS Health Event",
             "{\"eventArn\":\"arn:aws:health:global::event/one\",\"statusCode\":\"open\"}"));
         var healthClosed = Later(healthOpen, "8a92fa24", "00:30:00Z").Body.Replace("\"open\"", "\"closed\"", StringComparison.Ordinal);
-        var lowStorage = OpsExternalEventMapper.Parse(Envelope("aws.rds", "RDS DB Instance Event", "{\"EventCategories\":[\"low storage\"]}")
+        var failure = OpsExternalEventMapper.Parse(Envelope("aws.rds", "RDS DB Instance Event", "{\"EventCategories\":[\"failure\"]}")
             .Replace("7a92fa24", "6a92fa24", StringComparison.Ordinal));
-        var recovered = Later(lowStorage, "5a92fa24", "02:00:00Z").Body.Replace("low storage", "recovery", StringComparison.Ordinal);
+        var recovered = Later(failure, "5a92fa24", "02:00:00Z").Body.Replace("\"failure\"", "\"recovery\"", StringComparison.Ordinal);
         var now = DateTimeOffset.Parse("2026-11-15T01:00:00Z", CultureInfo.InvariantCulture);
 
         var findings = OpsExternalEventMapper.MapRecent(
-            [healthOpen, OpsExternalEventMapper.Parse(healthClosed), lowStorage, OpsExternalEventMapper.Parse(recovered)], now);
+            [healthOpen, OpsExternalEventMapper.Parse(healthClosed), failure, OpsExternalEventMapper.Parse(recovered)], now);
 
         findings.Should().NotContain(f => f.Severity >= OpsFindingSeverity.Warning);
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public void MapRecent_DatabaseRecovery_LeavesLowStorageOpen()
+    {
+        var lowStorage = OpsExternalEventMapper.Parse(Envelope("aws.rds", "RDS DB Instance Event", "{\"EventCategories\":[\"low storage\"]}"));
+        var recovered = Later(lowStorage, "5a92fa24", "02:00:00Z").Body.Replace("low storage", "recovery", StringComparison.Ordinal);
+        var now = DateTimeOffset.Parse("2026-11-15T01:00:00Z", CultureInfo.InvariantCulture);
+
+        var findings = OpsExternalEventMapper.MapRecent([lowStorage, OpsExternalEventMapper.Parse(recovered)], now);
+
+        findings.Should().ContainSingle(f => f.Rule == "rds-storage" && f.Severity == OpsFindingSeverity.Critical);
     }
 
     [UnitTest]

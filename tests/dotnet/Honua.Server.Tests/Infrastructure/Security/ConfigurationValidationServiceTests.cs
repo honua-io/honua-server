@@ -385,6 +385,27 @@ public sealed class ConfigurationValidationServiceTests
 
     // Mirrors BuildConfiguration's baseline so unrelated rules stay quiet, but layers the
     // key under test on top through a real file provider.
+    [UnitTheory]
+    [InlineData("Local", "/tmp/honua/storage", true)]
+    [InlineData(null, "/var/tmp/honua", true)]
+    [InlineData("Local", "/var/lib/honua/storage", false)]
+    [InlineData("AwsS3", "/tmp/honua/storage", false)]
+    public void ValidateConfiguration_NonDevelopment_RefusesLocalStorageOnATemporaryPath(
+        string? provider, string? basePath, bool refused)
+    {
+        var configuration = BuildConfiguration(new Dictionary<string, string?>
+        {
+            ["FileStorage:Provider"] = provider,
+            ["FileStorage:LocalStorage:BasePath"] = basePath,
+        });
+
+        var production = ConfigurationValidationService.ValidateConfiguration(configuration, NullLogger.Instance, isDevelopment: false);
+        var development = ConfigurationValidationService.ValidateConfiguration(configuration, NullLogger.Instance, isDevelopment: true);
+
+        production.Any(error => error.Contains("is a temporary directory", StringComparison.Ordinal)).Should().Be(refused);
+        development.Should().NotContain(error => error.Contains("is a temporary directory", StringComparison.Ordinal));
+    }
+
     private static IConfiguration BuildConfigurationFromJsonFile(string filePath)
         => new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase)
@@ -404,7 +425,8 @@ public sealed class ConfigurationValidationServiceTests
             ["ConnectionStrings:DefaultConnection"] = "Host=localhost;Database=honua;Username=honua;Password=Sh1pp3d-Nowhere",
             ["HONUA_ADMIN_PASSWORD"] = "StrongAdminPassword123!",
             ["Security:ConnectionEncryption:MasterKey"] = "unit-test-master-key-not-a-shipped-literal-0001",
-            ["HostValidation:Enabled"] = "true"
+            ["HostValidation:Enabled"] = "true",
+            ["FileStorage:LocalStorage:BasePath"] = "/var/lib/honua/storage"
         };
 
         if (overrides != null)

@@ -366,6 +366,37 @@ public sealed class OpsObservabilityEndpointsTests : IAsyncLifetime
     }
 
     [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/observability/findings/{findingId}/acknowledge")]
+    [Endpoint("GET /api/v1/admin/observability/findings")]
+    public async Task AcknowledgeFinding_OpenWarning_IsRecordedOnTheFindingsList()
+    {
+        _managedTargets = [new()
+        {
+            TargetId = "compose-local", Available = true, Status = "Unhealthy", ObservedAt = TestNow,
+            Services = [new() { Name = "honua", Status = "Unhealthy", DurationMs = 0 }]
+        }];
+        const string findingsUrl = "/api/v1/admin/observability/findings?rule=managed-compose-service-unhealthy";
+        var findingId = (await ReadFindingsAsync(findingsUrl)).GetProperty("findings")[0].GetProperty("id").GetString();
+
+        var unknown = await _client.PostAsync("/api/v1/admin/observability/findings/does-not-exist/acknowledge", content: null);
+        var acknowledged = await _client.PostAsync($"/api/v1/admin/observability/findings/{findingId}/acknowledge", content: null);
+
+        unknown.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        acknowledged.StatusCode.Should().Be(HttpStatusCode.OK, await acknowledged.Content.ReadAsStringAsync());
+        var listed = (await ReadFindingsAsync(findingsUrl)).GetProperty("findings")[0];
+        listed.GetProperty("acknowledgedBy").GetString().Should().NotBeNullOrWhiteSpace();
+        listed.TryGetProperty("acknowledgedAt", out _).Should().BeTrue();
+    }
+
+    private async Task<JsonElement> ReadFindingsAsync(string url)
+    {
+        var response = await _client.GetAsync(url);
+        response.EnsureSuccessStatusCode();
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        return document.RootElement.Clone();
+    }
+
+    [IntegrationTest]
     [Endpoint("POST /api/v1/admin/observability/findings/{findingId}/propose")]
     public async Task ProposeFinding_UnknownId_Returns404()
     {
