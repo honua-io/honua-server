@@ -297,7 +297,7 @@ public sealed class SecurityHeadersOptions
     public bool HstsIncludeSubdomains { get; set; } = true;
 
     // Operators must own the apex domain and accept the lock-in before enabling HSTS preload.
-    public bool HstsPreload { get; set; } = true;
+    public bool HstsPreload { get; set; }
 
     // HSTS stays limited to HTTPS, and a TLS-terminating proxy should correct the perceived scheme instead of turning this off.
     public bool HstsHttpsOnly { get; set; } = true;

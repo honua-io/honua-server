@@ -55,10 +55,7 @@ internal static class BoundedArtifactWriter
             }
 
             json.WriteEndArray();
-            if (inferredCrs?.Value is { State: "known", Srid: > 0 } known)
-            {
-                WriteSpatialReferenceMember(json, known.Srid.Value);
-            }
+            inferredCrs?.Value.Write(json);
 
             json.WriteEndObject();
             json.Flush();

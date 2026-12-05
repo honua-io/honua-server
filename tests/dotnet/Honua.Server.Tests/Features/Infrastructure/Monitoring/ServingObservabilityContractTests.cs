@@ -10,6 +10,7 @@ using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Geoprocessing;
 using Honua.Infrastructure.Middleware;
 using Honua.Infrastructure.Models;
+using Honua.Infrastructure.Monitoring;
 using Honua.Protocols.Ogc.Classic.Wps20;
 using Honua.ServiceDefaults;
 using Microsoft.AspNetCore.Builder;
@@ -113,6 +114,7 @@ public sealed class ServingObservabilityContractTests
         builder.Services.AddSingleton(Substitute.For<IGeoprocessingJobService>());
         builder.Services.AddSingleton<Wps20ConformanceEcho>();
         builder.Services.AddOptions<Wps20Options>();
+        builder.Services.Configure<OpsFindingsOptions>(options => options.ServingLatencyWarmUpMinutes = 0);
         await using var app = builder.Build();
         app.UseMiddleware<CorrelationIdMiddleware>();
         app.MapWps20Endpoint();
@@ -180,6 +182,7 @@ public sealed class ServingObservabilityContractTests
         builder.Services.AddSingleton(Substitute.For<IGeoprocessingJobService>());
         builder.Services.AddSingleton<Wps20ConformanceEcho>();
         builder.Services.AddOptions<Wps20Options>();
+        builder.Services.Configure<OpsFindingsOptions>(options => options.ServingLatencyWarmUpMinutes = 0);
         await using var app = builder.Build();
         app.UseMiddleware<CorrelationIdMiddleware>();
         app.MapWps20Endpoint();

@@ -7,6 +7,7 @@ using FluentAssertions;
 using Honua.Core.Exceptions;
 using Honua.Core.Features.AuditLog;
 using Honua.Core.Features.AuditLog.Abstractions;
+using Honua.Core.Features.Operations.Abstractions;
 using Honua.Infrastructure.Middleware;
 using Honua.Infrastructure.Security;
 using Honua.TestKit.Attributes;
@@ -15,6 +16,7 @@ using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.Routing.Patterns;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using NSubstitute;
 
 namespace Honua.Server.Tests.Infrastructure.Middleware;
 
@@ -398,6 +400,47 @@ public sealed class AuditLogMiddlewareUnitTests
 
         thrown.Should().BeOfType<OperationCanceledException>();
         _audit.Events.Should().BeEmpty("a caller that hung up is not an operation failure");
+    }
+
+    [UnitTheory]
+    [InlineData("admin.import.upload", "import.started", "import")]
+    [InlineData("admin.import.upload-object", "import.started", "import")]
+    [InlineData("admin.connections.create", "connections.create", "connections")]
+    public async Task CatalogAdminWrite_IsAuditedUnderItsOperationName(string operationId, string action, string resourceType)
+    {
+        var context = WithOperation(
+            BuildContext("POST", "/api/v{version:apiVersion}/admin/import/upload", authenticated: true), operationId);
+
+        await InvokeAsync(context, StatusCodes.Status200OK);
+
+        var evt = _audit.Events.Should().ContainSingle().Subject;
+        evt.Action.Should().Be(action);
+        evt.ResourceType.Should().Be(resourceType);
+    }
+
+    [UnitTest]
+    public async Task OidcAdminWrite_DetailsNameThePersonAndTheirSubjectAsIssued()
+    {
+        var context = BuildContext("POST", "/api/v{version:apiVersion}/admin/import/upload", authenticated: false);
+        context.User = new ClaimsPrincipal(new ClaimsIdentity(
+            [new Claim("sub", "auth0|65f0c1"), new Claim("iss", "https://login.example.org/"), new Claim("name", "Leilani Kahale")],
+            authenticationType: "Oidc"));
+
+        await InvokeAsync(context, StatusCodes.Status200OK);
+
+        using var details = JsonDocument.Parse(_audit.Events.Should().ContainSingle().Subject.Details);
+        details.RootElement.GetProperty("actorName").GetString().Should().Be("Leilani Kahale");
+        details.RootElement.GetProperty("actorSubject").GetString().Should().Be("auth0|65f0c1");
+    }
+
+    private static DefaultHttpContext WithOperation(DefaultHttpContext context, string operationId)
+    {
+        var operation = Substitute.For<IAdminHttpOperationDefinition>();
+        operation.OperationId.Returns(operationId);
+        var routed = (RouteEndpoint)context.GetEndpoint()!;
+        context.SetEndpoint(new RouteEndpoint(
+            routed.RequestDelegate!, routed.RoutePattern, routed.Order, new EndpointMetadataCollection(operation), routed.DisplayName));
+        return context;
     }
 
     private static async Task<Exception> InvokeThrowingAsync(HttpContext context, Exception fault)

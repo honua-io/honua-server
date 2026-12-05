@@ -138,7 +138,7 @@ public sealed class FileBackedLicenseServiceStopTests
         {
             var service = new FileBackedLicenseService(
                 Options.Create(new LicenseOptions()),
-                new BouncyCastleEd25519Verifier(),
+                new MlDsaLicenseSignatureVerifier(),
                 NullLogger<FileBackedLicenseService>.Instance);
             await service.StartAsync(CancellationToken.None);
             return new RunningLicenseService(service, (Task)RevalidationField.GetValue(service)!);

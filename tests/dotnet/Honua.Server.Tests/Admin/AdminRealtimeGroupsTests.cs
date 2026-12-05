@@ -369,6 +369,7 @@ public sealed class AdminRealtimeGroupsTests(DatabaseFixtureAdapter database) : 
                 ConnectionAcquisitionTimeouts = 0,
                 ConnectionAcquisitionFailures = 0,
                 CacheHitRatio = 0,
+                CacheLookups = 0,
                 ErrorRate = 0,
             },
         };

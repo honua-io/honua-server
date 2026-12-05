@@ -50,10 +50,13 @@ public sealed partial class PostgisSourceExecutionProofTests(WebAppFixture fixtu
             // Register encrypted credentials in the actual Honua catalog (the first DB).
             var encryption = fixture.GetService<IConnectionEncryptionService>();
             var registry = fixture.GetService<ISecureConnectionRegistry>();
-            var registered = await registry.CreateConnectionAsync(DataConnection.CreateWithEncryptedCredentials(
+            var connectionId = Guid.NewGuid();
+            var connectionRecord = DataConnection.CreateWithEncryptedCredentials(
                 "external-proof-" + Guid.NewGuid().ToString("N"), builder.Host!, builder.Port, builder.Database!, builder.Username!,
-                await encryption.EncryptConnectionStringAsync(connectionString), await encryption.GetCurrentKeyVersionAsync(),
-                "proof", sslRequired: false, sslMode: Honua.Core.Features.Security.Domain.SslMode.Disable));
+                await encryption.EncryptConnectionStringAsync(connectionId, connectionString), await encryption.GetCurrentKeyVersionAsync(),
+                "proof", sslRequired: false, sslMode: Honua.Core.Features.Security.Domain.SslMode.Disable);
+            connectionRecord.ConnectionId = connectionId;
+            var registered = await registry.CreateConnectionAsync(connectionRecord);
             try
             {
                 var persisted = await registry.GetConnectionByNameAsync(registered.Name);

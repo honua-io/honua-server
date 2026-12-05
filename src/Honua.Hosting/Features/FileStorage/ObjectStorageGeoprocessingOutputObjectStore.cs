@@ -281,10 +281,7 @@ internal sealed record GeoprocessingOutputStorageKeyPrefix(string Value)
 
     // Resolved as the file storage registration resolves it, including its environment fallback.
     public static CloudStorageProvider FileStorageProvider(Microsoft.Extensions.Configuration.IConfiguration configuration)
-        => Enum.TryParse<CloudStorageProvider>(
-            configuration["FileStorage:Provider"] ?? Environment.GetEnvironmentVariable("HONUA_STORAGE_PROVIDER"),
-            ignoreCase: true,
-            out var provider)
-            ? provider
-            : CloudStorageProvider.Local;
+        => CloudStorageProviderSetting.Parse(
+            configuration[CloudStorageProviderSetting.ConfigurationKey]
+            ?? Environment.GetEnvironmentVariable(CloudStorageProviderSetting.EnvironmentVariable));
 }

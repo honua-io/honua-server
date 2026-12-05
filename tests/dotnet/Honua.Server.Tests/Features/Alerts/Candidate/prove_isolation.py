@@ -96,8 +96,6 @@ def main():
             "HONUA_DEV_AUTH_ALLOW_BYPASS": "false", "HONUA_ADMIN_PASSWORD": password,
             "ConnectionStrings__DefaultConnection": f"Host={postgres};Database=honua;Username=honua;Password={password}",
             "Licensing__DevGrantEdition": "Enterprise",
-            "Security__ConnectionEncryption__MasterKey": "alerts-proof-local-master-key-0123456789",
-            "Security__ConnectionEncryption__Salt": "aG9udWEtZ3AtcmVsaWFiaWxpdHktc2FsdA==",
             "Kestrel__Endpoints__Http__Url": "http://+:8080",
             "Kestrel__Endpoints__Http__Protocols": "Http1",
             "Capabilities__Experimental__alerts.geofence__Enabled": "true",

@@ -19,6 +19,7 @@
       <PrivateAssets>all</PrivateAssets>
     </PackageReference>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <Compile Include="../Shared/ProtocolUnits/Ai/LocalMlDsaSigningKey.cs" Link="Shared/LocalMlDsaSigningKey.cs" />
     <ProjectReference Include="../../../src/Honua.Ai/Honua.Ai.csproj" />
     <ProjectReference Include="../Honua.TestKit.Core/Honua.TestKit.Core.csproj" />
     <ProjectReference Include="../Honua.TestKit.Hosting/Honua.TestKit.Hosting.csproj" />

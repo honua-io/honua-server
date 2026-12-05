@@ -70,7 +70,7 @@ internal static class LicensingRegistration
 
     private static void AddEnabledLicensing(IServiceCollection services, IConfiguration configuration)
     {
-        services.AddSingleton<IEd25519Verifier, BouncyCastleEd25519Verifier>();
+        services.AddSingleton<ILicenseSignatureVerifier, MlDsaLicenseSignatureVerifier>();
 
         // Register the provider-specific license-content secret resolvers so the license
         // service can load a signed envelope from a secret store (AWS Secrets Manager via
@@ -105,7 +105,7 @@ internal static class LicensingRegistration
     private static FileBackedLicenseService CreateFileBackedLicenseService(IServiceProvider sp)
         => new(
             sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<LicenseOptions>>(),
-            sp.GetRequiredService<IEd25519Verifier>(),
+            sp.GetRequiredService<ILicenseSignatureVerifier>(),
             new LicenseServiceCollaborators
             {
                 Logger = sp.GetRequiredService<ILogger<FileBackedLicenseService>>(),

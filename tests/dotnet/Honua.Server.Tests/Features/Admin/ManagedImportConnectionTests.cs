@@ -269,7 +269,7 @@ public sealed class ManagedImportConnectionTests
         public int EncryptCalls { get; private set; }
         public bool Fail { get; init; }
 
-        public Task<byte[]> EncryptConnectionStringAsync(string connectionString)
+        public Task<byte[]> EncryptConnectionStringAsync(Guid connectionId, string connectionString)
         {
             if (Fail)
             {
@@ -281,7 +281,7 @@ public sealed class ManagedImportConnectionTests
             return Task.FromResult(System.Text.Encoding.UTF8.GetBytes(connectionString));
         }
 
-        public Task<string> DecryptConnectionStringAsync(byte[] encryptedData, int keyVersion)
+        public Task<string> DecryptConnectionStringAsync(Guid connectionId, byte[] encryptedData, int keyVersion)
             => Task.FromResult(System.Text.Encoding.UTF8.GetString(encryptedData));
 
         public Task<int> GetCurrentKeyVersionAsync() => Task.FromResult(1);

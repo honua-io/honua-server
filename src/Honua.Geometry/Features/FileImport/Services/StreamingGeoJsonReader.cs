@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Buffers;
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
@@ -458,7 +459,7 @@ internal sealed partial class StreamingGeoJsonReader
                     if (isCollectingFeature)
                     {
                         var featureEnd = (int)reader.BytesConsumed;
-                        Feature? feature;
+                        IFeature? feature;
                         if (featureBuffer != null)
                         {
                             BufferFeatureBytes(featureEnd);
@@ -679,7 +680,7 @@ internal sealed partial class StreamingGeoJsonReader
 
     }
 
-    private Feature? ParseFeature(ReadOnlyMemory<byte> featureJson)
+    private IFeature? ParseFeature(ReadOnlyMemory<byte> featureJson)
     {
         try
         {
@@ -713,14 +714,16 @@ internal sealed partial class StreamingGeoJsonReader
                 }
             }
 
-            // Parse id if present
-            if (root.TryGetProperty("id", out var idElement))
+            if (root.TryGetProperty("id", out var idElement) && GetPropertyValue(idElement) is { } featureId)
             {
-                var idValue = GetPropertyValue(idElement);
-                if (idValue != null && !attributes.Exists("id"))
+                if (attributes.GetNames().Any(static name => name.Equals("id", StringComparison.OrdinalIgnoreCase)))
                 {
-                    attributes.Add("id", idValue);
+                    var propertyIdName = MovePropertyIds(attributes);
+                    attributes.Add("id", featureId);
+                    return new GeoJsonPropertyIdFeature(geometry, attributes, propertyIdName);
                 }
+
+                attributes.Add("id", featureId);
             }
 
             return new Feature(geometry, attributes);
@@ -730,6 +733,28 @@ internal sealed partial class StreamingGeoJsonReader
             // Invalid feature JSON - return null to skip
             return null;
         }
+    }
+
+    // The top-level id is the feature identifier, so every 'properties.id' (any case) moves to the next free
+    // 'property_id' name; the first name used is returned for the import report.
+    private static string MovePropertyIds(AttributesTable attributes)
+    {
+        string? first = null;
+        foreach (var idName in attributes.GetNames().Where(static name => name.Equals("id", StringComparison.OrdinalIgnoreCase)).ToArray())
+        {
+            var name = GeoJsonPropertyIdFeature.PropertyIdName;
+            for (var suffix = 2; attributes.Exists(name); suffix++)
+            {
+                name = GeoJsonPropertyIdFeature.PropertyIdName + "_" + suffix.ToString(CultureInfo.InvariantCulture);
+            }
+
+            var value = attributes[idName];
+            attributes.DeleteAttribute(idName);
+            attributes.Add(name, value);
+            first ??= name;
+        }
+
+        return first!;
     }
 
     private NtsGeometry? ParseGeometry(JsonElement geometryElement)

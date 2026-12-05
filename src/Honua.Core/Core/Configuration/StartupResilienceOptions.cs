@@ -17,4 +17,7 @@ public sealed record StartupResilienceOptions
     public TimeSpan RetryMaxDelay { get; set; } = TimeSpan.FromSeconds(60);
 
     public int MaxRetryAttempts { get; set; }
+
+    // A fail-fast start waits this long for a database that refuses connections or is still starting up.
+    public TimeSpan DatabaseStartingWait { get; set; } = TimeSpan.FromSeconds(60);
 }

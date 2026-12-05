@@ -14,6 +14,10 @@ internal static class GeoJsonArtifactCodec
     public static GeoJsonArtifactReader CreateReader(int srid)
         => new(srid);
 
+    // Honua-produced rows carry their own SRID; a row without one stays unlabelled instead of becoming WGS 84.
+    public static GeoJsonArtifactReader CreateProducerRowReader()
+        => CreateReader(srid: 0);
+
     public static GeoJsonArtifactWriter CreateWriter()
         => GeoJsonArtifactWriter.Shared;
 }
