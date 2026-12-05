@@ -15,6 +15,7 @@ namespace Honua.Protocols.GeoServices.GPServer;
 internal static class GPServerEsriOutputTranslation
 {
     private const string GeoJsonPrefix = "data:application/geo+json;base64,";
+    private const int Wgs84Srid = 4326;
 
     public static JsonElement Translate(ArtifactKind kind, string value, int srid, string? schemaJson = null)
     {
@@ -25,7 +26,7 @@ internal static class GPServerEsriOutputTranslation
             if (kind is ArtifactKind.FeatureLayer or ArtifactKind.Table && value.StartsWith(GeoJsonPrefix, StringComparison.Ordinal))
             {
                 using var document = JsonDocument.Parse(Convert.FromBase64String(value[GeoJsonPrefix.Length..]));
-                WriteFeatureSet(writer, document.RootElement, srid > 0 ? srid : 4326, schema?.RootElement);
+                WriteFeatureSet(writer, document.RootElement, ResolveOutputSrid(document.RootElement, srid), schema?.RootElement);
             }
             else if (kind is ArtifactKind.FeatureLayer or ArtifactKind.Table or ArtifactKind.File or ArtifactKind.Report
                 or ArtifactKind.Map or ArtifactKind.AppBundle or ArtifactKind.Raster)
@@ -53,7 +54,7 @@ internal static class GPServerEsriOutputTranslation
 
     public static JsonElement DescribeInput(string canonicalValue, string? declaredInput)
     {
-        var inferred = Translate(ArtifactKind.FeatureLayer, canonicalValue, 4326);
+        var inferred = Translate(ArtifactKind.FeatureLayer, canonicalValue, Wgs84Srid);
         using var declared = declaredInput?.TrimStart().StartsWith('{') == true
             ? JsonDocument.Parse(declaredInput) : null;
         using var buffer = new MemoryStream();
@@ -118,6 +119,42 @@ internal static class GPServerEsriOutputTranslation
         }
         using var result = JsonDocument.Parse(buffer.ToArray());
         return result.RootElement.Clone();
+    }
+
+    // The producer's verified frame names the CRS the coordinates are actually in. The job's working
+    // spatial reference is the fallback; only plain GeoJSON with neither defaults to RFC 7946 WGS 84,
+    // while an artifact whose producer reported an unknown or mixed frame is left unlabelled.
+    private static int ResolveOutputSrid(JsonElement root, int workingSrid)
+    {
+        var frame = ReadArtifactFrame(root);
+        if (frame is { State: "known", Srid: { } verified })
+        {
+            return verified;
+        }
+
+        if (workingSrid > 0)
+        {
+            return workingSrid;
+        }
+
+        return frame is null ? Wgs84Srid : 0;
+    }
+
+    private static FeatureArtifactSpatialReference? ReadArtifactFrame(JsonElement root)
+    {
+        if (root.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+
+        try
+        {
+            return FeatureArtifactSpatialReference.Read(root);
+        }
+        catch (InvalidDataException)
+        {
+            return new FeatureArtifactSpatialReference("unknown", null);
+        }
     }
 
     private static void WriteFeatureSet(Utf8JsonWriter writer, JsonElement root, int srid, JsonElement? schema)

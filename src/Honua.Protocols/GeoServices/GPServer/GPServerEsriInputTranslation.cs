@@ -261,6 +261,10 @@ internal static class GPServerEsriInputTranslation
                 writer.WriteEndObject();
             }
             writer.WriteEndArray();
+            if (srid is { } declaredSrid)
+            {
+                new FeatureArtifactSpatialReference("known", declaredSrid).Write(writer);
+            }
             writer.WriteEndObject();
         }
         value = "data:application/geo+json;base64," + Convert.ToBase64String(buffer.ToArray());

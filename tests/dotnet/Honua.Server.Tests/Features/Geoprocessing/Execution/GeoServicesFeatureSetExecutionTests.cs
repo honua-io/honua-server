@@ -140,6 +140,65 @@ public sealed class GeoServicesFeatureSetExecutionTests
         point.Y.Should().Be(33.8);
     }
 
+    [UnitTest]
+    public async Task BufferAggregate_StatePlaneFeatureSet_BuffersInFeetAndReturnsTheStatePlaneWkid()
+    {
+        const int NewYorkLongIslandFeet = 2263;
+        var definition = new BuiltInProcessCatalog().GetProcess(ManagedBufferAggregateExecutor.HandledProcessId)!;
+        var collectionParameters = definition.Parameters.Where(parameter => parameter.AcceptsGeoJsonDataUri)
+            .Select(parameter => parameter.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var translated = GPServerEsriInputTranslation.Translate(new Dictionary<string, string>
+        {
+            ["input"] = """
+                {"geometryType":"esriGeometryPoint","spatialReference":{"wkid":2263},"features":[
+                  {"attributes":{"name":"hydrant"},"geometry":{"x":980000,"y":200000}}
+                ]}
+                """
+        }, collectionParameters);
+        translated.CapabilityMessage.Should().BeNull();
+        translated.InputSpatialReference.Should().Be(NewYorkLongIslandFeet);
+
+        var (status, uri) = await RunAsync(new ManagedBufferAggregateExecutor(Options()), ManagedBufferAggregateExecutor.HandledProcessId,
+            ("input", translated.Inputs["input"]), ("distance", "100"), ("unit", "feet"), ("dissolve", "false"));
+
+        status.Should().Be(ExecutionJobStatus.Succeeded);
+        var buffered = ReadFeatures(uri!).Should().ContainSingle().Subject.Geometry.EnvelopeInternal;
+        var radiusInSurveyFeet = 100 * 0.3048 * 3937d / 1200d;
+        buffered.Width.Should().BeApproximately(2 * radiusInSurveyFeet, 1e-6);
+        buffered.Centre.X.Should().BeApproximately(980000, 1e-6);
+        buffered.Centre.Y.Should().BeApproximately(200000, 1e-6);
+
+        var value = GPServerEsriOutputTranslation.Translate(ArtifactKind.FeatureLayer, uri!, WorkingSpatialReferenceOf(translated));
+        value.GetProperty("spatialReference").GetProperty("wkid").GetInt32().Should().Be(NewYorkLongIslandFeet);
+    }
+
+    [UnitTest]
+    public void Output_VerifiedArtifactFrame_OverridesADifferentWorkingSpatialReference()
+    {
+        var statePlanePoint = new GeometryFactory(new PrecisionModel(), 2263).CreatePoint(new Coordinate(980000, 200000));
+        var uri = FeatureCollectionArtifact.BuildDataUri(FeatureCollectionArtifact.WriteFeatureCollection(
+            [new NetTopologySuite.Features.Feature(statePlanePoint, new NetTopologySuite.Features.AttributesTable())], "source.test"));
+
+        var value = GPServerEsriOutputTranslation.Translate(ArtifactKind.FeatureLayer, uri, 4326);
+
+        value.GetProperty("spatialReference").GetProperty("wkid").GetInt32().Should().Be(2263);
+    }
+
+    [UnitTest]
+    public void Output_UnknownArtifactFrameWithoutWorkingSpatialReference_IsNotLabelledWgs84()
+    {
+        var unlabelledPoint = new GeometryFactory(new PrecisionModel(), 0).CreatePoint(new Coordinate(980000, 200000));
+        var uri = FeatureCollectionArtifact.BuildDataUri(FeatureCollectionArtifact.WriteFeatureCollection(
+            [new NetTopologySuite.Features.Feature(unlabelledPoint, new NetTopologySuite.Features.AttributesTable())], "source.test"));
+
+        var value = GPServerEsriOutputTranslation.Translate(ArtifactKind.FeatureLayer, uri, 0);
+
+        value.TryGetProperty("spatialReference", out _).Should().BeFalse();
+    }
+
+    private static int WorkingSpatialReferenceOf(GPServerEsriInputTranslation.GeoServicesInputTranslationResult translated)
+        => GPServerEndpoints.ResolveWorkingSrid(new Dictionary<string, string>(), translated.InputSpatialReference);
+
     private static bool DeclaresSrid(string processId)
         => new BuiltInProcessCatalog().GetProcess(processId)!.Parameters
             .Any(parameter => parameter.Name.Equals("srid", StringComparison.OrdinalIgnoreCase));
