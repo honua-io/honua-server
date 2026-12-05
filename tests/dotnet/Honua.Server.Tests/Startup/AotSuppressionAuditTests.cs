@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.ComponentModel.DataAnnotations;
+using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using FluentAssertions;
 using Honua.ControlPlane;
@@ -75,6 +76,49 @@ public sealed class AotSuppressionAuditTests
             "check-aot-package-trim-warnings.sh /tmp/aot-publish.log src/Honua.Server/aot-package-trim-warning-allowlist.txt");
         File.ReadAllText(RepositoryPaths.Resolve(".github", "workflows", "ci.yml")).Should().Contain(
             "check-aot-package-trim-warnings.sh src/Honua.Server/aot-publish.log src/Honua.Server/aot-package-trim-warning-allowlist.txt");
+    }
+
+    [UnitTest]
+    public void AotVerificationPublishes_UseTheDefaultImageProfile()
+    {
+        var defaultImageProperties = DefaultAotImagePublishProperties();
+        var ciWorkflow = File.ReadAllText(RepositoryPaths.Resolve(".github", "workflows", "ci.yml"));
+        var prePrCheck = File.ReadAllText(RepositoryPaths.Resolve("scripts", "ci", "pre-pr-check.sh"));
+        var verificationPublishes = new Dictionary<string, string>
+        {
+            ["ci.yml AOT Build Verification"] = TextBetween(ciWorkflow, "- name: Publish AOT", "- name: Check package trim and AOT warnings"),
+            ["pre-pr-check.sh AOT build"] = TextBetween(prePrCheck, "Testing AOT build", "-o ./publish"),
+        };
+
+        defaultImageProperties.Should().Contain("-p:HonuaStoreProfile=postgis").And.Contain("-p:InvariantGlobalization=true");
+        foreach (var (verification, publish) in verificationPublishes)
+        {
+            defaultImageProperties.Should().AllSatisfy(property => publish.Should().Contain(
+                property,
+                $"{verification} must publish the default image's package closure, which the allow-list is reviewed for"));
+        }
+    }
+
+    private static List<string> DefaultAotImagePublishProperties()
+    {
+        var dockerfile = File.ReadAllText(RepositoryPaths.Resolve("docker", "Dockerfile.aot"));
+        var publishRun = dockerfile[dockerfile.IndexOf("ARG AOT_PUBLISH_MAX_ATTEMPTS", StringComparison.Ordinal)..];
+        var profileArgumentList = Regex.Match(publishRun, @"set -- (""-p:HonuaStoreProfile=[^\n]*?) &&").Groups[1].Value;
+        var postgisOnlyArgument = Regex.Match(publishRun, @"= postgis \]; then set -- ""\$@"" (""-p:[^""]+"")").Groups[1].Value;
+        var quotedPropertyWithDefault = @"""-p:(?<name>\w+)=(?:\$\{\w+:-(?<value>[^}]+)\}|(?<value>[^""$]+))""";
+
+        return Regex.Matches($"{profileArgumentList} {postgisOnlyArgument}", quotedPropertyWithDefault)
+            .Select(match => $"-p:{match.Groups["name"].Value}={match.Groups["value"].Value}")
+            .ToList();
+    }
+
+    private static string TextBetween(string text, string start, string end)
+    {
+        var startIndex = text.IndexOf(start, StringComparison.Ordinal);
+        startIndex.Should().BeGreaterThanOrEqualTo(0, $"'{start}' marks the AOT publish");
+        var endIndex = text.IndexOf(end, startIndex, StringComparison.Ordinal);
+        endIndex.Should().BeGreaterThan(startIndex, $"'{end}' ends the AOT publish");
+        return text[startIndex..endIndex];
     }
 
     [Fact]
