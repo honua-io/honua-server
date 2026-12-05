@@ -92,6 +92,7 @@ public sealed partial class CapabilityManifestEndpointTests
                 services.RemoveAll<IMetadataV2EnvironmentSnapshotReader>();
                 services.AddSingleton<IMetadataV2EnvironmentSnapshotReader>(
                     new StaticEnvironmentSnapshotReader("test"));
+                services.AddSingleton(new ImportLimits { MaxPreviewFeatures = 37, MaxPreviewCountScan = 4321 });
             })
             .ConfigureWebHost(builder =>
             {
@@ -104,8 +105,6 @@ public sealed partial class CapabilityManifestEndpointTests
                     {
                         ["MultiTenancy:DefaultTenantId"] = "tenant-manifest",
                         ["Limits:MaxUploadSizeBytes"] = "123456",
-                        ["Import:Limits:MaxPreviewFeatures"] = "37",
-                        ["Import:Limits:MaxPreviewCountScan"] = "4321",
                         ["Limits:Analytics:MaxDbscanEpsMeters"] = "12345.5",
                         ["Limits:Analytics:MaxKMeansK"] = "45",
                         ["Limits:Analytics:MaxBufferDistanceMeters"] = "23456.5",
