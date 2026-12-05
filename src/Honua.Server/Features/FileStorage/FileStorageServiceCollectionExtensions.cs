@@ -49,16 +49,10 @@ public static class FileStorageServiceCollectionExtensions
                 Microsoft.Extensions.Options.Options.Create(defaultLocalOptions));
         }
 
-        // Determine provider from configuration or environment
-        var providerName = section.GetValue<string>("Provider")
-                           ?? Environment.GetEnvironmentVariable("HONUA_STORAGE_PROVIDER")
-                           ?? "Local";
+        var provider = CloudStorageProviderSetting.Parse(
+            configuration[CloudStorageProviderSetting.ConfigurationKey]
+            ?? Environment.GetEnvironmentVariable(CloudStorageProviderSetting.EnvironmentVariable));
 
-        var provider = Enum.TryParse<CloudStorageProvider>(providerName, ignoreCase: true, out var p)
-            ? p
-            : CloudStorageProvider.Local;
-
-        // Register appropriate provider
         switch (provider)
         {
             case CloudStorageProvider.Local:
@@ -82,7 +76,7 @@ public static class FileStorageServiceCollectionExtensions
 #endif
 
             default:
-                throw new InvalidOperationException($"Unknown storage provider: {providerName}");
+                throw new InvalidOperationException($"Unknown storage provider: {provider}");
         }
 
         // Register cleanup background service

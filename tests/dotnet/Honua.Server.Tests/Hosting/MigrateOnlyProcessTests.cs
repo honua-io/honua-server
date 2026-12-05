@@ -62,6 +62,7 @@ public sealed class MigrateOnlyProcessTests
         start.Environment["DOTNET_ENVIRONMENT"] = "Production";
         start.Environment["ASPNETCORE_URLS"] = "http://127.0.0.1:0";
         start.Environment[MigrateOnlyMode.SwitchKey] = "true";
+        start.Environment["Database__StartupResilience__DatabaseStartingWait"] = "00:00:01";
         if (connectionString != null)
         {
             start.Environment["ConnectionStrings__DefaultConnection"] = connectionString;
