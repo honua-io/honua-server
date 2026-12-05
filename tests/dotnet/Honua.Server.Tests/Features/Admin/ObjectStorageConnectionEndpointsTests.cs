@@ -5,6 +5,8 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using FluentAssertions;
+using Honua.Core.Features.ObjectStorage;
+using Honua.Server.Features.Admin;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
@@ -36,6 +38,9 @@ public sealed class ObjectStorageConnectionEndpointsTests(ObjectStorageConnectio
         first.GetProperty("roleNamePrefix").GetString().Should().Be("honua-connection-");
         (first.TryGetProperty("quickCreateUrl", out var quickCreate) ? quickCreate.ValueKind : JsonValueKind.Null)
             .Should().Be(JsonValueKind.Null, "no template URL is configured");
+        first.GetProperty("trustedPrincipalArn").ValueKind.Should().Be(JsonValueKind.Null);
+        first.GetProperty("installationId").ValueKind.Should().Be(JsonValueKind.Null);
+        first.GetProperty("unknownValueNotes").GetArrayLength().Should().Be(2, "the server knows neither value");
     }
 
     [IntegrationTest]
@@ -167,6 +172,93 @@ public sealed class ObjectStorageConnectionEndpointsTests(ObjectStorageConnectio
         outside.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         traversal.StatusCode.Should().Be(HttpStatusCode.BadRequest);
     }
+
+    [UnitTest]
+    public void QuickCreateUrl_SendsOnlyTheConnectionRoleTemplateParameters()
+    {
+        var url = ObjectStorageConnectionEndpoints.QuickCreateUrl(ConfiguredOptions(), Setup("customer.imports", "parcels/"));
+
+        var parameters = QueryParameters(url!);
+        parameters.Keys.Where(key => key.StartsWith("param_", StringComparison.Ordinal)).Should().BeEquivalentTo(
+            "param_BucketName", "param_Prefix", "param_ConnectionId", "param_InstallationRoleArn", "param_InstallationId", "param_ExternalId");
+        parameters["param_BucketName"].Should().Be("customer.imports");
+        parameters["param_Prefix"].Should().Be("parcels/");
+        parameters["param_ConnectionId"].Should().MatchRegex("^[a-z0-9][a-z0-9-]{0,46}$");
+        ("honua-connection-" + parameters["param_ConnectionId"]).Should().Be(parameters["stackName"],
+            "the template names the role honua-connection-<ConnectionId>");
+        parameters["param_InstallationRoleArn"].Should().Be(TaskRoleArn);
+        parameters["param_InstallationId"].Should().Be(InstallationId);
+    }
+
+    [UnitTest]
+    public void QuickCreateUrl_KeepsTheRoleNameWithinTheTemplateLimit()
+    {
+        var bucket = new string('a', 63);
+
+        var connectionId = QueryParameters(ObjectStorageConnectionEndpoints.QuickCreateUrl(ConfiguredOptions(), Setup(bucket, string.Empty))!)["param_ConnectionId"];
+
+        connectionId.Should().HaveLength(47);
+    }
+
+    [UnitTest]
+    public void QuickCreateUrl_IsOmittedWithoutTheTrustedPrincipalOrInstallationId()
+    {
+        var noPrincipal = ConfiguredOptions();
+        noPrincipal.TrustedPrincipalArn = null;
+        var noInstallation = ConfiguredOptions();
+        noInstallation.InstallationId = "not-a-guid";
+
+        ObjectStorageConnectionEndpoints.QuickCreateUrl(noPrincipal, Setup("customer-imports", string.Empty)).Should().BeNull();
+        ObjectStorageConnectionEndpoints.QuickCreateUrl(noInstallation, Setup("customer-imports", string.Empty)).Should().BeNull();
+    }
+
+    [UnitTest]
+    public void SetupResponse_CarriesTheTrustedPrincipalAndInstallationIdWhenConfigured()
+    {
+        var response = ObjectStorageConnectionEndpoints.SetupResponse(ConfiguredOptions(), Setup("customer-imports", string.Empty));
+
+        response.TrustedPrincipalArn.Should().Be(TaskRoleArn);
+        response.InstallationId.Should().Be(InstallationId);
+        response.UnknownValueNotes.Should().BeEmpty();
+    }
+
+    [UnitTest]
+    public void SetupResponse_SaysWhichValuesAreUnknown()
+    {
+        var response = ObjectStorageConnectionEndpoints.SetupResponse(new ObjectStorageConnectionOptions(), Setup("customer-imports", string.Empty));
+
+        response.TrustedPrincipalArn.Should().BeNull();
+        response.InstallationId.Should().BeNull();
+        response.UnknownValueNotes.Should().HaveCount(2);
+        response.UnknownValueNotes.Should().Contain(note => note.Contains("TrustedPrincipalArn", StringComparison.Ordinal));
+        response.UnknownValueNotes.Should().Contain(note => note.Contains("InstallationId", StringComparison.Ordinal));
+    }
+
+    private const string TaskRoleArn = "arn:aws:iam::123456789012:role/honua-server-task";
+
+    private const string InstallationId = "0f8fad5b-d9cb-469f-a165-70867728950e";
+
+    private static ObjectStorageConnectionOptions ConfiguredOptions() => new()
+    {
+        QuickCreateTemplateUrl = "https://templates.example.com/connection-role.yaml",
+        TrustedPrincipalArn = TaskRoleArn,
+        InstallationId = InstallationId.ToUpperInvariant(),
+    };
+
+    private static ObjectStorageConnectionSetup Setup(string bucket, string prefix) => new()
+    {
+        ExternalId = new string('e', 64),
+        MintedBy = "test",
+        Bucket = bucket,
+        Prefix = prefix,
+        ExpiresAt = DateTimeOffset.UtcNow.AddHours(1),
+    };
+
+    private static Dictionary<string, string> QueryParameters(string url)
+        => url[(url.IndexOf('?', StringComparison.Ordinal) + 1)..]
+            .Split('&')
+            .Select(pair => pair.Split('=', 2))
+            .ToDictionary(pair => pair[0], pair => Uri.UnescapeDataString(pair[1]), StringComparer.Ordinal);
 
     private static CreateBody Create(string externalId) => new()
     {
