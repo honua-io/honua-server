@@ -48,6 +48,9 @@ public sealed class DisabledLicenseIntegrationTests
         try
         {
             await postgres.ApplySeedAsync(RepositoryPaths.Resolve("tests", "seed", "server.yaml"), schema);
+            var migration = await File.ReadAllTextAsync(RepositoryPaths.Resolve(
+                "src", "Honua.Server", "Migrations", "148_CreateControlPlaneState.sql"));
+            await postgres.ExecuteDdlUnderLockAsync(migration.Replace("$HonuaSchema$", $"\"{schema}\"", StringComparison.Ordinal));
             await using var fixture = new ProductionLicenseFactory(postgres.ConnectionString, schema);
             Assert.Equal(Environments.Production, fixture.Services.GetRequiredService<IHostEnvironment>().EnvironmentName);
             Assert.All(FeatureCatalog.All, feature =>

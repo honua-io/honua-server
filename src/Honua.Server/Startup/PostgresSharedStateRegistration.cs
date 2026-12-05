@@ -71,7 +71,10 @@ internal static class PostgresSharedStateRegistration
         services.TryAddSingleton<PostgresOpsNotificationStore>();
         services.TryAddSingleton<PostgresWorkflowOperationStore>();
         services.TryAddSingleton<PostgresOperationInstanceStore>();
-        services.TryAddSingleton<PostgresOperationSecretStore>();
+        services.TryAddSingleton(provider => new PostgresOperationSecretStore(
+            provider.GetRequiredService<NpgsqlDataSource>(),
+            provider.GetRequiredService<JobStoreDatabase>(),
+            provider.GetRequiredService<ManagedDataProtection>()));
         services.TryAddSingleton<PostgresUniversalProgressStore>();
         services.TryAddSingleton(provider => new PostgresTokenReplayStore(
             provider.GetRequiredService<NpgsqlDataSource>(),
