@@ -6,7 +6,9 @@ using Honua.Core.Configuration;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Infrastructure.Crs;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Tiles;
+using Npgsql;
 
 namespace Honua.Db.Postgres.Features.FeatureStore.Services;
 
@@ -62,8 +64,33 @@ internal sealed partial class PostgresStorageMappedFeatureReader : ITileProvider
             new MvtTileBudgetRead<SqlBuilder>(
                 request.TileLimits.MaxTileSize,
                 step => BuildMvtTileSql(spec, step),
-                ExecuteTilePooledAsync),
+                ExecuteTilePooledAsync)
+            {
+                HasPointTypmod = effectiveQuery.VersionContext is not { IsDefault: false } &&
+                    _resource.ReadGeometryType() == MetadataV2GeometryType.Point
+                    ? HasPointTypmodAsync
+                    : null
+            },
             cancellationToken).ConfigureAwait(false);
+    }
+
+    // Publication metadata is only a hint. A generic geometry column can contain lines or
+    // polygons even on a published Point layer. Branch overlays can also have a different type.
+    private async Task<bool> HasPointTypmodAsync(CancellationToken cancellationToken)
+    {
+        await using var lease = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using var command = new NpgsqlCommand("""
+            SELECT EXISTS (
+                SELECT 1 FROM pg_catalog.pg_attribute a
+                JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
+                WHERE a.attrelid = pg_catalog.to_regclass($1) AND a.attname = $2
+                  AND c.relkind IN ('r', 'p') AND NOT a.attisdropped
+                  AND a.atttypid = 'geometry'::regtype AND a.atttypmod >= 0
+                  AND postgis_typmod_type(a.atttypmod) = 'Point')
+            """, lease.Connection, lease.Transaction);
+        command.Parameters.AddWithValue(_qualifiedTableName);
+        command.Parameters.AddWithValue(_mapping.GeometryColumn!);
+        return await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is true;
     }
 
     private readonly record struct TileBuildSpec
