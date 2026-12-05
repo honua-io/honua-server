@@ -114,25 +114,23 @@ internal static class CogEndpoints
         }
 
         var graphProvider = context.RequestServices.GetRequiredService<IMetadataV2GraphProvider>();
-        var store = context.RequestServices.GetRequiredService<ICogStore>();
-        var logger = context.RequestServices.GetRequiredService<ILogger<CogEndpointsLog>>();
-        var cancellationToken = context.RequestAborted;
-
         if (await FindLayerProblemAsync(graphProvider, context, request.LayerId).ConfigureAwait(false) is { } layerProblem)
         {
             return layerProblem;
         }
 
         var registrationRequest = ToRegistrationRequest(request);
-        if (await FindUnservableSourceProblemAsync(context, registrationRequest).ConfigureAwait(false) is { } sourceProblem)
-        {
-            return sourceProblem;
-        }
+        return await FindUnservableSourceProblemAsync(context, registrationRequest).ConfigureAwait(false)
+            ?? await StoreRegistrationAsync(context, registrationRequest).ConfigureAwait(false);
+    }
 
+    private static async Task<IResult> StoreRegistrationAsync(HttpContext context, CogRegistrationRequest registrationRequest)
+    {
+        var store = context.RequestServices.GetRequiredService<ICogStore>();
         CogRegistration registration;
         try
         {
-            registration = await store.RegisterAsync(registrationRequest, cancellationToken);
+            registration = await store.RegisterAsync(registrationRequest, context.RequestAborted);
         }
         catch (InvalidOperationException ex) when (ex.InnerException is not null &&
             ex.Message.Contains("already registered", StringComparison.Ordinal))
@@ -140,10 +138,9 @@ internal static class CogEndpoints
             return TypedResults.Conflict(DuplicateRegistrationMessage);
         }
 
-        var providerName = registration.Provider.ToString();
+        var logger = context.RequestServices.GetRequiredService<ILogger<CogEndpointsLog>>();
         CogLog.CogRegistered(logger, registration.Name, registration.Id, registration.LayerId,
-            providerName, registration.Bucket, registration.ObjectKey);
-
+            registration.Provider.ToString(), registration.Bucket, registration.ObjectKey);
         return Results.Json(ToResponse(registration), CogJsonContext.Default.CogRegistrationResponse, statusCode: 201);
     }
 
