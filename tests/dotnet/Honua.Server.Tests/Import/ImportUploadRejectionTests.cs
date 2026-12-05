@@ -203,7 +203,7 @@ public sealed partial class ImportUploadRejectionTests
         const string Boundary = "upload-rejection-boundary";
         (string Name, string Value)[] allFields = fields.Any(field => field.Name == "TableName")
             ? fields
-            : [("TableName", "upload_limits_table"), .. fields];
+            : [("TableName", $"upload_limits_{Guid.NewGuid():N}"[..28]), .. fields];
         var head = new StringBuilder();
         foreach (var (name, value) in allFields)
         {

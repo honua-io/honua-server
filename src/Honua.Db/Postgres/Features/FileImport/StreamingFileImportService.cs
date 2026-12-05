@@ -208,7 +208,7 @@ internal sealed partial class StreamingFileImportService : IFileImportService
         var mode = progress == null ? "sync" : "background";
         var jobId = Guid.NewGuid().ToString("N")[..8];
         string[] warnings = [];
-        if (request.EffectiveLoadMode == ImportLoadMode.CreateOnly && !SupportsCreateOnly(format))
+        if (request.LoadMode == ImportLoadMode.CreateValidated && !SupportsCreateOnly(format))
         {
             // Refuse before any staging table exists: only GeoJSON and CSV have complete create-only validation.
             return ImportResult.CreateFailure(request.TableName, format ?? SupportedFileFormat.GeoJson,
@@ -589,7 +589,8 @@ internal sealed partial class StreamingFileImportService : IFileImportService
             string physicalTableName;
             bool replacementBlocked;
             IReadOnlyList<ImportTypedColumn> typedColumns;
-            (importedCount, failedCount, repairedCount, warnings, rowIssues, physicalTableName, replacementBlocked, typedColumns, targetSrid) = await ImportStreamingAsync(
+            ImportTargetChange? targetChange;
+            (importedCount, failedCount, repairedCount, warnings, rowIssues, physicalTableName, replacementBlocked, typedColumns, targetSrid, targetChange) = await ImportStreamingAsync(
                 request,
                 fileStream,
                 format.Value,
@@ -671,7 +672,8 @@ internal sealed partial class StreamingFileImportService : IFileImportService
                 ValidationErrors = preflightWarnings.Length == 0
                     ? rowIssues
                     : [.. preflightWarnings, .. rowIssues],
-                TypedColumns = typedColumns
+                TypedColumns = typedColumns,
+                TargetChange = targetChange
             };
             return result;
         }

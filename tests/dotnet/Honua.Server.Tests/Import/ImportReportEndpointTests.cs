@@ -109,7 +109,7 @@ public sealed partial class ImportReportEndpointTests : IAsyncLifetime
             : ImportReportRoundTrip.CorrectGeoJson(downloaded);
 
         var table = report.GetProperty("dataset").GetProperty("table").GetString()!;
-        var append = await RunImportAsync(new ImportReportUpload($"corrected.{format}", corrected, table));
+        var append = await RunImportAsync(new ImportReportUpload($"corrected.{format}", corrected, table) { LoadMode = "Append" });
 
         append.GetProperty("outcome").GetString().Should().Be("succeeded");
         var physical = append.GetProperty("dataset").GetProperty("physicalTable").GetString()!;

@@ -1018,14 +1018,16 @@ public sealed partial class McpPlatformOpsReaderTests
         using var services = CreateServices(gateway, findings: source);
         var reader = CreateReader(services: services);
 
-        var result = await reader.ProposeFindingAsync(CreatePrincipal(),
+        var propose = () => reader.ProposeFindingAsync(CreatePrincipal(),
             new McpProposeFindingArgument { FindingId = "deployment-fixture", CandidateId = "serving-us-west" },
             CancellationToken.None);
 
-        result.Outcome.Should().Be("Blocked");
-        result.Message.Should().Be("evidencePostureNotActionable");
-        result.ProposalId.Should().BeNull();
-        result.ExecutionOperationId.Should().BeNull();
+        // Not done, in plain words: which evidence is missing and what to do next.
+        var refusal = (await propose.Should().ThrowAsync<Honua.Geoprocessing.GeoprocessingPreconditionFailedException>()).Which.Message;
+        refusal.Should().StartWith("No proposal was filed")
+            .And.Contain(evaluation.Posture.Sources.Single().SourceId)
+            .And.Contain(OpsFindingsTool.ToolName)
+            .And.NotContain("evidencePostureNotActionable");
         gateway.ProposalCalls.Should().Be(0);
         gateway.RouteCalls.Should().Be(0);
         await services.GetRequiredService<IOperationEnvelopeFactory>().DidNotReceive()

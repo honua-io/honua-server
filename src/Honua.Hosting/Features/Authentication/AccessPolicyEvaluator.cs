@@ -99,7 +99,11 @@ internal sealed class AccessPolicyEvaluator : IAccessPolicyEvaluator
                 : policy.AllowedRoles
             : policy.AllowedRoles;
 
-        if (allowedRoles is { Length: > 0 } && !IsInAnyRole(principal, allowedRoles))
+        // A full administrator always passes a role list, so a list naming roles no group
+        // carries cannot lock the operator out of their own service.
+        if (allowedRoles is { Length: > 0 }
+            && !IsInAnyRole(principal, allowedRoles)
+            && !AdminApiKeyPermission.IsFullAdminPrincipal(principal))
         {
             return AccessDecision.Forbidden(RequiredRoleDeniedReason);
         }

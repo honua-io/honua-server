@@ -156,7 +156,6 @@ public sealed partial class ImportTypedColumnTests
                 SourceSrid = 4326,
                 TargetSrid = 4326,
                 LoadMode = mode,
-                OverwriteExisting = mode == ImportLoadMode.Replace,
                 KeyColumns = mode == ImportLoadMode.Upsert ? ["name"] : []
             });
         }

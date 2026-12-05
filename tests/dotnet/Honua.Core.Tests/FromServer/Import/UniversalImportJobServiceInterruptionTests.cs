@@ -198,7 +198,6 @@ public sealed class UniversalImportJobServiceInterruptionTests
                 TableName = "parcels",
                 TargetSrid = 4326,
                 LoadMode = mode,
-                OverwriteExisting = mode == ImportLoadMode.Replace,
                 KeyColumns = mode == ImportLoadMode.Upsert ? ["id"] : [],
             },
             fileSize: 1);

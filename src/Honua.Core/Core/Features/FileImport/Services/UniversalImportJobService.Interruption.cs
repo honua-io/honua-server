@@ -31,7 +31,7 @@ internal sealed partial class UniversalImportJobService
             Status = ImportStatus.Failed,
             CompletedAt = DateTimeOffset.UtcNow,
             ErrorCode = InterruptedErrorCode,
-            ErrorMessage = progress.LoadMode is ImportLoadMode.Replace or ImportLoadMode.CreateOnly
+            ErrorMessage = progress.LoadMode?.SwapsInWholeTable() == true
                 ? "The import was interrupted by a server restart; no data was changed. Run the import again."
                 : "The import was interrupted by a server restart; rows committed before the restart were kept. Check the table before running the import again.",
             CurrentPhase = "Interrupted by a server restart",
@@ -174,7 +174,7 @@ internal sealed partial class UniversalImportJobService
     // holds the job's lease; a job a peer already reported interrupted rolls back and never swaps in its table.
     private ImportRequest FenceCommit(ImportRequest request, string jobId)
     {
-        if (Leases is not { } leases || request.EffectiveLoadMode is not (ImportLoadMode.Replace or ImportLoadMode.CreateOnly))
+        if (Leases is not { } leases || !request.LoadMode.SwapsInWholeTable())
         {
             return request;
         }

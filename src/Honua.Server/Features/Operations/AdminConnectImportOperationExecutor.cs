@@ -9,19 +9,32 @@ using Honua.Core.Features.FileImport.Abstractions;
 using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.Operations.Abstractions;
 using Honua.Core.Features.Operations.Domain;
+using Honua.Core.Features.Security.Abstractions;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.RateLimiting;
 
 namespace Honua.Server.Features.Operations;
 
+internal sealed class AdminConnectImportDependencies
+{
+    public required IHttpClientFactory HttpClientFactory { get; init; }
+
+    public required IHttpContextAccessor HttpContextAccessor { get; init; }
+
+    public required IAdminApiKeyStore AdminApiKeyStore { get; init; }
+
+    public required TimeProvider Clock { get; init; }
+
+    public required OperationLineageAttestationStore LineageAttestationStore { get; init; }
+
+    public required IRequestSecretReferenceResolver SecretReferences { get; init; }
+
+    public IImportJobService? ImportJobs { get; init; }
+}
+
 internal sealed class AdminConnectImportOperationExecutor(
     AdminConnectImportOperationCatalog.Definition definition,
-    IHttpClientFactory httpClientFactory,
-    IHttpContextAccessor httpContextAccessor,
-    IAdminApiKeyStore adminApiKeyStore,
-    TimeProvider clock,
-    OperationLineageAttestationStore lineageAttestationStore,
-    IImportJobService? importJobs = null) : IOperationExecutor, IOperationDryRunExecutor
+    AdminConnectImportDependencies dependencies) : IOperationExecutor, IOperationDryRunExecutor
 {
     public const string HttpClientName = "admin-connect-import-operation-loopback";
     public string OperationId => definition.OperationId;
@@ -41,6 +54,12 @@ internal sealed class AdminConnectImportOperationExecutor(
         {
             messages.Add("Inline passwords cannot be persisted for approval; use secretReference.");
         }
+        var secretReference = request.Parameters
+            .FirstOrDefault(static pair => string.Equals(pair.Key, "secretReference", StringComparison.OrdinalIgnoreCase)).Value;
+        if (dependencies.SecretReferences.RefusalFor(secretReference) is { } refusal)
+        {
+            messages.Add(refusal);
+        }
         if (request.Parameters.TryGetValue("file", out var encodedFile) && !string.IsNullOrWhiteSpace(encodedFile))
         {
             try { _ = Convert.FromBase64String(encodedFile); }
@@ -53,7 +72,7 @@ internal sealed class AdminConnectImportOperationExecutor(
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(context);
-        var current = httpContextAccessor.HttpContext ?? throw new InvalidOperationException("Admin operations require an active authenticated request.");
+        var current = dependencies.HttpContextAccessor.HttpContext ?? throw new InvalidOperationException("Admin operations require an active authenticated request.");
         var template = request.DryRun && definition.SupportsDryRun ? definition.DryRunPath! : definition.Path;
         var routeNames = RouteNames(template);
         var path = BindPath(request, template);
@@ -86,10 +105,10 @@ internal sealed class AdminConnectImportOperationExecutor(
         AdminApiKeyRecord? executionCredential = null;
         if (!string.IsNullOrWhiteSpace(context.ApprovedProposalId) || authorizedUrlImport)
         {
-            var issued = await adminApiKeyStore.CreateAsync(
+            var issued = await dependencies.AdminApiKeyStore.CreateAsync(
                 authorizedUrlImport ? $"import-operation:{context.OperationInstanceId}" : $"approved-operation:{context.ApprovedProposalId}",
                 AdminApiKeyPermission.CreateApprovedOperationGrants(definition.Method.Method, uri.AbsolutePath, context.TenantId),
-                clock.GetUtcNow().AddMinutes(5),
+                dependencies.Clock.GetUtcNow().AddMinutes(5),
                 context.PrincipalId,
                 cancellationToken).ConfigureAwait(false);
             executionCredential = issued.Record;
@@ -104,10 +123,10 @@ internal sealed class AdminConnectImportOperationExecutor(
             // A read-scoped caller is authorized for the semantic read, but the Admin route is POST
             // and would reject admin:read. Mint a single-use credential for this exact route instead
             // of forwarding a key that cannot call it, and do not widen that credential to other routes.
-            var issued = await adminApiKeyStore.CreateAsync(
+            var issued = await dependencies.AdminApiKeyStore.CreateAsync(
                 $"read-operation:{OperationId}",
                 AdminApiKeyPermission.CreateApprovedOperationGrants(definition.Method.Method, uri.AbsolutePath, context.TenantId),
-                clock.GetUtcNow().AddMinutes(5),
+                dependencies.Clock.GetUtcNow().AddMinutes(5),
                 context.PrincipalId,
                 cancellationToken).ConfigureAwait(false);
             executionCredential = issued.Record;
@@ -130,20 +149,20 @@ internal sealed class AdminConnectImportOperationExecutor(
                 ? new OperationLoopbackAdmission(executionCredential.Id, definition.Method.Method, uri.AbsolutePath, context.TenantId)
                 : null;
             OperationLineageHeaders.Apply(
-                message, new OperationLoopbackHop(context, current) { Admission = admission }, lineageAttestationStore);
+                message, new OperationLoopbackHop(context, current) { Admission = admission }, dependencies.LineageAttestationStore);
             if (definition.Method != HttpMethod.Get && definition.Method != HttpMethod.Delete)
             {
                 var bodyExcluded = new HashSet<string>(routeNames, StringComparer.Ordinal);
                 bodyExcluded.UnionWith(queryNames);
                 message.Content = definition.ContentType == "multipart/form-data" ? BuildMultipart(request, bodyExcluded) : BuildJson(request, bodyExcluded, OperationId);
             }
-            response = await httpClientFactory.CreateClient(HttpClientName).SendAsync(message, cancellationToken).ConfigureAwait(false);
+            response = await dependencies.HttpClientFactory.CreateClient(HttpClientName).SendAsync(message, cancellationToken).ConfigureAwait(false);
         }
         finally
         {
             if (executionCredential is not null)
                 await ApprovedOperationCredentialRevocation.RevokeAsync(
-                    adminApiKeyStore, executionCredential.Id).ConfigureAwait(false);
+                    dependencies.AdminApiKeyStore, executionCredential.Id).ConfigureAwait(false);
         }
         using (response)
         {
@@ -155,7 +174,7 @@ internal sealed class AdminConnectImportOperationExecutor(
     private OperationHandle BuildOperationHandle(LoopbackOutcome outcome, OperationPolicyContext context)
     {
         var (response, current, payload) = outcome;
-        var now = clock.GetUtcNow();
+        var now = dependencies.Clock.GetUtcNow();
         var instanceId = context.OperationInstanceId ?? $"opinst-{Guid.NewGuid():N}";
         var correlationId = context.CorrelationId ?? $"corr-{Guid.NewGuid():N}";
         var queued = response.StatusCode == HttpStatusCode.Accepted;
@@ -197,7 +216,7 @@ internal sealed class AdminConnectImportOperationExecutor(
         var status = handle.Status;
         var reason = handle.Reason;
         if (handle.Status is OperationHandleStatus.Queued or OperationHandleStatus.Running &&
-            importJobs is not null)
+            dependencies.ImportJobs is not null)
         {
             if (string.IsNullOrWhiteSpace(handle.JobId))
             {
@@ -206,7 +225,7 @@ internal sealed class AdminConnectImportOperationExecutor(
             }
             else
             {
-                var progress = await importJobs.GetProgressAsync(handle.JobId, cancellationToken).ConfigureAwait(false);
+                var progress = await dependencies.ImportJobs.GetProgressAsync(handle.JobId, cancellationToken).ConfigureAwait(false);
                 if (progress is null)
                 {
                     status = OperationHandleStatus.Indeterminate;

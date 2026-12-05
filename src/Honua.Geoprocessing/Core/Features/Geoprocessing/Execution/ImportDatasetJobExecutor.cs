@@ -207,7 +207,7 @@ internal sealed partial class ImportDatasetJobExecutor : IProcessExecutor
                 TargetSchema = request.TargetSchema,
                 SourceSrid = request.SourceSrid,
                 TargetSrid = request.TargetSrid,
-                OverwriteExisting = true,
+                LoadMode = ImportLoadMode.Replace,
                 SourceKind = request.SourceUrl is null ? "file" : "url",
                 SourceUrl = request.SourceUrl
             };

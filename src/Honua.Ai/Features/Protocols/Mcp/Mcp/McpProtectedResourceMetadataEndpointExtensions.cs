@@ -8,6 +8,7 @@ using Microsoft.Extensions.Options;
 namespace Honua.Ai.Protocols.Mcp;
 
 // The metadata route is omitted when no authorization server is configured, because an empty authorization_servers array would be a false claim.
+// It is public even when Mcp:RequireAuthForDiscovery is on: a client reads it to learn where to sign in (RFC 9728).
 internal static class McpProtectedResourceMetadataEndpointExtensions
 {
     private const string ChallengeScheme = "Bearer";
@@ -31,7 +32,6 @@ internal static class McpProtectedResourceMetadataEndpointExtensions
 
         endpoints.MapGet(McpProtectedResourceMetadata.RoutePath,
                 (HttpContext context) => HandleGet(context, authorizationServers))
-            .AddEndpointFilter(McpBearerAuthenticationEndpointExtensions.AuthenticateBearerAsync)
             .AllowAnonymous()
             .WithDisplayName("MCP Protected Resource Metadata")
             .WithName("McpProtectedResourceMetadata")
@@ -83,14 +83,6 @@ internal static class McpProtectedResourceMetadataEndpointExtensions
 
     private static IResult HandleGet(HttpContext context, IReadOnlyList<string> authorizationServers)
     {
-        var mcpOptions = context.RequestServices.GetService<IOptions<McpOptions>>()?.Value;
-        if (mcpOptions is { RequireAuthForDiscovery: true }
-            && context.User.Identity?.IsAuthenticated != true)
-        {
-            StampChallengeOnUnauthorized(context);
-            return Results.Unauthorized();
-        }
-
         if (!McpProtectedResourceMetadata.TryResolveResourceIdentifier(context, out var resource))
         {
             return Results.NotFound();

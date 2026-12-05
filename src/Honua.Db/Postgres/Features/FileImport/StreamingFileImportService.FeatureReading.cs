@@ -23,7 +23,7 @@ internal sealed partial class StreamingFileImportService
 
     private IAsyncEnumerable<IFeature> ReadImportFeatures(FeatureReadContext context, CancellationToken cancellationToken)
     {
-        if (context.LoadMode == ImportLoadMode.CreateOnly && !SupportsCreateOnly(context.Format))
+        if (context.LoadMode == ImportLoadMode.CreateValidated && !SupportsCreateOnly(context.Format))
         {
             throw new NotSupportedException(CreateOnlyFormatMessage);
         }
@@ -49,7 +49,7 @@ internal sealed partial class StreamingFileImportService
             _ => throw new NotSupportedException($"Streaming not supported for format: {context.Format}")
         };
         var sourceFeatures = WithoutRejectedRowDiagnostics(features, cancellationToken);
-        return context.LoadMode == ImportLoadMode.CreateOnly
+        return context.LoadMode == ImportLoadMode.CreateValidated
             ? EnforceCreateOnlyFeatureLimit(sourceFeatures, cancellationToken)
             : sourceFeatures;
     }

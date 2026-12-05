@@ -360,7 +360,7 @@ public sealed class GeoParquetActiveCoverageTests
             FileName = "spherical.parquet",
             TableName = "spherical_geoparquet",
             TargetSrid = 4326,
-            OverwriteExisting = true
+            LoadMode = ImportLoadMode.Replace
         });
 
         result.Success.Should().BeFalse();
@@ -610,7 +610,7 @@ public sealed class GeoParquetActiveCoverageTests
             FileName = "native-point.parquet",
             TableName = "native_geoparquet",
             TargetSrid = 4326,
-            OverwriteExisting = true
+            LoadMode = ImportLoadMode.Replace
         });
 
         result.Success.Should().BeFalse();
