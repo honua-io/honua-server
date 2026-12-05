@@ -133,11 +133,27 @@ public sealed class LayerSettingsHydrationTests
         timeInfo.GetProperty("endTimeField").GetString().Should().Be("updated_at");
     }
 
-    [UnitTheory]
+    [UnitTest]
     [Operation(Operations.Metadata)]
-    [InlineData("tenant-a", true)]
-    [InlineData("tenant-b", false)]
-    public async Task ServiceLayerTarget_LayerOwnedByAnotherTenant_ResolvesAsNotFound(string callerTenant, bool visible)
+    public async Task ServiceLayerTarget_LayerOwnedByCallerTenant_Resolves()
+    {
+        var target = await ResolveTenantOwnedParcelsAsync("tenant-a");
+
+        target.Error.Should().BeNull();
+        target.Resource!.Metadata.Id.Should().Be(ParcelsResourceId);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Metadata)]
+    public async Task ServiceLayerTarget_LayerOwnedByAnotherTenant_ResolvesAsNotFound()
+    {
+        var target = await ResolveTenantOwnedParcelsAsync("tenant-b");
+
+        target.Resource.Should().BeNull();
+        target.Error.Should().BeOfType<NotFound<Honua.Infrastructure.Models.ApiResponse<object>>>();
+    }
+
+    private static async Task<ServiceSettingsEndpoints.FeatureLayerTarget> ResolveTenantOwnedParcelsAsync(string callerTenant)
     {
         var graph = WithParcels(Graph(), parcels => parcels with { Metadata = parcels.Metadata with { Tenant = "tenant-a" } });
         var snapshot = await new TestMetadataV2GraphProvider(graph).GetCurrentAsync();
@@ -148,18 +164,6 @@ public sealed class LayerSettingsHydrationTests
             RequestServices = new ServiceCollection().AddSingleton(tenant).BuildServiceProvider(),
             User = new ClaimsPrincipal(new ClaimsIdentity([new Claim("tenant_id", callerTenant)], "PortalToken")),
         };
-
-        var target = ServiceSettingsEndpoints.ResolveFeatureLayerTarget(context, snapshot, ServiceName, 0);
-
-        if (visible)
-        {
-            target.Error.Should().BeNull();
-            target.Resource!.Metadata.Id.Should().Be(ParcelsResourceId);
-        }
-        else
-        {
-            target.Resource.Should().BeNull();
-            target.Error.Should().BeOfType<NotFound<Honua.Infrastructure.Models.ApiResponse<object>>>();
-        }
+        return ServiceSettingsEndpoints.ResolveFeatureLayerTarget(context, snapshot, new(ServiceName, 0));
     }
 }

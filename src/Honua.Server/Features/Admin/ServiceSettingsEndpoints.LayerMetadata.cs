@@ -17,7 +17,7 @@ internal static partial class ServiceSettingsEndpoints
         var store = context.RequestServices.GetService<IMetadataV2GraphStore>();
         var snapshot = await GetSnapshotForServiceAsync(provider, store, serviceName, context.RequestAborted)
             .ConfigureAwait(false);
-        var target = ResolveFeatureLayerTarget(context, snapshot, serviceName, serviceLayerIndex);
+        var target = ResolveFeatureLayerTarget(context, snapshot, new(serviceName, serviceLayerIndex));
         if (target.Error is { } refusal)
             return refusal;
         context.Response.Headers.ETag = snapshot.Etag;
@@ -37,8 +37,11 @@ internal static partial class ServiceSettingsEndpoints
     }
 
     // Layers outside the caller's tenant are left out before the ambiguity check, so they answer as missing.
-    internal static FeatureLayerTarget ResolveFeatureLayerTarget(HttpContext context, MetadataV2GraphSnapshot snapshot, string serviceName, int serviceLayerIndex)
+    internal readonly record struct ServiceLayerAddress(string ServiceName, int ServiceLayerIndex);
+
+    internal static FeatureLayerTarget ResolveFeatureLayerTarget(HttpContext context, MetadataV2GraphSnapshot snapshot, ServiceLayerAddress address)
     {
+        var (serviceName, serviceLayerIndex) = address;
         if (!TryResolveServicesByName(snapshot, serviceName, out var services))
             return new() { Error = TypedResults.NotFound(ApiResponse<object>.Failure($"Service '{serviceName}' not found.")) };
         var serviceIds = FindFeatureServiceIds(snapshot.Graph, services);

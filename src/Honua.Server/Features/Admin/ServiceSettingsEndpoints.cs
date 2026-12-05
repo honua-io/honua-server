@@ -369,7 +369,7 @@ internal static partial class ServiceSettingsEndpoints
         try
         {
             var snapshot = await GetSnapshotForServiceAsync(graphProvider, graphStore, serviceName, context.RequestAborted).ConfigureAwait(false);
-            var target = ResolveFeatureLayerTarget(context, snapshot, serviceName, serviceLayerIndex);
+            var target = ResolveFeatureLayerTarget(context, snapshot, new(serviceName, serviceLayerIndex));
             if (target.Error is { } refusal)
                 return refusal;
             var resource = target.Resource!;
@@ -419,8 +419,10 @@ internal static partial class ServiceSettingsEndpoints
                 new LayerMetadataMutation(
                     connections,
                     new LayerMetadataTarget(serviceName, serviceLayerIndex, resource.Metadata.Id),
-                    request.Editing,
-                    (current, candidate) => ServiceResourceValidationHelpers.IsAdminResourceTenantVisible(context, current, candidate)),
+                    request.Editing)
+                {
+                    IsVisible = (current, candidate) => ServiceResourceValidationHelpers.IsAdminResourceTenantVisible(context, current, candidate)
+                },
                 next =>
                 {
                     next = request.Display is { } display ? AdminLayerAuthoringEndpoints.ApplyDisplay(next, display) : next;
@@ -478,7 +480,7 @@ internal static partial class ServiceSettingsEndpoints
 
             var persistedTarget = mutation.SavedSnapshot is null
                 ? target
-                : ResolveFeatureLayerTarget(context, mutation.SavedSnapshot, serviceName, serviceLayerIndex);
+                : ResolveFeatureLayerTarget(context, mutation.SavedSnapshot, new(serviceName, serviceLayerIndex));
             var response = BuildLayerMetadataResponse(serviceLayerIndex, persistedTarget with { Resource = persistedResource });
             return TypedResults.Ok(ApiResponse<LayerMetadataResponse>.CreateSuccess(response));
         }
