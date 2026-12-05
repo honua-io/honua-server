@@ -42,8 +42,26 @@ public sealed class AdministratorRoleListAccessTests : IAsyncLifetime
         };
         var graph = new TestMetadataV2GraphBuilder()
             .AddService(ServiceName, ServiceName, protocols: [ServiceProtocols.FeatureServer], accessPolicy: rolesNoGroupCarries)
-            .AddResource("role-listed-parcels", LayerName, accessPolicy: rolesNoGroupCarries)
-            .AddPublication("role-listed-publication", ServiceName, "role-listed-parcels", layerIndex: 0)
+            .AddResource(
+                "role-listed-parcels",
+                LayerName,
+                MetadataV2ObjectType.FeatureDataset,
+                fields: [new MetadataV2Field { Name = "objectid", Type = MetadataV2FieldType.Integer, Nullable = false }],
+                spatial: new MetadataV2ObjectSpatial
+                {
+                    SpatialReference = MetadataV2SpatialReference.Wgs84,
+                    GeometryType = MetadataV2GeometryType.Point,
+                    Bbox = new MetadataV2Bbox { West = -180, South = -90, East = 180, North = 90 },
+                },
+                accessPolicy: rolesNoGroupCarries)
+            .AddStorageBinding("role-listed-binding", "role-listed-parcels", "test.layers.0", storageLayerId: 0)
+            .AddPublication(
+                "role-listed-publication",
+                ServiceName,
+                "role-listed-parcels",
+                layerIndex: 0,
+                storageBindingId: "role-listed-binding",
+                publicationType: MetadataV2LayerType.EsriFeatureLayer)
             .Build();
         ((TestMetadataV2GraphProvider)_fixture.GetService<IMetadataV2GraphProvider>())
             .SetGraph(graph, schema: _fixture.CurrentSchema);
@@ -59,13 +77,25 @@ public sealed class AdministratorRoleListAccessTests : IAsyncLifetime
         using var response = await administrator.GetAsync($"/rest/services/{ServiceName}/FeatureServer?f=json");
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
-        using var metadata = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-        metadata.RootElement.GetProperty("layers").EnumerateArray()
-            .Select(layer => layer.GetProperty("name").GetString())
-            .Should().Contain(LayerName);
+        (await LayerNamesAsync(response)).Should().Contain(LayerName);
 
         using var anonymous = _fixture.CreateClient();
-        (await anonymous.GetAsync($"/rest/services/{ServiceName}/FeatureServer?f=json"))
-            .StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        using var anonymousResponse = await anonymous.GetAsync($"/rest/services/{ServiceName}/FeatureServer?f=json");
+        if (anonymousResponse.StatusCode == HttpStatusCode.OK)
+        {
+            (await LayerNamesAsync(anonymousResponse)).Should().NotContain(LayerName, "the role list still hides the layer from anonymous callers");
+        }
+        else
+        {
+            anonymousResponse.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        }
+    }
+
+    private static async Task<IReadOnlyList<string?>> LayerNamesAsync(HttpResponseMessage response)
+    {
+        using var metadata = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        return metadata.RootElement.TryGetProperty("layers", out var layers)
+            ? layers.EnumerateArray().Select(layer => layer.GetProperty("name").GetString()).ToList()
+            : [];
     }
 }

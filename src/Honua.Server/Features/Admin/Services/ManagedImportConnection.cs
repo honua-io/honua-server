@@ -288,6 +288,7 @@ internal static partial class ManagedImportConnection
         var changed = builder.Remove("Persist Security Info");
         changed |= builder.Remove("Multiplexing");
         changed |= builder.Remove("Options");
+        changed |= builder.Remove("Search Path");
         return changed ? builder.ConnectionString : connectionString;
     }
 
