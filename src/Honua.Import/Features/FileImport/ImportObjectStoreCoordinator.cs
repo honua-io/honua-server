@@ -32,7 +32,7 @@ internal static partial class ImportObjectStoreCoordinator
 
         public int? TargetSrid { get; init; }
 
-        public bool OverwriteExisting { get; init; }
+        public ImportLoadMode LoadMode { get; init; } = ImportLoadMode.CreateOnly;
 
         public string? OperationInstanceId { get; init; }
 
@@ -258,7 +258,7 @@ internal static partial class ImportObjectStoreCoordinator
             DatumTransformationName = command.DatumTransformationName,
             CoordinateEpoch = command.CoordinateEpoch,
             TargetSrid = command.TargetSrid,
-            OverwriteExisting = command.OverwriteExisting,
+            LoadMode = command.LoadMode,
             ObjectStoreUri = location.SourceUri,
             ObjectStoreETag = head.ETag,
             ObjectStoreConnectionId = location.Connection.Id.ToString(),

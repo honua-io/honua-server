@@ -441,8 +441,6 @@ public sealed class ConfigurationDocumentationService
             Description = "File import operation limits",
             Properties =
             [
-                BuildPropertyWithCurrent("Limits:Imports:MaxPreviewSize", "Limits__Imports__MaxPreviewSize", "integer",
-                    "Maximum file size for preview in bytes", code.MaxPreviewSize, opts.MaxPreviewSize, "Range: 1MB-50MB"),
                 BuildPropertyWithCurrent("Limits:Imports:MaxSyncImportSize", "Limits__Imports__MaxSyncImportSize", "integer",
                     "Maximum file size for direct PostGIS raster imports in bytes; they use the lower of this value and the fixed 50 MiB serving-process ceiling", code.MaxSyncImportSize, opts.MaxSyncImportSize, "Range: 10MB-500MB"),
                 BuildPropertyWithCurrent("Limits:Imports:MaxImportSize", "Limits__Imports__MaxImportSize", "integer",

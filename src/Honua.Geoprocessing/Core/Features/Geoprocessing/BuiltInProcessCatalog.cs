@@ -1261,7 +1261,7 @@ internal sealed class BuiltInProcessCatalog : IProcessCatalog
         {
             ProcessId = "import.dataset",
             Title = "Import Dataset",
-            Description = "Imports a staged geospatial dataset end-to-end as one durable job: stages the source, imports it (the streaming importer enforces the per-feature geometry size guard / chunking), publishes the imported table as a layer whose source attributes are kept in a single JSON properties column (typed-layer flattening is tracked in honua-server#6640; the call rebuilds the MVT materialization), optionally tiles a raster layer with overviews, refreshes the layer and service extents, and records a provenance artifact. Resumes by re-running from the staged source under overwrite idempotency.",
+            Description = "Imports a staged geospatial dataset end-to-end as one durable job: stages the source, imports it (the streaming importer enforces the per-feature geometry size guard / chunking), publishes the imported table as a layer with one field per typed source attribute (the call rebuilds the MVT materialization), optionally tiles a raster layer with overviews, refreshes the layer and service extents, and records a provenance artifact. Resumes by re-running from the staged source under overwrite idempotency.",
             Category = "import",
             ExecutionTier = ProcessExecutionTier.Mutating,
             Parameters =

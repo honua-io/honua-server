@@ -160,7 +160,6 @@ public sealed partial class AdminOperationRequestContractTests
         factory.CreateClient(AdminConnectImportOperationExecutor.HttpClientName).Returns(client);
         return new AdminConnectImportOperationExecutor(
             AdminConnectImportOperationCatalog.Definitions.Single(definition => definition.OperationId == id),
-            factory, Context(), new InMemoryAdminApiKeyStore(TimeProvider.System), TimeProvider.System,
-            new OperationLineageAttestationStore(TimeProvider.System));
+            ConnectImportTestDependencies.Create(factory, Context()));
     }
 }

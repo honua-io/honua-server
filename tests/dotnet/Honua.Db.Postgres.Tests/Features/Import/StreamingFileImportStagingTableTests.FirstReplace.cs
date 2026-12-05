@@ -39,7 +39,6 @@ public sealed partial class StreamingFileImportStagingTableTests
                 SourceSrid = 4326,
                 TargetSrid = 4326,
                 LoadMode = ImportLoadMode.Replace,
-                OverwriteExisting = true,
             });
 
             result.Success.Should().BeTrue(result.ErrorMessage);
@@ -78,7 +77,6 @@ public sealed partial class StreamingFileImportStagingTableTests
                 SourceSrid = 4326,
                 TargetSrid = 4326,
                 LoadMode = ImportLoadMode.Replace,
-                OverwriteExisting = true,
             });
 
             result.Success.Should().BeFalse();

@@ -454,7 +454,7 @@ public sealed partial class ConsoleJobEndpointsTests
             var readKey = await CreateApiKeyAsync(adminClient, "console-jobs-read-only", ["admin:read"]);
             var readApproveKey = await CreateApiKeyAsync(
                 adminClient, "console-jobs-read-approve", ["admin:read", "admin:approve"]);
-            var nonAdminKey = await CreateApiKeyAsync(adminClient, "console-jobs-write-only", ["write:parcels"]);
+            var nonAdminKey = await CreateApiKeyAsync(adminClient, "console-jobs-data-reader", ["read:*"]);
 
             using var readClient = gatedFixture.CreateClient(
                 client => client.DefaultRequestHeaders.Add("X-API-Key", readKey.Key));

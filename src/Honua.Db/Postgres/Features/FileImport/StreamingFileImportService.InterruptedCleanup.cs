@@ -9,11 +9,11 @@ namespace Honua.Db.Postgres.Features.FileImport;
 internal sealed partial class StreamingFileImportService : IInterruptedImportCleanup
 {
     // A stopped server's target lock ended with its session, so taking the lock proves no live import
-    // owns the staging table. Create-only loads stage under a per-run name and upserts do not stage.
+    // owns the staging table. Validated creates stage under a per-run name and upserts do not stage.
     public async Task DiscardStagingAsync(ImportProgress interruptedJob, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(interruptedJob);
-        if (interruptedJob.LoadMode is not (ImportLoadMode.Replace or ImportLoadMode.Append))
+        if (interruptedJob.LoadMode is not (ImportLoadMode.Replace or ImportLoadMode.CreateOnly or ImportLoadMode.Append))
         {
             return;
         }

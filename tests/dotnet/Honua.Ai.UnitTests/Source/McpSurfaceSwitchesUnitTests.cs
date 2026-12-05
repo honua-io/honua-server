@@ -98,14 +98,14 @@ public sealed class McpSurfaceSwitchesUnitTests
     }
 
     [UnitTest]
-    public void ProductionSettings_DefaultMcpDisabledAndDiscoveryAuthRequired()
+    public void ProductionSettings_McpEnabledAndDiscoveryAuthRequired()
     {
         var root = FindRepoRoot();
         var prodPath = Path.Join(root, "src", "Honua.Server", "appsettings.Production.json");
         using var document = JsonDocument.Parse(File.ReadAllText(prodPath));
         var mcp = document.RootElement.GetProperty("Mcp");
 
-        mcp.GetProperty("Enabled").GetBoolean().Should().BeFalse();
+        mcp.GetProperty("Enabled").GetBoolean().Should().BeTrue();
         mcp.GetProperty("RequireAuthForDiscovery").GetBoolean().Should().BeTrue();
     }
 

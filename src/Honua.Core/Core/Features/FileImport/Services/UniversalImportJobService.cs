@@ -136,7 +136,7 @@ internal sealed partial class UniversalImportJobService : IImportJobService, IDi
             Runner = ImportJobRunners.InProcess,
             InstanceId = _instanceId,
             TargetSchema = request.TargetSchema,
-            LoadMode = request.EffectiveLoadMode,
+            LoadMode = request.LoadMode,
             Leased = Leases is not null,
         };
 
@@ -263,7 +263,7 @@ internal sealed partial class UniversalImportJobService : IImportJobService, IDi
                 Runner = ImportJobRunners.InProcess,
                 InstanceId = _instanceId,
                 TargetSchema = request.TargetSchema,
-                LoadMode = request.EffectiveLoadMode,
+                LoadMode = request.LoadMode,
                 Leased = Leases is not null,
             }));
 

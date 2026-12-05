@@ -132,7 +132,7 @@ public sealed class ManagedImportConnectionTests
         var encryption = new RememberingEncryption();
         var running = ConnectionString.Replace("db.internal", "db.running", StringComparison.Ordinal);
         var reloaded = ConnectionString.Replace("db.internal", "db.reloaded", StringComparison.Ordinal);
-        var builder = new Npgsql.NpgsqlConnectionStringBuilder(running) { PersistSecurityInfo = true, Multiplexing = true, Options = "-c search_path=public" };
+        var builder = new Npgsql.NpgsqlConnectionStringBuilder(running) { PersistSecurityInfo = true, Multiplexing = true, Options = "-c search_path=public", SearchPath = "honua,public" };
         using var dataSource = Npgsql.NpgsqlDataSource.Create(builder.ConnectionString);
         using var services = Services(encryption, reloaded, dataSource);
 
@@ -148,6 +148,7 @@ public sealed class ManagedImportConnectionTests
         Assert.DoesNotContain("Persist Security Info", stored.Keys);
         Assert.DoesNotContain("Multiplexing", stored.Keys);
         Assert.DoesNotContain("Options", stored.Keys);
+        Assert.DoesNotContain("Search Path", stored.Keys);
         Assert.Equal(Password, stored.Password);
     }
 

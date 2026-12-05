@@ -92,7 +92,7 @@ public sealed class McpSurfaceHardeningTests
     [IntegrationTest]
     [Endpoint("POST /mcp")]
     [InterfaceOperation(TestProtocols.Mcp, "initialize")]
-    public async Task RequireAuthForDiscovery_RejectsUnauthenticatedAndEnforcesRfc8707Audience()
+    public async Task RequireAuthForDiscovery_RejectsUnauthenticatedToolsServesMetadataAnonymouslyAndEnforcesRfc8707Audience()
     {
         var fixture = CreateOidcFixture()
             .ConfigureWebHost(builder => builder.UseSetting("Mcp:RequireAuthForDiscovery", "true"));
@@ -112,8 +112,13 @@ public sealed class McpSurfaceHardeningTests
             var unauthTools = await client.SendAsync(unauthToolsReq);
             unauthTools.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
 
-            var unauthMetadata = await client.GetAsync("/.well-known/oauth-protected-resource/mcp");
-            unauthMetadata.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+            // RFC 9728 metadata is how a client learns where to sign in, so it stays anonymous.
+            var anonymousMetadata = await client.GetAsync("/.well-known/oauth-protected-resource/mcp");
+            anonymousMetadata.StatusCode.Should().Be(HttpStatusCode.OK);
+            using (var metadata = JsonDocument.Parse(await anonymousMetadata.Content.ReadAsStringAsync()))
+            {
+                metadata.RootElement.GetProperty("authorization_servers")[0].GetString().Should().Be(Issuer);
+            }
 
             await AssertStrictRfc8707AudienceBindingAsync(client);
         }
