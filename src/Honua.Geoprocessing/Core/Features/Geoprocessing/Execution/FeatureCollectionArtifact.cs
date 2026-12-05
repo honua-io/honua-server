@@ -88,18 +88,11 @@ internal static class FeatureCollectionArtifact
 
         try
         {
-            var frame = ReadJsonFrame(json);
-            var reader = GeoJsonArtifactCodec.CreateReader(frame.Srid);
-            var parsed = reader.Read<FeatureCollection>(json);
+            var parsed = ReadLabelledFeatureCollection(json);
             if (parsed is null)
             {
                 error = "GeoJSON document did not parse to a FeatureCollection";
                 return false;
-            }
-
-            if (frame.FeatureSrids is { } featureSrids)
-            {
-                FeatureArtifactFeatureSrids.Apply(parsed, featureSrids);
             }
 
             features = parsed;
@@ -113,6 +106,18 @@ internal static class FeatureCollectionArtifact
             error = $"GeoJSON document could not be parsed ({ex.GetType().Name})";
             return false;
         }
+    }
+
+    private static FeatureCollection? ReadLabelledFeatureCollection(string json)
+    {
+        var frame = ReadJsonFrame(json);
+        var parsed = GeoJsonArtifactCodec.CreateReader(frame.Srid).Read<FeatureCollection>(json);
+        if (parsed is not null && frame.FeatureSrids is { } featureSrids)
+        {
+            FeatureArtifactFeatureSrids.Apply(parsed, featureSrids);
+        }
+
+        return parsed;
     }
 
     public static byte[] WriteFeatureCollection(

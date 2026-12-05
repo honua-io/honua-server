@@ -257,17 +257,30 @@ public sealed class WorkflowBindingResolverTests
         }
     };
 
-    [UnitTheory]
-    [InlineData("4326", false)]
-    [InlineData("2263", true)]
-    public async Task Resolve_StatePlaneArtifact_BoundToSimplifyWkb_IsCheckedAgainstTheStepSrid(string stepSrid, bool succeeds)
+    [UnitTest]
+    public async Task Resolve_StatePlaneArtifact_BoundToSimplifyWithWgs84Srid_IsRefused()
+    {
+        var result = await SimplifyStatePlaneArtifactAsync(stepSrid: "4326");
+
+        result.Status.Should().NotBe(ExecutionJobStatus.Succeeded);
+        result.ErrorMessage.Should().Contain("embedded SRID 2263");
+    }
+
+    [UnitTest]
+    public async Task Resolve_StatePlaneArtifact_BoundToSimplifyWithMatchingSrid_Succeeds()
+    {
+        var result = await SimplifyStatePlaneArtifactAsync(stepSrid: "2263");
+
+        result.Status.Should().Be(ExecutionJobStatus.Succeeded, result.ErrorMessage);
+    }
+
+    private static async Task<JobExecutionResult> SimplifyStatePlaneArtifactAsync(string stepSrid)
     {
         var statePlanePoint = new GeometryFactory(new PrecisionModel(), 2263).CreatePoint(new Coordinate(980000, 200000));
         var artifactUri = FeatureCollectionArtifact.BuildDataUri(FeatureCollectionArtifact.WriteFeatureCollection(
             [new NetTopologySuite.Features.Feature(statePlanePoint, new NetTopologySuite.Features.AttributesTable())], "source.test"));
-        var step = GeometryStep("geometry.simplify", "wkb");
 
-        var resolution = WorkflowBindingResolver.Resolve(step, Upstream(new ArtifactRef
+        var resolution = WorkflowBindingResolver.Resolve(GeometryStep("geometry.simplify", "wkb"), Upstream(new ArtifactRef
         {
             ArtifactId = "job-1:artifact:0",
             Kind = ArtifactKind.FeatureLayer,
@@ -288,17 +301,7 @@ public sealed class WorkflowBindingResolverTests
             ["srid"] = stepSrid,
             ["tolerance"] = "1"
         });
-        var result = await executor.ExecuteAsync(job, new RecordingJobExecutionContext(job.OperationId), CancellationToken.None);
-
-        if (succeeds)
-        {
-            result.Status.Should().Be(ExecutionJobStatus.Succeeded, result.ErrorMessage);
-        }
-        else
-        {
-            result.Status.Should().NotBe(ExecutionJobStatus.Succeeded);
-            result.ErrorMessage.Should().Contain("embedded SRID 2263");
-        }
+        return await executor.ExecuteAsync(job, new RecordingJobExecutionContext(job.OperationId), CancellationToken.None);
     }
 
     [UnitTest]

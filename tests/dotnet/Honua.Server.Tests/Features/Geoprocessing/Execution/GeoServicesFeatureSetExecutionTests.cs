@@ -178,6 +178,21 @@ public sealed class GeoServicesFeatureSetExecutionTests
         value.GetProperty("spatialReference").GetProperty("wkid").GetInt32().Should().Be(NewYorkLongIslandFeet);
     }
 
+    [UnitTheory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public void Input_NonPositiveFeatureSetWkid_TranslatesWithoutAVerifiedFrame(int wkid)
+    {
+        var translated = GPServerEsriInputTranslation.Translate(new Dictionary<string, string>
+        {
+            ["input"] = $$$"""{"spatialReference":{"wkid":{{{wkid}}}},"features":[{"attributes":{},"geometry":{"x":1,"y":2}}]}"""
+        }, new HashSet<string> { "input" });
+
+        translated.CapabilityMessage.Should().BeNull();
+        using var collection = JsonDocument.Parse(Convert.FromBase64String(translated.Inputs["input"][DataUriPrefix.Length..]));
+        collection.RootElement.TryGetProperty("honua:spatialReference", out _).Should().BeFalse();
+    }
+
     [UnitTest]
     public void Output_VerifiedArtifactFrame_OverridesADifferentWorkingSpatialReference()
     {

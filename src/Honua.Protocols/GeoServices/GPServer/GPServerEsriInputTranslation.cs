@@ -261,7 +261,7 @@ internal static class GPServerEsriInputTranslation
                 writer.WriteEndObject();
             }
             writer.WriteEndArray();
-            if (srid is { } declaredSrid)
+            if (srid is > 0 and var declaredSrid)
             {
                 new FeatureArtifactSpatialReference("known", declaredSrid).Write(writer);
             }
