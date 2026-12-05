@@ -164,10 +164,10 @@ class MonitorMatrixTests(unittest.TestCase):
 
 
 class WorkflowContractTests(unittest.TestCase):
-    def test_committed_inventory_tracks_arm64_shipped_digest(self) -> None:
+    def test_committed_inventory_tracks_only_arm64_shipped_digests(self) -> None:
         inv = json.loads(ri.INVENTORY.read_text(encoding="utf-8"))
         entries = ri.validate_inventory(inv)
-        self.assertTrue(any(e["platform"] == "linux/arm64" for e in entries))
+        self.assertTrue(all(e["platform"] == "linux/arm64" for e in entries))
 
     def test_sbom_monitor_uses_arm64_matrix_and_cyclonedx(self) -> None:
         wf = yaml.safe_load((ROOT / ".github/workflows/sbom-cve-monitor.yml").read_text(encoding="utf-8"))
