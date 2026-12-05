@@ -72,8 +72,9 @@ jobs:
   #     which must still be a certified trunk sha. The run never re-dispatches,
   #     and it moves channel tags like a trunk build (mode build-candidate).
   # Every build and attest job re-checks candidate == github.sha and fails
-  # otherwise. Branch proofs (any other ref) still build their own head and
-  # publish no channel tags (mode proof).
+  # otherwise. Branch proofs (any other ref, mode proof) check candidate selection
+  # and routing only: they build and certify no image, so a green proof is not
+  # image evidence.
   select-candidate:
     name: Select certified trunk candidate
     runs-on: ubuntu-24.04
@@ -143,7 +144,7 @@ jobs:
               ;;
           esac
           if [ "${GITHUB_REF}" != "refs/heads/trunk" ]; then
-            echo "Branch proof on ${GITHUB_REF}: building its own head ${GITHUB_SHA}; no channel tags are published."
+            echo "Branch proof on ${GITHUB_REF} at ${GITHUB_SHA}: selection and routing only; no image is built or published."
             {
               echo "sha=${GITHUB_SHA}"
               echo "sha7=${GITHUB_SHA:0:7}"
@@ -1623,3 +1624,24 @@ jobs:
             artifacts/test-results/
           retention-days: 30
           if-no-files-found: warn
+
+  # A trunk or candidate run that was meant to publish must end with a published AOT index
+  # and a passing candidate certification. Skipped jobs show grey, not red, so without this
+  # gate a run whose build never happened reports success.
+  nightly-image-evidence:
+    name: Require nightly image evidence
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    needs: [select-candidate, manifest-aot, candidate-aot-certification]
+    if: ${{ always() && needs.select-candidate.outputs.publish == 'true' }}
+    permissions: {}
+    steps:
+      - name: Fail when a publishing run produced no certified AOT image
+        env:
+          MANIFEST_RESULT: ${{ needs.manifest-aot.result }}
+          CERTIFICATION_RESULT: ${{ needs.candidate-aot-certification.result }}
+        run: |
+          if [ "${MANIFEST_RESULT}" != success ] || [ "${CERTIFICATION_RESULT}" != success ]; then
+            echo "::error::This run was meant to publish the AOT image, but Publish AOT Manifests was '${MANIFEST_RESULT}' and Candidate AOT image certification tests was '${CERTIFICATION_RESULT}'. A skipped job is not image evidence."
+            exit 1
+          fi
