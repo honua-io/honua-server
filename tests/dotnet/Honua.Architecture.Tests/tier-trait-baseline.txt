@@ -1565,8 +1565,6 @@ Honua.Server.Tests:Honua.Server.Tests.Infrastructure.Authentication.SimpleAuthen
 Honua.Server.Tests:Honua.Server.Tests.Infrastructure.Authentication.SimpleAuthenticationTests.DevelopmentBypass_NoPassword_ShouldRequireExplicitOptIn`0()
 Honua.Server.Tests:Honua.Server.Tests.Infrastructure.Authentication.SimpleAuthenticationTests.ExplicitDevBypass_Production_ShouldBeRejected`0()
 Honua.Server.Tests:Honua.Server.Tests.Infrastructure.Authentication.SimpleAuthenticationTests.HealthEndpoint_NoAuth_ShouldBeAccessible`0()
-Honua.Server.Tests:Honua.Server.Tests.Infrastructure.Authentication.SimpleAuthenticationTests.InvalidConnectionEncryptionSalt_Production_ShouldBeRejected`0()
-Honua.Server.Tests:Honua.Server.Tests.Infrastructure.Authentication.SimpleAuthenticationTests.MissingConnectionEncryptionMasterKey_Production_ShouldBeRejected`0()
 Honua.Server.Tests:Honua.Server.Tests.Infrastructure.Caching.ETagServiceTests.ComputeETag_EmptyContent_UsesSha256EmptyHash`0()
 Honua.Server.Tests:Honua.Server.Tests.Infrastructure.Caching.ETagServiceTests.IsModified_WithWeakMatchingEtag_ReturnsFalse`0()
 Honua.Server.Tests:Honua.Server.Tests.Infrastructure.Caching.ETagServiceTests.MatchesPrecondition_WithWeakEtag_DoesNotMatch`0()
