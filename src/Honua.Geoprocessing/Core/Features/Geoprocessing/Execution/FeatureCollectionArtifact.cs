@@ -11,6 +11,7 @@ internal static class FeatureCollectionArtifact
     public const string DataUriPrefix = "data:application/geo+json;base64,";
 
     private const int UnknownSrid = 0;
+    private const int Wgs84Srid = 4326;
 
     // The base64 length is checked before decoding so an over-limit payload is rejected without allocating the decoded buffer.
     public static bool TryParseDataUri(
@@ -87,8 +88,8 @@ internal static class FeatureCollectionArtifact
 
         try
         {
-            var srid = ResolveJsonSpatialReferenceSrid(json);
-            var reader = GeoJsonArtifactCodec.CreateReader(srid);
+            var frame = ReadJsonFrame(json);
+            var reader = GeoJsonArtifactCodec.CreateReader(frame.Srid);
             var parsed = reader.Read<FeatureCollection>(json);
             if (parsed is null)
             {
@@ -96,12 +97,18 @@ internal static class FeatureCollectionArtifact
                 return false;
             }
 
+            if (frame.FeatureSrids is { } featureSrids)
+            {
+                FeatureArtifactFeatureSrids.Apply(parsed, featureSrids);
+            }
+
             features = parsed;
             return true;
         }
         catch (Exception ex) when (ex is System.Text.Json.JsonException
             or ArgumentException
-            or FormatException)
+            or FormatException
+            or InvalidDataException)
         {
             error = $"GeoJSON document could not be parsed ({ex.GetType().Name})";
             return false;
@@ -154,6 +161,11 @@ internal static class FeatureCollectionArtifact
             }
 
             jsonWriter.WriteEndArray();
+            if (crs.Value.State == "mixed")
+            {
+                FeatureArtifactFeatureSrids.Write(jsonWriter, features);
+            }
+
             jsonWriter.WriteEndObject();
         }
 
@@ -194,31 +206,39 @@ internal static class FeatureCollectionArtifact
         }
     }
 
-    private static int ResolveJsonSpatialReferenceSrid(string json)
+    private readonly record struct JsonFrame(int Srid, int[]? FeatureSrids = null);
+
+    private static JsonFrame ReadJsonFrame(string json)
     {
         using var document = System.Text.Json.JsonDocument.Parse(json);
-        if (document.RootElement.ValueKind != System.Text.Json.JsonValueKind.Object)
+        var root = document.RootElement;
+        if (root.ValueKind != System.Text.Json.JsonValueKind.Object)
         {
-            return 4326;
+            return new JsonFrame(Wgs84Srid);
         }
 
         // A producer that could not verify its coordinate frame says so; reading it as WGS 84 would mislabel it.
-        if (document.RootElement.TryGetProperty(FeatureArtifactSpatialReference.MemberName, out var spatialRef)
+        if (root.TryGetProperty(FeatureArtifactSpatialReference.MemberName, out var spatialRef)
             && spatialRef.ValueKind == System.Text.Json.JsonValueKind.Object)
         {
-            return TryReadPositiveSrid(spatialRef, "srid", out var srid)
-                || TryReadPositiveSrid(spatialRef, "wkid", out srid)
-                ? srid
-                : UnknownSrid;
+            if (TryReadPositiveSrid(spatialRef, "srid", out var srid) || TryReadPositiveSrid(spatialRef, "wkid", out srid))
+            {
+                return new JsonFrame(srid);
+            }
+
+            var isMixed = spatialRef.TryGetProperty("state", out var state)
+                && state.ValueKind == System.Text.Json.JsonValueKind.String
+                && state.ValueEquals("mixed");
+            return new JsonFrame(UnknownSrid, isMixed ? FeatureArtifactFeatureSrids.Read(root) : null);
         }
 
-        if (TryReadPositiveSrid(document.RootElement, "srid", out var topLevelSrid))
+        if (TryReadPositiveSrid(root, "srid", out var topLevelSrid))
         {
-            return topLevelSrid;
+            return new JsonFrame(topLevelSrid);
         }
 
         // Plain GeoJSON without a producer frame is RFC 7946 longitude/latitude.
-        return 4326;
+        return new JsonFrame(Wgs84Srid);
     }
 
     private static bool TryReadPositiveSrid(System.Text.Json.JsonElement obj, string propertyName, out int srid)
