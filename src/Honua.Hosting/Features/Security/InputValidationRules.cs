@@ -222,6 +222,7 @@ internal static partial class InputValidationRules
     internal static bool IsHandlerOwnedMultipartUploadPath(string? path)
         => !string.IsNullOrEmpty(path)
            && (IsStreamingMultipartImportPath(path)
+               || path.Contains("/admin/import/preview", StringComparison.OrdinalIgnoreCase)
                || path.Contains("/admin/scenes/ingest", StringComparison.OrdinalIgnoreCase)
                || path.Contains("/admin/geocoding/reference-data/import", StringComparison.OrdinalIgnoreCase)
                || path.Contains("/admin/forms/import", StringComparison.OrdinalIgnoreCase)

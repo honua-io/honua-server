@@ -295,6 +295,5 @@ internal sealed class AnonymousImportPayloadClampMiddleware(
         => classified > _limits.Edits.MaxPayloadSize
            && (classified == _limits.Imports.MaxImportSize
                || classified == _limits.Imports.MaxTilePackageSize
-               || classified == _limits.Imports.MaxPreviewSize
                || classified == _limits.Imports.MaxSyncImportSize);
 }

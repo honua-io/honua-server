@@ -38,7 +38,8 @@ CSV preserves quoted empty strings (`""`) and whitespace-only attribute values. 
 
 | Limit | Default | Variable |
 | --- | --- | --- |
-| Preview | 10 MiB | `Limits__Imports__MaxPreviewSize` |
+| Preview of an uploaded file (returns at most the preview feature count) | 500 MiB | `Limits__Imports__MaxImportSize` |
+| Preview of a URL (the file is downloaded first) | 10 MiB | `Import__Limits__MaxPreviewSizeBytes` |
 | Upload or URL import run in the request | 10 MiB | `Import__Limits__BackgroundJobThresholdBytes` |
 | Any upload or URL import | 500 MiB | `Limits__Imports__MaxImportSize` |
 | GeoServices JSON and WKB files (parsed whole in memory) | 100 MiB | `Import__Limits__MaxMemoryBytes` |

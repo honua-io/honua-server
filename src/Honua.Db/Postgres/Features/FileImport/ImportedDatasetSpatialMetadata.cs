@@ -24,6 +24,36 @@ internal static class ImportedDatasetSpatialMetadata
         return new SessionLock(connection, key);
     }
 
+    // An importer waits for an earlier import of the same table under the import budget rather than the serving
+    // timeouts. The session lock outlives the short transaction that sets that budget.
+    internal static async Task<SessionLock> AcquireImportSessionLockAsync(
+        NpgsqlConnection connection, (string Schema, string Table) target, CancellationToken cancellationToken)
+    {
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        await ImportStatementBudget.ApplyToStatementsAndLockWaitsAsync(transaction, cancellationToken);
+        var key = TargetLockKey(target.Schema, target.Table);
+        await using (var command = new NpgsqlCommand(
+            "SELECT pg_advisory_lock(hashtextextended(@lock_key, 0))", connection, transaction))
+        {
+            command.CommandTimeout = 0;
+            command.Parameters.AddWithValue("lock_key", key);
+            await command.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        var sessionLock = new SessionLock(connection, key);
+        try
+        {
+            await transaction.CommitAsync(CancellationToken.None);
+        }
+        catch
+        {
+            await sessionLock.DisposeAsync();
+            throw;
+        }
+
+        return sessionLock;
+    }
+
     // Null when a live import holds the target.
     internal static async Task<SessionLock?> TryAcquireSessionLockAsync(
         NpgsqlConnection connection, (string Schema, string Table) target, CancellationToken cancellationToken)

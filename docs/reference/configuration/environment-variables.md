@@ -218,7 +218,7 @@ With a system database, MCP session records are shared through the `mcp_sessions
 | `Import__ObjectStore__ServiceUrl` | — | Endpoint override for a development emulator. Refused when the environment is Production. |
 | `Import__ObjectStore__ForcePathStyle` | `false` (on when `ServiceUrl` is set) | Path-style addressing for the customer-bucket client. |
 | `Import__Limits__MaxObjectStoreImportBytes` | 50 GiB | Largest `s3://` object the import will accept. Published as `maxObjectStoreImportBytes` on `GET /api/v1/admin/import/limits`. An object above this size is refused before any byte is read. |
-| `Limits__Imports__MaxPreviewSize` | `10485760` (10 MiB) | Max file size for import preview. |
+| `Import__Limits__MaxPreviewSizeBytes` | `10485760` (10 MiB) | Largest file a URL preview downloads. An uploaded file is previewed up to `Limits__Imports__MaxImportSize`; the preview returns at most `Limits__Imports__MaxPreviewFeatures` features. |
 | `Import__Limits__BackgroundJobThresholdBytes` | `10485760` (10 MiB) | Largest vector upload or URL import that runs within the request. Larger files return `202 Accepted` and run as a background job. |
 | `Limits__Imports__MaxSyncImportSize` | `52428800` (50 MiB) | Max file size for direct PostGIS raster uploads, which use the lower of this value and the fixed 50 MiB serving-process ceiling. |
 | `Limits__Imports__MaxImportSize` | `524288000` (500 MiB) | Max file size for any upload or URL import; larger files are refused with `413`. |
