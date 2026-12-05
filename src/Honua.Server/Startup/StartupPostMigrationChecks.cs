@@ -90,17 +90,21 @@ internal static class StartupPostMigrationChecks
         WebApplication app,
         StartupPostMigrationOptions options)
     {
+        if (GatedBootShutdown.IsInProcessTestServer(app))
+        {
+            return true;
+        }
+
         await using var startupScope = app.Services.CreateAsyncScope();
-        var registry = startupScope.ServiceProvider.GetService<ISecureConnectionRegistry>();
-        var encryption = startupScope.ServiceProvider.GetService<IConnectionEncryptionService>();
-        if (registry is null || encryption is null || GatedBootShutdown.IsInProcessTestServer(app))
+        if (startupScope.ServiceProvider.GetService<ISecureConnectionRegistry>() is not { } registry)
         {
             return true;
         }
 
         try
         {
-            var refusal = await StoredConnectionKeyCheck.FindRefusalAsync(registry, encryption).ConfigureAwait(false);
+            var refusal = await StoredConnectionKeyCheck.FindRefusalAsync(
+                registry, startupScope.ServiceProvider.GetService<IConnectionEncryptionService>).ConfigureAwait(false);
             if (refusal is null)
             {
                 return true;

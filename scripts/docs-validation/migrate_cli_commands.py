@@ -88,9 +88,18 @@ def install_cli(version: str, directory: Path) -> Path:
     return directory / "bin" / "honua-migrate"
 
 
+TERMINAL_FORCING_VARIABLES = ("GITHUB_ACTIONS", "FORCE_COLOR", "PY_COLORS", "TTY_COMPATIBLE")
+
+
+def plain_help_environment() -> dict[str, str]:
+    """Typer forces styled output on CI runners, which splits option names with escape codes."""
+    environment = {name: value for name, value in os.environ.items() if name not in TERMINAL_FORCING_VARIABLES}
+    return {**environment, "COLUMNS": "200", "NO_COLOR": "1"}
+
+
 def read_help(cli: Path, path: tuple[str, ...]) -> str | None:
     result = subprocess.run([str(cli), *path, "--help"], capture_output=True, text=True, check=False,
-                            env={**os.environ, "COLUMNS": "200", "NO_COLOR": "1"})
+                            env=plain_help_environment())
     return result.stdout if result.returncode == 0 else None
 
 

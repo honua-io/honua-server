@@ -155,7 +155,7 @@ docker run --rm -v "$STORAGE_VOLUME":/data -v "$PWD":/backup:ro alpine \
 
 4. Restore output bytes held outside the file-storage snapshot too. Keep workers fenced if job records, queue membership or output references disagree; use the loss expectations below to reconcile instead of guessing values or blindly resubmitting work.
 5. Point the recorded application/worker configuration and recovery keys at the replacement stores. Start the matching Honua version only in the isolated recovery environment with external side effects fenced: startup can resume background work. Migrations run automatically at startup and roll the restored schema forward to match the running version; set `HONUA_SKIP_MIGRATIONS=true` only if you intend to run them out-of-band, and check state via `GET /api/v1/admin/observability/migrations`. Startup also compares the journaled core-schema floor with its required physical tables and storage policy. For a non-default `Database:Schema`, the numbered adoption migration moves complete legacy guarded families forward and rejects partial or duplicate source/target state. This move is contract-gated on an existing database: keep restored traffic fenced, drain older nodes, review `GET /api/v1/admin/deploy/preflight`, and supply the reported one-shot `HONUA_APPROVE_CONTRACT_MIGRATIONS` nonce before apply. A partial restore or hand-created core object fails readiness/startup; Honua never repairs that mismatch from an ordinary store read or write. Reconcile the restore through the numbered migrations before readmitting traffic.
-6. If a CDN is in front of the server, invalidate it in full before readmitting traffic. Purge-backed tiles are kept at the edge for up to a day (`SharedCache__PurgeBacked__Tile__SharedMaxAgeSeconds`, default 86400), and the edge still holds responses from after the backup point; restarting the same release does not purge it. In the authorized [API explorer](../../reference/openapi-and-explorer.md), run `POST /api/v1/admin/cache/invalidate` with `{"scope": "all"}`, and check that the response carries `Honua-Cdn-Invalidation: submitted`. That header means the CDN accepted the request; keep traffic fenced until the invalidation shows as completed in the CDN ([Cache behind a CDN](cdn-caching.md)).
+6. If a CDN is in front of the server, invalidate it in full before readmitting traffic. Purge-backed tiles are kept at the edge for up to a day (`SharedCache__PurgeBacked__Tile__SharedMaxAgeSeconds`, default 86400), and the edge still holds responses from after the backup point; restarting the same release does not purge it. Run the `admin.cache.invalidate` operation with scope `all` (MCP tool `honua_admin_cache_invalidate`, signed in with an administrator's Console API key). The server submits the purge to the CDN; keep traffic fenced until the invalidation shows as completed in the CDN ([Cache behind a CDN](cdn-caching.md)).
 7. Complete the value and work-state verification below, record all losses and replay decisions, then separately authorize production cutover and re-enable submissions, workers and external delivery. Readiness alone does not authorize replay of uncertain work.
 
 ## Verify
@@ -271,10 +271,9 @@ the names in your stack's outputs.
    not point a fresh install at it and assume it is adopted.
 4. Verify PostGIS, the migration journal and the data.
 5. Invalidate the stack's CloudFront distribution in full: it still serves tiles from after the
-   restore point for up to a day. Run `POST /api/v1/admin/cache/invalidate` with
-   `{"scope": "all"}` in the authorized API explorer and check for
-   `Honua-Cdn-Invalidation: submitted`, or create a `/*` invalidation on the distribution. Wait
-   until CloudFront shows the invalidation as completed.
+   restore point for up to a day. Run the `admin.cache.invalidate` operation with scope `all`
+   (MCP tool `honua_admin_cache_invalidate`), or create a `/*` invalidation on the distribution.
+   Wait until CloudFront shows the invalidation as completed.
 6. Switch traffic through a reviewed recovery change.
 
 **Restore files**

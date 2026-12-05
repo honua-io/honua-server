@@ -8,7 +8,12 @@ using System.Text.Json;
 
 namespace Honua.Server.Features.Operations;
 
-internal sealed record KeyRingHost(bool IsDevelopment, bool IsTest, bool KeyRingIsShared, bool ProtectorConfigured);
+internal enum KeyRingEnvironment
+{
+    Production,
+    Development,
+    Test,
+}
 
 // A certificate or a secret is mandatory whenever the durable channel is composed, because ciphertext in the same store as the keys is not a boundary.
 internal static class OperationSecretKeyRingProtection
@@ -146,10 +151,15 @@ internal static class OperationSecretKeyRingProtection
         return certificate;
     }
 
-    // Every environment except Test keeps the key ring in the system database. Development does so once a
-    // certificate or secret protects it; elsewhere one is mandatory.
-    public static bool UsesDurableKeyRing(KeyRingHost host)
-        => host.KeyRingIsShared && !host.IsTest && (!host.IsDevelopment || host.ProtectorConfigured);
+    // With a system database, every environment except Test keeps the key ring there. Development does so once
+    // a certificate or secret protects it; elsewhere one is mandatory.
+    public static bool UsesDurableKeyRing(KeyRingEnvironment environment, IConfiguration configuration)
+        => environment switch
+        {
+            KeyRingEnvironment.Test => false,
+            KeyRingEnvironment.Development => HasConfiguredProtector(configuration),
+            _ => true,
+        };
 
     public static bool HasConfiguredProtector(IConfiguration configuration)
     {

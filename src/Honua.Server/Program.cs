@@ -278,11 +278,11 @@ if (tracingSection.Exists() || tracingEnabled)
     builder.AddTelemetryDefaults();
 }
 
-var durableKeyRing = OperationSecretKeyRingProtection.UsesDurableKeyRing(new KeyRingHost(
-    builder.Environment.IsDevelopment(),
-    isTestEnvironment,
-    KeyRingIsShared: systemDatabaseConfigured,
-    ProtectorConfigured: OperationSecretKeyRingProtection.HasConfiguredProtector(builder.Configuration)));
+var keyRingEnvironment = isTestEnvironment ? KeyRingEnvironment.Test
+    : builder.Environment.IsDevelopment() ? KeyRingEnvironment.Development
+    : KeyRingEnvironment.Production;
+var durableKeyRing = systemDatabaseConfigured
+    && OperationSecretKeyRingProtection.UsesDurableKeyRing(keyRingEnvironment, builder.Configuration);
 if (durableKeyRing)
 {
     // The key ring lives in the system database so that every node unprotects what any node
@@ -361,9 +361,11 @@ builder.Services.AddSingleton(provider => new Honua.Infrastructure.Monitoring.De
 {
     await using var recoveryScope = provider.CreateAsyncScope();
     var registry = recoveryScope.ServiceProvider.GetService<Honua.Core.Features.Security.Abstractions.ISecureConnectionRegistry>();
-    var encryption = recoveryScope.ServiceProvider.GetService<Honua.Core.Features.Security.Abstractions.IConnectionEncryptionService>();
-    if (registry is not null && encryption is not null
-        && await Honua.Server.Startup.StoredConnectionKeyCheck.FindRefusalAsync(registry, encryption).ConfigureAwait(false) is { } refusal)
+    if (registry is not null
+        && await Honua.Server.Startup.StoredConnectionKeyCheck.FindRefusalAsync(
+            registry,
+            recoveryScope.ServiceProvider.GetService<Honua.Core.Features.Security.Abstractions.IConnectionEncryptionService>)
+            .ConfigureAwait(false) is { } refusal)
     {
         throw new InvalidOperationException(refusal);
     }

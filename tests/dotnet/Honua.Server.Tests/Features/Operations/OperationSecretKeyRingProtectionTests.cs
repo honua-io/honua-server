@@ -62,21 +62,23 @@ public sealed class OperationSecretKeyRingProtectionTests
     }
 
     [UnitTest]
-    public void UsesDurableKeyRing_TestNeverAndProductionWheneverADatabaseIsShared()
+    public void UsesDurableKeyRing_TestNeverAndProductionAlways()
     {
-        UsesDurableKeyRing(isDevelopment: false, isTest: true, protectorConfigured: true).Should().BeFalse();
-        UsesDurableKeyRing(isDevelopment: false, isTest: false, protectorConfigured: false).Should().BeTrue();
-        OperationSecretKeyRingProtection.UsesDurableKeyRing(new KeyRingHost(
-            IsDevelopment: false, IsTest: false, KeyRingIsShared: false, ProtectorConfigured: true)).Should().BeFalse();
+        var protectedRing = Configuration(OperationSecretKeyRingProtection.SecretKey, "configured");
+        var unprotectedRing = new ConfigurationBuilder().Build();
+
+        OperationSecretKeyRingProtection.UsesDurableKeyRing(KeyRingEnvironment.Test, protectedRing).Should().BeFalse();
+        OperationSecretKeyRingProtection.UsesDurableKeyRing(KeyRingEnvironment.Production, unprotectedRing).Should().BeTrue();
     }
 
     [UnitTest]
     public void UsesDurableKeyRing_DevelopmentKeepsAProtectedRingInTheDatabase()
     {
-        UsesDurableKeyRing(isDevelopment: true, isTest: false, protectorConfigured: true).Should().BeTrue(
-            "a restarted Development container must still read settings protected before the restart");
-        UsesDurableKeyRing(isDevelopment: true, isTest: false, protectorConfigured: false).Should().BeFalse(
-            "a ring stored beside its ciphertext needs a certificate or secret to protect it");
+        OperationSecretKeyRingProtection.UsesDurableKeyRing(
+                KeyRingEnvironment.Development, Configuration(OperationSecretKeyRingProtection.SecretKey, "configured"))
+            .Should().BeTrue("a restarted Development container must still read settings protected before the restart");
+        OperationSecretKeyRingProtection.UsesDurableKeyRing(KeyRingEnvironment.Development, new ConfigurationBuilder().Build())
+            .Should().BeFalse("a ring stored beside its ciphertext needs a certificate or secret to protect it");
     }
 
     [UnitTest]
@@ -95,10 +97,6 @@ public sealed class OperationSecretKeyRingProtectionTests
         OperationSecretKeyRingProtection.HasConfiguredProtector(Configuration(OperationSecretKeyRingProtection.SecretKey, " "))
             .Should().BeFalse();
     }
-
-    private static bool UsesDurableKeyRing(bool isDevelopment, bool isTest, bool protectorConfigured)
-        => OperationSecretKeyRingProtection.UsesDurableKeyRing(new KeyRingHost(
-            isDevelopment, isTest, KeyRingIsShared: true, protectorConfigured));
 
     private static IConfiguration Configuration(string key, string value)
         => new ConfigurationBuilder().AddInMemoryCollection([new(key, value)]).Build();

@@ -21,6 +21,21 @@ KEY_RING_KEY = "HONUA_KEY_RING_SECRET"
 MINIMUM_LENGTH = {KEY_RING_KEY: 43}
 
 
+def require_valid_credential(key, value):
+    if key == AUDIT_KEY:
+        try:
+            valid = len(base64.b64decode(value, validate=True)) >= 32
+        except (binascii.Error, ValueError):
+            valid = False
+        if not valid:
+            raise ValueError(f"{key} must be base64 encoding at least 32 bytes; migrate existing credentials explicitly")
+    elif (len(value) < MINIMUM_LENGTH.get(key, 24)
+          or not re.fullmatch(r"[A-Za-z0-9_-]+", value)
+          or value in PUBLISHED_SAMPLE_VALUES):
+        raise ValueError(f"{key} must contain at least {MINIMUM_LENGTH.get(key, 24)} letters, digits, underscores "
+                         "or hyphens; migrate existing credentials explicitly")
+
+
 def initialize(env_file):
     # Never rotate an existing database password on restart. Preserve unrelated
     # dotenv settings, and require explicit migration of old placeholder values.
@@ -34,18 +49,8 @@ def initialize(env_file):
             if value is not None and supplied != value:
                 raise ValueError(f"{key} differs between the environment and the saved env file")
             value = supplied
-        if key == AUDIT_KEY and value is not None:
-            try:
-                valid = len(base64.b64decode(value, validate=True)) >= 32
-            except (binascii.Error, ValueError):
-                valid = False
-            if not valid:
-                raise ValueError(f"{key} must be base64 encoding at least 32 bytes; migrate existing credentials explicitly")
-        elif value is not None and (len(value) < MINIMUM_LENGTH.get(key, 24)
-                                    or not re.fullmatch(r"[A-Za-z0-9_-]+", value)
-                                    or value in PUBLISHED_SAMPLE_VALUES):
-            raise ValueError(f"{key} must contain at least {MINIMUM_LENGTH.get(key, 24)} letters, digits, underscores "
-                             "or hyphens; migrate existing credentials explicitly")
+        if value is not None:
+            require_valid_credential(key, value)
         if not match:
             if value is None:
                 value = (base64.b64encode(secrets.token_bytes(32)).decode("ascii")

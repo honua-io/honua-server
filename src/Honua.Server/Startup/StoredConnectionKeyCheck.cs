@@ -17,16 +17,24 @@ internal static class StoredConnectionKeyCheck
         + "Restore the master key and salt that were in use when the database was backed up.";
 
     // Returns the refusal message, or null when every stored connection is readable or none are stored.
+    // The encryption service is resolved only when ciphertext exists, because constructing it without a
+    // master key throws and Development permits that configuration while nothing is stored.
     public static async Task<string?> FindRefusalAsync(
-        ISecureConnectionRegistry registry, IConnectionEncryptionService encryption)
+        ISecureConnectionRegistry registry, Func<IConnectionEncryptionService?> resolveEncryption)
     {
         ArgumentNullException.ThrowIfNull(registry);
-        ArgumentNullException.ThrowIfNull(encryption);
+        ArgumentNullException.ThrowIfNull(resolveEncryption);
 
         var connections = await registry.GetAllConnectionsAsync().ConfigureAwait(false);
+        var encrypted = connections.Where(connection => connection.ConnectionStringEncrypted is { Length: > 0 }).ToList();
+        if (encrypted.Count == 0 || resolveEncryption() is not { } encryption)
+        {
+            return null;
+        }
+
         try
         {
-            foreach (var connection in connections.Where(connection => connection.ConnectionStringEncrypted is { Length: > 0 }))
+            foreach (var connection in encrypted)
             {
                 await encryption.DecryptConnectionStringAsync(connection.ConnectionStringEncrypted!, connection.EncryptionKeyVersion)
                     .ConfigureAwait(false);
