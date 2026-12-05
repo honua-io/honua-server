@@ -17,6 +17,27 @@ namespace Honua.Server.Tests.Features.Protocols.Ogc.Api.Features;
 [global::Xunit.Trait("Tier", "Fast")]
 public sealed class OgcFeaturesRawGeoJsonTests
 {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void WriteDirectFeatureId_BooleanFallbackPreservesPageContract(bool paged)
+    {
+        using var buffer = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(buffer))
+        {
+            writer.WriteStartObject();
+            OgcFeaturesQueryHandler.WriteDirectFeatureId(writer, true, normalize: paged);
+            writer.WriteEndObject();
+        }
+
+        using var document = JsonDocument.Parse(buffer.ToArray());
+        document.RootElement.TryGetProperty("id", out var id).Should().Be(!paged);
+        if (!paged)
+        {
+            id.GetBoolean().Should().BeTrue();
+        }
+    }
+
     [Fact]
     public void FeatureCollectionTimeStamp_UsesFixedWidthRfc3339UtcSerialization()
     {
