@@ -19,6 +19,7 @@ using Honua.Server.Features.Admin.Exports;
 using Honua.Server.Features.Admin.TileOperations;
 using Honua.Infrastructure.Progress;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Metadata.Abstractions;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
@@ -205,6 +206,9 @@ public sealed partial class ExportEndpointTests(ExportEndpointTests.ExportHost h
         status.Should().Be(OperationStatus.Completed);
         var original = completed.RootElement.Deserialize<TileOperationProgress>(new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
         var current = pointerMoved ? await PublishAsync(IdentityField) : original.PublishedExportVersion!;
+        using var scope = _fixture.Services.CreateScope();
+        var graph = scope.ServiceProvider.GetRequiredService<IMetadataV2GraphProvider>();
+        var snapshot = await graph.GetCurrentAsync();
         var request = new TileOperationStartRequest
         {
             Operation = "export",
@@ -212,13 +216,12 @@ public sealed partial class ExportEndpointTests(ExportEndpointTests.ExportHost h
             LayerId = WebAppFixture.TestLayerId,
             ExportId = _exportId,
             IdentityField = IdentityField,
-            ExportMetadataRevision = _fixture.GetCurrentV2GraphSnapshot().Revision,
+            ExportMetadataRevision = snapshot.Revision,
             TileMatrixSetId = "WebMercatorQuad",
             MinZoom = 0,
             MaxZoom = 2,
             MaxTiles = 50
         };
-        using var scope = _fixture.Services.CreateScope();
         using var systemRead = JobSecurityScope.BeginSystem();
         var core = ActivatorUtilities.CreateInstance<TileOperationExecutionCore>(scope.ServiceProvider, NullLogger.Instance, 100);
 
@@ -229,7 +232,7 @@ public sealed partial class ExportEndpointTests(ExportEndpointTests.ExportHost h
             CompletedAt = null
         }, request, scope.ServiceProvider, CancellationToken.None);
 
-        replayed.Status.Should().Be(pointerMoved ? OperationStatus.Failed : OperationStatus.Completed);
+        replayed.Status.Should().Be(pointerMoved ? OperationStatus.Failed : OperationStatus.Completed, replayed.ErrorMessage);
         if (!pointerMoved)
         {
             replayed.PublishedExportVersion.Should().Be(original.PublishedExportVersion);

@@ -113,7 +113,9 @@ public sealed partial class ExportEndpointTests
     public async Task OpenExportSource_AuthorizedServiceWasReplaced_RefusesTheQueuedRequest()
     {
         const string serviceId = "svc-test-feature";
-        var original = _fixture.GetCurrentV2GraphSnapshot();
+        var services = _fixture.Services;
+        var graph = services.GetRequiredService<IMetadataV2GraphProvider>();
+        var original = await graph.GetCurrentAsync();
         var request = new TileOperationStartRequest
         {
             Operation = TileCacheExecutionSpecBuilder.ExportOperation,
@@ -130,8 +132,7 @@ public sealed partial class ExportEndpointTests
                 ? publication with { ServiceId = "svc-replacement" }
                 : publication).ToArray()
         });
-        var services = _fixture.Services;
-        var graph = services.GetRequiredService<IMetadataV2GraphProvider>();
+        (await graph.GetCurrentAsync()).Revision.Should().NotBe(original.Revision);
 
         var open = () => ExportLayerSource.OpenAsync(graph, services, request, CancellationToken.None);
 
@@ -142,12 +143,13 @@ public sealed partial class ExportEndpointTests
     {
         var services = _fixture.Services;
         var graph = services.GetRequiredService<IMetadataV2GraphProvider>();
+        var snapshot = await graph.GetCurrentAsync();
         var request = new TileOperationStartRequest
         {
             Operation = TileCacheExecutionSpecBuilder.ExportOperation,
             ServiceId = "svc-test-feature",
             LayerId = WebAppFixture.TestLayerId,
-            ExportMetadataRevision = _fixture.GetCurrentV2GraphSnapshot().Revision
+            ExportMetadataRevision = snapshot.Revision
         };
         var source = await ExportLayerSource.OpenAsync(graph, services, request, CancellationToken.None);
         var reader = await source.ResolveReaderAsync(graph, services, CancellationToken.None);
