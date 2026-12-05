@@ -654,7 +654,6 @@ internal static class ConfigurationValidationService
         "Security:ConnectionEncryption:Salt",
     ];
 
-
     private static readonly FrozenSet<string> _envOnlyPrefixes = new[]
         {
             "env"
