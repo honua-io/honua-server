@@ -247,7 +247,7 @@ internal static partial class SecureConnectionEndpoints
                 IConnectionDiagnosingDriver diagnosingDriver =>
                     await diagnosingDriver.DiagnoseConnectionAsync(connectionString, context.RequestAborted),
                 not null => ToOutcome(await driver.TestConnectionAsync(connectionString, context.RequestAborted)),
-                null => ToOutcome(await connectionTester.TestConnectionAsync(connectionString, context.RequestAborted)),
+                _ => ToOutcome(await connectionTester.TestConnectionAsync(connectionString, context.RequestAborted)),
             };
             var result = ToTestResult(Guid.Empty, request.Name, outcome);
 

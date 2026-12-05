@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Text.RegularExpressions;
 using Honua.Core.Features.AuditLog.Abstractions;
 using Honua.Core.Features.Import.ObjectStore;
 using Honua.Core.Features.ObjectStorage;
@@ -17,7 +18,7 @@ namespace Honua.Server.Features.Admin;
 
 // Routes that exist only for object storage connections. Create, update, delete, get, list and test
 // share the database connection routes through ObjectStorageConnectionDispatch.
-internal static class ObjectStorageConnectionEndpoints
+internal static partial class ObjectStorageConnectionEndpoints
 {
     internal const string StoreUnavailableMessage = "Object storage connections need the PostgreSQL configuration store.";
 
@@ -200,7 +201,8 @@ internal static class ObjectStorageConnectionEndpoints
         if (!Uri.TryCreate(options.QuickCreateTemplateUrl, UriKind.Absolute, out var template)
             || template.Scheme != Uri.UriSchemeHttps
             || string.IsNullOrWhiteSpace(options.TrustedPrincipalArn)
-            || InstallationId(options) is not { } installationId)
+            || InstallationId(options) is not { } installationId
+            || !TemplatePrefixPattern().IsMatch(setup.Prefix))
         {
             return null;
         }
@@ -227,6 +229,10 @@ internal static class ObjectStorageConnectionEndpoints
         var slug = bucket.Replace('.', '-');
         return slug[..Math.Min(MaxConnectionIdLength, slug.Length)];
     }
+
+    // The template's Prefix AllowedPattern; a folder it would refuse gets no link, and the role is created by hand.
+    [GeneratedRegex(@"^$|^[A-Za-z0-9!_.'()-][A-Za-z0-9!_.'()/-]{0,1022}/$", RegexOptions.CultureInvariant)]
+    private static partial Regex TemplatePrefixPattern();
 
     private static string? InstallationId(ObjectStorageConnectionOptions options)
         => Guid.TryParse(options.InstallationId, out var installationId) ? installationId.ToString("D") : null;

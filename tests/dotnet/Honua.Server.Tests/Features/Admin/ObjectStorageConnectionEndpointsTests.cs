@@ -210,6 +210,8 @@ public sealed class ObjectStorageConnectionEndpointsTests(ObjectStorageConnectio
 
         ObjectStorageConnectionEndpoints.QuickCreateUrl(noPrincipal, Setup("customer-imports", string.Empty)).Should().BeNull();
         ObjectStorageConnectionEndpoints.QuickCreateUrl(noInstallation, Setup("customer-imports", string.Empty)).Should().BeNull();
+        ObjectStorageConnectionEndpoints.QuickCreateUrl(ConfiguredOptions(), Setup("customer-imports", "survey data/")).Should().BeNull(
+            "the template refuses a prefix with a space");
     }
 
     [UnitTest]

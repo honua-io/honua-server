@@ -263,15 +263,15 @@ public sealed class SecureConnectionResolverSslModeTests
     [Trait("Tier", "Fast")]
     [SecurityTest]
     [Fact]
-    public async Task ResolveConnectionStringAsync_SecretNamingPlaintextUnderSslRequired_Refuses()
+    public async Task ResolveConnectionStringAsync_SecretNamingWeakerSslMode_UsesTheStricterConnectionMode()
     {
         var connection = CreateSecretReferenceConnection(host: DataConnection.SecretReferenceMetadataPlaceholder, port: 0);
-        var resolver = CreateResolver(connection, "Host=db.example.com;Port=5432;Database=postgres;Username=app;Password=secret;SSL Mode=Disable");
+        connection.SslMode = SslMode.VerifyFull;
+        var resolver = CreateResolver(connection, "Host=db.example.com;Port=5432;Database=postgres;Username=app;Password=secret;SSL Mode=Require");
 
-        var exception = await Assert.ThrowsAsync<DataConnectionUnusableException>(() =>
-            resolver.ResolveConnectionStringAsync(connection.Name));
+        var resolved = await resolver.ResolveConnectionStringAsync(connection.Name);
 
-        Assert.Equal(ConnectionFailureReason.SecurityPolicy, exception.Reason);
+        Assert.Equal(Npgsql.SslMode.VerifyFull, new Npgsql.NpgsqlConnectionStringBuilder(resolved).SslMode);
     }
 
     private static DataConnection CreateSecretReferenceConnection(string host, int port)

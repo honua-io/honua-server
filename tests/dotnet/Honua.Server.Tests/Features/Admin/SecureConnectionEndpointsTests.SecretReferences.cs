@@ -37,7 +37,8 @@ public partial class SecureConnectionEndpointsTests
         {
             using var client = localFixture.CreateClient(c => c.DefaultRequestHeaders.Add("X-API-Key", AdminPassword));
 
-            using var response = await client.PostAsync("/api/v1/admin/connections/test", SecretReferenceRequest("aws-format-draft"));
+            using var request = SecretReferenceRequest("aws-format-draft");
+            using var response = await client.PostAsync("/api/v1/admin/connections/test", request);
 
             var body = await response.Content.ReadAsStringAsync();
             response.StatusCode.Should().Be(HttpStatusCode.OK, body);
@@ -65,7 +66,8 @@ public partial class SecureConnectionEndpointsTests
             using var client = localFixture.CreateClient(c => c.DefaultRequestHeaders.Add("X-API-Key", AdminPassword));
             const string name = "unresolvable-secret-create";
 
-            using var response = await client.PostAsync("/api/v1/admin/connections", SecretReferenceRequest(name));
+            using var request = SecretReferenceRequest(name);
+            using var response = await client.PostAsync("/api/v1/admin/connections", request);
 
             var body = await response.Content.ReadAsStringAsync();
             response.StatusCode.Should().Be(HttpStatusCode.BadRequest, body);
@@ -92,8 +94,9 @@ public partial class SecureConnectionEndpointsTests
 
         var body = await response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable, body);
-        body.Should().Contain(ConnectionFailureDescriptions.Message(ConnectionFailureReason.CredentialsUnreadable))
-            .And.NotContain("HONUA_TEST_UNSET_CONNECTION");
+        using var problem = JsonDocument.Parse(body);
+        problem.RootElement.GetProperty("detail").GetString().Should().Be(ConnectionFailureDescriptions.Message(ConnectionFailureReason.CredentialsUnreadable));
+        body.Should().NotContain("HONUA_TEST_UNSET_CONNECTION");
     }
 
     [IntegrationTest]
