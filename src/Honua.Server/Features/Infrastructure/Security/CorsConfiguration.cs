@@ -22,7 +22,7 @@ public static class CorsConfiguration
     private static readonly string[] DefaultAllowedHeaders =
     [
         "X-Honua-CSRF", "Content-Type", "Authorization", "X-Esri-Authorization", "X-API-Key", "X-Correlation-ID",
-        "X-Grpc-Web", "X-User-Agent", "Range", "If-Range",
+        "X-Grpc-Web", "X-User-Agent", "Grpc-Timeout", "Cache-Control", "Pragma", "Range", "If-Range",
         "If-Match", "If-None-Match", "If-Modified-Since", "If-Unmodified-Since",
         "Prefer", "X-Honua-Embed-Key", "MCP-Protocol-Version", "Mcp-Method", "Mcp-Name", "Mcp-Session-Id",
         "Idempotency-Key"
@@ -58,6 +58,7 @@ public static class CorsConfiguration
             CorsLog.DevelopmentCorsDisabledInHostedEnvironment(bootstrapLoggerFactory.CreateLogger(LoggerCategory));
         }
 
+        ThrowIfUnsupportedOriginsConfigured(configuration);
         services.AddCors();
         services.Replace(ServiceDescriptor.Singleton<ICorsPolicyProvider>(provider =>
             new RuntimeCorsPolicyProvider(provider.GetRequiredService<IOptions<CorsOptions>>(), configuration)));
@@ -124,6 +125,24 @@ public static class CorsConfiguration
                 ConfigureEmbedPolicy(policy, configuration);
             });
         });
+    }
+
+    private static void ThrowIfUnsupportedOriginsConfigured(IConfiguration configuration)
+    {
+        var settings = ConfiguredProductionSettings(configuration);
+        var refusals = settings.AllowedOrigins
+            .Where(origin => !string.IsNullOrWhiteSpace(origin))
+            .Select(origin => settings.AllowCredentials
+                ? DescribeUnsupportedCredentialedOrigin(origin.Trim())
+                : DescribeUnsupportedOrigin(origin.Trim()))
+            .OfType<string>()
+            .ToArray();
+        if (refusals.Length > 0)
+        {
+            throw new InvalidOperationException(
+                "Cors:AllowedOrigins and HONUA_ADMIN_UI_CORS_ORIGINS contain origins the server cannot match: "
+                + string.Join(" ", refusals));
+        }
     }
 
     private static void ConfigureProductionPolicy(CorsPolicyBuilder policy, IConfiguration configuration)
@@ -382,7 +401,7 @@ public static class CorsConfiguration
             hostSuffix = allowedOrigin[2..];
         }
 
-        if (string.IsNullOrWhiteSpace(hostSuffix) || hostSuffix.Contains('/', StringComparison.Ordinal))
+        if (string.IsNullOrWhiteSpace(hostSuffix) || hostSuffix.IndexOfAny(['/', ':', '*']) >= 0)
         {
             return false;
         }

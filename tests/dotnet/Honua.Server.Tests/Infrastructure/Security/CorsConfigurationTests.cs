@@ -10,6 +10,8 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 
 namespace Honua.Server.Tests.Infrastructure.Security;
 
@@ -146,6 +148,28 @@ public sealed class CorsConfigurationTests
     }
 
     [UnitTheory]
+    [InlineData("content-type,x-grpc-web,x-user-agent,grpc-timeout,x-api-key")]
+    [InlineData("content-type,x-grpc-web,cache-control,pragma")]
+    public async Task ProductionPolicy_GrpcWebPreflightFromConfiguredOrigin_AllowsTheOrigin(string requestHeaders)
+    {
+        const string origin = "https://app.example.com";
+        var policy = await ResolvePolicyAsync(
+            CorsConfiguration.ProductionPolicy,
+            isDevelopment: false,
+            new Dictionary<string, string?> { ["Cors:AllowedOrigins:0"] = origin });
+        var context = new DefaultHttpContext();
+        context.Request.Method = HttpMethods.Options;
+        context.Request.Headers.Origin = origin;
+        context.Request.Headers.AccessControlRequestMethod = HttpMethods.Post;
+        context.Request.Headers.AccessControlRequestHeaders = requestHeaders;
+        var corsService = new CorsService(Options.Create(new CorsOptions()), NullLoggerFactory.Instance);
+
+        corsService.ApplyResult(corsService.EvaluatePolicy(context, policy), context.Response);
+
+        Assert.Equal(origin, context.Response.Headers.AccessControlAllowOrigin.ToString());
+    }
+
+    [UnitTheory]
     [InlineData("https://console.example.com", true)]
     [InlineData("https://other.example.com", false)]
     [InlineData("https://console.example.com:8443", false)]
@@ -155,12 +179,58 @@ public sealed class CorsConfigurationTests
         var policy = await ResolvePolicyAsync(CorsConfiguration.ProductionPolicy, false,
             new Dictionary<string, string?>
             {
-                ["Cors:AllowedOrigins:0"] = "https://*.example.com",
-                ["Cors:AllowedOrigins:1"] = "https://console.example.com",
+                ["Cors:AllowedOrigins:0"] = "https://console.example.com",
                 ["Cors:AllowCredentials"] = "true"
             });
         Assert.True(policy.SupportsCredentials);
         Assert.Equal(allowed, policy.IsOriginAllowed(origin));
+    }
+
+    [UnitTheory]
+    [InlineData("https://*.example.com", "true")]
+    [InlineData("*", "false")]
+    [InlineData("https://*.example.com:8443", "false")]
+    [InlineData("https://app.*.example.com", "false")]
+    [InlineData("https://app.example.com/path", "false")]
+    public void AddCorsPolicies_UnsupportedAllowedOrigin_RefusesToStart(string allowedOrigin, string allowCredentials)
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Cors:AllowedOrigins:0"] = allowedOrigin,
+                ["Cors:AllowCredentials"] = allowCredentials
+            })
+            .Build();
+
+        var register = () => new ServiceCollection().AddCorsPolicies(configuration, new TestWebHostEnvironment());
+
+        var refusal = Assert.Throws<InvalidOperationException>(register);
+        Assert.Contains(allowedOrigin, refusal.Message, StringComparison.Ordinal);
+    }
+
+    [UnitTest]
+    public void AddCorsPolicies_UnsupportedAdminUiOrigin_RefusesToStart()
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["HONUA_ADMIN_UI_CORS_ORIGINS"] = "https://console.example.com,*"
+            })
+            .Build();
+
+        var register = () => new ServiceCollection().AddCorsPolicies(configuration, new TestWebHostEnvironment());
+
+        Assert.Throws<InvalidOperationException>(register);
+    }
+
+    [UnitTest]
+    public async Task ProductionPolicy_SubdomainWildcardWithoutCredentials_AllowsSubdomainsOnly()
+    {
+        var policy = await ResolvePolicyAsync(CorsConfiguration.ProductionPolicy, false,
+            new Dictionary<string, string?> { ["Cors:AllowedOrigins:0"] = "https://*.example.com" });
+
+        Assert.True(policy.IsOriginAllowed("https://maps.example.com"));
+        Assert.False(policy.IsOriginAllowed("https://example.com"));
     }
 
     [UnitTest]
