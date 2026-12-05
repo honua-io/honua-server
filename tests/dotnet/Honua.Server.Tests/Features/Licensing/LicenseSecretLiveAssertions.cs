@@ -15,7 +15,7 @@ internal static class LicenseSecretLiveAssertions
         ILicenseContentSecretResolver resolver, string secretRef, KeyValuePair<string, string> trustedKey)
     {
         resolver.CanResolve(secretRef).Should().BeTrue();
-        var service = new FileBackedLicenseService(
+        using var service = new FileBackedLicenseService(
             Options.Create(new LicenseOptions
             {
                 LicenseContentSecretRef = secretRef,

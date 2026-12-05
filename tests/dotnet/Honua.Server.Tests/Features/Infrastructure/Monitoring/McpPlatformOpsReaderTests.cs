@@ -121,7 +121,14 @@ public sealed class McpPlatformOpsReaderIntegrationTests
         var signer = new StudioAiTranscriptSigner(Options.Create(signingOptions), TimeProvider.System, managedKey);
         var provenance = (await signer.SignAsync(
             new StudioAiTranscriptSigner.SigningKey("candidate-key", managedKey.PublicKey),
-            request, "anthropic", "claude-sonnet-4-5", events, default))!;
+            new StudioAiTranscriptSigner.TranscriptInput
+            {
+                Request = request,
+                Provider = "anthropic",
+                Model = "claude-sonnet-4-5",
+                Events = events,
+            },
+            default))!;
 
         var signedBytes = Convert.FromBase64String(provenance.CanonicalTranscript);
         LocalMlDsaSigningKey.Verify(managedKey.PublicKey, signedBytes, Convert.FromBase64String(provenance.Signature))
