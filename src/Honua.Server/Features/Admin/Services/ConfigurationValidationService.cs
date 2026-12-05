@@ -366,9 +366,10 @@ internal static class ConfigurationValidationService
             errors.Add("HONUA_ADMIN_PASSWORD is set to a known placeholder value. Please set a strong, unique password before deploying to production.");
         }
 
-        if (password.Length < 12)
+        if (!AdminPasswordValidation.IsAwsSecretsManagerReference(password)
+            && AdminPasswordValidation.ComplexityViolation(password) is { } violation)
         {
-            errors.Add("HONUA_ADMIN_PASSWORD must be at least 12 characters long in production.");
+            errors.Add(violation);
         }
     }
 

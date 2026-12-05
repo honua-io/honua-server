@@ -7,13 +7,18 @@ description: "Honua is configured entirely through environment variables (or the
 
 Honua is configured entirely through environment variables (or the equivalent `appsettings.json` keys). Nested configuration sections use the double-underscore convention: `Cache__Enabled` binds to `Cache:Enabled`. Defaults below are the compiled/shipped defaults; `.env.example`, `.env.docker.example`, and `.env.production.example` in the repository root are ready-to-copy templates. Runtime configuration metadata is also served at `GET /api/v1/admin/config`.
 
-**Required variables**
+## Production startup requirements
 
-| Variable | Required when |
+Outside Development and Test the server checks these settings before it serves anything, and refuses to start when one is missing or invalid. The error names the setting.
+
+| Setting | Requirement |
 | --- | --- |
-| `ConnectionStrings__DefaultConnection` | Always (PostgreSQL provider, the default). |
-| `HONUA_ADMIN_PASSWORD` | Production — admin endpoints refuse to operate without it. |
-| `Security__ConnectionEncryption__MasterKey` | Non-development environments — startup fails without it. Encrypts stored data-connection credentials (minimum 32 characters); in Development, registering a data connection fails until it is set. |
+| `ConnectionStrings__DefaultConnection` | Required with the PostgreSQL/PostGIS primary (the default). Without it startup is refused (`ConnectionStrings__DefaultConnection is required`); migrations are not skipped. |
+| Operation key ring | Required whenever a database is configured, because the key ring is stored in that database: mount a PKCS#12 certificate and set `Operations__SecretChannel__KeyRingCertificatePath` (or `Operations__SecretChannel__KeyRingCertificatePkcs12` to a Secrets Manager reference for the bundle), or set `Operations__SecretChannel__KeyRingSecret` to a random secret of at least 43 characters kept outside the database. Reuse the same value on every start: it cannot be rotated or regenerated. |
+| `Security__ConnectionEncryption__MasterKey` | Required outside Development, at least 32 characters. Encrypts stored data-connection credentials; in Development, registering a data connection fails until it is set. |
+| `HONUA_ADMIN_PASSWORD` | Required unless OIDC sign-in is configured (`Oidc__Enabled=true` with a fully configured provider). When set, it must be at least 16 characters with uppercase, lowercase, a digit and a special character. An `aws:secretsmanager:` reference is resolved and the resolved value is checked. |
+| Example secrets | Any secret set to a value shipped in this repository's examples (admin password, connection master key and salt, connection-string passwords, key-ring certificate password, OIDC signing key) is refused as a placeholder. |
+| `HONUA_DEV_AUTH` | Must be unset. |
 
 ## Settings document
 

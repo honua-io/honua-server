@@ -54,8 +54,9 @@ Production pilots need these prerequisites before traffic is routed:
 |---|---|
 | PostGIS | PostgreSQL with PostGIS enabled, reachable from every Honua replica. |
 | `ConnectionStrings__DefaultConnection` | Primary PostGIS connection string. Migrations run at startup unless `HONUA_SKIP_MIGRATIONS=true`; do not skip them for a new pilot. |
-| `HONUA_ADMIN_PASSWORD` | Strong admin secret delivered through the platform secret store. Admin endpoints refuse to operate without it in production. |
-| `Security__ConnectionEncryption__MasterKey` | 32+ character secret when storing encrypted connection credentials. |
+| `HONUA_ADMIN_PASSWORD` | Admin secret delivered through the platform secret store. Startup is refused without it unless OIDC sign-in is configured. |
+| `Security__ConnectionEncryption__MasterKey` | 32+ character secret. Startup is refused without it outside Development. |
+| Operation key ring | `Operations__SecretChannel__KeyRingCertificatePath` or `Operations__SecretChannel__KeyRingSecret`; startup is refused without one when a database is configured. See [Production startup requirements](../../reference/configuration/environment-variables.md#production-startup-requirements). |
 | `Metadata__Environment` | Stable environment id for this deployment, for example `dev`, `staging`, or `prod`. Defaults to `default` if unset. |
 | Durable job prerequisites | All participating replicas and compatible workers must reach the shared system PostgreSQL database. Retain output artifacts in storage accessible to the workers and clients that need them. |
 
