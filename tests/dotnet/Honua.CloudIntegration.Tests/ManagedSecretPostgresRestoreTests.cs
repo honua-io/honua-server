@@ -10,6 +10,8 @@ using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Operations.Abstractions;
 using Honua.Core.Features.Operations.Domain;
+using Honua.Infrastructure.Security;
+using Honua.Server.Features.ControlPlane.ComposeExecutor;
 using Honua.Server.Features.Infrastructure.Configuration;
 using Honua.Server.Features.Infrastructure.SecurityState;
 using Honua.Server.Features.Operations;
@@ -28,6 +30,8 @@ public sealed class ManagedSecretPostgresRestoreTests(LocalSubstratePostgresFixt
 {
     private static readonly ConfigurationCollection<string> _configuration =
         new("managed-secret-restore-test", ManagedSecretRestoreJsonContext.Default.String);
+    private static readonly SecurityTokenKind[] _bearerKinds =
+        [SecurityTokenKind.AdminSession, SecurityTokenKind.PortalRefreshToken, SecurityTokenKind.JobToken, SecurityTokenKind.TemporaryFile];
 
     [SkippableFact]
     public async Task Restore_IndependentDumpsAndRotatedWrappingKeys_RequireOriginalCustody()
@@ -109,6 +113,7 @@ public sealed class ManagedSecretPostgresRestoreTests(LocalSubstratePostgresFixt
             DELETE FROM honua.configuration_documents;
             DELETE FROM honua.configuration_document_revisions;
             DELETE FROM honua.data_connections;
+            DELETE FROM honua.security_tokens;
             DELETE FROM honua.data_protection_keys
                 WHERE key_sequence = (SELECT min(key_sequence) FROM honua.data_protection_keys);
             """);
@@ -156,6 +161,7 @@ public sealed class ManagedSecretPostgresRestoreTests(LocalSubstratePostgresFixt
         services.AddSingleton(_ => new ManagedConnectionEncryptionService(keys.Connections));
         services.AddSingleton<PostgresConfigurationDocuments>();
         services.AddSingleton<PostgresOperationSecretStore>();
+        services.AddSingleton<PostgresSecurityTokenStore>();
         return services.BuildServiceProvider();
     }
 
@@ -164,6 +170,7 @@ public sealed class ManagedSecretPostgresRestoreTests(LocalSubstratePostgresFixt
         var sample = new RestoreSample(suffix, Guid.NewGuid());
         await WriteSavedConnectionAsync(services, sample);
         await WriteExecutionJobAsync(services.GetRequiredService<PostgresExecutionJobStore>(), sample);
+        await WriteCredentialsAsync(services.GetRequiredService<PostgresSecurityTokenStore>(), suffix);
 
         var documents = services.GetRequiredService<PostgresConfigurationDocuments>();
         (await documents.WriteAsync(_configuration, new(suffix, 0, sample.ConfigValue), CancellationToken.None))
@@ -227,6 +234,7 @@ public sealed class ManagedSecretPostgresRestoreTests(LocalSubstratePostgresFixt
         var config = reader.GetRequiredService<PostgresConfigurationDocuments>();
         var secrets = reader.GetRequiredService<PostgresOperationSecretStore>();
         var jobs = reader.GetRequiredService<PostgresExecutionJobStore>();
+        await VerifyRestoredCredentialsAsync(reader, samples);
         foreach (var sample in samples)
         {
             await using var command = dataSource.CreateCommand("""
@@ -250,6 +258,48 @@ public sealed class ManagedSecretPostgresRestoreTests(LocalSubstratePostgresFixt
         }
     }
 
+    private static async Task WriteCredentialsAsync(PostgresSecurityTokenStore store, string suffix)
+    {
+        foreach (var kind in _bearerKinds.Append(SecurityTokenKind.PortalPrincipalRevocation))
+        {
+            await store.StoreAsync(new SecurityTokenKey(kind, suffix), "restore-credential"u8.ToArray(),
+                TimeSpan.FromHours(1), CancellationToken.None);
+        }
+    }
+
+    private static async Task VerifyRestoredCredentialsAsync(IServiceProvider services, RestoreSample[] samples)
+    {
+        var store = services.GetRequiredService<PostgresSecurityTokenStore>();
+        var handles = samples
+            .SelectMany(static sample => _bearerKinds.Select(kind => new SecurityTokenKey(kind, sample.Suffix)))
+            .ToArray();
+        foreach (var handle in handles)
+        {
+            await AssertCredentialPresentAsync(store, handle);
+        }
+
+        var commands = new RestoreCredentialCommands(services.GetRequiredService<JobStoreDatabase>().Schema);
+        await using var scrub = services.GetRequiredService<NpgsqlDataSource>().CreateCommand(commands.DeleteSql);
+        await scrub.ExecuteNonQueryAsync();
+
+        foreach (var handle in handles)
+        {
+            (await store.FindAsync(handle, CancellationToken.None)).Should().BeNull();
+        }
+
+        foreach (var sample in samples)
+        {
+            await AssertCredentialPresentAsync(store, new SecurityTokenKey(SecurityTokenKind.PortalPrincipalRevocation, sample.Suffix));
+        }
+    }
+
+    private static async Task AssertCredentialPresentAsync(PostgresSecurityTokenStore store, SecurityTokenKey key)
+    {
+        var restored = await store.FindAsync(key, CancellationToken.None);
+        restored.Should().NotBeNull();
+        restored!.Payload.Should().Equal("restore-credential"u8.ToArray());
+    }
+
     private static async Task AssertRefusedAsync(
         string destination, WrappingKeys keys, string step)
     {
@@ -269,6 +319,7 @@ public sealed class ManagedSecretPostgresRestoreTests(LocalSubstratePostgresFixt
             UNION ALL SELECT count(*) FROM honua.configuration_documents
             UNION ALL SELECT count(*) FROM honua.operation_secrets
             UNION ALL SELECT count(*) FROM honua.execution_jobs
+            UNION ALL SELECT count(*) FROM honua.security_tokens
             """);
         await using var rows = await command.ExecuteReaderAsync();
         var counts = new List<long>();
