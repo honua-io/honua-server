@@ -24,12 +24,26 @@ internal sealed class UnreadableSourceFeatures(ImportLimits limits)
         IAsyncEnumerable<IFeature> features,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
-        await foreach (var feature in features.WithCancellation(cancellationToken))
+        await using var enumerator = features.GetAsyncEnumerator(cancellationToken);
+        while (await MoveNextKeepingSkippedAsync(enumerator))
         {
-            if (!Skip(feature))
+            if (!Skip(enumerator.Current))
             {
-                yield return feature;
+                yield return enumerator.Current;
             }
+        }
+    }
+
+    // A parse error that ends the file still fails the import, but the features skipped before it stay reported.
+    private async ValueTask<bool> MoveNextKeepingSkippedAsync(IAsyncEnumerator<IFeature> enumerator)
+    {
+        try
+        {
+            return await enumerator.MoveNextAsync();
+        }
+        catch (Exception exception) when (Count > 0 && StreamingFileImportService.IsUnreadableSource(exception))
+        {
+            throw new UnreadableSourceAfterSkippedFeaturesException(exception, Warning()!, [.. Issues()]);
         }
     }
 

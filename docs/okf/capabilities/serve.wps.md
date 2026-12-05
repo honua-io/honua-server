@@ -19,7 +19,7 @@ Submit and poll processes through OGC WPS 2.0 (GetCapabilities, DescribeProcess,
 | Status | preview |
 | Surface maturity | 3 preview |
 | Registry entries | 3 |
-| Proving tests | 31 |
+| Proving tests | 37 |
 
 The facts above come from the server's capability registry and capability matrix, which are generated from the server's own route catalog and test evidence rather than from prose.
 
