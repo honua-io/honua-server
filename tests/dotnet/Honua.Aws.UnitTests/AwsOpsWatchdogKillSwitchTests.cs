@@ -16,19 +16,32 @@ public sealed class AwsOpsWatchdogKillSwitchTests
 {
     private const string ParameterName = "/honua/example/watchdog/mode";
 
-    [UnitTest]
-    public async Task SuspendAsync_UsesOnlyConfiguredParameterAndDisablesActions()
+    [UnitTheory]
+    [InlineData("Act")]
+    [InlineData("NotifyOnly")]
+    public async Task SuspendAsync_UsesOnlyConfiguredParameterAndKeepsProbing(string resumeMode)
     {
         var requests = new List<PutParameterRequest>();
-        var watchdog = Watchdog(requests, "Act");
+        var watchdog = Watchdog(requests, resumeMode);
 
         await watchdog.SuspendAsync(CancellationToken.None);
 
         var request = Assert.Single(requests);
         Assert.Equal(ParameterName, request.Name);
-        Assert.Equal("Off", request.Value);
+        Assert.Equal("NotifyOnly", request.Value);
         Assert.Equal(ParameterType.String, request.Type);
         Assert.True(request.Overwrite);
+    }
+
+    [UnitTest]
+    public async Task SuspendAsync_WatchdogConfiguredOff_StaysOff()
+    {
+        var requests = new List<PutParameterRequest>();
+        var watchdog = Watchdog(requests, "Off");
+
+        await watchdog.SuspendAsync(CancellationToken.None);
+
+        Assert.Equal("Off", Assert.Single(requests).Value);
     }
 
     [UnitTheory]

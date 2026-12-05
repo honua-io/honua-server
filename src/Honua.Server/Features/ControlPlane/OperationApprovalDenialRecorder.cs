@@ -13,7 +13,10 @@ internal enum OperationApprovalDenialReason
     HumanSessionRequired,
     EvidenceInvalid,
     CurrentAuthority,
-    SecondApproverRequired
+    SecondApproverRequired,
+    ActorIdentityMissing,
+    TenantMismatch,
+    NotAwaitingApproval
 }
 
 internal enum OperationApprovalDecision
@@ -59,10 +62,12 @@ internal static class OperationApprovalDenialRecorder
 {
     internal const string UnavailableMessage = "The approval decision audit is unavailable.";
 
-    public static OperationApprovalDenialReason HumanApprovalReason(Exception exception)
-        => exception is SecondApproverRequiredException
-            ? OperationApprovalDenialReason.SecondApproverRequired
-            : OperationApprovalDenialReason.HumanSessionRequired;
+    public static OperationApprovalDenialReason HumanApprovalReason(Exception exception) => exception switch
+    {
+        SecondApproverRequiredException => OperationApprovalDenialReason.SecondApproverRequired,
+        HumanApprovalRefusedException refused => refused.Reason,
+        _ => OperationApprovalDenialReason.HumanSessionRequired,
+    };
 
     public static async Task RecordAsync(
         IServiceScopeFactory scopeFactory,
@@ -77,6 +82,9 @@ internal static class OperationApprovalDenialRecorder
             OperationApprovalDenialReason.SecondApproverRequired => "second_approver_required",
             OperationApprovalDenialReason.EvidenceInvalid => "evidence_invalid",
             OperationApprovalDenialReason.CurrentAuthority => "current_authority",
+            OperationApprovalDenialReason.ActorIdentityMissing => "actor_identity_missing",
+            OperationApprovalDenialReason.TenantMismatch => "tenant_mismatch",
+            OperationApprovalDenialReason.NotAwaitingApproval => "not_awaiting_approval",
             _ => throw new ArgumentOutOfRangeException(nameof(denial), reason, "Unknown approval denial reason.")
         };
         var decisionCode = decision switch
@@ -96,7 +104,7 @@ internal static class OperationApprovalDenialRecorder
                 Timestamp = DateTimeOffset.UtcNow,
                 EventType = AuditEventType.AdminAction,
                 Actor = actor,
-                ActorType = AuditActorType.UserId,
+                ActorType = actor == AuditEvent.AnonymousActor ? AuditActorType.Anonymous : AuditActorType.UserId,
                 ActorAgent = context is null ? null : AuditContextResolver.ResolveAgent(context),
                 ResourceType = subject.ResourceType,
                 ResourceId = subject.ResourceId,

@@ -35,6 +35,16 @@ internal sealed partial class PostgresStorageMappedFeatureReader
 
     private const int MaxAutomaticSerialCountLimit = 100;
 
+    private const string DisableCountJitSettings = "SELECT pg_catalog.set_config('jit', 'off', true)";
+
+    // Each policy needs its own prepared plan on a shared pooled backend.
+    private static readonly ScopedPlannerStatement CountPlanWithoutJit = new(DisableCountJitSettings, "SELECT ALL");
+    private static readonly ScopedPlannerStatement SerialCountPlan = new(
+        SerialSpatialPlanSettings, "SELECT ALL /* honua:serial-source-count */");
+    private static readonly ScopedPlannerStatement SerialCountPlanWithoutJit = new(
+        DisableCountJitSettings + ", pg_catalog.set_config('max_parallel_workers_per_gather', '0', true)",
+        "SELECT ALL /* honua:serial-jit-off-source-count */");
+
     private bool CanUseScopedSourceSpatialCount(FeatureQuery query) =>
         _mapping.IsSourceBacked &&
         _geometryColumn != null &&
@@ -63,10 +73,13 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         var disableJit = ShouldDisableJitForSpatialCount(query);
         if (connection.Transaction is null && (useSerialPlan || disableJit))
         {
-            await using var batch = useSerialPlan
-                ? CreateSerialSourceSpatialCountBatch(connection, sql, disableJit)
-                : CreateScopedPlannerReadBatch(connection, sql,
-                    "SELECT pg_catalog.set_config('jit', 'off', true)");
+            var plan = (useSerialPlan, disableJit) switch
+            {
+                (true, true) => SerialCountPlanWithoutJit,
+                (true, false) => SerialCountPlan,
+                _ => CountPlanWithoutJit
+            };
+            await using var batch = CreateScopedPlannerReadBatch(connection, sql, plan);
             return await ReadBatchCountAsync(batch, options.CancellationToken).ConfigureAwait(false);
         }
 
@@ -95,25 +108,5 @@ internal sealed partial class PostgresStorageMappedFeatureReader
                 .ConfigureAwait(false);
             throw;
         }
-    }
-
-    private static NpgsqlBatch CreateSerialSourceSpatialCountBatch(
-        NpgsqlConnection connection, SqlBuilder sql, bool disableJit)
-    {
-        // Both settings must execute before the count is bound/planned, within
-        // the same implicit transaction. A single setting SELECT keeps the count
-        // at the second result regardless of which independent options are on.
-        var settingSql = disableJit
-            ? "SELECT pg_catalog.set_config('jit', 'off', true), " +
-              "pg_catalog.set_config('max_parallel_workers_per_gather', '0', true)"
-            : "SELECT pg_catalog.set_config('max_parallel_workers_per_gather', '0', true)";
-        var batch = CreateScopedPlannerReadBatch(connection, sql, settingSql);
-        var queryCommand = batch.BatchCommands[^1];
-        // Each policy needs its own generic plan, even on a shared pooled backend.
-        // Fixed trusted markers preserve the validated SELECT and its parameters.
-        var policyTag = disableJit ? "serial-jit-off-source-count" : "serial-source-count";
-        queryCommand.CommandText = $"SELECT ALL /* honua:{policyTag} */" +
-            queryCommand.CommandText["SELECT ALL".Length..];
-        return batch;
     }
 }

@@ -149,7 +149,11 @@ refused until the canonical migration or schema verification succeeds. Permanent
 database incompatibility or migration failures still require operator action.
 An explicit `HONUA_DB_DEGRADED_START` or
 `Database__StartupResilience__DegradedStartEnabled` setting takes precedence;
-Production container defaults retain fail-fast behavior unless opted in. If
+Production container defaults retain fail-fast behavior unless opted in. A
+fail-fast start still waits for a database that refuses connections or is still
+starting up: it retries with backoff, logging each attempt, for up to
+`Database__StartupResilience__DatabaseStartingWait` (default 60 seconds), then
+twice more within about 1.5 seconds, before it stops. Authentication failures and a missing PostGIS extension stop it at once. If
 background migrations are disabled, recovery verifies the externally prepared
 schema rather than assuming it is current. Docker health based on liveness is
 not evidence that Honua is ready: check `/healthz/ready` and its typed reason.

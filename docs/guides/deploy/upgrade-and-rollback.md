@@ -264,31 +264,25 @@ Single-instance Docker is not zero-downtime: pull the new tag, stop the old cont
 
 Run the target image once with `HONUA_MIGRATE_ONLY=true` before the serving replicas start, then serve with `HONUA_SKIP_MIGRATIONS=true`. The serving replicas verify the journal against their binary at startup and never migrate themselves, so a rolling update cannot race migrations. There is no mixed-version contract: unless that rollout has been qualified, drain and stop older servers and workers before running migrate-only, because startup checks cannot protect processes that are already running. Migrate-only records compatibility declarations for the runtime checks. Recovery to a previous image requires qualification of that specific image against the installed database; otherwise restore its matching backup before starting it. The same switch is accepted on the command line as `--HONUA_MIGRATE_ONLY=true`.
 
-### Upgrading a journal that stops at 091
-
-An August deployment whose `public.schema_versions` journal stops at migration 091 is not a pure expand upgrade to this build. Raster provider tables may already exist from before `Honua.Postgres.Migrations.001_CreateRasterTables.sql` joined the canonical journal.
-
-`MigrationSafetyClassifier` was re-run on this revision against the scripts that journal does not contain: the 49 server migrations from 092 through 136, and all 7 raster provider scripts (001 through 007). That is 56 scripts. 13 are `ContractAnnotated` and none are `ContractUnannotated`. The 13 are raster `001_CreateRasterTables`, server `094_CreateSavedMapCheckpointVersionRecovery`, `095_DeleteSavedMapOperationLogWithStudioDraft`, `102_WidenReplicaConflictTypeForDeleteDelete`, both `106_*` scripts, `108_FixLongImportIndexNames`, both `109_*` scripts, both `111_*` scripts, `115_AddDropImportStagingTable`, and `124_AttachFeatureChangeTriggerToHonuaFeatures`. Issue #6496 reported 15 `ContractAnnotated` scripts for revision `4709145`'s 52 pending scripts (092 through 133 plus raster 001 through 006) and listed these same names; that 15 was not reproduced on this revision. With the default `Database__MigrationSafety__ContractApplyPolicy=Gate`, these 13 need the one-shot `HONUA_APPROVE_CONTRACT_MIGRATIONS` nonce. Fresh installs are unaffected.
-
-Do this before serving replicas start:
-
-1. Run migrate-only, below. When contract scripts are pending it exits `5` and prints the nonce. Review those scripts, then re-run with `HONUA_APPROVE_CONTRACT_MIGRATIONS` set to that nonce. The raster root's script uses `CREATE TABLE IF NOT EXISTS`, so existing baseline tables are kept and then journaled as applied. Unset the nonce afterwards.
-2. Serve with `HONUA_SKIP_MIGRATIONS=true`.
-
-If a serving process with `HONUA_SKIP_MIGRATIONS=true` reaches the schema guard before that apply, and `raster_data`, `raster_statistics`, and `raster_tiles` already match the raster baseline's creation contract (columns, constraints, sequences, table properties, and the indexes that script creates), startup inserts `Honua.Postgres.Migrations.001_CreateRasterTables.sql` into `public.schema_versions` as an adoption. It does not execute the script, drop or recreate the tables, or report the script as a newly applied migration. A missing or partial raster schema is not adopted, and a baseline that does not match the creation contract is not adopted. Those stay floor failures: `MigrationNotApplied` when the baseline tables are absent (Lambda degraded start, readiness 503 `schema-floor`), and `SchemaExistsWithoutJournal` when migration-owned tables exist without a journal row. A schema-floor refusal other than `MigrationNotApplied` stops the process with exit code 1 and writes the refusal message. It does not abort the runtime. Adoption of the baseline does not apply the later contract scripts; those still need migrate-only and the nonce.
+Give the migration workload the deployment's PostgreSQL connection, both managed
+wrapping-key identifiers and a workload identity authorized to use both keys.
+For a manual Compose install, set the target image and use the same `dc`
+wrapper and service definition as the serving deployment. That carries its
+managed key settings and identity mounts into the migration container.
+[Compose upgrade instructions](docker-compose.md#upgrade--rollback).
 
 ```bash
-docker run --rm \
-  -e HONUA_MIGRATE_ONLY=true \
-  -e ConnectionStrings__DefaultConnection="$HONUA_DATABASE_CONNECTION" \
-  'ghcr.io/honua-io/honua-server:<target-tag>'
+dc stop honua
+dc pull honua
+dc run --rm --no-deps -e HONUA_MIGRATE_ONLY=true honua
 ```
 
 Migrate-only mode works the same way in the native-AOT and JIT images. It:
 
 - resolves `ConnectionStrings__DefaultConnection` exactly as serving startup does, including `aws:secretsmanager:`, `azure:keyvault:` and `env:` references and `HONUA_SETTINGS_DOCUMENT`;
-- runs the PostGIS preflight, then applies migrations through the same runner, with every `Database__MigrationSafety__*` gate in force: unannotated contract scripts are refused (`Enforce`), reviewed contract scripts on an existing database need their one-shot `HONUA_APPROVE_CONTRACT_MIGRATIONS` nonce (`ContractApplyPolicy=Gate`), and `BackupCommand` runs before them;
-- starts no HTTP listener, hosted or background service, worker, scheduler or alert dispatcher, and needs no licence, admin password or encryption key;
+- runs the PostGIS preflight and validates access to both managed wrapping keys before planning migrations in production. See [managed wrapping keys](configuration.md#managed-wrapping-keys).
+- applies migrations through the same runner, with every `Database__MigrationSafety__*` gate in force. `Enforce` refuses unannotated contract scripts. With `ContractApplyPolicy=Gate`, reviewed contract scripts on an existing database need their one-shot `HONUA_APPROVE_CONTRACT_MIGRATIONS` nonce. `BackupCommand` runs before them.
+- starts no HTTP listener, hosted or background service, worker, scheduler or alert dispatcher. A licence and admin password are unnecessary.
 - ignores `HONUA_SKIP_MIGRATIONS`, so it can share the serving replicas' environment;
 - refuses to run inside AWS Lambda, where a failed init is retried. Run it as a container task or Job.
 
@@ -311,7 +305,7 @@ Standard output carries one JSON line; logs go to standard error. The summary (`
 | Exit code | `code` | What to do |
 |---:|---|---|
 | `0` | `completed` | The journal is current. Start or roll the serving replicas. |
-| `2` | `invalid-configuration` | Fix the named setting: missing connection string, a provider other than PostgreSQL, a malformed switch, Lambda, or an execution-worker launch. |
+| `2` | `invalid-configuration` | Fix the configuration or launch mode reported in the summary. Check the PostgreSQL connection, managed wrapping-key settings and key access. |
 | `3` | `database-unavailable` | The database refused, timed out or ran out of connection slots. Retry once it is reachable. |
 | `4` | `database-incompatible` | PostGIS is missing or unsupported. Install or upgrade the extension. |
 | `5` | `contract-approval-required` | Review the scripts in `pendingScripts`, then re-run with `HONUA_APPROVE_CONTRACT_MIGRATIONS=<contractApproval.nonce>`. Unset it afterwards. |
@@ -323,6 +317,17 @@ Standard output carries one JSON line; logs go to standard error. The summary (`
 | `11` | `cancelled` | The run received SIGTERM or SIGINT. It stops before the next database step, never inside a script. |
 
 A contract-phase upgrade is therefore two runs. The first exits `5` and prints the nonce. After review, the second run with that nonce applies the scripts. Kubernetes and Compose recipes are in [Deploy on Kubernetes](kubernetes.md#run-migrations-as-a-pre-upgrade-job) and [Deploy with Docker Compose](docker-compose.md#upgrade--rollback).
+
+### Upgrading a journal that stops at 091
+
+For an August deployment whose `public.schema_versions` journal ends at migration
+091, use the recovery procedure for the release that owns that database. Start
+the managed-key release with a fresh installation. [Managed key custody](#managed-key-custody).
+
+Raster provider tables can predate the raster scripts' addition to the canonical
+journal. The corresponding schema guard adopts a complete raster baseline that
+matches its creation contract. The historical migration review identified
+contract-phase scripts among the pending server and raster migrations. [Historical migration review](https://github.com/honua-io/honua-server/issues/6496).
 
 ## Coordinated rollouts via the deploy API
 

@@ -407,12 +407,20 @@ undo a database migration or object-store write.
 
 To keep migrations out of the serving pods, run the target image once as a Job
 with `HONUA_MIGRATE_ONLY=true`, then upgrade the release with
-`HONUA_SKIP_MIGRATIONS=true`. The Job starts no listener and needs only the
-connection string. Every migration safety gate still applies. It exits `0` when
+`HONUA_SKIP_MIGRATIONS=true`. Give the Job the same PostgreSQL connection and access
+to the same two managed wrapping keys as the serving pods. Every migration safety
+gate still applies. The Job exits `0` when
 the journal is current and with a typed non-zero code when it refuses. See
 [Run migrations out of band](upgrade-and-rollback.md#run-migrations-out-of-band).
 
+This AWS KMS example uses the serving `honua-runtime` ServiceAccount with its EKS
+Pod Identity association. Set the two variables to the same immutable key ARNs
+used in the chart values. For Vault, provide the serving workload's Vault settings,
+trusted CA and projected JWT mount. See [managed wrapping keys](configuration.md#managed-wrapping-keys).
+
 ```bash
+: "${HONUA_KEY_RING_KEY_ARN:?Set the serving Data Protection key ARN}"
+: "${HONUA_CONNECTION_KEY_ARN:?Set the serving saved connection key ARN}"
 cat > honua-migrate-job.yaml <<EOF
 apiVersion: batch/v1
 kind: Job
@@ -424,27 +432,27 @@ spec:
   ttlSecondsAfterFinished: 86400
   template:
     spec:
+      serviceAccountName: honua-runtime
       restartPolicy: Never
       containers:
         - name: migrate
           image: ghcr.io/honua-io/honua-server@${HONUA_IMAGE_DIGEST}
           env:
+            - name: ASPNETCORE_ENVIRONMENT
+              value: "Production"
             - name: HONUA_MIGRATE_ONLY
               value: "true"
             - name: ConnectionStrings__DefaultConnection
               valueFrom:
                 secretKeyRef:
                   name: honua-runtime
-serviceAccount:
-  create: false
-  name: honua-runtime
-security:
-  managedKeys:
-    provider: AwsKms
-    aws:
-      keyRingKeyArn: arn:aws:kms:us-west-2:123456789012:key/11111111-1111-4111-8111-111111111111
-      connectionKeyArn: arn:aws:kms:us-west-2:123456789012:key/22222222-2222-4222-8222-222222222222
                   key: ConnectionStrings__DefaultConnection
+            - name: Operations__SecretChannel__KeyRingProvider
+              value: "AwsKms"
+            - name: Operations__SecretChannel__AwsKmsKeyArn
+              value: "${HONUA_KEY_RING_KEY_ARN}"
+            - name: Operations__SecretChannel__AwsKmsConnectionKeyArn
+              value: "${HONUA_CONNECTION_KEY_ARN}"
 EOF
 kubectl -n honua delete job honua-migrate --ignore-not-found
 kubectl -n honua apply -f honua-migrate-job.yaml

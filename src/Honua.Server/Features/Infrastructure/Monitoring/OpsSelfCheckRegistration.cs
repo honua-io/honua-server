@@ -3,6 +3,8 @@
 
 using Honua.ControlPlane;
 using Honua.ControlPlane.Security;
+using Honua.Core.Features.Alerts.Abstractions;
+using Honua.Core.Features.Alerts.Domain;
 using Honua.Infrastructure.Authentication;
 using Honua.Server.Features.Infrastructure.Configuration;
 using Microsoft.Extensions.Options;
@@ -18,7 +20,10 @@ internal static class OpsSelfCheckRegistration
             .ConfigurePrimaryHttpMessageHandler(PublicHealthCheckHttpHandler.Create);
         services.AddSingleton(sp => new OpsSelfCheckEnvironment(
             sp.GetService<ManagedKeyRingProtection>(),
-            OpsSelfCheckEnvironment.ReadVersion()));
+            OpsSelfCheckEnvironment.ReadVersion())
+        {
+            AlertSubscription = OpsNoticesUseOnlyTheAlertTopic(sp) ? sp.GetService<IAlertSubscriptionHealthReader>() : null,
+        });
         services.AddSingleton<IOpsSelfCheckSource>(sp => new OpsSelfCheckSource(
             sp.GetRequiredService<IHttpClientFactory>(),
             cancellationToken => ReadProvidersAsync(sp, cancellationToken),
@@ -28,6 +33,22 @@ internal static class OpsSelfCheckRegistration
         {
             services.AddHostedService<OpsSelfCheckSampler>();
         }
+    }
+
+    // When another channel also carries operations notices, an unconfirmed topic does not mean they reach nobody.
+    private static bool OpsNoticesUseOnlyTheAlertTopic(IServiceProvider services)
+    {
+        var ops = services.GetService<IOptions<AlertOptions>>()?.Value.Ops;
+        if (ops is not { Enabled: true })
+        {
+            return false;
+        }
+        var channels = ops.Channels
+            .Select(name => AlertChannelNames.TryParse(name, out var channel) ? channel : (AlertChannelType?)null)
+            .OfType<AlertChannelType>()
+            .Distinct()
+            .ToArray();
+        return channels is [AlertChannelType.AwsSns];
     }
 
     private static async Task<IReadOnlyList<OidcProviderRegistration>> ReadProvidersAsync(

@@ -174,16 +174,17 @@ internal static class MigrateOnlyCommand
             return;
         }
 
-        // 1. PostGIS preflight, with the same bounded transient retry as serving startup.
+        // 1. PostGIS preflight, with the same bounded retry as a fail-fast serving startup.
         var checker = services.GetRequiredService<IDatabaseCompatibilityChecker>();
         DatabaseCompatibilityResult compatibility;
         try
         {
             compatibility = await StartupDatabasePreflight.CheckWithBoundedRetryAsync(
-                checker,
-                connectionString,
-                StartupDatabasePreflight.TransientRetryDelays,
-                static (delay, token) => Task.Delay(delay, token),
+                token => checker.CheckCompatibilityAsync(connectionString, token),
+                new StartupPreflightRetry(
+                    StartupDatabasePreflight.TransientRetryDelays,
+                    DatabaseStartingWait(configuration),
+                    static (delay, token) => Task.Delay(delay, token)),
                 cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException and not OperationCanceledException)
@@ -339,6 +340,10 @@ internal static class MigrateOnlyCommand
         return phase + " failed (" + error.GetType().Name + ")" +
             (string.IsNullOrWhiteSpace(runnerMessage) || runnerMessage == error.Message ? "." : ": " + runnerMessage);
     }
+
+    private static TimeSpan DatabaseStartingWait(IConfiguration configuration)
+        => (configuration.GetSection(StartupResilienceOptions.SectionName).Get<StartupResilienceOptions>()
+            ?? new StartupResilienceOptions()).DatabaseStartingWait;
 
     private static string ResolveMetadataSchema(IConfiguration configuration)
     {
