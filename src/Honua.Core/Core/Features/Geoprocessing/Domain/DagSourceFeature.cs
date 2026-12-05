@@ -9,5 +9,7 @@ public sealed record DagSourceFeature
 {
     public string? GeometryGeoJson { get; init; }
 
+    public int? Srid { get; init; }
+
     public required IReadOnlyDictionary<string, object?> Attributes { get; init; }
 }

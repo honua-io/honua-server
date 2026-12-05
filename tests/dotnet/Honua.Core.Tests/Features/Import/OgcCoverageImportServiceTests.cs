@@ -247,9 +247,52 @@ public sealed class OgcCoverageImportServiceTests
 
         var record = result.Records.Should().ContainSingle().Subject;
         record.Action.Should().Be("failed");
-        record.ErrorMessage.Should().Be("Failed to download or import coverage.");
+        record.ErrorMessage.Should().Be("The source service answered HTTP 500 (InternalServerError).");
+        record.FailureKind.Should().Be(OgcCoverageFailureKinds.SourceUnavailable);
         handler.RequestCount.Should().Be(1);
     }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task ImportAsync_ApplyMode_RefusedConnection_IsASourceFailure()
+    {
+        using var handler = new CountingHandler(() => throw new HttpRequestException("Connection refused"));
+        var service = CreateService(handler, new Mock<IRasterImportService>(MockBehavior.Strict).Object);
+
+        var result = await service.ImportAsync(ApplyRequest("dem-tiff", timeoutSeconds: 120));
+
+        var record = result.Records.Should().ContainSingle().Subject;
+        record.FailureKind.Should().Be(OgcCoverageFailureKinds.SourceUnavailable);
+        record.ErrorMessage.Should().Be("The source service could not be reached or closed the connection.");
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task ImportAsync_ApplyMode_SourceTimeout_IsATimeoutFailure()
+    {
+        using var handler = new CountingHandler(() => throw new TaskCanceledException("timed out"));
+        var service = CreateService(handler, new Mock<IRasterImportService>(MockBehavior.Strict).Object);
+
+        var result = await service.ImportAsync(ApplyRequest("dem-tiff", timeoutSeconds: 7));
+
+        var record = result.Records.Should().ContainSingle().Subject;
+        record.FailureKind.Should().Be(OgcCoverageFailureKinds.SourceTimeout);
+        record.ErrorMessage.Should().Be("The source service did not answer within 7 seconds.");
+    }
+
+    private static OgcCoverageImportRequest ApplyRequest(string coverageId, int timeoutSeconds) => new()
+    {
+        ServiceType = "WCS",
+        ServiceUrl = ServiceUrl,
+        Inventory = BuildInventory(BuildGeoTiffResource(coverageId)),
+        Targets = new Dictionary<string, OgcCoverageImportTarget>(StringComparer.Ordinal)
+        {
+            [coverageId] = new OgcCoverageImportTarget { LayerId = 3 }
+        },
+        DryRun = false,
+        ApplyMode = true,
+        TimeoutSeconds = timeoutSeconds
+    };
 
     [Trait("Tier", "Fast")]
     [Fact]

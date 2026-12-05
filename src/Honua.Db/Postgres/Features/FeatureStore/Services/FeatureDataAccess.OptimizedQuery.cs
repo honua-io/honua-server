@@ -126,7 +126,7 @@ internal sealed partial class FeatureDataAccess
         var ordinals = FeatureRowOrdinals.Resolve(reader);
         var rowContext = new FeatureRowReadContext
         {
-            AttributesReader = new FeatureAttributeReadContext(),
+            AttributesReader = new FeatureAttributeReadContext(plan.Request.FeatureQuery.JsonFields),
             Ordinals = ordinals,
             TotalCountMode = plan.TotalCountMode
         };
@@ -164,7 +164,7 @@ internal sealed partial class FeatureDataAccess
 
         var rowContext = new FeatureRowReadContext
         {
-            AttributesReader = new FeatureAttributeReadContext(),
+            AttributesReader = new FeatureAttributeReadContext(request.FeatureQuery.JsonFields),
             Ordinals = FeatureRowOrdinals.Resolve(reader)
         };
         while (await reader.ReadAsync(cancellationToken))
