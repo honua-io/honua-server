@@ -127,11 +127,7 @@ internal sealed partial class OgcFeaturesQueryHandler
         RawPayloadContext context)
     {
         var propertyFields = ResolveRawPropertyFields(context.Resource);
-        var encodedPropertyFields = EncodePropertyNames(propertyFields);
-        var propertyLookup = propertyFields.Length > 0
-            ? new Dictionary<string, JsonElement>(propertyFields.Length, StringComparer.OrdinalIgnoreCase)
-            : null;
-        var schemaWriter = new SchemaPropertyWriter(propertyFields, encodedPropertyFields, propertyLookup);
+        var schemaWriter = new SchemaPropertyWriter(propertyFields, features.Length);
         var publicIdPropertyName = ResolveRawPublicIdPropertyName(context.Resource);
         var buffer = new ArrayBufferWriter<byte>(
             EstimateRawFeatureCollectionPayloadCapacity(features, propertyFields, context.Links));
@@ -163,11 +159,7 @@ internal sealed partial class OgcFeaturesQueryHandler
         RawPayloadContext context)
     {
         var propertyFields = ResolveRawPropertyFields(context.Resource);
-        var encodedPropertyFields = EncodePropertyNames(propertyFields);
-        var propertyLookup = propertyFields.Length > 0
-            ? new Dictionary<string, JsonElement>(propertyFields.Length, StringComparer.OrdinalIgnoreCase)
-            : null;
-        var schemaWriter = new SchemaPropertyWriter(propertyFields, encodedPropertyFields, propertyLookup);
+        var schemaWriter = new SchemaPropertyWriter(propertyFields, features.Length);
         var publicIdPropertyName = ResolveRawPublicIdPropertyName(context.Resource);
         var buffer = new ArrayBufferWriter<byte>(
             EstimateRawPointFeatureCollectionPayloadCapacity(features, propertyFields, context.Links));

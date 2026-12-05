@@ -177,6 +177,61 @@ public sealed class OgcFeaturesRawGeoJsonTests
         rawFeature.GetProperty("properties").TryGetProperty("internal_secret", out _).Should().BeFalse();
     }
 
+    [UnitTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void CreateRawCollection_ReorderedAndEscapedNames_WritesFirstMatchInSchemaOrder(bool pointWriter)
+    {
+        var properties = WriteRawProperties(pointWriter,
+            """{"Label":"a","category":"park"}""",
+            """{"category":"bay","Label":"b"}""",
+            """{"l\u0041bel":"first","Label":"second","CATEGORY":"road"}""",
+            """{"Label":null,"LABEL":"second","category":"trail"}""");
+
+        properties.Should().Equal(
+            """{"Label":"a","category":"park"}""",
+            """{"Label":"b","category":"bay"}""",
+            """{"Label":"first","category":"road"}""",
+            """{"Label":null,"category":"trail"}""");
+    }
+
+    [UnitTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void CreateRawCollection_SparseRows_WritesOnlyVisibleFieldsPresentInEachRow(bool pointWriter)
+    {
+        var properties = WriteRawProperties(pointWriter,
+            """{"Label":"a","category":"park"}""",
+            """{"unknown":"x","Secret":"hidden"}""",
+            null,
+            """{"category":"bay"}""",
+            """{"Label":"b"}""");
+
+        properties.Should().Equal(
+            """{"Label":"a","category":"park"}""",
+            "{}",
+            "{}",
+            """{"category":"bay"}""",
+            """{"Label":"b"}""");
+    }
+
+    private static string[] WriteRawProperties(bool pointWriter, params string?[] rows)
+    {
+        var resource = CreateResource(
+            new MetadataV2Field { Name = "Label", Type = MetadataV2FieldType.String },
+            new MetadataV2Field { Name = "Secret", Type = MetadataV2FieldType.String, Hidden = true });
+        var context = new OgcFeaturesQueryHandler.RawPayloadContext(resource, [], null);
+        var payload = pointWriter
+            ? OgcFeaturesQueryHandler.CreateRawPointFeatureCollectionPayload(
+                [.. rows.Select((row, id) => RawGeoServicesFeature.Create(id, row, 1, 2))], context)
+            : OgcFeaturesQueryHandler.CreateRawFeatureCollectionPayload(
+                [.. rows.Select((row, id) => RawGeoJsonFeature.Create(id, null, row))], context);
+
+        using var document = JsonDocument.Parse(payload.Bytes);
+        return document.RootElement.GetProperty("features").EnumerateArray()
+            .Select(feature => feature.GetProperty("properties").GetRawText()).ToArray();
+    }
+
     [UnitTest]
     public void CreateRawFeatureCollectionPayload_StablePrefixExcludesVolatileTimeStamp()
     {

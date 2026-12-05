@@ -6,6 +6,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Buffers;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using Honua.Core.Features.Caching;
 using Honua.Core.Features.FeatureStore.Abstractions;
@@ -1301,10 +1302,44 @@ internal sealed partial class OgcFeaturesQueryHandler(
         }
     }
 
-    private readonly record struct SchemaPropertyWriter(
-        string[] PropertyFields,
-        JsonEncodedText[] EncodedPropertyFields,
-        Dictionary<string, JsonElement>? Lookup);
+    private readonly struct SchemaPropertyWriter(string[] propertyFields, int featureCount)
+    {
+        private const int MaxCachedNameBytes = 256;
+
+        // On short pages the copies cost more than the repeated name allocations.
+        private readonly (string? Name, byte[]? RawName)[] _firstNamesByOrdinal =
+            featureCount > 2 && propertyFields.Length > 0 ? new (string?, byte[]?)[propertyFields.Length] : [];
+
+        public string[] PropertyFields { get; } = propertyFields;
+        public JsonEncodedText[] EncodedPropertyFields { get; } = EncodePropertyNames(propertyFields);
+        public Dictionary<string, JsonElement>? Lookup { get; } = propertyFields.Length == 0
+            ? null
+            : new(propertyFields.Length, StringComparer.OrdinalIgnoreCase);
+
+        public string GetPropertyName(JsonProperty property, int ordinal)
+        {
+            if (ordinal >= _firstNamesByOrdinal.Length)
+            {
+                return property.Name;
+            }
+
+            var rawName = JsonMarshal.GetRawUtf8PropertyName(property);
+            var (name, firstRawName) = _firstNamesByOrdinal[ordinal];
+            if (name is not null)
+            {
+                return rawName.SequenceEqual(firstRawName) ? name : property.Name;
+            }
+
+            name = property.Name;
+            if (rawName.Length <= MaxCachedNameBytes)
+            {
+                // Each row owns its JsonDocument. Keep a copy that survives disposal.
+                _firstNamesByOrdinal[ordinal] = (name, rawName.ToArray());
+            }
+
+            return name;
+        }
+    }
 
     private static void WriteSchemaProperties(
         Utf8JsonWriter writer,
@@ -1322,9 +1357,10 @@ internal sealed partial class OgcFeaturesQueryHandler(
         // TryAdd keeps the first occurrence of a duplicate-case property name,
         // matching the original scan's "first match wins" semantics.
         schema.Lookup.Clear();
+        var ordinal = 0;
         foreach (var candidate in propertiesElement.Value.EnumerateObject())
         {
-            schema.Lookup.TryAdd(candidate.Name, candidate.Value);
+            schema.Lookup.TryAdd(schema.GetPropertyName(candidate, ordinal++), candidate.Value);
         }
 
         for (var fieldIndex = 0; fieldIndex < schema.PropertyFields.Length; fieldIndex++)
