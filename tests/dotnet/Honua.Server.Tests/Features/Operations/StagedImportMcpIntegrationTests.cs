@@ -238,7 +238,7 @@ public sealed class StagedImportMcpIntegrationTests
     private static async Task<HttpClient> ReaderClientAsync(WebAppFixture fixture, HttpClient admin)
     {
         using var created = await admin.PostAsJsonAsync(
-            "/api/v1/admin/api-keys", new { name = $"reader-{Guid.NewGuid():N}", permissions = new[] { "read:layers" } });
+            "/api/v1/admin/api-keys", new { name = $"reader-{Guid.NewGuid():N}", permissions = new[] { "read:*" } });
         var body = await created.Content.ReadAsStringAsync();
         created.StatusCode.Should().Be(HttpStatusCode.Created, body);
         using var document = JsonDocument.Parse(body);

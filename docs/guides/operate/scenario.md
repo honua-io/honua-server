@@ -126,9 +126,11 @@ or last-success timestamps with response `generatedAt`.
 
 Stale, partial, unavailable, not-configured or backend-unverified evidence
 permits bounded diagnosis but **zero new proposals and zero new-change actuator calls**.
-The server re-evaluates the finding before routing;
-`evidencePostureNotActionable` is a blocked outcome, not an invitation to try
-another mutation tool. A new change requires a fresh complete observation.
+The server re-evaluates the finding before routing. Over MCP,
+`honua_propose_finding` then answers with an error that names the missing
+evidence and files nothing; the admin API returns the `Blocked` status with
+`evidencePostureNotActionable`. Neither is an invitation to try another
+mutation tool. A new change requires a fresh complete observation.
 
 This gate does not cancel deterministic recovery already authorized by a bound
 protection policy. After exposure, missing telemetry may itself trigger that

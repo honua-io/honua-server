@@ -94,12 +94,12 @@ public sealed class CandidatePackageCoverageAotCertificationTests(ITestOutputHel
         using var file = new ByteArrayContent(fixture);
         using var tableName = new StringContent("aot_smoke_geoparquet");
         using var targetSrid = new StringContent("4326");
-        using var overwrite = new StringContent("true");
+        using var overwrite = new StringContent("Replace");
         file.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
         upload.Add(file, "File", "aot-smoke.parquet");
         upload.Add(tableName, "TableName");
         upload.Add(targetSrid, "TargetSrid");
-        upload.Add(overwrite, "OverwriteExisting");
+        upload.Add(overwrite, "LoadMode");
 
         var body = await api.PostAsync("/api/v1/admin/import/upload", upload, HttpStatusCode.OK);
         var result = JsonNode.Parse(body)!;

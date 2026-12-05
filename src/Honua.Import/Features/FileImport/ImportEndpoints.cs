@@ -589,7 +589,7 @@ internal static partial class ImportEndpoints
             CoordinateEpoch = request.CoordinateEpoch,
             TargetSrid = request.TargetSrid,
             TargetSchema = request.TargetSchema,
-            OverwriteExisting = request.OverwriteExisting,
+            LoadMode = request.LoadMode.ToLoadMode(),
             ForceBackground = request.ForceBackground,
             TrackProgress = request.TrackProgress
         };
@@ -736,7 +736,7 @@ internal static partial class ImportEndpoints
                 DatumTransformationName = request.DatumTransformationName,
                 CoordinateEpoch = request.CoordinateEpoch,
                 TargetSrid = request.TargetSrid,
-                OverwriteExisting = request.OverwriteExisting,
+                LoadMode = request.LoadMode,
                 ReportId = uploadId,
                 RequestedBy = CanonicalSecurityActor.Resolve(context.User)?.ActorId
             };
@@ -1152,7 +1152,7 @@ internal static partial class ImportEndpoints
                 DatumTransformationName = fields.GetValueOrDefault("DatumTransformationName"),
                 CoordinateEpoch = ParseCoordinateEpoch(fields),
                 TargetSchema = targetSchema,
-                OverwriteExisting = TryParseBool(fields, "OverwriteExisting"),
+                LoadMode = (ImportUploadLoadModes.Find(fields.GetValueOrDefault(ImportUploadLoadModes.FieldName) ?? string.Empty) ?? ImportUploadLoadMode.CreateOnly).ToLoadMode(),
                 ForceBackground = TryParseBool(fields, "ForceBackground"),
                 TrackProgress = TryParseBool(fields, "TrackProgress")
             };
@@ -1824,7 +1824,7 @@ internal sealed record ImportUrlImportRequest
     public string? DatumTransformationName { get; init; }
     public double? CoordinateEpoch { get; init; }
     public int? TargetSrid { get; init; }
-    public bool OverwriteExisting { get; init; }
+    public ImportUploadLoadMode LoadMode { get; init; } = ImportUploadLoadMode.CreateOnly;
     public bool ForceBackground { get; init; }
     public bool TrackProgress { get; init; }
 }
@@ -1857,7 +1857,7 @@ internal sealed record ImportExecutionRequest
     public string? DatumTransformationName { get; init; }
     public double? CoordinateEpoch { get; init; }
     public int? TargetSrid { get; init; }
-    public bool OverwriteExisting { get; init; }
+    public ImportLoadMode LoadMode { get; init; } = ImportLoadMode.CreateOnly;
     public bool ForceBackground { get; init; }
     public bool TrackProgress { get; init; }
 }

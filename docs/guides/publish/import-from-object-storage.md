@@ -57,7 +57,7 @@ Run `POST /api/v1/admin/import/upload-object` with this JSON body:
   "key": "parcels/parcels.geojson",
   "tableName": "parcels",
   "targetSrid": 4326,
-  "overwriteExisting": true
+  "loadMode": "Replace"
 }
 ```
 

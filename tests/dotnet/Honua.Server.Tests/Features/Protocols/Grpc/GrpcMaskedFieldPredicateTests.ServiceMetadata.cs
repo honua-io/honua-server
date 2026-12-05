@@ -21,6 +21,7 @@ public sealed partial class GrpcMaskedFieldPredicateTests
         _resourceValidator.ValidateServiceV2Async("test", Arg.Any<CancellationToken>())
             .Returns(ResourceValidationResult.Success(_service, snapshot));
         using var context = CreateCallContext();
+        SignInAsNonAdministrator(context);
 
         var first = await _sut.DescribeService(new() { ServiceId = "test", PageSize = 1 }, context);
         first.Layers.Select(layer => layer.LayerId).Should().Equal(0);
@@ -67,6 +68,13 @@ public sealed partial class GrpcMaskedFieldPredicateTests
         (await resume.Should().ThrowAsync<RpcException>()).Which.StatusCode.Should().Be(StatusCode.InvalidArgument);
         AssertNoRead();
     }
+
+    // A full administrator passes every role list, so role-list hiding is observed by another caller.
+    private static void SignInAsNonAdministrator(TestServerCallContext context, string role = "map-reader")
+        => ((Microsoft.AspNetCore.Http.HttpContext)context.UserState["__HttpContext"]).User =
+            new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity(
+                [new System.Security.Claims.Claim(System.Security.Claims.ClaimTypes.Name, "reader"),
+                 new System.Security.Claims.Claim(System.Security.Claims.ClaimTypes.Role, role)], "Test"));
 
     private static MetadataV2GraphSnapshot ServiceMetadataSnapshot(long revision)
     {

@@ -47,7 +47,7 @@ public sealed class FileGdbImportTests : IAsyncLifetime
         content.Add(fileContent);
         content.Add(new StringContent("filegdb_import_test"), "TableName");
         content.Add(new StringContent("4326"), "TargetSrid");
-        content.Add(new StringContent("true"), "OverwriteExisting");
+        content.AddLoadMode("Replace");
 
         // Act
         var response = await _client.PostAsync("/api/v1/admin/import/upload", content);
@@ -79,7 +79,7 @@ public sealed class FileGdbImportTests : IAsyncLifetime
         content.Add(fileContent);
         content.Add(new StringContent("filegdb_sparse_import_test"), "TableName");
         content.Add(new StringContent("4326"), "TargetSrid");
-        content.Add(new StringContent("true"), "OverwriteExisting");
+        content.AddLoadMode("Replace");
 
         // Act
         var response = await _client.PostAsync("/api/v1/admin/import/upload", content);
@@ -112,7 +112,7 @@ public sealed class FileGdbImportTests : IAsyncLifetime
         content1.Add(fileContent1);
         content1.Add(new StringContent("filegdb_overwrite_test"), "TableName");
         content1.Add(new StringContent("4326"), "TargetSrid");
-        content1.Add(new StringContent("true"), "OverwriteExisting");
+        content1.AddLoadMode("Replace");
 
         var response1 = await _client.PostAsync("/api/v1/admin/import/upload", content1);
         response1.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
@@ -131,7 +131,7 @@ public sealed class FileGdbImportTests : IAsyncLifetime
         content2.Add(fileContent2);
         content2.Add(new StringContent("filegdb_overwrite_test"), "TableName");
         content2.Add(new StringContent("4326"), "TargetSrid");
-        content2.Add(new StringContent("true"), "OverwriteExisting");
+        content2.AddLoadMode("Replace");
 
         // Act
         var response2 = await _client.PostAsync("/api/v1/admin/import/upload", content2);

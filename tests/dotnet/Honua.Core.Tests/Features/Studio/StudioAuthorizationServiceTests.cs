@@ -41,6 +41,27 @@ public sealed class StudioAuthorizationServiceTests
     }
 
     [UnitTest]
+    public async Task AuthorizeAsync_FlagOff_SignedInNonOwnerReadsSharedPublication()
+    {
+        var service = BuildService(enabled: false, out _);
+        var decision = await service.AuthorizeAsync(
+            UserPrincipal(Alice), Alice, StudioAuthorizationOperation.ReadSharedPublication, resourceOwnerId: Bob, resourceTenantId: null);
+
+        Assert.True(decision.IsAllowed);
+    }
+
+    [UnitTest]
+    public async Task AuthorizeAsync_AnonymousSharedPublicationRead_RequiresSignIn()
+    {
+        var service = BuildService(enabled: true, out _);
+        var decision = await service.AuthorizeAsync(
+            new ClaimsPrincipal(new ClaimsIdentity()), null, StudioAuthorizationOperation.ReadSharedPublication, resourceOwnerId: Bob, resourceTenantId: null);
+
+        Assert.False(decision.IsAllowed);
+        Assert.Equal(StudioAuthorizationService.AuthenticationRequiredCode, decision.Code);
+    }
+
+    [UnitTest]
     public async Task AuthorizeAsync_FlagOn_AdminAllowedRegardlessOfOwnership()
     {
         var service = BuildService(enabled: true, out _);

@@ -16,8 +16,6 @@ internal static class AdminApiKeyKind
     public const string Standard = "standard";
     public const string Agent = "agent";
 
-    private const string FullAdminGrant = "admin:*";
-
     public static string Of(IReadOnlyList<string> permissions)
         => HasAgentGrant(permissions) ? Agent : Standard;
 
@@ -56,13 +54,7 @@ internal static class AdminApiKeyKind
             return new AdminApiKeyKindResult { Permissions = permissions };
         }
 
-        // An empty grant list means full admin; the agent grant alone would narrow it.
-        return new AdminApiKeyKindResult
-        {
-            Permissions = permissions.Count == 0
-                ? [AgentPrincipal.AgentGrant, FullAdminGrant]
-                : [AgentPrincipal.AgentGrant, .. permissions],
-        };
+        return new AdminApiKeyKindResult { Permissions = [AgentPrincipal.AgentGrant, .. permissions] };
     }
 
     private static string? Refusal(AdminApiKeyKindRequest request)

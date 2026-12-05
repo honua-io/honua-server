@@ -169,7 +169,7 @@ public sealed class ExternalFormatCorpusImportTests : IAsyncLifetime
         content.Add(file);
         content.Add(new StringContent(tableName), "TableName");
         content.Add(new StringContent("4326"), "SourceSrid");
-        content.Add(new StringContent("true"), "OverwriteExisting");
+        content.AddLoadMode("Replace");
         return await _fixture.Client.PostAsync("/api/v1/admin/import/upload", content);
     }
 

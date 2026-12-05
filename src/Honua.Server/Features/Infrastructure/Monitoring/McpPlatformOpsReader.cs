@@ -18,6 +18,7 @@ using Honua.Core.Features.ControlPlane.Restore;
 using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.Observability.Abstractions;
+using Honua.Core.Features.Observability.Domain;
 using Honua.Core.Features.Guardrails.Domain;
 using Honua.Core.Features.Operations.Abstractions;
 using Honua.Core.Features.Operations.Domain;
@@ -206,7 +207,7 @@ internal sealed class McpPlatformOpsReader(
         var candidateId = Clean(argument.CandidateId) ?? throw new GeoprocessingValidationException("'candidateId' is required.");
         ValidateFindingCandidateBinding(action.Kind, action.ExecutionPayload, candidateId);
         if (!OpsFindingEvidenceMap.TryGetActionableRequiredSources(evaluation, finding, out var requiredSources))
-            return new McpProposeOperationOutput { Outcome = "Blocked", SupportedKinds = ResolveSupportedKinds(), Message = "evidencePostureNotActionable" };
+            throw new GeoprocessingPreconditionFailedException(EvidenceNotActionableMessage(evaluation, finding));
         return await SealProposalAsync(principal, action.Kind, action.ExecutionPayload, action.Reason, findingId,
             cancellationToken, action.ActionDiscriminator, new OperationGatewayAutonomyContext
             {
@@ -219,6 +220,16 @@ internal sealed class McpPlatformOpsReader(
                     .OrderBy(source => source.SourceId, StringComparer.Ordinal)
                     .Select(source => $"evidence:{source.SourceId}:{source.ObservedAt:O}:{source.Completeness}")).ToArray(),
             }).ConfigureAwait(false);
+    }
+
+    internal static string EvidenceNotActionableMessage(OpsFindingsEvaluation evaluation, OpsFinding finding)
+    {
+        var missing = OpsFindingEvidenceMap.RequiredSourceIds(finding)
+            .Where(sourceId => !evaluation.Posture.Sources.Any(source =>
+                string.Equals(source.SourceId, sourceId, StringComparison.Ordinal) && EvidencePostureFactory.IsActionable(source)))
+            .OrderBy(sourceId => sourceId, StringComparer.Ordinal);
+        return $"No proposal was filed: the evidence this finding depends on is missing, stale or incomplete ({string.Join(", ", missing)}). "
+            + $"Call {OpsFindingsTool.ToolName} again after the next complete observation of that evidence, then propose the finding.";
     }
 
     // The refusal names the field to read and does not echo the candidate value.

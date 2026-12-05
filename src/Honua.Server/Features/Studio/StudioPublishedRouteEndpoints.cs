@@ -68,18 +68,14 @@ internal static class StudioPublishedRouteEndpoints
                     return StandardErrorHelpers.CreateUnauthorized(context, "Authentication is required to read this published route.");
                 }
 
-                // Organization/team publications admit any authenticated reader through the same
-                // published-read tier HandleGetVersion uses; personal (or unspecified) visibility
-                // stays owner-or-admin. The admin-only posture is unchanged while end-user Studio
-                // authorization is disabled.
+                var isShared = IsVisibility(visibility, "organization") || IsVisibility(visibility, "team");
                 var decision = await authorization.AuthorizeAsync(
                     context,
-                    StudioAuthorizationOperation.ReadContentItem,
+                    isShared ? StudioAuthorizationOperation.ReadSharedPublication : StudioAuthorizationOperation.ReadContentItem,
                     pointers.OwnerId,
                     pointers.TenantId,
                     ResourceType,
-                    publication.ItemId.ToString("D"),
-                    isPubliclyReadable: IsVisibility(visibility, "organization") || IsVisibility(visibility, "team"))
+                    publication.ItemId.ToString("D"))
                     .ConfigureAwait(false);
                 if (!decision.IsAllowed)
                 {
