@@ -120,11 +120,15 @@ internal sealed record ExportFields
         ImmutableArray<string> hidden,
         (string IdentityField, string ObjectIdField) keys)
     {
+        var objectId = visible.FirstOrDefault(field => string.Equals(field.Name, keys.ObjectIdField, StringComparison.OrdinalIgnoreCase));
+        if (objectId is { Type: not (MetadataV2FieldType.String or MetadataV2FieldType.Integer or MetadataV2FieldType.BigInteger) })
+        {
+            throw new ExportException($"Object ID field '{keys.ObjectIdField}' must be an integer or text field.");
+        }
+
         var identity = visible.FirstOrDefault(field => string.Equals(field.Name, keys.IdentityField, StringComparison.Ordinal));
-        var objectIdAsText = string.Equals(keys.IdentityField, keys.ObjectIdField, StringComparison.OrdinalIgnoreCase)
-            && visible.FirstOrDefault(field => string.Equals(field.Name, keys.IdentityField, StringComparison.OrdinalIgnoreCase))
-                is not { Type: MetadataV2FieldType.String };
-        if (!objectIdAsText && identity is not { Type: MetadataV2FieldType.String })
+        if (!string.Equals(keys.IdentityField, keys.ObjectIdField, StringComparison.OrdinalIgnoreCase) &&
+            identity is not { Type: MetadataV2FieldType.String })
         {
             throw new ExportException(
                 $"Identity field '{keys.IdentityField}' must be a visible text field of the layer.");

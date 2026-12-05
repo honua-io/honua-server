@@ -70,6 +70,18 @@ public sealed class ExportFieldsTests
         resolve.Should().Throw<ExportException>().WithMessage("*Identity field 'tmk'*");
     }
 
+    [UnitTheory]
+    [InlineData(MetadataV2FieldType.Boolean)]
+    [InlineData(MetadataV2FieldType.DateTime)]
+    public void Resolve_ObjectIdHasUnsupportedType_RefusesAmbiguousJoinValues(MetadataV2FieldType type)
+    {
+        var resource = Resource(Field("key", type) with { SemanticRoles = ["id.primary"] });
+
+        var resolve = () => ExportFields.Resolve(resource, "key");
+
+        resolve.Should().Throw<ExportException>().WithMessage("*must be an integer or text field*");
+    }
+
     private static MetadataV2Field Field(string name, MetadataV2FieldType type) => new() { Name = name, Type = type, Nullable = true };
 
     private static MetadataV2Object Resource(params MetadataV2Field[] fields) => new()
