@@ -5,6 +5,7 @@ using System.Reflection;
 using Honua.Core.Configuration;
 using Honua.Core.Features.Infrastructure.Health;
 using Honua.Core.Features.Infrastructure.Resilience;
+using Honua.Core.Features.Security.Abstractions;
 using Honua.Infrastructure.Monitoring;
 using Honua.Server.Hosting;
 using Microsoft.AspNetCore.Builder;
@@ -72,12 +73,57 @@ internal static class StartupPostMigrationChecks
         }
 #endif
 
+        if (!await ValidateStoredConnectionKeyAsync(app, options).ConfigureAwait(false))
+        {
+            return false;
+        }
+
         if (options.KeyRingMode == StartupKeyRingMode.Durable)
         {
             return await ValidateDurableKeyRingAsync(app, options).ConfigureAwait(false);
         }
 
         return true;
+    }
+
+    private static async Task<bool> ValidateStoredConnectionKeyAsync(
+        WebApplication app,
+        StartupPostMigrationOptions options)
+    {
+        await using var startupScope = app.Services.CreateAsyncScope();
+        var registry = startupScope.ServiceProvider.GetService<ISecureConnectionRegistry>();
+        var encryption = startupScope.ServiceProvider.GetService<IConnectionEncryptionService>();
+        if (registry is null || encryption is null || GatedBootShutdown.IsInProcessTestServer(app))
+        {
+            return true;
+        }
+
+        try
+        {
+            var refusal = await StoredConnectionKeyCheck.FindRefusalAsync(registry, encryption).ConfigureAwait(false);
+            if (refusal is null)
+            {
+                return true;
+            }
+
+            await GatedBootShutdown.StopRefusedHostAsync(app, refusal).ConfigureAwait(false);
+            return false;
+        }
+        catch (PostgresException ex) when (string.Equals(ex.SqlState, "42P01", StringComparison.Ordinal))
+        {
+            // The connection table is created by a migration this host does not own yet: nothing is stored.
+            return true;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException and not InvalidOperationException)
+        {
+            var failure = new StartupDegradedFailure { Phase = "stored connection key validation", Error = ex, Options = options };
+            if (TryEnterDegradedStart(app, failure))
+            {
+                return true;
+            }
+
+            throw;
+        }
     }
 
 #if HONUA_POSTGIS_ONLY
