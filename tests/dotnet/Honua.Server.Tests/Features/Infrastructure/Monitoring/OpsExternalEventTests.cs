@@ -196,13 +196,28 @@ public sealed class OpsExternalEventTests
 
     [UnitTest]
     [Operation(Operations.TestInfrastructure)]
-    public void AlarmRecovery_ReplacesEarlierActiveAlarmRegardlessOfDeliveryOrder()
+    public void AlarmRecovery_ClosesEarlierActiveAlarmRegardlessOfDeliveryOrder()
     {
         var alarm = OpsExternalEventMapper.Parse(Envelope("aws.cloudwatch", "CloudWatch Alarm State Change", "{\"state\":{\"value\":\"ALARM\"}}"));
         var recovered = OpsExternalEventMapper.Parse(alarm.Body.Replace("7a92fa24", "8a92fa24", StringComparison.Ordinal)
             .Replace("00:00:00Z", "00:01:00Z", StringComparison.Ordinal).Replace("ALARM", "OK", StringComparison.Ordinal));
         var findings = OpsExternalEventMapper.MapRecent([recovered, alarm], DateTimeOffset.Parse("2026-11-14T00:05:00Z", CultureInfo.InvariantCulture));
-        findings.Should().ContainSingle().Which.Rule.Should().Be("cloudwatch-alarm-recovered");
+        findings.Should().BeEmpty();
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public void MapRecent_NewAlarmsSettlingToOk_CreateNoOpenFinding()
+    {
+        var created = OpsExternalEventMapper.Parse(Envelope("aws.cloudwatch", "CloudWatch Alarm State Change", "{\"state\":{\"value\":\"INSUFFICIENT_DATA\"}}"));
+        var settled = OpsExternalEventMapper.Parse(created.Body.Replace("7a92fa24", "8a92fa24", StringComparison.Ordinal)
+            .Replace("00:00:00Z", "00:01:00Z", StringComparison.Ordinal).Replace("INSUFFICIENT_DATA", "OK", StringComparison.Ordinal));
+        var recoveredOnly = OpsExternalEventMapper.Parse(settled.Body.Replace("8a92fa24", "9a92fa24", StringComparison.Ordinal)
+            .Replace("service/stack/server", "alarm:other", StringComparison.Ordinal));
+
+        var findings = OpsExternalEventMapper.MapRecent([created, settled, recoveredOnly], DateTimeOffset.Parse("2026-11-14T00:05:00Z", CultureInfo.InvariantCulture));
+
+        findings.Should().BeEmpty();
     }
 
     [UnitTest]
@@ -231,8 +246,8 @@ public sealed class OpsExternalEventTests
         var other = OpsExternalEventMapper.Parse(failed.Body.Replace("7a92fa24", "9a92fa24", StringComparison.Ordinal)
             .Replace("service/stack/server", "service/stack/other", StringComparison.Ordinal));
         var findings = OpsExternalEventMapper.MapRecent([recovered, other, failed], DateTimeOffset.Parse("2026-11-14T00:05:00Z", CultureInfo.InvariantCulture));
-        findings.Should().HaveCount(2).And.ContainSingle(f => f.Rule == rule);
-        findings.Should().ContainSingle(f => f.Rule == "ecs-deployment-failed" && f.Subject.TargetId!.EndsWith("/other", StringComparison.Ordinal));
+        findings.Should().ContainSingle().Which.Subject.TargetId.Should().EndWith("/other");
+        findings.Should().NotContain(f => f.Rule == rule);
     }
 
     private sealed class CapturingHandler : IOpsExternalEventConsumer

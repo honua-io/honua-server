@@ -48,8 +48,8 @@ public sealed class AuditLogMiddlewareTests : IAsyncLifetime
         // The middleware audits regardless of the handler's success/failure body.
         var evt = await WaitForEventAsync(e => e.EventType == AuditEventType.AdminAction);
         evt.Should().NotBeNull();
-        evt!.Action.Should().Be("admin.post");
-        evt.ResourceType.Should().Be("admin");
+        evt!.Action.Should().Be("cache.invalidate");
+        evt.ResourceType.Should().Be("cache");
         evt.ResourceId.Should().Be("/api/v1/admin/cache/invalidate");
         evt.CorrelationId.Should().NotBeNullOrWhiteSpace();
         response.StatusCode.Should().NotBe(HttpStatusCode.Unauthorized);
