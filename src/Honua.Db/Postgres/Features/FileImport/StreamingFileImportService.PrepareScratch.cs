@@ -76,12 +76,16 @@ internal sealed partial class StreamingFileImportService
             var shpPath = CombineScratchComponentPath(scratchDir, entries.BaseName + ".shp");
             var dbfPath = CombineScratchComponentPath(scratchDir, entries.BaseName + ".dbf");
 
-            await ExtractEntryAsync(entries.ShpEntry, shpPath, extractionBudget, cancellationToken);
-            await ExtractEntryAsync(entries.DbfEntry, dbfPath, extractionBudget, cancellationToken);
-
-            if (entries.ShxEntry != null)
+            var sampled = source.SampleRecords is { } sampleRecords
+                && await TryExtractShapefileSampleAsync(entries, scratchDir, extractionBudget, sampleRecords, cancellationToken);
+            if (!sampled)
             {
-                await ExtractEntryAsync(entries.ShxEntry, CombineScratchComponentPath(scratchDir, entries.BaseName + ".shx"), extractionBudget, cancellationToken);
+                await ExtractEntryAsync(entries.ShpEntry, shpPath, extractionBudget, cancellationToken);
+                await ExtractEntryAsync(entries.DbfEntry, dbfPath, extractionBudget, cancellationToken);
+                if (entries.ShxEntry != null)
+                {
+                    await ExtractEntryAsync(entries.ShxEntry, CombineScratchComponentPath(scratchDir, entries.BaseName + ".shx"), extractionBudget, cancellationToken);
+                }
             }
 
             if (entries.PrjEntry != null)
@@ -520,6 +524,23 @@ internal sealed partial class StreamingFileImportService
         ArchiveExtractionBudget extractionBudget,
         CancellationToken cancellationToken)
     {
+        EnsureEntryFitsBudget(entry, extractionBudget, extractionBudget.TotalExtractedBytes);
+        await using var entryStream = entry.Open();
+        var request = new ScratchEntryCopyRequest
+        {
+            EntryStream = entryStream,
+            EntryName = entry.FullName,
+            CompressedLength = entry.CompressedLength,
+            DestinationPath = destinationPath,
+            Budget = extractionBudget
+        };
+        await CopyEntryBoundedAsync(request, cancellationToken);
+    }
+
+    // Refuses an entry from its declared sizes before any of it is inflated. committedBytes counts the
+    // extraction already charged to the archive, so the total ceiling applies to the whole set of entries.
+    private static void EnsureEntryFitsBudget(ZipArchiveEntry entry, ArchiveExtractionBudget extractionBudget, long committedBytes)
+    {
         if (entry.Length < 0 || entry.CompressedLength < 0)
         {
             throw new InvalidDataException($"Archive entry '{entry.FullName}' has an invalid size.");
@@ -531,7 +552,7 @@ internal sealed partial class StreamingFileImportService
                 $"Archive entry '{entry.FullName}' exceeds maximum uncompressed size ({extractionBudget.MaxEntryBytes:N0} bytes).");
         }
 
-        if (entry.Length > extractionBudget.MaxTotalBytes - extractionBudget.TotalExtractedBytes)
+        if (entry.Length > extractionBudget.MaxTotalBytes - committedBytes)
         {
             throw new InvalidDataException(
                 $"Archive extraction exceeds maximum total uncompressed size ({extractionBudget.MaxTotalBytes:N0} bytes).");
@@ -550,17 +571,6 @@ internal sealed partial class StreamingFileImportService
                     $"Archive entry '{entry.FullName}' exceeds maximum compression ratio ({extractionBudget.MaxCompressionRatio:N0}).");
             }
         }
-
-        await using var entryStream = entry.Open();
-        var request = new ScratchEntryCopyRequest
-        {
-            EntryStream = entryStream,
-            EntryName = entry.FullName,
-            CompressedLength = entry.CompressedLength,
-            DestinationPath = destinationPath,
-            Budget = extractionBudget
-        };
-        await CopyEntryBoundedAsync(request, cancellationToken);
     }
 
     internal sealed class ScratchEntryCopyRequest

@@ -46,11 +46,16 @@ internal static partial class ImportEndpoints
         }
     }
 
-    // Uploads are staged on RequestAborted at the client's pace; the request-timeout budget applies
-    // only to the inline import of a small file. URL downloads keep the budget, because the
-    // outbound client stops timing a response once its headers arrive.
+    // Uploads and previews are received on RequestAborted at the client's pace. The request-timeout budget
+    // applies to the inline import of a small file and, starting once the file is received, to reading a
+    // preview's sample. URL downloads keep the budget, because the outbound client stops timing a response
+    // once its headers arrive.
     private static bool IsCancelledOrTimedOut(HttpContext context)
         => TimeoutTokenHelper.GetTimeoutAwareCancellationToken(context).IsCancellationRequested;
+
+    private static TimeSpan ResolveRequestTimeout(IServiceProvider services)
+        => services.GetService<IOptions<LimitsOptions>>()?.Value.Connections.RequestTimeout
+            ?? new ConnectionLimits().RequestTimeout;
 
     // One ceiling for every staged upload or download: the same value the request-body limit enforces.
     private static long ResolveMaxImportBytes(IServiceProvider services)

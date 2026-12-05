@@ -254,12 +254,16 @@ internal static partial class ImportEndpoints
 
     private static async Task HandlePreviewFile(HttpContext context)
     {
-        CancellationToken cancellationToken = TimeoutTokenHelper.GetTimeoutAwareCancellationToken(context);
-        IFormCollection? form = await TryReadPreviewFormAsync(context, cancellationToken);
+        IFormCollection? form = await TryReadPreviewFormAsync(context, context.RequestAborted);
         if (form == null)
         {
             return;
         }
+
+        using var previewBudget = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted);
+        var previewTimeout = ResolveRequestTimeout(context.RequestServices);
+        previewBudget.CancelAfter(previewTimeout);
+        CancellationToken cancellationToken = previewBudget.Token;
 
         IFormFile? file = GetFormFile(form, "file", "File");
 
@@ -307,9 +311,16 @@ internal static partial class ImportEndpoints
             IResult result = Results.Json(preview, ImportJsonContext.Default.FilePreview);
             await result.ExecuteAsync(context);
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
         {
             throw;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            await AdminResponseWriter.WriteErrorAsync(
+                context,
+                $"The preview did not finish within {previewTimeout.TotalSeconds:N0} seconds of receiving the file.",
+                StatusCodes.Status408RequestTimeout);
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidDataException or NotSupportedException or JsonException)
         {

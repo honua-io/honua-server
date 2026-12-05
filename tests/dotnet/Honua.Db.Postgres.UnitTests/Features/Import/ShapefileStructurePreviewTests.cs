@@ -133,6 +133,30 @@ public sealed class ShapefileStructurePreviewTests
         preview.SampleProperties.Values.Should().Contain("Name0000");
     }
 
+    [UnitTest]
+    [Operation(Operations.Import)]
+    public async Task PreviewFileAsync_DamagedRecordPastTheSample_PreviewsTheSampleWithoutReadingIt()
+    {
+        var shapefile = ShapefileTestFiles.Points(1000);
+        shapefile.Shapes[500] = ShapefileTestFiles.PolygonRecord([(0, 0), (0, 1), (1, 1), (0, 0)]);
+        await using var zip = ShapefileTestFiles.Zip(shapefile.Build());
+
+        var preview = await PreviewImportServiceFactory.Create().PreviewFileAsync(zip, "data.zip");
+
+        preview.TotalFeatureCount.Should().Be(100);
+        preview.SampleProperties.Values.Should().Contain("Name0000");
+    }
+
+    [UnitTest]
+    [Operation(Operations.Import)]
+    public async Task PreviewFileAsync_ShpLargerThanTheSampleCutOff_FailsFromItsHeader()
+    {
+        var files = ShapefileTestFiles.Points(1000).Build();
+        files[".shp"] = files[".shp"][..^10];
+
+        (await PreviewFailureAsync(files)).WithMessage("*.shp file is incomplete*");
+    }
+
     private static ShapefileTestFiles Square()
     {
         var shapefile = new ShapefileTestFiles { ShapeType = 5 };
