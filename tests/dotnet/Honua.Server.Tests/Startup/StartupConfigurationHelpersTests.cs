@@ -30,7 +30,7 @@ public sealed class StartupConfigurationHelpersTests
             foreach (var (file, name) in new[] { ("appsettings.json", baseName), ("appsettings.Security.json", overrideName) })
             {
                 File.WriteAllText(Path.Join(directory, file),
-                    $$"""{"HONUA_ADMIN_PASSWORD":"env:{{name}}","Security:ConnectionEncryption:MasterKey":"env:{{name}}","ConnectionStrings:DefaultConnection":"env:{{name}}"}""");
+                    $$"""{"HONUA_ADMIN_PASSWORD":"env:{{name}}","AuditLog:ChainVerification:Key":"env:{{name}}","ConnectionStrings:DefaultConnection":"env:{{name}}"}""");
             }
             File.WriteAllText(Path.Join(directory, "appsettings.Production.json"), "{}");
             using var configuration = new ConfigurationManager();
@@ -43,7 +43,7 @@ public sealed class StartupConfigurationHelpersTests
             StartupConfigurationHelpers.AddSecurityConfiguration(configuration, environment);
             StartupConfigurationHelpers.ResolveEnvironmentSecretReferences(configuration);
 
-            foreach (var key in new[] { "HONUA_ADMIN_PASSWORD", "Security:ConnectionEncryption:MasterKey", "ConnectionStrings:DefaultConnection" })
+            foreach (var key in new[] { "HONUA_ADMIN_PASSWORD", "AuditLog:ChainVerification:Key", "ConnectionStrings:DefaultConnection" })
             {
                 string.Equals(configuration[key], expected, StringComparison.Ordinal).Should().BeTrue(key);
             }
@@ -61,8 +61,8 @@ public sealed class StartupConfigurationHelpersTests
     [Trait("Tier", "Fast")]
     [InlineData("ConnectionStrings:DefaultConnection", false)]
     [InlineData("ConnectionStrings:DefaultConnection", true)]
-    [InlineData("Security:ConnectionEncryption:MasterKey", false)]
-    [InlineData("Security:ConnectionEncryption:MasterKey", true)]
+    [InlineData("AuditLog:ChainVerification:Key", false)]
+    [InlineData("AuditLog:ChainVerification:Key", true)]
     public void SecuritySourceReordering_PreservesResolvedEnvironmentReferences(string key, bool includeSecurityFile)
     {
         var directory = Path.Join(Path.GetTempPath(), "honua-secret-order-" + Guid.NewGuid().ToString("N"));

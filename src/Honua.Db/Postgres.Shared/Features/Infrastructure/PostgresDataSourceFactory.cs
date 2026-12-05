@@ -52,6 +52,7 @@ internal static class PostgresDataSourceFactory
         limits.LockTimeout = ReadTimeSpan(section, nameof(ConnectionLimits.LockTimeout), limits.LockTimeout);
         limits.StatementTimeout = ReadTimeSpan(section, nameof(ConnectionLimits.StatementTimeout), limits.StatementTimeout);
         limits.IdleInTransactionTimeout = ReadTimeSpan(section, nameof(ConnectionLimits.IdleInTransactionTimeout), limits.IdleInTransactionTimeout);
+        ThrowIfSessionTimeoutsInvalid(limits);
 
         var isLambda = ControlPlaneEventHandlerHost.IsLambda(configuration);
         if (isLambda)
@@ -449,5 +450,25 @@ internal static class PostgresDataSourceFactory
         => bool.TryParse(section[key], out var value) ? value : fallback;
 
     private static TimeSpan ReadTimeSpan(IConfiguration section, string key, TimeSpan fallback)
-        => TimeSpan.TryParse(section[key], CultureInfo.InvariantCulture, out var value) ? value : fallback;
+    {
+        var configured = section[key];
+        if (string.IsNullOrWhiteSpace(configured))
+        {
+            return fallback;
+        }
+
+        return TimeSpan.TryParse(configured, CultureInfo.InvariantCulture, out var value)
+            ? value
+            : throw new InvalidOperationException(
+                $"Limits:Connections:{key} value '{configured}' is not a time span. Write it as hh:mm:ss, for example 00:00:30.");
+    }
+
+    private static void ThrowIfSessionTimeoutsInvalid(ConnectionLimits limits)
+    {
+        var failures = LimitsOptionsValidator.SessionTimeoutFailures(limits);
+        if (failures.Count > 0)
+        {
+            throw new InvalidOperationException("Invalid limits configuration: " + string.Join(" ", failures));
+        }
+    }
 }

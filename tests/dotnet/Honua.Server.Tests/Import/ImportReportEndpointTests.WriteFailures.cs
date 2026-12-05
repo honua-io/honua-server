@@ -42,6 +42,22 @@ public sealed partial class ImportReportEndpointTests
         (await ImportReportTestFiles.StoredNamesAsync(_fixture, seed.PhysicalTableName!)).Should().Equal("alpha", "delta", "zulu");
     }
 
+    [IntegrationTest]
+    [Endpoint("GET /api/v1/admin/import/reports/{reportId}")]
+    [Endpoint("GET /api/v1/admin/import/reports/{reportId}/rows")]
+    public async Task ImportFile_WktRejectedRowAfterMalformedRecord_ReportsItsTrueSourceRow()
+    {
+        var imported = await ImportThroughServiceAsync(
+            new ImportReportUpload("points.wkt", "POINT(1 2)\nNOT A GEOMETRY\nPOINT(3 4)\nPOINT(500 10)\n", NewTable()), ImportLoadMode.Replace);
+        imported.Success.Should().BeTrue(imported.ErrorMessage);
+        var report = await GetJsonAsync(imported.ReportUrl!);
+
+        var rows = (await GetJsonAsync($"{report.GetProperty("url").GetString()}/rows")).GetProperty("rows").EnumerateArray().ToArray();
+
+        rows.Select(static row => (row.GetProperty("sourceRow").GetInt32(), row.GetProperty("action").GetString()))
+            .Should().Contain((4, "rejected")).And.NotContain((3, "rejected"));
+    }
+
     private async Task<ImportResult> ImportThroughServiceAsync(ImportReportUpload upload, ImportLoadMode mode)
     {
         await using var stream = new MemoryStream(Encoding.UTF8.GetBytes(upload.Body));

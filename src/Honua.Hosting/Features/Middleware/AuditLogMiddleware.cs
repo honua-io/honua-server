@@ -3,6 +3,7 @@
 
 using Honua.Core.Features.AuditLog;
 using Honua.Core.Features.AuditLog.Abstractions;
+using Honua.Core.Features.Operations.Abstractions;
 using Honua.Infrastructure.Models;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -138,6 +139,9 @@ internal sealed class AuditLogMiddleware(RequestDelegate next, IAuditActionResol
         {
             return null;
         }
+
+        descriptor = AdminOperationAuditNames.Refine(
+            descriptor, context.GetEndpoint()?.Metadata.GetMetadata<IAdminHttpOperationDefinition>());
 
         // Honour the descriptor's success policy: read-style descriptors only
         // emit on failure to avoid flooding the sink on every successful request.

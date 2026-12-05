@@ -33,6 +33,12 @@ public static class CogTileEncoder
             return null;
         }
 
+        if (metadata.BitsPerSample == 16)
+        {
+            var rgba = DecodeToRgba8888(samples, metadata);
+            return rgba is null ? null : PngEncoder.Encode(rgba, metadata.TileWidth, metadata.TileHeight);
+        }
+
         var transparency = BuildPngTransparencyChunk(noData.Value, metadata);
         var pngSamples = BuildPngSampleBuffer(samples, metadata);
         return PngEncoder.EncodeSamples(pngSamples, metadata.TileWidth, metadata.TileHeight,
@@ -57,13 +63,69 @@ public static class CogTileEncoder
         var pixelCount = checked(metadata.TileWidth * metadata.TileHeight);
         var rgba = new byte[checked(pixelCount * 4)];
         var stride = metadata.BandCount * (metadata.BitsPerSample / 8);
-        var context = new RgbaDecodeContext { Metadata = metadata, NoData = noData.Value };
+        var context = new RgbaDecodeContext
+        {
+            Metadata = metadata,
+            NoData = noData.Value,
+            Range = ResolveDisplayRange(samples, metadata, noData.Value),
+        };
         for (var i = 0; i < pixelCount; i++)
         {
             WriteRgbaPixel(samples.Slice(i * stride, stride), rgba.AsSpan(i * 4, 4), context);
         }
 
         return rgba;
+    }
+
+    // Keeping only the high byte of a 16-bit sample renders typical elevation or reflectance values
+    // (0 to a few thousand) near black, so 16-bit tiles stretch over their own valid sample range.
+    // Bands share one range so RGB keeps its colour balance. 8-bit samples pass through unchanged.
+    private static DisplayRange ResolveDisplayRange(ReadOnlySpan<byte> samples, CogMetadata metadata, int? noData)
+    {
+        if (metadata.BitsPerSample == 8)
+        {
+            return new DisplayRange(0, byte.MaxValue);
+        }
+
+        var minimum = int.MaxValue;
+        var maximum = int.MinValue;
+        var stride = metadata.BandCount * 2;
+        for (var offset = 0; offset < samples.Length; offset += stride)
+        {
+            var pixel = samples.Slice(offset, stride);
+            if (IsNoDataPixel(pixel, metadata, noData))
+            {
+                continue;
+            }
+
+            for (var band = 0; band < metadata.BandCount; band++)
+            {
+                var value = NormalizeSample(ReadUnsignedSample(pixel, band * 2, metadata), metadata);
+                minimum = Math.Min(minimum, value);
+                maximum = Math.Max(maximum, value);
+            }
+        }
+
+        return minimum > maximum ? new DisplayRange(0, 0) : new DisplayRange(minimum, maximum);
+    }
+
+    private static bool IsNoDataPixel(ReadOnlySpan<byte> pixel, CogMetadata metadata, int? noData)
+    {
+        if (noData is not { } code)
+        {
+            return false;
+        }
+
+        var bytesPerSample = metadata.BitsPerSample / 8;
+        for (var band = 0; band < metadata.BandCount; band++)
+        {
+            if (ReadUnsignedSample(pixel, band * bytesPerSample, metadata) != code)
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private static bool HasValidSampleLength(int sampleLength, CogMetadata metadata)
@@ -122,19 +184,10 @@ public static class CogTileEncoder
 
     private static byte[] BuildPngSampleBuffer(ReadOnlySpan<byte> samples, CogMetadata metadata)
     {
-        var bytesPerSample = metadata.BitsPerSample / 8;
         var pngSamples = new byte[samples.Length];
-        for (var offset = 0; offset < samples.Length; offset += bytesPerSample)
+        for (var offset = 0; offset < samples.Length; offset++)
         {
-            var value = NormalizeSample(ReadUnsignedSample(samples, offset, metadata), metadata);
-            if (bytesPerSample == 1)
-            {
-                pngSamples[offset] = (byte)value;
-            }
-            else
-            {
-                BinaryPrimitives.WriteUInt16BigEndian(pngSamples.AsSpan(offset), (ushort)value);
-            }
+            pngSamples[offset] = (byte)NormalizeSample(samples[offset], metadata);
         }
 
         return pngSamples;
@@ -152,7 +205,7 @@ public static class CogTileEncoder
                 return;
             }
 
-            var gray = ToByte(NormalizeSample(raw, metadata), metadata.BitsPerSample);
+            var gray = context.Range.ToByte(NormalizeSample(raw, metadata));
             dst[0] = gray;
             dst[1] = gray;
             dst[2] = gray;
@@ -170,9 +223,9 @@ public static class CogTileEncoder
             return;
         }
 
-        dst[0] = ToByte(r, metadata.BitsPerSample);
-        dst[1] = ToByte(g, metadata.BitsPerSample);
-        dst[2] = ToByte(b, metadata.BitsPerSample);
+        dst[0] = context.Range.ToByte(r);
+        dst[1] = context.Range.ToByte(g);
+        dst[2] = context.Range.ToByte(b);
         dst[3] = 255;
     }
 
@@ -189,8 +242,6 @@ public static class CogTileEncoder
     private static int SampleMaximum(int bitsPerSample)
         => bitsPerSample == 8 ? byte.MaxValue : ushort.MaxValue;
 
-    private static byte ToByte(int value, int bitsPerSample)
-        => bitsPerSample == 16 ? (byte)(value >> 8) : (byte)value;
 
     private readonly record struct ParsedNoData
     {
@@ -204,5 +255,22 @@ public static class CogTileEncoder
         public required CogMetadata Metadata { get; init; }
 
         public int? NoData { get; init; }
+
+        public required DisplayRange Range { get; init; }
+    }
+
+    private readonly record struct DisplayRange(int Minimum, int Maximum)
+    {
+        public byte ToByte(int value)
+        {
+            if (Maximum <= Minimum)
+            {
+                return value > 0 ? byte.MaxValue : byte.MinValue;
+            }
+
+            var span = Maximum - Minimum;
+            var clamped = Math.Clamp(value, Minimum, Maximum) - Minimum;
+            return (byte)(((long)clamped * byte.MaxValue + span / 2) / span);
+        }
     }
 }

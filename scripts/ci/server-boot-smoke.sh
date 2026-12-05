@@ -150,8 +150,6 @@ echo "Starting ${SERVER_DLL} with migrations enabled."
     unset HONUA_SKIP_MIGRATIONS
     export ASPNETCORE_FORWARDEDHEADERS_ENABLED=false
     export Licensing__DevGrantEdition=Pro
-    export Security__ConnectionEncryption__MasterKey='test-master-key-that-is-at-least-32-characters-long-for-security'
-    export Security__ConnectionEncryption__Salt='dGVzdC1zYWx0LWZvci1lbmNyeXB0aW9uLXRlc3RpbmctcHVycG9zZXM='
     export Database__QueryCache__EnableAutomaticCaching=false
     export Limits__Attachments__AllowedMimeTypes='image/*,application/pdf,text/plain'
     cd "$(dirname "${SERVER_DLL}")"

@@ -71,21 +71,18 @@ public sealed class CogEncodedTileTests
         png.Height.Should().Be(128);
         png.Srid.Should().Be(3857);
         var chunks = ReadPngChunks(png.Data);
-        chunks["IHDR"][8].Should().Be((byte)bits);
-        chunks["IHDR"][9].Should().Be(bands == 1 ? (byte)0 : (byte)2);
         chunks.Should().NotContainKey("tRNS"); // The fixture declares no nodata.
-        var pixels = InflateSamples(chunks["IDAT"], 128 * bands * bits / 8, 128);
         if (bits == 16)
         {
-            for (var i = 0; i < expected.Length; i += 2)
-            {
-                BinaryPrimitives.ReadUInt16BigEndian(pixels.AsSpan(i)).Should()
-                    .Be(BinaryPrimitives.ReadUInt16LittleEndian(expected.AsSpan(i)));
-            }
+            chunks["IHDR"][8..10].Should().Equal(8, 6);
+            var rgba = InflateSamples(chunks["IDAT"], 128 * 4, 128);
+            rgba.Should().Equal(StretchedGrayRgba(expected));
         }
         else
         {
-            pixels.Should().Equal(expected);
+            chunks["IHDR"][8].Should().Be((byte)bits);
+            chunks["IHDR"][9].Should().Be(bands == 1 ? (byte)0 : (byte)2);
+            InflateSamples(chunks["IDAT"], 128 * bands, 128).Should().Equal(expected);
         }
         await store.Received(1).UpdateMetadataAsync(1,
             Arg.Is<CogMetadata>(m => m.Srid == 3857 && m.BandCount == bands
@@ -115,12 +112,12 @@ public sealed class CogEncodedTileTests
         }
     }
 
-    [Theory]
+    [UnitTheory]
     [InlineData(true)]
     [InlineData(false)]
-    public void EncodePng_Uint16NoData_PreservesValuesByteOrderAndTransparency(bool littleEndian)
+    public void EncodePng_Uint16NoData_StretchesValidSamplesAndKeepsNoDataTransparent(bool littleEndian)
     {
-        // Independent numeric fixture: 0, 258, 65535 (nodata), 4096.
+        // Independent numeric fixture: 0, 258, 65535 (nodata), 4096. The valid range is 0..4096.
         byte[] samples = littleEndian ? [0, 0, 2, 1, 255, 255, 0, 16] : [0, 0, 1, 2, 255, 255, 16, 0];
         var metadata = new CogMetadata(2, 2, 1, "uint16", 3857, "NONE", 2, 2, [],
             new RasterExtent { XMin = 0, YMin = 0, XMax = 2, YMax = 2 },
@@ -128,8 +125,30 @@ public sealed class CogEncodedTileTests
         var png = CogTileEncoder.EncodePng(samples, metadata);
         png.Should().NotBeNull();
         var chunks = ReadPngChunks(png!);
-        chunks["tRNS"].Should().Equal(255, 255);
-        InflateSamples(chunks["IDAT"], 4, 2).Should().Equal(0, 0, 1, 2, 255, 255, 16, 0);
+        chunks["IHDR"][8..10].Should().Equal(8, 6);
+        InflateSamples(chunks["IDAT"], 8, 2).Should().Equal(
+            0, 0, 0, 255, 16, 16, 16, 255,
+            0, 0, 0, 0, 255, 255, 255, 255);
+    }
+
+    [UnitTest]
+    public void DecodeToRgba8888_Uint16ElevationRange_IsNotNearBlack()
+    {
+        const int size = 16;
+        var samples = new byte[size * size * 2];
+        for (var i = 0; i < size * size; i++)
+        {
+            BinaryPrimitives.WriteUInt16LittleEndian(samples.AsSpan(i * 2), (ushort)(i * 3000 / (size * size - 1)));
+        }
+        var metadata = new CogMetadata(size, size, 1, "uint16", 3857, "LZW", size, size, [],
+            new RasterExtent { XMin = 0, YMin = 0, XMax = size, YMax = size },
+            BitsPerSample: 16);
+
+        var rgba = CogTileEncoder.DecodeToRgba8888(samples, metadata);
+
+        rgba.Should().NotBeNull();
+        var meanBrightness = Enumerable.Range(0, size * size).Average(pixel => rgba![pixel * 4]);
+        meanBrightness.Should().BeGreaterThan(64, "values 0-3000 of 65535 must be stretched, not kept as their high byte");
     }
 
     [Fact]
@@ -189,6 +208,21 @@ public sealed class CogEncodedTileTests
         metadata.PixelType.Should().Be("uint16");
         metadata.PhotometricInterpretation.Should().Be(1);
         metadata.PlanarConfiguration.Should().Be(1);
+    }
+
+    // Display stretch of little-endian uint16 GDAL samples over their own range, rounded to 8 bits.
+    private static byte[] StretchedGrayRgba(byte[] littleEndianSamples)
+    {
+        var values = Enumerable.Range(0, littleEndianSamples.Length / 2)
+            .Select(i => (int)BinaryPrimitives.ReadUInt16LittleEndian(littleEndianSamples.AsSpan(i * 2)))
+            .ToArray();
+        var minimum = values.Min();
+        var span = values.Max() - minimum;
+        return values.SelectMany(value =>
+        {
+            var gray = span == 0 ? (byte)(value > 0 ? 255 : 0) : (byte)Math.Round((value - minimum) * 255.0 / span, MidpointRounding.AwayFromZero);
+            return new[] { gray, gray, gray, (byte)255 };
+        }).ToArray();
     }
 
     private static Dictionary<string, byte[]> ReadPngChunks(byte[] png)

@@ -3,11 +3,13 @@
 
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.Domain;
 using Honua.Core.Features.Styling.Abstractions;
+using Honua.Core.Features.Validation.Abstractions;
 using System.Linq;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -77,13 +79,13 @@ internal sealed class VectorAwareRasterMapRenderer : IRasterMapRenderer
         CancellationToken cancellationToken = default)
     {
         var snapshot = await GetSnapshotAsync(cancellationToken).ConfigureAwait(false);
-        var resource = snapshot is null ? null : ResolveResourceForLayer(snapshot, layerId, request);
-        if (resource is not null &&
-            HasGeometry(resource))
+        var layer = snapshot is null ? null : ResolveLayer(snapshot, layerId, request);
+        if (layer is not null &&
+            HasGeometry(layer.Resource))
         {
             var styleJson = await ResolveExplicitStyleJsonAsync(styleId, cancellationToken).ConfigureAwait(false);
             var rendered = await RenderStyledVectorLayersAsync(
-                new[] { (layerId, resource) },
+                new[] { layer },
                 request,
                 styleJson,
                 cancellationToken).ConfigureAwait(false);
@@ -143,13 +145,12 @@ internal sealed class VectorAwareRasterMapRenderer : IRasterMapRenderer
             return fallback;
         }
 
-        var geometryLayers = new List<(int LayerId, MetadataV2Object Resource)>(layerIds.Length);
+        var geometryLayers = new List<VectorMapLayer>(layerIds.Length);
         foreach (var layerId in layerIds)
         {
-            var resource = ResolveResourceForLayer(snapshot, layerId, request);
-            if (resource is not null && HasGeometry(resource))
+            if (ResolveLayer(snapshot, layerId, request) is { } layer && HasGeometry(layer.Resource))
             {
-                geometryLayers.Add((layerId, resource));
+                geometryLayers.Add(layer);
             }
         }
 
@@ -168,7 +169,7 @@ internal sealed class VectorAwareRasterMapRenderer : IRasterMapRenderer
     }
 
     private async Task<RasterResult?> RenderStyledVectorLayersAsync(
-        IReadOnlyList<(int LayerId, MetadataV2Object Resource)> geometryLayers,
+        IReadOnlyList<VectorMapLayer> geometryLayers,
         MapRenderRequest request,
         string? explicitStyleJson,
         CancellationToken cancellationToken)
@@ -201,7 +202,7 @@ internal sealed class VectorAwareRasterMapRenderer : IRasterMapRenderer
             request.BoundingBox[3]);
 
         var layers = new List<RasterMapRenderingPipeline.BoundStyleVectorLayer>(geometryLayers.Count);
-        foreach (var (layerId, resource) in geometryLayers)
+        foreach (var (layerId, resource, source) in geometryLayers)
         {
             var geometryType = ResolveGeometryType(resource);
             var storageSrid = resource.ReadSrid() ?? requestSrid;
@@ -242,7 +243,10 @@ internal sealed class VectorAwareRasterMapRenderer : IRasterMapRenderer
                 geometryType,
                 storageSrid,
                 layerStyleJson,
-                temporalFilter));
+                temporalFilter)
+            {
+                Reader = await LayerFeatureReaders.ResolveSourceAsync(_services, source, cancellationToken).ConfigureAwait(false)
+            });
         }
 
         byte[] imageBytes;
@@ -323,31 +327,26 @@ internal sealed class VectorAwareRasterMapRenderer : IRasterMapRenderer
     private const int DefaultSrid = 4326;
 
     // Storage layer ids can collide, so resolution uses the canonical resource identity first and the storage index only as a fallback.
-    private static MetadataV2Object? ResolveResourceForLayer(
+    private static VectorMapLayer? ResolveLayer(
         MetadataV2GraphSnapshot snapshot,
         int layerId,
         MapRenderRequest request)
     {
-        if (request.ResolvedLayers is { } resolved)
+        foreach (var entry in request.ResolvedLayers ?? [])
         {
-            var resolvedLayerIndex = 0;
-            while (resolvedLayerIndex < resolved.Count)
+            if (entry.LayerId == layerId &&
+                snapshot.Index.ResourcesById.TryGetValue(entry.ResourceId, out var byResolvedLayer))
             {
-                var entry = resolved[resolvedLayerIndex];
-                if (entry.LayerId == layerId &&
-                    snapshot.Index.ResourcesById.TryGetValue(entry.ResourceId, out var byResolvedLayer))
-                {
-                    return byResolvedLayer;
-                }
-
-                resolvedLayerIndex++;
+                return new VectorMapLayer(layerId, byResolvedLayer, entry.Source);
             }
         }
 
         return snapshot.Index.ResourcesByStorageLayerId.TryGetValue(layerId, out var byLayer)
-            ? byLayer
+            ? new VectorMapLayer(layerId, byLayer, null)
             : null;
     }
+
+    private sealed record VectorMapLayer(int LayerId, MetadataV2Object Resource, MetadataV2ServiceLayerTriple? Source);
 
     private static bool HasGeometry(MetadataV2Object resource)
         => resource.ReadGeometryType() != MetadataV2GeometryType.None ||

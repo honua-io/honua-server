@@ -24,7 +24,7 @@ internal sealed class JobStoreDatabase(NpgsqlDataSource dataSource, string? sche
         string.IsNullOrWhiteSpace(schemaName) ? DefaultSchemaName : schemaName);
 
     // Applied to credential-bearing parameters whenever an execution record is written or read.
-    public IExecutionJobSecretProtector Secrets { get; init; } = UnprotectedExecutionJobSecrets.Instance;
+    public IExecutionJobSecretProtector Secrets { get; init; } = MissingExecutionJobProtector.Instance;
 
     public string Table(string tableName) => $"{_quotedSchema}.{tableName}";
 

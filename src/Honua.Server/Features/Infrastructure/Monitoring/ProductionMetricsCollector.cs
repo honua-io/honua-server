@@ -4,6 +4,7 @@
 using System.Diagnostics.Metrics;
 using Honua.Core.Features.Infrastructure.Monitoring;
 using Honua.ServiceDefaults;
+using Microsoft.Extensions.Options;
 
 namespace Honua.Infrastructure.Monitoring;
 
@@ -61,6 +62,7 @@ internal sealed class ProductionMetricsCollector : IDisposable
         var hasPoolUtilization = _connectionPoolMetrics.TryGetPoolUtilization(out var utilization);
         var cacheSnapshot = _cacheMetricsSnapshotProvider.GetCacheMetricsSnapshot();
         var cacheHitRatio = CalculateCacheHitRatio(cacheSnapshot);
+        var cacheLookups = cacheSnapshot.TotalHits + cacheSnapshot.TotalMisses;
         var requestMetrics = _httpRequestMetricsSnapshotProvider.GetHttpRequestMetricsSnapshot();
         var totalRequests = requestMetrics.TotalRequests;
         var totalServerErrors = requestMetrics.TotalServerErrors;
@@ -72,7 +74,8 @@ internal sealed class ProductionMetricsCollector : IDisposable
             DatabaseConnectionPoolUtilization = hasPoolUtilization ? utilization : 0.0,
             HasDatabaseConnectionPoolUtilization = hasPoolUtilization,
             CacheHitRatio = cacheHitRatio,
-            HasCacheSamples = cacheSnapshot.TotalHits > 0 || cacheSnapshot.TotalMisses > 0,
+            CacheLookups = cacheLookups,
+            HasEnoughCacheLookups = cacheLookups >= CacheHitRatioMinLookups(),
             TotalQueries = totalRequests,
             TotalErrors = totalServerErrors,
             // Error rate is a WINDOWED signal: a lifetime ratio (cumulative errors over cumulative
@@ -86,6 +89,10 @@ internal sealed class ProductionMetricsCollector : IDisposable
             Timestamp = DateTimeOffset.UtcNow
         };
     }
+
+    private long CacheHitRatioMinLookups()
+        => (_serviceProvider.GetService<IOptionsMonitor<OpsFindingsOptions>>()?.CurrentValue ?? new OpsFindingsOptions())
+            .CacheHitRatioMinLookups;
 
     private static double CalculateCacheHitRatio(CacheMetricsSnapshot snapshot)
     {
@@ -162,7 +169,10 @@ public sealed class ProductionHealthMetrics
 
     public required double CacheHitRatio { get; set; }
 
-    public required bool HasCacheSamples { get; set; }
+    public required long CacheLookups { get; set; }
+
+    // A hit ratio over a handful of lookups (an idle server's first misses) says nothing about the cache.
+    public required bool HasEnoughCacheLookups { get; set; }
 
     public required long TotalQueries { get; set; }
 
@@ -182,17 +192,19 @@ public sealed class ProductionHealthMetrics
 
     public bool IsHealthy()
     {
-        return (!HasCacheSamples || CacheHitRatio >= 0.8) &&
+        return IsCacheHealthy() &&
                (!HasDatabaseConnectionPoolUtilization || DatabaseConnectionPoolUtilization <= 0.8) &&
                ErrorRate <= 0.05 &&
                MemoryPressureLevel != "critical";
     }
 
+    public bool IsCacheHealthy() => !HasEnoughCacheLookups || CacheHitRatio >= 0.8;
+
     public List<string> GetAlertConditions()
     {
         var alerts = new List<string>();
 
-        if (HasCacheSamples && CacheHitRatio < 0.8)
+        if (!IsCacheHealthy())
         {
             alerts.Add($"Low cache hit ratio: {CacheHitRatio:P2}");
         }

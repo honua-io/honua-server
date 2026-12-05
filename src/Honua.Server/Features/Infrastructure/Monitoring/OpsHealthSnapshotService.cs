@@ -83,6 +83,7 @@ internal sealed class OpsHealthSnapshotService : IOpsHealthSnapshotService
             ConnectionAcquisitionTimeouts = healthMetrics.ConnectionAcquisitionTimeouts,
             ConnectionAcquisitionFailures = healthMetrics.ConnectionAcquisitionFailures,
             CacheHitRatio = healthMetrics.CacheHitRatio,
+            CacheLookups = healthMetrics.CacheLookups,
             ErrorRate = healthMetrics.ErrorRate,
         };
 

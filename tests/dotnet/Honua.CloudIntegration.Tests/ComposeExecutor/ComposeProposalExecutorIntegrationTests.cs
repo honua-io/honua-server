@@ -254,6 +254,7 @@ public sealed class ComposeProposalExecutorIntegrationTests
             Assert.Equal("140", (await PsqlAsync(projectDir, projectName, SchemaSql).ConfigureAwait(false)).Trim());
             Assert.True(string.IsNullOrWhiteSpace(await PsqlAsync(projectDir, projectName, "SELECT to_regclass('public.ai_financial_invocations')").ConfigureAwait(false)));
             Assert.Contains("kept", await CustomerAsync(port).ConfigureAwait(false), StringComparison.Ordinal);
+            Assert.Equal("0", (await PsqlAsync(projectDir, projectName, "SELECT count(*) FROM honua.operation_secrets").ConfigureAwait(false)).Trim());
             Assert.False(string.IsNullOrWhiteSpace(await PsqlAsync(projectDir, projectName, "SELECT PostGIS_Version()").ConfigureAwait(false)));
             Assert.Equal(otherId, await ServiceContainerIdAsync(otherDir, otherName, "sleeper").ConfigureAwait(false));
             var audit = await File.ReadAllTextAsync(Path.Combine(backupDir, "audit.jsonl")).ConfigureAwait(false);
@@ -708,6 +709,9 @@ public sealed class ComposeProposalExecutorIntegrationTests
     private const string InitSql =
         """
         CREATE EXTENSION IF NOT EXISTS postgis;
+        CREATE SCHEMA honua;
+        CREATE TABLE honua.operation_secrets (reference text PRIMARY KEY);
+        INSERT INTO honua.operation_secrets VALUES ('pending-before-backup');
         CREATE TABLE public.customer_marker (
             id integer PRIMARY KEY,
             marker text NOT NULL

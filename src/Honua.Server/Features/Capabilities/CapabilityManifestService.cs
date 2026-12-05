@@ -1099,8 +1099,8 @@ internal sealed class CapabilityManifestService(
             Preview = new CapabilityManifestPreviewLimits
             {
                 MaxPreviewSizeBytes = importLimits.MaxImportSize,
-                MaxPreviewFeatures = importLimits.MaxPreviewFeatures,
-                MaxPreviewCountScan = importLimits.MaxPreviewCountScan
+                MaxPreviewFeatures = options.ImportLimits.MaxPreviewFeatures,
+                MaxPreviewCountScan = options.ImportLimits.MaxPreviewCountScan
             },
             Query = new CapabilityManifestQueryLimits
             {

@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.ControlPlane.Security;
 using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Configuration;
@@ -198,7 +199,12 @@ public sealed class MigrateOnlyModeTests
         Func<string, string?>? environment = null)
     {
         using var output = new StringWriter();
-        var exitCode = await MigrateOnlyCommand.RunAsync(configuration, output, environment ?? (_ => null));
+        var context = new MigrateOnlyCommand.Context(configuration)
+        {
+            GetEnvironmentVariable = environment ?? (_ => null),
+            KeyRequirement = ManagedKeyRequirement.AllowEphemeral
+        };
+        var exitCode = await MigrateOnlyCommand.RunAsync(context, output);
         var lines = output.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         lines.Should().ContainSingle("standard output carries exactly one summary line");
         using var document = JsonDocument.Parse(lines[0]);

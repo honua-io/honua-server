@@ -34,6 +34,26 @@ public sealed partial class ImportTypedColumnTests
 
     [IntegrationTest]
     [Operation(Operations.Import)]
+    public async Task ImportFileAsync_FatalParseErrorAfterUnreadableFeature_KeepsTheSkippedFeatureReport()
+    {
+        const string gpx = """
+            <?xml version="1.0"?><gpx version="1.1" xmlns="http://www.topografix.com/GPX/1/1">
+            <wpt lat="abc" lon="def"><name>text</name></wpt><wpt lat="21.3" lon="-157.8"><name>ok</name></wpt>
+            <wpt lat="21.4" lon="-157.9"><name>cut
+            """;
+
+        var imported = await TryImportAsync(new ImportSource("gpx_truncated", "points.gpx", Encoding.UTF8.GetBytes(gpx)) { TargetSrid = 4326 });
+
+        imported.Result.Success.Should().BeFalse();
+        imported.Result.ErrorMessage.Should().StartWith("The file is not valid XML");
+        imported.Result.Warnings.Should().Contain(warning => warning.StartsWith("1 feature(s) could not be read", StringComparison.Ordinal));
+        imported.Result.ValidationErrors
+            .Where(issue => issue.Code == ImportValidationErrorCodes.SourceFeatureUnreadable)
+            .Select(issue => issue.FeatureIndex).Should().Equal(0);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Import)]
     public async Task ImportFileAsync_SelfIntersectingShapefilePolygon_IsRepairedAndReported()
     {
         var factory = new GeometryFactory(new PrecisionModel(), 4326);

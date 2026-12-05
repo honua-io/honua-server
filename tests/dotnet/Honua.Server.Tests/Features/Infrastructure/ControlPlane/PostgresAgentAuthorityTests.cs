@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Security.Cryptography;
 using FluentAssertions;
 using Honua.Core.Features.Operations.Domain;
 using Honua.Server.Features.Infrastructure.Configuration;
@@ -42,7 +43,7 @@ public sealed class PostgresAgentAuthorityTests(DatabaseFixtureAdapter database)
         var store = new PostgresAgentAuthorityStore(harness.CreateConfigurationDocuments());
         await store.SetAsync(Ceiling(), default);
         var unreadable = new PostgresAgentAuthorityStore(harness.CreateConfigurationDocuments(new EphemeralDataProtectionProvider()));
-        (await unreadable.GetAsync("tenant", "agent", default)).Should().BeNull();
+        await Assert.ThrowsAnyAsync<CryptographicException>(() => unreadable.GetAsync("tenant", "agent", default));
         await store.DeleteAsync("tenant", "agent", default);
         (await store.GetAsync("tenant", "agent", default)).Should().BeNull();
     }

@@ -14,6 +14,7 @@ namespace Honua.Server.Features.Protocols.Grpc;
 // cloud presigned URL, an issued link keeps working until it expires.
 internal sealed class AttachmentDownloadLinks(IDataProtectionProvider protection)
 {
+    internal static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(5);
     internal const string RoutePrefix = "/api/v1/attachments/downloads/";
 
     private readonly ITimeLimitedDataProtector _protector = protection
