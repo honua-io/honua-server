@@ -15,6 +15,12 @@ namespace Honua.Protocols.Ogc.Api.Features;
 
 internal sealed partial class OgcFeaturesQueryHandler
 {
+    internal enum FeatureIdFormat
+    {
+        AsProvided,
+        StringOrInteger
+    }
+
     private sealed class DirectFeaturePayloadContext
     {
         public required MetadataV2Object Resource { get; init; }
@@ -23,12 +29,14 @@ internal sealed partial class OgcFeaturesQueryHandler
         public ImmutableHashSet<string>? ProjectedProperties { get; init; }
         public ImmutableArray<Link> Links { get; init; }
         public long? NumberMatched { get; init; }
+        public FeatureIdFormat IdFormat { get; init; }
         public OgcFeatureLinkTemplate? LinkTemplate { get; init; }
         public GeoJsonFeatureBaseBuilder.PreparedSchema? Schema { get; init; }
     }
 
     private sealed class DirectFeatureWritePlan
     {
+        public FeatureIdFormat IdFormat { get; init; }
         public required GeoJsonFeatureBaseBuilder.PropertyWritePlan Properties { get; init; }
         public required MetadataV2Object Resource { get; init; }
         public required AxisOrder AxisOrder { get; init; }
@@ -90,6 +98,7 @@ internal sealed partial class OgcFeaturesQueryHandler
             new GeoJsonFeatureBaseBuilder.PreparedSchema(context.Resource, includeAdditionalAttributes: false);
         return new DirectFeatureWritePlan
         {
+            IdFormat = context.IdFormat,
             Properties = OgcGeoJsonFeatureBuilder.PreparePropertyWritePlan(schema, context.ProjectedProperties),
             Resource = context.Resource,
             AxisOrder = context.AxisOrder,
@@ -104,13 +113,26 @@ internal sealed partial class OgcFeaturesQueryHandler
     {
         writer.WriteStartObject();
         writer.WriteString("type", "Feature");
-        writer.WritePropertyName("id");
-        WriteDirectValue(writer, OgcFeatureIdentifierResolver.GetPublicId(feature, plan.Resource));
+        WriteDirectFeatureId(writer, OgcFeatureIdentifierResolver.GetPublicId(feature, plan.Resource), plan.IdFormat);
         writer.WritePropertyName("geometry");
         WriteDirectGeometry(writer, feature.Geometry, plan);
         writer.WritePropertyName("properties");
         WriteDirectProperties(writer, feature, plan);
         writer.WriteEndObject();
+    }
+
+    internal static void WriteDirectFeatureId(Utf8JsonWriter writer, object? id, FeatureIdFormat format)
+    {
+        if (format == FeatureIdFormat.StringOrInteger)
+        {
+            id = OgcExtensions.NormalizeFeatureId(id);
+            if (id is null)
+            {
+                return;
+            }
+        }
+        writer.WritePropertyName("id");
+        WriteDirectValue(writer, id);
     }
 
     private static void WriteDirectGeometry(
