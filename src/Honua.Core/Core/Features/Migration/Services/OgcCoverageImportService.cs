@@ -312,6 +312,7 @@ public sealed partial class OgcCoverageImportService
         var layerId = target.LayerId!.Value;
         var warnings = new List<string>();
         string? stagedFile = null;
+        var downloading = true;
 
         try
         {
@@ -333,6 +334,7 @@ public sealed partial class OgcCoverageImportService
             response.EnsureSuccessStatusCode();
 
             stagedFile = await StageGeoTiffAsync(response, sourceCoverageId, timeout.Token).ConfigureAwait(false);
+            downloading = false;
             var byteCount = new FileInfo(stagedFile).Length;
 
             var importRequest = new RasterImportRequest
@@ -394,7 +396,7 @@ public sealed partial class OgcCoverageImportService
         catch (Exception ex) when (ex is OperationCanceledException or HttpRequestException or IOException or InvalidDataException)
         {
             Log.CoverageDownloadFailed(_logger, sourceCoverageId, ex);
-            var (failureKind, message) = DescribeDownloadFailure(ex, request.TimeoutSeconds);
+            var (failureKind, message) = DescribeFailure(ex, new CoverageFailureContext(downloading, request.TimeoutSeconds));
             return new OgcCoverageImportRecord
             {
                 SourceCoverageId = sourceCoverageId,
@@ -419,14 +421,20 @@ public sealed partial class OgcCoverageImportService
         }
     }
 
-    private static (string FailureKind, string Message) DescribeDownloadFailure(Exception exception, int timeoutSeconds)
+    private readonly record struct CoverageFailureContext(bool Downloading, int TimeoutSeconds);
+
+    // Only a failure while talking to the source is the source's; a timeout or a local write error after the
+    // download finished (or while writing the staging file) is reported against the import.
+    private static (string FailureKind, string Message) DescribeFailure(Exception exception, CoverageFailureContext context)
         => exception switch
         {
-            OperationCanceledException => (OgcCoverageFailureKinds.SourceTimeout, string.Create(CultureInfo.InvariantCulture,
-                $"The source service did not answer within {Math.Max(1, timeoutSeconds)} seconds.")),
+            OperationCanceledException when context.Downloading => (OgcCoverageFailureKinds.SourceTimeout, string.Create(CultureInfo.InvariantCulture,
+                $"The source service did not answer within {Math.Max(1, context.TimeoutSeconds)} seconds.")),
+            OperationCanceledException => (OgcCoverageFailureKinds.Data, string.Create(CultureInfo.InvariantCulture,
+                $"The coverage was downloaded but could not be imported within {Math.Max(1, context.TimeoutSeconds)} seconds.")),
             HttpRequestException { StatusCode: { } status } => (OgcCoverageFailureKinds.SourceUnavailable, string.Create(CultureInfo.InvariantCulture,
                 $"The source service answered HTTP {(int)status} ({status}).")),
-            HttpRequestException or IOException => (OgcCoverageFailureKinds.SourceUnavailable,
+            HttpRequestException or HttpIOException => (OgcCoverageFailureKinds.SourceUnavailable,
                 "The source service could not be reached or closed the connection."),
             _ => (OgcCoverageFailureKinds.Data, "The downloaded coverage could not be imported."),
         };

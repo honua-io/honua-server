@@ -716,9 +716,9 @@ internal sealed partial class StreamingGeoJsonReader
 
             if (root.TryGetProperty("id", out var idElement) && GetPropertyValue(idElement) is { } featureId)
             {
-                if (attributes.Exists("id"))
+                if (attributes.GetNames().Any(static name => name.Equals("id", StringComparison.OrdinalIgnoreCase)))
                 {
-                    var propertyIdName = MovePropertyId(attributes);
+                    var propertyIdName = MovePropertyIds(attributes);
                     attributes.Add("id", featureId);
                     return new GeoJsonPropertyIdFeature(geometry, attributes, propertyIdName);
                 }
@@ -735,19 +735,26 @@ internal sealed partial class StreamingGeoJsonReader
         }
     }
 
-    // The top-level id is the feature identifier, so a 'properties.id' moves to the first free 'property_id' name.
-    private static string MovePropertyId(AttributesTable attributes)
+    // The top-level id is the feature identifier, so every 'properties.id' (any case) moves to the next free
+    // 'property_id' name; the first name used is returned for the import report.
+    private static string MovePropertyIds(AttributesTable attributes)
     {
-        var name = GeoJsonPropertyIdFeature.PropertyIdName;
-        for (var suffix = 2; attributes.Exists(name); suffix++)
+        string? first = null;
+        foreach (var idName in attributes.GetNames().Where(static name => name.Equals("id", StringComparison.OrdinalIgnoreCase)).ToArray())
         {
-            name = GeoJsonPropertyIdFeature.PropertyIdName + "_" + suffix.ToString(CultureInfo.InvariantCulture);
+            var name = GeoJsonPropertyIdFeature.PropertyIdName;
+            for (var suffix = 2; attributes.Exists(name); suffix++)
+            {
+                name = GeoJsonPropertyIdFeature.PropertyIdName + "_" + suffix.ToString(CultureInfo.InvariantCulture);
+            }
+
+            var value = attributes[idName];
+            attributes.DeleteAttribute(idName);
+            attributes.Add(name, value);
+            first ??= name;
         }
 
-        var value = attributes["id"];
-        attributes.DeleteAttribute("id");
-        attributes.Add(name, value);
-        return name;
+        return first!;
     }
 
     private NtsGeometry? ParseGeometry(JsonElement geometryElement)

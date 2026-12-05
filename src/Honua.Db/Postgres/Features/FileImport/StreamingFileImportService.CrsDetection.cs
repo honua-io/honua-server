@@ -33,14 +33,15 @@ internal sealed partial class StreamingFileImportService
     {
         try
         {
+            var skippedWkt = new WktGeometryDiagnostics();
             var features = check.Format == SupportedFileFormat.Csv
                 ? CsvFormatReader.ReadStreamingAsync(stream, delimiterOverride: null, diagnostics: null,
                     options: check.CsvOptions is null ? null : check.CsvOptions with { AddressGeocoder = null }, cancellationToken)
-                : WktFormatReader.ReadStreamingAsync(stream, cancellationToken);
-            var row = 0;
+                : WktFormatReader.ReadStreamingAsync(stream, skippedWkt, cancellationToken);
+            var read = 0;
             await foreach (var feature in features.WithCancellation(cancellationToken))
             {
-                row++;
+                var row = ++read + skippedWkt.UnparseableRecords;
                 if (HasConflictingSourceSrid(feature, check.SourceSrid))
                 {
                     return FormattableString.Invariant(

@@ -113,7 +113,12 @@ internal sealed partial class StreamingFileImportService
                 // truncated multi-line tail). Surfaced as a completion warning so the loss is never silent.
                 var wktGeometryDiagnostics = format == SupportedFileFormat.Wkt ? new WktGeometryDiagnostics() : null;
                 var rowScreen = new SourceRowScreen(
-                    new(request, format, sourceSrid) { Limits = _limits, WktDiagnostics = wktGeometryDiagnostics }, typedColumnInference);
+                    new(request, format, sourceSrid)
+                    {
+                        Limits = _limits,
+                        SkippedRows = () => (wktGeometryDiagnostics?.UnparseableRecords ?? 0) + unreadableFeatures.Count,
+                    },
+                    typedColumnInference);
                 var startTime = DateTimeOffset.UtcNow;
                 var sourceRows = 0;
                 var batchSourceRows = new List<int>(_limits.BatchSize);
@@ -140,7 +145,7 @@ internal sealed partial class StreamingFileImportService
                     Shapefile = shapefileScratch,
                     FileGdbPath = fileGdbScratch?.GdbPath,
                 }, cancellationToken);
-                await foreach (var feature in unreadableFeatures.Readable(rowScreen.Screen(featureStream)).WithCancellation(cancellationToken))
+                await foreach (var feature in rowScreen.Screen(unreadableFeatures.Readable(featureStream)).WithCancellation(cancellationToken))
                 {
                     // FileGDB included: the resolved/explicit source SRID must win over whatever the
                     // reader's geometry factory carried. CSV is the exception: an EWKT/EWKB

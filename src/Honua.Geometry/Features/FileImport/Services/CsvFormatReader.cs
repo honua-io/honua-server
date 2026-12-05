@@ -4,6 +4,7 @@
 using System.Buffers;
 using System.Collections.Frozen;
 using System.Globalization;
+using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using System.Text;
 using NetTopologySuite.Features;
@@ -373,7 +374,7 @@ internal static class CsvFormatReader
     }
 
     // Explicit longitude/latitude or address columns replace the automatic geometry columns, WKT included.
-    internal static bool MapsGeometryColumns(CsvImportOptions? options)
+    internal static bool MapsGeometryColumns([NotNullWhen(true)] CsvImportOptions? options)
         => options is not null
             && (options.LongitudeColumn is not null || options.LatitudeColumn is not null || options.AddressColumn is not null);
 

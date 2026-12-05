@@ -18,8 +18,9 @@ internal sealed partial class StreamingFileImportService
     {
         public required ImportLimits Limits { get; init; }
 
-        // A WKT record the reader could not parse is skipped there, yet it still occupies a row of the file.
-        public WktGeometryDiagnostics? WktDiagnostics { get; init; }
+        // Source rows skipped before the screen sees a feature (unparseable WKT records, unreadable features)
+        // still occupy rows of the file.
+        public Func<int>? SkippedRows { get; init; }
     }
 
     private readonly record struct RowRejection(GateIssue Issue, string? Field);
@@ -53,7 +54,7 @@ internal sealed partial class StreamingFileImportService
             var read = 0;
             await foreach (var feature in features.WithCancellation(cancellationToken))
             {
-                var row = ++read + (source.WktDiagnostics?.UnparseableRecords ?? 0);
+                var row = ++read + (source.SkippedRows?.Invoke() ?? 0);
                 foreach (var (held, heldRow) in Hold(feature, row))
                 {
                     if (await PassesAsync(held, heldRow, cancellationToken))
@@ -104,7 +105,7 @@ internal sealed partial class StreamingFileImportService
 
         private async ValueTask<bool> PassesAsync(IFeature feature, int row, CancellationToken cancellationToken)
         {
-            if (feature is UnreadableSourceFeature || (CoordinateRejection(feature) ?? ValueRejection(feature)) is not { } rejection)
+            if ((CoordinateRejection(feature) ?? ValueRejection(feature)) is not { } rejection)
             {
                 return true;
             }
