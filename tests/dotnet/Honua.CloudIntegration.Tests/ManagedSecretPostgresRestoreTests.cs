@@ -1,7 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Security.Cryptography;
 using System.Text.Json.Serialization;
 using FluentAssertions;
 using Honua.ControlPlane;
@@ -38,9 +37,7 @@ public sealed class ManagedSecretPostgresRestoreTests(LocalSubstratePostgresFixt
     {
         Skip.IfNot(postgres.Available, "A PostGIS Testcontainer is required for the dump/restore drill.");
 
-        using var ring = new RetainedKey();
-        using var connections = new RetainedKey();
-        var custody = new RestoreCustody(ring, connections);
+        using var custody = new ManagedSecretRestoreCustody();
         var source = await postgres.CreateMigratedServerDatabaseAsync();
         var beforeDump = $"/tmp/honua-before-{Guid.NewGuid():N}.dump";
         var afterDump = $"/tmp/honua-after-{Guid.NewGuid():N}.dump";
@@ -56,11 +53,11 @@ public sealed class ManagedSecretPostgresRestoreTests(LocalSubstratePostgresFixt
             await AssertWrongCustodyRefusedAsync(restored, custody);
             await AssertIncompleteRingRefusedAsync(await RestoreAsync(afterDump), custody);
 
-            ring.DecryptedVersions.Clear();
-            connections.DecryptedVersions.Clear();
+            custody.Ring.DecryptedVersions.Clear();
+            custody.Connections.DecryptedVersions.Clear();
             await VerifyRestoredAsync(restored, custody, before, after);
-            ring.DecryptedVersions.Should().BeEquivalentTo(new byte[] { 1, 2 });
-            connections.DecryptedVersions.Should().BeEquivalentTo(new byte[] { 1, 2 });
+            custody.Ring.DecryptedVersions.Should().BeEquivalentTo(new byte[] { 1, 2 });
+            custody.Connections.DecryptedVersions.Should().BeEquivalentTo(new byte[] { 1, 2 });
         }
         finally
         {
@@ -68,7 +65,8 @@ public sealed class ManagedSecretPostgresRestoreTests(LocalSubstratePostgresFixt
         }
     }
 
-    private async Task<RestoreSample> CaptureAsync(string source, RestoreCustody custody, RestoreSnapshot snapshot)
+    private async Task<RestoreSample> CaptureAsync(
+        string source, ManagedSecretRestoreCustody custody, RestoreSnapshot snapshot)
     {
         await using var writer = CreateServices(source, custody.Open());
         await ManagedSecretStartup.ValidateAsync(writer, CancellationToken.None);
@@ -78,7 +76,7 @@ public sealed class ManagedSecretPostgresRestoreTests(LocalSubstratePostgresFixt
         return sample;
     }
 
-    private static async Task RotateAsync(string source, RestoreCustody custody)
+    private static async Task RotateAsync(string source, ManagedSecretRestoreCustody custody)
     {
         custody.Ring.Rotate();
         custody.Connections.Rotate();
@@ -88,7 +86,7 @@ public sealed class ManagedSecretPostgresRestoreTests(LocalSubstratePostgresFixt
         writer.GetRequiredService<IKeyManager>().CreateNewKey(now, now.AddDays(90));
     }
 
-    private static async Task AssertBothRingKeysReferencedAsync(string source, RestoreCustody custody)
+    private static async Task AssertBothRingKeysReferencedAsync(string source, ManagedSecretRestoreCustody custody)
     {
         await using var writer = CreateServices(source, custody.Open());
         var references = await ManagedSecretKeyReferences.ReadAsync(writer.GetRequiredService<NpgsqlDataSource>(),
@@ -96,16 +94,16 @@ public sealed class ManagedSecretPostgresRestoreTests(LocalSubstratePostgresFixt
         references.KeyIds.Should().HaveCount(2);
     }
 
-    private static async Task AssertWrongCustodyRefusedAsync(string restored, RestoreCustody custody)
+    private static async Task AssertWrongCustodyRefusedAsync(string restored, ManagedSecretRestoreCustody custody)
     {
-        using var wrong = new RetainedKey();
+        using var wrong = new ManagedSecretRestoreCustody.RetainedKey();
         await AssertRefusedAsync(restored, new(wrong.Open(), custody.Connections.Open()), "the persisted key ring");
         await AssertRefusedAsync(restored, new(custody.Ring.Open(), wrong.Open()), "the saved-connection ciphertext");
         await AssertRefusedAsync(restored, new(custody.Ring.OpenDenied(), custody.Connections.Open()),
             "the configured key-ring wrapping key");
     }
 
-    private static async Task AssertIncompleteRingRefusedAsync(string restored, RestoreCustody custody)
+    private static async Task AssertIncompleteRingRefusedAsync(string restored, ManagedSecretRestoreCustody custody)
     {
         await using var dataSource = NpgsqlDataSource.Create(restored);
         await using var removeOtherSecrets = dataSource.CreateCommand("""
@@ -145,7 +143,7 @@ public sealed class ManagedSecretPostgresRestoreTests(LocalSubstratePostgresFixt
         result.ExitCode.Should().Be(0, "{0} must succeed: {1}", tool, result.Stderr);
     }
 
-    private static ServiceProvider CreateServices(string connectionString, WrappingKeys keys)
+    private static ServiceProvider CreateServices(string connectionString, ManagedSecretRestoreCustody.Keys keys)
     {
         var services = new ServiceCollection();
         services.AddLogging();
@@ -227,7 +225,7 @@ public sealed class ManagedSecretPostgresRestoreTests(LocalSubstratePostgresFixt
     }
 
     private static async Task VerifyRestoredAsync(
-        string destination, RestoreCustody custody, params RestoreSample[] samples)
+        string destination, ManagedSecretRestoreCustody custody, params RestoreSample[] samples)
     {
         // A cold reader uses a new workload handle for each retained managed key.
         await using var reader = CreateServices(destination, custody.Open());
@@ -317,7 +315,7 @@ public sealed class ManagedSecretPostgresRestoreTests(LocalSubstratePostgresFixt
     }
 
     private static async Task AssertRefusedAsync(
-        string destination, WrappingKeys keys, string step)
+        string destination, ManagedSecretRestoreCustody.Keys keys, string step)
     {
         await using var reader = CreateServices(destination, keys);
         var dataSource = reader.GetRequiredService<NpgsqlDataSource>();
@@ -358,72 +356,6 @@ public sealed class ManagedSecretPostgresRestoreTests(LocalSubstratePostgresFixt
         public string SecretValue => $"secret-{Suffix}";
         public string ExecutionJobId => $"restore-job-{Suffix}";
         public string JobToken => $"job-token-{Suffix}";
-    }
-
-    private sealed record WrappingKeys(IManagedWrappingKey Ring, IManagedWrappingKey Connections);
-
-    private sealed record RestoreCustody(RetainedKey Ring, RetainedKey Connections)
-    {
-        public WrappingKeys Open() => new(Ring.Open(), Connections.Open());
-    }
-
-    // Models a key service that retains managed key versions independently of the database.
-    // Each handle represents a separate workload credential session.
-    private sealed class RetainedKey : IDisposable
-    {
-        private readonly List<byte[]> _keys = [RandomNumberGenerator.GetBytes(32)];
-
-        public HashSet<byte> DecryptedVersions { get; } = [];
-
-        public IManagedWrappingKey Open() => new Handle(this);
-
-        public IManagedWrappingKey OpenDenied() => new DeniedHandle();
-
-        public void Rotate() => _keys.Add(RandomNumberGenerator.GetBytes(32));
-
-        public void Dispose()
-        {
-            foreach (var key in _keys)
-            {
-                CryptographicOperations.ZeroMemory(key);
-            }
-        }
-
-        private sealed class Handle(RetainedKey custody) : IManagedWrappingKey
-        {
-            public Task<byte[]> WrapAsync(byte[] plaintext, ManagedKeyContext context,
-                CancellationToken cancellationToken)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                var version = checked((byte)custody._keys.Count);
-                using var algorithm = Aes.Create();
-                algorithm.Key = custody._keys[version - 1];
-                return Task.FromResult<byte[]>([version, .. algorithm.EncryptKeyWrapPadded(plaintext)]);
-            }
-
-            public Task<byte[]> UnwrapAsync(byte[] ciphertext, ManagedKeyContext context,
-                CancellationToken cancellationToken)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                var version = ciphertext[0];
-                using var algorithm = Aes.Create();
-                algorithm.Key = custody._keys[version - 1];
-                var plaintext = algorithm.DecryptKeyWrapPadded(ciphertext.AsSpan(1));
-                custody.DecryptedVersions.Add(version);
-                return Task.FromResult(plaintext);
-            }
-        }
-
-        private sealed class DeniedHandle : IManagedWrappingKey
-        {
-            public Task<byte[]> WrapAsync(byte[] plaintext, ManagedKeyContext context,
-                CancellationToken cancellationToken)
-                => Task.FromException<byte[]>(new CryptographicException("The workload identity cannot access this key."));
-
-            public Task<byte[]> UnwrapAsync(byte[] ciphertext, ManagedKeyContext context,
-                CancellationToken cancellationToken)
-                => Task.FromException<byte[]>(new CryptographicException("The workload identity cannot access this key."));
-        }
     }
 }
 
