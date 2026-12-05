@@ -43,19 +43,8 @@ internal sealed class CogRegistrationSourceCheck(
 
         try
         {
-            var objectMetadata = await reader.GetObjectMetadataAsync(request.Bucket, request.ObjectKey, cancellationToken)
-                .ConfigureAwait(false);
-            if (objectMetadata.SizeBytes <= 0 || string.IsNullOrWhiteSpace(objectMetadata.ETag))
-            {
-                return null;
-            }
-
-            var metadata = await metadataReader.ReadMetadataAsync(
-                new CogPinnedRangeReader(reader, objectMetadata.ETag),
-                request.Bucket,
-                request.ObjectKey,
-                cancellationToken).ConfigureAwait(false);
-            return CogSupportMatrix.EvaluateSource(metadata);
+            var metadata = await ReadMetadataAsync(reader, request, cancellationToken).ConfigureAwait(false);
+            return metadata is null ? null : CogSupportMatrix.EvaluateSource(metadata);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -72,5 +61,24 @@ internal sealed class CogRegistrationSourceCheck(
             CogLog.RegistrationSourceUnreadable(logger, ex, request.LayerId);
             return null;
         }
+    }
+
+    private async Task<CogMetadata?> ReadMetadataAsync(
+        ICloudRangeReader reader,
+        CogRegistrationRequest request,
+        CancellationToken cancellationToken)
+    {
+        var objectMetadata = await reader.GetObjectMetadataAsync(request.Bucket, request.ObjectKey, cancellationToken)
+            .ConfigureAwait(false);
+        if (objectMetadata.SizeBytes <= 0 || string.IsNullOrWhiteSpace(objectMetadata.ETag))
+        {
+            return null;
+        }
+
+        return await metadataReader.ReadMetadataAsync(
+            new CogPinnedRangeReader(reader, objectMetadata.ETag),
+            request.Bucket,
+            request.ObjectKey,
+            cancellationToken).ConfigureAwait(false);
     }
 }

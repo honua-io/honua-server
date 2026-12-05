@@ -431,19 +431,28 @@ public class RasterImportEndpointTests : IAsyncLifetime
         }
     }
 
-    [IntegrationTheory]
-    [InlineData(false, "postgis_raster")]
-    [InlineData(true, "GTiff, PNG")]
+    [IntegrationTest]
     [Endpoint("POST /api/v1/admin/import/raster")]
-    public async Task ImportRaster_WhenRasterStorageUnavailable_Returns503WithOperatorAction(
-        bool gdalDriversDisabled,
-        string expectedOperatorDetail)
+    public async Task ImportRaster_WhenPostgisRasterMissing_Returns503WithOperatorAction()
     {
-        var unavailable = gdalDriversDisabled
-            ? RasterStorageUnavailableException.ForDisabledGdalDrivers(["GTiff", "PNG"])
-            : new RasterStorageUnavailableException();
-        var rasterImportService = CreateGeoTiffImportServiceThrowing(unavailable);
+        var body = await PostGeoTiffExpecting503Async(new RasterStorageUnavailableException());
 
+        body.Should().Contain("postgis_raster");
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/import/raster")]
+    public async Task ImportRaster_WhenGdalDriversDisabled_Returns503NamingTheDrivers()
+    {
+        var body = await PostGeoTiffExpecting503Async(
+            RasterStorageUnavailableException.ForDisabledGdalDrivers(["GTiff", "PNG"]));
+
+        body.Should().Contain("GTiff, PNG");
+    }
+
+    private static async Task<string> PostGeoTiffExpecting503Async(RasterStorageUnavailableException unavailable)
+    {
+        var rasterImportService = CreateGeoTiffImportServiceThrowing(unavailable);
         var fixture = new WebAppFixture()
             .ConfigureServices(services =>
             {
@@ -454,30 +463,34 @@ public class RasterImportEndpointTests : IAsyncLifetime
         await fixture.InitializeAsync();
         try
         {
-            using var content = new MultipartFormDataContent();
-            using var fileContent = new ByteArrayContent(CreateMinimalGeoTiffBytes());
-            using var layerId = new StringContent("1");
-            using var name = new StringContent("test-raster");
-            fileContent.Headers.ContentDisposition = new ContentDispositionHeaderValue("form-data")
-            {
-                Name = "file",
-                FileName = "test.tif"
-            };
-            content.Add(fileContent);
-            content.Add(layerId, "layerId");
-            content.Add(name, "name");
-
+            using var content = CreateGeoTiffUpload();
             using var response = await fixture.Client.PostAsync("/api/v1/admin/import/raster", content);
 
             response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
             var body = await response.Content.ReadAsStringAsync();
-            body.Should().Contain(expectedOperatorDetail);
             body.Should().NotContain("Raster import request is invalid.");
+            return body;
         }
         finally
         {
             await fixture.DisposeAsync();
         }
+    }
+
+    private static MultipartFormDataContent CreateGeoTiffUpload()
+    {
+        var fileContent = new ByteArrayContent(CreateMinimalGeoTiffBytes());
+        fileContent.Headers.ContentDisposition = new ContentDispositionHeaderValue("form-data")
+        {
+            Name = "file",
+            FileName = "test.tif"
+        };
+        return new MultipartFormDataContent
+        {
+            fileContent,
+            { new StringContent("1"), "layerId" },
+            { new StringContent("test-raster"), "name" },
+        };
     }
 
     [IntegrationTest]

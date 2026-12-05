@@ -18,10 +18,25 @@ namespace Honua.Server.Tests.Features.Protocols.Cog;
 [Protocol(TestProtocols.Cog)]
 public sealed class CogUnsupportedProblemWriterTests
 {
-    [UnitTheory]
-    [InlineData(RuntimeProfiles.Native, true)]
-    [InlineData(RuntimeProfiles.Managed, false)]
-    public async Task CreateAsync_OffersGdalPromotionOnlyWithNativeWorker(string runtimeProfile, bool expectPromotion)
+    [UnitTest]
+    public async Task CreateAsync_WithNativeGeoprocessingWorker_OffersGdalPromotion()
+    {
+        using var problem = await WriteUnsupportedCrsAsync(RuntimeProfiles.Native);
+
+        problem.RootElement.GetProperty("promotion").GetProperty("processId").GetString()
+            .Should().Be(CogSupportMatrix.DefaultPromotionProcessId);
+    }
+
+    [UnitTest]
+    public async Task CreateAsync_WithManagedWorkerOnly_OmitsGdalPromotion()
+    {
+        using var problem = await WriteUnsupportedCrsAsync(RuntimeProfiles.Managed);
+
+        problem.RootElement.GetProperty("status").GetInt32().Should().Be(StatusCodes.Status422UnprocessableEntity);
+        problem.RootElement.TryGetProperty("promotion", out _).Should().BeFalse();
+    }
+
+    private static Task<JsonDocument> WriteUnsupportedCrsAsync(string runtimeProfile)
     {
         var workloads = Substitute.For<IExecutionJobDefinitionRegistry>();
         workloads.ListAsync(Arg.Any<CancellationToken>()).Returns(
@@ -36,16 +51,8 @@ public sealed class CogUnsupportedProblemWriterTests
                 RuntimeProfile = runtimeProfile,
             },
         ]);
-        var unsupportedCrs = CogSupportMatrix.EvaluateTileMatrixSet("WorldCRS84Quad");
-
-        using var problem = await WriteAsync(new CogUnsupportedProblemWriter(new NativeGeoprocessingWorkers(workloads)), unsupportedCrs);
-
-        problem.RootElement.GetProperty("status").GetInt32().Should().Be(StatusCodes.Status422UnprocessableEntity);
-        problem.RootElement.TryGetProperty("promotion", out var promotion).Should().Be(expectPromotion);
-        if (expectPromotion)
-        {
-            promotion.GetProperty("processId").GetString().Should().Be(CogSupportMatrix.DefaultPromotionProcessId);
-        }
+        var writer = new CogUnsupportedProblemWriter(new NativeGeoprocessingWorkers(workloads));
+        return WriteAsync(writer, CogSupportMatrix.EvaluateTileMatrixSet("WorldCRS84Quad"));
     }
 
     private static async Task<JsonDocument> WriteAsync(CogUnsupportedProblemWriter writer, CogSupportEvaluation evaluation)
