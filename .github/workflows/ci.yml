@@ -992,6 +992,8 @@ jobs:
           POSTGRES_USER: honua
           POSTGRES_PASSWORD: honua
           POSTGRES_DB: honua_test
+          # Test hosts in a shard share this server; match the PostgresFixture container limit.
+          POSTGRES_INITDB_ARGS: -c max_connections=200
           POSTGIS_GDAL_ENABLED_DRIVERS: ENABLE_ALL
         ports:
           - 5432
@@ -1313,6 +1315,8 @@ jobs:
           POSTGRES_USER: honua
           POSTGRES_PASSWORD: ci-${{ github.run_id }}-${{ github.run_attempt }}
           POSTGRES_DB: honua_test
+          # Test hosts in a shard share this server; match the PostgresFixture container limit.
+          POSTGRES_INITDB_ARGS: -c max_connections=200
           POSTGIS_GDAL_ENABLED_DRIVERS: ENABLE_ALL
         # An ephemeral host port: several self-hosted runners share one host.
         ports:
