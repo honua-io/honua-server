@@ -27,6 +27,7 @@ public sealed partial class GrpcMaskedFieldPredicateTests
         }).ToArray();
         ConfigureDiscoveryGraph(original with { Publications = publications });
         using var context = CreateCallContext();
+        SignInAsNonAdministrator(context);
         var ids = new List<int>();
         var token = string.Empty;
         var expectedPages = pageSize == 1 ? 2 : 1;
@@ -131,6 +132,7 @@ public sealed partial class GrpcMaskedFieldPredicateTests
             Publications = [denied, shadow, original.Publications[2]]
         });
         using var context = CreateCallContext();
+        SignInAsNonAdministrator(context);
 
         var response = await _sut.DescribeService(new() { ServiceId = "test", PageSize = 1 }, context);
 

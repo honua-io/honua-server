@@ -13,12 +13,12 @@ internal static class ImportRequestFields
 {
     private const int MaxEchoedNameLength = 100;
 
-    private static readonly string[] _multipartBooleanFields = ["OverwriteExisting", "ForceBackground", "TrackProgress"];
+    private static readonly string[] _multipartBooleanFields = ["ForceBackground", "TrackProgress"];
 
     private static readonly FrozenSet<string> _multipartFields = new[]
         {
             "TableName", "TargetSchema", "UploadId", "SourceSrid", "SourceLayer", "TargetSrid", "Encoding",
-            "DatumTransformationWkid", "DatumTransformationName", "CoordinateEpoch",
+            "DatumTransformationWkid", "DatumTransformationName", "CoordinateEpoch", ImportUploadLoadModes.FieldName,
         }
         .Concat(_multipartBooleanFields)
         .ToFrozenSet(StringComparer.OrdinalIgnoreCase);
@@ -33,7 +33,14 @@ internal static class ImportRequestFields
 
         var invalidBoolean = _multipartBooleanFields
             .FirstOrDefault(name => fields.TryGetValue(name, out var value) && !bool.TryParse(value, out _));
-        return invalidBoolean is null ? null : $"Field '{invalidBoolean}' must be true or false.";
+        if (invalidBoolean is not null)
+        {
+            return $"Field '{invalidBoolean}' must be true or false.";
+        }
+
+        return fields.GetValueOrDefault(ImportUploadLoadModes.FieldName) is { } loadMode && ImportUploadLoadModes.Find(loadMode) is null
+            ? ImportUploadLoadModes.InvalidValueMessage
+            : null;
     }
 
     public static string RepeatedFieldMessage(string name) => $"Field '{Truncate(name)}' must be supplied once.";
@@ -87,7 +94,7 @@ internal static class ImportRequestFields
         }
     }
 
-    private static string UnknownFieldMessage(string name) => $"Unknown import field '{Truncate(name)}'.";
+    public static string UnknownFieldMessage(string name) => $"Unknown import field '{Truncate(name)}'.";
 
     private static string Truncate(string name) => name.Length <= MaxEchoedNameLength ? name : name[..MaxEchoedNameLength];
 }

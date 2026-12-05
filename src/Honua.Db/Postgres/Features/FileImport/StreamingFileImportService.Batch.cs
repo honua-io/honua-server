@@ -159,6 +159,10 @@ internal sealed partial class StreamingFileImportService
             {
                 await transaction.CommitSafelyAsync(cancellationToken);
             }
+            if (batch.DirectGuard is not null)
+            {
+                batch.RowRecorder?.RecordRowsKept(imported);
+            }
         }
         catch (Exception ex)
         {

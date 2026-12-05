@@ -20,7 +20,7 @@ public sealed class CandidateManagedApiKeyAotCertificationTests(ITestOutputHelpe
     private const string CandidateImageEnvVar = "HONUA_CANDIDATE_IMAGE";
     private const string ReceiptDirectoryEnvVar = "HONUA_CANDIDATE_RECEIPT_DIR";
     private const string KeysPath = "/api/v1/admin/api-keys";
-    private const string ScopedGrant = "read:arcgis_compat_scoped";
+    private const string ScopedGrant = "read:*";
     private const string ReflectionDisabledMessage = "Reflection-based serialization has been disabled";
     private const int RaceRounds = 10;
 

@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using FluentAssertions;
+using Honua.Core.Features.Import.Domain;
 using Honua.Db.Postgres.Features.Infrastructure;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
@@ -42,7 +43,7 @@ public sealed partial class StreamingFileImportStagingTableTests
                 await create.ExecuteNonQueryAsync();
             }
 
-            var result = await ImportOverwriteGuardFixtureAsync(schema, overwriteExisting: true);
+            var result = await ImportOverwriteGuardFixtureAsync(schema, ImportLoadMode.Replace);
 
             result.Success.Should().BeTrue(result.ErrorMessage);
             var viewName = GeometryFamilyViews.ViewName(OverwriteGuardPhysicalTable, "Point");

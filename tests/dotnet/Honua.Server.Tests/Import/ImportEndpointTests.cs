@@ -577,7 +577,7 @@ public class ImportEndpointTests : IAsyncLifetime
 
         content.Add(new StringContent("test_import_table_v1"), "TableName");
         content.Add(new StringContent("4326"), "TargetSrid");
-        content.Add(new StringContent("true"), "OverwriteExisting");
+        content.AddLoadMode("Replace");
 
         // Act
         using var response = await _client.PostAsync("/api/v1/admin/import/upload", content);
@@ -634,7 +634,7 @@ public class ImportEndpointTests : IAsyncLifetime
             content.Add(fileContent);
             content.Add(new StringContent(requestedTableName), "TableName");
             content.Add(new StringContent("4326"), "TargetSrid");
-            content.Add(new StringContent("true"), "OverwriteExisting");
+            content.AddLoadMode("Replace");
 
             var importResponse = await _client.PostAsync("/api/v1/admin/import/upload", content);
             var importPayload = await importResponse.Content.ReadAsStringAsync();
@@ -781,7 +781,7 @@ public class ImportEndpointTests : IAsyncLifetime
             content.Add(new StringContent(requestedTableName), "TableName");
             content.Add(new StringContent(targetSchema), "TargetSchema");
             content.Add(new StringContent("4326"), "TargetSrid");
-            content.Add(new StringContent("true"), "OverwriteExisting");
+            content.AddLoadMode("Replace");
 
             var importResponse = await _client.PostAsync("/api/v1/admin/import/upload", content);
             var importPayload = await importResponse.Content.ReadAsStringAsync();
@@ -837,7 +837,7 @@ public class ImportEndpointTests : IAsyncLifetime
 
         content.Add(new StringContent("test_import_table"), "TableName");
         content.Add(new StringContent("4326"), "TargetSrid");
-        content.Add(new StringContent("true"), "OverwriteExisting");
+        content.AddLoadMode("Replace");
 
         // Act
         using var response = await _client.PostAsync("/api/v1/admin/import/upload", content);
@@ -926,7 +926,7 @@ public class ImportEndpointTests : IAsyncLifetime
             using var content = new MultipartFormDataContent();
             content.Add(new StringContent("""{"type":"FeatureCollection","features":[{"type":"Feature","geometry":{"type":"Point","coordinates":[1,2]},"properties":{"name":"replacement"}}]}""", Encoding.UTF8, "application/json"), "File", "replacement.geojson");
             content.Add(new StringContent(tableName), "TableName");
-            content.Add(new StringContent("true"), "OverwriteExisting");
+            content.AddLoadMode("Replace");
             content.Add(new StringContent(background ? "true" : "false"), "ForceBackground");
 
             using var response = await _client.PostAsync("/api/v1/admin/import/upload", content);

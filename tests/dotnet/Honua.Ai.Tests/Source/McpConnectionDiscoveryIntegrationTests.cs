@@ -61,7 +61,7 @@ public sealed partial class McpConnectionDiscoveryIntegrationTests
     private static readonly DiscoveryGrant[] DiscoveryGrants =
     [
         new("admin:*", HttpStatusCode.OK), new("admin:read", HttpStatusCode.OK), new("admin:write", HttpStatusCode.OK),
-        new("read:layers", HttpStatusCode.Forbidden), new("ops:read", HttpStatusCode.Forbidden)
+        new("read:*", HttpStatusCode.Forbidden), new("ops:read", HttpStatusCode.Forbidden)
     ];
 
     private WebAppFixture CreateConnectionDiscoveryFixture() =>

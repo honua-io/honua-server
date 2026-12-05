@@ -10,7 +10,7 @@ namespace Honua.Db.Postgres.Features.FileImport;
 // bytes present, or the reader returns blank or shifted attribute values for every row past the damage.
 internal sealed class DbfStructure
 {
-    private const int FileHeaderLength = 32;
+    internal const int FileHeaderLength = 32;
     private const int DescriptorLength = 32;
     private const int FieldNameLength = 11;
     private const byte HeaderTerminator = 0x0D;
@@ -70,17 +70,23 @@ internal sealed class DbfStructure
     private static DbfHeader ReadHeader(FileStream dbf)
     {
         var bytes = new byte[FileHeaderLength];
-        if (dbf.ReadAtLeast(bytes, FileHeaderLength, throwOnEndOfStream: false) < FileHeaderLength)
+        var read = dbf.ReadAtLeast(bytes, FileHeaderLength, throwOnEndOfStream: false);
+        return ParseHeader(bytes.AsSpan(0, read), dbf.Length);
+    }
+
+    public static DbfHeader ParseHeader(ReadOnlySpan<byte> bytes, long fileLength)
+    {
+        if (bytes.Length < FileHeaderLength)
         {
             throw new InvalidDataException("The .dbf file is incomplete: it is shorter than its header.");
         }
 
-        var recordCount = BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(4));
+        var recordCount = BinaryPrimitives.ReadUInt32LittleEndian(bytes[4..]);
         var header = new DbfHeader(
             recordCount > int.MaxValue ? -1 : (int)recordCount,
-            BinaryPrimitives.ReadUInt16LittleEndian(bytes.AsSpan(8)),
-            BinaryPrimitives.ReadUInt16LittleEndian(bytes.AsSpan(10)));
-        if (header.RecordCount < 0 || header.HeaderLength <= FileHeaderLength || header.HeaderLength > dbf.Length || header.RecordLength < 1)
+            BinaryPrimitives.ReadUInt16LittleEndian(bytes[8..]),
+            BinaryPrimitives.ReadUInt16LittleEndian(bytes[10..]));
+        if (header.RecordCount < 0 || header.HeaderLength <= FileHeaderLength || header.HeaderLength > fileLength || header.RecordLength < 1)
         {
             throw new InvalidDataException("The .dbf header is damaged: its record count, header length or record length is impossible.");
         }
@@ -112,7 +118,18 @@ internal sealed class DbfStructure
 
     private static void ValidateRecordCount(FileStream dbf, DbfHeader header)
     {
-        var present = (dbf.Length - header.HeaderLength) / header.RecordLength;
+        var present = EnsureDeclaredRecordsPresent(header, dbf.Length);
+        if (present > header.RecordCount && !EndsAfterDeclaredRecords(dbf, header))
+        {
+            throw new InvalidDataException(
+                $"The .dbf file is damaged: its header declares {header.RecordCount:N0} records but the file holds {present:N0}.");
+        }
+    }
+
+    // Returns the number of whole records a .dbf of the given length holds.
+    public static long EnsureDeclaredRecordsPresent(DbfHeader header, long fileLength)
+    {
+        var present = (fileLength - header.HeaderLength) / header.RecordLength;
         if (present < header.RecordCount)
         {
             throw new InvalidDataException(
@@ -120,11 +137,7 @@ internal sealed class DbfStructure
                 + "The file may have been cut off during copy.");
         }
 
-        if (present > header.RecordCount && !EndsAfterDeclaredRecords(dbf, header))
-        {
-            throw new InvalidDataException(
-                $"The .dbf file is damaged: its header declares {header.RecordCount:N0} records but the file holds {present:N0}.");
-        }
+        return present;
     }
 
     // Writers end the records with an end-of-file marker and may pad after it; only data past the declared

@@ -74,7 +74,9 @@ internal sealed partial class StreamingFileImportService
                     throw new NotSupportedException("Shapefile preview requires a .zip containing .shp and .dbf files.");
                 }
 
-                shapefileScratch = await PrepareShapefileScratchAsync(new ShapefileArchiveSource(fileStream, fileName), cancellationToken);
+                shapefileScratch = await PrepareShapefileScratchAsync(
+                    new ShapefileArchiveSource(fileStream, fileName) { SampleRecords = _limits.MaxPreviewFeatures },
+                    cancellationToken);
                 detectedSrid = await _crsDetectionService.DetectFromShapefilePrjAsync(shapefileScratch.ShpPath, cancellationToken);
                 coordinateSystem = GetShapefileCoordinateSystem(shapefileScratch.ShpPath, detectedSrid);
                 warnings = shapefileScratch.AddEncodingWarning(warnings);

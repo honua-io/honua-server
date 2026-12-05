@@ -341,7 +341,8 @@ internal sealed partial class OgcFeaturesQueryHandler(
             if (canUseRawPointGeoJsonFastPath &&
                 featureReader is IPagedRawGeoServicesFeatureStore rawPointFeatureStore)
             {
-                pagedRawPointResult = await rawPointFeatureStore.QueryGeoServicesRawPointPageAsync(layerId, query, cancellationToken);
+                pagedRawPointResult = await rawPointFeatureStore.QueryGeoServicesRawPointPageAsync(
+                    layerId, query with { PreferRecordPointAttributes = true }, cancellationToken);
             }
             else if (canUseRawGeoJsonFastPath &&
                 featureReader is IPagedRawGeoJsonFeatureStore rawGeoJsonFeatureStore)
@@ -375,21 +376,6 @@ internal sealed partial class OgcFeaturesQueryHandler(
             else if (omitExactNumberMatched && featureReader is IPagedFeatureReader pagedFeatureReader)
             {
                 pagedFeatureResult = await pagedFeatureReader.QueryPageAsync(layerId, query, cancellationToken);
-                features = pagedFeatureResult.Value.Items
-                    .Select(feature =>
-                    {
-                        ImmutableArray<Link>? links = linkTemplate?.Build(
-                            OgcFeatureIdentifierResolver.FormatPublicId(feature, resource));
-                        return ToOgcFeature(
-                            feature,
-                            resource,
-                            outputAxisOrder,
-                            _geometryServices,
-                            projectedProperties,
-                            links,
-                            featureSchema ??= new GeoJsonFeatureBaseBuilder.PreparedSchema(resource, false));
-                    })
-                    .ToArray();
             }
             else if (useNativeGeoJson && featureReader is IGeoJsonFeatureStore geoJsonFeatureStore)
             {
@@ -413,19 +399,23 @@ internal sealed partial class OgcFeaturesQueryHandler(
             else
             {
                 featureResult = await featureReader.QueryAsync(layerId, query, cancellationToken);
-                if (!CanUseDirectFeatureWrite(outputFormat, linkTemplate))
+            }
+
+            var featureItems = pagedFeatureResult?.Items ?? featureResult?.Items;
+            var directFeatureWrite = featureItems.HasValue &&
+                (featureResult.HasValue || resource.ReadGeometryType() == MetadataV2GeometryType.Point) &&
+                CanUseDirectFeatureWrite(outputFormat, linkTemplate);
+            if (featureItems.HasValue && !directFeatureWrite)
+            {
+                features = MaterializeDirectFallbackFeatures(featureItems.Value, new DirectFeaturePayloadContext
                 {
-                    var fallbackCtx = new DirectFeaturePayloadContext
-                    {
-                        Resource = resource,
-                        AxisOrder = outputAxisOrder,
-                        GeometryServices = _geometryServices,
-                        ProjectedProperties = projectedProperties,
-                        LinkTemplate = linkTemplate,
-                        Schema = new GeoJsonFeatureBaseBuilder.PreparedSchema(resource, false)
-                    };
-                    features = MaterializeDirectFallbackFeatures(featureResult.Value.Items, fallbackCtx);
-                }
+                    Resource = resource,
+                    AxisOrder = outputAxisOrder,
+                    GeometryServices = _geometryServices,
+                    ProjectedProperties = projectedProperties,
+                    LinkTemplate = linkTemplate,
+                    Schema = new GeoJsonFeatureBaseBuilder.PreparedSchema(resource, false)
+                });
             }
             stopwatch.Stop();
             var queryTotalCount = pagedRawPointResult?.TotalCount
@@ -441,8 +431,7 @@ internal sealed partial class OgcFeaturesQueryHandler(
                                       ?? encodedResult?.HasMoreResults
                                       ?? featureResult?.HasMoreResults
                                       ?? false;
-            var directFeatureWrite = featureResult.HasValue && CanUseDirectFeatureWrite(outputFormat, linkTemplate);
-            var numberReturned = pagedRawPointResult?.Items.Length ?? pagedRawResult?.Items.Length ?? gmlResult?.Items.Length ?? (directFeatureWrite ? featureResult!.Value.Items.Length : features.Length);
+            var numberReturned = pagedRawPointResult?.Items.Length ?? pagedRawResult?.Items.Length ?? gmlResult?.Items.Length ?? featureItems?.Length ?? features.Length;
             if (gmlResult.HasValue)
             {
                 queryTotalCount = gmlResult.Value.TotalCount;
@@ -496,9 +485,18 @@ internal sealed partial class OgcFeaturesQueryHandler(
                 return await CreateRawCollectionResultAsync(context, payload, cacheTarget);
             }
 
-            if (featureResult.HasValue && CanUseDirectFeatureWrite(outputFormat, linkTemplate))
+            if (directFeatureWrite)
             {
-                var payload = CreateDirectFeatureCollectionPayload(featureResult.Value.Items, new() { Resource = resource, AxisOrder = outputAxisOrder, GeometryServices = _geometryServices, ProjectedProperties = projectedProperties, Links = links, NumberMatched = queryTotalCount });
+                var payload = CreateDirectFeatureCollectionPayload(featureItems!.Value, new()
+                {
+                    Resource = resource,
+                    AxisOrder = outputAxisOrder,
+                    GeometryServices = _geometryServices,
+                    ProjectedProperties = projectedProperties,
+                    Links = links,
+                    NumberMatched = queryTotalCount,
+                    IdFormat = pagedFeatureResult.HasValue ? FeatureIdFormat.StringOrInteger : FeatureIdFormat.AsProvided
+                });
                 return await CreateRawCollectionResultAsync(context, payload, cacheTarget);
             }
 

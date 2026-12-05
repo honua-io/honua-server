@@ -110,7 +110,7 @@ public sealed class ImportRequestTests
 
     [Trait("Tier", "Fast")]
     [Fact]
-    public void LoadMode_DefaultsToReplace_ButLegacyFalseFlagResolvesToAppend()
+    public void LoadMode_WhenNotStated_CreatesANewTableOnly()
     {
         var request = new ImportRequest
         {
@@ -118,39 +118,7 @@ public sealed class ImportRequestTests
             TableName = "table"
         };
 
-        request.LoadMode.Should().Be(ImportLoadMode.Replace);
-        request.EffectiveLoadMode.Should().Be(ImportLoadMode.Append);
-    }
-
-    [Trait("Tier", "Fast")]
-    [Theory]
-    [InlineData(ImportLoadMode.Append)]
-    [InlineData(ImportLoadMode.Upsert)]
-    public void EffectiveLoadMode_WhenLoadModeSet_HonorsExplicitMode(ImportLoadMode mode)
-    {
-        var request = new ImportRequest
-        {
-            FileName = "data.geojson",
-            TableName = "table",
-            LoadMode = mode,
-            KeyColumns = mode == ImportLoadMode.Upsert ? ["id"] : []
-        };
-
-        request.EffectiveLoadMode.Should().Be(mode);
-    }
-
-    [Trait("Tier", "Fast")]
-    [Fact]
-    public void EffectiveLoadMode_WhenOverwriteIsFalse_AppendsInsteadOfReplacing()
-    {
-        var request = new ImportRequest
-        {
-            FileName = "features.geojson",
-            TableName = "features",
-            OverwriteExisting = false
-        };
-
-        request.EffectiveLoadMode.Should().Be(ImportLoadMode.Append);
+        request.LoadMode.Should().Be(ImportLoadMode.CreateOnly);
     }
 
     [Trait("Tier", "Fast")]

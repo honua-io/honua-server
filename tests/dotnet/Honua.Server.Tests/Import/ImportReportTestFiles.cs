@@ -82,5 +82,7 @@ internal sealed record ImportReportUpload(string FileName, string Body, string T
 {
     public bool Background { get; init; }
 
+    public string LoadMode { get; init; } = "CreateOnly";
+
     public int? SourceSrid { get; init; } = 4326;
 }

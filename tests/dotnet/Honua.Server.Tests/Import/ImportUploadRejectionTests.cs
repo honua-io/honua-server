@@ -73,6 +73,19 @@ public sealed partial class ImportUploadRejectionTests
     }
 
     [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/import/preview")]
+    public async Task Preview_InMemoryFormatOverItsLimit_IsRefusedWith413BeforeParsing()
+    {
+        var fixture = WithImportLimits(new ImportLimits { MaxMemoryBytes = 16 });
+
+        using var upload = Upload("geometries.wkb", Enumerable.Repeat((byte)1, 64).ToArray());
+        using var response = await SendAsync(fixture, "/api/v1/admin/import/preview", upload);
+
+        response.StatusCode.Should().Be(HttpStatusCode.RequestEntityTooLarge);
+        (await response.Content.ReadAsStringAsync()).Should().Contain("parsed whole in memory");
+    }
+
+    [IntegrationTest]
     [Endpoint("POST /api/v1/admin/import/upload")]
     public async Task Upload_AboveTheDefaultInRequestThreshold_IsQueuedInsteadOfImportedInline()
     {
@@ -190,7 +203,7 @@ public sealed partial class ImportUploadRejectionTests
         const string Boundary = "upload-rejection-boundary";
         (string Name, string Value)[] allFields = fields.Any(field => field.Name == "TableName")
             ? fields
-            : [("TableName", "upload_limits_table"), .. fields];
+            : [("TableName", $"upload_limits_{Guid.NewGuid():N}"[..28]), .. fields];
         var head = new StringBuilder();
         foreach (var (name, value) in allFields)
         {

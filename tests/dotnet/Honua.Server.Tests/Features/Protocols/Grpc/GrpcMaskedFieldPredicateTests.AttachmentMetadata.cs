@@ -130,14 +130,18 @@ public sealed partial class GrpcMaskedFieldPredicateTests
         int editingLayer)
     {
         var graph = ServiceMetadataSnapshot(1).Graph;
-        var resources = graph.Resources.Select((resource, index) => resource with
-        {
-            Editing = index == editingLayer ? new MetadataV2ObjectEditing { SupportsAttachments = true } : null
-        }).ToArray();
+        var resources = graph.Resources.Select((resource, index) => index == editingLayer
+            ? resource with
+            {
+                Editing = new MetadataV2ObjectEditing { SupportsAttachments = true },
+                AccessPolicy = (resource.AccessPolicy ?? new AccessPolicy()) with { AllowedWriteRoles = ["editor"] }
+            }
+            : resource with { Editing = null }).ToArray();
         var snapshot = new MetadataV2GraphSnapshot(graph with { Resources = resources }, "attachments", DateTimeOffset.UtcNow);
         _resourceValidator.ValidateServiceV2Async("test", Arg.Any<CancellationToken>())
             .Returns(ResourceValidationResult.Success(_service, snapshot));
         using var context = CreateCallContext();
+        SignInAsNonAdministrator(context, "editor");
 
         var service = (await _sut.DescribeService(new() { ServiceId = "test", PageSize = 1 }, context)).Service;
 

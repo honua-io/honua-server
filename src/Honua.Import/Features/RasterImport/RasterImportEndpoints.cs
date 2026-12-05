@@ -357,7 +357,7 @@ internal static partial class RasterImportEndpoints
         }
 
         var reader = new MultipartReader(boundary, context.Request.Body);
-        var fields = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var fields = new RasterImportFields();
         string? stagedFilePath = null;
         string? stagedFileName = null;
         string? worldFileContent = null;
@@ -423,8 +423,14 @@ internal static partial class RasterImportEndpoints
 
                 if (MultipartParsingHelpers.HasFormDataContentDisposition(contentDisposition) && !string.IsNullOrWhiteSpace(fieldName))
                 {
-                    fields[fieldName] = await MultipartParsingHelpers.ReadFormFieldStringAsync(section, cancellationToken);
+                    fields.Add(fieldName, await MultipartParsingHelpers.ReadFormFieldStringAsync(section, cancellationToken));
                 }
+            }
+
+            if (fields.FindProblem() is { } fieldProblem)
+            {
+                MultipartParsingHelpers.TryDeleteFile(stagedFilePath);
+                return RasterImportParseResult.Failure(fieldProblem, StatusCodes.Status400BadRequest);
             }
 
             if (stagedFilePath == null || stagedFileName == null)
@@ -433,24 +439,24 @@ internal static partial class RasterImportEndpoints
             }
 
             // Validate required fields
-            if (!fields.TryGetValue("layerId", out var layerIdStr) || !int.TryParse(layerIdStr, out var layerId))
+            if (!fields.Values.TryGetValue("layerId", out var layerIdStr) || !int.TryParse(layerIdStr, out var layerId))
             {
                 MultipartParsingHelpers.TryDeleteFile(stagedFilePath);
                 return RasterImportParseResult.Failure("'layerId' is required and must be a valid integer.", StatusCodes.Status400BadRequest);
             }
 
-            if (!fields.TryGetValue("name", out var name) || string.IsNullOrWhiteSpace(name))
+            if (!fields.Values.TryGetValue("name", out var name) || string.IsNullOrWhiteSpace(name))
             {
                 MultipartParsingHelpers.TryDeleteFile(stagedFilePath);
                 return RasterImportParseResult.Failure("'name' is required.", StatusCodes.Status400BadRequest);
             }
 
             var detectedFormat = importService.DetectFormat(stagedFileName)!.Value;
-            int? srid = fields.TryGetValue("srid", out var sridStr) && int.TryParse(sridStr, out var parsedSrid)
+            int? srid = fields.Values.TryGetValue("srid", out var sridStr) && int.TryParse(sridStr, out var parsedSrid)
                 ? parsedSrid
                 : null;
             DateTimeOffset? acquisitionDate = null;
-            if (fields.TryGetValue("acquisitionDate", out var acquisitionDateRaw) &&
+            if (fields.Values.TryGetValue("acquisitionDate", out var acquisitionDateRaw) &&
                 !string.IsNullOrWhiteSpace(acquisitionDateRaw))
             {
                 if (!DateTimeOffset.TryParse(acquisitionDateRaw, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var parsedAcquisitionDate))
@@ -463,7 +469,7 @@ internal static partial class RasterImportEndpoints
             }
 
             int[] tileZoomLevels = [0, 1, 2, 3, 4, 5, 6, 7, 8];
-            if (fields.TryGetValue("tileZoomLevels", out var zoomStr) && !string.IsNullOrWhiteSpace(zoomStr))
+            if (fields.Values.TryGetValue("tileZoomLevels", out var zoomStr) && !string.IsNullOrWhiteSpace(zoomStr))
             {
                 if (!TryParseTileZoomLevels(zoomStr, out tileZoomLevels, out var zoomError))
                 {
@@ -476,7 +482,7 @@ internal static partial class RasterImportEndpoints
             {
                 LayerId = layerId,
                 Name = name,
-                Description = fields.TryGetValue("description", out var desc) ? desc : null,
+                Description = fields.Values.TryGetValue("description", out var desc) ? desc : null,
                 FilePath = stagedFilePath,
                 FileName = stagedFileName,
                 Format = detectedFormat,

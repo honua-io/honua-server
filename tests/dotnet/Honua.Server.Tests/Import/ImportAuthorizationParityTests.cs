@@ -248,7 +248,7 @@ public sealed class ImportAuthorizationParityTests : IAsyncLifetime
             using var deniedRequest = new HttpRequestMessage(HttpMethod.Post, path)
             {
                 Content = new StringContent(
-                    """{"sourceUrl":"https://bucket.s3.amazonaws.com/x.geojson","tableName":"parcels","overwriteExisting":true}""",
+                    """{"sourceUrl":"https://bucket.s3.amazonaws.com/x.geojson","tableName":"parcels","loadMode": "Replace"}""",
                     Encoding.UTF8,
                     "application/json"),
             };
@@ -264,7 +264,7 @@ public sealed class ImportAuthorizationParityTests : IAsyncLifetime
             using var allowedRequest = new HttpRequestMessage(HttpMethod.Post, path)
             {
                 Content = new StringContent(
-                    """{"sourceUrl":"https://bucket.s3.amazonaws.com/x.geojson","tableName":"parcels","overwriteExisting":true}""",
+                    """{"sourceUrl":"https://bucket.s3.amazonaws.com/x.geojson","tableName":"parcels","loadMode": "Replace"}""",
                     Encoding.UTF8,
                     "application/json"),
             };
@@ -392,7 +392,6 @@ public sealed class ImportAuthorizationParityTests : IAsyncLifetime
         var content = new MultipartFormDataContent();
         content.Add(new StringContent(payload, Encoding.UTF8, "application/geo+json"), "file", "matrix.geojson");
         content.Add(new StringContent("matrix_rest"), "TableName");
-        content.Add(new StringContent("false"), "OverwriteExisting");
         return new HttpRequestMessage(HttpMethod.Post, "/api/v1/admin/import/upload")
         {
             Content = content,
@@ -504,8 +503,8 @@ public sealed class ImportAuthorizationParityTests : IAsyncLifetime
                 Arg.Any<ImportRequest>(),
                 Arg.Any<CancellationToken>());
             _effects.Should().ContainSingle();
-            _effects[0].OverwriteExisting.Should().BeFalse(
-                "agent ingest is create-only and REST's caller option cannot change authority");
+            _effects[0].LoadMode.Should().Be(ImportLoadMode.CreateOnly,
+                "an upload that states no load mode creates a new table");
             return;
         }
 

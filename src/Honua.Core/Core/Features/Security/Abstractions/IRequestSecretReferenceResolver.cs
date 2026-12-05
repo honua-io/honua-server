@@ -19,6 +19,25 @@ public interface IRequestSecretReferenceResolver
     Task<string> ResolveAsync(string reference, CancellationToken cancellationToken = default);
 }
 
+public static class RequestSecretReferenceResolverExtensions
+{
+    // Checked before a change is filed for approval, so a person never approves a connection
+    // the server would refuse when it runs.
+    public static string? RefusalFor(this IRequestSecretReferenceResolver resolver, string? reference)
+    {
+        ArgumentNullException.ThrowIfNull(resolver);
+        if (string.IsNullOrWhiteSpace(reference))
+        {
+            return null;
+        }
+
+        var decision = resolver.Evaluate(reference);
+        return decision.IsPermitted
+            ? null
+            : $"secretReference: {decision.Reason} Use a secret under the install's connection prefix, or ask a person to register the connection in the Console.";
+    }
+}
+
 // The refusal message never contains the reference identifier or any resolved value.
 public sealed class RequestSecretReferenceException : Exception
 {
