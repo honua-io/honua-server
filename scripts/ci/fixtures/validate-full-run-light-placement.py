@@ -25,7 +25,7 @@ from shard_time_budget import (  # noqa: E402
 SELECT = ROOT / "scripts/ci/select-full-run-light-runners.sh"
 SPLIT = ROOT / "scripts/ci/split-full-run-shards.py"
 CATALOG = json.loads((ROOT / ".github/ci-shards.json").read_text())
-POLICY = {"hosted_parallel": 16, "max_runners": 8, "reserve_idle": 4, "slowdown": 2.0}
+POLICY = {"hosted_parallel": 16, "max_runners": 8, "reserve_idle": 4, "slowdown": 2.0, "target_utilization": 0.7}
 
 
 def shard(name, rank, budget=30):
@@ -55,12 +55,12 @@ class LightPlacementTests(unittest.TestCase):
 
     def test_no_runners_or_a_single_shard_keeps_everything_hosted(self):
         matrix = [shard("a", 5), shard("b", 1)]
-        self.assertEqual(place_light(matrix, POLICY, 0, 0.7), (matrix, []))
-        self.assertEqual(place_light(matrix[:1], POLICY, 8, 0.7), (matrix[:1], []))
+        self.assertEqual(place_light(matrix, POLICY, 0), (matrix, []))
+        self.assertEqual(place_light(matrix[:1], POLICY, 8), (matrix[:1], []))
 
     def test_both_pools_drain_at_about_the_same_time(self):
         matrix = [shard(f"s{index}", rank) for index, rank in enumerate([5.0] + [2.0] * 99)]
-        hosted, light = place_light(matrix, POLICY, 8, 0.7)
+        hosted, light = place_light(matrix, POLICY, 8)
         hosted_drain = sum(entry["dispatch_rank"] for entry in hosted) / POLICY["hosted_parallel"]
         light_drain = packed_minutes([entry["dispatch_rank"] * POLICY["slowdown"] for entry in light], 8)
         self.assertLessEqual(light_drain, hosted_drain)
@@ -71,33 +71,33 @@ class LightPlacementTests(unittest.TestCase):
 
     def test_shortest_shards_go_light_and_the_longest_stays_hosted(self):
         matrix = [shard("long", 9), shard("mid", 5), shard("short", 1), shard("tiny", 0.5)]
-        hosted, light = place_light(matrix, {**POLICY, "hosted_parallel": 1}, 4, 0.7)
+        hosted, light = place_light(matrix, {**POLICY, "hosted_parallel": 1}, 4)
         self.assertEqual([entry["shard_name"] for entry in light], ["short", "tiny"])
         self.assertEqual([entry["shard_name"] for entry in hosted], ["long", "mid"])
 
     def test_a_shard_the_slower_pool_would_push_past_its_budget_stays_hosted(self):
         matrix = [shard("long", 9), shard("tight", 1, budget=2), shard("roomy", 1, budget=30)]
-        _, light = place_light(matrix, {**POLICY, "hosted_parallel": 1}, 4, 0.7)
+        _, light = place_light(matrix, {**POLICY, "hosted_parallel": 1}, 4)
         self.assertEqual([entry["shard_name"] for entry in light], ["roomy"])
 
     def test_light_estimate_packs_whole_jobs_onto_runners(self):
         self.assertEqual(packed_minutes([6, 6, 6], 2), 12)
         self.assertEqual(packed_minutes([], 2), 0)
         matrix = [shard("long", 10)] + [shard(f"s{index}", 3) for index in range(5)]
-        hosted, light = place_light(matrix, {**POLICY, "hosted_parallel": 16}, 2, 0.7)
+        hosted, light = place_light(matrix, {**POLICY, "hosted_parallel": 16}, 2)
         self.assertLessEqual(packed_minutes([entry["dispatch_rank"] * 2.0 for entry in light], 2), 10)
         self.assertEqual(len(light), 2)
 
     def test_unranked_shards_stay_hosted(self):
         matrix = [shard("long", 9), {"shard_name": "new", "test_timeout_minutes": 30}]
-        self.assertEqual(place_light(matrix, {**POLICY, "hosted_parallel": 1}, 4, 0.7)[1], [])
+        self.assertEqual(place_light(matrix, {**POLICY, "hosted_parallel": 1}, 4)[1], [])
 
     def test_the_catalog_sends_a_minority_share_with_twelve_idle_runners(self):
         matrix = [shard(entry["shard_name"], entry["dispatch_rank"], entry["test_timeout_minutes"])
                   for entry in CATALOG["shards"]]
         placement = load_light_placement(CATALOG)
         runners = light_runners(placement, 12)
-        hosted, light = place_light(matrix, placement, runners, CATALOG["shard_budget_policy"]["target_utilization"])
+        hosted, light = place_light(matrix, placement, runners)
         light_minutes = sum(entry["dispatch_rank"] for entry in light)
         total = sum(entry["dispatch_rank"] for entry in matrix)
         self.assertGreater(light_minutes, 0)

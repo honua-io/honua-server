@@ -18,17 +18,16 @@ from shard_time_budget import light_runners, load_light_placement, place_light
 def split(matrix, catalog, idle):
     placement = load_light_placement(catalog)
     runners = light_runners(placement, idle)
-    target = catalog["shard_budget_policy"]["target_utilization"]
-    hosted, light = place_light(matrix, placement, runners, target)
-    return hosted, light, min(runners, len(light))
+    hosted, light = place_light(matrix, placement, runners)
+    return {"hosted": hosted, "light": light, "max_parallel": max(min(runners, len(light)), 1)}
 
 
-def summary(hosted, light, parallel, idle):
-    hosted_minutes = sum(entry.get("dispatch_rank") or 0 for entry in hosted)
-    light_minutes = sum(entry.get("dispatch_rank") or 0 for entry in light)
-    return (f"Full-run shards: {len(hosted)} hosted ({hosted_minutes:.1f} measured minutes), "
-            f"{len(light)} on honua-light ({light_minutes:.1f} measured minutes, "
-            f"{parallel} of {idle} idle runners)")
+def summary(plan, idle):
+    minutes = {share: sum(entry.get("dispatch_rank") or 0 for entry in plan[share]) for share in ("hosted", "light")}
+    runners = plan["max_parallel"] if plan["light"] else 0
+    return (f"Full-run shards: {len(plan['hosted'])} hosted ({minutes['hosted']:.1f} measured minutes), "
+            f"{len(plan['light'])} on honua-light ({minutes['light']:.1f} measured minutes, "
+            f"{runners} of {idle} idle runners)")
 
 
 def main():
@@ -39,13 +38,12 @@ def main():
     args = parser.parse_args()
     matrix = [{key: value for key, value in entry.items() if key != "filter"}
               for entry in json.loads(args.matrix_file.read_text())]
-    hosted, light, parallel = split(matrix, json.loads(args.catalog.read_text()), args.idle)
-    line = summary(hosted, light, parallel, args.idle)
+    plan = split(matrix, json.loads(args.catalog.read_text()), args.idle)
+    line = summary(plan, args.idle)
     print(line)
     if os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as step_summary:
             step_summary.write(line + "\n")
-    plan = {"hosted": hosted, "light": light, "max_parallel": max(parallel, 1)}
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
         output.write(f"plan={json.dumps(plan, separators=(',', ':'))}\n")
 
