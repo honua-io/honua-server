@@ -33,8 +33,9 @@ internal static class ServicePublishMcpAuthorization
         }
 
         // An agent's publish is routed to approval by the dispatcher's agent rule, which files a
-        // proposal for a person to approve rather than refusing the call.
-        if (AgentPrincipal.IsAgent(principal))
+        // proposal for a person to approve rather than refusing the call. A person replaying an
+        // approved agent proposal already gave the one approval the publish needs.
+        if (AgentPrincipal.IsAgent(principal) || McpApprovedToolCall.IsApprovedReplay(httpContext))
         {
             return authorization.AuthorizationOutcome;
         }

@@ -87,10 +87,17 @@ public sealed record OperationSecretReference
     public required string Name { get; init; }
 }
 
+// The approved proposal a person is executing, named by an operation that runs as one step of it.
+public sealed record OperationApprovalCoverage(string ProposalId, string OperationInstanceId, string PlanHash);
+
 public sealed record OperationPolicyContext
 {
     // Protocol adapters must never set the proposal identity; only the canonical proposal runtime does.
     public string? ApprovedProposalId { get; init; }
+
+    // Set only by an approved proposal's executor for an operation it runs as part of that proposal.
+    // The dispatcher re-verifies it; a verified coverage satisfies an approval requirement, never a denial.
+    public OperationApprovalCoverage? CoveringApproval { get; init; }
 
     // ApprovedPlanHash is only a lookup claim. Actuation re-reads the proposal and recomputes the sealed-plan hash.
     public string? ApprovedPlanHash { get; init; }

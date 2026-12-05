@@ -66,6 +66,34 @@ public sealed class AgentAnalysisToLayerJourneyTests
 
     [IntegrationTest]
     [Operation(Operations.Create)]
+    [Endpoint("POST /mcp")]
+    [Endpoint("POST /api/v1/admin/proposals/{id}/approve")]
+    [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
+    public async Task PublishResult_ApprovedByAPersonWhosePublishesNeedApproval_PublishesTheLayerOnOneApproval()
+    {
+        await using var host = await AgentJourneyHost.StartAsync(new Dictionary<string, string>
+        {
+            ["Operations:Policy:Enabled"] = "true",
+            ["Operations:Policy:Rules:0:OperationId"] = "service.publish",
+            ["Operations:Policy:Rules:0:Role"] = "admin",
+            ["Operations:Policy:Rules:0:Decision"] = "RequireApproval",
+            ["Operations:Policy:Rules:0:Reason"] = "administrators' publishes are reviewed",
+        });
+        using var agent = await HumanApprovedOperation.CreateProposerClientAsync(host.Fixture);
+        var mcp = new McpJsonRpcClient(agent);
+        var jobId = await RunApprovedBufferAsync(host, mcp);
+        var proposalId = await ProposePublishAsync(host, mcp, jobId);
+
+        await host.ApproveCompletedAsync(proposalId);
+
+        var result = await mcp.ReadApprovedResourceIdsAsync(proposalId);
+        var layer = await mcp.CallToolAsync("honua_query_features", JsonElement.Parse(
+            $$"""{"serviceId":"{{result["serviceName"]}}","serviceLayerIndex":{{result["serviceLayerIndex"]}},"outSrid":4326}"""));
+        layer.GetProperty("features").EnumerateArray().Should().ContainSingle("one approval covers both the import and the publish");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Create)]
     [Endpoint("POST /api/v1/operations/{id}/submit")]
     [SecurityTest]
     public async Task AgentToolCall_SubmittedOutsideItsTool_IsRefusedWithoutProposal()

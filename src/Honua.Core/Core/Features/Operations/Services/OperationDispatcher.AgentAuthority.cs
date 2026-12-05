@@ -29,10 +29,25 @@ public sealed partial class OperationDispatcher
         }
 
         var decision = await _policy.EvaluateAsync(descriptor, request, invocationContext, cancellationToken).ConfigureAwait(false);
-        return verdict == AgentAuthorityVerdict.ApprovalRequired && !request.DryRun && decision.Kind == PolicyDecisionKind.Allow
+        var submission = verdict == AgentAuthorityVerdict.ApprovalRequired && !request.DryRun && decision.Kind == PolicyDecisionKind.Allow
             ? AgentApprovalRule.Decision
             : decision;
+        return submission.Kind == PolicyDecisionKind.RequireApproval && !request.DryRun
+            && await IsCoveredByExecutingApprovalAsync(invocationContext.CoveringApproval, cancellationToken).ConfigureAwait(false)
+                ? PolicyDecision.Allowed
+                : submission;
     }
+
+    // One person's approval of a proposal covers the operations its executor runs for it, so a step of an
+    // approved change does not file a second proposal. Only a proposal that is executing right now covers.
+    private async Task<bool> IsCoveredByExecutingApprovalAsync(
+        OperationApprovalCoverage? coverage,
+        CancellationToken cancellationToken)
+        => coverage is not null
+            && _approvalReplayVerifier is not null
+            && await _approvalReplayVerifier
+                .VerifyAsync(coverage.ProposalId, coverage.OperationInstanceId, coverage.PlanHash, cancellationToken)
+                .ConfigureAwait(false);
 
     // Only trusted proposal submission adds an approval floor. A refusal is never promoted,
     // and verified approved replay remains on the ordinary submission path.
