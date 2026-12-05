@@ -19,12 +19,12 @@ internal static class ConnectImportTestDependencies
 {
     public static AdminConnectImportDependencies Create(
         IHttpClientFactory factory, IHttpContextAccessor accessor, IAdminApiKeyStore? keys = null) => new()
-    {
-        HttpClientFactory = factory,
-        HttpContextAccessor = accessor,
-        AdminApiKeyStore = keys ?? new InMemoryAdminApiKeyStore(TimeProvider.System),
-        Clock = TimeProvider.System,
-        LineageAttestationStore = new OperationLineageAttestationStore(TimeProvider.System),
-        SecretReferences = new PermitAllSecretReferences(),
-    };
+        {
+            HttpClientFactory = factory,
+            HttpContextAccessor = accessor,
+            AdminApiKeyStore = keys ?? new InMemoryAdminApiKeyStore(TimeProvider.System),
+            Clock = TimeProvider.System,
+            LineageAttestationStore = new OperationLineageAttestationStore(TimeProvider.System),
+            SecretReferences = new PermitAllSecretReferences(),
+        };
 }
