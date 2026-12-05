@@ -316,6 +316,12 @@ representative selectivities and concurrent workloads on your deployment;
 limiting returned rows does not limit the work required to find them. An explicit
 `false` provides a control for measuring this policy and opting out.
 
+Serial point reads inherit PostgreSQL's `plan_cache_mode` by default. Set
+`Database__ForceCustomPlanForPointViewports=true` to plan each eligible
+unfiltered first page of exactly 100 requested points using its actual bbox.
+Honua keeps these queries in a separate prepared statement. Replanning can
+help when viewport extents vary, and adds planning CPU on every execution.
+
 ## Source-backed spatial counts
 
 `Database__DisableJitForSourceSpatialCounts=true` disables PostgreSQL JIT only
