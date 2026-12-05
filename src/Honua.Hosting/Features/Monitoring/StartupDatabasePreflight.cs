@@ -18,11 +18,13 @@ internal sealed record StartupPreflightRetry(
     internal static readonly TimeSpan DatabaseStartingMaxDelay = TimeSpan.FromSeconds(5);
 
     internal Action<StartupPreflightAttempt> OnRetry { get; init; } = static _ => { };
+
+    internal TimeProvider Clock { get; init; } = TimeProvider.System;
 }
 
 // A busy database (no free slots, timeouts) is retried a bounded number of times, because an unbounded retry on Lambda
 // holds a connection slot while the pool is already exhausted. A database that refuses connections or is still starting
-// up holds no slot, so it is retried with backoff for the configured starting wait.
+// up holds no slot, so it is first retried with backoff for the configured starting wait.
 internal static class StartupDatabasePreflight
 {
     private const string CannotConnectNowSqlState = "57P03";
@@ -92,33 +94,10 @@ internal static class StartupDatabasePreflight
         ArgumentNullException.ThrowIfNull(retry);
 
         var result = await check(cancellationToken).ConfigureAwait(false);
-        var busyRetries = 0;
-        var startingRetries = 0;
-        var waitedForStart = TimeSpan.Zero;
-        while (result.IsTransientFailure)
+        var budget = new RetryBudget(retry);
+        while (result.IsTransientFailure && budget.Next(result) is { } delay)
         {
-            TimeSpan delay;
-            if (IsDatabaseStarting(result))
-            {
-                var remaining = retry.DatabaseStartingWait - waitedForStart;
-                if (remaining <= TimeSpan.Zero)
-                {
-                    break;
-                }
-
-                delay = Min(StartingBackoff(startingRetries++), remaining);
-                waitedForStart += delay;
-            }
-            else if (busyRetries < retry.TransientRetryDelays.Count)
-            {
-                delay = retry.TransientRetryDelays[busyRetries++];
-            }
-            else
-            {
-                break;
-            }
-
-            retry.OnRetry(new StartupPreflightAttempt(busyRetries + startingRetries, delay, DescribeCause(result)));
+            retry.OnRetry(new StartupPreflightAttempt(budget.Attempts, delay, DescribeCause(result)));
             await retry.Delay(delay, cancellationToken).ConfigureAwait(false);
             result = await check(cancellationToken).ConfigureAwait(false);
         }
@@ -145,6 +124,31 @@ internal static class StartupDatabasePreflight
         return false;
     }
 
+    // Once the starting wait is spent, the database gets the same short retries as a busy one.
+    private sealed class RetryBudget(StartupPreflightRetry retry)
+    {
+        private readonly long _startedAt = retry.Clock.GetTimestamp();
+        private int _busyRetries;
+        private int _startingRetries;
+        private TimeSpan _waitedForStart;
+
+        public int Attempts => _busyRetries + _startingRetries;
+
+        public TimeSpan? Next(DatabaseCompatibilityResult result)
+        {
+            var waited = Max(_waitedForStart, retry.Clock.GetElapsedTime(_startedAt));
+            var remaining = retry.DatabaseStartingWait - waited;
+            if (IsDatabaseStarting(result) && remaining > TimeSpan.Zero)
+            {
+                var delay = Min(StartingBackoff(_startingRetries++), remaining);
+                _waitedForStart += delay;
+                return delay;
+            }
+
+            return _busyRetries < retry.TransientRetryDelays.Count ? retry.TransientRetryDelays[_busyRetries++] : null;
+        }
+    }
+
     private static TimeSpan StartingBackoff(int retry)
     {
         var delay = DatabaseStartingFirstDelay * Math.Pow(2, Math.Min(retry, 8));
@@ -152,6 +156,8 @@ internal static class StartupDatabasePreflight
     }
 
     private static TimeSpan Min(TimeSpan left, TimeSpan right) => left < right ? left : right;
+
+    private static TimeSpan Max(TimeSpan left, TimeSpan right) => left > right ? left : right;
 
     public static string BuildReason(string phase, string failureClass) => phase + ": " + failureClass;
 

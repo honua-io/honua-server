@@ -188,8 +188,8 @@ internal static partial class Log
     [LoggerMessage(
         EventId = 4062,
         Level = LogLevel.Warning,
-        Message = "PostGIS preflight attempt {Attempt} could not reach the database ({Cause}); retrying in {Delay}.")]
-    public static partial void PostGisPreflightRetrying(ILogger logger, int attempt, string cause, TimeSpan delay);
+        Message = "PostGIS preflight attempt {Attempt} could not reach the database ({Cause}); retrying.")]
+    public static partial void PostGisPreflightRetrying(ILogger logger, int attempt, string cause);
 
     [LoggerMessage(
         EventId = 4059,

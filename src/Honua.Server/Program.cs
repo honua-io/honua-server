@@ -2381,7 +2381,7 @@ async Task RunPostGisPreflightCheckAsync()
             static (delay, cancellationToken) => Task.Delay(delay, cancellationToken))
         {
             OnRetry = attempt => Honua.Infrastructure.Logging.Log.PostGisPreflightRetrying(
-                app.Logger, attempt.Attempt, attempt.Cause, attempt.Delay),
+                app.Logger, attempt.Attempt, attempt.Cause),
         };
         result = await Honua.Infrastructure.Monitoring.StartupDatabasePreflight.CheckWithBoundedRetryAsync(
             token => checker.CheckCompatibilityAsync(connectionString, token),

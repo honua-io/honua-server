@@ -192,9 +192,11 @@ public sealed class DatabasePreflightTransientClassificationTests
             Check(checker), Retry(delays, TimeSpan.FromSeconds(60)), CancellationToken.None);
 
         result.CauseClass.Should().Be(DatabasePreflightCauseClasses.ConnectionRefused);
-        delays.Should().StartWith([TimeSpan.FromMilliseconds(500), TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(2)]);
-        delays.Should().OnlyContain(delay => delay <= StartupPreflightRetry.DatabaseStartingMaxDelay);
-        delays.Aggregate(TimeSpan.Zero, (total, delay) => total + delay).Should().Be(TimeSpan.FromSeconds(60));
+        var startingDelays = delays.SkipLast(StartupDatabasePreflight.TransientRetryDelays.Count).ToList();
+        startingDelays.Should().StartWith([TimeSpan.FromMilliseconds(500), TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(2)]);
+        startingDelays.Should().OnlyContain(delay => delay <= StartupPreflightRetry.DatabaseStartingMaxDelay);
+        startingDelays.Aggregate(TimeSpan.Zero, (total, delay) => total + delay).Should().Be(TimeSpan.FromSeconds(60));
+        delays.TakeLast(2).Should().Equal(StartupDatabasePreflight.TransientRetryDelays);
     }
 
     [UnitTest]
@@ -220,7 +222,7 @@ public sealed class DatabasePreflightTransientClassificationTests
 
     [UnitTest]
     [Operation(Operations.HealthCheck)]
-    public async Task CheckWithBoundedRetry_WhenStartingWaitIsZero_FailsWithoutWaiting()
+    public async Task CheckWithBoundedRetry_WhenStartingWaitIsZero_RetriesLikeABusyDatabase()
     {
         var checker = Checker(Refused());
         var delays = new List<TimeSpan>();
@@ -229,8 +231,8 @@ public sealed class DatabasePreflightTransientClassificationTests
             Check(checker), Retry(delays, TimeSpan.Zero), CancellationToken.None);
 
         result.IsTransientFailure.Should().BeTrue();
-        delays.Should().BeEmpty();
-        await checker.Received(1).CheckCompatibilityAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
+        delays.Should().Equal(StartupDatabasePreflight.TransientRetryDelays);
+        await checker.Received(3).CheckCompatibilityAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
     }
 
     [UnitTest]

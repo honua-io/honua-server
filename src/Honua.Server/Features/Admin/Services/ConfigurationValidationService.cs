@@ -5,6 +5,7 @@ using System.Collections.Frozen;
 using System.Data.Common;
 using Honua.Core.Configuration;
 using Honua.Core.Features.Capabilities;
+using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.RateLimiting;
@@ -199,11 +200,11 @@ internal static class ConfigurationValidationService
             return;
         }
 
-        var providerName = configuration.GetValue<string>("FileStorage:Provider")
-            ?? Environment.GetEnvironmentVariable("HONUA_STORAGE_PROVIDER");
+        var providerName = configuration.GetValue<string>(CloudStorageProviderSetting.ConfigurationKey)
+            ?? Environment.GetEnvironmentVariable(CloudStorageProviderSetting.EnvironmentVariable);
         var provider = ResolveStorageProvider(providerName, errors);
 
-        if (provider == StorageProvider.Local)
+        if (provider == CloudStorageProvider.Local)
         {
             errors.Add("Multi-node deployment requires a shared cloud file storage provider. Set FileStorage:Provider to AwsS3 or AzureBlob.");
         }
@@ -211,38 +212,35 @@ internal static class ConfigurationValidationService
         ValidateFileStorageConfiguration(configuration, provider, errors);
     }
 
-    private static StorageProvider ResolveStorageProvider(string? providerName, List<string> errors)
+    private static CloudStorageProvider ResolveStorageProvider(string? providerName, List<string> errors)
     {
-        if (string.IsNullOrWhiteSpace(providerName))
+        try
         {
-            return StorageProvider.Local;
+            return CloudStorageProviderSetting.Parse(providerName);
         }
-
-        if (Enum.TryParse(providerName, true, out StorageProvider provider))
+        catch (InvalidOperationException refusal)
         {
-            return provider;
+            errors.Add(refusal.Message);
+            return CloudStorageProvider.Local;
         }
-
-        errors.Add($"FileStorage:Provider value '{providerName}' is invalid. Allowed values: {string.Join(", ", Enum.GetNames<StorageProvider>())}.");
-        return StorageProvider.Local;
     }
 
     private static void ValidateFileStorageConfiguration(
         IConfiguration configuration,
-        StorageProvider provider,
+        CloudStorageProvider provider,
         List<string> errors)
     {
         switch (provider)
         {
-            case StorageProvider.AwsS3:
+            case CloudStorageProvider.AwsS3:
                 RequireSetting(configuration, "FileStorage:AwsS3:BucketName", errors);
                 RequireSetting(configuration, "FileStorage:AwsS3:Region", errors);
                 break;
-            case StorageProvider.AzureBlob:
+            case CloudStorageProvider.AzureBlob:
                 RequireSetting(configuration, "FileStorage:AzureBlob:ConnectionString", errors);
                 RequireSetting(configuration, "FileStorage:AzureBlob:ContainerName", errors);
                 break;
-            case StorageProvider.Local:
+            case CloudStorageProvider.Local:
             default:
                 break;
         }
@@ -656,12 +654,6 @@ internal static class ConfigurationValidationService
         "Security:ConnectionEncryption:Salt",
     ];
 
-    private enum StorageProvider
-    {
-        Local,
-        AwsS3,
-        AzureBlob
-    }
 
     private static readonly FrozenSet<string> _envOnlyPrefixes = new[]
         {
