@@ -52,7 +52,7 @@ option when appropriate to the failure and schema compatibility.
 The loop starts with a server-computed posture instead of a dashboard-specific
 guess:
 
-> Open Honua Console's **Operate → Health** view. It reads `/api/v1/operate/status`; Console/Operate routes are not exposed by the OpenAPI explorer.
+> Call `GET /api/v1/operate/status`; Console/Operate routes are not exposed by the OpenAPI explorer. Honua Console's **Operate → Health** view shows the operational snapshot from `GET /api/v1/admin/observability/ops-health`.
 
 `GET /api/v1/operate/status` returns one `healthy`, `degraded`, or `unhealthy`
 verdict plus rollups for deploys, jobs, alerts, migrations, findings, telemetry

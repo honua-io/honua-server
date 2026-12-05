@@ -6,8 +6,9 @@ description: "This page lists the clients Honua Server is tested against, the pr
 # Supported clients and known limitations
 
 This page lists the clients Honua Server is tested against, the protocol each one
-uses, and the honest list of current gaps. Tested versions come from the certification evidence the project keeps with the
-server; rows without checked-in evidence are marked accordingly rather than claimed.
+uses, and the honest list of current gaps. Tested versions come from the test evidence the project keeps with the
+server; rows without checked-in evidence are marked accordingly rather than claimed. These are compatibility
+tests, not certifications: Honua makes no certification claim for any client.
 
 ## Client × protocol matrix
 
@@ -15,20 +16,20 @@ server; rows without checked-in evidence are marked accordingly rather than clai
 |---|---|---|---|
 | ArcGIS Pro | GeoServices REST FeatureServer, MapServer | 3.4.0 (2026-04-02 evidence) | [Connect a desktop client](../../guides/connect/geoservices-desktop-clients.md) |
 | QGIS | OGC API Features, WFS 2.0, WMS, WMTS | 3.40.0 (manual smoke) + nightly automated PyQGIS runs | [Connect QGIS](../../guides/connect/qgis.md) |
-| MapLibre GL JS | Vector tiles (MVT), TileJSON, auto-generated styles | 4.7.1 baseline; re-certified per CI run at the installed version | [Publish tiles](../../guides/publish/publish-tiles.md) |
+| MapLibre GL JS | Vector tiles (MVT), TileJSON, auto-generated styles | 4.7.1 baseline; retested automatically at the installed version | [Publish tiles](../../guides/publish/publish-tiles.md) |
 | Esri Leaflet | FeatureServer, MapServer | 3.0.19 (lockfile-resolved, automated Playwright suite) | Automated browser suite |
 | CesiumJS | WMS, WMTS, OGC API Tiles, OGC API Maps (imagery providers), hosted 3D Tiles | Automated Playwright suite; version not pinned in the evidence matrix | [Publish 3D scenes](../../guides/publish/publish-3d-scenes.md) |
 | Power BI Desktop | OData v4 | 2.142.1053.0 (2026-04-02 evidence) | [Connect Excel and Power BI](../../guides/connect/excel-power-bi.md) |
 | Excel | OData v4 | 2402 (Build 17328.20174) (2026-04-02 evidence) | [Connect Excel and Power BI](../../guides/connect/excel-power-bi.md) |
-| Tableau | OData v4 | Not verified — no checked-in certification evidence; the OData v4 surface Tableau consumes is the same one certified for Power BI/Excel | [OData v4 coverage](../protocols/odata.md) |
+| Tableau | OData v4 | Not verified — no checked-in test evidence; the OData v4 surface Tableau consumes is the same one tested with Power BI/Excel | [OData v4 coverage](../protocols/odata.md) |
 | GeoPandas / Python | OGC API Features, FeatureServer (incl. GeoParquet/GeoArrow query export), STAC | Automated pytest suite (server-side validation); client version not pinned | [Integration patterns](../integration-patterns.md) |
 | GDAL/OGR (`ogrinfo`/`ogr2ogr`) | OGC API Features, WFS 2.0 | GDAL 3.4+ | [Migrating from GeoServer](../../guides/migrate/from-geoserver.md) |
 | gRPC SDKs | `Geospatial.V1` gRPC surface | Generated from the stable proto contract; no per-client version matrix | [gRPC reference](../protocols/grpc.md) |
 | AI agents / MCP | MCP over admin + query surfaces | — | [Connect AI agents](../../guides/connect/ai-agents-mcp.md) |
 
 Desktop GeoServices REST client, QGIS (manual lane), Power BI, and Excel evidence is the 2026-04-02
-certification snapshot; the PyQGIS, MapLibre, Esri Leaflet, and Cesium lanes are
-re-certified automatically on every run.
+test snapshot; the PyQGIS, MapLibre, Esri Leaflet, and Cesium lanes are
+retested automatically in CI and nightly runs.
 
 ## Policies on resources sharing managed storage
 
@@ -244,8 +245,8 @@ Current gaps, stated as fact. Protocol-level GeoServices REST parity detail live
   on each axis. Aggregate extent rounding or offsets between source rasters
   do not change these values. If an axis has no usable geotransform scale,
   metadata retains the aggregate-extent/primary-dimension fallback. This
-  contract is covered by HTTP regressions and does not establish native
-  QGIS or desktop GeoServices REST client raster certification.
+  contract is covered by HTTP regressions and is not a native QGIS or desktop
+  GeoServices REST client raster compatibility test.
 - **OGC API Coverages is Preview in 2026.1.** Single-raster collections serve
   GeoTIFF/PNG with bbox/CRS, band selection, spatial `subset` and bounded scaling.
   Zarr collections default to CoverageJSON and support bounded GeoTIFF slices;
@@ -271,11 +272,11 @@ Current gaps, stated as fact. Protocol-level GeoServices REST parity detail live
   environment controls (`env:*`) are rejected on `submitJob` (sync `execute`
   honors `env:outSR`); heavyweight `surface.*` / `raster.*` processes are
   catalog/validation-only pending executor wiring.
-- **I3S scene layers are a bounded Enterprise adapter, not a certification claim.**
+- **I3S scene layers are a bounded Enterprise adapter, not a tested-client claim.**
   Service/layer descriptors, node pages, statistics, geometry buffers, and
   attribute buffers are served under the canonical `SceneServer` routes and
   `/scenes` aliases. The entitlement gate returns `402`. Broader I3S
-  geometry/client certification remains 2026.2 work. CesiumJS-oriented 3D
+  geometry/client testing remains 2027.1 work. CesiumJS-oriented 3D
   Tiles hosting and generation are also served; generation uses tiled LOD for
   larger inputs and the server-side feature limit, rather than the obsolete
   single-tile/50,000-feature description.

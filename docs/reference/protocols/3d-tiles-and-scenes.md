@@ -196,7 +196,7 @@ Hosted tilesets follow the OGC 3D Tiles 1.x content format; the serving routes t
 
 ## Capability truth table
 
-The routes stay shipped, but the 2026.1 release claim defers the 3D slice to 2026.2;
+The routes stay shipped, but the 2026.1 release claim defers the 3D slice to 2027.1;
 this table records runtime truth without promoting it. The five scene
 capabilities also need their [experimental switch](#enable-the-3d-surfaces);
 without it their routes return `404` whatever the edition.

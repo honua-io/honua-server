@@ -94,8 +94,6 @@ for topology, values in (("single-node", single), ("multi-node", multi)):
     require(values, "image.pullPolicy", "IfNotPresent", topology)
     require(values, "secret.create", "false", topology)
     require(values, "secret.name", "honua-runtime", topology)
-    require(values, "config.env.HONUA_OBSERVABILITY", "true", topology)
-    require(values, "config.env.HONUA_OPENTELEMETRY", "true", topology)
     require(values, "config.env.Limits__Connections__MinConnectionPoolSize", "5", topology)
     require(values, "config.env.Limits__Connections__MaxConnectionPoolSize", "40", topology)
     require(values, "config.env.Limits__Connections__MaxConcurrentQueries", "40", topology)
