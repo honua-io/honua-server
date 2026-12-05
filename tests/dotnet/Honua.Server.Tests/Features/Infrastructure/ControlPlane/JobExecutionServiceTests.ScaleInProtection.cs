@@ -42,9 +42,8 @@ public sealed partial class JobExecutionServiceTests
             StateEndpoint = ProtectionEndpoint
         };
 
-        await using (await protection.HoldAsync(TimeSpan.FromMinutes(30)))
-        {
-        }
+        var hold = await protection.HoldAsync(TimeSpan.FromMinutes(30));
+        await hold.DisposeAsync();
 
         Assert.Equal(2, agent.Bodies.Count);
     }
@@ -72,9 +71,8 @@ public sealed partial class JobExecutionServiceTests
         using var agent = new RecordingAgent();
         using var protection = new EcsTaskScaleInProtection(NullLogger<EcsTaskScaleInProtection>.Instance, agent);
 
-        await using (await protection.HoldAsync(TimeSpan.FromMinutes(30)))
-        {
-        }
+        var hold = await protection.HoldAsync(TimeSpan.FromMinutes(30));
+        await hold.DisposeAsync();
 
         Assert.Empty(agent.Bodies);
     }

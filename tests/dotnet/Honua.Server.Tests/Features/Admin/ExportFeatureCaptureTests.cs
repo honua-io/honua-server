@@ -68,14 +68,14 @@ public sealed class ExportFeatureCaptureTests
         const int featureCount = 25_000;
         var reader = Substitute.For<IFeatureReader, IStreamingFeatureStore>();
         reader.CountAsync(7, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>()).Returns((long)featureCount);
-        FeatureQuery? streamed = null;
+        var streamed = default(FeatureQuery);
         ((IStreamingFeatureStore)reader).StreamFeaturesAsync(7, Arg.Do<FeatureQuery>(query => streamed = query), Arg.Any<CancellationToken>())
             .Returns(ParcelSquares(featureCount));
 
         await using var capture = await ExportFeatureCapture.ReadAsync(Source(reader), CancellationToken.None);
 
         await reader.DidNotReceive().QueryAsync(Arg.Any<int>(), Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>());
-        streamed!.StatementBudget.Should().Be(ExportFeatureCapture.ReadBudget);
+        streamed.StatementBudget.Should().Be(ExportFeatureCapture.ReadBudget);
         capture.FeatureCount.Should().Be(featureCount);
         capture.ThumbnailFeatures.Count.Should().BeLessThanOrEqualTo(ExportThumbnail.MaxFeatures);
         capture.ThumbnailFeatures[^1].Id.Should().BeGreaterThan(featureCount - 3, "the sample spreads over the whole layer");

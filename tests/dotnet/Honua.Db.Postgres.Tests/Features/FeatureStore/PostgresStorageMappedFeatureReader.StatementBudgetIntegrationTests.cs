@@ -41,12 +41,7 @@ public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsInte
     {
         var reader = CreateReader(connectionString: ServingTimeoutConnectionString());
 
-        var read = async () =>
-        {
-            await foreach (var _ in reader.StreamFeaturesAsync(1, SlowerThanTheServingTimeout))
-            {
-            }
-        };
+        var read = async () => await reader.StreamFeaturesAsync(1, SlowerThanTheServingTimeout).CountAsync();
 
         (await read.Should().ThrowAsync<PostgresException>()).Which.SqlState.Should().Be(PostgresErrorCodes.QueryCanceled);
     }
