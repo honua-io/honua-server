@@ -285,7 +285,7 @@ public sealed class ManagedSecretPostgresRestoreTests(LocalSubstratePostgresFixt
             await AssertCredentialPresentAsync(store, handle);
         }
 
-        var commands = new RestoreCredentialCommands(services.GetRequiredService<JobStoreDatabase>().Schema);
+        var commands = new RestoreCredentialCommands(JobStoreDatabase.DefaultSchemaName);
         var dataSource = services.GetRequiredService<NpgsqlDataSource>();
         await using var count = dataSource.CreateCommand(commands.CountSql);
         (await count.ExecuteScalarAsync()).Should().Be((long)(handles.Length + samples.Length));
