@@ -415,7 +415,7 @@ Operations__SecretChannel__AwsKmsKeyArn=arn:aws:kms:us-west-2:123456789012:key/1
 Operations__SecretChannel__AwsKmsConnectionKeyArn=arn:aws:kms:us-west-2:123456789012:key/22222222-2222-4222-8222-222222222222
 ```
 
-For Vault Transit, provision two AES-256-GCM derived keys and a JWT auth role.
+For Vault Transit, provision two non-derived `aes256-gcm96` keys and a JWT auth role.
 Give the role encrypt/decrypt access to those named keys. The host supplies a
 regularly renewed workload JWT at `token` in the identity directory. In `.env` set
 
