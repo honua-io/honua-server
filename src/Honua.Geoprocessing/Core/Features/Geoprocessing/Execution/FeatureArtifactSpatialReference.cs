@@ -33,6 +33,24 @@ internal sealed record FeatureArtifactSpatialReference(string State, int? Srid)
         writer.WriteEndObject();
     }
 
+    // For consumers that must not fail on a damaged frame: an unreadable frame is treated as unverified.
+    internal static FeatureArtifactSpatialReference? ReadOrUnknown(JsonElement root)
+    {
+        if (root.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+
+        try
+        {
+            return Read(root);
+        }
+        catch (InvalidDataException)
+        {
+            return new FeatureArtifactSpatialReference("unknown", null);
+        }
+    }
+
     internal static FeatureArtifactSpatialReference? Read(JsonElement root)
     {
         if (root.ValueKind != JsonValueKind.Object)
@@ -91,7 +109,7 @@ internal static class FeatureArtifactFeatureSrids
         writer.WriteStartArray(MemberName);
         foreach (var feature in features)
         {
-            writer.WriteNumberValue(feature.Geometry?.SRID ?? 0);
+            writer.WriteNumberValue(Math.Max(feature.Geometry?.SRID ?? 0, 0));
         }
 
         writer.WriteEndArray();
