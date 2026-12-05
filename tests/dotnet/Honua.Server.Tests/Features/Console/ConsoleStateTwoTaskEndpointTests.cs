@@ -41,9 +41,11 @@ public sealed class ConsoleStateTwoTaskEndpointTests : IAsyncLifetime
 
     public async Task InitializeAsync()
     {
-        _taskA = NewTaskHost(_keyRing);
+        // Console documents live in the system schema. Isolate that schema and its encrypted rows
+        // from other tests alongside the private data-protection ring.
+        _taskA = NewTaskHost(_keyRing).UsePrivateDatabase();
         await _taskA.InitializeAsync();
-        _taskB = NewTaskHost(_keyRing).ShareSchemaWith(_taskA);
+        _taskB = NewTaskHost(_keyRing).UseDatabaseOf(_taskA.Postgres).ShareSchemaWith(_taskA);
         await _taskB.InitializeAsync();
     }
 
