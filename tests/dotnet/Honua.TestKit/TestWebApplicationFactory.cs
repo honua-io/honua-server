@@ -61,8 +61,8 @@ public sealed class TestWebApplicationFactory : WebApplicationFactory<Program>
         => new(environmentName, configure: configure);
 
     internal static TestWebApplicationFactory CreateWithInProcessTestKeyCustody(string connectionString,
-        Action<IWebHostBuilder>? configure = null)
-        => new("Production", new Dictionary<string, string?>(ManagedKeyCustodyFixtureExtensions.BootstrapSettings)
+        Action<IWebHostBuilder>? configure = null, string environmentName = "Production")
+        => new(environmentName, new Dictionary<string, string?>(ManagedKeyCustodyFixtureExtensions.BootstrapSettings)
         {
             ["ConnectionStrings:DefaultConnection"] = connectionString,
             ["ConnectionStrings:honua"] = connectionString,

@@ -119,9 +119,9 @@ public class ApiKeyAuthenticationTests : IClassFixture<ApiKeyAuthenticationTests
             string environmentName,
             Action<IWebHostBuilder> configure)
         {
-            _baseFactory = environmentName == "Production"
-                ? TestWebApplicationFactory.CreateWithInProcessTestKeyCustody(connectionString)
-                : TestWebApplicationFactory.CreateForEnvironment(environmentName);
+            _baseFactory = environmentName is "Test" or "Development"
+                ? TestWebApplicationFactory.CreateForEnvironment(environmentName)
+                : TestWebApplicationFactory.CreateWithInProcessTestKeyCustody(connectionString, environmentName: environmentName);
             try
             {
                 _configuredFactory = _baseFactory.WithWebHostBuilder(
