@@ -41,7 +41,7 @@ class DocumentedCommandTests(unittest.TestCase):
         command = commands.parse_command("guide.md", "honua-migrate reconcile compare --run geoserver-run.json")
 
         self.assertEqual(["guide.md: `honua-migrate reconcile compare` has no option --run"],
-                         commands.problems_for(command, "Usage: honua-migrate reconcile compare RUN --output"))
+                         commands.problems_for(command, "Usage: honua-migrate reconcile compare RUN --output --run-out"))
 
     def test_problems_for_UnknownSubcommand_IsReported(self):
         command = commands.parse_command("guide.md", "honua-migrate services arcgis discover URL")

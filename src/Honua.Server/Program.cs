@@ -357,6 +357,18 @@ if (durableKeyRing)
     }));
 }
 
+builder.Services.AddSingleton(provider => new Honua.Infrastructure.Monitoring.DeferredDatabaseRecoveryCheck(async _ =>
+{
+    await using var recoveryScope = provider.CreateAsyncScope();
+    var registry = recoveryScope.ServiceProvider.GetService<Honua.Core.Features.Security.Abstractions.ISecureConnectionRegistry>();
+    var encryption = recoveryScope.ServiceProvider.GetService<Honua.Core.Features.Security.Abstractions.IConnectionEncryptionService>();
+    if (registry is not null && encryption is not null
+        && await Honua.Server.Startup.StoredConnectionKeyCheck.FindRefusalAsync(registry, encryption).ConfigureAwait(false) is { } refusal)
+    {
+        throw new InvalidOperationException(refusal);
+    }
+}));
+
 #if HONUA_POSTGIS_ONLY
 builder.Services.AddSingleton(provider => new Honua.Infrastructure.Monitoring.DeferredDatabaseRecoveryCheck(async _ =>
 {

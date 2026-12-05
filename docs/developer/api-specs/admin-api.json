@@ -57180,6 +57180,16 @@
             "type": "string",
             "description": "Required name prefix of the customer role.",
             "example": "honua-connection-"
+          },
+          "trustedPrincipalArn": {
+            "type": "string",
+            "nullable": true,
+            "description": "Principal the customer role's trust policy must name, when the operator configured it."
+          },
+          "installationId": {
+            "type": "string",
+            "nullable": true,
+            "description": "Value of the customer role's honua-installation tag, when the operator configured it."
           }
         }
       },

@@ -13,12 +13,15 @@ namespace Honua.Server.Tests.Startup;
 
 public sealed class StoredConnectionKeyCheckTests
 {
+    private const byte StoredMarker = 1;
+    private const byte OtherKeyMarker = 9;
+
     [UnitTest]
     public async Task FindRefusalAsync_StoredConnectionEncryptedUnderAnotherKey_RefusesNamingTheSettings()
     {
         var registry = await RegistryWithStoredConnectionAsync();
 
-        var refusal = await StoredConnectionKeyCheck.FindRefusalAsync(registry, new FixedKeyEncryption(decrypts: false));
+        var refusal = await StoredConnectionKeyCheck.FindRefusalAsync(registry, new FixedKeyEncryption(ReadableMarker: 0));
 
         refusal.Should().Contain("Security:ConnectionEncryption:MasterKey")
             .And.Contain("Security:ConnectionEncryption:Salt");
@@ -29,42 +32,56 @@ public sealed class StoredConnectionKeyCheckTests
     {
         var registry = await RegistryWithStoredConnectionAsync();
 
-        (await StoredConnectionKeyCheck.FindRefusalAsync(registry, new FixedKeyEncryption(decrypts: true)))
+        (await StoredConnectionKeyCheck.FindRefusalAsync(registry, new FixedKeyEncryption(ReadableMarker: StoredMarker)))
             .Should().BeNull();
     }
 
     [UnitTest]
     public async Task FindRefusalAsync_NoStoredConnections_PassesWithoutDecrypting()
     {
-        var encryption = new FixedKeyEncryption(decrypts: false);
+        var encryption = new FixedKeyEncryption(ReadableMarker: 0);
 
         (await StoredConnectionKeyCheck.FindRefusalAsync(new InMemorySecureConnectionRegistry(), encryption))
             .Should().BeNull();
         encryption.DecryptAttempts.Should().Be(0);
     }
 
+    [UnitTest]
+    public async Task FindRefusalAsync_ReadableConnectionBeforeAnUnreadableOne_Refuses()
+    {
+        var registry = await RegistryWithStoredConnectionAsync();
+        await AddConnectionAsync(registry, ("zz-restored", OtherKeyMarker));
+
+        (await StoredConnectionKeyCheck.FindRefusalAsync(registry, new FixedKeyEncryption(ReadableMarker: StoredMarker)))
+            .Should().Be(StoredConnectionKeyCheck.RefusalMessage);
+    }
+
     private static async Task<InMemorySecureConnectionRegistry> RegistryWithStoredConnectionAsync()
     {
         var registry = new InMemorySecureConnectionRegistry();
-        await registry.CreateConnectionAsync(new DataConnection
-        {
-            ConnectionId = Guid.NewGuid(),
-            Name = "warehouse",
-            Provider = "postgis",
-            ConnectionStringEncrypted = [1, 2, 3],
-            EncryptionKeyVersion = 1,
-        });
+        await AddConnectionAsync(registry, ("warehouse", StoredMarker));
         return registry;
     }
 
-    private sealed class FixedKeyEncryption(bool decrypts) : IConnectionEncryptionService
+    private static Task AddConnectionAsync(InMemorySecureConnectionRegistry registry, (string Name, byte Marker) stored)
+        => registry.CreateConnectionAsync(new DataConnection
+        {
+            ConnectionId = Guid.NewGuid(),
+            Name = stored.Name,
+            Provider = "postgis",
+            ConnectionStringEncrypted = [stored.Marker, 2, 3],
+            EncryptionKeyVersion = 1,
+        });
+
+    // Decrypts only ciphertext whose first byte is the marker of the key it was "encrypted" with.
+    private sealed record FixedKeyEncryption(byte ReadableMarker) : IConnectionEncryptionService
     {
         public int DecryptAttempts { get; private set; }
 
         public Task<string> DecryptConnectionStringAsync(byte[] encryptedData, int keyVersion)
         {
             DecryptAttempts++;
-            return decrypts
+            return encryptedData[0] == ReadableMarker
                 ? Task.FromResult("Host=warehouse")
                 : throw new CryptographicException("Connection string decryption failed - invalid data or key");
         }

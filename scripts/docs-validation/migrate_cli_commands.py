@@ -74,7 +74,11 @@ def problems_for(command: DocumentedCommand, help_text: str | None) -> list[str]
     if help_text is None:
         return [f"{command.source}: `{name}` is not a command in the pinned CLI"]
     return [f"{command.source}: `{name}` has no option {option}"
-            for option in command.options if option not in ("--help",) and option not in help_text]
+            for option in command.options if option != "--help" and not _lists_option(help_text, option)]
+
+
+def _lists_option(help_text: str, option: str) -> bool:
+    return re.search(rf"(?<![\w-]){re.escape(option)}(?![\w-])", help_text) is not None
 
 
 def install_cli(version: str, directory: Path) -> Path:
