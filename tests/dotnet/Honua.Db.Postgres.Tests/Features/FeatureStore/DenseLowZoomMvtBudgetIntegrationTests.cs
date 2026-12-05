@@ -222,6 +222,30 @@ public sealed class DenseLowZoomMvtBudgetIntegrationTests : IAsyncLifetime
             CreateReader().GetMvtTileAsync(1, 0, 0, 0, query, options, limits));
     }
 
+    [IntegrationTheory]
+    [InlineData(true, 3)]
+    [InlineData(false, 8)]
+    public async Task GetMvtTile_OverBudgetPointLayer_RequiresAPointTypmodToSkipFiveEncodes(
+        bool pointColumn, int expectedReads)
+    {
+        if (pointColumn)
+        {
+            await _fixture.ExecuteAsync($"""
+                DELETE FROM {_schema}.dense_features WHERE ST_GeometryType(geom) <> 'ST_Point';
+                ALTER TABLE {_schema}.dense_features ALTER COLUMN geom TYPE geometry(Point,4326);
+                """);
+        }
+
+        // Both publications advertise Point. The generic column still contains polygons.
+        var provider = new FixtureConnectionProvider(_fixture.ConnectionString);
+        var reader = CreateReader(provider, MetadataV2GeometryType.Point);
+        var refusal = await Assert.ThrowsAsync<TileSizeLimitExceededException>(() =>
+            reader.GetMvtTileAsync(1, 0, 0, 0, new FeatureQuery { OutputSrid = 4326 }, Options,
+                new TileLimits { MaxTileSize = 1, MaxFeaturesPerTile = 1000 }));
+        refusal.EncodedBytes.Should().BeGreaterThan(1);
+        provider.Opens.Should().Be(expectedReads, "one read verifies the typmod after the attribute-free tile exceeds its budget");
+    }
+
     private static void AssertWithinBudget(byte[]? payload)
     {
         payload.Should().NotBeNull();
@@ -298,7 +322,8 @@ public sealed class DenseLowZoomMvtBudgetIntegrationTests : IAsyncLifetime
         return new FeatureQueryBuilder(pool, new GeometryProcessor(), _schema);
     }
 
-    private PostgresStorageMappedFeatureReader CreateReader()
+    private PostgresStorageMappedFeatureReader CreateReader(
+        FixtureConnectionProvider? provider = null, MetadataV2GeometryType geometryType = MetadataV2GeometryType.Polygon)
     {
         var resource = new MetadataV2Object
         {
@@ -307,7 +332,7 @@ public sealed class DenseLowZoomMvtBudgetIntegrationTests : IAsyncLifetime
             Spatial = new MetadataV2ObjectSpatial
             {
                 SpatialReference = MetadataV2SpatialReference.Wgs84,
-                GeometryType = MetadataV2GeometryType.Polygon,
+                GeometryType = geometryType,
                 PrimaryGeometryField = "geom",
             },
             SchemaFields =
@@ -329,7 +354,7 @@ public sealed class DenseLowZoomMvtBudgetIntegrationTests : IAsyncLifetime
             ProviderOptions: null);
 
         return new PostgresStorageMappedFeatureReader(
-            new FixtureConnectionProvider(_fixture.ConnectionString),
+            provider ?? new FixtureConnectionProvider(_fixture.ConnectionString),
             DictionaryPool,
             resource,
             mapping,
@@ -343,10 +368,13 @@ public sealed class DenseLowZoomMvtBudgetIntegrationTests : IAsyncLifetime
 
         public FixtureConnectionProvider(string connectionString) => _connectionString = connectionString;
 
+        public int Opens { get; private set; }
+
         public string GetConnectionString() => _connectionString;
 
         public async Task<DbConnection> OpenConnectionAsync(CancellationToken cancellationToken = default)
         {
+            Opens++;
             var connection = new NpgsqlConnection(_connectionString);
             await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
             return connection;

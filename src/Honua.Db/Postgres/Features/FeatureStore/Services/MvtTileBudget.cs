@@ -113,7 +113,10 @@ internal static class MvtTileBudget
 internal readonly record struct MvtTileBudgetRead<TQuery>(
     long MaxTileSize,
     Func<MvtTileBudgetStep, TQuery> Build,
-    Func<TQuery, long, CancellationToken, Task<PooledTileData?>> Execute);
+    Func<TQuery, long, CancellationToken, Task<PooledTileData?>> Execute)
+{
+    internal Func<CancellationToken, Task<bool>>? HasPointTypmod { get; init; }
+}
 
 internal static class MvtTileBudgetFitter
 {
@@ -155,6 +158,13 @@ internal static class MvtTileBudgetFitter
             }
             catch (TileSizeLimitExceededException ex) when (step.Next() is { } next)
             {
+                if (step.Index == 1 && read.HasPointTypmod is { } hasPointTypmod &&
+                    await hasPointTypmod(cancellationToken).ConfigureAwait(false))
+                {
+                    // The attribute-free tile already contains only points. Simplification leaves them intact.
+                    throw;
+                }
+
                 refusal = ex;
                 step = next;
                 continue;
