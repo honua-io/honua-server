@@ -519,7 +519,7 @@ public sealed class FileBackedLicenseServiceTests
         ILicenseContentSecretResolver? secretResolver = null)
         => new(
             Options.Create(options),
-            new BouncyCastleEd25519Verifier(),
+            new MlDsaLicenseSignatureVerifier(),
             logger,
             secretResolver is null ? null : [secretResolver]);
 

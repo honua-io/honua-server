@@ -8,6 +8,7 @@ using Honua.Ai.StudioAiProxy.Abstractions;
 using Honua.Ai.StudioAiProxy.Adapters;
 using Honua.Ai.StudioAiProxy.Domain;
 using Honua.Ai.StudioAiProxy;
+using Honua.Tests.Signing;
 using Honua.Core.Features.Security.Abstractions;
 using Honua.Core.Features.Security.Admission;
 using Honua.Core.Features.Security;
@@ -447,9 +448,8 @@ public sealed partial class StudioAiProxyServiceTests
     {
         var config = ConfigWithOneAnthropicProvider("claude", isDefault: true);
         config.TranscriptSigning.KeyId = "test-key";
-        config.TranscriptSigning.PrivateKeyReference = "secret://studio-key";
-        var secrets = Substitute.For<ISecretProvider>();
-        secrets.IsSecretReference("secret://studio-key").Returns(true);
+        config.TranscriptSigning.KeyArn = LocalMlDsaSigningKey.KeyArn;
+        var signingKey = new LocalMlDsaSigningKey();
         secrets.GetSecretOrDefaultAsync("secret://studio-key", null, Arg.Any<CancellationToken>())
             .Returns(Convert.ToBase64String(new byte[32]));
         using var arguments = JsonDocument.Parse(argumentJson);
@@ -461,7 +461,7 @@ public sealed partial class StudioAiProxyServiceTests
         var service = new StudioAiProxyService(
             Options.Create(config),
             [adapter],
-            new StudioAiTranscriptSigner(Options.Create(config), TimeProvider.System, secrets),
+            new StudioAiTranscriptSigner(Options.Create(config), TimeProvider.System, signingKey),
             NullLogger<StudioAiProxyService>.Instance, new RecordingAiAdmission());
         var summary = new StudioAiProxyCallSummary();
         var request = new StudioAiChatRequest
@@ -867,15 +867,14 @@ public sealed partial class StudioAiProxyServiceTests
         params IStudioAiProxyAdapter[] adapters)
     {
         configuration.TranscriptSigning.KeyId = "test-key";
-        configuration.TranscriptSigning.PrivateKeyReference = "secret://studio-key";
-        var secrets = Substitute.For<ISecretProvider>();
-        secrets.IsSecretReference("secret://studio-key").Returns(true);
+        configuration.TranscriptSigning.KeyArn = LocalMlDsaSigningKey.KeyArn;
+        var signingKey = new LocalMlDsaSigningKey();
         secrets.GetSecretOrDefaultAsync("secret://studio-key", null, Arg.Any<CancellationToken>())
             .Returns(Convert.ToBase64String(new byte[32]));
         return new StudioAiProxyService(
             Options.Create(configuration),
             adapters,
-            new StudioAiTranscriptSigner(Options.Create(configuration), TimeProvider.System, secrets),
+            new StudioAiTranscriptSigner(Options.Create(configuration), TimeProvider.System, signingKey),
             NullLogger<StudioAiProxyService>.Instance, new RecordingAiAdmission());
     }
 

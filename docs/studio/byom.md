@@ -76,7 +76,7 @@ Custom adapters and the Bedrock path keep their existing behavior.
 Release-certifying calls include a `certification` object with `candidateId`,
 `releaseId`, `endpointIdentity`, `actionId`, and a unique `runNonce`. Only an
 administrator can submit certification requests. A successful call emits a
-`transcript_provenance` SSE event containing a detached Ed25519 signature and
+`transcript_provenance` SSE event containing a detached ML-DSA-65 signature and
 the base64-encoded canonical transcript. Clients must wait for and verify this
 event before accepting a successful turn or acting on a model-selected tool.
 An HTTP 200 or a `message_stop` alone is insufficient certification evidence.
@@ -88,25 +88,23 @@ Configure signing separately from provider credentials:
   "StudioAiProxy": {
     "TranscriptSigning": {
       "KeyId": "studio-transcript-current",
-      "PrivateKeyReference": "secret://studio-ai/transcript-ed25519-seed",
+      "KeyArn": "arn:aws:kms:us-east-1:123456789012:key/11111111-2222-3333-4444-555555555555",
       "LifetimeSeconds": 900
     }
   }
 }
 ```
 
-The reference must resolve through the server's secret provider to a
-base64-encoded 32-byte Ed25519 seed. Keep that seed in server-controlled secret
-storage; never place it in browser configuration, task environment variables,
-Terraform inputs/state, logs, or receipts. A harness or CI host can supply the seed as a runner-injected secret with
-`PrivateKeyReference: env://NAME` (for example the terminal-model canary's
-`env://HONUA_CANARY_TRANSCRIPT_SIGNING_SEED`); production hosts should keep the
-seed in a managed secret store. Inline signing material and failed
-secret resolution produce `studio_ai/provenance_signing_unavailable` before a
-provider call. Provider or transcript-validation failures do not produce a
-successful signed transcript.
+Use an AWS KMS `ML_DSA_65` key with `SIGN_VERIFY` usage and supply its full
+key ARN. Grant the server role `kms:GetPublicKey` and `kms:Sign` on that
+key. The private key stays in KMS. The server independently verifies each
+signature and publishes the raw 1,952-byte public key. Key resolution
+failures produce `studio_ai/provenance_signing_unavailable` before a provider
+call. A successful signed transcript requires successful provider,
+transcript-validation, and signing operations.
 
-The envelope uses schema `honua.studio-ai.transcript.v1`, canonicalization
+The envelope uses schema `honua.studio-ai.transcript.v2`, signature algorithm
+`ML-DSA-65` (pure FIPS 204 with an empty context), canonicalization
 `honua-canonical-json-v1`, and digest algorithm `sha-256`. Canonical JSON is
 compact UTF-8 without a BOM: object properties use ordinal order, arrays retain
 their order, strings use the server's deterministic JSON escaping, and numbers

@@ -7,86 +7,45 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Honua.Ai.StudioAiProxy.Domain;
-using Honua.Core.Features.Security.Abstractions;
+using Honua.Ai.Signing;
+using Honua.Infrastructure.Signing;
 using Microsoft.Extensions.Options;
-using Org.BouncyCastle.Crypto.Parameters;
-using Org.BouncyCastle.Crypto.Signers;
 
 namespace Honua.Ai.StudioAiProxy;
 
 internal sealed class StudioAiTranscriptSigner(
     IOptions<StudioAiProxyConfiguration> options,
     TimeProvider timeProvider,
-    ISecretProvider? secretProvider = null)
+    IManagedMlDsaSigningKey? signingKeyProvider = null)
 {
     internal const string UnavailableCode = "studio_ai/provenance_signing_unavailable";
     private readonly StudioAiTranscriptSigningOptions _options = options.Value.TranscriptSigning;
 
     public async Task<SigningKey?> ResolveKeyAsync(CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(_options.KeyId)
-            || string.IsNullOrWhiteSpace(_options.PrivateKeyReference)
-            || secretProvider is null
-            || !secretProvider.IsSecretReference(_options.PrivateKeyReference))
+        if (string.IsNullOrWhiteSpace(_options.KeyId) || signingKeyProvider is null)
         {
-            return null;
-        }
-
-        string? encoded;
-        try
-        {
-            encoded = await secretProvider.GetSecretOrDefaultAsync(
-                _options.PrivateKeyReference,
-                cancellationToken: cancellationToken).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
-            // Resolution failures are deliberately collapsed into the typed unavailable result.
-            // Do not log the exception: provider errors can contain the reference or secret details.
-            return null;
-        }
-        if (string.IsNullOrWhiteSpace(encoded))
-        {
-            return null;
-        }
-
-        byte[] seed;
-        try
-        {
-            seed = Convert.FromBase64String(encoded);
-        }
-        catch (FormatException)
-        {
-            return null;
-        }
-
-        if (seed.Length != Ed25519PrivateKeyParameters.KeySize)
-        {
-            CryptographicOperations.ZeroMemory(seed);
             return null;
         }
 
         try
         {
-            var privateKey = new Ed25519PrivateKeyParameters(seed, 0);
-            return new SigningKey(_options.KeyId, privateKey, privateKey.GeneratePublicKey().GetEncoded());
+            var publicKey = await signingKeyProvider.GetPublicKeyAsync(cancellationToken).ConfigureAwait(false);
+            return new SigningKey(_options.KeyId, publicKey);
         }
-        finally
+        catch (Exception ex) when (ex is not OutOfMemoryException && !cancellationToken.IsCancellationRequested)
         {
-            CryptographicOperations.ZeroMemory(seed);
+            return null;
         }
     }
 
-    public StudioAiSignedTranscript Sign(
+    public async Task<StudioAiSignedTranscript?> SignAsync(
         SigningKey key,
         StudioAiChatRequest request,
         string provider,
         string model,
-        IReadOnlyList<StudioAiChatEvent> events)
+        IReadOnlyList<StudioAiChatEvent> events,
+        CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(request.Certification?.RequestedBy))
         {
@@ -122,7 +81,7 @@ internal sealed class StudioAiTranscriptSigner(
             writer.WriteBase64String("request", requestBytes);
             writer.WriteString("requestedBy", binding.RequestedBy);
             writer.WriteString("runNonce", binding.RunNonce);
-            writer.WriteString("schemaVersion", "honua.studio-ai.transcript.v1");
+            writer.WriteString("schemaVersion", StudioAiSignedTranscript.CurrentSchemaVersion);
             writer.WriteString("selectedResponse", selectedResponse);
             writer.WriteString("tenantId", binding.TenantId);
             writer.WriteBase64String("terminalResultDigest", terminalDigest);
@@ -136,10 +95,22 @@ internal sealed class StudioAiTranscriptSigner(
         // hand-written buffer directly would make an otherwise valid envelope
         // fail its own canonical-byte check after transport.
         var canonicalTranscript = Canonicalize(buffer.WrittenSpan);
-        var signer = new Ed25519Signer();
-        signer.Init(true, key.PrivateKey);
-        signer.BlockUpdate(canonicalTranscript, 0, canonicalTranscript.Length);
-        var signature = signer.GenerateSignature();
+        if (signingKeyProvider is null)
+        {
+            return null;
+        }
+
+        byte[] signature;
+        try
+        {
+            signature = await signingKeyProvider.SignAsync(key.PublicKey, canonicalTranscript, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException && !cancellationToken.IsCancellationRequested)
+        {
+            return null;
+        }
+
         return new StudioAiSignedTranscript
         {
             KeyId = key.KeyId,
@@ -219,7 +190,7 @@ internal sealed class StudioAiTranscriptSigner(
             byte[] publicKey;
             try { publicKey = Convert.FromBase64String(overlap.PublicKey); }
             catch (FormatException) { continue; }
-            if (publicKey.Length == Ed25519PublicKeyParameters.KeySize)
+            if (publicKey.Length == MlDsa65.PublicKeySize)
             {
                 keys.Add(ToManifestKey(overlap.KeyId, publicKey, overlap.NotBefore, overlap.NotAfter, overlap.Revoked));
             }
@@ -347,5 +318,5 @@ internal sealed class StudioAiTranscriptSigner(
         return $"{sign}{digits[0]}{fraction}e{scientificExponent}";
     }
 
-    internal sealed record SigningKey(string KeyId, Ed25519PrivateKeyParameters PrivateKey, byte[] PublicKey);
+    internal sealed record SigningKey(string KeyId, byte[] PublicKey);
 }

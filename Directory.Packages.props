@@ -13,6 +13,7 @@
     <PackageVersion Include="AWSSDK.CloudWatch" Version="4.0.11.2" />
     <PackageVersion Include="AWSSDK.ECS" Version="4.0.9" />
     <PackageVersion Include="AWSSDK.ElasticLoadBalancingV2" Version="4.0.5" />
+    <PackageVersion Include="AWSSDK.KeyManagementService" Version="4.0.4" />
     <PackageVersion Include="AWSSDK.Lambda" Version="4.0.14.1" />
     <PackageVersion Include="AWSSDK.LocationService" Version="4.0.3.25" />
     <PackageVersion Include="AWSSDK.RDS" Version="4.0.9" />

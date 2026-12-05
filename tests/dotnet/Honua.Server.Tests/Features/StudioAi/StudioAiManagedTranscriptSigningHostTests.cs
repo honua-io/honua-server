@@ -7,6 +7,8 @@ using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text.Json;
 using FluentAssertions;
+using Honua.Tests.Signing;
+using Honua.Ai.Signing;
 using Honua.Ai.StudioAiProxy.Abstractions;
 using Honua.Ai.StudioAiProxy.Domain;
 using Honua.Ai.StudioAiProxy;
@@ -19,68 +21,48 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.DependencyInjection;
-using Org.BouncyCastle.Crypto.Parameters;
-using Org.BouncyCastle.Crypto.Signers;
-using Org.BouncyCastle.Security;
 
 namespace Honua.Server.Tests.Features.StudioAi;
 
 [Collection("Database")]
 [Protocol(TestProtocols.Admin)]
 [Operation(Operations.Configuration)]
-public sealed class StudioAiEnvTranscriptSigningHostTests : IAsyncLifetime
+public sealed class StudioAiManagedTranscriptSigningHostTests : IAsyncLifetime
 {
-    private const string SeedVariable = "HONUA_CANARY_TRANSCRIPT_SIGNING_SEED";
     private const string KeyId = "terminal-model-canary";
     private const string ProviderName = "env-signing-deterministic";
     private const string Model = "deterministic-env-signing-model";
 
-    private readonly byte[] _publicKey;
-    private readonly string _encodedSeed;
-    private readonly string? _previousSeed;
+    private readonly LocalMlDsaSigningKey _signingKey = new();
     private readonly WebAppFixture _fixture;
 
-    public StudioAiEnvTranscriptSigningHostTests()
+    public StudioAiManagedTranscriptSigningHostTests()
     {
-        var seed = new byte[Ed25519PrivateKeyParameters.KeySize];
-        new SecureRandom().NextBytes(seed);
-        _publicKey = new Ed25519PrivateKeyParameters(seed, 0).GeneratePublicKey().GetEncoded();
-        _encodedSeed = Convert.ToBase64String(seed);
-        CryptographicOperations.ZeroMemory(seed);
-
-        _previousSeed = Environment.GetEnvironmentVariable(SeedVariable);
         _fixture = new WebAppFixture()
             .ConfigureServices(services =>
             {
+                services.RemoveAll<IManagedMlDsaSigningKey>();
+                services.AddSingleton<IManagedMlDsaSigningKey>(_signingKey);
                 services.RemoveAll<IStudioAiProxyAdapter>();
                 services.AddSingleton<IStudioAiProxyAdapter>(new DeterministicTextAdapter());
             })
             .ConfigureWebHost(ConfigureHost);
     }
 
-    public Task InitializeAsync()
-    {
-        Environment.SetEnvironmentVariable(SeedVariable, _encodedSeed);
-        return _fixture.InitializeAsync();
-    }
+    public Task InitializeAsync() => _fixture.InitializeAsync();
 
-    public async Task DisposeAsync()
-    {
-        await _fixture.DisposeAsync();
-        Environment.SetEnvironmentVariable(SeedVariable, _previousSeed);
-    }
+    public Task DisposeAsync() => _fixture.DisposeAsync();
 
     [IntegrationTest]
     [Endpoint("GET /api/v1/studio/ai/capabilities")]
     [Endpoint("POST /api/v1/studio/ai/chat")]
-    public async Task EnvSeedReference_PublishesRequiredManifest_AndSignsCertificationTranscript()
+    public async Task ManagedKey_PublishesRequiredManifestAndSignsCertificationTranscript()
     {
         using var client = _fixture.CreateAdminClient();
 
         using var capabilitiesResponse = await client.GetAsync("/api/v1/studio/ai/capabilities");
         capabilitiesResponse.StatusCode.Should().Be(HttpStatusCode.OK);
         var capabilitiesBody = await capabilitiesResponse.Content.ReadAsStringAsync();
-        capabilitiesBody.Should().NotContain(_encodedSeed, "the private seed must never be published");
         using var capabilities = JsonDocument.Parse(capabilitiesBody);
         var manifest = capabilities.RootElement.GetProperty("data").GetProperty("transcriptSigning");
         manifest.GetProperty("requiredForCertification").GetBoolean().Should().BeTrue();
@@ -91,11 +73,11 @@ public sealed class StudioAiEnvTranscriptSigningHostTests : IAsyncLifetime
             ["keyId", "algorithm", "publicKey", "fingerprint", "revoked"],
             "null validity bounds are omitted, so the canary's canonical manifest digest is over exactly these fields");
         key.GetProperty("keyId").GetString().Should().Be(KeyId);
-        key.GetProperty("algorithm").GetString().Should().Be("Ed25519");
+        key.GetProperty("algorithm").GetString().Should().Be("ML-DSA-65");
         key.GetProperty("revoked").GetBoolean().Should().BeFalse();
-        key.GetProperty("publicKey").GetString().Should().Be(Convert.ToBase64String(_publicKey));
+        key.GetProperty("publicKey").GetString().Should().Be(Convert.ToBase64String(_signingKey.PublicKey));
         key.GetProperty("fingerprint").GetString().Should().Be(
-            "sha256:" + Convert.ToHexStringLower(SHA256.HashData(_publicKey)));
+            "sha256:" + Convert.ToHexStringLower(SHA256.HashData(_signingKey.PublicKey)));
 
         using var chatResponse = await client.PostAsJsonAsync("/api/v1/studio/ai/chat", new
         {
@@ -113,17 +95,13 @@ public sealed class StudioAiEnvTranscriptSigningHostTests : IAsyncLifetime
         chatResponse.StatusCode.Should().Be(HttpStatusCode.OK);
         var body = await chatResponse.Content.ReadAsStringAsync();
         body.Should().NotContain(StudioAiTranscriptSigner.UnavailableCode);
-        body.Should().NotContain(_encodedSeed);
         var provenance = ReadProvenance(body);
-        provenance.Should().NotBeNull("an env:// signing reference must produce a signed transcript");
+        provenance.Should().NotBeNull("a managed signing key must produce a signed transcript");
         provenance!.KeyId.Should().Be(KeyId);
 
         var transcript = Convert.FromBase64String(provenance.CanonicalTranscript);
         Convert.ToHexStringLower(SHA256.HashData(transcript)).Should().Be(provenance.TranscriptDigest);
-        var verifier = new Ed25519Signer();
-        verifier.Init(false, new Ed25519PublicKeyParameters(_publicKey, 0));
-        verifier.BlockUpdate(transcript, 0, transcript.Length);
-        verifier.VerifySignature(Convert.FromBase64String(provenance.Signature)).Should().BeTrue(
+        LocalMlDsaSigningKey.Verify(_signingKey.PublicKey, transcript, Convert.FromBase64String(provenance.Signature)).Should().BeTrue(
             "the transcript must verify against the key the capabilities manifest published");
         using var envelope = JsonDocument.Parse(transcript);
         envelope.RootElement.GetProperty("keyId").GetString().Should().Be(KeyId);
@@ -172,7 +150,7 @@ public sealed class StudioAiEnvTranscriptSigningHostTests : IAsyncLifetime
                 [$"StudioAiProxy:Providers:{ProviderName}:Model"] = Model,
                 [$"StudioAiProxy:Providers:{ProviderName}:ApiKey"] = "test-key",
                 ["StudioAiProxy:TranscriptSigning:KeyId"] = KeyId,
-                ["StudioAiProxy:TranscriptSigning:PrivateKeyReference"] = "env://" + SeedVariable,
+                ["StudioAiProxy:TranscriptSigning:KeyArn"] = LocalMlDsaSigningKey.KeyArn,
             }));
     }
 

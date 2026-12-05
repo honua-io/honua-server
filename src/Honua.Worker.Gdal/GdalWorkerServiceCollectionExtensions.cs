@@ -67,7 +67,7 @@ internal static class GdalWorkerServiceCollectionExtensions
         else
         {
             AddLicenseSecretResolvers(services, configuration);
-            services.TryAddSingleton<IEd25519Verifier, BouncyCastleEd25519Verifier>();
+            services.TryAddSingleton<ILicenseSignatureVerifier, MlDsaLicenseSignatureVerifier>();
             services.TryAddSingleton<FileBackedLicenseService>();
             services.TryAddSingleton<ILicenseOperationPolicy>(sp => sp.GetRequiredService<FileBackedLicenseService>());
             services.AddHostedService(sp => sp.GetRequiredService<FileBackedLicenseService>());

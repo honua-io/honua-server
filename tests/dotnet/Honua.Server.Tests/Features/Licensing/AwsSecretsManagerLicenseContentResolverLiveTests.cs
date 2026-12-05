@@ -44,7 +44,7 @@ public sealed class AwsSecretsManagerLicenseContentResolverLiveTests
                     [keyId] = publicKey
                 }
             }),
-            new BouncyCastleEd25519Verifier(),
+            new MlDsaLicenseSignatureVerifier(),
             NullLogger<FileBackedLicenseService>.Instance,
             [resolver]);
 

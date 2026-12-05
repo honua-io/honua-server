@@ -9,6 +9,7 @@ using FluentAssertions;
 using Honua.Ai.Protocols.Mcp;
 using Honua.Ai.Protocols.Mcp.Tools;
 using Honua.Ai.Protocols.Mcp.Models;
+using Honua.Tests.Signing;
 using Honua.Ai.StudioAiProxy;
 using Honua.Ai.StudioAiProxy.Domain;
 using Honua.ControlPlane;
@@ -37,8 +38,6 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using NSubstitute;
-using Org.BouncyCastle.Crypto.Parameters;
-using Org.BouncyCastle.Crypto.Signers;
 
 namespace Honua.Server.Tests.Features.Infrastructure.Monitoring;
 
@@ -112,23 +111,21 @@ public sealed class McpPlatformOpsReaderIntegrationTests
             new StudioAiChatEvent { Type = StudioAiChatEventType.ToolCallStop, ToolCallId = "call-1", ToolArguments = signedArguments },
             new StudioAiChatEvent { Type = StudioAiChatEventType.MessageStop, StopReason = StudioAiStopReason.ToolCall }
         };
-        var privateKey = new Ed25519PrivateKeyParameters(Enumerable.Range(1, 32).Select(value => (byte)value).ToArray(), 0);
+        var managedKey = new LocalMlDsaSigningKey();
         var signingOptions = new StudioAiProxyConfiguration();
         signingOptions.TranscriptSigning.OverlapKeys.Add(new StudioAiTranscriptVerificationKeyOptions
         {
             KeyId = "candidate-key",
-            PublicKey = Convert.ToBase64String(privateKey.GeneratePublicKey().GetEncoded()),
+            PublicKey = Convert.ToBase64String(managedKey.PublicKey),
         });
-        var signer = new StudioAiTranscriptSigner(Options.Create(signingOptions), TimeProvider.System);
-        var provenance = signer.Sign(
-            new StudioAiTranscriptSigner.SigningKey("candidate-key", privateKey, privateKey.GeneratePublicKey().GetEncoded()),
-            request, "anthropic", "claude-sonnet-4-5", events);
+        var signer = new StudioAiTranscriptSigner(Options.Create(signingOptions), TimeProvider.System, managedKey);
+        var provenance = (await signer.SignAsync(
+            new StudioAiTranscriptSigner.SigningKey("candidate-key", managedKey.PublicKey),
+            request, "anthropic", "claude-sonnet-4-5", events, default))!;
 
         var signedBytes = Convert.FromBase64String(provenance.CanonicalTranscript);
-        var verifier = new Ed25519Signer();
-        verifier.Init(false, privateKey.GeneratePublicKey());
-        verifier.BlockUpdate(signedBytes, 0, signedBytes.Length);
-        verifier.VerifySignature(Convert.FromBase64String(provenance.Signature)).Should().BeTrue();
+        LocalMlDsaSigningKey.Verify(managedKey.PublicKey, signedBytes, Convert.FromBase64String(provenance.Signature))
+            .Should().BeTrue();
         using var transcript = JsonDocument.Parse(signedBytes);
         transcript.RootElement.GetProperty("candidateId").GetString().Should().Be("candidate-a");
         var verifiedEvents = JsonSerializer.Deserialize(

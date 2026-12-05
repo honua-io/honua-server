@@ -61,13 +61,14 @@ public sealed class CapacitySoakLicenseTests
     private static void VerifyLicense(string path, string trustedKey, DateTimeOffset before)
     {
         using var envelope = JsonDocument.Parse(File.ReadAllBytes(path));
-        Assert.Equal(1, envelope.RootElement.GetProperty("version").GetInt32());
+        Assert.Equal(2, envelope.RootElement.GetProperty("version").GetInt32());
+        Assert.Equal("ML-DSA-65", envelope.RootElement.GetProperty("signatureAlgorithm").GetString());
         Assert.Equal("soak", envelope.RootElement.GetProperty("keyId").GetString());
         var payloadBytes = Base64Url.DecodeFromChars(envelope.RootElement.GetProperty("payload").GetString()!);
         var signature = Base64Url.DecodeFromChars(envelope.RootElement.GetProperty("signature").GetString()!);
         Assert.StartsWith("base64url:", trustedKey, StringComparison.Ordinal);
-        var publicKey = new Ed25519PublicKeyParameters(Base64Url.DecodeFromChars(trustedKey.AsSpan("base64url:".Length)), 0);
-        var verifier = new Ed25519Signer();
+        var publicKey = MLDsaPublicKeyParameters.FromEncoding(MLDsaParameters.ml_dsa_65, Base64Url.DecodeFromChars(trustedKey.AsSpan("base64url:".Length)));
+        var verifier = new MLDsaSigner(MLDsaParameters.ml_dsa_65, deterministic: false);
         verifier.Init(false, publicKey);
         verifier.BlockUpdate(payloadBytes, 0, payloadBytes.Length);
         Assert.True(verifier.VerifySignature(signature));

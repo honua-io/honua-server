@@ -10,8 +10,7 @@ using Honua.Ai.StudioAiProxy;
 using Honua.Ai.StudioAiProxy.Domain;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Geoprocessing;
-using Org.BouncyCastle.Crypto.Parameters;
-using Org.BouncyCastle.Crypto.Signers;
+using Honua.Infrastructure.Signing;
 
 namespace Honua.Ai.Protocols.Mcp;
 
@@ -61,10 +60,10 @@ internal sealed class ProposalEvidenceVerifier(
             throw Invalid($"The proposal-evidence envelope is invalid: {ex.Message}");
         }
 
-        if (!string.Equals(signed.SchemaVersion, "honua.studio-ai.transcript.v1", StringComparison.Ordinal)
+        if (!string.Equals(signed.SchemaVersion, StudioAiSignedTranscript.CurrentSchemaVersion, StringComparison.Ordinal)
             || !string.Equals(signed.Canonicalization, "honua-canonical-json-v1", StringComparison.Ordinal)
             || !string.Equals(signed.DigestAlgorithm, "sha-256", StringComparison.Ordinal)
-            || !string.Equals(signed.SignatureAlgorithm, "Ed25519", StringComparison.Ordinal))
+            || !string.Equals(signed.SignatureAlgorithm, MlDsa65.Algorithm, StringComparison.Ordinal))
         {
             throw Invalid("The proposal-evidence algorithms or schema are unsupported.");
         }
@@ -100,16 +99,16 @@ internal sealed class ProposalEvidenceVerifier(
         byte[] publicKey;
         try { publicKey = Convert.FromBase64String(key.PublicKey); }
         catch (FormatException) { throw Invalid("The transcript verification key is invalid."); }
-        if (publicKey.Length != Ed25519PublicKeyParameters.KeySize
+        if (publicKey.Length != MlDsa65.PublicKeySize
             || signatureBytes.Length != 64
-            || !VerifySignature(publicKey, transcriptBytes, signatureBytes))
+            || !MlDsa65.Verify(publicKey, transcriptBytes, signatureBytes))
         {
             throw Invalid("The transcript signature is invalid.");
         }
 
         using var transcript = JsonDocument.Parse(transcriptBytes);
         var root = transcript.RootElement;
-        RequireString(root, "schemaVersion", "honua.studio-ai.transcript.v1");
+        RequireString(root, "schemaVersion", StudioAiSignedTranscript.CurrentSchemaVersion);
         var issuedAt = RequireDate(root, "issuedAt");
         var expiresAt = RequireDate(root, "expiresAt");
         if (issuedAt > now || expiresAt <= now || expiresAt <= issuedAt)
@@ -308,13 +307,6 @@ internal sealed class ProposalEvidenceVerifier(
             StudioAiTranscriptSigner.Canonicalize(Encoding.UTF8.GetBytes(left.GetRawText())),
             StudioAiTranscriptSigner.Canonicalize(Encoding.UTF8.GetBytes(right.GetRawText())));
 
-    private static bool VerifySignature(byte[] key, byte[] message, byte[] signature)
-    {
-        var verifier = new Ed25519Signer();
-        verifier.Init(false, new Ed25519PublicKeyParameters(key, 0));
-        verifier.BlockUpdate(message, 0, message.Length);
-        return verifier.VerifySignature(signature);
-    }
 
     private static bool FixedTimeHexEquals(string actual, byte[] expected)
     {

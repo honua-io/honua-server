@@ -2,7 +2,8 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Features.Infrastructure.ServiceRegistration;
-using Org.BouncyCastle.Crypto.Parameters;
+using Honua.Ai.Signing;
+using Honua.Infrastructure.Signing;
 
 namespace Honua.Ai.StudioAiProxy;
 
@@ -52,8 +53,8 @@ public sealed class StudioAiTranscriptSigningOptions
 {
     public string KeyId { get; set; } = string.Empty;
 
-    // The reference resolves to a base64-encoded 32-byte Ed25519 seed.
-    public string PrivateKeyReference { get; set; } = string.Empty;
+    /// <summary>The immutable ARN of the AWS KMS ML-DSA-65 signing key.</summary>
+    public string KeyArn { get; set; } = string.Empty;
 
     public int LifetimeSeconds { get; set; } = 900;
 
@@ -130,15 +131,15 @@ public sealed class StudioAiProxyConfigurationValidator : ConfigurationValidator
         }
 
         var signing = options.TranscriptSigning;
-        if (!string.IsNullOrWhiteSpace(signing.PrivateKeyReference) || !string.IsNullOrWhiteSpace(signing.KeyId))
+        if (!string.IsNullOrWhiteSpace(signing.KeyArn) || !string.IsNullOrWhiteSpace(signing.KeyId))
         {
             ValidateRequiredString(signing.KeyId, "StudioAiProxy:TranscriptSigning:KeyId", errors);
-            ValidateRequiredString(signing.PrivateKeyReference, "StudioAiProxy:TranscriptSigning:PrivateKeyReference", errors);
+            ValidateRequiredString(signing.KeyArn, "StudioAiProxy:TranscriptSigning:KeyArn", errors);
             ValidateRange(signing.LifetimeSeconds, 30, 86_400, "StudioAiProxy:TranscriptSigning:LifetimeSeconds", errors);
-            if (!string.IsNullOrWhiteSpace(signing.PrivateKeyReference)
-                && !IsTranscriptSigningReference(signing.PrivateKeyReference))
+            if (!string.IsNullOrWhiteSpace(signing.KeyArn)
+                && !AwsKmsMlDsaSigningKey.IsKeyArn(signing.KeyArn))
             {
-                errors.Add("StudioAiProxy:TranscriptSigning:PrivateKeyReference must be a secret reference, not inline key material.");
+                errors.Add("StudioAiProxy:TranscriptSigning:KeyArn must be an immutable AWS KMS key ARN.");
             }
         }
 
@@ -169,9 +170,9 @@ public sealed class StudioAiProxyConfigurationValidator : ConfigurationValidator
                 continue;
             }
 
-            if (publicKey.Length != Ed25519PublicKeyParameters.KeySize)
+            if (publicKey.Length != MlDsa65.PublicKeySize)
             {
-                errors.Add($"{prefix}:PublicKey must decode to {Ed25519PublicKeyParameters.KeySize} bytes.");
+                errors.Add($"{prefix}:PublicKey must decode to {MlDsa65.PublicKeySize} bytes.");
             }
 
             if (overlap.NotBefore is null)
@@ -189,22 +190,6 @@ public sealed class StudioAiProxyConfigurationValidator : ConfigurationValidator
                 errors.Add($"{prefix}:NotBefore must be earlier than NotAfter.");
             }
         }
-    }
-
-    private static bool IsTranscriptSigningReference(string reference)
-    {
-        if (reference.Contains("://", StringComparison.Ordinal))
-        {
-            return true;
-        }
-
-        // The built-in AWS resolver uses provider:service:identifier, not a URI authority.
-        // Runtime provider resolution and key validation still happen in the transcript signer.
-        const string awsPrefix = "aws:secretsmanager:";
-        return reference.StartsWith(awsPrefix, StringComparison.OrdinalIgnoreCase)
-            && reference.Length > awsPrefix.Length
-            && reference[awsPrefix.Length] != '?'
-            && !reference.Any(static character => char.IsWhiteSpace(character) || char.IsControl(character));
     }
 
     private static void ValidateProvider(string name, StudioAiProxyProviderOptions provider, List<string> errors)

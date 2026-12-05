@@ -650,26 +650,31 @@ internal sealed partial class StudioAiProxyService
             }
 
             StudioAiSignedTranscript? provenance = null;
+            var errorCode = StudioAiTranscriptSigner.UnavailableCode;
+            var errorMessage = "Transcript provenance signing is unavailable.";
             try
             {
-                provenance = _transcriptSigner.Sign(
-                    signingKey, request, providerName, providerReportedModel, transcriptEvents!);
+                provenance = await _transcriptSigner.SignAsync(
+                    signingKey, request, providerName, providerReportedModel, transcriptEvents!, cancellationToken)
+                    .ConfigureAwait(false);
             }
             catch (InvalidOperationException)
             {
-                summary.Succeeded = false;
-                summary.StopReason = StudioAiStopReason.Error;
-                summary.ErrorMessage = "Transcript provenance validation failed.";
+                errorCode = "studio_ai/provenance_validation_failed";
+                errorMessage = "Transcript provenance validation failed.";
             }
 
             if (provenance is null)
             {
+                summary.Succeeded = false;
+                summary.StopReason = StudioAiStopReason.Error;
+                summary.ErrorMessage = errorMessage;
                 yield return new StudioAiChatEvent
                 {
                     Type = StudioAiChatEventType.Error,
                     Model = model,
-                    ErrorCode = "studio_ai/provenance_validation_failed",
-                    ErrorMessage = "Transcript provenance validation failed."
+                    ErrorCode = errorCode,
+                    ErrorMessage = errorMessage
                 };
                 yield break;
             }

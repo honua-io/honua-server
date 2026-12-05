@@ -94,18 +94,19 @@ Edition entitlement and release maturity are separate axes: paying for a capabil
 
 ## License files
 
-A license is a small UTF-8 JSON envelope signed with Ed25519:
+A license is a small UTF-8 JSON envelope signed with ML-DSA-65:
 
 ```json
 {
-  "version": 1,
+  "version": 2,
+  "signatureAlgorithm": "ML-DSA-65",
   "keyId": "honua-2026-q2",
   "payload": "<base64url payload bytes>",
-  "signature": "<base64url Ed25519 signature over the payload bytes>"
+  "signature": "<base64url ML-DSA-65 signature over the payload bytes>"
 }
 ```
 
-The decoded payload declares `licenseId`, `licensedTo`, `edition`, `issuedAt`, an optional `expiresAt`, and an `entitlements` array of feature keys. Validation is fully offline — the server verifies the signature against locally configured trusted public keys; no license server or phone-home is involved.
+The decoded payload uses schema `honua.license/v2` and declares `licenseId`, `licensedTo`, `edition`, `issuedAt`, an optional `expiresAt`, and an `entitlements` array of feature keys. Validation is fully offline — the server verifies the signature against locally configured trusted public keys; no license server or phone-home is involved.
 
 Feature activation is entitlement-based: Community-tier features are active on Community and on valid paid deployments, and a paid feature is active only when its key (for example `editing.featureserver-edits` or `identity.oidc`) appears in the signed `entitlements` array. GeoServices FeatureServer writes are Pro-gated; open-protocol edits through OGC API Features, WFS-T, OData, and gRPC remain Community while using the shared edit pipeline. Basic single-provider OIDC is a Pro entitlement and includes choosing which claims carry roles (`RoleClaimType`, `AdditionalRoleClaimTypes`); multi-provider OIDC configuration, custom claim mappings and tenant mapping remain Enterprise entitlements. Data enrichment is Pro because it runs on spatial join (`analytics.spatial-join`). The `edition` label is operator-facing and does not by itself activate every feature in that edition. Inspect the full feature inventory at `GET /api/v1/admin/license/entitlements`.
 
@@ -120,7 +121,7 @@ env \
   Licensing__Mode=Enabled \
   Licensing__Edition=Pro \
   Licensing__LicensePath=/etc/honua/license.honua-license.json \
-  'Licensing__TrustedKeys__honua-2026-q2=base64url:<32-byte-raw-ed25519-public-key>' \
+  'Licensing__TrustedKeys__honua-2026-q2=base64url:<1952-byte-raw-ml-dsa-65-public-key>' \
   Licensing__AllowAdminUpload=false \
   Licensing__ExpiryWarningDays=30 \
   ./Honua.Server
@@ -131,7 +132,7 @@ env \
 - `Licensing__LicensePath` — path to the signed license file and the location prefix for the persisted `.uploaded` override. With no paid edition declared and no file, inline content, or secret reference configured, the server runs Community mode.
 - `Licensing__LicenseContent` — inline signed JSON envelope.
 - `Licensing__LicenseContentSecretRef` — secret-store reference to the signed envelope.
-- `Licensing__TrustedKeys__<keyId>` — trusted raw Ed25519 public key per key id (`base64url:<key>`, unprefixed Base64URL, or `base64:<key>`). The envelope's `keyId` must match a configured entry.
+- `Licensing__TrustedKeys__<keyId>` — trusted raw ML-DSA-65 public key per key id (`base64url:<key>`, unprefixed Base64URL, or `base64:<key>`). The envelope's `keyId` must match a configured entry.
 - `Licensing__AllowAdminUpload` — enables future runtime uploads through the admin API; disabling it does not undo a previously uploaded license.
 - `Licensing__ExpiryWarningDays` — admin warning threshold, clamped to at least 30 days. It cannot disable the required 30/14/7/1-day warning schedule.
 

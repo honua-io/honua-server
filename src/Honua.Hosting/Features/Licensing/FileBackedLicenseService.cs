@@ -7,6 +7,7 @@ using System.Text.Json;
 using Honua.Core.Features.Licensing.Abstractions;
 using Honua.Core.Features.Licensing.Domain;
 using Microsoft.Extensions.Options;
+using Honua.Infrastructure.Signing;
 
 namespace Honua.Infrastructure.Licensing;
 
@@ -19,14 +20,14 @@ internal sealed partial class FileBackedLicenseService :
     IDisposable
 {
     private const int MaxLicenseFileBytes = 64 * 1024;
-    private const int ExpectedEnvelopeVersion = 1;
-    private const string ExpectedPayloadSchema = "honua.license/v1";
+    private const int ExpectedEnvelopeVersion = 2;
+    private const string ExpectedPayloadSchema = "honua.license/v2";
 
     private static readonly FrozenDictionary<string, FeatureDefinition> FeatureDefinitionsByKey =
         FeatureCatalog.All.ToFrozenDictionary(feature => feature.Key, StringComparer.OrdinalIgnoreCase);
 
     private readonly IOptions<LicenseOptions> _options;
-    private readonly IEd25519Verifier _verifier;
+    private readonly ILicenseSignatureVerifier _verifier;
     private readonly ILogger<FileBackedLicenseService> _logger;
     private readonly IReadOnlyList<ILicenseContentSecretResolver> _secretResolvers;
     private static readonly TimeSpan IssuedAtClockSkew = TimeSpan.FromMinutes(5);
@@ -37,7 +38,7 @@ internal sealed partial class FileBackedLicenseService :
 
     public FileBackedLicenseService(
         IOptions<LicenseOptions> options,
-        IEd25519Verifier verifier,
+        ILicenseSignatureVerifier verifier,
         ILogger<FileBackedLicenseService> logger,
         IEnumerable<ILicenseContentSecretResolver>? secretResolvers = null,
         TimeProvider? timeProvider = null)
@@ -212,7 +213,7 @@ internal sealed partial class FileBackedLicenseService :
 
         using var service = new FileBackedLicenseService(
             Options.Create(options),
-            new BouncyCastleEd25519Verifier(),
+            new MlDsaLicenseSignatureVerifier(),
             loggerFactory.CreateLogger<FileBackedLicenseService>(),
             secretResolvers);
         service._suppressExpiryWarnings = true;
@@ -475,6 +476,7 @@ internal sealed partial class FileBackedLicenseService :
 
         if (envelope is null ||
             envelope.Version != ExpectedEnvelopeVersion ||
+            !string.Equals(envelope.SignatureAlgorithm, MlDsa65.Algorithm, StringComparison.Ordinal) ||
             string.IsNullOrWhiteSpace(envelope.KeyId) ||
             string.IsNullOrWhiteSpace(envelope.Payload) ||
             string.IsNullOrWhiteSpace(envelope.Signature))
@@ -487,14 +489,14 @@ internal sealed partial class FileBackedLicenseService :
             return CreateInvalidResult(LicenseValidationState.UnknownKey, "unknown-key", null, envelope.KeyId);
         }
 
-        if (!TryDecodeKey(configuredPublicKey, out var publicKey) || publicKey.Length != 32)
+        if (!TryDecodeKey(configuredPublicKey, out var publicKey) || publicKey.Length != MlDsa65.PublicKeySize)
         {
             return CreateInvalidResult(LicenseValidationState.Malformed, "invalid-configured-public-key", null, envelope.KeyId);
         }
 
         if (!TryDecodeBase64Url(envelope.Payload, out var payloadBytes) ||
             !TryDecodeBase64Url(envelope.Signature, out var signatureBytes) ||
-            signatureBytes.Length != 64)
+            signatureBytes.Length != MlDsa65.SignatureSize)
         {
             return CreateInvalidResult(LicenseValidationState.Malformed, "invalid-base64url", null, envelope.KeyId);
         }

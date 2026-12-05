@@ -148,7 +148,7 @@ A proposal needs one yes from a person signed in to Console with a live browser 
 | `Licensing__LicensePath` | unset | Ordinary signed license file and path prefix for the persisted `.uploaded` override. In `Enabled` mode, Community applies when no source is configured. |
 | `Licensing__LicenseContent` | unset | Inline signed envelope, used after any uploaded override and resolved secret. |
 | `Licensing__LicenseContentSecretRef` | unset | Secret-store reference to a signed envelope, used after any uploaded override. |
-| `Licensing__TrustedKeys__{keyId}` | — | Trusted raw Ed25519 public key (base64url) per license key id. |
+| `Licensing__TrustedKeys__{keyId}` | — | Trusted raw ML-DSA-65 public key (base64url) per license key id. |
 | `Licensing__AllowAdminUpload` | `false` | Allow future admin uploads; turning it off does not undo a persisted upload. |
 | `Licensing__ExpiryWarningDays` | `30` | Days before expiry at which warnings are emitted. |
 
