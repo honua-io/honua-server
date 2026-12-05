@@ -4,6 +4,8 @@
 using FluentAssertions;
 using Honua.Infrastructure.Authentication;
 using Honua.ControlPlane;
+using Honua.Core.Features.AuditLog.Abstractions;
+using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Infrastructure.Security;
 using Honua.Server.Tests.Features.Infrastructure.ControlPlane;
@@ -202,6 +204,50 @@ public sealed class CoordinatedReleaseHumanApprovalTests
 
         await verify.Should().ThrowAsync<HumanApprovalRequiredException>();
         host.AuditLog.ShouldHaveRecordedDenial(operation.OperationId, "human_session_required");
+    }
+
+    [UnitTest]
+    public async Task VerifyGateAsync_ApproverWithoutActorIdentity_AuditsRefusal()
+    {
+        using var host = new OperationHumanApprovalTestHost();
+        var operation = Workflow();
+
+        var verify = () => host.Authority.VerifyGateAsync(operation, operation.CoordinatedRelease!.CurrentStep,
+            new OperationProposalApprovalContext { ApprovedBy = string.Empty, TenantId = "tenant-a" }, default);
+
+        await verify.Should().ThrowAsync<HumanApprovalRequiredException>();
+        var denial = host.AuditLog.ShouldHaveRecordedDenial(operation.OperationId, "actor_identity_missing");
+        denial.Actor.Should().Be(AuditEvent.AnonymousActor);
+        denial.ActorType.Should().Be(AuditActorType.Anonymous);
+    }
+
+    [UnitTest]
+    public async Task VerifyGateAsync_ReleaseFromAnotherTenant_AuditsTenantMismatch()
+    {
+        using var host = new OperationHumanApprovalTestHost();
+        var human = await host.CreateHumanAsync();
+        var operation = Workflow();
+        operation = operation with { CoordinatedRelease = operation.CoordinatedRelease! with { RequesterTenantId = "tenant-b" } };
+
+        var verify = () => host.Authority.VerifyGateAsync(operation, operation.CoordinatedRelease!.CurrentStep,
+            OperationHumanApprovalTestHost.Approval(human), default);
+
+        await verify.Should().ThrowAsync<HumanApprovalRequiredException>();
+        host.AuditLog.ShouldHaveRecordedDenial(operation.OperationId, "tenant_mismatch");
+    }
+
+    [UnitTest]
+    public async Task VerifyGateAsync_GateNotAwaitingApproval_AuditsRefusal()
+    {
+        using var host = new OperationHumanApprovalTestHost();
+        var human = await host.CreateHumanAsync();
+        var operation = Workflow() with { Status = WorkflowOperationStatus.Reconciling };
+
+        var verify = () => host.Authority.VerifyGateAsync(operation, operation.CoordinatedRelease!.CurrentStep,
+            OperationHumanApprovalTestHost.Approval(human), default);
+
+        await verify.Should().ThrowAsync<HumanApprovalRequiredException>();
+        host.AuditLog.ShouldHaveRecordedDenial(operation.OperationId, "not_awaiting_approval");
     }
 
     private static WorkflowOperationRecord ChangedWorkflow(WorkflowOperationRecord operation, string change)
