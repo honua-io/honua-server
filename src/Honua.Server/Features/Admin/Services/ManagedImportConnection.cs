@@ -285,6 +285,8 @@ internal static partial class ManagedImportConnection
         var builder = new NpgsqlConnectionStringBuilder(connectionString);
         // Runtime pool/startup settings are owned by the server data source. Secure
         // connections use the resolver's own pool and explicit schema-qualified queries.
+        // Without a Search Path keyword the login's role default applies, as for a
+        // connection a person registers to the same database.
         var changed = builder.Remove("Persist Security Info");
         changed |= builder.Remove("Multiplexing");
         changed |= builder.Remove("Options");

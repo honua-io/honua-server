@@ -81,21 +81,25 @@ public sealed class AdministratorRoleListAccessTests : IAsyncLifetime
 
         using var anonymous = _fixture.CreateClient();
         using var anonymousResponse = await anonymous.GetAsync($"/rest/services/{ServiceName}/FeatureServer?f=json");
+        var anonymousBody = await anonymousResponse.Content.ReadAsStringAsync();
+        // GeoServices answers some refusals with HTTP 200 and an error document; either way nothing is described.
         if (anonymousResponse.StatusCode == HttpStatusCode.OK)
         {
-            (await LayerNamesAsync(anonymousResponse)).Should().NotContain(LayerName, "the role list still hides the layer from anonymous callers");
+            using var refusal = JsonDocument.Parse(anonymousBody);
+            refusal.RootElement.GetProperty("error").GetProperty("code").GetInt32().Should().BeOneOf(401, 403);
         }
         else
         {
             anonymousResponse.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
         }
+
+        anonymousBody.Should().NotContain(LayerName).And.NotContain("\"layers\"");
     }
 
     private static async Task<IReadOnlyList<string?>> LayerNamesAsync(HttpResponseMessage response)
     {
         using var metadata = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-        return metadata.RootElement.TryGetProperty("layers", out var layers)
-            ? layers.EnumerateArray().Select(layer => layer.GetProperty("name").GetString()).ToList()
-            : [];
+        return metadata.RootElement.GetProperty("layers").EnumerateArray()
+            .Select(layer => layer.GetProperty("name").GetString()).ToList();
     }
 }

@@ -115,10 +115,10 @@ An agent signs in with an API key: an administrator creates it in Console under
 `X-API-Key` header. The key is shown once; keep it in the agent's secret store, out of
 prompts and transcripts.
 
-To register a database connection over MCP, the agent passes a `secretReference` to a secret
-stored under the stack output `ConnectionSecretPrefix`
-(`aws:secretsmanager:honua/<stack-id>/connections/`). The server refuses any other reference
-before filing a proposal; register that connection in the Console instead.
+To register a database connection over MCP, store the password in Secrets Manager under the
+stack output `ConnectionSecretPrefix` (`honua/<installation-id>/connections/`); the agent passes
+`aws:secretsmanager:` followed by the secret's full name as `secretReference`. The server refuses
+any other reference before filing a proposal; register that connection in the Console instead.
 
 **Agent API key.** Create it in Console as above, or in the authorized [API explorer](../../reference/openapi-and-explorer.md), run `POST /api/v1/admin/api-keys` with this body:
 
