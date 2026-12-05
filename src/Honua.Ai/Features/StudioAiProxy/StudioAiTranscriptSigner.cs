@@ -40,61 +40,16 @@ internal sealed class StudioAiTranscriptSigner(
     }
 
     public async Task<StudioAiSignedTranscript?> SignAsync(
-        SigningKey key,
-        StudioAiChatRequest request,
-        string provider,
-        string model,
-        IReadOnlyList<StudioAiChatEvent> events,
-        CancellationToken cancellationToken)
+        SigningKey key, TranscriptInput transcript, CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(request.Certification?.RequestedBy))
+        var binding = transcript.Request.Certification;
+        if (binding is null || string.IsNullOrWhiteSpace(binding.RequestedBy))
         {
             throw new InvalidOperationException("A certified transcript requires the server-resolved requesting actor.");
         }
 
-        ValidateGovernedToolTargets(request.Certification!, events);
-        var issuedAt = timeProvider.GetUtcNow();
-        var requestBytes = Canonicalize(request.AcceptedRequestJson ?? JsonSerializer.SerializeToUtf8Bytes(
-            request, StudioAiProxyJsonContext.Default.StudioAiChatRequest));
-        var eventBytes = Canonicalize(JsonSerializer.SerializeToUtf8Bytes(
-            events.ToList(), StudioAiProxyJsonContext.Default.ListStudioAiChatEvent));
-        var selectedResponse = string.Concat(events.Where(e => e.Type == StudioAiChatEventType.TextDelta).Select(e => e.Text));
-        var terminalDigest = SHA256.HashData(eventBytes);
-
-        var buffer = new ArrayBufferWriter<byte>();
-        using (var writer = new Utf8JsonWriter(buffer, new JsonWriterOptions { Indented = false }))
-        {
-            var binding = request.Certification!;
-            writer.WriteStartObject();
-            writer.WriteString("actionId", binding.ActionId);
-            writer.WriteString("candidateId", binding.CandidateId);
-            writer.WriteString("canonicalization", "honua-canonical-json-v1");
-            writer.WriteString("digestAlgorithm", "sha-256");
-            writer.WriteString("endpointIdentity", binding.EndpointIdentity);
-            writer.WriteString("expiresAt", issuedAt.AddSeconds(_options.LifetimeSeconds));
-            writer.WriteString("issuedAt", issuedAt);
-            writer.WriteString("keyId", key.KeyId);
-            writer.WriteString("model", model);
-            writer.WriteString("provider", provider);
-            writer.WriteBase64String("providerEvents", eventBytes);
-            writer.WriteString("releaseId", binding.ReleaseId);
-            writer.WriteBase64String("request", requestBytes);
-            writer.WriteString("requestedBy", binding.RequestedBy);
-            writer.WriteString("runNonce", binding.RunNonce);
-            writer.WriteString("schemaVersion", StudioAiSignedTranscript.CurrentSchemaVersion);
-            writer.WriteString("selectedResponse", selectedResponse);
-            writer.WriteString("tenantId", binding.TenantId);
-            writer.WriteBase64String("terminalResultDigest", terminalDigest);
-            writer.WriteEndObject();
-            writer.Flush();
-        }
-
-        // Normalize through the same canonicalizer used by every independent
-        // verifier. In particular, DateTimeOffset.WriteStringValue and
-        // JsonElement.WriteTo encode the UTC offset differently; signing the
-        // hand-written buffer directly would make an otherwise valid envelope
-        // fail its own canonical-byte check after transport.
-        var canonicalTranscript = Canonicalize(buffer.WrittenSpan);
+        ValidateGovernedToolTargets(binding, transcript.Events);
+        var canonicalTranscript = BuildCanonicalTranscript(key.KeyId, transcript, binding);
         if (signingKeyProvider is null)
         {
             return null;
@@ -118,6 +73,46 @@ internal sealed class StudioAiTranscriptSigner(
             TranscriptDigest = Convert.ToHexStringLower(SHA256.HashData(canonicalTranscript)),
             Signature = Convert.ToBase64String(signature)
         };
+    }
+
+    private byte[] BuildCanonicalTranscript(
+        string keyId, TranscriptInput transcript, StudioAiTranscriptCertification binding)
+    {
+        var issuedAt = timeProvider.GetUtcNow();
+        var request = transcript.Request;
+        var requestBytes = Canonicalize(request.AcceptedRequestJson ?? JsonSerializer.SerializeToUtf8Bytes(
+            request, StudioAiProxyJsonContext.Default.StudioAiChatRequest));
+        var eventBytes = Canonicalize(JsonSerializer.SerializeToUtf8Bytes(
+            transcript.Events.ToList(), StudioAiProxyJsonContext.Default.ListStudioAiChatEvent));
+        var selectedResponse = string.Concat(transcript.Events.Where(e => e.Type == StudioAiChatEventType.TextDelta).Select(e => e.Text));
+
+        var buffer = new ArrayBufferWriter<byte>();
+        using var writer = new Utf8JsonWriter(buffer);
+        writer.WriteStartObject();
+        writer.WriteString("actionId", binding.ActionId);
+        writer.WriteString("candidateId", binding.CandidateId);
+        writer.WriteString("canonicalization", "honua-canonical-json-v1");
+        writer.WriteString("digestAlgorithm", "sha-256");
+        writer.WriteString("endpointIdentity", binding.EndpointIdentity);
+        writer.WriteString("expiresAt", issuedAt.AddSeconds(_options.LifetimeSeconds));
+        writer.WriteString("issuedAt", issuedAt);
+        writer.WriteString("keyId", keyId);
+        writer.WriteString("model", transcript.Model);
+        writer.WriteString("provider", transcript.Provider);
+        writer.WriteBase64String("providerEvents", eventBytes);
+        writer.WriteString("releaseId", binding.ReleaseId);
+        writer.WriteBase64String("request", requestBytes);
+        writer.WriteString("requestedBy", binding.RequestedBy);
+        writer.WriteString("runNonce", binding.RunNonce);
+        writer.WriteString("schemaVersion", StudioAiSignedTranscript.CurrentSchemaVersion);
+        writer.WriteString("selectedResponse", selectedResponse);
+        writer.WriteString("tenantId", binding.TenantId);
+        writer.WriteBase64String("terminalResultDigest", SHA256.HashData(eventBytes));
+        writer.WriteEndObject();
+        writer.Flush();
+
+        // The shared canonicalizer normalizes UTC offset encoding before signing and verification.
+        return Canonicalize(buffer.WrittenSpan);
     }
 
     private static void ValidateGovernedToolTargets(
@@ -319,4 +314,7 @@ internal sealed class StudioAiTranscriptSigner(
     }
 
     internal sealed record SigningKey(string KeyId, byte[] PublicKey);
+
+    internal sealed record TranscriptInput(
+        StudioAiChatRequest Request, string Provider, string Model, IReadOnlyList<StudioAiChatEvent> Events);
 }

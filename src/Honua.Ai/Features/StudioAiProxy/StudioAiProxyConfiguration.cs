@@ -53,7 +53,6 @@ public sealed class StudioAiTranscriptSigningOptions
 {
     public string KeyId { get; set; } = string.Empty;
 
-    /// <summary>The immutable ARN of the AWS KMS ML-DSA-65 signing key.</summary>
     public string KeyArn { get; set; } = string.Empty;
 
     public int LifetimeSeconds { get; set; } = 900;

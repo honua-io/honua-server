@@ -22,7 +22,7 @@ internal sealed partial class FileBackedLicenseService
         var trust = await ResolveTrustedKeysAsync(options, cancellationToken).ConfigureAwait(false);
         if (trust.Keys is null)
         {
-            if (!trust.Transient || !TryHandleRevalidationFault(trigger, trust.Reason!))
+            if (trust.Status != TrustedKeyStatus.TransientFailure || !TryHandleRevalidationFault(trigger, trust.Reason!))
             {
                 PublishValidatedResult(CreateInvalidResult(LicenseValidationState.Malformed, trust.Reason!, null, null), trigger);
             }
@@ -30,6 +30,12 @@ internal sealed partial class FileBackedLicenseService
         }
 
         var context = new LicenseLoadContext(options, trigger, trust.Keys);
+        await LoadTrustedLicenseSourcesAsync(context, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task LoadTrustedLicenseSourcesAsync(LicenseLoadContext context, CancellationToken cancellationToken)
+    {
+        var options = context.Options;
 
         // A successful admin upload is an explicit persisted override. Check it before
         // contacting an envelope secret store, including when subsequent uploads have been disabled.
@@ -213,13 +219,15 @@ internal sealed partial class FileBackedLicenseService
     {
         if (string.IsNullOrWhiteSpace(options.TrustedKeysSecretRef))
         {
-            return new(options.TrustedKeys, null);
+            return TrustedKeyResolution.Resolved(options.TrustedKeys);
         }
 
         var secret = await TryResolveSecretAsync(options.TrustedKeysSecretRef, cancellationToken).ConfigureAwait(false);
         if (secret.Content is not { } content)
         {
-            return new(null, "trust-map-secret-unavailable", secret.Status == SecretResolutionStatus.TransientFailure);
+            return secret.Status == SecretResolutionStatus.TransientFailure
+                ? new(null, "trust-map-secret-unavailable", TrustedKeyStatus.TransientFailure)
+                : TrustedKeyResolution.Invalid("trust-map-secret-unavailable");
         }
 
         return ParseTrustedKeys(content, options.TrustedKeys);
@@ -227,53 +235,57 @@ internal sealed partial class FileBackedLicenseService
 
     private static TrustedKeyResolution ParseTrustedKeys(string content, Dictionary<string, string> inlineKeys)
     {
-        const int maximumKeys = 16;
-        const int maximumKeyIdLength = 128;
         if (content.Length > MaxLicenseFileBytes || Encoding.UTF8.GetByteCount(content) > MaxLicenseFileBytes)
         {
-            return new(null, "trust-map-size");
+            return TrustedKeyResolution.Invalid("trust-map-size");
         }
 
         try
         {
             using var document = JsonDocument.Parse(content, new JsonDocumentOptions { MaxDepth = 2 });
-            if (document.RootElement.ValueKind != JsonValueKind.Object)
-            {
-                return new(null, "trust-map-invalid");
-            }
-
-            var keys = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var (key, value) in inlineKeys)
-            {
-                if (!keys.TryAdd(key, value))
-                {
-                    return new(null, "trust-map-duplicate-key");
-                }
-            }
-
-            var count = 0;
-            foreach (var property in document.RootElement.EnumerateObject())
-            {
-                if (++count > maximumKeys || property.Name.Length > maximumKeyIdLength ||
-                    string.IsNullOrWhiteSpace(property.Name) || property.Name != property.Name.Trim() ||
-                    property.Value.ValueKind != JsonValueKind.String || property.Value.GetString() is not { } value ||
-                    !TryDecodeKey(value, out var publicKey) || publicKey.Length != MlDsa65.PublicKeySize)
-                {
-                    return new(null, "trust-map-invalid");
-                }
-
-                if (!keys.TryAdd(property.Name, value))
-                {
-                    return new(null, "trust-map-duplicate-key");
-                }
-            }
-
-            return count == 0 ? new(null, "trust-map-invalid") : new(keys, null);
+            return document.RootElement.ValueKind == JsonValueKind.Object
+                ? MergeTrustedKeys(document.RootElement, inlineKeys)
+                : TrustedKeyResolution.Invalid("trust-map-invalid");
         }
         catch (JsonException)
         {
-            return new(null, "trust-map-invalid");
+            return TrustedKeyResolution.Invalid("trust-map-invalid");
         }
+    }
+
+    private static TrustedKeyResolution MergeTrustedKeys(JsonElement root, Dictionary<string, string> inlineKeys)
+    {
+        const int maximumKeys = 16;
+        const int maximumKeyIdLength = 128;
+        var keys = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (key, value) in inlineKeys)
+        {
+            if (!keys.TryAdd(key, value))
+            {
+                return TrustedKeyResolution.Invalid("trust-map-duplicate-key");
+            }
+        }
+
+        var count = 0;
+        foreach (var property in root.EnumerateObject())
+        {
+            if (++count > maximumKeys || property.Name.Length > maximumKeyIdLength ||
+                string.IsNullOrWhiteSpace(property.Name) || property.Name != property.Name.Trim() ||
+                property.Value.ValueKind != JsonValueKind.String || property.Value.GetString() is not { } value ||
+                !TryDecodeKey(value, out var publicKey) || publicKey.Length != MlDsa65.PublicKeySize)
+            {
+                return TrustedKeyResolution.Invalid("trust-map-invalid");
+            }
+
+            if (!keys.TryAdd(property.Name, value))
+            {
+                return TrustedKeyResolution.Invalid("trust-map-duplicate-key");
+            }
+        }
+
+        return count == 0
+            ? TrustedKeyResolution.Invalid("trust-map-invalid")
+            : TrustedKeyResolution.Resolved(keys);
     }
 
     private async Task<SecretResolutionOutcome> TryResolveSecretAsync(string? secretRef, CancellationToken cancellationToken)
@@ -339,8 +351,21 @@ internal sealed partial class FileBackedLicenseService
     private readonly record struct LicenseLoadContext(
         LicenseOptions Options, LicenseLoadTrigger Trigger, IReadOnlyDictionary<string, string> TrustedKeys);
 
+    private enum TrustedKeyStatus
+    {
+        Resolved,
+        Invalid,
+        TransientFailure,
+    }
+
     private readonly record struct TrustedKeyResolution(
-        IReadOnlyDictionary<string, string>? Keys, string? Reason, bool Transient = false);
+        IReadOnlyDictionary<string, string>? Keys, string? Reason, TrustedKeyStatus Status)
+    {
+        public static TrustedKeyResolution Resolved(IReadOnlyDictionary<string, string> keys) =>
+            new(keys, null, TrustedKeyStatus.Resolved);
+
+        public static TrustedKeyResolution Invalid(string reason) => new(null, reason, TrustedKeyStatus.Invalid);
+    }
 
     private enum SecretResolutionStatus
     {

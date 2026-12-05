@@ -655,7 +655,7 @@ internal sealed partial class StudioAiProxyService
             try
             {
                 provenance = await _transcriptSigner.SignAsync(
-                    signingKey, request, providerName, providerReportedModel, transcriptEvents!, cancellationToken)
+                    signingKey, new(request, providerName, providerReportedModel, transcriptEvents!), cancellationToken)
                     .ConfigureAwait(false);
             }
             catch (InvalidOperationException)

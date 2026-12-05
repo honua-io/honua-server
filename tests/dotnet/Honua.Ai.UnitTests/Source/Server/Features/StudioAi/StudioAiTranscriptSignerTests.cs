@@ -62,7 +62,7 @@ public sealed class StudioAiTranscriptSignerTests
         var key = await signer.ResolveKeyAsync(CancellationToken.None);
 
         key.Should().NotBeNull();
-        var signed = (await signer.SignAsync(key!, Request(), "provider-a", "model-v1", Events(), CancellationToken.None))!;
+        var signed = (await signer.SignAsync(key!, new(Request(), "provider-a", "model-v1", Events()), CancellationToken.None))!;
         var canonical = Convert.FromBase64String(signed.CanonicalTranscript);
         using var envelope = JsonDocument.Parse(canonical);
         var root = envelope.RootElement;
@@ -99,29 +99,8 @@ public sealed class StudioAiTranscriptSignerTests
         using var signatureData = new MemoryStream(expectedSignature);
 
         var client = Substitute.For<IAmazonKeyManagementService>();
-        client.GetPublicKeyAsync(Arg.Is<GetPublicKeyRequest>(request => request.KeyId == LocalMlDsaSigningKey.KeyArn),
-            Arg.Any<CancellationToken>()).Returns(new GetPublicKeyResponse
-        {
-            KeyId = LocalMlDsaSigningKey.KeyArn,
-            KeySpec = KeySpec.ML_DSA_65,
-            KeyUsage = KeyUsageType.SIGN_VERIFY,
-            SigningAlgorithms = [SigningAlgorithmSpec.ML_DSA_SHAKE_256],
-            PublicKey = keyData
-        });
-        client.SignAsync(Arg.Any<SignRequest>(), Arg.Any<CancellationToken>()).Returns(call =>
-        {
-            var request = call.Arg<SignRequest>();
-            request.KeyId.Should().Be(LocalMlDsaSigningKey.KeyArn);
-            request.SigningAlgorithm.Should().Be(SigningAlgorithmSpec.ML_DSA_SHAKE_256);
-            request.MessageType.Should().Be(MessageType.EXTERNAL_MU);
-            request.Message.ToArray().Should().Equal(expectedMu);
-            return new SignResponse
-            {
-                KeyId = LocalMlDsaSigningKey.KeyArn,
-                SigningAlgorithm = SigningAlgorithmSpec.ML_DSA_SHAKE_256,
-                Signature = signatureData
-            };
-        });
+        ConfigureKmsPublicKey(client, keyData);
+        ConfigureKmsSignature(client, expectedMu, signatureData);
 
         using var managed = new AwsKmsMlDsaSigningKey(LocalMlDsaSigningKey.KeyArn, client);
         var managedPublicKey = await managed.GetPublicKeyAsync(CancellationToken.None);
@@ -137,6 +116,38 @@ public sealed class StudioAiTranscriptSignerTests
         });
         var signWithoutSignature = () => managed.SignAsync(managedPublicKey, message, CancellationToken.None);
         await signWithoutSignature.Should().ThrowAsync<InvalidOperationException>();
+    }
+
+    private static void ConfigureKmsPublicKey(IAmazonKeyManagementService client, MemoryStream keyData)
+    {
+        client.GetPublicKeyAsync(Arg.Is<GetPublicKeyRequest>(request => request.KeyId == LocalMlDsaSigningKey.KeyArn),
+            Arg.Any<CancellationToken>()).Returns(new GetPublicKeyResponse
+        {
+            KeyId = LocalMlDsaSigningKey.KeyArn,
+            KeySpec = KeySpec.ML_DSA_65,
+            KeyUsage = KeyUsageType.SIGN_VERIFY,
+            SigningAlgorithms = [SigningAlgorithmSpec.ML_DSA_SHAKE_256],
+            PublicKey = keyData
+        });
+    }
+
+    private static void ConfigureKmsSignature(
+        IAmazonKeyManagementService client, byte[] expectedMu, MemoryStream signatureData)
+    {
+        client.SignAsync(Arg.Any<SignRequest>(), Arg.Any<CancellationToken>()).Returns(call =>
+        {
+            var request = call.Arg<SignRequest>();
+            request.KeyId.Should().Be(LocalMlDsaSigningKey.KeyArn);
+            request.SigningAlgorithm.Should().Be(SigningAlgorithmSpec.ML_DSA_SHAKE_256);
+            request.MessageType.Should().Be(MessageType.EXTERNAL_MU);
+            request.Message.ToArray().Should().Equal(expectedMu);
+            return new SignResponse
+            {
+                KeyId = LocalMlDsaSigningKey.KeyArn,
+                SigningAlgorithm = SigningAlgorithmSpec.ML_DSA_SHAKE_256,
+                Signature = signatureData
+            };
+        });
     }
 
     [Theory]
@@ -164,7 +175,7 @@ public sealed class StudioAiTranscriptSignerTests
         };
 
         var sign = () => CreateSigner(provider)
-            .SignAsync(key, Request(), "provider-a", "model-v1", events, CancellationToken.None);
+            .SignAsync(key, new(Request(), "provider-a", "model-v1", events), CancellationToken.None);
 
         (await sign.Should().ThrowAsync<InvalidOperationException>())
             .WithMessage("*does not match the certified candidate*");
@@ -191,7 +202,7 @@ public sealed class StudioAiTranscriptSignerTests
         };
 
         var sign = () => CreateSigner(provider)
-            .SignAsync(key, request, "provider-a", "model-v1", Events(), CancellationToken.None);
+            .SignAsync(key, new(request, "provider-a", "model-v1", Events()), CancellationToken.None);
 
         (await sign.Should().ThrowAsync<InvalidOperationException>()).WithMessage("*requesting actor*");
     }
@@ -204,7 +215,7 @@ public sealed class StudioAiTranscriptSignerTests
         var raw = "{ \"messages\" : [ { \"content\" : \"caf\\u00e9\", \"role\" : \"user\" } ], \"certification\" : { \"runNonce\" : \"run-nonce-unique\", \"releaseId\" : \"release-9\", \"endpointIdentity\" : \"honua.example/api/v1/studio/ai/chat\", \"candidateId\" : \"candidate-7\", \"actionId\" : \"compose-map\" } }";
         var request = WithAcceptedJson(System.Text.Encoding.UTF8.GetBytes(raw));
 
-        var signed = (await signer.SignAsync(key!, request, "provider-a", "model-v1", Events(), CancellationToken.None))!;
+        var signed = (await signer.SignAsync(key!, new(request, "provider-a", "model-v1", Events()), CancellationToken.None))!;
         using var envelope = JsonDocument.Parse(Convert.FromBase64String(signed.CanonicalTranscript));
         var signedRequest = envelope.RootElement.GetProperty("request").GetBytesFromBase64();
 
