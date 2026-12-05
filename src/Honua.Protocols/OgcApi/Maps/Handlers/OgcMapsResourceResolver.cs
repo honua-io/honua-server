@@ -254,7 +254,7 @@ internal static class OgcMapsResourceResolver
     }
 
     public static MetadataV2Service? ResolveOgcApiMapsService(MetadataV2GraphSnapshot snapshot, MetadataV2Object resource, string? tenantId = null)
-        => EnumerateOgcApiMapsPublications(snapshot, resource, tenantId).FirstOrDefault()?.Service;
+        => EnumerateOgcApiMapsPublications(snapshot, resource, tenantId).Select(static source => source.Service).FirstOrDefault();
 
     // The publication bound to the requested storage layer, so a layer published from a customer's table is drawn from that table.
     public static MetadataV2ServiceLayerTriple? ResolveRenderSource(
