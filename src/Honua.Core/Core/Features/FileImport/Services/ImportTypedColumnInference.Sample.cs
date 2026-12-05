@@ -23,6 +23,8 @@ internal sealed partial class ImportTypedColumnInference
     private readonly Dictionary<string, ColumnTally> _sampled = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, ColumnTally> _late = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Family> _decided = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, string> _sampledSpellings = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _sampledCaseCollisions = new(StringComparer.OrdinalIgnoreCase);
     private bool _sampleDecided;
 
     private enum Family
@@ -38,15 +40,22 @@ internal sealed partial class ImportTypedColumnInference
 
     public void Sample(string name, object? value, int sourceRow)
     {
-        if (IsPromotableName(name) && FamilyOf(value) is var family and not Family.Empty)
+        if (!IsPromotableName(name))
         {
+            return;
+        }
+
+        if (FamilyOf(value) is var family and not Family.Empty)
+        {
+            NoteSampledSpelling(name);
             Tally(_sampled, name)?.Add(family, value, sourceRow);
         }
     }
 
     public void DecideSample()
     {
-        foreach (var (name, tally) in _sampled)
+        // Names differing only by case are kept out of the typed columns later, so their values are not enforced.
+        foreach (var (name, tally) in _sampled.Where(sampled => !_sampledCaseCollisions.Contains(sampled.Key)))
         {
             _decided[name] = tally.Decide();
         }
@@ -54,10 +63,13 @@ internal sealed partial class ImportTypedColumnInference
         _sampleDecided = true;
     }
 
-    // Why the value cannot be stored in its sampled column, or null when it can.
+    // Why the value cannot be stored in its sampled column, or null when it can. A column that will not be
+    // published, such as one whose name appeared in two spellings, stores nothing to enforce.
     public string? Mismatch(string name, object? value)
     {
         if (!_decided.TryGetValue(name, out var decided) || decided == Family.Text
+            || _sampledSpellings.TryGetValue(name, out var spelling) && spelling != name
+            || _columns.GetValueOrDefault(name) == Kind.Reject
             || FamilyOf(value) is var family && (family == Family.Empty || family == decided))
         {
             return null;
@@ -100,6 +112,21 @@ internal sealed partial class ImportTypedColumnInference
         }
 
         return Classify(value, preserveStringScalars, inferTemporalStrings);
+    }
+
+    private void NoteSampledSpelling(string name)
+    {
+        if (_sampledSpellings.TryGetValue(name, out var spelling))
+        {
+            if (spelling != name)
+            {
+                _sampledCaseCollisions.Add(name);
+            }
+        }
+        else if (_sampledSpellings.Count < MaxTrackedNames)
+        {
+            _sampledSpellings[name] = name;
+        }
     }
 
     private void KeepAsText(string name) => _decided[name] = Family.Text;

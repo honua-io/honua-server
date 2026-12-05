@@ -89,6 +89,59 @@ public sealed partial class ImportReportEndpointTests
         (await ColumnTypesAsync(physical)).Should().Contain(("source_id", "text"));
     }
 
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/import/upload")]
+    public async Task ImportFile_LaterFeatureWithItsOwnSourceId_KeepsSourceIdsInTheAlias()
+    {
+        const string features = """
+            {"type":"FeatureCollection","features":[
+              {"type":"Feature","id":"a","geometry":{"type":"Point","coordinates":[-157.82,21.27]},"properties":{"name":"alpha"}},
+              {"type":"Feature","id":"b","geometry":{"type":"Point","coordinates":[-157.83,21.28]},"properties":{"name":"bravo","source_id":"external"}},
+              {"type":"Feature","id":"c","geometry":{"type":"Point","coordinates":[-157.84,21.29]},"properties":{"name":"charlie","source_id":"local","source_source_id":"original"}}
+            ]}
+            """;
+
+        var report = await RunImportAsync(new ImportReportUpload("mixed-ids.geojson", features, NewTable()));
+
+        report.GetProperty("rowsStored").GetInt32().Should().Be(3, report.ToString());
+        var physical = report.GetProperty("dataset").GetProperty("physicalTable").GetString()!;
+        (await ImportReportTestFiles.StoredValuesAsync(_fixture, physical, "source_id")).Should().Equal("a", "b", "c");
+        (await PropertyAsync(physical, "bravo", "source_source_id")).Should().Be("external");
+        (await PropertyAsync(physical, "charlie", "source_source_id")).Should().Be("original");
+        (await PropertyAsync(physical, "charlie", "source_source_id_2")).Should().Be("local");
+        report.GetProperty("warnings").EnumerateArray().Select(static warning => warning.GetString())
+            .Should().Contain(warning => warning!.Contains("kept as 'source_source_id'", StringComparison.Ordinal));
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/import/upload")]
+    public async Task ImportFile_SourceIdPropertyBeforeTheFirstFeatureId_AliasAvoidsIt()
+    {
+        const string features = """
+            {"type":"FeatureCollection","features":[
+              {"type":"Feature","geometry":{"type":"Point","coordinates":[-157.82,21.27]},"properties":{"name":"alpha","source_id":"own"}},
+              {"type":"Feature","id":"b","geometry":{"type":"Point","coordinates":[-157.83,21.28]},"properties":{"name":"bravo"}}
+            ]}
+            """;
+
+        var report = await RunImportAsync(new ImportReportUpload("late-id.geojson", features, NewTable()));
+
+        var physical = report.GetProperty("dataset").GetProperty("physicalTable").GetString()!;
+        (await PropertyAsync(physical, "alpha", "source_id")).Should().Be("own");
+        (await PropertyAsync(physical, "alpha", "source_id_2")).Should().BeNull();
+        (await PropertyAsync(physical, "bravo", "source_id_2")).Should().Be("b");
+    }
+
+    private async Task<string?> PropertyAsync(string physicalTable, string name, string property)
+    {
+        await using var connection = await _fixture.Postgres.GetConnectionAsync();
+        await using var command = new NpgsqlCommand(
+            $"SELECT properties->>@property FROM honua_data.\"{physicalTable}\" WHERE properties->>'name' = @name", connection);
+        command.Parameters.AddWithValue("property", property);
+        command.Parameters.AddWithValue("name", name);
+        return await command.ExecuteScalarAsync() as string;
+    }
+
     private static string? FieldOf(JsonElement row)
         => row.TryGetProperty("field", out var field) ? field.GetString() : null;
 

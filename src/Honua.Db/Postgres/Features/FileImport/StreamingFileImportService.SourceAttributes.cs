@@ -49,11 +49,15 @@ internal sealed partial class StreamingFileImportService
         private const int MaxTrackedIds = 200_000;
         private const int MaxTrackedIdLength = 256;
         private const int MaxListedDuplicates = 5;
+        private const int MaxNamesBeforeAlias = 1_000;
+        private const string AliasName = "source_id";
 
         private readonly Dictionary<string, int> _firstRows = new(StringComparer.Ordinal);
         private readonly List<(string Value, int FirstRow, int Row)> _duplicates = [];
+        private readonly HashSet<string> _namesBeforeAlias = new(StringComparer.OrdinalIgnoreCase);
         private int _duplicateRows;
         private string? _alias;
+        private string? _movedOwnAlias;
 
         public void Preserve(IFeature feature, int sourceRow, ImportTypedColumnInference inference)
         {
@@ -61,16 +65,48 @@ internal sealed partial class StreamingFileImportService
             _alias ??= ResolveAlias(feature, sourceName);
             if (_alias is null || feature.Attributes is null)
             {
+                NoteNamesBeforeAlias(feature.Attributes);
                 return;
             }
 
             var value = sourceName is null ? null : feature.Attributes[sourceName];
             NoteRepeat(Convert.ToString(value, CultureInfo.InvariantCulture), sourceRow);
-            if (!feature.Attributes.Exists(_alias))
+            MoveOwnAliasValue(feature.Attributes);
+            feature.Attributes.Add(_alias, value);
+            // Reserve the identity alias before the optional attribute promotion cap.
+            inference.ObserveText(_alias);
+        }
+
+        // A later feature can carry its own property under the alias the first feature chose. That value moves to
+        // 'source_<alias>', the name a colliding source column gets elsewhere, so the alias holds only source ids.
+        private void MoveOwnAliasValue(IAttributesTable attributes)
+        {
+            if (!attributes.Exists(_alias!))
             {
-                feature.Attributes.Add(_alias, value);
-                // Reserve the identity alias before the optional attribute promotion cap.
-                inference.ObserveText(_alias);
+                return;
+            }
+
+            var destination = "source_" + _alias;
+            for (var suffix = 2; attributes.Exists(destination); suffix++)
+            {
+                destination = "source_" + _alias + "_" + suffix.ToString(CultureInfo.InvariantCulture);
+            }
+
+            _movedOwnAlias ??= destination;
+            var own = attributes[_alias!];
+            attributes.DeleteAttribute(_alias!);
+            attributes.Add(destination, own);
+        }
+
+        // Features before the first source 'id' publish their properties too, so the alias avoids their names.
+        private void NoteNamesBeforeAlias(IAttributesTable? attributes)
+        {
+            foreach (var name in attributes?.GetNames() ?? [])
+            {
+                if (name.StartsWith(AliasName, StringComparison.OrdinalIgnoreCase) && _namesBeforeAlias.Count < MaxNamesBeforeAlias)
+                {
+                    _namesBeforeAlias.Add(name);
+                }
             }
         }
 
@@ -85,6 +121,11 @@ internal sealed partial class StreamingFileImportService
             yield return columns.Any(column => column.Name.Equals(_alias, StringComparison.OrdinalIgnoreCase))
                 ? $"The {source} is available as '{_alias}'; 'id' is the generated feature key."
                 : $"The {source} values were preserved in properties as '{_alias}', but the column could not be promoted; 'id' is the generated feature key.";
+            if (_movedOwnAlias is not null)
+            {
+                yield return $"Some features carry their own '{_alias}' property; it was kept as '{_movedOwnAlias}' because '{_alias}' holds the {source} values.";
+            }
+
             if (_duplicateRows > 0)
             {
                 var listed = string.Join("; ", _duplicates.Select(static repeat => string.Create(
@@ -105,10 +146,11 @@ internal sealed partial class StreamingFileImportService
 
             var occupied = new HashSet<string>(headers, StringComparer.OrdinalIgnoreCase);
             occupied.UnionWith(incompatible);
-            var alias = "source_id";
+            occupied.UnionWith(_namesBeforeAlias);
+            var alias = AliasName;
             for (var suffix = 2; occupied.Contains(alias); suffix++)
             {
-                alias = "source_id_" + suffix.ToString(CultureInfo.InvariantCulture);
+                alias = AliasName + "_" + suffix.ToString(CultureInfo.InvariantCulture);
             }
 
             return alias;

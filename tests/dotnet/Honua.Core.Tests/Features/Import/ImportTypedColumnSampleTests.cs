@@ -73,6 +73,57 @@ public sealed class ImportTypedColumnSampleTests
             .Contain("Column 'rank' first appears after the sampled rows").And.Contain("'first' (row 1002)");
     }
 
+    [UnitTest]
+    [Operation(Operations.Import)]
+    public void Mismatch_NamesDifferingOnlyByCase_NotEnforced()
+    {
+        var inference = new ImportTypedColumnInference(preserveStringScalars: true);
+        for (var row = 1; row <= 4; row++)
+        {
+            inference.Sample("Score", row, row);
+        }
+
+        inference.Sample("score", "high", 5);
+        inference.DecideSample();
+
+        inference.Mismatch("score", "high").Should().BeNull();
+        inference.Mismatch("Score", "low").Should().BeNull();
+    }
+
+    [UnitTest]
+    [Operation(Operations.Import)]
+    public void Mismatch_ManyEmptyPropertiesBeforeTheColumns_EnforcedAndCaseVariantsSeen()
+    {
+        var inference = new ImportTypedColumnInference(preserveStringScalars: true);
+        for (var index = 0; index < 1_500; index++)
+        {
+            inference.Sample($"empty_{index}", null, 1);
+        }
+
+        for (var row = 1; row <= 4; row++)
+        {
+            inference.Sample("Score", row, row);
+            inference.Sample("Depth", row, row);
+        }
+
+        inference.Sample("depth", "deep", 5);
+        inference.DecideSample();
+
+        inference.Mismatch("Score", "high").Should().Contain("'high'");
+        inference.Mismatch("Depth", "shallow").Should().BeNull();
+    }
+
+    [UnitTest]
+    [Operation(Operations.Import)]
+    public void Mismatch_CaseVariantAfterTheSample_StopsEnforcingTheColumn()
+    {
+        var inference = Sampled("Score", "91", "88", "75", "82");
+        Observe(inference, "Score", "91", "88", "75", "82");
+        inference.Observe("score", "high", 1_001);
+
+        inference.Mismatch("Score", "low").Should().BeNull();
+    }
+
     private static ImportTypedColumnInference Sampled(string column, params string[] values)
     {
         var inference = new ImportTypedColumnInference();
