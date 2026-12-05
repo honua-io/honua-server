@@ -183,10 +183,13 @@ internal sealed partial class FeatureServerQueryHandler(
                 $"Layer {layerId} is not bound to feature storage."));
         }
 
+        // Queries read the caller's view of the layer: a masked field is treated like a hidden one everywhere below.
+        var callerResource = await CallerVisibleSchema.HideMaskedFieldsAsync(context, resource, cancellationToken)
+            .ConfigureAwait(false);
         return (new QueryLayerContext(
             service,
             publication,
-            resource,
+            callerResource,
             publication.LayerIndex ?? layerId,
             storageLayerId.Value), null);
     }
@@ -373,9 +376,7 @@ internal sealed partial class FeatureServerQueryHandler(
         {
             FeatureServerLog.QueryFailed(_logger, serviceId, layerId, ex.Message, ex);
             HonuaTelemetry.RecordException(featureActivity, ex);
-            return ExceptionMapper.IsRetryableServiceUnavailable(ex)
-                ? (null, StandardErrorHelpers.CreateFromException(context, ex))
-                : (null, StandardErrorHelpers.CreateInternalServerError(context, "Query execution failed"));
+            return (null, StandardErrorHelpers.CreateReadFailure(context, ex, "Query execution failed"));
         }
         finally
         {
@@ -548,39 +549,16 @@ internal sealed partial class FeatureServerQueryHandler(
                 JsonTypeInfo<T> typeInfo,
                 string contentType)
             {
-                var currentCacheKey = GetCacheKey();
-                if (currentCacheKey is null)
-                {
-                    // f=pjson is JSON with indentation; re-indent the serialized payload rather
-                    // than returning the compact Results.Json so pjson is not byte-identical to
-                    // json.
-                    if (prettyJson)
-                    {
-                        var prettyPayload = JsonReindenter.ToIndentedUtf8Bytes(
-                            JsonSerializer.SerializeToUtf8Bytes(response, typeInfo));
-                        return Results.Bytes(prettyPayload, contentType);
-                    }
-
-                    return Results.Json(response, typeInfo, contentType: contentType);
-                }
-
+                // Serialize before the response begins: a value the serializer refuses then fails
+                // here, inside the handler's error mapping, instead of leaving a partial body that
+                // an error object would be appended to.
                 var payload = JsonSerializer.SerializeToUtf8Bytes(response, typeInfo);
                 if (prettyJson)
                 {
                     payload = JsonReindenter.ToIndentedUtf8Bytes(payload);
                 }
 
-                // Re-check admission at store time. Only headers already written on the
-                // response are visible; a later middleware that sets Cache-Control is
-                // not part of this check. Admission still requires an empty principal.
-                if (!ResponseCacheUtilities.ShouldCache(context, _cacheOptions))
-                {
-                    return Results.Bytes(payload, contentType);
-                }
-
-                var cachedResponse = ResponseCacheUtilities.CreateCachedResponse(payload, contentType, _etagService);
-                await _responseCache.SetAsync(currentCacheKey, cachedResponse, cacheTtl, cancellationToken);
-                return ResponseCacheUtilities.CreateResultFromCachedResponse(context, cachedResponse, _etagService);
+                return await CreateCachedBytesResultAsync(payload, contentType);
             }
 
             async Task<IResult> CreateCachedBytesResultAsync(byte[] payload, string contentType)
@@ -695,13 +673,6 @@ internal sealed partial class FeatureServerQueryHandler(
                     }
 
                     groupByFields = parsedGroupBy;
-                }
-
-                var statisticsAccessError = await ValidateStatisticsFieldAccessAsync(
-                    context, queryLayer.Resource, statisticsDefs, groupByFields, cancellationToken).ConfigureAwait(false);
-                if (statisticsAccessError != null)
-                {
-                    return StandardErrorHelpers.CreateBadRequest(context, "Invalid statistics fields", [statisticsAccessError]);
                 }
 
                 ImmutableArray<HavingCondition>? havingConditions = null;
@@ -995,6 +966,11 @@ internal sealed partial class FeatureServerQueryHandler(
                 && !validatedParams.ReturnDistance
                 && !hasUnknownRequestedFields
                 && !validatedParams.ReturnDistinctValues);
+            var fileRequest = new UnpagedFileRequest { Layer = queryLayer, ServiceId = serviceId, Query = query, RequestedParams = queryParams, Format = format };
+            if (await RefuseUnpagedFileAsync(context, fileRequest, cancellationToken).ConfigureAwait(false) is { } refusedFile)
+            {
+                return refusedFile;
+            }
 
             if (!useStreaming)
             {
@@ -1196,6 +1172,10 @@ internal sealed partial class FeatureServerQueryHandler(
                         offset: providerAppliesDistinct ? null : query.Offset,
                         limit: query.Limit,
                         scanTruncated: distinctScanTruncated);
+                    if (RefuseDistinctFile(context, fileRequest, result) is { } refusedDistinctFile)
+                    {
+                        return refusedDistinctFile;
+                    }
                 }
 
                 (object? formattedResponse, string? contentType) = await _queryServices.FormatQueryResultAsync(
@@ -1383,9 +1363,7 @@ internal sealed partial class FeatureServerQueryHandler(
                 return _streamingResult;
             }
 
-            return ExceptionMapper.IsRetryableServiceUnavailable(ex)
-                ? StandardErrorHelpers.CreateFromException(context, ex)
-                : StandardErrorHelpers.CreateInternalServerError(context, "Query execution failed");
+            return StandardErrorHelpers.CreateReadFailure(context, ex, "Query execution failed");
         }
         finally
         {
@@ -1520,7 +1498,9 @@ internal sealed partial class FeatureServerQueryHandler(
 
             if (queryLimits.MaxBboxAreaSqKm > 0)
             {
-                var areaLimitResult = ValidateBboxAreaLimit(parsedGeometry, queryGeometrySpatialReference, queryLimits.MaxBboxAreaSqKm);
+                var areaSpatialReference = await WithRegistryLinearUnitAsync(queryGeometrySpatialReference, inputSrid.Value, cancellationToken)
+                    .ConfigureAwait(false);
+                var areaLimitResult = ValidateBboxAreaLimit(parsedGeometry, areaSpatialReference, queryLimits.MaxBboxAreaSqKm);
                 if (!areaLimitResult.IsValid)
                 {
                     return (null, null, StandardErrorHelpers.CreateBadRequest(context,
@@ -1906,7 +1886,7 @@ internal sealed partial class FeatureServerQueryHandler(
     private static bool ShouldUseInternalObjectIdsFastPath(MetadataV2Object resource)
         => GeoServicesObjectIdFieldResolver.ResolveObjectIdField(resource) is null;
 
-    private static bool TryCreateObjectIdsExpression(
+    internal static bool TryCreateObjectIdsExpression(
         MetadataV2Object resource,
         IReadOnlyCollection<long> objectIds,
         out FilterExpression expression)
@@ -2015,13 +1995,6 @@ internal sealed partial class FeatureServerQueryHandler(
                 }
 
                 groupByFields = parsedGroupBy;
-            }
-
-            var statisticsAccessError = await ValidateStatisticsFieldAccessAsync(
-                context, queryLayer.Resource, statisticsDefs, groupByFields, cancellationToken).ConfigureAwait(false);
-            if (statisticsAccessError != null)
-            {
-                throw new ArgumentException(statisticsAccessError);
             }
 
             ImmutableArray<HavingCondition>? havingConditions = null;
@@ -2357,9 +2330,11 @@ internal sealed partial class FeatureServerQueryHandler(
             return ValidationResult.Success();
         }
 
-        if (!TryCalculateBoundingBoxAreaSqKm(minX, minY, maxX, maxY, spatialReference, out var bboxAreaSqKm, out var areaError))
+        var envelope = new QueryEnvelope { MinX = minX, MinY = minY, MaxX = maxX, MaxY = maxY };
+        if (QueryEnvelopeArea.AreaSqKm(envelope, spatialReference) is not { } bboxAreaSqKm)
         {
-            return ValidationResult.Failure(areaError!);
+            return ValidationResult.Failure(
+                $"Geometry bounding box area limit cannot be evaluated for projected SRID {spatialReference.Wkid} because its linear units are unknown. Specify geometry in a geographic CRS or provide WKT for the projected CRS.");
         }
 
         if (bboxAreaSqKm <= maxBboxAreaSqKm)
@@ -2368,7 +2343,7 @@ internal sealed partial class FeatureServerQueryHandler(
         }
 
         return ValidationResult.Failure(
-            $"Geometry bounding box area ({bboxAreaSqKm.ToString("F2", CultureInfo.InvariantCulture)} sq km) exceeds maximum allowed area ({maxBboxAreaSqKm.ToString("F2", CultureInfo.InvariantCulture)} sq km).");
+            $"Geometry bounding box area ({bboxAreaSqKm.ToString("F2", CultureInfo.InvariantCulture)} sq km) exceeds maximum allowed area ({maxBboxAreaSqKm.ToString("F2", CultureInfo.InvariantCulture)} sq km). The limit is set by Limits:Query:MaxBboxAreaSqKm; 0 turns the check off.");
     }
 
     private static ValidationResult ValidateGeometryCoordinates(
@@ -2738,80 +2713,22 @@ internal sealed partial class FeatureServerQueryHandler(
         };
     }
 
-    private static bool TryCalculateBoundingBoxAreaSqKm(
-        double minX,
-        double minY,
-        double maxX,
-        double maxY,
+    // A projected CRS named only by WKID carries no unit; the server's CRS definition supplies it.
+    // Only projected definitions are used, so geographic classification stays as the request gave it.
+    private async Task<SpatialReference> WithRegistryLinearUnitAsync(
         SpatialReference spatialReference,
-        out double areaSqKm,
-        out string? errorMessage)
+        int srid,
+        CancellationToken cancellationToken)
     {
-        areaSqKm = 0;
-        errorMessage = null;
-
-        if (spatialReference.IsGeographic)
+        if (spatialReference.IsGeographic || !string.IsNullOrWhiteSpace(spatialReference.Wkt))
         {
-            areaSqKm = CalculateGeographicAreaSqKm(minX, minY, maxX, maxY);
-            return true;
+            return spatialReference;
         }
 
-        if (!TryResolveProjectedMetersPerUnit(spatialReference, out var metersPerUnit))
-        {
-            errorMessage =
-                $"Geometry bounding box area limit cannot be evaluated for projected SRID {spatialReference.Wkid} because its linear units are unknown. Specify geometry in a geographic CRS or provide WKT for the projected CRS.";
-            return false;
-        }
-
-        var width = Math.Abs(maxX - minX);
-        var height = Math.Abs(maxY - minY);
-        areaSqKm = width * height * metersPerUnit * metersPerUnit / 1_000_000.0;
-        return true;
-    }
-
-    private static double CalculateGeographicAreaSqKm(double minLon, double minLat, double maxLon, double maxLat)
-    {
-        const double earthRadiusKm = 6371.0088;
-
-        var normalizedMinLat = Math.Clamp(minLat, -90.0, 90.0);
-        var normalizedMaxLat = Math.Clamp(maxLat, -90.0, 90.0);
-        var minLatRad = DegreesToRadians(Math.Min(normalizedMinLat, normalizedMaxLat));
-        var maxLatRad = DegreesToRadians(Math.Max(normalizedMinLat, normalizedMaxLat));
-
-        var longitudeSpan = maxLon >= minLon
-            ? maxLon - minLon
-            : (360.0 - minLon) + maxLon;
-        longitudeSpan = Math.Clamp(Math.Abs(longitudeSpan), 0.0, 360.0);
-        var longitudeSpanRad = DegreesToRadians(longitudeSpan);
-
-        var sphericalBand = Math.Abs(Math.Sin(maxLatRad) - Math.Sin(minLatRad));
-        return earthRadiusKm * earthRadiusKm * sphericalBand * longitudeSpanRad;
-    }
-
-    private static double DegreesToRadians(double degrees) => degrees * Math.PI / 180.0;
-
-    private static bool TryResolveProjectedMetersPerUnit(SpatialReference spatialReference, out double metersPerUnit)
-    {
-        metersPerUnit = 0;
-
-        if (spatialReference.IsGeographic)
-        {
-            return false;
-        }
-
-        if (spatialReference.Wkid == SpatialReference.WebMercator.Wkid)
-        {
-            metersPerUnit = 1.0;
-            return true;
-        }
-
-        if (CrsLinearUnitFactor.LinearUnitFromWkt(spatialReference.Wkt) is not { } fromWkt)
-        {
-            return false;
-        }
-
-        metersPerUnit = fromWkt;
-        return true;
+        var definition = await _queryServices.ResolveCrsDefinitionAsync(srid, cancellationToken).ConfigureAwait(false);
+        return definition is { IsGeographic: false, Wkt: { Length: > 0 } wkt }
+            ? SpatialReference.Create(srid, latestWkid: null, vcsWkid: null, latestVcsWkid: null, wkt)
+            : spatialReference;
     }
 
     // Parameters that change *result semantics* — rejecting them is correct because
@@ -2868,27 +2785,18 @@ internal sealed partial class FeatureServerQueryHandler(
         return false;
     }
 
-    private static async Task<string?> ValidateStatisticsFieldAccessAsync(
-        HttpContext context,
-        MetadataV2Object resource,
-        ImmutableArray<StatisticDefinition> statistics,
-        ImmutableArray<string>? groupByFields,
-        CancellationToken cancellationToken)
+    private static string StatisticsObjectIdField(MetadataV2Object resource)
     {
-        // Hidden fields are absent from public query fields. Apply the same boundary
-        // to aggregates, and resolve request-scoped masks before emitting alias schema.
-        var unavailableFields = resource.SchemaFields.Where(field => field.Hidden)
-            .Select(field => field.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var maskSource = context.RequestServices.GetService<IFieldMaskSource>();
-        if (maskSource != null)
-        {
-            unavailableFields.UnionWith(await maskSource.ResolveAsync(resource, cancellationToken).ConfigureAwait(false));
-        }
+        var objectIdFieldName = GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(resource);
+        return string.IsNullOrWhiteSpace(objectIdFieldName) ? FieldNames.ObjectId : objectIdFieldName;
+    }
 
-        var unavailable = statistics.Select(statistic => statistic.OnStatisticField)
-            .Concat(groupByFields ?? ImmutableArray<string>.Empty)
-            .FirstOrDefault(unavailableFields.Contains);
-        return unavailable == null ? null : $"Field '{unavailable}' is not available for statistics.";
+    // The object ID may be aggregated even when the schema does not list it, unless it is hidden from the caller.
+    // Counting rows (count on "*") reads no object ID value, so it stays available either way.
+    private static string? AggregatableObjectIdField(MetadataV2Object resource)
+    {
+        var objectIdFieldName = StatisticsObjectIdField(resource);
+        return resource.IsHiddenSchemaField(objectIdFieldName) ? null : objectIdFieldName;
     }
 
     internal static QueryResponse BuildStatisticsResponse(
@@ -3002,22 +2910,19 @@ internal sealed partial class FeatureServerQueryHandler(
 
             var defs = new List<StatisticDefinition>();
             var fieldNames = new HashSet<string>(
-                resource.SchemaFields.Select(f => f.Name),
+                resource.VisibleSchemaFields().Select(f => f.Name),
                 StringComparer.OrdinalIgnoreCase);
             var fieldTypes = new Dictionary<string, MetadataV2FieldType>(StringComparer.OrdinalIgnoreCase);
-            foreach (var schemaField in resource.SchemaFields)
+            foreach (var schemaField in resource.VisibleSchemaFields())
             {
                 fieldTypes[schemaField.Name] = schemaField.Type;
             }
 
-            // Also allow the layer's resolved OID field
-            var objectIdFieldName = GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(resource);
-            if (string.IsNullOrWhiteSpace(objectIdFieldName))
+            var objectIdFieldName = StatisticsObjectIdField(resource);
+            if (AggregatableObjectIdField(resource) is { } aggregatableObjectId)
             {
-                objectIdFieldName = FieldNames.ObjectId;
+                fieldNames.Add(aggregatableObjectId);
             }
-
-            fieldNames.Add(objectIdFieldName);
 
             foreach (var element in document.RootElement.EnumerateArray())
             {
@@ -3060,12 +2965,13 @@ internal sealed partial class FeatureServerQueryHandler(
                 // DuckDB and Databricks quote OnStatisticField verbatim, and their
                 // primary key defaults to "id" (or a custom column), so the canonical
                 // name "objectid" is not a column on those layers.
-                if (statisticType == StatisticType.Count && onField == "*")
+                var countsRows = statisticType == StatisticType.Count && onField == "*";
+                if (countsRows)
                 {
                     onField = objectIdFieldName;
                 }
 
-                if (!fieldNames.Contains(onField))
+                if (!countsRows && !fieldNames.Contains(onField))
                 {
                     error = $"Field '{onField}' does not exist on the layer.";
                     return false;
@@ -3131,7 +3037,7 @@ internal sealed partial class FeatureServerQueryHandler(
         conditions = default;
 
         var fieldTypes = new Dictionary<string, MetadataV2FieldType>(StringComparer.OrdinalIgnoreCase);
-        foreach (var field in resource.SchemaFields)
+        foreach (var field in resource.VisibleSchemaFields())
         {
             fieldTypes[field.Name] = field.Type;
         }
@@ -3160,15 +3066,9 @@ internal sealed partial class FeatureServerQueryHandler(
                 return false;
             }
 
-            var objectIdFieldName = GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(resource);
-            if (string.IsNullOrWhiteSpace(objectIdFieldName))
-            {
-                objectIdFieldName = FieldNames.ObjectId;
-            }
-
             var field = match.Groups["field"].Value;
             if (!fieldTypes.ContainsKey(field) &&
-                !string.Equals(field, objectIdFieldName, StringComparison.OrdinalIgnoreCase))
+                !string.Equals(field, AggregatableObjectIdField(resource), StringComparison.OrdinalIgnoreCase))
             {
                 error = $"Field '{field}' referenced in having does not exist on the layer.";
                 return false;
@@ -3415,18 +3315,13 @@ internal sealed partial class FeatureServerQueryHandler(
             return false;
         }
 
-        var objectIdFieldName = GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(resource);
-        if (string.IsNullOrWhiteSpace(objectIdFieldName))
-        {
-            objectIdFieldName = FieldNames.ObjectId;
-        }
-
         var fieldNames = new HashSet<string>(
-            resource.SchemaFields.Select(f => f.Name),
-            StringComparer.OrdinalIgnoreCase)
+            resource.VisibleSchemaFields().Select(f => f.Name),
+            StringComparer.OrdinalIgnoreCase);
+        if (AggregatableObjectIdField(resource) is { } objectIdFieldName)
         {
-            objectIdFieldName
-        };
+            fieldNames.Add(objectIdFieldName);
+        }
 
         var missingField = parsed.FirstOrDefault(field => !fieldNames.Contains(field));
         if (missingField != null)

@@ -19,7 +19,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 namespace Honua.Server.Tests.Import;
 
 [Protocol(TestProtocols.TestQuality)]
-public sealed class UniversalImportJobServiceTests
+public sealed partial class UniversalImportJobServiceTests
 {
     [UnitTest]
     [Operation(Operations.Import)]
@@ -224,6 +224,26 @@ public sealed class UniversalImportJobServiceTests
 
     [UnitTest]
     [Operation(Operations.Import)]
+    public async Task CancelJobAsync_OnceTheCompletedReceiptIsVisible_IsRefused()
+    {
+        var progressStore = new CancelOnCompletedStore();
+        var importService = new FakeFileImportService(
+            (_, _, _) => Task.FromResult(ImportResult.CreateSuccess("widgets", SupportedFileFormat.GeoJson, featureCount: 2)));
+        using var jobService = CreateService(importService, progressStore);
+        progressStore.Cancel = jobId => jobService.CancelJobAsync(jobId);
+
+        using var stream = new MemoryStream([0x01]);
+        var jobId = await jobService.QueueImportAsync(
+            new ImportRequest { FileStream = stream, FileName = "widgets.geojson", TableName = "widgets", TargetSrid = 4326 },
+            fileSize: 1);
+
+        (await WaitForTerminalProgressAsync(jobService, jobId)).Status.Should().Be(ImportStatus.Completed);
+        (await progressStore.CancelAnswer.WaitAsync(TimeSpan.FromSeconds(10)))
+            .Should().BeFalse("the job had already finished when the cancel arrived");
+    }
+
+    [UnitTest]
+    [Operation(Operations.Import)]
     public async Task CancelJobAsync_ForUnknownJobId_ReturnsFalse()
     {
         var progressStore = new ComparingInMemoryProgressStore();
@@ -246,12 +266,18 @@ public sealed class UniversalImportJobServiceTests
         }
     }
 
-    private static UniversalImportJobService CreateService(
+    internal static UniversalImportJobService CreateService(
         IFileImportService importService,
-        IUniversalProgressStore progressStore)
+        IUniversalProgressStore progressStore,
+        InProcessImportJobLeases? leases = null)
     {
         var services = new ServiceCollection();
         services.AddSingleton(importService);
+        if (importService is IInterruptedImportCleanup cleanup)
+        {
+            services.AddSingleton(cleanup);
+        }
+
         // Deliberately not disposed here: UniversalImportJobService creates scopes from this
         // provider on its own fire-and-forget background task for as long as a queued job is
         // still running, so the provider must outlive this factory method's stack frame.
@@ -260,7 +286,10 @@ public sealed class UniversalImportJobServiceTests
             provider.GetRequiredService<IServiceScopeFactory>(),
             progressStore,
             new NoopPerformanceMonitor(),
-            NullLogger<UniversalImportJobService>.Instance);
+            NullLogger<UniversalImportJobService>.Instance)
+        {
+            Leases = leases,
+        };
     }
 
     private static async Task<ImportProgress> WaitForTerminalProgressAsync(UniversalImportJobService jobService, string jobId)
@@ -295,6 +324,27 @@ public sealed class UniversalImportJobServiceTests
         }
 
         throw new TimeoutException($"Import job {jobId} did not reach status {status} in time.");
+    }
+
+    // Cancels the job the moment its completed receipt is written, as a caller that just read it would.
+    private sealed class CancelOnCompletedStore : AcceptingInMemoryProgressStore
+    {
+        public Func<string, Task<bool>>? Cancel { get; set; }
+
+        private readonly TaskCompletionSource<bool> _cancelAnswer = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task<bool> CancelAnswer => _cancelAnswer.Task;
+
+        public override async Task<ProgressCompareAndSetResult> TrySetProgressAsync(OperationProgressWrite write, OperationStatus expectedStatus, CancellationToken cancellationToken = default)
+        {
+            var result = await base.TrySetProgressAsync(write, expectedStatus, cancellationToken);
+            if (write.Progress.Status == OperationStatus.Completed && Cancel is { } cancel)
+            {
+                _cancelAnswer.TrySetResult(await cancel(write.OperationId));
+            }
+
+            return result;
+        }
     }
 
     private sealed class FakeFileImportService(

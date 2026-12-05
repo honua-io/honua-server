@@ -4,12 +4,48 @@
 using System.Data;
 using Honua.Core.Exceptions;
 using Honua.Core.Features.Tiles;
+using Honua.Db.Postgres.Features.Infrastructure.Caching;
 using Npgsql;
 
 namespace Honua.Db.Postgres.Features.FeatureStore.Services;
 
+internal readonly record struct MvtTileHealReadOptions(
+    CachedPlanHealContext HealContext,
+    long MaxTileSize);
+
 internal static class PostgresMvtReader
 {
+    internal static async Task<PooledTileData?> ReadPooledWithPlanHealAsync(
+        CachedPlanReadRequest request,
+        MvtTileHealReadOptions options,
+        CancellationToken cancellationToken)
+    {
+        OwnedNpgsqlDataReader ownedReader;
+        try
+        {
+            ownedReader = await PostgresCachedPlanHealer.ExecuteReaderAsync(
+                request with { Behavior = CommandBehavior.SequentialAccess },
+                options.HealContext,
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch (PostgresException ex) when (DatumGridException.IsMissingGrid(ex))
+        {
+            throw DatumGridException.MissingGrid(ex);
+        }
+
+        await using (ownedReader)
+        {
+            try
+            {
+                return await ReadTilePayloadAsync(ownedReader.Reader, options.MaxTileSize, cancellationToken).ConfigureAwait(false);
+            }
+            catch (PostgresException ex) when (DatumGridException.IsMissingGrid(ex))
+            {
+                throw DatumGridException.MissingGrid(ex);
+            }
+        }
+    }
+
     internal static async Task<byte[]?> ReadAsync(
         NpgsqlCommand command, long maxTileSize, CancellationToken cancellationToken)
     {

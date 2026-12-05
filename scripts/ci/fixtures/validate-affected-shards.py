@@ -654,7 +654,7 @@ def check_producer_partition(include: list[dict[str, Any]]) -> None:
 
 def check_skip_paths() -> None:
     """Diffs that cannot move a shard must cost no runners at all."""
-    docs_only = run_selector(["docs/internal/ci/gate-model.md", "README.md"])
+    docs_only = run_selector(["docs/index.md", "README.md"])
     if not docs_only["skip"] or docs_only["reason"] != "no_product_code":
         raise FixtureError(f"docs-only diff did not skip: {docs_only['reason']}")
     if docs_only["shards"]:

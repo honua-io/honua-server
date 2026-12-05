@@ -99,8 +99,8 @@ internal static class GeoprocessingServiceCollectionExtensions
         services
             .AddOptions<ExecutionAdmissionOptions>()
             .Bind(configuration.GetSection(ExecutionAdmissionOptions.SectionName))
-            .ValidateDataAnnotations()
             .ValidateOnStart();
+        services.AddSingleton<IValidateOptions<ExecutionAdmissionOptions>, ExecutionAdmissionOptionsValidator>();
 
         services.TryAddSingleton<IExecutionAdmissionEvaluator, ExecutionAdmissionEvaluator>();
         // One coordinator per process: the Hosting type's local gate serializes this node, and
@@ -170,8 +170,9 @@ internal static class GeoprocessingServiceCollectionExtensions
         services
             .AddOptions<GeoprocessingExecutorOptions>()
             .Bind(configuration.GetSection(GeoprocessingExecutorOptions.SectionName))
-            .ValidateDataAnnotations()
+            .Validate(GeoprocessingDurationLimits.HasValidResultRetention, GeoprocessingDurationLimits.ResultRetentionMessage)
             .ValidateOnStart();
+        services.AddSingleton<IValidateOptions<GeoprocessingExecutorOptions>, GeoprocessingExecutorOptionsValidator>();
 
         // Built-in production executors (GP Devkit authoring contract). Each
         // per-process executor implements IProcessExecutor
@@ -274,7 +275,8 @@ internal static class GeoprocessingServiceCollectionExtensions
         services
             .AddOptions<CustomCodeOptions>()
             .Bind(configuration.GetSection(CustomCodeOptions.SectionName))
-            .ValidateDataAnnotations()
+            .Validate(GeoprocessingDurationLimits.HasValidJobTimeout, GeoprocessingDurationLimits.JobTimeoutMessage)
+            .Validate(GeoprocessingDurationLimits.HasValidTokenGrace, GeoprocessingDurationLimits.TokenGraceMessage)
             .ValidateOnStart();
 
         // Commit-signature verification seam for the signed-only repo-trust posture
@@ -299,6 +301,7 @@ internal static class GeoprocessingServiceCollectionExtensions
 
     private static void AddProcessExecutors(IServiceCollection services)
     {
+        services.TryAddSingleton<CrsMeasurementFrame>();
         Register<GeometryBufferJobExecutor>(services);
         Register<GeometryClipJobExecutor>(services);
         Register<GeometryIntersectJobExecutor>(services);

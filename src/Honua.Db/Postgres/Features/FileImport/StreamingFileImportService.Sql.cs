@@ -105,52 +105,71 @@ internal sealed partial class StreamingFileImportService
         return (bool?)await command.ExecuteScalarAsync(cancellationToken) == true;
     }
 
+    private sealed record TypedColumnPromotion(string Schema, string Table, List<ImportTypedColumn> Columns)
+    {
+        public ImportAddedColumns.AppendedTable? Appended { get; init; }
+    }
+
+    // Columns are added and marked for publishing in one transaction; the backfill after it is resumable.
     private static async Task<IReadOnlyList<ImportTypedColumn>> PromoteTypedColumnsAsync(
-        NpgsqlConnection connection,
-        string schemaName,
-        string tableName,
-        IReadOnlyList<ImportTypedColumn> columns,
-        CancellationToken cancellationToken)
+        NpgsqlConnection connection, TypedColumnPromotion promotion, CancellationToken cancellationToken)
     {
         List<ImportTypedColumn> promoted;
-        await using (var command = new NpgsqlCommand(PromoteImportTypedColumnsSql, connection))
+        await using (var transaction = await connection.BeginTransactionAsync(cancellationToken))
         {
-            // A wide table's catalog pass can exceed the 30-second default.
-            command.CommandTimeout = 0;
-            command.Parameters.AddWithValue("schema_name", schemaName);
-            command.Parameters.AddWithValue("table_name", tableName);
-            command.Parameters.Add(new NpgsqlParameter("columns", NpgsqlDbType.Jsonb)
+            promoted = await AddTypedColumnsAsync(transaction, promotion, cancellationToken);
+            await ImportAddedColumns.MarkIfPublishedAsync(transaction, promotion.Appended, cancellationToken);
+            await transaction.CommitSafelyAsync(cancellationToken);
+        }
+
+        if (promoted.Count > 0)
+        {
+            await BackfillTypedColumnsAsync(connection, promotion with { Columns = promoted }, cancellationToken);
+        }
+
+        return promoted;
+    }
+
+    private static async Task<List<ImportTypedColumn>> AddTypedColumnsAsync(
+        NpgsqlTransaction transaction, TypedColumnPromotion promotion, CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand(PromoteImportTypedColumnsSql, transaction.Connection, transaction);
+        // A wide table's catalog pass can exceed the 30-second default.
+        command.CommandTimeout = 0;
+        command.Parameters.AddWithValue("schema_name", promotion.Schema);
+        command.Parameters.AddWithValue("table_name", promotion.Table);
+        command.Parameters.Add(new NpgsqlParameter("columns", NpgsqlDbType.Jsonb)
+        {
+            Value = BuildTypedColumnPayload(promotion.Columns)
+        });
+
+        var promoted = new List<ImportTypedColumn>(promotion.Columns.Count);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            promoted.Add(new ImportTypedColumn
             {
-                Value = BuildTypedColumnPayload(columns)
+                Name = reader.GetString(0),
+                PostgresType = reader.GetString(1)
             });
-
-            promoted = new List<ImportTypedColumn>(columns.Count);
-            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-            while (await reader.ReadAsync(cancellationToken))
-            {
-                promoted.Add(new ImportTypedColumn
-                {
-                    Name = reader.GetString(0),
-                    PostgresType = reader.GetString(1)
-                });
-            }
         }
 
-        if (promoted.Count == 0)
-        {
-            return promoted;
-        }
+        return promoted;
+    }
 
-        // Promotion also returns columns an earlier import already created. Backfill
-        // that full set so an upsert that drops a key clears the typed value.
-        var payload = BuildTypedColumnPayload(promoted);
+    // Promotion also returns columns an earlier import already created. Backfill
+    // that full set so an upsert that drops a key clears the typed value.
+    private static async Task BackfillTypedColumnsAsync(
+        NpgsqlConnection connection, TypedColumnPromotion promoted, CancellationToken cancellationToken)
+    {
+        var payload = BuildTypedColumnPayload(promoted.Columns);
         long afterId = 0;
         while (true)
         {
             await using var command = new NpgsqlCommand(BackfillImportTypedColumnsSql, connection);
             command.CommandTimeout = 0;
-            command.Parameters.AddWithValue("schema_name", schemaName);
-            command.Parameters.AddWithValue("table_name", tableName);
+            command.Parameters.AddWithValue("schema_name", promoted.Schema);
+            command.Parameters.AddWithValue("table_name", promoted.Table);
             command.Parameters.Add(new NpgsqlParameter("columns", NpgsqlDbType.Jsonb) { Value = payload });
             command.Parameters.AddWithValue("after_id", afterId);
             command.Parameters.AddWithValue("batch_size", TypedColumnBackfillBatchSize);
@@ -168,11 +187,9 @@ internal sealed partial class StreamingFileImportService
 
             afterId = nextId;
         }
-
-        return promoted;
     }
 
-    private static string BuildTypedColumnPayload(IReadOnlyList<ImportTypedColumn> columns)
+    private static string BuildTypedColumnPayload(List<ImportTypedColumn> columns)
     {
         if (columns.Count == 0)
         {
@@ -324,6 +341,8 @@ internal sealed partial class StreamingFileImportService
             }
             else
             {
+                await ImportPublishedGeometryGuard.ThrowIfContractChangesAsync(
+                    transaction, ReplacementContract(promotion, previousType), cancellationToken);
                 familyViews = await SwapIntoTargetAsync(transaction, promotion, cancellationToken);
             }
 
@@ -353,44 +372,65 @@ internal sealed partial class StreamingFileImportService
         }
     }
 
-    private async Task AppendStagingIntoTargetAsync(
-        NpgsqlConnection connection,
-        string schemaName,
-        string liveTableName,
-        string stagingTableName,
-        int featureCount,
-        ImportCommitParticipant? commitParticipant,
-        int storageSrid,
-        double? coordinateEpoch,
-        ImportedDatasetSpatialMetadata.Identity? expectedIdentity,
-        bool isNewTarget,
-        CancellationToken cancellationToken)
+    private sealed record StagedAppend(string Schema, string LiveTable, string StagingTable)
     {
+        internal required int FeatureCount { get; init; }
+        internal ImportCommitParticipant? CommitParticipant { get; init; }
+        internal required int StorageSrid { get; init; }
+        internal double? CoordinateEpoch { get; init; }
+        internal ImportedDatasetSpatialMetadata.Identity? ExpectedIdentity { get; init; }
+        internal required bool IsNewTarget { get; init; }
+
+        internal ImportedDatasetSpatialMetadata.Identity LiveIdentity
+            => ExpectedIdentity ?? throw new InvalidDataException("Import target identity is not available for append.");
+    }
+
+    private ImportPublishedGeometryGuard.StagedGeometry ReplacementContract(StagingPromotion promotion, string? liveGeometryType)
+        => new(new(_schemaConfiguration.MetadataSchema, promotion.Schema, promotion.Table), promotion.StagingTable)
+        {
+            LiveGeometryType = liveGeometryType,
+            ReplacementSrid = promotion.StorageSrid
+        };
+
+    private ImportPublishedGeometryGuard.StagedGeometry AppendContract(StagedAppend append, string? liveGeometryType)
+        => new(new(_schemaConfiguration.MetadataSchema, append.Schema, append.LiveTable), append.StagingTable)
+        {
+            LiveGeometryType = liveGeometryType
+        };
+
+    private static async Task InsertStagedRowsAsync(
+        NpgsqlTransaction transaction, StagedAppend append, CancellationToken cancellationToken)
+    {
+        var insertSql =
+            $"INSERT INTO {SqlIdentifier.QuoteIdentifier(append.Schema)}.{SqlIdentifier.QuoteIdentifier(append.LiveTable)} (geometry, properties) " +
+            $"SELECT geometry, properties FROM {SqlIdentifier.QuoteIdentifier(append.Schema)}.{SqlIdentifier.QuoteIdentifier(append.StagingTable)}";
+        await using var insert = new NpgsqlCommand(insertSql, transaction.Connection, transaction);
+        await insert.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    private async Task<IReadOnlyList<string>> AppendStagingIntoTargetAsync(
+        NpgsqlConnection connection, StagedAppend append, CancellationToken cancellationToken)
+    {
+        var (schemaName, liveTableName, stagingTableName) = append;
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
         try
         {
-            if (expectedIdentity is not { } identity)
-            {
-                throw new InvalidDataException("Import target identity is not available for append.");
-            }
             await ValidateDirectImportAsync(connection, transaction, schemaName, liveTableName,
-                storageSrid, new DirectImportGuard(identity, coordinateEpoch), cancellationToken);
+                append.StorageSrid, new DirectImportGuard(append.LiveIdentity, append.CoordinateEpoch), cancellationToken);
+            var fitWarnings = await ImportAppendColumnFit.CheckAndWidenAsync(
+                transaction, new(schemaName, liveTableName, stagingTableName), cancellationToken);
             var previousType = await ReadImportedGeometryTypeAsync(
                 connection, transaction, schemaName, liveTableName, cancellationToken);
+            await ImportPublishedGeometryGuard.ThrowIfContractChangesAsync(
+                transaction, AppendContract(append, previousType), cancellationToken);
             if (previousType is not null)
             {
                 await ClearImportedGeometryTypeAsync(
                     connection, transaction, schemaName, liveTableName, cancellationToken);
             }
-            var insertSql =
-                $"INSERT INTO {SqlIdentifier.QuoteIdentifier(schemaName)}.{SqlIdentifier.QuoteIdentifier(liveTableName)} (geometry, properties) " +
-                $"SELECT geometry, properties FROM {SqlIdentifier.QuoteIdentifier(schemaName)}.{SqlIdentifier.QuoteIdentifier(stagingTableName)}";
-            await using (var insert = new NpgsqlCommand(insertSql, connection, transaction))
-            {
-                await insert.ExecuteNonQueryAsync(cancellationToken);
-            }
+            await InsertStagedRowsAsync(transaction, append, cancellationToken);
 
-            if (isNewTarget || previousType is not null)
+            if (append.IsNewTarget || previousType is not null)
             {
                 await RefreshImportedGeometryTypeAsync(
                     connection, schemaName, liveTableName, cancellationToken, transaction, previousType);
@@ -402,11 +442,11 @@ internal sealed partial class StreamingFileImportService
                 drop.Parameters.AddWithValue("table_name", liveTableName);
                 await drop.ExecuteNonQueryAsync(cancellationToken);
             }
-
             await InvokeCommitParticipantAsync(
-                commitParticipant, transaction, schemaName, liveTableName, featureCount, cancellationToken);
+                append.CommitParticipant, transaction, schemaName, liveTableName, append.FeatureCount, cancellationToken);
 
             await transaction.CommitSafelyAsync(cancellationToken);
+            return fitWarnings;
         }
         catch
         {
@@ -454,6 +494,23 @@ internal sealed partial class StreamingFileImportService
             $"{SqlIdentifier.QuoteIdentifier(schemaName)}.{SqlIdentifier.QuoteIdentifier(tableName)}");
         return await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is string marker
             && marker == ImportTableOwnership.Marker;
+    }
+
+    private static async Task<bool> HasImporterLayoutAsync(
+        NpgsqlTransaction transaction, (string Schema, string Table) target, CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand(
+            """
+            SELECT EXISTS (
+                SELECT 1 FROM information_schema.columns
+                WHERE table_schema = @schema_name AND table_name = @table_name
+                  AND column_name = 'properties' AND data_type = 'jsonb')
+            """,
+            transaction.Connection,
+            transaction);
+        command.Parameters.AddWithValue("schema_name", target.Schema);
+        command.Parameters.AddWithValue("table_name", target.Table);
+        return await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is true;
     }
 
     private static async Task DropStagingTableAsync(

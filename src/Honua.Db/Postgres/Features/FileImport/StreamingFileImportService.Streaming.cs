@@ -108,7 +108,10 @@ internal sealed partial class StreamingFileImportService
                 var totalFailed = 0;
                 var batchesCommitted = 0;
                 var repairTally = new GeometryRepairTally();
+                var unreadableFeatures = new UnreadableSourceFeatures(_limits);
                 var startTime = DateTimeOffset.UtcNow;
+                var sourceRows = 0;
+                var batchSourceRows = new List<int>(_limits.BatchSize);
 
                 // Stream features based on format
                 if (format == SupportedFileFormat.Shapefile && shapefileScratch == null)
@@ -134,10 +137,10 @@ internal sealed partial class StreamingFileImportService
                     Request = request,
                     CsvDiagnostics = csvGeometryDiagnostics,
                     WktDiagnostics = wktGeometryDiagnostics,
-                    ShapefilePath = shapefileScratch?.ShpPath,
+                    Shapefile = shapefileScratch,
                     FileGdbPath = fileGdbScratch?.GdbPath,
                 }, cancellationToken);
-                await foreach (var feature in featureStream.WithCancellation(cancellationToken))
+                await foreach (var feature in unreadableFeatures.Readable(featureStream).WithCancellation(cancellationToken))
                 {
                     // FileGDB included: the resolved/explicit source SRID must win over whatever the
                     // reader's geometry factory carried. CSV is the exception: an EWKT/EWKB
@@ -161,6 +164,7 @@ internal sealed partial class StreamingFileImportService
                     }
 
                     ObserveHiddenSourceProperties(feature, hiddenSourceWarnings, format);
+                    batchSourceRows.Add(++sourceRows + unreadableFeatures.Count);
                     batch.Add(feature);
                     ObserveTypedColumns(typedColumnInference, feature);
 
@@ -180,13 +184,17 @@ internal sealed partial class StreamingFileImportService
                             KeyColumns = request.KeyColumns,
                             RepairTally = repairTally,
                             DirectGuard = directGuard,
-                            RequestedDatumSelection = requestedDatumSelection
+                            FirstFeature = totalImported + totalFailed + 1,
+                            RequestedDatumSelection = requestedDatumSelection,
+                            RowRecorder = request.RowRecorder,
+                            SourceRows = batchSourceRows
                         }, cancellationToken);
 
                         totalImported += imported;
                         totalFailed += failed;
                         batchesCommitted++;
                         batch.Clear();
+                        batchSourceRows.Clear();
 
                         // Report progress
                         progress?.Report(new ImportProgress
@@ -194,7 +202,7 @@ internal sealed partial class StreamingFileImportService
                             JobId = jobId,
                             Status = ImportStatus.Processing,
                             FeaturesProcessed = totalImported,
-                            FailedFeatures = totalFailed + repairTally.SkippedInvalid +
+                            FailedFeatures = totalFailed + repairTally.Failed +
                                 (wktGeometryDiagnostics?.UnparseableRecords ?? 0),
                             RepairedFeatures = repairTally.Repaired,
                             BatchesCommitted = batchesCommitted,
@@ -233,7 +241,10 @@ internal sealed partial class StreamingFileImportService
                         KeyColumns = request.KeyColumns,
                         RepairTally = repairTally,
                         DirectGuard = directGuard,
-                        RequestedDatumSelection = requestedDatumSelection
+                        FirstFeature = totalImported + totalFailed + 1,
+                        RequestedDatumSelection = requestedDatumSelection,
+                        RowRecorder = request.RowRecorder,
+                        SourceRows = batchSourceRows
                     }, cancellationToken);
 
                     totalImported += imported;
@@ -245,11 +256,13 @@ internal sealed partial class StreamingFileImportService
                 // whether to promote: a skip excludes the feature entirely rather than reporting a
                 // batch insert failure (see InsertBatchFastAsync/InsertBatchIndividuallyAsync), so
                 // totalFailed would otherwise read zero here even though input rows were dropped.
-                totalFailed += repairTally.SkippedInvalid;
+                totalFailed += repairTally.Failed;
 
                 // Parser skips never enter a batch, so count them before deciding whether
                 // the staging dataset is complete enough to replace an existing target.
                 totalFailed += wktGeometryDiagnostics?.UnparseableRecords ?? 0;
+                totalFailed += unreadableFeatures.Count;
+                ReportReaderRows(request, sourceRows, unreadableFeatures.Count + (wktGeometryDiagnostics?.UnparseableRecords ?? 0));
 
                 if (loadMode == ImportLoadMode.CreateOnly && csvGeometryDiagnostics is not null)
                 {
@@ -273,6 +286,8 @@ internal sealed partial class StreamingFileImportService
                 var replacementBlocked = loadMode == ImportLoadMode.Replace && hadExistingTarget && totalFailed > 0;
                 var stagesIntoSibling = loadMode is ImportLoadMode.Replace or ImportLoadMode.CreateOnly || appendUsesStaging;
                 IReadOnlyList<ImportTypedColumn> typedColumns = [];
+                IReadOnlyList<string> appendFitWarnings = [];
+                ImportAddedColumns.AppendedTable? appendedTable = null;
                 if (stagesIntoSibling)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
@@ -289,8 +304,7 @@ internal sealed partial class StreamingFileImportService
                         // Finish schema promotion before the swap. If it fails, the existing
                         // live dataset remains intact and the staging table is discarded.
                         typedColumns = await PromoteTypedColumnsAsync(
-                            connection, targetSchema, loadTableName,
-                            typedColumnInference.Resolve(), cancellationToken);
+                            connection, new TypedColumnPromotion(targetSchema, loadTableName, [.. typedColumnInference.Resolve()]), cancellationToken);
                         cancellationToken.ThrowIfCancellationRequested();
                         await SwapStagingTableAsync(
                             connection,
@@ -315,17 +329,19 @@ internal sealed partial class StreamingFileImportService
                     }
                     else
                     {
-                        await AppendStagingIntoTargetAsync(
+                        appendedTable = hadExistingTarget ? await ImportAddedColumns.ReadBeforeAppendAsync(
+                            connection, new(_schemaConfiguration.MetadataSchema, targetSchema, allowedTableName), cancellationToken) : null;
+                        appendFitWarnings = await AppendStagingIntoTargetAsync(
                             connection,
-                            targetSchema,
-                            allowedTableName,
-                            loadTableName,
-                            totalImported,
-                            request.CommitParticipant,
-                            request.TargetSrid!.Value,
-                            coordinateEpoch,
-                            target.LiveIdentity,
-                            !hadExistingTarget,
+                            new StagedAppend(targetSchema, allowedTableName, loadTableName)
+                            {
+                                FeatureCount = totalImported,
+                                CommitParticipant = request.CommitParticipant,
+                                StorageSrid = request.TargetSrid!.Value,
+                                CoordinateEpoch = coordinateEpoch,
+                                ExpectedIdentity = target.LiveIdentity,
+                                IsNewTarget = !hadExistingTarget
+                            },
                             CancellationToken.None);
                         dataCommitted = true;
                     }
@@ -340,10 +356,16 @@ internal sealed partial class StreamingFileImportService
                 var completionWarningsBuilder = new List<string>(warnings.Length + 2);
                 completionWarningsBuilder.AddRange(warnings);
                 completionWarningsBuilder.AddRange(hiddenSourceWarnings.Values);
+                completionWarningsBuilder.AddRange(appendFitWarnings);
                 if (csvGeometryDiagnostics is { UnparseableGeometryRows: > 0 })
                 {
                     completionWarningsBuilder.Add(string.Format(
                         null, _csvUnparseableGeometryWarningFormat, csvGeometryDiagnostics.UnparseableGeometryRows));
+                }
+
+                if (csvGeometryDiagnostics is { FallbackEncodingName: { } fallbackEncoding })
+                {
+                    completionWarningsBuilder.Add(string.Format(null, _csvFallbackEncodingWarningFormat, fallbackEncoding));
                 }
 
                 if (wktGeometryDiagnostics is { UnparseableRecords: > 0 })
@@ -368,26 +390,14 @@ internal sealed partial class StreamingFileImportService
                     featureIndex: failure.RowNumber - 1))];
                 }
 
+                rowIssues = unreadableFeatures.Report(completionWarningsBuilder, rowIssues);
                 if (_limits.ContinueOnError && totalFailed > 0)
                 {
                     completionWarningsBuilder.Add(string.Format(null, _partialImportWarningFormat, totalFailed));
                 }
 
-                // Surface per-row geometry repair accounting so the shared validity gate never silently
-                // rewrites input geometry. Default gate mode is Repair, so invalid geometry
-                // is fixed (ST_MakeValid-equivalent) instead of stored as-is.
-                if (repairTally.Repaired > 0)
-                {
-                    completionWarningsBuilder.Add(string.Format(null, _repairedGeometryWarningFormat, repairTally.Repaired));
-                }
-
-                // Features the geometry gate excluded entirely (SkipInvalidGeometry): already rolled
-                // into totalFailed above (before the replace promotion decision); surface the loss
-                // here so a skip is never silent.
-                if (repairTally.SkippedInvalid > 0)
-                {
-                    completionWarningsBuilder.Add(string.Format(null, _skippedInvalidGeometryWarningFormat, repairTally.SkippedInvalid));
-                }
+                // Every repair, skip and projection fit is reported, so the geometry gate never silently rewrites input.
+                completionWarningsBuilder.AddRange(repairTally.Warnings());
 
                 // A newly created direct target receives inference after its batches.
                 // Existing contracts are preserved inside each batch transaction.
@@ -405,9 +415,7 @@ internal sealed partial class StreamingFileImportService
                         // before reporting completion, even if cancellation arrived after commit.
                         typedColumns = await PromoteTypedColumnsAsync(
                             connection,
-                            targetSchema,
-                            allowedTableName,
-                            typedColumnInference.Resolve(),
+                            new TypedColumnPromotion(targetSchema, allowedTableName, [.. typedColumnInference.Resolve()]) { Appended = appendedTable },
                             CancellationToken.None);
                     }
 
@@ -487,7 +495,7 @@ internal sealed partial class StreamingFileImportService
                             connection, targetSchema, allowedTableName, CancellationToken.None);
                     }
                     await PromoteTypedColumnsAsync(
-                        connection, targetSchema, allowedTableName, [], CancellationToken.None);
+                        connection, new TypedColumnPromotion(targetSchema, allowedTableName, []), CancellationToken.None);
                 }
                 catch (Exception refreshEx) when (refreshEx is not OutOfMemoryException)
                 {

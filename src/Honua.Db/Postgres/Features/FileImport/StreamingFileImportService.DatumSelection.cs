@@ -29,7 +29,7 @@ internal sealed partial class StreamingFileImportService
                 request.DatumTransformationName, sourceSrid, targetSrid);
             if (named is null)
             {
-                throw new InvalidOperationException("The named datumTransformation does not apply to the requested reprojection.");
+                throw new InvalidDataException("The named datumTransformation does not apply to the requested reprojection.");
             }
 
             return BindImportCoordinateEpoch(named, request.CoordinateEpoch);
@@ -47,7 +47,7 @@ internal sealed partial class StreamingFileImportService
         if (_datumTransformationCatalog is null ||
             !_datumTransformationCatalog.TryGetByWkid(wkid, sourceSrid, targetSrid, out var selection))
         {
-            throw new InvalidOperationException($"datumTransformation WKID {wkid} is not supported for {sourceSrid} -> {targetSrid}.");
+            throw new InvalidDataException($"datumTransformation WKID {wkid} is not supported for {sourceSrid} -> {targetSrid}.");
         }
 
         return BindImportCoordinateEpoch(selection, request.CoordinateEpoch);

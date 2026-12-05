@@ -141,14 +141,14 @@ public sealed class GenerateServiceAreasExecuteTests(GenerateServiceAreasExecute
     }
 
     [IntegrationTheory]
-    [InlineData("GPServer", false)]
-    [InlineData("NAServer", false)]
-    [InlineData("GPServer", true)]
-    [InlineData("NAServer", true)]
+    [InlineData("GPServer", false, 404)]
+    [InlineData("NAServer", false, 400)]
+    [InlineData("GPServer", true, 400)]
+    [InlineData("NAServer", true, 400)]
     [Operation(Operations.ErrorHandling)]
     [Endpoint("POST /rest/services/{serviceId}/GPServer/{taskName}/execute")]
     [Endpoint("POST /rest/services/{serviceId}/NAServer/GenerateServiceAreas/execute")]
-    public async Task Execute_DisabledSolveOrDirection_RejectsBeforeProvider(string service, bool directionOnly)
+    public async Task Execute_DisabledSolveOrDirection_RejectsBeforeProvider(string service, bool directionOnly, int expectedCode)
     {
         var original = fixture.Provider.Capabilities;
         try
@@ -162,7 +162,7 @@ public sealed class GenerateServiceAreasExecuteTests(GenerateServiceAreasExecute
             var parameters = Inputs();
             parameters["Travel_Direction"] = "Towards Facility";
             using var result = await ExecuteAsync(service, true, parameters);
-            result.RootElement.GetProperty("error").GetProperty("code").GetInt32().Should().Be(400);
+            result.RootElement.GetProperty("error").GetProperty("code").GetInt32().Should().Be(expectedCode);
             fixture.Requests.Should().BeEmpty();
         }
         finally

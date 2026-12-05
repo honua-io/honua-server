@@ -76,12 +76,12 @@ internal static class ObservabilityServiceCollectionExtensions
         // Both are scoped because they compose the scoped deploy-preflight probe.
         services.AddOptions<OpsFindingsOptions>()
             .Bind(configuration.GetSection(OpsFindingsOptions.SectionName))
-            .ValidateDataAnnotations()
             .ValidateOnStart();
+        services.AddSingleton<IValidateOptions<OpsFindingsOptions>, OpsFindingsOptionsValidator>();
         services.AddOptions<OpsAutonomyOptions>()
             .Bind(configuration.GetSection(OpsAutonomyOptions.SectionName))
-            .ValidateDataAnnotations()
             .ValidateOnStart();
+        services.AddSingleton<IValidateOptions<OpsAutonomyOptions>, OpsAutonomyOptionsValidator>();
         services.AddSingleton<IManagedComposeObserver>(sp => new ManagedComposeObserver(
             new(sp.GetRequiredService<IComposeExecutorClient>(), sp.GetRequiredService<IOptions<ComposeExecutorOptions>>().Value),
             sp.GetRequiredService<IOptionsMonitor<ControlPlaneOptions>>(), sp.GetRequiredService<TimeProvider>(),
@@ -122,8 +122,8 @@ internal static class ObservabilityServiceCollectionExtensions
         // is the in-process seam the realtime broadcast layer subscribes to.
         services.AddOptions<OpsHealthRollupOptions>()
             .Bind(configuration.GetSection(OpsHealthRollupOptions.SectionName))
-            .ValidateDataAnnotations()
             .ValidateOnStart();
+        services.AddSingleton<IValidateOptions<OpsHealthRollupOptions>, OpsHealthRollupOptionsValidator>();
         services.TryAddSingleton(TimeProvider.System);
         services.AddSingleton<OpsHealthFlushSignal>();
         services.AddScoped<OpsHealthHistoryService>();

@@ -737,8 +737,9 @@ public static partial class OidcAuthenticationExtensions
                             }
 
                             var scope = ResolveTokenReplayScope(context.HttpContext, context.SecurityToken);
+                            var scopedTokenKey = scope.KeyPrefix is null ? tokenKey : scope.KeyPrefix + tokenKey;
                             var registration = await TryRegisterTokenReplayAsync(
-                                new TokenReplayPresentation(tokenKey, expiration, scope),
+                                new TokenReplayPresentation(scopedTokenKey, expiration, scope),
                                 replays,
                                 oidcOptions.TokenValidation.ReplayProtectionFailClosed,
                                 logger,

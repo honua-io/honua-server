@@ -734,7 +734,7 @@ public sealed class I3sSceneServerEndpointTests : IClassFixture<I3sSceneServerEn
 [Protocol(TestProtocols.Scene)]
 public sealed class I3sProductionRouteRegistrationTests
 {
-    [Fact]
+    [UnitTest]
     public void ScopedProvider_WithScopeValidation_MapsGeometryRoutesWithoutResolvingProvider()
     {
         var services = new ServiceCollection();
@@ -757,7 +757,7 @@ public sealed class I3sProductionRouteRegistrationTests
                 pattern!.Contains("/geometries/", StringComparison.Ordinal));
     }
 
-    [Fact]
+    [UnitTest]
     public void ProviderFreeContainer_AdvertisesMetadataPreviewOnly()
     {
         var services = new ServiceCollection();

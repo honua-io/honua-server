@@ -13,14 +13,17 @@ using System.Text.Json;
 using System.Xml;
 using System.Xml.Linq;
 using Honua.Core.Configuration;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.Edit;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.Geometry.Services;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Security.Abstractions;
 using Honua.Core.Features.Shared.Models;
+using Honua.Core.Features.Validation;
 using Honua.Core.Queries.Filters;
 using Honua.Core.Queries.Filters.Fes20;
 using Honua.Infrastructure.Authentication;
@@ -238,6 +241,10 @@ internal sealed partial class Wfs20Handler
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
+        }
+        catch (ResourceAccessDeniedException)
+        {
+            return CreateRefusedTypeResult(context);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -829,15 +836,11 @@ internal sealed partial class Wfs20Handler
             resource, featureElement, cancellationToken, actionSrsName).ConfigureAwait(false);
         var sanitizedAttributes = EditorTrackingBatch.OmitClientValues(resource, payload.Attributes);
 
-        var attributes = _mutationValidator.ValidateAttributes(
+        _ = RequireValidAttributes(_mutationValidator.ValidateAttributes(
             resource,
             sanitizedAttributes,
             ValidationExtensions.AttributeValidationMode.Strict,
-            isUpdate: true);
-        if (!attributes.IsValid)
-        {
-            throw new ArgumentException(attributes.ErrorMessage ?? "Invalid attributes.");
-        }
+            isUpdate: true));
 
         return await CreateTransactionFeatureAsync(
             resource,
@@ -860,33 +863,37 @@ internal sealed partial class Wfs20Handler
         // row here so a property-only WFS-T update cannot clear omitted fields or geometry.
         // Only the submitted changes are checked against the update contract (read-only
         // fields); untouched stored values are carried through unchanged.
-        var sanitizedChanges = EditorTrackingBatch.OmitClientValues(resource, changes.Attributes);
-        var changesResult = _mutationValidator.ValidateAttributes(
+        var sanitizedChanges = UpdateEchoes.Omit(resource, changes.Attributes, existing.Attributes);
+        var validatedChanges = RequireValidAttributes(_mutationValidator.ValidateAttributes(
             resource,
             sanitizedChanges,
             ValidationExtensions.AttributeValidationMode.Strict,
-            isUpdate: true);
-        if (!changesResult.IsValid)
-        {
-            throw new ArgumentException(changesResult.ErrorMessage ?? "Invalid attributes.");
-        }
+            isUpdate: true));
 
-        var mergedAttributes = existing.Attributes.ToBuilder();
-        foreach (var (name, value) in sanitizedChanges)
-        {
-            mergedAttributes[name] = value;
-        }
-
-        var sanitizedMerged = EditorTrackingBatch.OmitClientValues(resource, mergedAttributes.ToImmutable());
-        var updated = await CreateTransactionFeatureAsync(
+        var changed = await CreateTransactionFeatureAsync(
             resource,
             existing.Id,
             changes.GeometrySpecified ? changes.Geometry : existing.Geometry,
-            sanitizedMerged,
+            validatedChanges,
             geometrySupplied: changes.GeometrySpecified,
             cancellationToken).ConfigureAwait(false);
-        return updated with { ReadStateToken = FeatureStateToken.FromReadSnapshot(existing) };
+        return changed with
+        {
+            Attributes = EditorTrackingBatch.OmitClientValues(resource, existing.Attributes.SetItems(changed.Attributes)),
+            ReadStateToken = FeatureStateToken.FromReadSnapshot(existing)
+        };
     }
+
+    // The shared validator authors messages that name the offending field, so the client
+    // sees which value to correct.
+    private static ImmutableDictionary<string, object?> RequireValidAttributes(
+        ValidationResult<ImmutableDictionary<string, object?>> result)
+        => result.IsValid
+            ? result.Value!
+            : throw new WfsTransactionException(
+                "InvalidParameterValue",
+                $"Attribute validation failed: {result.ErrorMessage}",
+                "property");
 
 
     private async Task<Feature> CreateTransactionFeatureAsync(
@@ -912,16 +919,12 @@ internal sealed partial class Wfs20Handler
                 "geometry");
         }
 
-        var attributesResult = _mutationValidator.ValidateAttributes(
+        var validatedAttributes = RequireValidAttributes(_mutationValidator.ValidateAttributes(
             resource,
             attributes,
-            ValidationExtensions.AttributeValidationMode.Strict);
-        if (!attributesResult.IsValid)
-        {
-            throw new ArgumentException(attributesResult.ErrorMessage ?? "Invalid attributes.");
-        }
+            ValidationExtensions.AttributeValidationMode.Strict));
 
-        return Feature.Create(objectId, geometryValidation.Geometry, attributesResult.Value!);
+        return Feature.Create(objectId, geometryValidation.Geometry, validatedAttributes);
     }
 
 
@@ -1323,7 +1326,7 @@ internal sealed partial class Wfs20Handler
         }
 
         // Declared capabilities of the advertised feature type's publication bound every
-        // Transaction action, including on anonymously writable layers (SEC-5).
+        // Transaction action, including on anonymously writable layers.
         var editPublication = ResolveEditCapabilityPublication(descriptor, featureType.Visible);
         var undeclared = LayerValidationHelpers.FindUndeclaredEditCapability(descriptor.Service, editPublication, operation);
         if (undeclared is not null)
@@ -1560,23 +1563,7 @@ internal sealed partial class Wfs20Handler
             return null;
         }
 
-        var rawValue = valueElement.Value.Trim();
-        return field.Type switch
-        {
-            MetadataV2FieldType.Integer or MetadataV2FieldType.BigInteger
-                => long.TryParse(rawValue, NumberStyles.Integer, CultureInfo.InvariantCulture, out var integerValue)
-                    ? integerValue
-                    : rawValue,
-            MetadataV2FieldType.Double or MetadataV2FieldType.Float
-                => double.TryParse(rawValue, NumberStyles.Float, CultureInfo.InvariantCulture, out var numericValue)
-                    ? numericValue
-                    : rawValue,
-            MetadataV2FieldType.Boolean
-                => bool.TryParse(rawValue, out var booleanValue)
-                    ? booleanValue
-                    : rawValue,
-            _ => rawValue
-        };
+        return WfsXsdLexicalValues.Parse(field, valueElement.Value.Trim());
     }
 
 
@@ -1637,6 +1624,11 @@ internal sealed partial class Wfs20Handler
 
         var defaultSrid = resource.ReadSrid() ?? SpatialReference.WGS84.Wkid;
         var geometry = ParseTransactionGeometry(geometryElement, defaultSrid, actionSrsName);
+        if (VertexDimensions.MixesZ(geometry))
+        {
+            throw new ArgumentException(VertexDimensions.MixedZMessage);
+        }
+
         if (geometry.SRID != defaultSrid)
         {
             var coordinates = geometry.Coordinates;
@@ -2337,7 +2329,7 @@ internal sealed partial class Wfs20Handler
 
     private static string GetFirstTransactionError(FeatureEditResult editResult)
     {
-        var results = editResult.CreateResults.Concat(editResult.UpdateResults).Concat(editResult.DeleteResults);
+        var results = editResult.CreateResults.Concat(editResult.UpdateResults).Concat(editResult.DeleteResults).ToList();
         // Preserve the lease refusal when earlier layer edits now report rollback notices.
         return results.FirstOrDefault(result => !result.IsSuccess && result.ErrorCode == StatusCodes.Status423Locked)
             .ErrorMessage
@@ -2390,7 +2382,7 @@ internal sealed partial class Wfs20Handler
                 IsolationLevel.Serializable,
                 cancellationToken).ConfigureAwait(false)
             : null;
-        var pendingAfterHooks = new List<(OgcProtocolEditGate.Target Target, FeatureEditBatch Batch, FeatureEditResult Result)>();
+        var pendingAfterHooks = new List<(ProtocolEditGate.Target Target, FeatureEditBatch Batch, FeatureEditResult Result)>();
 
         var createResultIndexes = new Dictionary<int, int>();
         var updateResultIndexes = new Dictionary<int, int>();

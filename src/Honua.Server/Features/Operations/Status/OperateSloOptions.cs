@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.ComponentModel.DataAnnotations;
+using Microsoft.Extensions.Options;
 
 namespace Honua.Server.Features.Operations.Status;
 
@@ -22,4 +23,30 @@ internal sealed class AvailabilityOptions
 
     [Range(1, 30 * 24 * 60 * 60)]
     public int RollingWindowSeconds { get; set; } = 300;
+}
+
+internal sealed class OperateSloOptionsValidator : IValidateOptions<OperateSloOptions>
+{
+    private const int MaxRollingWindowSeconds = 30 * 24 * 60 * 60;
+
+    public ValidateOptionsResult Validate(string? name, OperateSloOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+
+        var failures = new List<string>();
+        var availability = options.Availability;
+        if (availability.Target is < 0d or > 1d)
+        {
+            failures.Add("Availability.Target must be between 0 and 1.");
+        }
+
+        if (availability.RollingWindowSeconds is < 1 or > MaxRollingWindowSeconds)
+        {
+            failures.Add($"Availability.RollingWindowSeconds must be between 1 and {MaxRollingWindowSeconds}.");
+        }
+
+        return failures.Count == 0
+            ? ValidateOptionsResult.Success
+            : ValidateOptionsResult.Fail(failures);
+    }
 }

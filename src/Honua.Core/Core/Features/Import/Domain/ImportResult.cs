@@ -53,6 +53,8 @@ public sealed record ImportResult
 
     public IReadOnlyList<ImportTypedColumn> TypedColumns { get; init; } = [];
 
+    public string? ReportUrl { get; init; }
+
     public static ImportResult CreateSuccess(
         string tableName,
         SupportedFileFormat format,
@@ -125,8 +127,6 @@ public static class ImportValidationErrorCodes
 
     public const string InvalidGeoJson = "import.geojson_invalid";
 
-    public const string GeoJsonValidationTooLarge = "import.geojson_validation_too_large";
-
     public const string SourceSridRequired = "import.source_srid_required";
 
     public const string SourceSridHeterogeneous = "import.source_srid_heterogeneous";
@@ -142,6 +142,12 @@ public static class ImportValidationErrorCodes
     public const string AddressGeocodeFailed = "import.address_geocode_failed";
 
     public const string AllRowsFailed = "import.all_rows_failed";
+
+    public const string SourceFeatureUnreadable = "import.source_feature_unreadable";
+
+    public const string DuplicateKey = "import.duplicate_key";
+
+    public const string TargetSchemaNotOperational = "import.target_schema_not_operational";
 }
 
 public enum ImportValidationSeverity

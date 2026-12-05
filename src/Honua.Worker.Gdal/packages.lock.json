@@ -1115,7 +1115,7 @@
       },
       "Geospatial.Grpc": {
         "type": "CentralTransitive",
-        "requested": "[1.6.0, )",
+        "requested": "[1.7.0, )",
         "resolved": "1.0.2",
         "contentHash": "kR3TThy8DUzHiL3ad/76gsx+GbqyXse5JWus17CXA/7KPzqFEzAcBjacxsHoDF8J5oZTH6n0vgoU01gv5DwxrQ==",
         "dependencies": {

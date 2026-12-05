@@ -3,15 +3,21 @@
 
 using System.Globalization;
 using Honua.Core.Features.Assets;
+using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Infrastructure.Models;
 using Honua.Server.Features.Assets;
 
 namespace Honua.Server.Features.Tasks;
 
+internal sealed record WorkTaskCreateSupport(
+    WorkTaskFormBinding FormBinding,
+    IConfigurationGenerationSource Generation,
+    WorkTaskRequestPhotoPolicy RequestPhotos);
+
 internal sealed class WorkTaskService(
     IWorkTaskStore store,
     WorkTaskLocator locator,
-    WorkTaskFormBinding formBinding)
+    WorkTaskCreateSupport support)
 {
     private const int DefaultLimit = 50;
     private const int MaxLimit = 500;
@@ -99,6 +105,7 @@ internal sealed class WorkTaskService(
             return AssetCommandHttp.Rejected(context, "commandId", "A JSON body with non-empty commandId and a client-generated taskId is required.");
         }
 
+        var configurationGeneration = await support.Generation.GetGenerationAsync(context.RequestAborted).ConfigureAwait(false);
         var grant = await WorkTaskAccess.RequireAsync(context, body.ServiceId, body.ProfileId).ConfigureAwait(false);
         if (grant.Denied is { } denied)
         {
@@ -107,46 +114,69 @@ internal sealed class WorkTaskService(
 
         var request = body with { ServiceId = grant.ServiceId };
         var actor = AssetCommandHttp.ResolveTaskActor(context);
-        var command = AssetCommandHttp.CreateCommand(
-            context,
-            new CommandSubject(commandId, grant.ServiceId, (WorkTaskAction.Create, taskId)),
-            (request, AssetsJsonContext.Default.WorkTaskCreateRequest));
-        if (await store.FindReceiptAsync(command, context.RequestAborted).ConfigureAwait(false) is { } replay)
-        {
-            return AssetCommandHttp.ToResult(context, replay, StatusCodes.Status201Created);
-        }
-
-        return await CreateValidatedAsync(context, (request, actor, command), grant).ConfigureAwait(false);
-    }
-
-    private async Task<IResult> CreateValidatedAsync(
-        HttpContext context,
-        (WorkTaskCreateRequest Request, WorkTaskActor Actor, AssetCommand Command) creation,
-        AssetServiceGrant grant)
-    {
-        var (request, actor, command) = creation;
         if (!MayCreate(request, actor))
         {
             return ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status403Forbidden, "Only planners may create assigned or non-request tasks.");
         }
 
+        var command = AssetCommandHttp.CreateCommand(
+            context,
+            new CommandSubject(commandId, grant.ServiceId, (WorkTaskAction.Create, taskId)),
+            (request, AssetsJsonContext.Default.WorkTaskCreateRequest));
+        return await ExecuteCreateAsync(context, (request, actor, command, configurationGeneration), grant).ConfigureAwait(false);
+    }
+
+    private async Task<IResult> ExecuteCreateAsync(
+        HttpContext context,
+        (WorkTaskCreateRequest Request, WorkTaskActor Actor, AssetCommand Command, long ConfigurationGeneration) creation,
+        AssetServiceGrant grant)
+    {
+        if (await store.FindReceiptAsync(creation.Command, context.RequestAborted).ConfigureAwait(false) is { } replay)
+        {
+            return AssetCommandHttp.ToResult(context, replay, StatusCodes.Status201Created);
+        }
+
+        var result = await CreateValidatedAsync(context, creation, grant).ConfigureAwait(false);
+        if (result is IStatusCodeHttpResult { StatusCode: StatusCodes.Status400BadRequest } &&
+            await store.FindReceiptAsync(creation.Command, context.RequestAborted).ConfigureAwait(false) is { } committed)
+        {
+            return AssetCommandHttp.ToResult(context, committed, StatusCodes.Status201Created);
+        }
+
+        return result;
+    }
+
+    private async Task<IResult> CreateValidatedAsync(
+        HttpContext context,
+        (WorkTaskCreateRequest Request, WorkTaskActor Actor, AssetCommand Command, long ConfigurationGeneration) creation,
+        AssetServiceGrant grant)
+    {
+        var (request, actor, command, configurationGeneration) = creation;
         if (ValidateCreate(request) is { } invalid)
         {
             return AssetCommandHttp.Rejected(context, [invalid]);
         }
 
+        if (support.RequestPhotos.ValidateCreatePhotoIds(request) is { } photoError)
+        {
+            return AssetCommandHttp.Rejected(context, [photoError]);
+        }
+
         var location = await locator.LocateAsync(request, (context.User, grant.Snapshot!), context.RequestAborted).ConfigureAwait(false);
-        var (form, formError) = await formBinding.PinAsync(request, (grant.Service!, context), context.RequestAborted).ConfigureAwait(false);
+        var (form, formError) = await support.FormBinding.PinAsync(request, (grant.Service!, context), context.RequestAborted).ConfigureAwait(false);
         AssetFieldError[] errors = [.. new[] { location.Error, formError }.OfType<AssetFieldError>()];
         if (errors.Length > 0)
         {
             return AssetCommandHttp.Rejected(context, errors);
         }
 
-        var result = await store.CreateAsync(
-            new WorkTaskDraft(NewTask(request, new WorkTaskPlacement(location, form!), actor), location.Wkb!, location.Srid),
-            command,
-            context.RequestAborted).ConfigureAwait(false);
+        var photoIds = request.RequestPhotoIds ?? [];
+        var draft = new WorkTaskDraft(NewTask(request, new WorkTaskPlacement(location, form!), actor), location.Wkb!, location.Srid)
+        {
+            RequestPhotoIds = photoIds,
+            ConfigurationGeneration = photoIds.Length > 0 ? configurationGeneration : null,
+        };
+        var result = await store.CreateAsync(draft, command, context.RequestAborted).ConfigureAwait(false);
         return AssetCommandHttp.ToResult(context, result, StatusCodes.Status201Created);
     }
 

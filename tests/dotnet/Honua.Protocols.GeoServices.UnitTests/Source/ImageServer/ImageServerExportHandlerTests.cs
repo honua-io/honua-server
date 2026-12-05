@@ -1311,7 +1311,7 @@ public class ImageServerExportHandlerTests
         var result = await _handler.ExportImageAsync(context, 1, request);
 
         var jsonResult = result.Should().BeOfType<JsonHttpResult<ExportImageResponse>>().Which;
-        jsonResult.Value!.Href.Should().Be("/temp/test.png");
+        jsonResult.Value!.Href.Should().Be("http://localhost/temp/test.png");
         jsonResult.Value.Width.Should().Be(256);
         jsonResult.Value.Height.Should().Be(256);
     }

@@ -35,7 +35,8 @@ internal sealed partial class OperationHumanApprovalAuthority
     {
         ValidateGateTarget(operation, gate);
         var target = GateTarget(operation, gate);
-        var verified = await VerifyCapabilityAsync(target, approval, cancellationToken).ConfigureAwait(false);
+        var verified = await VerifyWorkflowCapabilityAsync(new(operation, target), approval, cancellationToken)
+            .ConfigureAwait(false);
         return new CoordinatedReleaseHumanApproval
         {
             Version = CoordinatedReleaseHumanApproval.CurrentVersion,
@@ -47,6 +48,7 @@ internal sealed partial class OperationHumanApprovalAuthority
             Channel = verified.Channel,
             SessionReference = verified.SessionReference,
             CapabilityReference = verified.CapabilityReference,
+            ApproverIsRequester = verified.ApproverIsRequester,
             PlanHash = target.BindingDigest,
             ApprovedAt = verified.ApprovedAt,
         };

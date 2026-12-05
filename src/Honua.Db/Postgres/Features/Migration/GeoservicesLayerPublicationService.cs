@@ -92,12 +92,13 @@ internal sealed partial class GeoservicesLayerPublicationService
                     hasM: false),
             HasZ = layerInfo.HasZ,
             HasM = layerInfo.HasM,
-            Srid = request.TargetSrid,
+            Srid = GeoservicesImportService.ResolveTargetSrid(request.TargetSrid, layerInfo),
             PrimaryKey = FieldNames.ObjectId,
             GlobalIdField = ResolveImportedGlobalIdField(layerInfo, columnMap),
             SupportsAttachments = supportsAttachments,
             Fields = [],
             ServiceName = request.ServiceName,
+            PreferredServiceLayerIndex = layerInfo.Id >= 0 ? layerInfo.Id : null,
             PublicName = request.Target?.PublicName,
             FolderId = request.Target is { } target ? new(target.FolderId) : default,
             Namespace = request.Target?.Namespace,
@@ -129,6 +130,7 @@ internal sealed partial class GeoservicesLayerPublicationService
                     publishRequest,
                     cancellationToken)
                 .ConfigureAwait(false);
+            WarnWhenSourceLayerIdNotKept(layerInfo, published, warnings);
 
             await TryAttachLayerStyleAsync(
                     published,
@@ -387,6 +389,16 @@ internal sealed partial class GeoservicesLayerPublicationService
             "ESRIGEOMETRYENVELOPE" => MetadataV2GeometryType.Polygon,
             _ => MetadataV2GeometryType.None
         };
+    }
+
+    private static void WarnWhenSourceLayerIdNotKept(
+        GeoservicesLayerInfo layerInfo, PublishedLayerSummary published, List<string> warnings)
+    {
+        if (layerInfo.Id >= 0 && published.ServiceLayerIndex is { } index && index != layerInfo.Id)
+        {
+            warnings.Add(
+                $"Source layer {layerInfo.Id} was published as layer {index} because Service '{published.ServiceName}' already uses layer {layerInfo.Id}.");
+        }
     }
 
     private static partial class Log

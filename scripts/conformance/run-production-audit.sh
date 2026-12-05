@@ -218,7 +218,7 @@ run_architecture_agent() {
             "dotnet test tests/dotnet/Honua.Architecture.SourceTests/Honua.Architecture.SourceTests.csproj --configuration Release --logger \"trx;LogFileName=source-architecture-tests.trx\"" || return $?
 
         run_check "architecture" "1" "aot-publish" "required" \
-            "dotnet publish src/Honua.Server/Honua.Server.csproj --configuration Release --runtime linux-x64 --self-contained -p:PublishAot=true -p:HonuaSkipAdminClientForAotVerification=true -p:StripSymbols=true -o \"$OUTPUT_DIR/aot-publish\"" || return $?
+            "dotnet publish src/Honua.Server/Honua.Server.csproj --configuration Release --runtime linux-x64 --self-contained -p:PublishAot=true -p:HonuaStoreProfile=postgis -p:HonuaUbuntuRuntimePublish=true -p:HonuaBuildProfile=full -p:HonuaUseSkiaNoDependencies=true -p:HonuaProtocolProfile=all -p:InvariantGlobalization=true -p:StripSymbols=true -o \"$OUTPUT_DIR/aot-publish\"" || return $?
     fi
 
     if phase_selected "3"; then

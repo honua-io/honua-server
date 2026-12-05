@@ -64,7 +64,7 @@ public sealed class AgentProposalReplayIntegrationTests : IAsyncLifetime
     private const string Tenant = "public";
     private const string ServiceName = "test";
 
-    private readonly WebAppFixture _fixture = new WebAppFixture().WithProductionJobSubstrate();
+    private readonly WebAppFixture _fixture = new WebAppFixture().WithProductionJobSubstrate().UsePrivateDatabase();
     private readonly AdminAuthEndpointsTests.StubHttpClientFactory _identity = AdminAuthEndpointsTests.CreateStubFactory();
     private HumanApprovalHttpClient _approver = null!;
     private IOperationProposalStore _proposals = null!;

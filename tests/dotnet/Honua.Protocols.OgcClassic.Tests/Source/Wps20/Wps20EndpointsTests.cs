@@ -344,7 +344,7 @@ public sealed class Wps20EndpointsTests : IClassFixture<Wps20EndpointsTests.Fixt
         submittedPlan!.Steps.Single().Inputs["value"].Should().Be("aloha");
     }
 
-    [Theory]
+    [IntegrationTheory]
     [InlineData("OTHER", "2.0.0", "service")]
     [InlineData("WPS", "1.0.0", "version")]
     [Operation(Operations.ContractTesting)]
@@ -359,7 +359,7 @@ public sealed class Wps20EndpointsTests : IClassFixture<Wps20EndpointsTests.Fixt
         xml.Should().Contain($"locator=\"{locator}\"");
     }
 
-    [Theory]
+    [IntegrationTheory]
     [InlineData("OTHER", "2.0.0", "service")]
     [InlineData("WPS", "2.0.2", "version")]
     [Operation(Operations.ContractTesting)]
@@ -604,7 +604,7 @@ public sealed class Wps20EndpointsTests : IClassFixture<Wps20EndpointsTests.Fixt
             Arg.Any<CancellationToken>());
     }
 
-    [Fact]
+    [IntegrationTest]
     [Operation(Operations.SecurityTesting)]
     public void ConformanceEcho_FlagOutsideTestEnvironment_RemainsDisabled()
     {
@@ -638,7 +638,7 @@ public sealed class Wps20EndpointsTests : IClassFixture<Wps20EndpointsTests.Fixt
         all.Should().Contain("honua.cite.echo").And.Contain("geometry.buffer");
     }
 
-    [Theory]
+    [IntegrationTheory]
     [InlineData("document")]
     [InlineData("raw")]
     [Operation(Operations.ProcessExecution)]
@@ -798,7 +798,7 @@ public sealed class Wps20EndpointsTests : IClassFixture<Wps20EndpointsTests.Fixt
         content.Should().Contain("public HTTPS URL");
     }
 
-    [Theory]
+    [IntegrationTheory]
     [InlineData("<wps:Output id='literalOutput' transmission='value'/><wps:Output id='literalOutput' transmission='value'/>")]
     [InlineData("<wps:Output id='literalOutput' transmission='invalid'/>")]
     [InlineData("<wps:Output id='complexOutput' transmission='value'/>")]
@@ -816,7 +816,7 @@ public sealed class Wps20EndpointsTests : IClassFixture<Wps20EndpointsTests.Fixt
         content.Should().Contain("ExceptionReport").And.Contain("locator=\"output\"");
     }
 
-    [Theory]
+    [IntegrationTheory]
     [InlineData("invalidOutput", "value", "sync", "document", "output")]
     [InlineData("literalOutput", "invalid", "sync", "document", "output")]
     [InlineData("literalOutput", "value", "auto", "document", "mode")]
@@ -859,7 +859,7 @@ public sealed class Wps20EndpointsTests : IClassFixture<Wps20EndpointsTests.Fixt
         content.Should().Contain("ExceptionReport").And.Contain("could not be resolved");
     }
 
-    [Theory]
+    [IntegrationTheory]
     [InlineData("sync", "document", "value")]
     [InlineData("auto", "document", "value")]
     [InlineData("async", "raw", "value")]

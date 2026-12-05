@@ -91,7 +91,7 @@ internal static partial class FeatureServerEndpoints
                 DestinationLayerId = destination.LayerId,
                 OriginPrimaryKey = originPrimaryKey,
                 OriginForeignKey = originForeignKey,
-                DestinationPrimaryKey = destination.Resource.SchemaFields
+                DestinationPrimaryKey = destination.Resource.VisibleSchemaFields()
                     .FirstOrDefault(field => field.SemanticRoles.Any(semanticRole =>
                         semanticRole.Equals("id.primary", StringComparison.OrdinalIgnoreCase)))?.Name
                     ?? GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(destination.Resource),

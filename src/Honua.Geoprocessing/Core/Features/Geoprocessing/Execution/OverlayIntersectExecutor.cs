@@ -27,6 +27,7 @@ internal sealed class OverlayIntersectExecutor(
         var opts = _options.CurrentValue;
         var overlayLayer = await OverlayExecutorSupport.ReadLayerAsync(
             inputs, "overlay", opts.MaxArtifactBytes, opts.OutputRootDirectory, context, cancellationToken).ConfigureAwait(false);
+        OverlayExecutorSupport.AlignToInputSrid(overlayLayer, source);
         var index = BuildIndex(overlayLayer, cancellationToken);
 
         var output = new List<IFeature>();
@@ -47,8 +48,8 @@ internal sealed class OverlayIntersectExecutor(
                     continue;
                 }
 
-                var piece = geometry.Intersection(other);
-                if (piece is null || piece.IsEmpty)
+                var piece = OverlayExecutorSupport.OverlayIntersection(geometry, other);
+                if (piece is null)
                 {
                     continue;
                 }

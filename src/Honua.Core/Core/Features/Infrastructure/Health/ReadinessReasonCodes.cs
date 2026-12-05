@@ -28,4 +28,6 @@ public static class ReadinessReasonCodes
     public const string AlertEvaluationStalled = "alert-evaluation-stalled";
 
     public const string GeoprocessingOutputStoreAttestationUnavailable = "gp-output-store-attestation-unavailable";
+
+    public const string LicenseUnavailable = "license-unavailable";
 }

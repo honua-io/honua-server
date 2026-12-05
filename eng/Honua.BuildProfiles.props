@@ -27,8 +27,10 @@
   <PropertyGroup>
     <HonuaIncludeAws Condition="'$(HonuaIncludeAws)' == ''">true</HonuaIncludeAws>
     <HonuaIncludeAzure Condition="'$(HonuaIncludeAzure)' == ''">true</HonuaIncludeAzure>
+    <!-- Oracle.ManagedDataAccess.Core ships under Oracle FUTC (proprietary). Keep Honua.Oracle
+         opt-in so default builds and shipped images carry zero proprietary Oracle assemblies. -->
     <HonuaIncludeOracle Condition="'$(HonuaSkipOracleForAotVerification)' == 'true'">false</HonuaIncludeOracle>
-    <HonuaIncludeOracle Condition="'$(HonuaIncludeOracle)' == ''">true</HonuaIncludeOracle>
+    <HonuaIncludeOracle Condition="'$(HonuaIncludeOracle)' == ''">false</HonuaIncludeOracle>
     <HonuaIncludeSnowflake Condition="'$(HonuaSkipSnowflakeForAotVerification)' == 'true'">false</HonuaIncludeSnowflake>
     <HonuaIncludeSnowflake Condition="'$(HonuaIncludeSnowflake)' == ''">true</HonuaIncludeSnowflake>
     <HonuaIncludeEventBrokers Condition="'$(HonuaIncludeEventBrokers)' == ''">true</HonuaIncludeEventBrokers>

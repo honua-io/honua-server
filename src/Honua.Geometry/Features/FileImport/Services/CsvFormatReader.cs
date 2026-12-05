@@ -18,6 +18,7 @@ using Honua.Core.Features.Migration.Services;
 using Honua.Core.Features.FileImport.Abstractions;
 using Honua.Core.Features.FileImport.Domain;
 using Honua.Core.Features.FileImport.Services;
+using Honua.Core.Features.Shared.Services;
 
 namespace Honua.Core.Features.FileImport.Services;
 
@@ -25,6 +26,7 @@ internal static class CsvFormatReader
 {
     internal const int MaxRecordSizeBytes = 10 * 1024 * 1024;
     private const int DelimiterProbeRecordCount = 5;
+    private const int WorldGeodeticSrid = 4326;
     private static readonly char[] _candidateDelimiters = [',', '\t', ';', '|'];
     private static readonly FrozenSet<string> _wktColumnNames = new[]
         {
@@ -100,7 +102,7 @@ internal static class CsvFormatReader
             return null;
         }
 
-        var delimiter = DetectDelimiter(sampleRecords);
+        var delimiter = TakeDeclaredDelimiter(sampleRecords) ?? DetectDelimiter(sampleRecords);
         var headers = NormalizeHeaders(ParseCsvRecord(sampleRecords[0], delimiter));
         var mapping = BuildMapping(headers, options: null);
         if (!mapping.WktIndex.HasValue)
@@ -137,16 +139,20 @@ internal static class CsvFormatReader
         CsvImportOptions? options,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true, leaveOpen: true);
+        var encoding = await CsvTextEncoding.ResolveAsync(stream, options?.Encoding, cancellationToken).ConfigureAwait(false);
+        diagnostics?.RecordEncoding(encoding);
+        using var reader = new StreamReader(stream, encoding.Encoding, detectEncodingFromByteOrderMarks: true, leaveOpen: true);
         var lineReader = new BoundedTextLineReader(reader, MaxRecordSizeBytes);
 
         string[]? headers = null;
         CsvColumnMapping mapping = default;
-        var geometryFactory = new GeometryFactory(new PrecisionModel(), 4326);
+        var geometryFactory = new GeometryFactory(new PrecisionModel(), options?.CoordinateColumnSrid ?? WorldGeodeticSrid);
+        var geocodedPointFactory = new GeometryFactory(new PrecisionModel(), WorldGeodeticSrid);
         var wktReader = new WKTReader();
         var wkbReader = GeometryValueParser.CreateWkbReader();
         var sampleRecords = await ReadSampleRecordsAsync(lineReader, cancellationToken);
-        var delimiter = delimiterOverride ?? DetectDelimiter(sampleRecords);
+        var declaredDelimiter = TakeDeclaredDelimiter(sampleRecords);
+        var delimiter = delimiterOverride ?? declaredDelimiter ?? DetectDelimiter(sampleRecords);
         var dataRowNumber = 0;
         var geocodedRows = 0;
 
@@ -216,7 +222,7 @@ internal static class CsvFormatReader
                 return;
             }
 
-            feature.Geometry = geometryFactory.CreatePoint(new Coordinate(resolved.Longitude, resolved.Latitude));
+            feature.Geometry = geocodedPointFactory.CreatePoint(new Coordinate(resolved.Longitude, resolved.Latitude));
         }
 
         foreach (var sampleRecord in sampleRecords)
@@ -283,7 +289,7 @@ internal static class CsvFormatReader
                 continue;
             }
 
-            attributes.Add(headers[i], value);
+            attributes.Add(headers[i], CsvFieldFormatter.RemoveFormulaGuard(value));
         }
 
         var geometry = ParseGeometry(
@@ -604,6 +610,20 @@ internal static class CsvFormatReader
         return sampleRecords;
     }
 
+    // Excel writes "sep=;" as the first line when the list separator is not a comma; it is not a header.
+    private static char? TakeDeclaredDelimiter(List<string> sampleRecords)
+    {
+        if (sampleRecords.Count == 0
+            || sampleRecords[0].TrimStart('\uFEFF').TrimEnd('\r', '\n') is not { Length: 5 } first
+            || !first.StartsWith("sep=", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        sampleRecords.RemoveAt(0);
+        return first[4];
+    }
+
     private static char DetectDelimiter(List<string> sampleRecords)
     {
         if (sampleRecords.Count == 0)
@@ -914,6 +934,11 @@ internal sealed class CsvGeometryDiagnostics
     public void RecordExtraFields() => ExtraFieldRows++;
 
     public void RecordUnparseableGeometry() => UnparseableGeometryRows++;
+
+    // Set when the text was not valid UTF-8, had no byte order mark and no encoding option, and was read in this encoding.
+    public string? FallbackEncodingName { get; private set; }
+
+    public void RecordEncoding(ImportTextEncodingChoice choice) => FallbackEncodingName = choice.FallbackEncodingName;
 
     public int GeocodeFailureCount { get; private set; }
 

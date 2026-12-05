@@ -19,6 +19,8 @@ public sealed class TestMetadataV2GraphProvider : IMetadataV2GraphStore
     private MetadataV2GraphSnapshot _baseline;
     private MetadataV2Graph? _activateAfterNextRead;
 
+    public bool ValidatesSaves { get; set; }
+
     public TestMetadataV2GraphProvider(MetadataV2Graph graph, string? etag = null)
     {
         ArgumentNullException.ThrowIfNull(graph);
@@ -101,6 +103,11 @@ public sealed class TestMetadataV2GraphProvider : IMetadataV2GraphStore
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(graph);
+        if (ValidatesSaves && MetadataV2GraphValidator.Validate(graph) is { IsValid: false } validation)
+        {
+            throw new MetadataV2GraphValidationException(validation.Errors);
+        }
+
         var current = CurrentSnapshot();
         if (expectedEtag is not null &&
             !string.Equals(expectedEtag, current.Etag, StringComparison.Ordinal))
@@ -250,13 +257,24 @@ public sealed class TestMetadataV2GraphBuilder
     public TestMetadataV2GraphBuilder WithOwnerEditPolicy(string resourceId, MetadataV2OwnerEditPolicy policy)
     {
         ArgumentNullException.ThrowIfNull(policy);
+        return ReplaceResource(resourceId, resource => resource with { OwnerEditPolicy = policy });
+    }
+
+    public TestMetadataV2GraphBuilder WithEditing(string resourceId, MetadataV2ObjectEditing editing)
+    {
+        ArgumentNullException.ThrowIfNull(editing);
+        return ReplaceResource(resourceId, resource => resource with { Editing = editing });
+    }
+
+    private TestMetadataV2GraphBuilder ReplaceResource(string resourceId, Func<MetadataV2Object, MetadataV2Object> change)
+    {
         var index = _resources.FindIndex(resource => resource.Metadata.Id == resourceId);
         if (index < 0)
         {
             throw new ArgumentException($"Resource '{resourceId}' was not added.", nameof(resourceId));
         }
 
-        _resources[index] = _resources[index] with { OwnerEditPolicy = policy };
+        _resources[index] = change(_resources[index]);
         return this;
     }
 

@@ -134,6 +134,8 @@ internal static class McpToolOutputSchemas
                     successOverlapProperties[propertyName]?.DeepClone() ?? new JsonObject();
             }
 
+            allowedSuccessProperties["dataTrust"] ??= new JsonObject { ["type"] = "string" };
+            successProperties["dataTrust"] ??= new JsonObject { ["type"] = "string" };
             successBranch["properties"] = allowedSuccessProperties;
             successBranch["additionalProperties"] = false;
         }
@@ -244,10 +246,13 @@ internal static class McpToolOutputSchemas
         """);
 
     public static readonly JsonElement ExecuteOutputSchema = Parse(
-        """
+        $$"""
         {
           "type": "object",
-          "required": ["jobId", "status", "createdAt", "resourceUri"],
+          "oneOf": [
+            { "required": ["jobId", "status", "createdAt", "resourceUri"] },
+            {{McpApprovalProposals.ProposalSchemaBranch}}
+          ],
           "properties": {
             "jobId": { "type": "string" },
             "status": { "type": "string" },
@@ -255,20 +260,25 @@ internal static class McpToolOutputSchemas
             "resourceUri": {
               "type": "string",
               "description": "Job resource URI."
-            }
+            },
+            {{McpApprovalProposals.ProposalSchemaProperties}}
           }
         }
         """);
 
     public static readonly JsonElement CancelJobOutputSchema = Parse(
-        """
+        $$"""
         {
           "type": "object",
-          "required": ["jobId", "status", "cancellationRequested"],
+          "oneOf": [
+            { "required": ["jobId", "status", "cancellationRequested"] },
+            {{McpApprovalProposals.ProposalSchemaBranch}}
+          ],
           "properties": {
             "jobId": { "type": "string" },
             "status": { "type": "string" },
-            "cancellationRequested": { "type": "boolean" }
+            "cancellationRequested": { "type": "boolean" },
+            {{McpApprovalProposals.ProposalSchemaProperties}}
           }
         }
         """);
@@ -578,11 +588,15 @@ internal static class McpToolOutputSchemas
         """);
 
     public static readonly JsonElement IngestJobArtifactOutputSchema = Parse(
-        """
+        $$"""
         {
           "type": "object",
-          "required": ["success", "intentId", "datasetName", "rowCount"],
+          "oneOf": [
+            { "required": ["success", "intentId", "datasetName", "rowCount"] },
+            {{McpApprovalProposals.ProposalSchemaBranch}}
+          ],
           "properties": {
+            {{McpApprovalProposals.ProposalSchemaProperties}},
             "success": { "type": "boolean" },
             "intentId": { "type": "string" },
             "datasetName": { "type": "string" },
@@ -603,11 +617,15 @@ internal static class McpToolOutputSchemas
         """);
 
     public static readonly JsonElement IngestDatasetOutputSchema = Parse(
-        """
+        $$"""
         {
           "type": "object",
-          "required": ["success", "datasetName", "rowCount"],
+          "oneOf": [
+            { "required": ["success", "datasetName", "rowCount"] },
+            {{McpApprovalProposals.ProposalSchemaBranch}}
+          ],
           "properties": {
+            {{McpApprovalProposals.ProposalSchemaProperties}},
             "success": { "type": "boolean" },
             "datasetName": { "type": "string" },
             "rowCount": { "type": "integer" },

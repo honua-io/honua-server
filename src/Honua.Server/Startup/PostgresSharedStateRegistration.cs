@@ -27,6 +27,7 @@ using Honua.Server.Features.Infrastructure.McpSessions;
 using Honua.Server.Features.Realtime;
 using Honua.Server.Features.Studio.Drafts;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
 using Npgsql;
 
 namespace Honua.Server.Startup;
@@ -43,8 +44,8 @@ internal static class PostgresSharedStateRegistration
         ArgumentNullException.ThrowIfNull(configuration);
 
         services.AddOptions<ControlPlaneRetentionOptions>()
-            .Bind(configuration.GetSection(ControlPlaneRetentionOptions.SectionName))
-            .ValidateDataAnnotations();
+            .Bind(configuration.GetSection(ControlPlaneRetentionOptions.SectionName));
+        services.AddSingleton<IValidateOptions<ControlPlaneRetentionOptions>, ControlPlaneRetentionOptionsValidator>();
         services.AddOptions<JobStoreOptions>();
         services.AddPostgresConfigurationStores();
         services.TryAddSingleton(provider => new JobStoreDatabase(

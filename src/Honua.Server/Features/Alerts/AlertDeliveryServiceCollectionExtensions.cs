@@ -4,6 +4,7 @@
 using Honua.Core.Features.Alerts.Abstractions;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.Infrastructure.Resilience;
+using Honua.Core.Features.Infrastructure.Validation;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Honua.Alerts;
@@ -19,22 +20,22 @@ internal static class AlertDeliveryServiceCollectionExtensions
             "alerts-webhook",
             "alerts-webhook",
             HttpResiliencePolicies.FastApiDefaults,
-            configureHandler: static () => Honua.Infrastructure.Events.WebhookDeliveryHelper.CreatePinnedDnsHttpMessageHandler());
+            configureHandler: static () => PinnedDnsConnector.CreatePinnedDnsHttpMessageHandler(Honua.Infrastructure.Events.WebhookDeliveryHelper.PinnedDnsOptions));
         services.AddResilientHttpClient(
             "alerts-digest",
             "alerts-digest",
             HttpResiliencePolicies.FastApiDefaults,
-            configureHandler: static () => Honua.Infrastructure.Events.WebhookDeliveryHelper.CreatePinnedDnsHttpMessageHandler());
+            configureHandler: static () => PinnedDnsConnector.CreatePinnedDnsHttpMessageHandler(Honua.Infrastructure.Events.WebhookDeliveryHelper.PinnedDnsOptions));
         services.AddResilientHttpClient(
             "alerts-slack",
             "alerts-slack",
             HttpResiliencePolicies.FastApiDefaults,
-            configureHandler: static () => Honua.Infrastructure.Events.WebhookDeliveryHelper.CreatePinnedDnsHttpMessageHandler());
+            configureHandler: static () => PinnedDnsConnector.CreatePinnedDnsHttpMessageHandler(Honua.Infrastructure.Events.WebhookDeliveryHelper.PinnedDnsOptions));
         services.AddResilientHttpClient(
             "alerts-teams",
             "alerts-teams",
             HttpResiliencePolicies.FastApiDefaults,
-            configureHandler: static () => Honua.Infrastructure.Events.WebhookDeliveryHelper.CreatePinnedDnsHttpMessageHandler());
+            configureHandler: static () => PinnedDnsConnector.CreatePinnedDnsHttpMessageHandler(Honua.Infrastructure.Events.WebhookDeliveryHelper.PinnedDnsOptions));
 
         // Single outbound-destination guard shared by every HTTP alert sink, so the SSRF check and
         // its retryable/non-retryable classification are implemented once.

@@ -193,6 +193,7 @@ internal static partial class AdminLayerAuthoringEndpoints
             StorageCrsCoordinateEpoch = request.ClearStorageCrsCoordinateEpoch
                 ? null : request.StorageCrsCoordinateEpoch ?? current.StorageCrsCoordinateEpoch
         };
+        EnsureRecordedStorageCrsKept(current.StorageCrs, spatial.StorageCrs);
         if (spatial.SpatialReference is { } reference && reference.ResolveSrid() is not > 0)
             throw new LayerConfigurationValidationException("The spatial reference must resolve to a positive SRID.");
         if (spatial.SupportedCrs.Any(crs => crs is null || crs.ResolveSrid() is not > 0) ||
@@ -201,6 +202,16 @@ internal static partial class AdminLayerAuthoringEndpoints
         if (spatial.StorageCrsCoordinateEpoch is { } epoch && (!double.IsFinite(epoch) || epoch < 0))
             throw new LayerConfigurationValidationException("The coordinate epoch must be finite and nonnegative.");
         return resource with { Spatial = spatial };
+    }
+
+    private static void EnsureRecordedStorageCrsKept(MetadataV2SpatialReference? recorded, MetadataV2SpatialReference? requested)
+    {
+        var recordedSrid = recorded?.ResolveSrid();
+        if (recordedSrid is not > 0 || requested?.ResolveSrid() == recordedSrid)
+            return;
+        throw new LayerConfigurationValidationException(
+            "The storage CRS records the SRID the layer's geometry is stored in, and spatial filters are built in it, "
+            + "so it cannot be cleared or changed here. To change it, reproject or re-import the data.");
     }
 
     private static IResult DisplayResponse(int storageLayerId, MetadataV2Object resource)

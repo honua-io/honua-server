@@ -65,8 +65,8 @@ change in cloud storage invalidates the cached IFD and refreshes metadata automa
 
 Imported rasters can be deleted (`DELETE /api/v1/admin/import/raster/{rasterId}`) and have their descriptive metadata updated (`PATCH /api/v1/admin/import/raster/{rasterId}` — `name`/`description`/`acquisitionDate`); cloud-registered COGs use `DELETE /api/v1/admin/cloud-rasters/{id}`. These admin operations are the canonical equivalents of GeoServices REST ImageServer's `deleteRasters`/`updateRaster` — see the [ImageServer admin-op mapping](../compatibility/imageserver-admin-mapping.md).
 
-Cloud COG `layerId` is the service-local publication index, not the backing storage layer ID.
-It must identify one routable publication across the catalog; colliding indexes fail closed.
+Cloud COG `layerId` is the storage layer ID of the published raster, not its service layer index; a service layer index is rejected with `400`.
+The storage layer must resolve to one publication (its single image layer, or its only publication when it has no image layer); otherwise registration returns `404` and existing registrations stop serving.
 COG is a 2026.1 GA target through the documented direct tile workflow.
 Separately, the COG artifact publication service requests `RasterFormat.COG` from
 the raster store, publishes the result to file storage, and exposes authorized

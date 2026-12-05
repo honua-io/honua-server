@@ -53,7 +53,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
 
     private string BuildSmallintTypeGuard(SmallintComparison comparison, bool lockRelation)
     {
-        var column = ValidateAndQuoteIdentifier(comparison.FieldName);
+        var column = QuoteFieldColumn(comparison.FieldName);
         var typedValue = lockRelation
             ? $"(SELECT {column} FROM {_qualifiedTableName} LIMIT 0)"
             : $"(NULL::{_qualifiedTableName}).{column}";
@@ -122,7 +122,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         var sql = BuildFeatureSelect(query, probeLimit);
         var ownership = options.BorrowedConnection is null ? ConnectionOwnership.Owned : ConnectionOwnership.Borrowed;
         var lease = options.BorrowedConnection ?? await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-        var session = new FeatureReadSession(lease, ownership);
+        var session = new FeatureReadSession(lease, ownership) { ReadsDistinctRows = query.Distinct };
         try
         {
             var connection = session.Connection;
@@ -201,31 +201,93 @@ internal sealed partial class PostgresStorageMappedFeatureReader
                     }
 
                     session.NativeAttributes = BindNativeAttributeDecoder(sql, session.Reader!);
+                    RecordStorageMappedSelectHealIfRetried(attempt);
                     return session;
                 }
                 catch (PostgresException exception) when (
-                    attempt == 0 && sql.NativeAttributeNames.Length > 0 &&
-                    connection.Transaction is null && System.Transactions.Transaction.Current is null &&
-                    !cancellationToken.IsCancellationRequested && IsNativeCachedResultTypeChange(exception))
+                    attempt == 0 && !cancellationToken.IsCancellationRequested &&
+                    CanHealStorageMappedSelect(connection, exception))
                 {
-                    // This exact top-level revalidation error occurs before the feature
-                    // executor starts. Npgsql invalidates the rejected prepared statement.
-                    // Finish the implicit rollback before one stable-JSON retry on the same
-                    // lease and already secured query; never replay a nested function error,
-                    // a caller's transaction, cancellation or an exposed feature row.
-                    await session.DisposeQueryAsync().ConfigureAwait(false);
-                    cancellationToken.ThrowIfCancellationRequested();
-                    sql = BuildFeatureSelectCore(query, probeLimit, comparison: null, projection: FeatureSelectProjection.Json);
+                    var retrySpec = new StorageMappedHealRetrySpec { Sql = sql, Query = query, ProbeLimit = probeLimit };
+                    sql = await RecoverFromCachedResultTypeChangeAsync(session, retrySpec, cancellationToken).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (attempt > 0 && ex is not OutOfMemoryException)
+                {
+                    Honua.Db.Postgres.Features.Infrastructure.Caching.PostgresCachedPlanHealer.RecordHealOutcome("storage_mapped_select", "retry_failed");
+                    throw;
                 }
             }
         }
-        catch
+        catch (Exception exception)
         {
             // Initialization owns every partial resource until it returns the session.
             // Failures, including cancellation before the verdict, release the full lease.
-            await session.DisposeAsync().ConfigureAwait(false);
+            await ReleaseFailedSessionAsync(session, exception, cancellationToken).ConfigureAwait(false);
             throw;
         }
+    }
+
+    // The drift check reads the catalogs on the session's own connection before the lease is returned.
+    private async Task ReleaseFailedSessionAsync(FeatureReadSession session, Exception failure, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await session.DisposeQueryAsync().ConfigureAwait(false);
+            if (failure is PostgresException postgres)
+            {
+                var probe = new SchemaDriftProbe(session.Connection.Connection, session.Connection.Transaction);
+                await ThrowIfSchemaDriftAsync(postgres, probe, cancellationToken).ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            await session.DisposeAsync().ConfigureAwait(false);
+        }
+    }
+
+    private sealed class StorageMappedHealRetrySpec
+    {
+        public required SqlBuilder Sql { get; init; }
+        public required FeatureQuery Query { get; init; }
+        public required bool ProbeLimit { get; init; }
+    }
+
+    private static void RecordStorageMappedSelectHealIfRetried(int attempt)
+    {
+        if (attempt > 0)
+        {
+            Honua.Db.Postgres.Features.Infrastructure.Caching.PostgresCachedPlanHealer.RecordHealOutcome(
+                "storage_mapped_select",
+                "healed");
+        }
+    }
+
+    private static bool CanHealStorageMappedSelect(NpgsqlConnectionLease connection, PostgresException exception)
+        => connection.Transaction is null &&
+           System.Transactions.Transaction.Current is null &&
+           IsNativeCachedResultTypeChange(exception);
+
+    private async Task<SqlBuilder> RecoverFromCachedResultTypeChangeAsync(
+        FeatureReadSession session,
+        StorageMappedHealRetrySpec spec,
+        CancellationToken cancellationToken)
+    {
+        await session.DisposeQueryAsync().ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        Honua.Db.Postgres.Features.Infrastructure.Caching.PostgresCachedPlanHealer.HealConnection(
+            session.Connection.Connection,
+            _planHealContext,
+            "storage_mapped_select");
+        if (spec.Sql.NativeAttributeNames.Length > 0)
+        {
+            return BuildFeatureSelectCore(
+                spec.Query,
+                spec.ProbeLimit,
+                comparison: null,
+                projection: FeatureSelectProjection.Json);
+        }
+
+        return spec.Sql;
     }
 
     private sealed class FeatureReadSession(
@@ -237,6 +299,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         public NpgsqlBatch? Batch { get; set; }
         public NpgsqlDataReader? Reader { get; set; }
         public NativeAttributeDecoder? NativeAttributes { get; set; }
+        public bool ReadsDistinctRows { get; init; }
 
         public async ValueTask DisposeQueryAsync()
         {

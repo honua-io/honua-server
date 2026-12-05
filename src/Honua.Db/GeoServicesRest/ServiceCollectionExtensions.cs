@@ -5,6 +5,7 @@ using Honua.Db.GeoServicesRest.Features.FeatureStore;
 using Honua.Db.GeoServicesRest.Features.FeatureStore.Services;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.Infrastructure.Resilience;
+using Honua.Core.Features.Infrastructure.Validation;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -37,7 +38,7 @@ public static class ServiceCollectionExtensions
         services
             .AddHttpClient<IGeoServicesRestFeatureClient, GeoServicesRestFeatureClient>(GeoServicesRestServiceClientName.Default)
             .ConfigurePrimaryHttpMessageHandler(
-                static () => GeoServicesRestOutboundGuard.CreatePinnedDnsHttpMessageHandler())
+                static () => PinnedDnsConnector.CreatePinnedDnsHttpMessageHandler(GeoServicesRestOutboundGuard.PinnedDnsOptions))
             .ConfigureHttpClient(static client => client.Timeout = TimeSpan.FromSeconds(30))
             .AddHttpResiliencePolicy("arcgis-rest");
 

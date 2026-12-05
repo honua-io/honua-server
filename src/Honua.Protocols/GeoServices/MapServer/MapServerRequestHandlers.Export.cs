@@ -4,10 +4,12 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
@@ -254,7 +256,7 @@ internal static partial class MapServerEndpoints
                 context,
                 publishedLayers.Select(static layer => layer.Resource),
                 service,
-                AuthorizationOperation.Export,
+                AuthorizationOperation.Query,
                 cancellationToken).ConfigureAwait(false);
             var accessError = access.RequireAny(publishedLayers.Select(static layer => layer.Resource));
             if (accessError != null)
@@ -351,7 +353,6 @@ internal static partial class MapServerEndpoints
                 imageHeight,
                 cancellationToken).ConfigureAwait(false);
 
-            var featureReader = context.RequestServices.GetRequiredService<IFeatureReader>();
             var styleCatalog = context.RequestServices.GetRequiredService<ILayerStyleCatalog>();
             var geoServicesStyleConverter = context.RequestServices.GetRequiredService<IGeoServicesStyleConverter>();
             var filterExpressionService = context.RequestServices.GetRequiredService<IFilterExpressionService>();
@@ -378,7 +379,7 @@ internal static partial class MapServerEndpoints
 
             var transform = SkiaMapRenderer.BuildTransform(renderExtent, imageWidth, imageHeight);
 
-            foreach (var renderLayer in renderLayers)
+            foreach (var renderLayer in MapServerPaintOrder.BottomFirst(renderLayers))
             {
                 cancellationToken.ThrowIfCancellationRequested();
 
@@ -463,35 +464,23 @@ internal static partial class MapServerEndpoints
                     sqlFilter,
                     stableOrderField: stableOrderField?.Name ?? GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(resource),
                     stableOrderFieldType: stableOrderField?.Type);
-                var geometryType = resource.ReadGeometryType();
-
-                var renderedPointCount = await TryRenderAllRasterPointPagesAsync(
-                    canvas,
-                    featureReader,
-                    layer.StorageLayerId,
-                    geometryType,
-                    stylePlan,
-                    featureQuery,
-                    renderExtent,
-                    imageWidth,
-                    imageHeight,
-                    transform,
+                totalFeatureCount += await DrawAllLayerFeaturesAsync(
+                    new RasterLayerDraw
+                    {
+                        Canvas = canvas,
+                        Reader = await LayerFeatureReaders.ResolveAsync(
+                            context.RequestServices, layer.ToServiceLayer(service, snapshot), cancellationToken).ConfigureAwait(false),
+                        LayerId = layer.StorageLayerId,
+                        GeometryType = resource.ReadGeometryType(),
+                        StylePlan = stylePlan,
+                        Query = featureQuery,
+                        Extent = renderExtent,
+                        ImageWidth = imageWidth,
+                        ImageHeight = imageHeight,
+                        Transform = transform,
+                        Zoom = renderZoom
+                    },
                     cancellationToken).ConfigureAwait(false);
-                if (renderedPointCount >= 0)
-                {
-                    totalFeatureCount += renderedPointCount;
-                    continue;
-                }
-
-                await foreach (var features in QueryAllRasterFeaturePagesAsync(
-                                   featureReader,
-                                   layer.StorageLayerId,
-                                   featureQuery,
-                                   cancellationToken).ConfigureAwait(false))
-                {
-                    totalFeatureCount += features.Length;
-                    RenderLayerToCanvas(canvas, features, stylePlan.StyleLayers, transform, geometryType, renderZoom);
-                }
             }
 
             stopwatch.Stop();
@@ -524,7 +513,7 @@ internal static partial class MapServerEndpoints
         // Intentionally generic: this is a top-level protocol request handler; any
         // unexpected failure (parsing bugs, provider errors, etc.) must map to a
         // generic 500 rather than crash the host or leak internals to the client.
-        catch (Exception ex) when (ex is not OutOfMemoryException)
+        catch (Exception ex) when (ex is not (OutOfMemoryException or SourceSchemaDriftException))
         {
             MapServerLog.ExportFailed(logger, serviceId, ex.Message, ex);
             return StandardErrorHelpers.CreateInternalServerError(context, "MapServer export failed.");
@@ -575,7 +564,7 @@ internal static partial class MapServerEndpoints
 
             var response = new ExportImageResponse
             {
-                Href = imageUrl,
+                Href = BaseUrlResolver.ToAbsoluteUrl(context, imageUrl),
                 Width = imageWidth,
                 Height = imageHeight,
                 Extent = new GeoServicesExtent

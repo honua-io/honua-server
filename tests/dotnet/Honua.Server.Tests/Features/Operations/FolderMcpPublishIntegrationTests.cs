@@ -4,7 +4,6 @@
 using FluentAssertions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Security.Abstractions;
-using Honua.Core.Features.Security.Domain;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using Honua.Server.Tests.Admin;
@@ -148,33 +147,14 @@ public sealed partial class FolderOperationIntegrationTests
     private async Task<Guid> CreatePublishConnectionAsync()
     {
         if (_publishingConnectionId is { } existing) return existing;
-        using var scope = _fixture.Services.CreateScope();
-        var registry = scope.ServiceProvider.GetRequiredService<ISecureConnectionRegistry>();
-        var encryption = scope.ServiceProvider.GetRequiredService<IConnectionEncryptionService>();
-        var connection = new NpgsqlConnectionStringBuilder(_fixture.Postgres.ConnectionString)
-        {
-            SearchPath = $"{_fixture.CurrentSchema},public"
-        };
-        var encrypted = await encryption.EncryptConnectionStringAsync(connection.ConnectionString);
-        var dataConnection = DataConnection.CreateWithEncryptedCredentials(
-            "mcp-publish-" + Guid.NewGuid().ToString("N"), connection.Host!, connection.Port,
-            connection.Database!, connection.Username!, encrypted, await encryption.GetCurrentKeyVersionAsync(),
-            nameof(FolderOperationIntegrationTests), sslRequired: false, sslMode: Honua.Core.Features.Security.Domain.SslMode.Disable);
-        var created = await registry.CreateConnectionAsync(dataConnection);
-        _publishingConnectionId = created.ConnectionId;
-        return created.ConnectionId;
+        _publishingConnectionId = await CatalogPublishConnection.CreateAsync(_fixture, nameof(FolderOperationIntegrationTests));
+        return _publishingConnectionId.Value;
     }
 
     private async Task DeletePublishConnectionAsync()
     {
         if (_publishingConnectionId is not { } connectionId) return;
-        // Publishing also writes the global compatibility catalog outside the fixture
-        // schema. Remove this connection's services before deleting their FK target.
-        await _fixture.Postgres.ApplyGlobalSeedSqlAsync(
-            "DELETE FROM honua.services WHERE connection_id = @connectionId;",
-            command => command.Parameters.AddWithValue("connectionId", connectionId));
-        using var scope = _fixture.Services.CreateScope();
-        await scope.ServiceProvider.GetRequiredService<ISecureConnectionRegistry>().DeleteConnectionAsync(connectionId);
+        await CatalogPublishConnection.DeleteAsync(_fixture, connectionId);
         _publishingConnectionId = null;
     }
 

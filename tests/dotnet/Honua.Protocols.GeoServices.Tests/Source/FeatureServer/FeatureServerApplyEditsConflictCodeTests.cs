@@ -23,7 +23,7 @@ public sealed class FeatureServerApplyEditsConflictCodeTests
 {
     // --- Pure classifier coverage (one assertion per conflict class) -----------------------------
 
-    [Fact]
+    [UnitTest]
     public void ClassifyWriterFailure_PreconditionFailure_IsUpdateConflict()
     {
         var result = EditOperationResult.PreconditionFailed(objectId: 7);
@@ -32,7 +32,7 @@ public sealed class FeatureServerApplyEditsConflictCodeTests
             .Should().Be(GeoServicesEditErrorCodes.UpdateConflict);
     }
 
-    [Fact]
+    [UnitTest]
     public void ClassifyWriterFailure_PreconditionErrorCodeWithoutFlag_IsUpdateConflict()
     {
         // A writer that reports the well-known precondition code numerically (without the typed
@@ -46,7 +46,7 @@ public sealed class FeatureServerApplyEditsConflictCodeTests
             .Should().Be(GeoServicesEditErrorCodes.UpdateConflict);
     }
 
-    [Fact]
+    [UnitTest]
     public void ClassifyWriterFailure_LockCode_IsFeatureLocked()
     {
         var result = EditOperationResult.Failure("locked", errorCode: 423, objectId: 7);
@@ -55,7 +55,7 @@ public sealed class FeatureServerApplyEditsConflictCodeTests
             .Should().Be(GeoServicesEditErrorCodes.FeatureLocked);
     }
 
-    [Fact]
+    [UnitTest]
     public void ClassifyWriterFailure_NotFoundCode_MapsByOperationKind()
     {
         var result = EditOperationResult.Failure("gone", errorCode: 404, objectId: 7);
@@ -66,7 +66,7 @@ public sealed class FeatureServerApplyEditsConflictCodeTests
             .Should().Be(GeoServicesEditErrorCodes.DeleteNotFound);
     }
 
-    [Fact]
+    [UnitTest]
     public void ClassifyWriterFailure_UnknownCode_IsGenericFallback()
     {
         var result = EditOperationResult.Failure("boom", objectId: 7);
@@ -75,7 +75,7 @@ public sealed class FeatureServerApplyEditsConflictCodeTests
             .Should().Be(GeoServicesEditErrorCodes.GenericFailure);
     }
 
-    [Fact]
+    [UnitTest]
     public void StableCodes_AreDistinct()
     {
         int[] codes =

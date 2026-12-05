@@ -807,6 +807,13 @@
       "source": "src/Honua.Core/Core/Features/Infrastructure/Monitoring/ConnectionPoolMetrics.cs"
     },
     {
+      "instrument": "honua_db_cached_plan_heals_total",
+      "kind": "Counter",
+      "unit": null,
+      "series": ["honua_db_cached_plan_heals_total"],
+      "source": "src/Honua.Db/Postgres.Shared/Features/Infrastructure/Caching/PostgresCachedPlanHealer.cs"
+    },
+    {
       "instrument": "honua_db_connection_acquisition_failures_total",
       "kind": "Counter",
       "unit": null,
@@ -1246,6 +1253,55 @@
       "unit": null,
       "series": ["honua_heavy_work_memory_load_ratio"],
       "source": "src/Honua.Hosting/Features/Rendering/HeavyWorkAdmissionTelemetry.cs"
+    },
+    {
+      "instrument": "honua.license.expiry_warnings_total",
+      "kind": "Counter",
+      "unit": null,
+      "series": ["honua_license_expiry_warnings_total"],
+      "source": "src/Honua.Hosting/Features/Licensing/LicenseTelemetry.cs"
+    },
+    {
+      "instrument": "honua.license.grace_entries_total",
+      "kind": "Counter",
+      "unit": null,
+      "series": ["honua_license_grace_entries_total"],
+      "source": "src/Honua.Hosting/Features/Licensing/LicenseTelemetry.cs"
+    },
+    {
+      "instrument": "honua.license.grace_expirations_total",
+      "kind": "Counter",
+      "unit": null,
+      "series": ["honua_license_grace_expirations_total"],
+      "source": "src/Honua.Hosting/Features/Licensing/LicenseTelemetry.cs"
+    },
+    {
+      "instrument": "honua.license.grace_recoveries_total",
+      "kind": "Counter",
+      "unit": null,
+      "series": ["honua_license_grace_recoveries_total"],
+      "source": "src/Honua.Hosting/Features/Licensing/LicenseTelemetry.cs"
+    },
+    {
+      "instrument": "honua.license.grace_requests_admitted_total",
+      "kind": "Counter",
+      "unit": null,
+      "series": ["honua_license_grace_requests_admitted_total"],
+      "source": "src/Honua.Hosting/Features/Licensing/LicenseTelemetry.cs"
+    },
+    {
+      "instrument": "honua.license.requests_denied_total",
+      "kind": "Counter",
+      "unit": null,
+      "series": ["honua_license_requests_denied_total"],
+      "source": "src/Honua.Hosting/Features/Licensing/LicenseTelemetry.cs"
+    },
+    {
+      "instrument": "honua.license.hot_reloads_total",
+      "kind": "Counter",
+      "unit": null,
+      "series": ["honua_license_hot_reloads_total"],
+      "source": "src/Honua.Hosting/Features/Licensing/LicenseTelemetry.cs"
     }
   ]
 }

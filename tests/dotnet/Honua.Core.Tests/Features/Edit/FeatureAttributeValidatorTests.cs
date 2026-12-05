@@ -1,10 +1,12 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Collections.Immutable;
 using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.Edit;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Validation;
 using Honua.TestKit.Attributes;
 
 namespace Honua.Core.Tests.Features.Edit;
@@ -63,6 +65,83 @@ public sealed class FeatureAttributeValidatorTests
         });
         result.IsValid.Should().BeTrue(result.ErrorMessage);
         result.Value!["value"].Should().Be(text);
+    }
+
+    [UnitTheory]
+    [InlineData("1.10")]
+    [InlineData("12345678901234567890.5")]
+    [InlineData("{\"a\":1.10,\"a\":[null]}")]
+    public void JsonField_KeepsTheJsonElementAsSent(string json)
+    {
+        var result = FeatureAttributeValidator.Validate(Resource(MetadataV2FieldType.Json), new Dictionary<string, object?>
+        {
+            ["value"] = JsonElement.Parse(json),
+        });
+        result.IsValid.Should().BeTrue(result.ErrorMessage);
+        JsonSerializer.Serialize(result.Value!["value"]).Should().Be(json);
+    }
+
+    [UnitTest]
+    public void JsonField_JsonNullOnANonNullableField_IsRejectedAsNull()
+    {
+        var resource = Resource(MetadataV2FieldType.Json) with
+        {
+            SchemaFields = [new() { Name = "value", Type = MetadataV2FieldType.Json, Editable = true, Nullable = false }],
+        };
+
+        var result = FeatureAttributeValidator.Validate(resource, new Dictionary<string, object?> { ["value"] = JsonElement.Parse("null") });
+
+        result.IsValid.Should().BeFalse();
+        result.ErrorMessage.Should().Be("Field 'value' cannot be null.");
+    }
+
+    [UnitTest]
+    public void JsonField_RangeDomain_AcceptsAJsonNumberInRange()
+        => RangeDomainResult("5").IsValid.Should().BeTrue();
+
+    [UnitTheory]
+    [InlineData("100")]
+    [InlineData("{\"a\":5}")]
+    public void JsonField_RangeDomain_RejectsAJsonValueOutsideIt(string json)
+        => RangeDomainResult(json).IsValid.Should().BeFalse();
+
+    [UnitTest]
+    public void JsonField_CodedValueDomain_AcceptsAJsonNumberCode()
+        => CodedDomainResult("1").IsValid.Should().BeTrue();
+
+    [UnitTheory]
+    [InlineData("3")]
+    [InlineData("[1]")]
+    public void JsonField_CodedValueDomain_RejectsAJsonValueNotInIt(string json)
+        => CodedDomainResult(json).IsValid.Should().BeFalse();
+
+    private static ValidationResult<ImmutableDictionary<string, object?>> RangeDomainResult(string json)
+    {
+        var field = new MetadataV2Field
+        {
+            Name = "value",
+            Type = MetadataV2FieldType.Json,
+            Editable = true,
+            Nullable = true,
+            Domain = new() { Type = "range", Range = [JsonSerializer.SerializeToElement(0), JsonSerializer.SerializeToElement(10)] },
+        };
+        return FeatureAttributeValidator.Validate(new MetadataV2Object { SchemaFields = [field] }, new Dictionary<string, object?> { ["value"] = JsonElement.Parse(json) });
+    }
+
+    private static ValidationResult<ImmutableDictionary<string, object?>> CodedDomainResult(string json)
+    {
+        var resource = new MetadataV2Object { SchemaFields = [CreateCodedField("value", MetadataV2FieldType.Json, (1, "One"), (2, "Two"))] };
+        return FeatureAttributeValidator.Validate(resource, new Dictionary<string, object?> { ["value"] = JsonElement.Parse(json) });
+    }
+
+    [UnitTest]
+    public void JsonField_ObjectAgainstADomain_NamesTheFieldAndTheReason()
+    {
+        var resource = new MetadataV2Object { SchemaFields = [CreateCodedField("value", MetadataV2FieldType.Json, (1, "One"))] };
+
+        var result = FeatureAttributeValidator.Validate(resource, new Dictionary<string, object?> { ["value"] = JsonElement.Parse("{\"a\":1}") });
+
+        result.ErrorMessage.Should().Be("Field 'value' must be a JSON string, number or boolean to meet its domain.");
     }
 
     [UnitTest]

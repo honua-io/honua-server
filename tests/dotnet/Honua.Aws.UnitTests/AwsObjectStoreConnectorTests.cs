@@ -67,6 +67,30 @@ public sealed class AwsObjectStoreConnectorTests
     }
 
     [UnitTest]
+    public async Task Browse_AFolderLargerThanOnePage_IsReadPageByPageWithTheContinuationToken()
+    {
+        using var s3 = new FakeS3();
+        using var factory = s3.CreateFactory();
+        for (var index = 0; index < AwsObjectStoreConnector.PageSize + 5; index++)
+        {
+            s3.Objects[$"layers/{index:D3}.csv"] = Encoding.ASCII.GetBytes("id");
+        }
+
+        var connector = Connector(factory);
+        var first = await connector.BrowseAsync(new ObjectStorageBrowseRequest { Connection = BuiltIn, Prefix = "layers/" }, CancellationToken.None);
+        var second = await connector.BrowseAsync(
+            new ObjectStorageBrowseRequest { Connection = BuiltIn, Prefix = "layers/", ContinuationToken = first.NextContinuationToken },
+            CancellationToken.None);
+
+        Assert.True(first.Truncated);
+        Assert.Equal(AwsObjectStoreConnector.PageSize, first.Objects.Count);
+        Assert.False(second.Truncated);
+        Assert.Null(second.NextContinuationToken);
+        Assert.Equal(5, second.Objects.Count);
+        Assert.Equal("layers/204.csv", second.Objects[^1].Key);
+    }
+
+    [UnitTest]
     public async Task RequesterPaysBucket_IsRefusedWithAClearMessage()
     {
         using var s3 = new FakeS3 { ListError = Denied(), Payer = "Requester" };
@@ -88,7 +112,7 @@ public sealed class AwsObjectStoreConnectorTests
         var result = await Connector(factory).TestAsync(BuiltIn, CancellationToken.None);
 
         Assert.True(result.IsHealthy, result.Message);
-        Assert.Equal(1, Assert.Single(s3.Lists).MaxKeys);
+        Assert.Equal(AwsObjectStoreConnector.TestListSize, Assert.Single(s3.Lists).MaxKeys);
     }
 
     [UnitTest]
@@ -162,6 +186,8 @@ internal sealed class FakeS3() : AmazonS3Client(
 
     public HashSet<string> Unreadable { get; } = [];
 
+    public string UnreadableMessage { get; init; } = "Access Denied";
+
     public string Payer { get; init; } = "BucketOwner";
 
     public string Region { get; init; } = "eu-west-1";
@@ -190,11 +216,17 @@ internal sealed class FakeS3() : AmazonS3Client(
             throw ListError;
         }
 
+        var remaining = Objects
+            .Where(pair => request.ContinuationToken is null || string.CompareOrdinal(pair.Key, request.ContinuationToken) > 0)
+            .ToList();
+        var page = remaining.Take(request.MaxKeys ?? 1000).ToList();
+        var truncated = remaining.Count > page.Count;
         return Task.FromResult(new ListObjectsV2Response
         {
-            S3Objects = Objects.Select(pair => new S3Object { Key = pair.Key, Size = pair.Value.Length }).ToList(),
+            S3Objects = page.Select(pair => new S3Object { Key = pair.Key, Size = pair.Value.Length }).ToList(),
             CommonPrefixes = Folders,
-            IsTruncated = false,
+            IsTruncated = truncated,
+            NextContinuationToken = truncated ? page[^1].Key : null,
         });
     }
 
@@ -209,11 +241,24 @@ internal sealed class FakeS3() : AmazonS3Client(
 
         if (Unreadable.Contains(request.Key))
         {
-            throw new AmazonS3Exception("Access Denied") { ErrorCode = "AccessDenied", StatusCode = HttpStatusCode.Forbidden };
+            throw new AmazonS3Exception(UnreadableMessage) { ErrorCode = "AccessDenied", StatusCode = HttpStatusCode.Forbidden };
         }
 
         var bytes = Objects[request.Key];
         var length = (int)Math.Min(bytes.Length, request.ByteRange.End + 1);
         return Task.FromResult(new GetObjectResponse { ResponseStream = new MemoryStream(bytes, 0, length) });
+    }
+
+    // Without s3:ListBucket on the exact key, S3 answers a request for a missing object with 403, not 404.
+    public override Task<GetObjectMetadataResponse> GetObjectMetadataAsync(
+        GetObjectMetadataRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        if (!Objects.TryGetValue(request.Key, out var bytes))
+        {
+            throw new AmazonS3Exception("Forbidden") { ErrorCode = "Forbidden", StatusCode = HttpStatusCode.Forbidden };
+        }
+
+        return Task.FromResult(new GetObjectMetadataResponse { ETag = "\"etag\"", ContentLength = bytes.Length });
     }
 }

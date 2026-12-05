@@ -83,6 +83,7 @@ internal static partial class AttachmentEndpoints
             .WithSummary("Add an attachment to a feature")
             .WithDescription("Upload a file attachment to a specific feature")
             .WithTags("FeatureServer", "Attachments")
+            .WithMetadata(StreamedUploadEndpointMetadata.Instance)
             .AllowAnonymous()
             .DisableAntiforgery();
 
@@ -92,6 +93,7 @@ internal static partial class AttachmentEndpoints
             .WithSummary("Update an attachment's metadata")
             .WithDescription("Update keywords and other metadata for an existing attachment")
             .WithTags("FeatureServer", "Attachments")
+            .WithMetadata(StreamedUploadEndpointMetadata.Instance)
             .AllowAnonymous();
 
         endpoints.MapPost("/rest/services/{serviceId}/FeatureServer/{layerId:int}/{featureId:long}/deleteAttachments", HandleDeleteAttachments)
@@ -841,7 +843,19 @@ internal static partial class AttachmentEndpoints
     {
         if (context.Request.HasFormContentType)
         {
-            return await context.Request.ReadFormAsync(context.RequestAborted);
+            try
+            {
+                return await context.Request.ReadFormAsync(context.RequestAborted);
+            }
+            catch (Exception ex) when (MultipartBodyFailure.IsMalformedBody(ex))
+            {
+                var message = MultipartBodyFailure.MessageFor(ex);
+                var error = MultipartBodyFailure.IsOversized(ex)
+                    ? StandardErrorHelpers.CreatePayloadTooLarge(context, message)
+                    : StandardErrorHelpers.CreateBadRequest(context, message);
+                await error.ExecuteAsync(context);
+                return null;
+            }
         }
 
         var receivedContentType = string.IsNullOrWhiteSpace(context.Request.ContentType)

@@ -729,9 +729,6 @@ jobs:
       # Source/config URL checks run after merge after the routing and recovery guards.
       - name: Verify runtime documentation links and anchors
         run: |
-          # The router validates the inventory without rewriting the tracked
-          # page; links are checked against this head's projection, as in Docs Link Gate.
-          python3 scripts/ci/generate-workflow-inventory.py
           python3 scripts/ci/check-doc-links.test.py
           python3 scripts/ci/check-doc-links.py
 
@@ -1902,9 +1899,7 @@ jobs:
         id: raster-execution-proof
         timeout-minutes: 10
         run: |
-          image=$(sed -n 's/^ARG GDAL_BASE_IMAGE=//p' docker/worker-gdal/Dockerfile)
-          test -n "$image"
-          docker pull "$image"
+          scripts/ci/pull-gdal-proof-image.sh
           dotnet test tests/dotnet/Honua.Worker.Gdal.Tests/Honua.Worker.Gdal.Tests.csproj \
             --no-build --no-restore --configuration Release -maxcpucount:4 \
             --filter 'Category=RasterExecutionProof' \
@@ -2213,7 +2208,7 @@ jobs:
         uses: ./.github/actions/setup-honua-server
         env:
           # Parallel compatibility tests share the loopback server query budget.
-          RateLimiting__QueryRequestsPerMinute: "1000"
+          RateLimiting__General__QueryRequestsPerMinute: "1000"
         with:
           dotnet-version: ${{ env.DOTNET_VERSION }}
           post-seed-yaml: tests/seed/browser-compat.yaml
@@ -2361,7 +2356,7 @@ jobs:
         uses: ./.github/actions/setup-honua-server
         env:
           # Parallel compatibility tests share the loopback server query budget.
-          RateLimiting__QueryRequestsPerMinute: "1000"
+          RateLimiting__General__QueryRequestsPerMinute: "1000"
         with:
           dotnet-version: ${{ env.DOTNET_VERSION }}
 
@@ -3096,8 +3091,8 @@ jobs:
     # set; fork code never does.
     runs-on: ${{ vars.HONUA_HEAVY_RUNNER && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (!github.event.workflow_run || github.event.workflow_run.head_repository.full_name == github.repository) && fromJSON(vars.HONUA_HEAVY_RUNNER) || vars.HONUA_CI_HEAVY_RUNNER || 'ubuntu-latest' }}
     needs: [build, changes, core-package-compatibility, postgres-compat]
-    # Single-threaded ILC avoids compiler memory exhaustion; the full-store
-    # verification publish takes about 55 minutes, as in the AOT image build.
+    # Single-threaded ILC avoids compiler memory exhaustion; the verification
+    # publish takes about 55 minutes, as in the AOT image build.
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -3114,22 +3109,30 @@ jobs:
         run: scripts/ci/dotnet-restore-retry.sh src/Honua.Server/Honua.Server.csproj
 
       - name: Publish AOT
-        # Match docker/Dockerfile.aot: no debug generation and one ILC worker.
+        # Match the default docker/Dockerfile.aot image: its profile properties, no debug
+        # generation and one ILC worker. The allow-list below is reviewed for that image only.
         run: |
           dotnet publish Honua.Server.csproj \
             --configuration Release \
             --runtime linux-x64 \
             --self-contained \
             -p:PublishAot=true \
-            -p:HonuaSkipAdminClientForAotVerification=true \
-            -p:HonuaSkipOracleForAotVerification=true \
-            -p:HonuaSkipSnowflakeForAotVerification=true \
+            -p:HonuaStoreProfile=postgis \
+            -p:HonuaUbuntuRuntimePublish=true \
+            -p:HonuaBuildProfile=full \
+            -p:HonuaUseSkiaNoDependencies=true \
+            -p:HonuaProtocolProfile=all \
+            -p:InvariantGlobalization=true \
             -p:DebugType=None \
             -p:DebugSymbols=false \
             -p:IlcSingleThreaded=true \
             -p:StripSymbols=true \
+            "-flp:LogFile=aot-publish.log;Verbosity=minimal" \
             -o ./publish
         working-directory: src/Honua.Server
+
+      - name: Check package trim and AOT warnings against the allow-list
+        run: sh scripts/docker/check-aot-package-trim-warnings.sh src/Honua.Server/aot-publish.log src/Honua.Server/aot-package-trim-warning-allowlist.txt
 
       - name: Verify Published Scene Fixture
         run: |
@@ -3530,9 +3533,7 @@ jobs:
         id: server-execution-proof
         timeout-minutes: 10
         run: |
-          image=$(sed -n 's/^ARG GDAL_BASE_IMAGE=//p' docker/worker-gdal/Dockerfile)
-          test -n "$image"
-          docker pull "$image"
+          scripts/ci/pull-gdal-proof-image.sh
           dotnet test tests/dotnet/Honua.Server.Tests/Honua.Server.Tests.csproj \
             --no-build --no-restore --configuration Release -maxcpucount:4 \
             --filter 'Category=CopyFeaturesExecutionProof' \

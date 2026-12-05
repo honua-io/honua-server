@@ -14,7 +14,7 @@
       Honua.Core. Infrastructure helpers live in Honua.Hosting. It may not
       reference Honua.Server.
     -->
-    <NoWarn>$(NoWarn);CS1591;IL2104;IL2026;IL3002;IL3050;CA1041;CA1000;CA1862;IDE0051;IDE0052;IDE0005;CA1844;IL2075</NoWarn>
+    <NoWarn>$(NoWarn);CS1591;CA1041;CA1000;CA1862;IDE0051;IDE0052;IDE0005;CA1844</NoWarn>
     <RootNamespace>Honua.Protocols.SensorThings</RootNamespace>
   </PropertyGroup>
 

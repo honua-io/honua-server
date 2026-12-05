@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.ComponentModel.DataAnnotations;
+using Honua.Server.Features.Infrastructure.Validation;
 using Honua.Core.Features.AuditLog;
 using Honua.Core.Features.AuditLog.Abstractions;
 using Honua.Server.Features.Admin.Models;
@@ -308,7 +309,7 @@ internal static partial class AdminApiKeyEndpoints
         permissions = [];
 
         var validationResults = new List<ValidationResult>();
-        if (!Validator.TryValidateObject(request, new ValidationContext(request), validationResults, true))
+        if (!TrimSafeDataAnnotationValidator.TryValidate(request, validationResults))
         {
             validationMessage = $"Validation failed: {string.Join(", ", validationResults.Select(r => r.ErrorMessage))}";
             return false;

@@ -607,6 +607,7 @@ public sealed class DemoStacSeedPostgresTests(PostgresFixture fixture)
     {
         await ExecuteAsync(dataSource, ChangeTrackingTablesSql);
         await ExecuteAsync(dataSource, await ReadServerMigrationAsync("213_CreateFeatureChangeReadHorizon.sql"));
+        await ExecuteAsync(dataSource, await ReadServerMigrationAsync("214_StageFeatureChangePrefixPublisher.sql"));
     }
 
     private static async Task<string> ReadServerMigrationAsync(string fileName)

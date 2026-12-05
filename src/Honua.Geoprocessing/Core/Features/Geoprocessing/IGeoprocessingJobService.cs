@@ -96,6 +96,18 @@ internal interface IGeoprocessingJobService
             protocolMetadata,
             cancellationToken);
 
+    Task<GeoprocessingJobProposal> ProposeJobAsync(
+        GeoprocessingJobProposalRequest request,
+        ClaimsPrincipal principal,
+        CancellationToken cancellationToken = default)
+        => throw new NotSupportedException("This geoprocessing job service does not file plan proposals.");
+
+    Task CancelApprovedJobAsync(
+        string jobId,
+        ClaimsPrincipal approver,
+        CancellationToken cancellationToken = default)
+        => throw new NotSupportedException("This geoprocessing job service does not cancel approved proposals.");
+
     Task<ExecutionJobRecord> ResumeApprovedJobAsync(
         GeoprocessExecutionPayload payload,
         CancellationToken cancellationToken = default)

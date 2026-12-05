@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Geocoding.Features.Geocoding.Domain;
 using Honua.Server.Features.Geocoding;
 using Honua.TestKit.Attributes;
 
@@ -9,6 +10,19 @@ namespace Honua.Server.Tests.Features.Geocoding;
 public sealed class GeocodingOptionsValidatorTests
 {
     private readonly GeocodingOptionsValidator _validator = new();
+
+    [UnitTest]
+    public void Defaults_LeaveNominatimOptInAndValidateWithoutDefaultProvider()
+    {
+        var options = new GeocodingOptions();
+        var canonical = new GeocodingConfiguration();
+
+        Assert.Equal(string.Empty, options.DefaultProvider);
+        Assert.Equal(string.Empty, canonical.DefaultProvider);
+        Assert.False(canonical.Providers.Nominatim.Enabled);
+        Assert.True(_validator.Validate(null, options).Succeeded);
+        Assert.True(new GeocodingConfigurationValidator().Validate(null, canonical).Succeeded);
+    }
 
     [UnitTest]
     public void Validate_WithPublicHttpsBaseUrl_ReturnsSuccess()

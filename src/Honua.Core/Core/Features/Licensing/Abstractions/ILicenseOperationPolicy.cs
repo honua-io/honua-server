@@ -7,6 +7,10 @@ public interface ILicenseOperationPolicy
 {
     bool IsBlocked { get; }
 
+    bool InGracePeriod { get; }
+
+    DateTimeOffset? GraceDeadline { get; }
+
     // Capture the cancellation token once per operation; a renewal does not revive an operation cancelled by an earlier expiry.
     CancellationToken OperationCancellation { get; }
 }

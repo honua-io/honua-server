@@ -8,7 +8,7 @@
     "catalogSourceRevision": "14d101ec17f4b7ccdc6106ee2cb5bd4d621d779f",
     "candidateBinding": "https://github.com/honua-io/honua-server/issues/3848",
     "layerReceiptEnforcement": "Full CI step 'Prove the layer execution cases ran, not skipped' reads back layer-execution-proof.trx and fails unless every evidence test these rows still call proven in the Category=LayerExecutionProof files reports its own Passed receipt: source.honua-layer, source.esri-featureserver and sink.honua-layer. dotnet test exits 0 on a filter that matches nothing and on a cleanly-skipping fixture, so the step count alone could not tell a real PostGIS run from no run at all.",
-    "catalogSourceContentDigest": "sha256:8ceffe2429316e0bb2ba6a6935534d0302a6ab6f6a49bf54320d0c2d5e83de07",
+    "catalogSourceContentDigest": "sha256:023fed45eee3b2d872e898f586619c5ba7e3484090ca863c70f2ecb7d541b955",
     "importEpochSourceAudit": "https://github.com/honua-io/honua-server/blob/213e7ef3bf243fddf30c06a4cdb4cac737b9bfc8/certification/gp-import-epoch-source-audit-20261028.md",
     "gpCorrectnessAudit": "https://github.com/honua-io/honua-server/blob/213e7ef3bf243fddf30c06a4cdb4cac737b9bfc8/certification/gp-correctness-audit-20261016.md",
     "releaseBindingRegistrationAudit": "https://github.com/honua-io/honua-server/blob/213e7ef3bf243fddf30c06a4cdb4cac737b9bfc8/certification/gp-release-binding-audit-20261015.md",
@@ -1156,8 +1156,8 @@
         {
           "path": "tests/dotnet/Honua.Server.Tests/Features/Geoprocessing/Execution/CopyFeaturesExecutionProofTests.cs",
           "test": "CopyFeatures_RealPublishedLayer_PreservesSelectedValuesZSchemaSridAndProvenance",
-          "assertion": "Registered production executor creates a typed PostGIS layer from the canonical provider stream. Literal unfiltered/where/objectIds fixture; canonical target and source readback assert exact attributes/XYZ, schema including type/length/nullability, SRID, operation provenance and source immutability.",
-          "bodyDigest": "sha256:479be0d3f300b523661d95105aa4ef8d07fb7f90f32ba9d1e43000f35178e94b"
+          "assertion": "Registered production executor creates a typed PostGIS layer from the canonical provider stream. Literal unfiltered/where/objectIds fixture; canonical target and source readback assert exact attributes/XYZ, schema including type/length/nullability, SRID, operation provenance and source immutability. The source is read back in the SRID the layer advertises, coordinates and SRID together, which is the SRID the copy writes.",
+          "bodyDigest": "sha256:245da96c0ddcbaa28f866290c09b0e9a387c5f0b45326fb562bd06da42423793"
         }
       ]
     },
@@ -1558,7 +1558,7 @@
           "path": "tests/dotnet/Honua.Geoprocessing.UnitTests/Source/Features/Geoprocessing/Execution/HonuaLayerSinkExecutorTests.cs",
           "test": "HonuaLayerSink_LoadsRowsThroughCapability_AppendMode",
           "assertion": "Actual executor verifies substitute capability inputs; no persisted read-back.",
-          "bodyDigest": "sha256:6332061a628651f210967ab19e0cb5ef860e6d853f2a4dde10eec966760f7263"
+          "bodyDigest": "sha256:bc0e7f6bd2202650d144a252f27179c96e3d26f2e580a95954dc05eb06655896"
         },
         {
           "path": "tests/dotnet/Honua.Server.Tests/Features/Geoprocessing/Execution/LayerSinkExecutionProofTests.cs",
@@ -1570,7 +1570,7 @@
           "path": "tests/dotnet/Honua.Server.Tests/Features/Geoprocessing/Execution/LayerSinkExecutionProofTests.cs",
           "test": "HonuaLayerSink_FailingRow_RollsBackKeyDeletionAndAllInsertedRows",
           "assertion": "Database CHECK rejects one row; actual upsert rolls back deletion and inserts, publishes no artifact, and canonical query returns only the unchanged original row.",
-          "bodyDigest": "sha256:493de63186727b3027c8116e92c4ed8b22aa4ae2f6af34b02b94554a59a41a7a"
+          "bodyDigest": "sha256:24536ad98c3ba1d84b3ae7b74684a5ed5a1ec961715dd832a7f34949ca2719dc"
         }
       ]
     },

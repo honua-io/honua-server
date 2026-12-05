@@ -24,6 +24,7 @@ internal sealed class OverlayEraseExecutor(
         var opts = _options.CurrentValue;
         var eraseLayer = await OverlayExecutorSupport.ReadLayerAsync(
             inputs, "erase", opts.MaxArtifactBytes, opts.OutputRootDirectory, context, cancellationToken).ConfigureAwait(false);
+        OverlayExecutorSupport.AlignToInputSrid(eraseLayer, source);
         var eraseGeometry = OverlayExecutorSupport.UnionGeometry(eraseLayer);
 
         var output = new List<IFeature>(source.Count);

@@ -197,7 +197,7 @@ public sealed class DurableRestoreWorkerTests
     [Operation(Operations.TestInfrastructure)]
     public async Task Reconcile_ModernRecovery_RequiresDurableHumanProof(bool validProof)
     {
-        using var host = new OperationHumanApprovalTestHost(options: new() { AllowSelfApproval = true });
+        using var host = new OperationHumanApprovalTestHost();
         var harness = new Harness("awaiting-deploy");
         var approved = await DeployHumanApprovalReplayTests.CreateApprovedProposalAsync(host, true);
         var proposal = approved with

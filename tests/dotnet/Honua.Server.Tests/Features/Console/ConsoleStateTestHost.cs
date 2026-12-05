@@ -22,6 +22,7 @@ internal static class ConsoleStateTestHost
             .ReplaceService<IConsoleShareStore>(new InMemoryConsoleShareStore(time))
             .ReplaceService<IConsoleOpenDataStore>(new InMemoryConsoleOpenDataStore(time))
             .ReplaceService<IEmbedKeyStore>(new InMemoryEmbedKeyStore(time))
+            .ReplaceService<IEmbedAnalyticsStore>(new InMemoryEmbedAnalyticsStore())
             .ReplaceService(ConsolePersistenceNotice.InMemory);
     }
 }

@@ -13,9 +13,9 @@
       },
       "Geospatial.Grpc": {
         "type": "Direct",
-        "requested": "[1.6.0, )",
-        "resolved": "1.6.0",
-        "contentHash": "4QweEKJ8G5nKYvlItSnC8TYHs1ziPvSFFAAOdxFFJDoK4+QXBhmjXMQhstDTzbfIs9GaFDJSBWZ5n5Wtey/T+w==",
+        "requested": "[1.7.0, )",
+        "resolved": "1.7.0",
+        "contentHash": "t8OLcPjyOi94+548b2yDTgPwmK2DK5MP5DQorll5bzxv8ZMpPp9LBuUsi2s3H1pUw8i41bYyZWIuWuPA68wPQQ==",
         "dependencies": {
           "Google.Protobuf": "3.36.2",
           "Grpc.Core.Api": "2.85.0"
@@ -972,19 +972,6 @@
           "System.Security.Cryptography.ProtectedData": "9.0.4"
         }
       },
-      "System.Diagnostics.PerformanceCounter": {
-        "type": "Transitive",
-        "resolved": "8.0.0",
-        "contentHash": "lX6DXxtJqVGWw7N/QmVoiCyVQ+Q/Xp+jVXPr3gLK1jJExSn1qmAjJQeb8gnOYeeBTG3E3PmG1nu92eYj/TEjpg==",
-        "dependencies": {
-          "System.Configuration.ConfigurationManager": "8.0.0"
-        }
-      },
-      "System.DirectoryServices.Protocols": {
-        "type": "Transitive",
-        "resolved": "8.0.2",
-        "contentHash": "7pSU+qkmdkwbikAvn4kpvClfyffaR7dYJw7ucBtO5d6m/7wgKZIULOZAGFLMIMOFFmg7xC67TYKptHxcbqQm+Q=="
-      },
       "System.IO.Hashing": {
         "type": "Transitive",
         "resolved": "10.0.12",
@@ -1137,7 +1124,7 @@
       "honua.geoprocessing": {
         "type": "Project",
         "dependencies": {
-          "Geospatial.Grpc": "[1.6.0, )",
+          "Geospatial.Grpc": "[1.7.0, )",
           "Honua.Core": "[2026.1.1, )",
           "Honua.Core.Abstractions": "[2026.1.1, )",
           "Honua.Geometry": "[2026.1.1, )",
@@ -1216,13 +1203,6 @@
         "dependencies": {
           "Honua.Core": "[2026.1.1, )",
           "MySqlConnector": "[2.6.2, )"
-        }
-      },
-      "honua.oracle": {
-        "type": "Project",
-        "dependencies": {
-          "Honua.Core": "[2026.1.1, )",
-          "Oracle.ManagedDataAccess.Core": "[23.9.1, )"
         }
       },
       "honua.plugins": {
@@ -1363,7 +1343,7 @@
       "honua.scene": {
         "type": "Project",
         "dependencies": {
-          "Geospatial.Grpc": "[1.6.0, )",
+          "Geospatial.Grpc": "[1.7.0, )",
           "Google.Protobuf": "[3.36.2, )",
           "Grpc.AspNetCore": "[2.80.0, )",
           "Grpc.Core.Api": "[2.85.0, )",
@@ -1885,16 +1865,6 @@
           "OpenTelemetry.Api": "[1.15.0, 2.0.0)"
         }
       },
-      "Oracle.ManagedDataAccess.Core": {
-        "type": "CentralTransitive",
-        "requested": "[23.9.1, )",
-        "resolved": "23.9.1",
-        "contentHash": "WDQxe50dzRdtNoPKiFwF5p4Zv6AGwM7IKfnWQa7/ijd0k+vT6RBmwLRjtS0wn4C3PIamygy1Vn6AV3GgNkkGXg==",
-        "dependencies": {
-          "System.Diagnostics.PerformanceCounter": "8.0.0",
-          "System.DirectoryServices.Protocols": "8.0.2"
-        }
-      },
       "Parquet.Net": {
         "type": "CentralTransitive",
         "requested": "[5.6.0, )",
@@ -2023,19 +1993,6 @@
         "type": "Transitive",
         "resolved": "3.53.4",
         "contentHash": "KN7jeWqgUPeBRe1FlcpZURzxomuKKEKHmBBQfg+Nx7NkY1LjKhzHvH+3ASkNvhayESE34nMBinL9CV21JfPRJw=="
-      },
-      "System.Diagnostics.PerformanceCounter": {
-        "type": "Transitive",
-        "resolved": "8.0.0",
-        "contentHash": "lX6DXxtJqVGWw7N/QmVoiCyVQ+Q/Xp+jVXPr3gLK1jJExSn1qmAjJQeb8gnOYeeBTG3E3PmG1nu92eYj/TEjpg==",
-        "dependencies": {
-          "System.Configuration.ConfigurationManager": "8.0.0"
-        }
-      },
-      "System.DirectoryServices.Protocols": {
-        "type": "Transitive",
-        "resolved": "8.0.2",
-        "contentHash": "7pSU+qkmdkwbikAvn4kpvClfyffaR7dYJw7ucBtO5d6m/7wgKZIULOZAGFLMIMOFFmg7xC67TYKptHxcbqQm+Q=="
       },
       "System.Management": {
         "type": "Transitive",

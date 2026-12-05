@@ -241,7 +241,7 @@ internal sealed partial class TileCacheJobExecutor : IJobExecutor
         await context.ReportProgressAsync(finalProgress.PercentComplete, finalProgress.CurrentPhase, cancellationToken)
             .ConfigureAwait(false);
         var accessUrl = finalProgress.PublishedArtifact?.AccessUrl;
-        var artifact = string.IsNullOrWhiteSpace(accessUrl) ? finalProgress.DownloadUrl : accessUrl;
+        var artifact = string.IsNullOrWhiteSpace(accessUrl) ? finalProgress.ArchiveFileId : accessUrl;
         if (!string.IsNullOrWhiteSpace(artifact))
         {
             if (!await context.TryPublishArtifactAsync(artifact, cancellationToken).ConfigureAwait(false))

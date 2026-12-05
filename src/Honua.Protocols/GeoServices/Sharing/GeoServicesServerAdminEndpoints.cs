@@ -176,7 +176,7 @@ public static class GeoServicesServerAdminEndpoints
     private static JsonArray BuildExtensions(HashSet<string> protocols, bool branchVersioning, bool versionManagement,
         string? featureCapabilities, string maxRecordCount, bool allowGeometryUpdates)
     {
-        var extensions = new JsonArray();
+        var extensions = new List<JsonNode?>();
         if (protocols.Contains("FeatureServer"))
         {
             extensions.Add(Extension("FeatureServer", featureCapabilities ?? string.Empty, new JsonObject
@@ -213,7 +213,7 @@ public static class GeoServicesServerAdminEndpoints
             extensions.Add(Extension("VectorTileServer", string.Empty, new JsonObject()));
         }
 
-        return extensions;
+        return new JsonArray([.. extensions]);
     }
 
     private static JsonObject Extension(string typeName, string capabilities, JsonObject properties)
@@ -261,13 +261,30 @@ public static class GeoServicesServerAdminEndpoints
             return SelectService([identityMatch], requestedType);
         if (!int.TryParse(serviceName, NumberStyles.Integer, CultureInfo.InvariantCulture, out var layerId))
             return null;
-        var layerServices = snapshot.Graph.Publications
-            .Where(publication => publication.LayerIndex == layerId && snapshot.IsRoutable(publication))
+        return ResolveServiceByLayerId(context, snapshot, (layerId, requestedType));
+    }
+
+    private static MetadataV2Service? ResolveServiceByLayerId(
+        HttpContext context,
+        MetadataV2GraphSnapshot snapshot,
+        (int LayerId, string RequestedType) lookup)
+    {
+        var storagePublications = snapshot.PublicationsForStorageLayer(lookup.LayerId).ToArray();
+        var matchingPublications = storagePublications.Length > 0
+            ? storagePublications
+            : snapshot.Graph.Publications
+                .Where(publication => publication.LayerIndex == lookup.LayerId && snapshot.IsRoutable(publication))
+                .ToArray();
+        var layerServices = matchingPublications
             .Select(publication => (Publication: publication, Service: snapshot.Index.ServicesById.TryGetValue(publication.ServiceId, out var service) ? service : null))
             .Where(entry => entry.Service is not null && TenantScopeHelpers.IsPublicationVisible(
                 context, entry.Publication, snapshot.ResolveResource(entry.Publication), entry.Service))
-            .Select(entry => entry.Service!);
-        return SelectService(layerServices, requestedType);
+            .Select(entry => entry.Service!)
+            .DistinctBy(static service => service.Metadata.Id)
+            .ToArray();
+        if (storagePublications.Length == 0 && layerServices.Length > 1)
+            return null;
+        return SelectService(layerServices, lookup.RequestedType);
     }
 
     private static MetadataV2Service? SelectService(IEnumerable<MetadataV2Service> services, string requestedType)

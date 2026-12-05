@@ -434,6 +434,7 @@ internal static class WorkflowPackageEndpoints
         {
             return Results.Json(
                 ApiResponse<WorkflowPackageValidationResult>.Failure("Workflow package validation failed.", ex.Result),
+                WorkflowPackagesJsonContext.Default.ApiResponseWorkflowPackageValidationResult,
                 statusCode: StatusCodes.Status400BadRequest);
         }
         catch (KeyNotFoundException)

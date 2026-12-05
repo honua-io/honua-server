@@ -4,10 +4,12 @@
 using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.Licensing.Domain;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Honua.TestKit.Helpers;
+using Honua.TestKit.Infrastructure;
 
 namespace Honua.Server.Tests;
 
@@ -18,6 +20,7 @@ public sealed class MapServerSublayerRelationshipMetadataTests : IAsyncLifetime
     private readonly WebAppFixture _fixture = new WebAppFixture().WithTestLicense(HonuaEdition.Pro);
     private const string TestServiceId = "test";
     private const int TestLayerId = 0;
+    private const int MovedRelatedLayerId = 5;
 
     public Task InitializeAsync() => _fixture.InitializeAsync();
 
@@ -71,6 +74,49 @@ public sealed class MapServerSublayerRelationshipMetadataTests : IAsyncLifetime
         mapServer.RootElement.GetProperty("hasAttachments").GetBoolean()
             .Should().Be(featureServer.RootElement.GetProperty("hasAttachments").GetBoolean());
     }
+
+    [IntegrationTest]
+    [Operation(Operations.Metadata)]
+    [Endpoint("GET /rest/services/{serviceId}/MapServer/{layerId}")]
+    public async Task MapServerSublayerMetadata_RelatedLayerWithANamedPrimaryPublication_NamesTheIdMapServerServesItAt()
+    {
+        MoveFirstRelatedLayerBehindANamedPrimaryPublication();
+
+        using var mapServer = await GetLayerMetadataAsync("MapServer");
+
+        ReadRelatedTableIds(mapServer.RootElement).Should().BeEquivalentTo([MovedRelatedLayerId, 2],
+            "MapServer serves the first related layer at its moved ID and the second at 2");
+    }
+
+    // FeatureServer prefers the primary publication, which has no numeric ID, and falls back to the layer's storage ID.
+    private void MoveFirstRelatedLayerBehindANamedPrimaryPublication()
+    {
+        var graph = _fixture.GetCurrentV2GraphSnapshot().Graph;
+        var firstRelated = graph.Publications.Single(publication => publication.Metadata.Id == "pub-map-1");
+        var moved = firstRelated with
+        {
+            Identifier = new MetadataV2LayerIdentifier { Value = "5", IsNumeric = true },
+            LayerIndex = MovedRelatedLayerId,
+        };
+        var namedPrimary = firstRelated with
+        {
+            Metadata = firstRelated.Metadata with { Id = "pub-map-1-named" },
+            Identifier = new MetadataV2LayerIdentifier { Value = "related", IsNumeric = false },
+            LayerIndex = null,
+            IsPrimary = true,
+        };
+        _fixture.GetService<TestMetadataV2GraphProvider>()!.SetGraph(
+            graph with
+            {
+                Revision = graph.Revision + 1,
+                Publications = [.. graph.Publications.Where(publication => publication != firstRelated), moved, namedPrimary],
+            },
+            schema: _fixture.CurrentSchema);
+    }
+
+    private static int[] ReadRelatedTableIds(JsonElement root)
+        => [.. root.GetProperty("relationships").EnumerateArray()
+            .Select(relationship => relationship.GetProperty("relatedTableId").GetInt32())];
 
     private static void AssertRelationshipsPresent(JsonElement root)
     {

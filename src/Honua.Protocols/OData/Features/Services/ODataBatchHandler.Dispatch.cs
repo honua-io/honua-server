@@ -391,7 +391,7 @@ internal sealed partial class ODataBatchHandler
             }
 
             // Declared publication capabilities bound $batch writes the same way they bound
-            // single-entity OData writes (SEC-5): 405, because no caller may edit this way.
+            // single-entity OData writes: 405, because no caller may edit this way.
             var undeclared = LayerValidationHelpers.FindUndeclaredEditCapability(
                 validation.Service,
                 validation.Publication,

@@ -3,10 +3,12 @@
 
 using System.Security.Claims;
 using FluentAssertions;
+using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.MultiTenancy.Abstractions;
 using Honua.Core.Features.Security.Abstractions;
+using Honua.Core.Queries.Filters;
 using Honua.Import.TileCachePackage;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Infrastructure;
@@ -261,6 +263,9 @@ public sealed class ImportedTileCacheAccessTests
         services.AddOptions();
         services.AddSingleton<IAccessPolicyEvaluator, AccessPolicyEvaluator>();
         services.AddSingleton<IMetadataV2GraphProvider>(new TestMetadataV2GraphProvider(graph));
+        services.AddSingleton(Substitute.For<IFilterExpressionService>());
+        services.AddSingleton(Substitute.For<IRowLevelSecurityFilterSource>());
+        services.AddSingleton(Substitute.For<IFieldMaskSource>());
         if (requestTenant is not null)
         {
             var tenant = Substitute.For<ITenantContext>();

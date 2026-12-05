@@ -549,6 +549,8 @@ public sealed class McpRegistryCompositionTests
 
         public string WorkflowFamily => McpTelemetry.WorkflowFamily.Results;
 
+        public McpToolSideEffectClass SideEffectClass => McpToolSideEffectClass.ReadOnly;
+
         public McpToolDescriptor Describe() => new() { Name = OrphanName };
 
         public Task<McpToolsCallResult> InvokeAsync(

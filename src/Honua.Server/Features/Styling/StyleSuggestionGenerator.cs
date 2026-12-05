@@ -320,7 +320,7 @@ internal static class StyleSuggestionGenerator
         for (var i = 0; i <= breaks.Length && i < colors.Length; i++)
         {
             var minValue = i == 0 ? dataMin : breaks[i - 1];
-            var maxValue = i < breaks.Length ? breaks[i] : dataMax;
+            var maxValue = i < breaks.Length ? ClassBreakBoundary.ToClassMaxValue(breaks[i]) : dataMax;
 
             if (!StyleJsonUtilities.TryParseMapLibreColor(colors[i], out var styleColor))
                 continue;

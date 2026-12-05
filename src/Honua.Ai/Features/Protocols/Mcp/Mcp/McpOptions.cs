@@ -14,6 +14,20 @@ internal sealed class McpOptions
 {
     public const string SectionName = "Mcp";
 
+    // Runtime switch for /mcp and /.well-known/oauth-protected-resource/mcp registration.
+    // Hardened production configuration (appsettings.Production.json) sets this to false until opted in.
+    public bool Enabled { get; set; } = true;
+
+    // When true, unauthenticated callers cannot invoke /mcp discovery (initialize, tools/list,
+    // server/discover, etc.) or fetch RFC 9728 protected-resource metadata; they receive HTTP 401.
+    public bool RequireAuthForDiscovery { get; set; }
+
+    internal static bool IsEnabled(IConfiguration configuration)
+    {
+        ArgumentNullException.ThrowIfNull(configuration);
+        return configuration.GetSection(SectionName).GetValue<bool?>(nameof(Enabled)) ?? true;
+    }
+
     // Streaming defaults off because a buffering serverless gateway would hang the SDK's standalone GET stream.
     public bool ServerInitiatedStreamEnabled { get; set; }
 

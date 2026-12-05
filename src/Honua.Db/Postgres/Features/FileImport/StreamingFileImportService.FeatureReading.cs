@@ -16,7 +16,7 @@ internal sealed partial class StreamingFileImportService
         public required ImportRequest Request { get; init; }
         public CsvGeometryDiagnostics? CsvDiagnostics { get; init; }
         public WktGeometryDiagnostics? WktDiagnostics { get; init; }
-        public string? ShapefilePath { get; init; }
+        public ShapefileScratch? Shapefile { get; init; }
         public string? FileGdbPath { get; init; }
     }
 
@@ -39,9 +39,9 @@ internal sealed partial class StreamingFileImportService
             SupportedFileFormat.Kml => KmlFormatReader.ReadStreamingAsync(context.Source, cancellationToken),
             SupportedFileFormat.Gpx => GpxFormatReader.ReadStreamingAsync(context.Source, cancellationToken),
             SupportedFileFormat.Gml => GmlFormatReader.ReadStreamingAsync(context.Source, cancellationToken),
-            SupportedFileFormat.Csv => CsvFormatReader.ReadStreamingAsync(context.Source, delimiterOverride: null, context.CsvDiagnostics, context.Request.CsvOptions, cancellationToken),
+            SupportedFileFormat.Csv => CsvFormatReader.ReadStreamingAsync(context.Source, delimiterOverride: null, context.CsvDiagnostics, CsvOptionsFor(context.Request), cancellationToken),
             SupportedFileFormat.FlatGeobuf => FlatGeobufFormatReader.ReadStreamingAsync(context.Source, cancellationToken),
-            SupportedFileFormat.Shapefile => ReadShapefileStreamingAsync(context.ShapefilePath!, cancellationToken),
+            SupportedFileFormat.Shapefile => ReadShapefileStreamingAsync(context.Shapefile!, cancellationToken),
             SupportedFileFormat.GeoPackage => ReadGeoPackageStreamingAsync(context.Source, context.Request.SourceLayer, cancellationToken),
             SupportedFileFormat.FileGdb => FileGdb.FileGdbReader.ReadStreamingAsync(context.FileGdbPath!, cancellationToken),
             SupportedFileFormat.GeoParquet => GeoParquetReader.ReadStreamingAsync(context.Source, _limits, cancellationToken),
@@ -51,4 +51,10 @@ internal sealed partial class StreamingFileImportService
             ? EnforceCreateOnlyFeatureLimit(features, cancellationToken)
             : features;
     }
+
+    // Coordinate columns are longitude/latitude unless the caller names the source CRS; then they are in that CRS.
+    private static CsvImportOptions? CsvOptionsFor(ImportRequest request)
+        => request.SourceSrid is { } sourceSrid
+            ? (request.CsvOptions ?? new CsvImportOptions()) with { CoordinateColumnSrid = sourceSrid }
+            : request.CsvOptions;
 }

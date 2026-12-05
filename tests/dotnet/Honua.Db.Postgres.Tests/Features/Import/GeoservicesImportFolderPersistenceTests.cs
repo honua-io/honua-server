@@ -287,6 +287,7 @@ public sealed partial class GeoservicesImportSubtypePersistenceTests
             });
             additional.PublishedLayerId.Should().NotBeNull(string.Join("; ", additional.Warnings));
             additional.PublishedLayerId.Should().NotBe(result.PublishedLayerId);
+            additional.Warnings.Should().ContainSingle(warning => warning.StartsWith("Source layer 0 was published as layer 1", StringComparison.Ordinal));
             var afterAdditional = await restarted.GetCurrentAsync();
             var unchangedService = afterAdditional.Graph.Services.Single(service => service.Metadata.Name == serviceName);
             unchangedService.Metadata.Id.Should().Be(target.ServiceId);

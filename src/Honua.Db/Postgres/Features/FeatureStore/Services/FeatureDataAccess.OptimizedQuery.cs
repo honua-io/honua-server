@@ -88,13 +88,15 @@ internal sealed partial class FeatureDataAccess
         try
         {
             await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
-            await using var command = await CreateCommandAsync(
+            var readRequest = CreateReadRequest(
                 connection,
                 request.Query.Sql,
-                cmd => AddQueryParameters(cmd, request.FeatureQuery, request.LayerId, request.Query.WhereParameters),
-                cancellationToken).ConfigureAwait(false);
+                cmd => AddQueryParameters(cmd, request.FeatureQuery, request.LayerId, request.Query.WhereParameters)) with
+            {
+                Operation = plan.MetricName
+            };
 
-            var (items, totalCount) = await ReadSelectRowsAsync(command, plan, cancellationToken).ConfigureAwait(false);
+            var (items, totalCount) = await ReadSelectRowsAsync(readRequest, plan, cancellationToken).ConfigureAwait(false);
 
             stopwatch.Stop();
             _cacheManager.RecordQueryMetrics(plan.MetricName, stopwatch.ElapsedMilliseconds, items.Length);
@@ -111,14 +113,15 @@ internal sealed partial class FeatureDataAccess
         }
     }
 
-    private static async Task<(ImmutableArray<T> Items, long? TotalCount)> ReadSelectRowsAsync<T>(
-        NpgsqlCommand command,
+    private async Task<(ImmutableArray<T> Items, long? TotalCount)> ReadSelectRowsAsync<T>(
+        Honua.Db.Postgres.Features.Infrastructure.Caching.CachedPlanReadRequest readRequest,
         SelectExecutionPlan<T> plan,
         CancellationToken cancellationToken)
     {
         var features = ImmutableArray.CreateBuilder<T>(ResolveBuilderCapacity(plan.Request.FeatureQuery));
         long? totalCount = null;
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        await using var ownedReader = await ExecuteReaderWithPlanHealAsync(readRequest, cancellationToken).ConfigureAwait(false);
+        var reader = ownedReader.Reader;
 
         var ordinals = FeatureRowOrdinals.Resolve(reader);
         var rowContext = new FeatureRowReadContext
@@ -148,13 +151,16 @@ internal sealed partial class FeatureDataAccess
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
-        await using var command = await CreateCommandAsync(
+        var readRequest = CreateReadRequest(
             connection,
             request.Query.Sql,
-            cmd => AddQueryParameters(cmd, request.FeatureQuery, request.LayerId, request.Query.WhereParameters),
-            cancellationToken).ConfigureAwait(false);
+            cmd => AddQueryParameters(cmd, request.FeatureQuery, request.LayerId, request.Query.WhereParameters)) with
+        {
+            Operation = "stream_select"
+        };
 
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        await using var ownedReader = await ExecuteReaderWithPlanHealAsync(readRequest, cancellationToken).ConfigureAwait(false);
+        var reader = ownedReader.Reader;
 
         var rowContext = new FeatureRowReadContext
         {

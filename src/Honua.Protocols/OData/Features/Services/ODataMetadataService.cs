@@ -5,6 +5,7 @@ using System.Text;
 using Honua.Core.Features.Metadata.Crosswalk;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
+using Honua.Core.Features.Shared.Services;
 using Honua.Protocols.OData.Models;
 
 namespace Honua.Protocols.OData.Services;
@@ -244,7 +245,7 @@ internal sealed partial class ODataMetadataService
         sb.AppendLine("      </Annotations>");
     }
 
-    private static string Attribute(string value) => System.Security.SecurityElement.Escape(value);
+    private static string Attribute(string value) => OutputText.EscapeXml(value);
 
     private static (string GeometryEdmType, string SridAttribute) ResolveGeometryEdmTypeV2(
         MetadataV2Object[] resources)

@@ -87,6 +87,6 @@ Environment names below are the `.env.example` form. They bind to the colon keys
 | `Databricks__Schema` | unset | Optional default schema. |
 | `Databricks__CommandTimeoutSeconds` | `120` | Statement wait budget. |
 
-`Snowflake.Data` is not Native AOT compatible. AOT verification sets MSBuild `HonuaSkipSnowflakeForAotVerification=true`, which drops the `Honua.Snowflake` project reference and defines `HONUA_SKIP_SNOWFLAKE`. Startup then compiles out Snowflake registration, and the Snowflake decision is unsupported even if its gate is on. Redshift (Npgsql) and Databricks (HTTP) have no equivalent skip switch.
+`Snowflake.Data` is not Native AOT compatible. The default Native AOT image uses the `postgis` store profile, which excludes Snowflake. The Lambda Native AOT image sets MSBuild `HonuaSkipSnowflakeForAotVerification=true`, which drops the `Honua.Snowflake` project reference and defines `HONUA_SKIP_SNOWFLAKE`. Startup then compiles out Snowflake registration, and the Snowflake decision is unsupported even if its gate is on. Redshift (Npgsql) and Databricks (HTTP) have no equivalent skip switch.
 
 Store connection strings and `Databricks__Token` in the deployment secret mechanism. Do not commit them. Provider pages describe layer bindings and failure behavior. This section does not restate statistics or predicate support.

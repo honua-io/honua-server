@@ -179,7 +179,7 @@ internal sealed partial class ODataCrudService
             var validatedAttributes = attributesResult.Value!;
 
             var editResult = await ExecuteEditAsync(
-                new ODataMutationTarget(storageLayerId, resource, reader),
+                new ODataMutationTarget(storageLayerId, resource, reader) { PublicLayerId = layerId },
                 new ODataEditRequest
                 {
                     Operation = ODataOperation.Create,
@@ -200,7 +200,9 @@ internal sealed partial class ODataCrudService
             var createdId = editResult.Result?.CreateResults.FirstOrDefault(result => result.IsSuccess).ObjectId;
             if (!createdId.HasValue)
             {
-                return ODataCrudResult<Dictionary<string, object?>>.Error("An error occurred creating the feature");
+                return FirstFailedRow(editResult.Result?.CreateResults) is { } failedCreate
+                    ? FromFailedRow<Dictionary<string, object?>>(failedCreate, "An error occurred creating the feature")
+                    : ODataCrudResult<Dictionary<string, object?>>.Error("An error occurred creating the feature");
             }
 
             Feature? reloaded = null;
@@ -352,10 +354,11 @@ internal sealed partial class ODataCrudService
             var mergedAttributes = replace
                 ? new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
                 : new Dictionary<string, object?>(existingFeatureValue.Attributes, StringComparer.OrdinalIgnoreCase);
-            if (payload.Attributes.Count > 0)
+            var submittedAttributes = UpdateEchoes.Omit(resource, payload.Attributes, existingFeatureValue.Attributes);
+            if (submittedAttributes.Count > 0)
             {
                 var attributesResult = resource.ValidateAttributesV2(
-                    payload.Attributes,
+                    submittedAttributes,
                     ValidationExtensions.AttributeValidationMode.Strict,
                     isUpdate: true);
                 if (!attributesResult.IsValid)
@@ -372,7 +375,7 @@ internal sealed partial class ODataCrudService
 
             var operation = replace ? ODataOperation.Update : ODataOperation.Patch;
             var editResult = await ExecuteEditAsync(
-                new ODataMutationTarget(storageLayerId, resource, reader),
+                new ODataMutationTarget(storageLayerId, resource, reader) { PublicLayerId = layerId },
                 new ODataEditRequest
                 {
                     Operation = operation,
@@ -419,6 +422,11 @@ internal sealed partial class ODataCrudService
 
                 return ODataCrudResult<Dictionary<string, object?>>.Conflict(
                     "The feature changed during the update. Read the current resource and retry the update.");
+            }
+
+            if (FirstFailedRow(editResult.Result?.UpdateResults) is { } failedUpdate)
+            {
+                return FromFailedRow<Dictionary<string, object?>>(failedUpdate, "An error occurred updating the feature");
             }
 
             var result = await reader.GetAsync(storageLayerId, objectId, cancellationToken);
@@ -521,7 +529,11 @@ internal sealed partial class ODataCrudService
                 : FeatureStateToken.FromReadSnapshot(existingFeature.Value);
 
             var editResult = await ExecuteEditAsync(
-                new ODataMutationTarget(storageLayerId, resource, reader),
+                new ODataMutationTarget(storageLayerId, resource, reader)
+                {
+                    PublicLayerId = layerId,
+                    StoredFeature = existingFeature.Value,
+                },
                 new ODataEditRequest
                 {
                     Operation = ODataOperation.Delete,
@@ -545,7 +557,9 @@ internal sealed partial class ODataCrudService
             var deleted = editResult.Result?.DeleteResults.Any(result => result.IsSuccess) == true;
             if (!deleted)
             {
-                return ODataCrudResult<object>.NotFound($"Feature {objectId} not found in layer {layerId}");
+                return FirstFailedRow(editResult.Result?.DeleteResults) is { } failedDelete
+                    ? FromFailedRow<object>(failedDelete, "An error occurred deleting the feature")
+                    : ODataCrudResult<object>.NotFound($"Feature {objectId} not found in layer {layerId}");
             }
 
             return ODataCrudResult<object>.NoContent(existingFeature.Value);
@@ -641,25 +655,32 @@ internal sealed partial class ODataCrudService
 
         var optimizedRequest = _editProcessor.OptimizeEdit(conversion.EditRequest.Value, resource);
         var editBatch = _editProcessor.ToFeatureEditBatch(optimizedRequest, resource);
-        var principal = ServiceDataEditorAuthorization.ResolveEditPrincipal(_httpContextAccessor?.HttpContext);
-        var prepared = await OwnerEditPolicyFieldAccess.PrepareBatchAsync(
-            reader,
-            storageLayerId,
-            resource.OwnerEditPolicy,
+        var gate = await ODataFeatureEditGate.PrepareAsync(
+            new ODataFeatureEditGate.Target(storageLayerId, resource, reader)
+            {
+                PublicLayerId = target.PublicLayerId,
+                HttpContext = _httpContextAccessor?.HttpContext,
+                StoredRows = target.StoredFeature is { } stored
+                    ? new Dictionary<long, Feature> { [stored.Id] = stored }
+                    : null,
+            },
             editBatch,
-            principal,
             cancellationToken).ConfigureAwait(false);
-        if (!prepared.IsAllowed)
+        if (!gate.IsAllowed)
         {
             return UnifiedEditResult.Failure(
-                prepared.DenialReason ?? "Edit not permitted.",
-                StatusCodes.Status403Forbidden);
+                gate.ErrorMessage,
+                gate.ErrorStatusCode);
         }
 
-        editBatch = prepared.Batch;
+        editBatch = gate.Batch;
         // Storage handle is still int-keyed at the IFeatureWriter boundary.
         var editResult = await _featureWriter.ApplyEditsAsync(storageLayerId, editBatch, cancellationToken)
             .ConfigureAwait(false);
+        if (!editResult.WasRolledBack)
+        {
+            await ODataFeatureEditGate.RunAfterAsync(gate, editResult).ConfigureAwait(false);
+        }
 
         return UnifiedEditResult.Success(
             editResult,
@@ -667,6 +688,28 @@ internal sealed partial class ODataCrudService
             conversion.Transaction.Value,
             _editParameterAdapter.ProtocolName,
             conversion.Metadata);
+    }
+
+    // UnifiedEditResult.IsSuccess means the edit reached the writer; each row says whether it was applied.
+    private static EditOperationResult? FirstFailedRow(ImmutableArray<EditOperationResult>? rows)
+    {
+        foreach (var row in rows is { IsDefault: false } present ? present : [])
+        {
+            if (!row.IsSuccess)
+            {
+                return row;
+            }
+        }
+
+        return null;
+    }
+
+    private static ODataCrudResult<T> FromFailedRow<T>(EditOperationResult row, string serverFailureMessage)
+    {
+        var status = EditOperationFailureStatus.Of(row);
+        return EditOperationFailureStatus.IsServerFailure(status)
+            ? ODataCrudResult<T>.Error(serverFailureMessage)
+            : ODataCrudResult<T>.Failed(status, row.ErrorMessage ?? serverFailureMessage);
     }
 
     private static ODataCrudResult<T> FromEditFailure<T>(UnifiedEditResult editResult, string fallback)
@@ -755,6 +798,9 @@ internal sealed record ODataCrudResult<T>
 
     public static ODataCrudResult<T> Error(string message)
         => new() { IsSuccess = false, StatusCode = 500, ErrorMessage = message };
+
+    public static ODataCrudResult<T> Failed(int statusCode, string message)
+        => new() { IsSuccess = false, StatusCode = statusCode, ErrorMessage = message };
 }
 
 internal sealed record GeometryProcessingResult

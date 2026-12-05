@@ -13,38 +13,13 @@ using Honua.Server.Features.Forms;
 using Honua.Server.Tests.Features.Admin;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
-using Microsoft.AspNetCore.Authentication;
-using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Honua.Server.Tests.Features.Assets;
 
 public sealed partial class WorkTaskEndpointsTests
 {
-    private static WebAppFixture CreateAuthenticatedFixture() => new WebAppFixture()
-        .ConfigureWebHost(builder =>
-        {
-            builder.UseEnvironment("Test");
-            builder.UseSetting("HONUA_DEV_AUTH", "false");
-            builder.UseSetting("HONUA_ADMIN_PASSWORD", WebAppFixture.SharedAdminPassword);
-        })
-        .ConfigureServices(services =>
-        {
-            services.AddAuthentication()
-                .AddScheme<AuthenticationSchemeOptions, RlsClaimsTestAuthHandler>(RlsClaimsTestAuthHandler.SchemeName, _ => { })
-                .AddPolicyScheme("TestOrApiKey", "Test or API key", options =>
-                {
-                    options.ForwardDefaultSelector = context => context.Request.Headers.ContainsKey("X-API-Key")
-                        ? "ApiKey"
-                        : RlsClaimsTestAuthHandler.SchemeName;
-                });
-            services.PostConfigureAll<AuthenticationOptions>(options =>
-            {
-                options.DefaultAuthenticateScheme = "TestOrApiKey";
-                options.DefaultChallengeScheme = "TestOrApiKey";
-                options.DefaultScheme = "TestOrApiKey";
-            });
-        });
+    private static WebAppFixture CreateAuthenticatedFixture() => AssetTestData.CreateAuthenticatedFixture();
 
     [IntegrationTest]
     [Operation(Operations.Create)]

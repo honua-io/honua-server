@@ -45,13 +45,16 @@ internal static partial class LayerValidationHelpers
         {
             400 => "InvalidRequest",
             404 => "ResourceNotFound",
+            409 => "AmbiguousIdentifier",
             _ => "Error"
         };
 
         var factory = ODataErrorFactoryOverride;
         if (factory is null)
         {
-            return StandardErrorHelpers.CreateNotFound(context, message);
+            return statusCode == StatusCodes.Status409Conflict
+                ? StandardErrorHelpers.CreateConflict(context, message)
+                : StandardErrorHelpers.CreateNotFound(context, message);
         }
         return factory(context, errorCode, message, statusCode);
     }
@@ -62,6 +65,7 @@ internal static partial class LayerValidationHelpers
         {
             400 => StandardErrorHelpers.CreateBadRequest(context, message),
             404 => StandardErrorHelpers.CreateNotFound(context, message),
+            409 => StandardErrorHelpers.CreateConflict(context, message),
             _ => StandardErrorHelpers.CreateInternalServerError(context, message)
         };
     }
@@ -74,6 +78,7 @@ internal static partial class LayerValidationHelpers
             StatusCodes.Status401Unauthorized => "Unauthorized",
             StatusCodes.Status403Forbidden => "Forbidden",
             StatusCodes.Status404NotFound => "Not Found",
+            StatusCodes.Status409Conflict => "Conflict",
             _ => "Error"
         };
         return ProblemDetailsHelpers.CreateProblem(context, "about:blank", statusCode, title, message);
@@ -119,7 +124,13 @@ internal static partial class LayerValidationHelpers
             : cancellationToken;
 
         var snapshot = await GetV2SnapshotAsync(context, effectiveToken).ConfigureAwait(false);
-        var (publication, resource, service) = ResolveV2Triple(context, snapshot, layerId, requiredProtocol);
+        var operation = AccessPolicyHelpers.DefaultOperationForScope(scope);
+        var (publication, resource, service, ambiguityError) = await ResolveV2TripleAsync(
+            context, (snapshot, layerId, requiredProtocol, operation), effectiveToken).ConfigureAwait(false);
+        if (TryCreateAmbiguousLayerResult(context, ambiguityError, protocol) is { } ambiguousResult)
+        {
+            return ambiguousResult;
+        }
 
         if (publication is null || !snapshot.IsRoutable(publication))
         {
@@ -129,14 +140,12 @@ internal static partial class LayerValidationHelpers
             }
 
             var msg = $"Layer {layerId} not found";
-            var error = protocol switch
-            {
-                ValidationProtocol.OData => CreateODataError(context, msg, StatusCodes.Status404NotFound),
-                ValidationProtocol.OgcFeatures => CreateOgcError(context, msg, StatusCodes.Status404NotFound),
-                ValidationProtocol.ProblemJson => CreateProblemJsonError(context, msg, StatusCodes.Status404NotFound),
-                _ => StandardErrorHelpers.CreateNotFound(context, msg),
-            };
-            return new MetadataV2ValidationResult(false, null, null, null, error);
+            return new MetadataV2ValidationResult(
+                false,
+                null,
+                null,
+                null,
+                CreateProtocolError(context, protocol, (msg, StatusCodes.Status404NotFound)));
         }
 
         // Per-operation RBAC grants are consulted first via the shared seam; the coarse
@@ -192,7 +201,7 @@ internal static partial class LayerValidationHelpers
         // Challenge only what authenticating could open. Resolution falls back to a publication
         // whose service does not serve the requested protocol, and its own tenant would still
         // get 404 there, so that layer stays 404 and its existence is not disclosed.
-        var (hidden, _, hiddenService) = ResolveV2TripleForTenant(snapshot, layerId, requiredProtocol, tenantId: null, applyTenantScope: false);
+        var (hidden, _, hiddenService, _) = ResolveV2TripleForTenant(snapshot, layerId, requiredProtocol, tenantId: null, applyTenantScope: false);
         if (hidden is null
             || (!string.IsNullOrWhiteSpace(requiredProtocol) && hiddenService is not null
                 && !MetadataV2ServiceProtocols.IsProtocolEnabled(hiddenService, requiredProtocol)))
@@ -227,7 +236,9 @@ internal static partial class LayerValidationHelpers
         CancellationToken cancellationToken = default)
     {
         var snapshot = await GetV2SnapshotAsync(context, cancellationToken).ConfigureAwait(false);
-        var (publication, resource, service) = ResolveV2Triple(context, snapshot, layerId, requiredProtocol);
+        var (publication, resource, service, ambiguityError) = await ResolveV2TripleAsync(
+            context, (snapshot, layerId, requiredProtocol, operation), cancellationToken).ConfigureAwait(false);
+        if (TryCreateAmbiguousLayerResult(context, ambiguityError) is { } ambiguousResult) return ambiguousResult;
 
         if (publication is null || !snapshot.IsRoutable(publication))
         {
@@ -237,20 +248,14 @@ internal static partial class LayerValidationHelpers
         }
 
         var accessError = await AccessPolicyHelpers.RequireResourceAccessAsync(
-            context, resource!, operation,
-            service, cancellationToken).ConfigureAwait(false);
-        if (accessError != null)
-        {
-            return new MetadataV2ValidationResult(false, publication, resource, service, accessError);
-        }
+            context, resource!, operation, service, cancellationToken).ConfigureAwait(false);
+        if (accessError != null) return new MetadataV2ValidationResult(false, publication, resource, service, accessError);
 
         if (!string.IsNullOrWhiteSpace(requiredProtocol) && service is not null &&
             !MetadataV2ServiceProtocols.IsProtocolEnabled(service, requiredProtocol))
         {
-            var error = StandardErrorHelpers.CreateNotFound(
-                context,
-                $"{requiredProtocol} is not enabled for this service.");
-            return new MetadataV2ValidationResult(false, publication, resource, service, error);
+            return new MetadataV2ValidationResult(false, publication, resource, service,
+                StandardErrorHelpers.CreateNotFound(context, $"{requiredProtocol} is not enabled for this service."));
         }
 
         ValidatedMetadataSnapshot.Remember(context, resource!, snapshot);
@@ -309,6 +314,29 @@ internal static partial class LayerValidationHelpers
     {
         var collectionId = publication.ServiceLocalId ?? publication.Path ?? resource?.Metadata.Name;
         return string.IsNullOrWhiteSpace(collectionId) ? resource?.Metadata.Id : collectionId;
+    }
+
+    internal static string? AdvertisedCollectionId(
+        MetadataV2GraphSnapshot snapshot,
+        MetadataV2Layer publication,
+        MetadataV2Object? resource)
+    {
+        var localId = publication.ServiceLocalId;
+        if (!string.IsNullOrWhiteSpace(localId))
+        {
+            // Numeric service-local IDs are per-service GeoServices layer indexes; on unscoped
+            // OGC collection catalogs advertise the globally unique storage layer id instead.
+            if (int.TryParse(localId, NumberStyles.Integer, CultureInfo.InvariantCulture, out _)
+                && snapshot.ResolveStorageLayerId(publication, resource) is int storageLayerId)
+            {
+                return storageLayerId.ToString(CultureInfo.InvariantCulture);
+            }
+
+            return localId;
+        }
+
+        var fallback = publication.Path ?? resource?.Metadata.Name;
+        return string.IsNullOrWhiteSpace(fallback) ? resource?.Metadata.Id : fallback;
     }
 
     internal static MetadataV2Layer? SelectMatchingCollectionPublication(
@@ -423,16 +451,23 @@ internal static partial class LayerValidationHelpers
                 TenantScopeHelpers.IsPublicationVisible(context, p, matchedResource, matchedService);
         }
 
+        var (numericPublication, numericAmbiguity) = await TryResolveNumericCollectionAsync(
+            context,
+            (snapshot, collectionId, requiredProtocol, IsTenantVisible, AccessPolicyHelpers.DefaultOperationForScope(scope)),
+            cancellationToken).ConfigureAwait(false);
+        if (TryCreateAmbiguousLayerResult(context, numericAmbiguity) is { } ambiguousResult) return ambiguousResult;
+        publication = numericPublication;
+
         // The id written into a Features or Tiles collection document
         // (service-local id, else path, else resource name) must bind that publication
         // even when another publication's title or name reuses it. A visible advertised
         // match does not fall through to an alias. Maps does not set this flag.
-        if (preferAdvertisedCollectionId)
+        if (publication is null && preferAdvertisedCollectionId)
         {
             publication = SelectMatchingCollectionPublication(
                 snapshot.Graph.Publications,
                 publication => string.Equals(
-                    AdvertisedCollectionId(publication, snapshot.ResolveResource(publication)),
+                    AdvertisedCollectionId(snapshot, publication, snapshot.ResolveResource(publication)),
                     collectionId,
                     StringComparison.OrdinalIgnoreCase),
                 IsTenantVisible,
@@ -623,7 +658,8 @@ internal static partial class LayerValidationHelpers
         CancellationToken cancellationToken = default)
     {
         var snapshot = await GetV2SnapshotAsync(context, cancellationToken).ConfigureAwait(false);
-        var (publication, resource, service) = ResolveV2Triple(context, snapshot, layerId, requiredProtocol);
+        var (publication, resource, service, _) = await ResolveV2TripleAsync(
+            context, (snapshot, layerId, requiredProtocol, AuthorizationOperation.Query), cancellationToken).ConfigureAwait(false);
 
         if (publication is null || !snapshot.IsRoutable(publication))
         {
@@ -708,28 +744,13 @@ internal static partial class LayerValidationHelpers
         CancellationToken cancellationToken = default)
     {
         var snapshot = await GetV2SnapshotAsync(context, cancellationToken).ConfigureAwait(false);
-
-        // Prefer the publication whose type is the canonical surface for the protocol
-        // before falling back to the lexicographically earliest service name. LINQ ordering
-        // is stable, preserving the first graph entry when names compare equal.
-        return snapshot.Graph.Publications
-            .Where(publication => publication.LayerIndex == layerId && snapshot.IsRoutable(publication))
-            .Select(publication => (
-                Publication: publication,
-                Service: ResolveVisibleProtocolService(
-                    context,
-                    snapshot,
-                    publication,
-                    requiredProtocol)))
-            .Where(candidate => candidate.Service is not null)
+        return ResolveVisibleProtocolCandidates(context, snapshot, (layerId, requiredProtocol))
             .OrderByDescending(candidate =>
                 MetadataV2ServiceProtocols.IsPreferredPublicationType(
                     requiredProtocol,
                     candidate.Publication.PublicationType))
-            .ThenBy(
-                candidate => candidate.Service!.Metadata.Name,
-                StringComparer.OrdinalIgnoreCase)
-            .Select(candidate => candidate.Service!.Metadata.Name)
+            .ThenBy(candidate => candidate.Service.Metadata.Name, StringComparer.OrdinalIgnoreCase)
+            .Select(candidate => candidate.Service.Metadata.Name)
             .FirstOrDefault();
     }
 
@@ -769,49 +790,12 @@ internal static partial class LayerValidationHelpers
         return await provider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    private static (MetadataV2Layer? Publication, MetadataV2Object? Resource, MetadataV2Service? Service)
-        ResolveV2Triple(
-            HttpContext context,
+    private static (MetadataV2Layer? Publication, MetadataV2Object? Resource, MetadataV2Service? Service, string? AmbiguityError)
+        SelectTripleFromCandidates(
             MetadataV2GraphSnapshot snapshot,
-            int layerId,
+            List<MetadataV2Layer> candidatePublications,
             string? requiredProtocol)
-        => ResolveV2TripleForTenant(
-            snapshot,
-            layerId,
-            requiredProtocol,
-            TenantScopeHelpers.ResolveRequestTenantId(context),
-            applyTenantScope: true);
-
-    internal static (MetadataV2Layer? Publication, MetadataV2Object? Resource, MetadataV2Service? Service)
-        ResolveV2TripleForTenant(
-            MetadataV2GraphSnapshot snapshot,
-            int layerId,
-            string? requiredProtocol,
-            string? tenantId,
-            bool applyTenantScope)
     {
-        // Resolution order (now deterministic):
-        //   1. requiredProtocol matches AND publication.IsPrimary
-        //   2. requiredProtocol matches (any)
-        //   3. publication.IsPrimary
-        //   4. lexicographically earliest by service name
-        var candidatePublications = snapshot.Graph.Publications
-            .Where(p => p.LayerIndex == layerId && snapshot.IsRoutable(p))
-            .Where(p =>
-            {
-                if (!applyTenantScope)
-                {
-                    return true;
-                }
-
-                var resource = snapshot.ResolveResource(p);
-                var service = snapshot.Index.ServicesById.TryGetValue(p.ServiceId, out var resolvedService)
-                    ? resolvedService
-                    : null;
-                return MetadataV2TenantVisibility.IsVisibleToTenant(p, resource, service, tenantId);
-            })
-            .ToList();
-
         if (!string.IsNullOrWhiteSpace(requiredProtocol))
         {
             var preferred = candidatePublications
@@ -824,32 +808,23 @@ internal static partial class LayerValidationHelpers
             if (preferred is not null)
             {
                 var preferredResource = snapshot.ResolveResource(preferred);
-                var preferredService = snapshot.Index.ServicesById.TryGetValue(preferred.ServiceId, out var resolvedPreferredService)
-                    ? resolvedPreferredService
-                    : null;
-                return (preferred, preferredResource, preferredService);
+                var preferredService = snapshot.Index.ServicesById.GetValueOrDefault(preferred.ServiceId);
+                return (preferred, preferredResource, preferredService, null);
             }
         }
 
         var publication = candidatePublications
             .OrderByDescending(p => p.IsPrimary)
-            .ThenBy(p =>
-                snapshot.Index.ServicesById.TryGetValue(p.ServiceId, out var s)
-                    ? s.Metadata.Name
-                    : p.ServiceId,
+            .ThenBy(p => snapshot.Index.ServicesById.TryGetValue(p.ServiceId, out var s) ? s.Metadata.Name : p.ServiceId,
                 StringComparer.OrdinalIgnoreCase)
             .FirstOrDefault();
 
         if (publication is null)
         {
-            return (null, null, null);
+            return (null, null, null, null);
         }
 
-        var resource = snapshot.ResolveResource(publication);
-        var service = snapshot.Index.ServicesById.TryGetValue(publication.ServiceId, out var resolvedService)
-            ? resolvedService
-            : null;
-        return (publication, resource, service);
+        return (publication, snapshot.ResolveResource(publication), snapshot.Index.ServicesById.GetValueOrDefault(publication.ServiceId), null);
     }
 
     // A grant for one edit operation does not authorize another; a null operation keeps the coarse any-write check for a mixed batch.
@@ -1204,7 +1179,7 @@ internal static partial class LayerValidationHelpers
         }
 
         // Declared capabilities bound single-entity writes here exactly as they bound the
-        // OGC API Features surface above (SEC-5). Callers that pass no operation (for example
+        // OGC API Features surface above. Callers that pass no operation (for example
         // the geoprocessing sink) keep the coarse any-write behaviour.
         var capabilityError = ValidateDeclaredEditCapability(context, validation, operation);
         if (capabilityError != null)

@@ -22,7 +22,7 @@ identity is a process snapshot; restart replicas to change it consistently. Runt
 selects another authority or a memory fallback. The former `Backend` option is retired: remove it
 from deployment configuration. Legacy `auto` and `postgres` values are accepted during migration;
 any other value prevents startup rather than silently switching budget authorities.
-See the [PostgreSQL admission authority note](../../internal/contributor/ai-admission-postgres.md).
+PostgreSQL is the single authority for admission leases, proposals, and approvals across all replicas.
 Keep the deployment identity and ledger stable across upgrades: choosing a new identity creates a
 separate budget authority. Credential readiness (`Configured`) does not establish admission or
 disclosure approval.

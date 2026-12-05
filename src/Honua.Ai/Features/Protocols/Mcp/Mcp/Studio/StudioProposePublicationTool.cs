@@ -36,6 +36,8 @@ internal sealed class ProposeStudioPublicationTool : StudioDraftToolBase, IMcpTo
 
     public string WorkflowFamily => McpTelemetry.WorkflowFamily.Lifecycle;
 
+    public McpToolSideEffectClass SideEffectClass => McpToolSideEffectClass.ProposesChange;
+
     public McpToolDescriptor Describe() => new()
     {
         Name = ToolName,

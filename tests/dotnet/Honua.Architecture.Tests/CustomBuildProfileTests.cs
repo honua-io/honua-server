@@ -50,15 +50,17 @@ public sealed class CustomBuildProfileTests
 
         noCloudProperties["HonuaIncludeAws"].Should().Be("false");
         noCloudProperties["HonuaIncludeAzure"].Should().Be("false");
-        noCloudProperties["HonuaIncludeOracle"].Should().Be("true");
+        noCloudProperties["HonuaIncludeOracle"].Should().Be("false");
 
         var overriddenProperties = GetMsBuildProperties(
-            "HonuaIncludeAws,HonuaIncludeAzure",
+            "HonuaIncludeAws,HonuaIncludeAzure,HonuaIncludeOracle",
             "-p:HonuaBuildProfile=no-cloud",
-            "-p:HonuaIncludeAws=true");
+            "-p:HonuaIncludeAws=true",
+            "-p:HonuaIncludeOracle=true");
 
         overriddenProperties["HonuaIncludeAws"].Should().Be("true");
         overriddenProperties["HonuaIncludeAzure"].Should().Be("false");
+        overriddenProperties["HonuaIncludeOracle"].Should().Be("true");
 
         var slimProperties = GetMsBuildProperties(
             "HonuaIncludeAws,HonuaIncludeAzure,HonuaIncludeOracle",
@@ -76,14 +78,31 @@ public sealed class CustomBuildProfileTests
 
         projectReferenceNames.Should().NotContain("Honua.Aws");
         projectReferenceNames.Should().NotContain("Honua.Azure");
-        projectReferenceNames.Should().Contain("Honua.Oracle");
+        projectReferenceNames.Should().NotContain("Honua.Oracle");
 
         var constants = GetMsBuildProperty("DefineConstants", "-p:HonuaBuildProfile=no-cloud")
             .Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
         constants.Should().Contain("HONUA_EXCLUDE_AWS");
         constants.Should().Contain("HONUA_EXCLUDE_AZURE");
-        constants.Should().NotContain("HONUA_SKIP_ORACLE");
+        constants.Should().Contain("HONUA_SKIP_ORACLE");
+        constants.Should().Contain("HONUA_EXCLUDE_ORACLE");
+    }
+
+    [ArchitectureTest]
+    public void OracleProvider_IsOptInAndAbsentFromDefaultBuild()
+    {
+        var defaultProperties = GetMsBuildProperties("HonuaIncludeOracle,DefineConstants");
+        defaultProperties["HonuaIncludeOracle"].Should().Be("false");
+        defaultProperties["DefineConstants"].Should().Contain("HONUA_SKIP_ORACLE");
+        defaultProperties["DefineConstants"].Should().Contain("HONUA_EXCLUDE_ORACLE");
+        GetProjectReferenceNames().Should().NotContain("Honua.Oracle");
+
+        var optInProperties = GetMsBuildProperties("HonuaIncludeOracle,DefineConstants", "-p:HonuaIncludeOracle=true");
+        optInProperties["HonuaIncludeOracle"].Should().Be("true");
+        optInProperties["DefineConstants"].Should().NotContain("HONUA_SKIP_ORACLE");
+        optInProperties["DefineConstants"].Should().NotContain("HONUA_EXCLUDE_ORACLE");
+        GetProjectReferenceNames("-p:HonuaIncludeOracle=true").Should().Contain("Honua.Oracle");
     }
 
     [ArchitectureTest]
@@ -101,7 +120,11 @@ public sealed class CustomBuildProfileTests
         var fullReferences = GetProjectReferenceNames("-p:HonuaStoreProfile=full");
         fullReferences.Should().Contain([
             "Honua.DuckDB", "Honua.SqlServer", "Honua.MySql", "Honua.Redshift",
-            "Honua.Oracle", "Honua.Snowflake", "Honua.Databricks", "Honua.GeoServicesRest"]);
+            "Honua.Snowflake", "Honua.Databricks", "Honua.GeoServicesRest"]);
+        fullReferences.Should().NotContain("Honua.Oracle");
+
+        var fullWithOracleReferences = GetProjectReferenceNames("-p:HonuaStoreProfile=full", "-p:HonuaIncludeOracle=true");
+        fullWithOracleReferences.Should().Contain("Honua.Oracle");
     }
 
     [ArchitectureTest]

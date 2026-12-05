@@ -265,7 +265,7 @@ internal static class ProposalEndpoints
         {
             await OperationApprovalDenialRecorder.RecordAsync(
                 context.RequestServices.GetRequiredService<IServiceScopeFactory>(),
-                new() { Proposal = proposal, Actor = actor, Reason = OperationApprovalDenialReason.HumanSessionRequired, Decision = OperationApprovalDecision.Approve },
+                new() { Subject = OperationApprovalDenialSubject.For(proposal), Actor = actor, Reason = OperationApprovalDenialReason.HumanSessionRequired, Decision = OperationApprovalDecision.Approve },
                 context.RequestAborted).ConfigureAwait(false);
             return Results.Problem(detail: exception.Message, statusCode: StatusCodes.Status403Forbidden);
         }
@@ -289,7 +289,7 @@ internal static class ProposalEndpoints
         {
             await OperationApprovalDenialRecorder.RecordAsync(
                 context.RequestServices.GetRequiredService<IServiceScopeFactory>(),
-                new() { Proposal = proposal, Actor = actor, Reason = OperationApprovalDenialReason.HumanSessionRequired, Decision = OperationApprovalDecision.Reject },
+                new() { Subject = OperationApprovalDenialSubject.For(proposal), Actor = actor, Reason = OperationApprovalDenialReason.HumanSessionRequired, Decision = OperationApprovalDecision.Reject },
                 context.RequestAborted).ConfigureAwait(false);
             return Results.Problem(detail: HumanRejectionRequiredMessage, statusCode: StatusCodes.Status403Forbidden);
         }

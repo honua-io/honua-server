@@ -267,7 +267,7 @@ public sealed partial class OperationGatewayStateMachineTests
             services.GetRequiredService<IServiceScopeFactory>(),
             new OperationApprovalDenial
             {
-                Proposal = proposal,
+                Subject = OperationApprovalDenialSubject.For(proposal),
                 Actor = "canonical-agent",
                 Reason = OperationApprovalDenialReason.HumanSessionRequired,
                 Decision = OperationApprovalDecision.Approve,

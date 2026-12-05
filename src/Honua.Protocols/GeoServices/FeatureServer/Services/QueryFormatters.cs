@@ -1282,7 +1282,7 @@ internal sealed class StreamingQueryFormatter
                     continue;
                 }
 
-                WriteJsonValue(writer, fieldName, kvp.Value, stringifyComplexValues: true, temporalFieldTypes, cancellationToken);
+                WriteJsonValue(writer, fieldName, FeatureAttributeValueNormalizer.NormalizeBoolean(kvp.Value), stringifyComplexValues: true, temporalFieldTypes, cancellationToken);
             }
         }
 

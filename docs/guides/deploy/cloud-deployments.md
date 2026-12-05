@@ -47,7 +47,7 @@ ref policy, and [deployment presets](https://github.com/honua-io/honua-iac/blob/
 The database and observability tiers are separate modules: `aws-data`
 for the managed PostGIS, and `observability-stack`.
 
-Generic web images are published to Docker Hub (`honuaio/honua-server`) and GHCR (`ghcr.io/honua-io/honua-server`). The 2026.1 default is the native-AOT image with PostGIS as its only database store; the 2026.1 release channel and unsuffixed nightly and trunk tags select it. The tag-triggered `latest` and `vX.Y.Z` tags from `deploy.yml` still select the chiseled JIT image, and every channel keeps an explicit `-jit` variant. Use the matching JIT `-full` variant for additional database stores. See [choose the serving image](choose-serving-image.md) for availability, store inventory, and upgrade checks.
+Generic web images are published to Docker Hub (`honuaio/honua-server`) and GHCR (`ghcr.io/honua-io/honua-server`). The 2026.1 default is the Oracle-free native-AOT image with PostGIS as its only database store; the 2026.1 release channel, tag-triggered `latest` and `vX.Y.Z` tags from `deploy.yml`, and unsuffixed nightly and trunk tags all select it, with `-aot` kept as an explicit alias. Every channel keeps an explicit `-jit` variant, and the matching JIT `-full` variant provides additional database stores. See [choose the serving image](choose-serving-image.md) for availability, store inventory, and upgrade checks.
 
 Cloud-targeted tags select their runtime explicitly: `*-ecs-jit` and `*-ecs-jit-full` are JIT variants, while `*-ecs-aot` and `*-lambda-aot` select Native AOT. The shorter `*-ecs` and `*-lambda` compatibility aliases still resolve to the corresponding AOT images; they do not follow the generic default. A published tag does not change the platform support tier in the table above.
 
@@ -59,10 +59,10 @@ These are the generic web image publication contracts (Docker Hub + GHCR). Confi
 
 | Tag | Means | Moves when | Published by |
 |---|---|---|---|
-| `latest` | Most recently promoted PostGIS JIT image | A stable release or manual default-branch deployment publishes | `deploy.yml` |
-| `vX.Y.Z` | A specific PostGIS JIT release | Never (immutable) | `deploy.yml` |
+| `latest`, `latest-aot` | Most recently promoted Oracle-free PostGIS Native-AOT image | A stable release or manual default-branch deployment publishes | `deploy.yml` |
+| `vX.Y.Z`, `vX.Y.Z-aot` | A specific Oracle-free PostGIS Native-AOT release | Never (immutable) | `deploy.yml` |
+| `latest-jit`, `vX.Y.Z-jit` | Corresponding PostGIS JIT image | `latest-jit`: stable release or manual default-branch deployment; versioned tag: immutable | `deploy.yml` |
 | `latest-full`, `vX.Y.Z-full` | Corresponding JIT image with additional stores | `latest-full`: stable release or manual default-branch deployment; versioned tag: immutable | `deploy.yml` |
-| `latest-aot`, `vX.Y.Z-aot` | Corresponding optional Native-AOT image | `latest-aot`: stable release or manual default-branch deployment; versioned tag: immutable | `deploy.yml` |
 | `trunk`, `trunk-aot` | Latest certified PostGIS native-AOT trunk image | A certified nightly candidate is published | `nightly-container-build.yml` |
 | `nightly`, `nightly-YYYYMMDD`, `nightly-<sha7>` | PostGIS native-AOT moving, dated, and revision-specific nightly images; each is the same index as its `nightly-aot` tag | A certified nightly candidate is published | `nightly-container-build.yml` |
 | `trunk-jit-full`, `nightly-jit-full`, `nightly-jit-<sha7>-full` | Corresponding JIT nightly with additional stores | A certified nightly candidate is published | `nightly-container-build.yml` |

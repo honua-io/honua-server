@@ -132,6 +132,8 @@ services:
       HONUA_ADMIN_PASSWORD: ClientCompatAdmin123!
       Geocoding__Enabled: "true"
       Geocoding__LocatorName: World
+      Geocoding__DefaultProvider: local
+      Geocoding__Providers__Local__Enabled: "true"
       # The compatibility container runs as a non-root user.
       SceneGeneration__OutputRoot: /tmp/honua-client-compat-scenes
       # The scene publisher and both client read surfaces are opt-in routes.
@@ -160,7 +162,7 @@ services:
       # concern (ADR-0004) and is not part of what a client lane certifies, so it is off for
       # this fixture. docker/client-compat/compose.yml is deliberately excluded from
       # `serverConfigRevision`, so this does not churn the frozen fixture digests.
-      RateLimiting__Enabled: "false"
+      RateLimiting__General__Enabled: "false"
       # Production startup validates that the canonical operation runtime is
       # fail-closed. Client lanes do not exercise operations, so deny unmatched
       # operations while keeping the protocol surfaces under test available.

@@ -56,7 +56,7 @@ def expected_settings(envelope: dict[str, Any]) -> dict[str, str]:
         # part of the declared envelope.
         "ExecutionAdmission__MaxSubmissionsPerWindow": "0",
         # A single-host load generator behind the opt-in app limiter measures the throttle.
-        "RateLimiting__Enabled": "false",
+        "RateLimiting__General__Enabled": "false",
     }
 
 

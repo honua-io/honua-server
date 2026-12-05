@@ -11,8 +11,6 @@ namespace Honua.Server.Features.Protocols.Tiles.PMTilesProxy;
 
 internal sealed class PMTilesProxyService
 {
-    internal const long MaxDirectFullStreamBytes = ArtifactByteReader.MaxDirectFullStreamBytes;
-
     internal const string PMTilesContentType = "application/vnd.pmtiles";
     internal const string OperationMetadataKey = "operation";
     internal const string PublishOperationValue = "publish";

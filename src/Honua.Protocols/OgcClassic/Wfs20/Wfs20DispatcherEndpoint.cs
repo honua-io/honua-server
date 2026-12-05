@@ -4,6 +4,8 @@
 using System.Text;
 using System.Xml;
 using System.Xml.Linq;
+using Honua.Core.Exceptions;
+using Honua.Core.Features.Shared.Services;
 using Honua.Infrastructure.Caching;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Middleware;
@@ -197,6 +199,10 @@ internal static class Wfs20DispatcherEndpoint
         {
             return StandardErrorHelpers.CreatePayloadTooLarge(context, "Request payload is too large.");
         }
+        catch (ResourceAccessDeniedException)
+        {
+            return Wfs20Handler.CreateRefusedTypeResult(context);
+        }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
@@ -326,6 +332,10 @@ internal static class Wfs20DispatcherEndpoint
         {
             Wfs20DispatcherLog.DescribeFeatureTypeValidationFailed(logger, ex);
             return Wfs20Handler.CreateLegacyWfsException(version, "InvalidParameterValue", ex.Message, "typeName");
+        }
+        catch (ResourceAccessDeniedException)
+        {
+            return Wfs20Handler.CreateLegacyRefusedTypeResult(version);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -500,7 +510,7 @@ internal static class Wfs20DispatcherEndpoint
         {
             throw;
         }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
+        catch (Exception ex) when (ex is not (OutOfMemoryException or ResourceAccessDeniedException))
         {
             // Intentional catch-all: outermost per-operation dispatcher boundary.
             // Already logged (with exception) and mapped to a WFS ExceptionReport.
@@ -586,7 +596,7 @@ internal static class Wfs20DispatcherEndpoint
         {
             throw;
         }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
+        catch (Exception ex) when (ex is not (OutOfMemoryException or ResourceAccessDeniedException))
         {
             // Intentional catch-all: outermost per-operation dispatcher boundary.
             // Already logged (with exception) and mapped to a WFS ExceptionReport.
@@ -659,7 +669,7 @@ internal static class Wfs20DispatcherEndpoint
         {
             throw;
         }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
+        catch (Exception ex) when (ex is not (OutOfMemoryException or ResourceAccessDeniedException))
         {
             // Intentional catch-all: outermost per-operation dispatcher boundary.
             // Already logged (with exception) and mapped to a WFS ExceptionReport.
@@ -709,7 +719,7 @@ internal static class Wfs20DispatcherEndpoint
         {
             throw;
         }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
+        catch (Exception ex) when (ex is not (OutOfMemoryException or ResourceAccessDeniedException))
         {
             // Intentional catch-all: outermost per-operation dispatcher boundary.
             // Already logged (with exception) and mapped to a WFS ExceptionReport.
@@ -1548,7 +1558,7 @@ internal static class Wfs20DispatcherEndpoint
         var buffer = new PooledByteBuffer();
         try
         {
-            using (var writer = XmlWriter.Create(buffer, settings))
+            using (var writer = OutputXmlWriter.Open(buffer, settings))
             {
                 WriteCapabilitiesDocument(writer, capabilities);
             }
@@ -1638,7 +1648,7 @@ internal static class Wfs20DispatcherEndpoint
             return;
         }
 
-        writer.WriteElementString(localName, Wfs20Utilities.OwsNamespace, OgcClassicRequestHelpers.SanitizeXmlText(value));
+        writer.WriteElementString(localName, Wfs20Utilities.OwsNamespace, value);
     }
 
     private static void WriteServiceIdentification(XmlWriter writer, ServiceIdentification? identification)
@@ -1838,10 +1848,10 @@ internal static class Wfs20DispatcherEndpoint
         {
             writer.WriteStartElement(string.Empty, "FeatureType", Wfs20Utilities.WfsNamespace);
             writer.WriteElementString(string.Empty, "Name", Wfs20Utilities.WfsNamespace, featureType.Name);
-            writer.WriteElementString(string.Empty, "Title", Wfs20Utilities.WfsNamespace, OgcClassicRequestHelpers.SanitizeXmlText(featureType.Title));
+            writer.WriteElementString(string.Empty, "Title", Wfs20Utilities.WfsNamespace, featureType.Title);
             if (featureType.Abstract is not null)
             {
-                writer.WriteElementString(string.Empty, "Abstract", Wfs20Utilities.WfsNamespace, OgcClassicRequestHelpers.SanitizeXmlText(featureType.Abstract));
+                writer.WriteElementString(string.Empty, "Abstract", Wfs20Utilities.WfsNamespace, featureType.Abstract);
             }
 
             if (featureType.Keywords is { Length: > 0 })

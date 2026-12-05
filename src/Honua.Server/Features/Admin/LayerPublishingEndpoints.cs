@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.ComponentModel.DataAnnotations;
+using Honua.Server.Features.Infrastructure.Validation;
 using Honua.Core.Exceptions;
 using Honua.Core.Features.Admin.Abstractions;
 using Honua.Core.Features.Admin.Domain;
@@ -221,7 +222,7 @@ internal static class LayerPublishingEndpoints
         if (approvalResult != null) return approvalResult;
 
         var validationResults = new List<ValidationResult>();
-        if (!Validator.TryValidateObject(request, new ValidationContext(request), validationResults, true))
+        if (!TrimSafeDataAnnotationValidator.TryValidate(request, validationResults))
         {
             var errors = string.Join(", ", validationResults.Select(r => r.ErrorMessage));
             return TypedResults.BadRequest(ApiResponse<object>.Failure($"Validation failed: {errors}"));
@@ -282,7 +283,7 @@ internal static class LayerPublishingEndpoints
             if (!migrationResult.Successful)
             {
                 LayerPublishingLog.LayerPublishMigrationFailed(logger, migrationResult.ErrorMessage, migrationResult.Error);
-                return TypedResults.BadRequest(ApiResponse<object>.Failure("Database migration failed."));
+                return TypedResults.BadRequest(ApiResponse<object>.Failure(LayerCatalogMigrationFailure.Describe(migrationResult)));
             }
 
             var tenantId = context.RequestServices
@@ -420,7 +421,7 @@ internal static class LayerPublishingEndpoints
             [FromServices] ILogger<LayerPublishingEndpointsLog> logger)
     {
         var validationResults = new List<ValidationResult>();
-        if (!Validator.TryValidateObject(request, new ValidationContext(request), validationResults, true))
+        if (!TrimSafeDataAnnotationValidator.TryValidate(request, validationResults))
         {
             var errors = string.Join(", ", validationResults.Select(r => r.ErrorMessage));
             return TypedResults.BadRequest(ApiResponse<object>.Failure($"Validation failed: {errors}"));
@@ -521,7 +522,7 @@ internal static class LayerPublishingEndpoints
                     logger,
                     migrationResult.ErrorMessage,
                     migrationResult.Error);
-                return TypedResults.BadRequest(ApiResponse<object>.Failure("Database migration failed."));
+                return TypedResults.BadRequest(ApiResponse<object>.Failure(LayerCatalogMigrationFailure.Describe(migrationResult)));
             }
 
             var result = await publishingService.RefreshLayerExtentsAsync(
@@ -613,7 +614,7 @@ internal static class LayerPublishingEndpoints
                     logger,
                     migrationResult.ErrorMessage,
                     migrationResult.Error);
-                return TypedResults.BadRequest(ApiResponse<object>.Failure("Database migration failed."));
+                return TypedResults.BadRequest(ApiResponse<object>.Failure(LayerCatalogMigrationFailure.Describe(migrationResult)));
             }
 
             var result = await publishingService.RefreshMaterializedFeaturesAsync(
@@ -627,9 +628,7 @@ internal static class LayerPublishingEndpoints
                 return TypedResults.NotFound(ApiResponse<object>.Failure("Published layer not found."));
             }
 
-            return Results.Json(
-                ApiResponse<MaterializedFeatureRefreshResult>.CreateSuccess(result),
-                LayerPublishingJsonContext.Default.ApiResponseMaterializedFeatureRefreshResult);
+            return await RefreshedLayerResultAsync(context, result).ConfigureAwait(false);
         }
         catch (LayerPublishingException ex) when (ex.ErrorKind == LayerPublishingErrorKind.NotFound)
         {
@@ -669,6 +668,20 @@ internal static class LayerPublishingEndpoints
         }
     }
 
+    // Only a refresh that finished resyncs the layer, so the recorded source change is cleared after it, through the
+    // log the failing reads wrote it to.
+    private static async Task<IResult> RefreshedLayerResultAsync(HttpContext context, MaterializedFeatureRefreshResult result)
+    {
+        if (context.RequestServices.GetService<ILayerSourceChangeLog>() is { } sourceChanges)
+        {
+            await sourceChanges.ClearAsync(result.StorageLayerId, context.RequestAborted).ConfigureAwait(false);
+        }
+
+        return Results.Json(
+            ApiResponse<MaterializedFeatureRefreshResult>.CreateSuccess(result),
+            LayerPublishingJsonContext.Default.ApiResponseMaterializedFeatureRefreshResult);
+    }
+
     private static async Task<Results<Ok<ApiResponse<PublishedLayerSummary>>, NotFound<ApiResponse<object>>, BadRequest<ApiResponse<object>>, Conflict<ApiResponse<object>>, ProblemHttpResult, ForbidHttpResult>>
         HandleSetLayerEnabled(
             string id,
@@ -693,7 +706,7 @@ internal static class LayerPublishingEndpoints
             if (!migrationResult.Successful)
             {
                 LayerPublishingLog.LayerEnableMigrationFailed(logger, migrationResult.ErrorMessage, migrationResult.Error);
-                return TypedResults.BadRequest(ApiResponse<object>.Failure("Database migration failed."));
+                return TypedResults.BadRequest(ApiResponse<object>.Failure(LayerCatalogMigrationFailure.Describe(migrationResult)));
             }
 
             var result = await publishingService.SetLayerEnabledAsync(
@@ -781,7 +794,7 @@ internal static class LayerPublishingEndpoints
             if (!migrationResult.Successful)
             {
                 LayerPublishingLog.LayerBulkEnableMigrationFailed(logger, migrationResult.ErrorMessage, migrationResult.Error);
-                return TypedResults.BadRequest(ApiResponse<object>.Failure("Database migration failed."));
+                return TypedResults.BadRequest(ApiResponse<object>.Failure(LayerCatalogMigrationFailure.Describe(migrationResult)));
             }
 
             var result = await publishingService.SetServiceLayersEnabledAsync(
@@ -871,32 +884,11 @@ internal static class LayerPublishingEndpoints
         IEnumerable<int> layerIds,
         ILogger<LayerPublishingEndpointsLog> logger)
     {
-        var distinctLayerIds = layerIds
-            .Where(storageLayerId => storageLayerId > 0)
-            .Distinct()
-            .ToArray();
-
-        var featureCacheManager = context.RequestServices.GetService<IFeatureCacheManager>();
-        if (featureCacheManager != null)
-        {
-            foreach (var storageLayerId in distinctLayerIds)
-            {
-                featureCacheManager.InvalidateLayerCache(storageLayerId);
-            }
-        }
-
-        var cacheInvalidator = context.RequestServices.GetService<OutputCacheInvalidationService>();
-        if (cacheInvalidator == null)
-        {
-            return;
-        }
-
         try
         {
-            await cacheInvalidator.InvalidateServiceCatalogAsync(
-                serviceName,
-                distinctLayerIds,
-                context.RequestAborted).ConfigureAwait(false);
+            await ServiceCatalogCacheEviction.EvictAsync(
+                    context.RequestServices, new ServiceCatalogChange(serviceName, layerIds), context.RequestAborted)
+                .ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

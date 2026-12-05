@@ -4,14 +4,17 @@
 // Partial: Source-table introspection.
 //
 // All read-side discovery of the source PostgreSQL table — existence checks, estimated
-// row count from pg_class, information_schema column enumeration, primary-key resolution,
+// row count from pg_class, catalog column enumeration, primary-key resolution,
 // PostgreSQL-to-MetadataV2 type mapping, and the field-list builder used when materializing
-// a published layer. Split out so the queries against information_schema / pg_class /
-// pg_index live in one place and don't intermix with the publish-state mutations.
+// a published layer. Split out so the catalog queries live in one place and don't intermix
+// with the publish-state mutations.
 
 using System.Globalization;
+using System.Text;
 using Honua.Core.Features.Admin.Domain;
+using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Queries.Filters;
 using Npgsql;
 
 namespace Honua.Db.Postgres.Features.Admin;
@@ -88,31 +91,48 @@ internal sealed partial class PostgreSqlLayerPublishingService
     }
 
     private async Task<TableInfo?> ResolveTableInfoForValidationAsync(
-        NpgsqlConnection connection, string schema, string table, CancellationToken cancellationToken,
-        NpgsqlTransaction? transaction = null)
+        NpgsqlConnection connection, PostGisTableLookup lookup, CancellationToken cancellationToken)
     {
+        var schema = lookup.Schema;
+        var table = lookup.Table;
         if (!CommittedSinkSchemaGate.Allows(_schemaConfiguration, _schemaContext?.CurrentSchema, schema))
         {
             return null;
         }
+        await RefuseServerFeatureTableAsync(connection, lookup, cancellationToken).ConfigureAwait(false);
         try
         {
             if (_tableDiscoveryService is PostgreSqlTableDiscoveryService postgresDiscovery)
             {
                 return await postgresDiscovery.DiscoverPostGisTableAsync(
-                    connection, schema, table, cancellationToken, transaction).ConfigureAwait(false)
+                    connection, lookup, cancellationToken).ConfigureAwait(false)
                     ?? await postgresDiscovery.DiscoverNonSpatialTableAsync(
-                        connection, schema, table, transaction, cancellationToken).ConfigureAwait(false);
+                        connection, schema, table, lookup.Transaction, cancellationToken).ConfigureAwait(false);
             }
             var tables = await _tableDiscoveryService.DiscoverPostGisTablesAsync(connection, cancellationToken).ConfigureAwait(false);
             return tables.FirstOrDefault(candidate => candidate.Schema.Equals(schema, StringComparison.OrdinalIgnoreCase) &&
-                candidate.Table.Equals(table, StringComparison.OrdinalIgnoreCase))
+                candidate.Table.Equals(table, StringComparison.OrdinalIgnoreCase) &&
+                (string.IsNullOrWhiteSpace(lookup.GeometryColumn) ||
+                 string.Equals(candidate.GeometryColumn, lookup.GeometryColumn.Trim(), StringComparison.OrdinalIgnoreCase)))
                 ?? await _tableDiscoveryService.DiscoverNonSpatialTableAsync(connection, schema, table, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not (OutOfMemoryException or OperationCanceledException))
         {
             Log.TableDiscoveryFailed(_logger, ex);
             throw new LayerPublishingException(LayerPublishingErrorKind.Unknown, "Failed to discover tables for publishing.");
+        }
+    }
+
+    private async Task RefuseServerFeatureTableAsync(
+        NpgsqlConnection connection, PostGisTableLookup lookup, CancellationToken cancellationToken)
+    {
+        if (_serverFeatureTable is not null
+            && await _serverFeatureTable.IsServerTableAsync(
+                connection, new DatabaseTableName(lookup.Schema, lookup.Table), cancellationToken).ConfigureAwait(false))
+        {
+            throw new LayerPublishingException(
+                LayerPublishingErrorKind.Validation,
+                $"'{lookup.Schema}.{lookup.Table}' is a server-owned table and cannot be published as a source.");
         }
     }
 
@@ -171,67 +191,6 @@ internal sealed partial class PostgreSqlLayerPublishingService
         return result == null || result == DBNull.Value
             ? null
             : Convert.ToInt64(result, CultureInfo.InvariantCulture);
-    }
-
-    private async Task<List<ColumnInfo>> GetTableColumnsAsync(
-        NpgsqlConnection connection,
-        string schema,
-        string table,
-        CancellationToken cancellationToken)
-    {
-        if (!CommittedSinkSchemaGate.Allows(_schemaConfiguration, _schemaContext?.CurrentSchema, schema))
-        {
-            return [];
-        }
-
-        const string sql = """
-            SELECT
-                c.column_name,
-                c.data_type,
-                c.is_nullable,
-                c.character_maximum_length,
-                CASE WHEN pk.column_name IS NOT NULL THEN true ELSE false END as is_primary_key,
-                (c.column_name IN ('properties', 'created_at') AND
-                 col_description(to_regclass(format('%I.%I', c.table_schema, c.table_name)), c.ordinal_position)
-                    = 'honua:import-bookkeeping:v1') IS TRUE AS is_internal_import_column
-            FROM information_schema.columns c
-            LEFT JOIN (
-                SELECT a.attname as column_name
-                FROM pg_index i
-                JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = ANY(i.indkey)
-                JOIN pg_class cl ON cl.oid = i.indrelid
-                JOIN pg_namespace n ON n.oid = cl.relnamespace
-                WHERE i.indisprimary
-                  AND n.nspname = @schema
-                  AND cl.relname = @table
-            ) pk ON pk.column_name = c.column_name
-            WHERE c.table_schema = @schema
-              AND c.table_name = @table
-              AND c.data_type NOT IN ('geometry', 'geography')
-              AND c.udt_name NOT IN ('geometry', 'geography')
-            ORDER BY c.ordinal_position;
-            """;
-
-        var columns = new List<ColumnInfo>();
-        await using var command = new NpgsqlCommand(sql, connection);
-        command.Parameters.AddWithValue("@schema", schema);
-        command.Parameters.AddWithValue("@table", table);
-
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
-        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
-        {
-            columns.Add(new ColumnInfo
-            {
-                Name = reader.GetString(0),
-                DataType = reader.GetString(1),
-                IsNullable = reader.GetString(2) == "YES",
-                MaxLength = reader.IsDBNull(3) ? null : reader.GetInt32(3),
-                IsPrimaryKey = reader.GetBoolean(4),
-                IsInternalImportColumn = reader.GetBoolean(5)
-            });
-        }
-
-        return columns;
     }
 
     private static List<ColumnInfo> ResolveSelectedColumns(
@@ -349,7 +308,80 @@ internal sealed partial class PostgreSqlLayerPublishingService
     private static MetadataV2FieldType MapPostgresType(string dataType)
         => PublishFieldTypePolicy.MapPostgresType(dataType);
 
-    // Re-types the attribute fields the policy publishes exactly; every other field is unchanged.
+    // Source columns keep their physical names. A field whose column name no protocol can express
+    // (a space, hyphen, dot or leading digit) publishes under a unique identifier, and a field named
+    // like one the publication reserves publishes as source_<name> and is reported. Either way the
+    // field records the column it reads.
+    private static PublishedFieldNames WithPublishableFieldNames(
+        List<LayerFieldInsert> fields, string primaryKeyColumn, IReadOnlyCollection<string> reservedNames)
+    {
+        var taken = fields.Select(static field => field.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var warnings = new List<string>();
+        var named = fields.Select(field =>
+        {
+            if (field.Type is MetadataV2FieldType.Geometry
+                || field.Name.Equals(primaryKeyColumn, StringComparison.OrdinalIgnoreCase))
+            {
+                return field;
+            }
+
+            if (reservedNames.Contains(field.Name, StringComparer.OrdinalIgnoreCase))
+            {
+                var published = ClaimFieldName(ReservedNameAliasPrefix + field.Name, taken);
+                warnings.Add(ReservedNameWarning(field.Name, published));
+                return field with { Name = published, SourceColumn = field.Name };
+            }
+
+            return SqlIdentifier.IsUnicodeIdentifier(field.Name)
+                ? field
+                : field with { Name = ClaimFieldName(SqlIdentifier.ToUnicodeIdentifier(field.Name), taken), SourceColumn = field.Name };
+        }).ToList();
+        return new PublishedFieldNames(named, warnings);
+    }
+
+    private static string ClaimFieldName(string candidate, HashSet<string> taken)
+    {
+        var name = FitIdentifierBytes(candidate, string.Empty);
+        for (var suffix = 2; !taken.Add(name); suffix++)
+        {
+            name = FitIdentifierBytes(candidate, "_" + suffix.ToString(CultureInfo.InvariantCulture));
+        }
+
+        return name;
+    }
+
+    // A published name is also a result-column alias, so it keeps PostgreSQL's 63-byte limit.
+    private static string FitIdentifierBytes(string candidate, string suffix)
+    {
+        const int maxIdentifierBytes = 63;
+        var budget = maxIdentifierBytes - Encoding.UTF8.GetByteCount(suffix);
+        var builder = new StringBuilder(candidate.Length + suffix.Length);
+        foreach (var rune in candidate.EnumerateRunes())
+        {
+            budget -= rune.Utf8SequenceLength;
+            if (budget < 0)
+            {
+                break;
+            }
+
+            builder.Append(rune);
+        }
+
+        return builder.Append(suffix).ToString();
+    }
+
+    private static string[] SmallintFieldNames(List<ColumnInfo> columns, List<LayerFieldInsert> fields)
+    {
+        var smallintColumns = columns
+            .Where(static column => column.DataType.Equals("smallint", StringComparison.OrdinalIgnoreCase))
+            .Select(static column => column.Name)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return fields
+            .Where(field => smallintColumns.Contains(field.SourceColumn ?? field.Name))
+            .Select(static field => field.Name)
+            .ToArray();
+    }
+
     private static List<LayerFieldInsert> WithExactFieldTypes(
         List<LayerFieldInsert> fields, List<ColumnInfo> columns, PublishFieldTypePolicy typePolicy)
     {

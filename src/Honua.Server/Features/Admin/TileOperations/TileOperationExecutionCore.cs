@@ -16,6 +16,8 @@ using Honua.Core.Features.Security;
 using Honua.Core.Features.Shared.Models;
 using Honua.Core.Features.Tiles;
 using Honua.Core.Features.Tiles.PMTiles;
+using Honua.Core.Queries.Filters;
+using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Caching;
 using Honua.Infrastructure.Progress;
 using Honua.Server.Features.Protocols.Tiles.PMTilesProxy;
@@ -496,11 +498,6 @@ internal sealed partial class TileOperationExecutionCore
             };
         }
 
-        var downloadUrl = await cloudStorage.GetPresignedUrlAsync(
-            archiveFileId,
-            TimeSpan.FromHours(24),
-            cancellationToken).ConfigureAwait(false);
-
         TileOperationMetrics.ArchivesGenerated.Add(1);
         TileOperationMetrics.ArchiveSizeBytes.Record(build.ArchiveSize);
 
@@ -509,7 +506,6 @@ internal sealed partial class TileOperationExecutionCore
         {
             ArchiveSizeBytes = build.ArchiveSize,
             ArchiveFileId = archiveFileId,
-            DownloadUrl = downloadUrl,
             Status = completedStatus,
             CompletedAt = DateTimeOffset.UtcNow,
             ErrorMessage = build.Failed > 0 ? $"{build.Failed} tiles failed during generation." : null,
@@ -541,6 +537,8 @@ internal sealed partial class TileOperationExecutionCore
             generationSnapshot,
             request.ServiceId,
             layerId);
+        var buildScope = await ImmutableArchiveReadPolicy.CaptureBuildScopeAsync(
+            serviceProvider, tileSources[layerId].Resource, cancellationToken).ConfigureAwait(false);
 
         var cloudOptions = serviceProvider.GetRequiredService<IOptions<CloudStorageOptions>>().Value;
         var publishOptions = cloudOptions.PMTilesPublish ?? new PMTilesPublishOptions();
@@ -560,7 +558,7 @@ internal sealed partial class TileOperationExecutionCore
         }
 
         var build = await BuildPMTilesArchiveAsync(
-            "publish", progress, request, layerId, tileSources, graphProvider, inputs: null, cancellationToken).ConfigureAwait(false);
+            "publish", progress, request, layerId, tileSources, graphProvider, PinnedTo(buildScope), cancellationToken).ConfigureAwait(false);
         if (!build.HasArchive)
         {
             return build.Progress;
@@ -618,14 +616,19 @@ internal sealed partial class TileOperationExecutionCore
             publishSnapshot,
             request.ServiceId,
             layerId);
-        if (!PMTilesProxySourceResolver.SameSource(generationSource, publishSource))
+        var sourceRefusal = !PMTilesProxySourceResolver.SameSource(generationSource, publishSource)
+            ? "Publish could not bind the same routable source that generated the archive, so the object was not uploaded."
+            : publishOptions.UrlStrategy == PMTilesUrlStrategy.RangeProxy
+                ? null
+                : await ServerBypassRefusalAsync(publishSource, serviceProvider, cancellationToken).ConfigureAwait(false);
+        if (sourceRefusal is not null)
         {
             return current with
             {
                 ArchiveSizeBytes = build.ArchiveSize,
                 Status = OperationStatus.Failed,
                 CompletedAt = DateTimeOffset.UtcNow,
-                ErrorMessage = "Publish could not bind the same routable source that generated the archive, so the object was not uploaded.",
+                ErrorMessage = sourceRefusal,
                 CurrentPhase = "Failed"
             };
         }
@@ -642,10 +645,10 @@ internal sealed partial class TileOperationExecutionCore
             TimeToLive = null,
             ObjectKeyOverride = objectKey,
             Metadata = PMTilesProxySourceResolver.StampPublishMetadata(
-                ImmutableDictionary<string, string>.Empty
+                ImmutableArchiveReadPolicy.StampReadScope(ImmutableDictionary<string, string>.Empty
                     .Add("jobId", current.JobId)
                     .Add("operation", "publish")
-                    .Add("layerId", layerId.ToString(CultureInfo.InvariantCulture)),
+                    .Add("layerId", layerId.ToString(CultureInfo.InvariantCulture)), buildScope.ReadScope),
                 publishSource)
         }, cancellationToken).ConfigureAwait(false);
 
@@ -775,7 +778,9 @@ internal sealed partial class TileOperationExecutionCore
 
         var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
         var resource = ResolveArchiveResource(snapshot, request, layerId);
-        var tileQuery = inputs is null ? HiddenFieldMask(resource) : new FeatureQuery { EnforcedMaskedFields = inputs.MaskedFields };
+        var tileQuery = inputs is null
+            ? HiddenFieldMask(tileSources[layerId].Resource ?? resource)
+            : new FeatureQuery { EnforcedMaskedFields = inputs.MaskedFields, EnforcedSqlFilter = inputs.Filter };
         var tileLimits = inputs?.Limits ?? _tileLimits;
 
         var writer = new PMTilesWriter(tileCompression: tileCompression);
@@ -1006,6 +1011,19 @@ internal sealed partial class TileOperationExecutionCore
         };
     }
 
+    // Public and signed URLs bypass the server, so no caller's read policy can apply to them.
+    private static async Task<string?> ServerBypassRefusalAsync(
+        PMTilesPublishedSource? source,
+        IServiceProvider serviceProvider,
+        CancellationToken cancellationToken)
+    {
+        return source is not null && await ImmutableArchiveReadPolicy.AnyPolicyTargetsLayerAsync(
+                serviceProvider, source.Resource.Metadata.Name, cancellationToken).ConfigureAwait(false)
+            ? "This layer has a row filter or field mask policy, and PublicUrl and SignedUrl archives bypass the server, " +
+              "so the policy cannot apply to them. Publish it with the RangeProxy strategy, which applies each caller's read policy."
+            : null;
+    }
+
     private static async Task<(string AccessUrl, DateTimeOffset? ExpiresAt)> ResolvePublishAccessUrlAsync(
         ICloudFileStorage cloudStorage,
         PMTilesPublishOptions publishOptions,
@@ -1053,7 +1071,7 @@ internal sealed partial class TileOperationExecutionCore
 
     private TileCoordinateSelection BuildTileCoordinates(TileOperationStartRequest request)
     {
-        var maxTiles = Math.Clamp(request.MaxTiles ?? 500, 1, _maxTilesCeiling);
+        var maxTiles = EffectiveMaxTiles(request);
         var minZoom = Math.Clamp(request.MinZoom ?? _tileLimits.MinTileZoom, _tileLimits.MinTileZoom, _tileLimits.MaxTileZoom);
         var maxZoom = Math.Clamp(request.MaxZoom ?? minZoom, minZoom, _tileLimits.MaxTileZoom);
 
@@ -1061,28 +1079,18 @@ internal sealed partial class TileOperationExecutionCore
             ? request.Bbox
             : [-180d, -SpatialConstants.WebMercatorMaxLatitude, 180d, SpatialConstants.WebMercatorMaxLatitude];
 
-        var minLon = Math.Min(bbox[0], bbox[2]);
-        var maxLon = Math.Max(bbox[0], bbox[2]);
-        var minLat = Math.Min(bbox[1], bbox[3]);
-        var maxLat = Math.Max(bbox[1], bbox[3]);
-
         var result = new List<TileCoordinate>(Math.Min(maxTiles, 1024));
         for (var z = minZoom; z <= maxZoom; z++)
         {
-            var n = 1 << z;
-            var xMin = LonToTileX(minLon, z, n);
-            var xMax = LonToTileX(maxLon, z, n);
-            var yMin = LatToTileY(maxLat, z, n);
-            var yMax = LatToTileY(minLat, z, n);
-
-            for (var x = xMin; x <= xMax; x++)
+            var span = TileSpanAt(bbox, z);
+            for (var x = span.XMin; x <= span.XMax; x++)
             {
-                for (var y = yMin; y <= yMax; y++)
+                for (var y = span.YMin; y <= span.YMax; y++)
                 {
                     result.Add(new TileCoordinate(z, x, y));
                     if (result.Count >= maxTiles)
                     {
-                        var hasRemaining = y < yMax || x < xMax || z < maxZoom;
+                        var hasRemaining = y < span.YMax || x < span.XMax || z < maxZoom;
                         return new TileCoordinateSelection(result, hasRemaining, maxTiles);
                     }
                 }
@@ -1121,6 +1129,15 @@ internal sealed partial class TileOperationExecutionCore
 
         return null;
     }
+
+    // Every tile read uses the captured layer state, so a filter relaxed mid-build cannot widen the archive.
+    private PMTilesBuildInputs? PinnedTo(ArchiveBuildScope scope)
+        => scope.Query is { } query
+            ? new PMTilesBuildInputs(new Dictionary<string, string>(), query.EnforcedMaskedFields ?? [], _tileLimits)
+            {
+                Filter = query.EnforcedSqlFilter
+            }
+            : null;
 
     // Hidden fields are withheld from every archive, as from every other read surface.
     private static FeatureQuery? HiddenFieldMask(MetadataV2Object? resource)
@@ -1193,6 +1210,21 @@ internal sealed partial class TileOperationExecutionCore
     private static double TileYToLatitude(int y, int matrixSize)
         => Math.Atan(Math.Sinh(Math.PI * (1.0 - (2.0 * y / matrixSize)))) * 180.0 / Math.PI;
 
+    private int EffectiveMaxTiles(TileOperationStartRequest request)
+        => Math.Clamp(request.MaxTiles ?? 500, 1, _maxTilesCeiling);
+
+    internal static TileSpan TileSpanAt(double[] bbox, int z)
+    {
+        var n = 1 << z;
+        return new TileSpan
+        {
+            XMin = LonToTileX(Math.Min(bbox[0], bbox[2]), z, n),
+            XMax = LonToTileX(Math.Max(bbox[0], bbox[2]), z, n),
+            YMin = LatToTileY(Math.Max(bbox[1], bbox[3]), z, n),
+            YMax = LatToTileY(Math.Min(bbox[1], bbox[3]), z, n)
+        };
+    }
+
     private static int LonToTileX(double lon, int z, int n)
     {
         var clampedLon = Math.Clamp(lon, -180d, 180d);
@@ -1207,6 +1239,16 @@ internal sealed partial class TileOperationExecutionCore
         var y = (int)Math.Floor(
             (1d - Math.Log(Math.Tan(latRad) + (1d / Math.Cos(latRad))) / Math.PI) / 2d * n);
         return Math.Clamp(y, 0, n - 1);
+    }
+
+    internal readonly record struct TileSpan
+    {
+        public required int XMin { get; init; }
+        public required int XMax { get; init; }
+        public required int YMin { get; init; }
+        public required int YMax { get; init; }
+
+        public long Count => (XMax - XMin + 1L) * (YMax - YMin + 1L);
     }
 
     private readonly record struct TileCoordinate(int Z, int X, int Y);
@@ -1228,7 +1270,10 @@ internal sealed partial class TileOperationExecutionCore
     private sealed record PMTilesBuildInputs(
         IReadOnlyDictionary<string, string> Extensions,
         ImmutableArray<string> MaskedFields,
-        TileLimits Limits);
+        TileLimits Limits)
+    {
+        public SqlFragment? Filter { get; init; }
+    }
 
     private sealed record PMTilesBuildResult
     {

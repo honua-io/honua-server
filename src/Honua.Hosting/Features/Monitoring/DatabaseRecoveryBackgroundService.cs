@@ -312,7 +312,7 @@ internal sealed class DatabaseRecoveryBackgroundService : BackgroundService
 
     private static bool IsTransient(Exception exception)
         => exception is TransientRecoveryFailureException
-            || StartupDatabaseResilience.IsTransientConnectivityError(exception);
+            || StartupDatabaseResilience.IsTransientMigrationError(exception);
 
     private static string DescribeFailure(Exception exception)
         => exception switch

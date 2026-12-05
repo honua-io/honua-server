@@ -14,6 +14,7 @@
 using System.Globalization;
 using Honua.Core.Queries.Filters;
 using Honua.Core.Features.Admin.Domain;
+using Honua.Db.Postgres.Features.Geometry;
 using Npgsql;
 using NpgsqlTypes;
 
@@ -217,22 +218,20 @@ internal sealed partial class PostgreSqlLayerPublishingService
         table = table.Trim();
         if (!CommittedSinkSchemaGate.Allows(_schemaConfiguration, _schemaContext?.CurrentSchema, schema))
         {
-            // The publish answers 404 for a schema outside this tenant; answer the same here.
-            throw new LayerPublishingException(LayerPublishingErrorKind.NotFound,
-                $"Table '{schema}.{table}' was not found.");
+            throw new LayerPublishingException(LayerPublishingErrorKind.Validation,
+                CommittedSinkSchemaGate.RefusalMessage(_schemaConfiguration, schema, table));
         }
 
-        var sourceTable = $"{SqlIdentifier.QuoteIdentifier(schema)}.{SqlIdentifier.QuoteIdentifier(table)}";
         try
         {
             await using var connection = new NpgsqlConnection(connectionString);
             await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
-            await using var command = new NpgsqlCommand(BuildSourceCountSql(sourceTable), connection)
-            {
-                CommandTimeout = 30
-            };
-            var result = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
-            return result is long count ? count : Convert.ToInt64(result, CultureInfo.InvariantCulture);
+            await RefuseServerFeatureTableAsync(connection, new PostGisTableLookup { Schema = schema, Table = table }, cancellationToken).ConfigureAwait(false);
+            return await CountRowsBelowThresholdOrEstimateAsync(
+                    connection,
+                    $"{SqlIdentifier.QuoteIdentifier(schema)}.{SqlIdentifier.QuoteIdentifier(table)}",
+                    cancellationToken)
+                .ConfigureAwait(false);
         }
         catch (PostgresException exception) when (exception.SqlState == PostgresErrorCodes.UndefinedTable)
         {
@@ -240,6 +239,55 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 LayerPublishingErrorKind.NotFound,
                 $"Source table '{schema}.{table}' was not found.");
         }
+    }
+
+    private readonly int _asyncPublishRowThreshold =
+        (publishingOptions ?? new LayerPublishingOptions()).GetValidatedAsyncPublishRowThreshold();
+
+    // Counting stops one row past the async threshold; a bigger or slower source reports the
+    // planner estimate instead, which is enough to route the publish to the background job.
+    private async Task<long> CountRowsBelowThresholdOrEstimateAsync(
+        NpgsqlConnection connection,
+        string sourceTable,
+        CancellationToken cancellationToken)
+    {
+        var aboveThreshold = (long)_asyncPublishRowThreshold + 1;
+        var counted = await RunBoundedSourceScanAsync(
+                connection,
+                transaction => CountRowsUpToAsync(
+                    new BoundedRowCount(transaction, sourceTable, aboveThreshold), cancellationToken),
+                cancellationToken)
+            .ConfigureAwait(false);
+        if (counted is { } rows && rows < aboveThreshold)
+        {
+            return rows;
+        }
+
+        var estimate = await EstimateRowsAsync(connection, sourceTable, cancellationToken).ConfigureAwait(false);
+        return Math.Max(aboveThreshold, estimate);
+    }
+
+    private readonly record struct BoundedRowCount(NpgsqlTransaction Transaction, string SourceTable, long Limit);
+
+    private async Task<long?> CountRowsUpToAsync(BoundedRowCount request, CancellationToken cancellationToken)
+    {
+        await using var command = BoundedScanCommand(
+            $"SELECT COUNT(*)::bigint FROM (SELECT 1 FROM {request.SourceTable} AS src LIMIT @limit) sampled;",
+            request.Transaction);
+        command.Parameters.AddWithValue("limit", request.Limit);
+        return (long)(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false))!;
+    }
+
+    private static async Task<long> EstimateRowsAsync(
+        NpgsqlConnection connection,
+        string sourceTable,
+        CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand(
+            "SELECT GREATEST(reltuples, 0)::bigint FROM pg_class WHERE oid = to_regclass(@relation);",
+            connection);
+        command.Parameters.AddWithValue("relation", sourceTable);
+        return await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is long estimate ? estimate : 0;
     }
 
     private async Task<int> MaterializeLayerFeaturesAsync(
@@ -250,7 +298,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         string table,
         string? geometryColumn,
         int srid,
-        IReadOnlyList<ColumnInfo> attributeColumns,
+        IReadOnlyList<SnapshotAttribute> attributes,
         string? featuresSchema,
         CancellationToken cancellationToken)
     {
@@ -261,10 +309,13 @@ internal sealed partial class PostgreSqlLayerPublishingService
         // timeout is not what bounds the statement. Views have
         // no ctid and keep the single INSERT...SELECT.
         var sourceTable = $"{SqlIdentifier.QuoteIdentifier(schema)}.{SqlIdentifier.QuoteIdentifier(table)}";
+        // A managed or editable copy stores invalid rows repaired by the structure rule, as its publish check
+        // reports; a snapshot of a source-backed layer keeps them as stored.
         var canonicalGeometry = string.IsNullOrWhiteSpace(geometryColumn)
             ? "NULL::geometry"
             : BuildCanonicalGeometryExpression($"src.{SqlIdentifier.QuoteIdentifier(geometryColumn)}");
-        var attributesExpression = BuildAttributesExpression(attributeColumns);
+        canonicalGeometry = featuresSchema is null ? canonicalGeometry : GeometryRepairSql.RepairedWhenInvalid(canonicalGeometry);
+        var attributesExpression = BuildAttributesExpression(attributes);
 
         // A managed-store publish names the exact features table its binding reads; the
         // source snapshot resolves it as ResolveCanonicalFeaturesSchemaAsync describes.

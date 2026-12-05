@@ -108,6 +108,14 @@ public interface ILayerPublishingService
         CancellationToken cancellationToken = default)
         => RefreshLayerExtentsAsync(connectionString, serviceName, cancellationToken);
 
+    // Folds feature edits committed since the environment's last pass into stored extents; one result per
+    // service changed.
+    Task<IReadOnlyList<LayerExtentRefreshResult>> RefreshEditedLayerExtentsAsync(
+        string connectionString,
+        string metadataEnvironment,
+        CancellationToken cancellationToken = default)
+        => Task.FromResult<IReadOnlyList<LayerExtentRefreshResult>>([]);
+
     Task<MaterializedFeatureRefreshResult?> RefreshMaterializedFeaturesAsync(
         string connectionString,
         int layerId,

@@ -26,7 +26,7 @@ internal sealed partial class UniversalImportJobService : IImportJobService, IDi
     // as "Honua.Import.Jobs" in Honua.ServiceDefaults.Extensions._activitySourceNames.
     private static readonly ActivitySource ActivitySource = new("Honua.Import.Jobs", "1.0.0");
 
-    private const string SafeImportFailureMessage = "Import failed.";
+    private const string SafeImportFailureMessage = BackgroundImportFailure.GenericMessage;
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly IUniversalProgressStore _progressStore;
     private readonly IPerformanceMonitor _performanceMonitor;
@@ -134,33 +134,13 @@ internal sealed partial class UniversalImportJobService : IImportJobService, IDi
             TenantId = request.TenantId,
             // This service is the in-process runner for long-lived hosts.
             Runner = ImportJobRunners.InProcess,
-            InstanceId = _instanceId
+            InstanceId = _instanceId,
+            TargetSchema = request.TargetSchema,
+            LoadMode = request.EffectiveLoadMode,
+            Leased = Leases is not null,
         };
 
-        // Store initial progress in the unified store. The write is retried a bounded number of
-        // times for transient store failures; cancellation propagates and an unreachable store
-        // fails the queue call instead of spinning (and log-flooding) forever.
-        const int MaxQueueAttempts = 3;
-        for (var attempt = 1; ; attempt++)
-        {
-            try
-            {
-                await _progressStore.SetProgressAsync(jobId, initialProgress, TimeSpan.FromDays(1), cancellationToken);
-                break;
-            }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-            {
-                throw;
-            }
-            catch (Exception ex)
-            {
-                UniversalImportJobLog.ProgressUpdateFailed(_logger, jobId, ex);
-                if (attempt >= MaxQueueAttempts)
-                {
-                    throw;
-                }
-            }
-        }
+        await WriteLeasedInitialProgressAsync(initialProgress, cancellationToken).ConfigureAwait(false);
 
         var state = new ImportJobState
         {
@@ -196,6 +176,7 @@ internal sealed partial class UniversalImportJobService : IImportJobService, IDi
                 registeredCts.Dispose();
             }
             await TryMarkProgressFailedAsync(jobId);
+            await (Leases?.ReleaseAsync(jobId) ?? Task.CompletedTask).ConfigureAwait(false);
             throw;
         }
 
@@ -203,7 +184,12 @@ internal sealed partial class UniversalImportJobService : IImportJobService, IDi
         // releases it when the job finishes. markStarted runs before the call returns so a
         // job that completes synchronously is not released twice.
         markStarted();
-        _ = ProcessJobAsync(jobId, backgroundRequest, tempFilePath, cts.Token);
+        if (IsInterrupting)
+        {
+            await cts.CancelAsync().ConfigureAwait(false);
+        }
+
+        Track(jobId, ProcessJobAsync(jobId, backgroundRequest, tempFilePath, cts.Token));
 
         return jobId;
     }
@@ -253,13 +239,13 @@ internal sealed partial class UniversalImportJobService : IImportJobService, IDi
                 if (currentProgress != null)
                 {
                     var updatedProgress = currentProgress with { Status = ImportStatus.Processing };
-                    await _progressStore.SetProgressAsync(jobId, updatedProgress, TimeSpan.FromDays(1), cancellationToken);
+                    await TryAdvanceProgressAsync(updatedProgress, currentProgress).ConfigureAwait(false);
                 }
 
                 UniversalImportJobLog.JobStarted(_logger, jobId, state.TableName, state.Format, state.FileSize);
             }
 
-            progressWriter = new SerializedImportProgressWriter(_progressStore, _logger, jobId);
+            progressWriter = new SerializedImportProgressWriter(WriteReportedProgressAsync, _logger, jobId);
             var progress = new Progress<ImportProgress>(p => progressWriter.Report(p with
             {
                 JobId = jobId,
@@ -276,6 +262,9 @@ internal sealed partial class UniversalImportJobService : IImportJobService, IDi
                 TenantId = request.TenantId,
                 Runner = ImportJobRunners.InProcess,
                 InstanceId = _instanceId,
+                TargetSchema = request.TargetSchema,
+                LoadMode = request.EffectiveLoadMode,
+                Leased = Leases is not null,
             }));
 
             using var scope = _scopeFactory.CreateScope();
@@ -303,7 +292,8 @@ internal sealed partial class UniversalImportJobService : IImportJobService, IDi
             }
 
             var importService = scope.ServiceProvider.GetRequiredService<IFileImportService>();
-            var result = await importService.ImportFileAsync(request, progress, cancellationToken);
+            var result = await importService.ImportFileAsync(FenceCommit(request, jobId) with { ReportId = jobId }, progress, cancellationToken);
+            using var closedToCancel = CloseToCancellation(jobId);
 
             // The background path must perform the same canonical snapshot refresh as the
             // synchronous upload path. The importer stores file targets under its physical
@@ -313,10 +303,8 @@ internal sealed partial class UniversalImportJobService : IImportJobService, IDi
             if (result.Success)
             {
                 await ImportedSnapshotRefresher.RefreshAsync(
-                    scope.ServiceProvider,
-                    request.TargetSchema,
-                    request.TableName,
-                    ex => UniversalImportJobLog.ProgressUpdateFailed(_logger, jobId, ex),
+                    new(scope.ServiceProvider, ex => UniversalImportJobLog.ProgressUpdateFailed(_logger, jobId, ex)),
+                    result,
                     CancellationToken.None).ConfigureAwait(false);
             }
 
@@ -346,10 +334,7 @@ internal sealed partial class UniversalImportJobService : IImportJobService, IDi
                 {
                     var clientErrorMessage = licenseStoppedCommittedImport
                         ? errorMessage
-                        : result.Success ? result.ErrorMessage
-                        : result.ErrorCode == ImportTableOwnershipException.Code
-                            ? ImportTableOwnershipException.CreateSafeMessage(result.TableName)
-                            : SafeImportFailureMessage;
+                        : result.Success ? result.ErrorMessage : BackgroundImportFailure.From(result).Message;
                     var finalProgress = currentProgress with
                     {
                         Status = licenseStoppedCommittedImport
@@ -372,7 +357,7 @@ internal sealed partial class UniversalImportJobService : IImportJobService, IDi
                             ? "Failed: license expired after data was committed"
                             : result.Success ? "Import completed" : "Import failed"
                     };
-                    await _progressStore.SetProgressAsync(jobId, finalProgress, TimeSpan.FromDays(1), CancellationToken.None);
+                    await TryAdvanceProgressAsync(finalProgress, currentProgress).ConfigureAwait(false);
                 }
 
                 if (licenseStoppedCommittedImport)
@@ -405,16 +390,18 @@ internal sealed partial class UniversalImportJobService : IImportJobService, IDi
 
                 var currentProgress = await _progressStore.GetProgressAsync<ImportProgress>(jobId, CancellationToken.None);
                 failedFeatures = currentProgress?.FailedFeatures;
-                if (currentProgress != null)
+                if (currentProgress != null && !_leaseLost.ContainsKey(jobId))
                 {
-                    var cancelledProgress = currentProgress with
-                    {
-                        Status = licenseCancellation.IsCancellationRequested ? ImportStatus.Failed : ImportStatus.Cancelled,
-                        ErrorMessage = licenseCancellation.IsCancellationRequested ? "license expired" : currentProgress.ErrorMessage,
-                        CurrentPhase = licenseCancellation.IsCancellationRequested ? "Failed: license expired; partial import is incomplete" : "Cancelled",
-                        CompletedAt = DateTimeOffset.UtcNow
-                    };
-                    await _progressStore.SetProgressAsync(jobId, cancelledProgress, TimeSpan.FromDays(1), CancellationToken.None);
+                    var cancelledProgress = IsInterrupting && !licenseCancellation.IsCancellationRequested
+                        ? AsInterrupted(currentProgress)
+                        : currentProgress with
+                        {
+                            Status = licenseCancellation.IsCancellationRequested ? ImportStatus.Failed : ImportStatus.Cancelled,
+                            ErrorMessage = licenseCancellation.IsCancellationRequested ? "license expired" : currentProgress.ErrorMessage,
+                            CurrentPhase = licenseCancellation.IsCancellationRequested ? "Failed: license expired; partial import is incomplete" : "Cancelled",
+                            CompletedAt = DateTimeOffset.UtcNow
+                        };
+                    await TryAdvanceProgressAsync(cancelledProgress, currentProgress).ConfigureAwait(false);
                 }
 
                 UniversalImportJobLog.JobCancelled(_logger, jobId, state.TableName, state.Format, state.FileSize,
@@ -427,6 +414,7 @@ internal sealed partial class UniversalImportJobService : IImportJobService, IDi
         // exception.
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
+            using var closedToCancel = CloseToCancellation(jobId);
             activity?.SetTag("honua.import.outcome", "failed");
             activity?.SetStatus(ActivityStatusCode.Error, ex.Message);
             if (_jobs.TryGetValue(jobId, out var state))
@@ -441,14 +429,15 @@ internal sealed partial class UniversalImportJobService : IImportJobService, IDi
                 failedFeatures = currentProgress?.FailedFeatures;
                 if (currentProgress != null)
                 {
+                    var failure = BackgroundImportFailure.From(ex);
                     var failedProgress = currentProgress with
                     {
                         Status = ImportStatus.Failed,
                         CompletedAt = DateTimeOffset.UtcNow,
-                        ErrorCode = ex is ImportObjectStoreException storeFailure ? storeFailure.Code : null,
-                        ErrorMessage = licenseCancellation.IsCancellationRequested ? "license expired" : SafeImportFailureMessage
+                        ErrorCode = failure.Code,
+                        ErrorMessage = licenseCancellation.IsCancellationRequested ? "license expired" : failure.Message
                     };
-                    await _progressStore.SetProgressAsync(jobId, failedProgress, TimeSpan.FromDays(1), CancellationToken.None);
+                    await TryAdvanceProgressAsync(failedProgress, currentProgress).ConfigureAwait(false);
                 }
 
                 UniversalImportJobLog.JobException(_logger, jobId, ex);
@@ -484,6 +473,8 @@ internal sealed partial class UniversalImportJobService : IImportJobService, IDi
             InMemoryImportJobService.TryDeleteTempFile(tempFilePath);
 
             _jobs.TryRemove(jobId, out _);
+            _leaseLost.TryRemove(jobId, out _);
+            await (Leases?.ReleaseAsync(jobId) ?? Task.CompletedTask).ConfigureAwait(false);
         }
     }
 
@@ -692,7 +683,7 @@ internal sealed partial class UniversalImportJobService : IImportJobService, IDi
 
     private sealed class SerializedImportProgressWriter
     {
-        private readonly IUniversalProgressStore _progressStore;
+        private readonly Func<ImportProgress, Task> _store;
         private readonly ILogger<UniversalImportJobService> _logger;
         private readonly string _jobId;
         private readonly object _gate = new();
@@ -700,11 +691,11 @@ internal sealed partial class UniversalImportJobService : IImportJobService, IDi
         private bool _closed;
 
         public SerializedImportProgressWriter(
-            IUniversalProgressStore progressStore,
+            Func<ImportProgress, Task> store,
             ILogger<UniversalImportJobService> logger,
             string jobId)
         {
-            _progressStore = progressStore;
+            _store = store;
             _logger = logger;
             _jobId = jobId;
         }
@@ -751,11 +742,7 @@ internal sealed partial class UniversalImportJobService : IImportJobService, IDi
         {
             try
             {
-                await _progressStore.SetProgressAsync(
-                    _jobId,
-                    progress,
-                    TimeSpan.FromDays(1),
-                    CancellationToken.None).ConfigureAwait(false);
+                await _store(progress).ConfigureAwait(false);
             }
             // Intentional broad catch: this backs the serialized progress-writer chain (see
             // StoreAfterPreviousAsync above) — a progress-store fault must be logged and

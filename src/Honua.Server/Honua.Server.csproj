@@ -22,13 +22,17 @@
     <DefaultItemExcludes>$(DefaultItemExcludes);publish/**</DefaultItemExcludes>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
-    <!-- Suppress trim warnings from Serilog and endpoint mapping for AOT compatibility -->
     <!-- Suppress analyzer warnings that are not critical for compilation -->
     <!-- CS1591 stays suppressed: the repository does not write XML doc comments (AGENTS.md). -->
     <!-- CA1305/CA1310 (locale-sensitive ToString/StartsWith/EndsWith) are NOT suppressed: every call site uses
          CultureInfo.InvariantCulture for numeric/format and StringComparison.Ordinal for comparisons so the build
          stays green with InvariantGlobalization=false. -->
-    <NoWarn>$(NoWarn);CS1591;IL2104;IL2026;IL3002;IL3050;CA1041;CA1000;CA1862;IDE0051;IDE0052;IDE0005;CA1844;IL2075</NoWarn>
+    <!-- IL2xxx/IL3xxx trim and AOT warnings are intentionally NOT suppressed in the publish root. -->
+    <NoWarn>$(NoWarn);CS1591;CA1041;CA1000;CA1862;IDE0051;IDE0052;IDE0005;CA1844</NoWarn>
+    <!-- IL2104 and IL3053 are the one summary warning ILC raises per NuGet package whose own code is not
+         trim-clean or AOT-clean. They stay visible but non-fatal here; the AOT image publish fails for any
+         package missing from aot-package-trim-warning-allowlist.txt (scripts/docker/check-aot-package-trim-warnings.sh). -->
+    <WarningsNotAsErrors>$(WarningsNotAsErrors);IL2104;IL3053</WarningsNotAsErrors>
   </PropertyGroup>
 
   <!-- Build-profile defaults and compile constants for custom Docker images. -->

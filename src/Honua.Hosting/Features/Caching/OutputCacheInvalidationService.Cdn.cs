@@ -109,68 +109,92 @@ internal sealed partial class OutputCacheInvalidationService
 
     private async Task<string[]> CdnPathsForEditedLayerAsync(string? serviceId, int layerId, CancellationToken cancellationToken)
     {
+        var (catalogServices, storageLayerIds) = await ResolveCatalogEditTargetsAsync(serviceId, layerId, cancellationToken).ConfigureAwait(false);
         if (_cdnInvalidation is { TagsEnabled: true })
         {
-            var serviceNames = await PublishedServiceNamesAsync(serviceId, layerId, cancellationToken).ConfigureAwait(false);
-            var tagInvalidations = CdnCacheTags.InvalidationsForEditedLayer(layerId, serviceNames);
-            if (tagInvalidations.Length > 0)
+            var serviceNames = CombineServiceNames(serviceId, catalogServices);
+            var tagInvalidations = new HashSet<string>(CdnCacheTags.InvalidationsForEditedLayer(layerId, serviceNames), StringComparer.Ordinal);
+            foreach (var storageLayerId in storageLayerIds.Where(id => id != layerId))
             {
-                return tagInvalidations;
+                tagInvalidations.UnionWith(CdnCacheTags.InvalidationsForEditedStorageLayer(storageLayerId));
+            }
+
+            if (tagInvalidations.Count > 0)
+            {
+                return [.. tagInvalidations];
             }
         }
 
         var resolvedServiceIds = await ResolveLayerServiceIdsAsync(serviceId, layerId, cancellationToken).ConfigureAwait(false);
-        return CdnPaths.ForEditedLayer(
-            layerId,
-            string.IsNullOrWhiteSpace(serviceId) ? resolvedServiceIds : [.. resolvedServiceIds, serviceId.Trim()]);
+        var pathInvalidations = new HashSet<string>(
+            CdnPaths.ForEditedLayer(
+                layerId,
+                string.IsNullOrWhiteSpace(serviceId) ? resolvedServiceIds : [.. resolvedServiceIds, serviceId.Trim()]),
+            StringComparer.Ordinal);
+        foreach (var storageLayerId in storageLayerIds.Where(id => id != layerId))
+        {
+            pathInvalidations.Add($"/tiles/{storageLayerId}/*");
+        }
+
+        return [.. pathInvalidations];
     }
 
-    // A response is tagged with the name its service is published under, which may differ from the name an edit arrives with.
-    // Layer numbers are per service, so an edit that names its service never reaches the other services' layer of that number.
-    private async Task<string[]> PublishedServiceNamesAsync(string? serviceId, int layerId, CancellationToken cancellationToken)
+    private static string[] CombineServiceNames(string? serviceId, string[] catalogServices)
     {
-        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var names = new HashSet<string>(catalogServices, StringComparer.OrdinalIgnoreCase);
         var editedService = serviceId?.Trim();
         if (!string.IsNullOrEmpty(editedService))
         {
             names.Add(editedService);
         }
 
+        return [.. names];
+    }
+
+    // A response is tagged with the name its service is published under, and storage-keyed tiles use the resolved storage layer id.
+    private async Task<(string[] ServiceNames, int[] StorageLayerIds)> ResolveCatalogEditTargetsAsync(
+        string? serviceId,
+        int layerId,
+        CancellationToken cancellationToken)
+    {
         try
         {
-            names.UnionWith(await CatalogServiceNamesAsync(editedService, layerId, cancellationToken).ConfigureAwait(false));
+            using var scope = _scopeFactory.CreateScope();
+            if (scope.ServiceProvider.GetService<IMetadataV2GraphProvider>() is not { } graphProvider)
+            {
+                return ([], []);
+            }
+
+            var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
+            return ResolveEditTargetsFromSnapshot(snapshot, serviceId?.Trim(), layerId);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             LogResolveLayerServicesFailed(_logger, layerId, ex);
+            return ([], []);
         }
-
-        return [.. names];
     }
 
-    private async Task<string[]> CatalogServiceNamesAsync(string? editedService, int layerId, CancellationToken cancellationToken)
+    private static (string[] ServiceNames, int[] StorageLayerIds) ResolveEditTargetsFromSnapshot(
+        MetadataV2GraphSnapshot snapshot,
+        string? editedService,
+        int layerId)
     {
-        using var scope = _scopeFactory.CreateScope();
-        if (scope.ServiceProvider.GetService<IMetadataV2GraphProvider>() is not { } graphProvider)
-        {
-            return [];
-        }
+        var publications = string.IsNullOrEmpty(editedService)
+            ? ResolvePublicationsForUnscopedLayerId(snapshot, layerId)
+            : ResolvePublicationsForScopedLayer(snapshot, editedService, layerId);
 
-        var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
-        return PublishedNamesOfLayer(snapshot, editedService, layerId);
+        var serviceNames = publications
+            .Select(publication => snapshot.Index.ServicesById.GetValueOrDefault(publication.ServiceId))
+            .OfType<MetadataV2Service>()
+            .SelectMany(static service => new[] { service.Metadata.Name, service.EffectivePublicName })
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        var storageLayerIds = publications
+            .Select(publication => snapshot.ResolveStorageLayerId(publication, snapshot.ResolveResource(publication)))
+            .OfType<int>()
+            .Distinct()
+            .ToArray();
+        return (serviceNames, storageLayerIds);
     }
-
-    private static string[] PublishedNamesOfLayer(MetadataV2GraphSnapshot snapshot, string? editedService, int layerId)
-        =>
-        [
-            .. snapshot.Graph.Publications
-                .Where(publication => publication.LayerIndex == layerId)
-                .Select(publication => snapshot.Index.ServicesById.GetValueOrDefault(publication.ServiceId))
-                .OfType<MetadataV2Service>()
-                .Where(service => string.IsNullOrEmpty(editedService)
-                    || Names(service).Contains(editedService, StringComparer.OrdinalIgnoreCase))
-                .SelectMany(service => new[] { service.Metadata.Name, service.EffectivePublicName }),
-        ];
-
-    private static string[] Names(MetadataV2Service service) => [service.Metadata.Id, service.Metadata.Name, service.EffectivePublicName];
 }

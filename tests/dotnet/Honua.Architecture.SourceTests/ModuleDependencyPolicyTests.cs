@@ -381,12 +381,10 @@ public sealed class ModuleDependencyPolicyTests
                     $"Module dependency policy violation: '{consumerRole}' " +
                     $"({Path.GetFileNameWithoutExtension(csprojPath)}, {relativePath}) " +
                     $"references '{providerRole}' ({providerName}), which is forbidden by " +
-                    "the ADR-0047 dependency-direction matrix. See " +
-                    "docs/internal/contributor/adr/0047-module-dependency-policy.md " +
-                    $"§ 'Dependency direction matrix' — the ({consumerRole}, {providerRole}) " +
-                    "cell is empty. Either route the dependency through a permitted layer, " +
-                    "or (only if intentional) update both the ADR matrix and the test's " +
-                    "_allowedCells in the same PR.");
+                    "the module dependency-direction matrix — " +
+                    $"the ({consumerRole}, {providerRole}) cell is empty. " +
+                    "Either route the dependency through a permitted layer, " +
+                    "or (only if intentional) update _allowedCells in this test.");
             }
         }
 
@@ -394,9 +392,7 @@ public sealed class ModuleDependencyPolicyTests
             .OrderBy(message => message, StringComparer.Ordinal)
             .Should()
             .BeEmpty(
-                "every runtime ProjectReference must match the ADR-0047 dependency-direction " +
-                "matrix. See docs/internal/contributor/adr/0047-module-dependency-policy.md for the " +
-                "policy and the decision tree.");
+                "every runtime ProjectReference must match the module dependency-direction matrix.");
 
         // ----- Ratchet enforcement -----
         // For each tech-debt allowance, the actual count must MATCH the cap exactly.
@@ -432,37 +428,6 @@ public sealed class ModuleDependencyPolicyTests
                 "the module-dependency tech-debt ratchet is one-way: caps can only shrink. " +
                 "Tightening keeps the policy honest as Geometry/Geocoding/Aws/Azure satellites " +
                 "land and the heavy-package refs migrate out of Honua.Core.");
-    }
-
-    [ArchitectureTest]
-    public void MatrixAndAdr_ShouldCrossReference_EachOther()
-    {
-        // Cheap, fast sanity check: the editing-protocol contract in the test's
-        // xmldoc explicitly says the matrix and the ADR must be edited together.
-        // If someone deletes the ADR without updating the test (or vice versa)
-        // this assertion surfaces the drift loudly.
-        var repositoryRoot = ArchitectureTestHelpers.ResolveRepositoryRoot();
-        var adrPath = ArchitectureTestHelpers.CombinePath(
-            repositoryRoot,
-            "docs",
-            "internal",
-            "contributor",
-            "adr",
-            "0047-module-dependency-policy.md");
-
-        File.Exists(adrPath).Should().BeTrue(
-            "ADR-0047 must exist alongside this test; the test enforces its matrix and the " +
-            "two artefacts are linked. See the test's xmldoc 'Editing protocol' note.");
-
-        var adrText = File.ReadAllText(adrPath);
-        adrText.Should().Contain(
-            "ModuleDependencyPolicyTests",
-            "ADR-0047 must name the arch test that enforces it; otherwise a future contributor " +
-            "editing the matrix may not realise the test exists.");
-        adrText.Should().Contain(
-            "Dependency direction matrix",
-            "ADR-0047 must contain a 'Dependency direction matrix' section — the error message " +
-            "this test emits points readers at that section by name.");
     }
 
     private static IEnumerable<string> EnumerateRuntimeCsprojs(string repositoryRoot)

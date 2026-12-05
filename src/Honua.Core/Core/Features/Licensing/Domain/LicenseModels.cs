@@ -36,6 +36,8 @@ public enum LicenseValidationState
     Expired = 6,
 
     Disabled = 7,
+
+    Revoked = 8,
 }
 
 public sealed record LicenseStatus(
@@ -50,10 +52,20 @@ public sealed record LicenseStatus(
 {
     public LicenseMode Mode { get; init; } = LicenseMode.Enabled;
 
+    public DateTimeOffset? LastVerifiedAt { get; init; }
+
+    public bool InGracePeriod { get; init; }
+
+    public DateTimeOffset? GraceDeadline { get; init; }
+
+    public string? GraceReason { get; init; }
+
+    public DateTimeOffset? EvaluatedAt { get; init; }
+
     public string EditionName => Mode == LicenseMode.Disabled ? LicenseSnapshot.DisabledEditionName : Edition.ToString();
 
     public int? DaysUntilExpiry => ExpiresAt.HasValue
-        ? (int)Math.Ceiling((ExpiresAt.Value - DateTimeOffset.UtcNow).TotalDays)
+        ? (int)Math.Ceiling((ExpiresAt.Value - (EvaluatedAt ?? DateTimeOffset.UtcNow)).TotalDays)
         : null;
 }
 
@@ -73,6 +85,14 @@ public sealed record LicenseSnapshot(
     public const string DisabledEditionName = "Unlicensed-2026.1";
 
     public LicenseMode Mode { get; init; } = LicenseMode.Enabled;
+
+    public DateTimeOffset? LastVerifiedAt { get; init; }
+
+    public bool InGracePeriod { get; init; }
+
+    public DateTimeOffset? GraceDeadline { get; init; }
+
+    public string? GraceReason { get; init; }
 
     public string EditionName => Mode == LicenseMode.Disabled ? DisabledEditionName : Edition.ToString();
 

@@ -4,7 +4,8 @@
 namespace Honua.Core.Exceptions;
 
 // A query names a field the caller's field policy hides. This is a caller error (400), never
-// a server fault, on every protocol surface.
+// a server fault, on every protocol surface. The message is worded as for a missing field; the
+// query surface that named it is kept for server-side diagnostics only.
 public sealed class MaskedFieldReferenceException : ArgumentException
 {
     public MaskedFieldReferenceException()
@@ -25,4 +26,6 @@ public sealed class MaskedFieldReferenceException : ArgumentException
         : base(message, paramName)
     {
     }
+
+    public string? Surface { get; init; }
 }

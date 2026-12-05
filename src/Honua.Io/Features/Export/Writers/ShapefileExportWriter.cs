@@ -21,6 +21,8 @@ namespace Honua.Io.Export.Writers;
 internal static class ShapefileExportWriter
 {
     private const int MaxDbfFieldNameLength = 10;
+    private const int MaxDbfFieldCount = 255;
+    private const string RefusalLead = "Shapefile export cannot write this layer";
 
     public static async Task<ShapefileWriteResult> WriteAsync(
         Stream output,
@@ -49,103 +51,21 @@ internal static class ShapefileExportWriter
             var shpPath = Path.Join(scratchDir, "export.shp");
             var warnings = new List<string>();
 
-
             // Build DBF field name mappings (unique and <=10 chars)
             var dbfFieldMap = BuildDbfFieldMap(fields, warnings);
-            var dbfFields = BuildDbfFields(fields, dbfFieldMap);
-
-            var writtenCount = 0;
-            await using var enumerator = features.GetAsyncEnumerator(cancellationToken);
-
-            // The ESRI shapefile header encodes a single shape type for the whole
-            // file, including whether records carry Z/M ordinates — it cannot be
-            // changed once records start writing. The layer schema does not carry
-            // Z/M presence, so peek the first feature that has a geometry and probe
-            // its ordinates to choose the matching Z/M shape-type variant; otherwise
-            // 3D input is silently flattened to 2D on export.
-            Feature? firstFeature = null;
-            Geometry? firstGeometry = null;
-            // Keep leading unlocated rows on disk while determining the shape dimensions.
-            // A DBF spool preserves their fields and order without unbounded memory buffering.
-            var prefixDirectory = Path.Join(scratchDir, "prefix");
-            Directory.CreateDirectory(prefixDirectory);
-            var prefixPath = Path.Join(prefixDirectory, "null-rows.dbf");
-            using (var prefixWriter = new DbfWriter(prefixPath, dbfFields, Encoding.UTF8))
+            var run = new ShapefileRun(shpPath, BuildDbfFields(fields, dbfFieldMap), new ShapefileDbfRowWriter(fields, dbfFieldMap))
             {
-                while (await enumerator.MoveNextAsync().ConfigureAwait(false))
-                {
-                    var candidate = enumerator.Current;
-                    if (candidate.Geometry is null || candidate.Geometry.Length == 0)
-                    {
-                        SetDbfValues(prefixWriter.Fields, fields, dbfFieldMap, candidate.Attributes);
-                        prefixWriter.Write();
-                        continue;
-                    }
-
-                    firstFeature = candidate;
-                    firstGeometry = WkbReaderCache.Get().Read(candidate.Geometry);
-                    break;
-                }
-            }
-
-            var (hasZ, hasM) = DetectZM(firstGeometry);
-            var options = new ShapefileWriterOptions(MapShapeType(geometryType, hasZ, hasM), dbfFields)
-            {
-                Encoding = Encoding.UTF8
+                GeometryType = geometryType
             };
-            // The NTS shapefile API requires an empty geometry of the file's shape
-            // family to emit a Null Shape record; assigning null throws in its setter.
-            var nullShape = CreateNullShapeGeometry(geometryType);
-            var ordinateLayout = new ShapeOrdinateOperation(hasZ, hasM || hasZ);
-            using (var shpWriter = Shapefile.OpenWrite(shpPath, options))
-            {
-                if (File.Exists(prefixPath))
-                {
-                    using var prefixReader = new DbfReader(prefixPath, Encoding.UTF8);
-                    while (prefixReader.Read())
-                    {
-                        cancellationToken.ThrowIfCancellationRequested();
-                        shpWriter.Geometry = nullShape;
-                        foreach (var field in prefixReader.Fields)
-                        {
-                            shpWriter.Fields[field.Name].Value = field.Value;
-                        }
+            var writtenCount = await WriteRowsAsync(run, features, cancellationToken).ConfigureAwait(false);
 
-                        shpWriter.Write();
-                        writtenCount++;
-                    }
-                }
-
-                if (firstFeature.HasValue && firstGeometry is not null)
-                {
-                    shpWriter.Geometry = new GeometryEditor(firstGeometry.Factory).Edit(
-                        NormalizeGeometry(firstGeometry, geometryType), ordinateLayout);
-                    SetDbfValues(shpWriter.Fields, fields, dbfFieldMap, firstFeature.Value.Attributes);
-                    shpWriter.Write();
-                    writtenCount++;
-                }
-
-                while (await enumerator.MoveNextAsync().ConfigureAwait(false))
-                {
-                    var feature = enumerator.Current;
-                    var geometry = feature.Geometry is { Length: > 0 }
-                        ? WkbReaderCache.Get().Read(feature.Geometry)
-                        : null;
-                    shpWriter.Geometry = geometry is null ? nullShape : new GeometryEditor(geometry.Factory).Edit(
-                        NormalizeGeometry(geometry, geometryType), ordinateLayout);
-                    SetDbfValues(shpWriter.Fields, fields, dbfFieldMap, feature.Attributes);
-                    shpWriter.Write();
-                    writtenCount++;
-                }
-            }
-
-            if (writtenCount == 0)
+            if (writtenCount == 0 && geometryType != ExportGeometryType.None)
             {
                 FinalizeEmptyShapeHeader(shpPath);
                 FinalizeEmptyShapeHeader(Path.ChangeExtension(shpPath, ".shx"));
             }
 
-            Directory.Delete(prefixDirectory, recursive: true);
+            warnings.AddRange(run.RowWriter.LossWarnings());
             if (warnings.Count > 0)
             {
                 await File.WriteAllLinesAsync(Path.Join(scratchDir, "export-warnings.txt"),
@@ -153,7 +73,7 @@ internal static class ShapefileExportWriter
             }
 
             // Write .prj file if CRS WKT available
-            if (!string.IsNullOrEmpty(prjWkt))
+            if (!string.IsNullOrEmpty(prjWkt) && geometryType != ExportGeometryType.None)
             {
                 var prjPath = Path.ChangeExtension(shpPath, ".prj");
                 await File.WriteAllTextAsync(prjPath, prjWkt, cancellationToken).ConfigureAwait(false);
@@ -192,6 +112,174 @@ internal static class ShapefileExportWriter
             }
         }
     }
+
+    private static async Task<int> WriteRowsAsync(
+        ShapefileRun run, IAsyncEnumerable<Feature> features, CancellationToken cancellationToken)
+    {
+        if (run.DbfFields.Length > MaxDbfFieldCount)
+        {
+            throw new ShapefileExportRefusedException(
+                $"{RefusalLead}: it has {run.DbfFields.Length} attribute columns and a Shapefile holds at most {MaxDbfFieldCount}.");
+        }
+
+        if (run.GeometryType == ExportGeometryType.None)
+        {
+            return await WriteAttributeTableAsync(run, features, cancellationToken).ConfigureAwait(false);
+        }
+
+        var spool = await SpoolRowsAsync(run, features, cancellationToken).ConfigureAwait(false);
+        return WriteShapes(run, spool, cancellationToken);
+    }
+
+    // The DBF library reports a layout or a value it cannot hold as an ArgumentException whose text
+    // can quote the value. The refusal is written here from the field and its width; the library's
+    // exception stays the inner exception, for the server log only. Failures reading the source are
+    // not wrapped, so they keep their own meaning.
+    private static T RefuseWhatDbfCannotHold<T>(Func<T> open)
+    {
+        try
+        {
+            return open();
+        }
+        catch (ArgumentException exception)
+        {
+            throw new ShapefileExportRefusedException($"{RefusalLead}: its attribute columns do not fit a DBF table.", exception);
+        }
+    }
+
+    private static void WriteRecord(Action write, DbfFieldCollection fields)
+    {
+        try
+        {
+            write();
+        }
+        catch (ArgumentException exception)
+        {
+            throw new ShapefileExportRefusedException(DescribeValueThatDoesNotFit(fields), exception);
+        }
+    }
+
+    private static void WriteDbfRow(ShapefileRun run, DbfWriter dbfWriter, Feature feature)
+        => WriteRecord(
+            () =>
+            {
+                run.RowWriter.SetValues(dbfWriter.Fields, feature.Attributes);
+                dbfWriter.Write();
+            },
+            dbfWriter.Fields);
+
+    private static string DescribeValueThatDoesNotFit(DbfFieldCollection fields)
+    {
+        for (var index = 0; index < fields.Count; index++)
+        {
+            var field = fields[index];
+            if (IntegralWidth(field.Value) is { } width && width > field.Length)
+            {
+                return $"{RefusalLead}: field '{field.Name}' holds numbers up to {field.Length} characters wide and a value needs {width}.";
+            }
+        }
+
+        return $"{RefusalLead}: a value does not fit its DBF field.";
+    }
+
+    // Characters a number needs before its decimal point, sign included.
+    private static int? IntegralWidth(object? value)
+    {
+        if (value is not (int or long or float or double or decimal))
+        {
+            return null;
+        }
+
+        var number = Convert.ToDouble(value, CultureInfo.InvariantCulture);
+        if (!double.IsFinite(number))
+        {
+            return null;
+        }
+
+        var magnitude = Math.Abs(number);
+        var digits = magnitude < 1 ? 1 : (int)Math.Floor(Math.Log10(magnitude)) + 1;
+        return number < 0 ? digits + 1 : digits;
+    }
+
+    // A layer without geometry is exported as its attribute table alone.
+    private static async Task<int> WriteAttributeTableAsync(
+        ShapefileRun run, IAsyncEnumerable<Feature> features, CancellationToken cancellationToken)
+    {
+        var writtenCount = 0;
+        using var dbfWriter = RefuseWhatDbfCannotHold(
+            () => new DbfWriter(Path.ChangeExtension(run.ShpPath, ".dbf"), run.DbfFields, Encoding.UTF8));
+        await foreach (var feature in features.WithCancellation(cancellationToken).ConfigureAwait(false))
+        {
+            WriteDbfRow(run, dbfWriter, feature);
+            writtenCount++;
+        }
+
+        return writtenCount;
+    }
+
+    // The file header fixes one shape type, Z and M included, before the first record. Rows are
+    // spooled to disk first so the header reflects every row, not only the first located one.
+    private static async Task<SpooledRows> SpoolRowsAsync(
+        ShapefileRun run, IAsyncEnumerable<Feature> features, CancellationToken cancellationToken)
+    {
+        var spool = new SpooledRows(Path.Join(Path.GetDirectoryName(run.ShpPath)!, "spool"));
+        Directory.CreateDirectory(spool.Directory);
+        using var dbfWriter = RefuseWhatDbfCannotHold(() => new DbfWriter(spool.DbfPath, run.DbfFields, Encoding.UTF8));
+        await using var geometryWriter = new BinaryWriter(File.Create(spool.GeometryPath));
+        await foreach (var feature in features.WithCancellation(cancellationToken).ConfigureAwait(false))
+        {
+            WriteDbfRow(run, dbfWriter, feature);
+            var geometry = ReadLocatedGeometry(feature.Geometry);
+            var (hasZ, hasM) = DetectZM(geometry);
+            spool.HasZ |= hasZ;
+            spool.HasM |= hasM;
+            var wkb = geometry is null ? Array.Empty<byte>() : feature.Geometry!;
+            geometryWriter.Write(wkb.Length);
+            geometryWriter.Write(wkb);
+        }
+
+        return spool;
+    }
+
+    private static int WriteShapes(ShapefileRun run, SpooledRows spool, CancellationToken cancellationToken)
+    {
+        var options = new ShapefileWriterOptions(MapShapeType(run.GeometryType, spool.HasZ, spool.HasM), run.DbfFields)
+        {
+            Encoding = Encoding.UTF8
+        };
+        // The NTS shapefile API requires an empty geometry of the file's shape
+        // family to emit a Null Shape record; assigning null throws in its setter.
+        var nullShape = CreateNullShapeGeometry(run.GeometryType);
+        var ordinateLayout = new ShapeOrdinateOperation(spool.HasZ, spool.HasM || spool.HasZ);
+        var writtenCount = 0;
+        using (var shpWriter = RefuseWhatDbfCannotHold(() => Shapefile.OpenWrite(run.ShpPath, options)))
+        using (var dbfReader = new DbfReader(spool.DbfPath, Encoding.UTF8))
+        using (var geometryReader = new BinaryReader(File.OpenRead(spool.GeometryPath)))
+        {
+            while (dbfReader.Read())
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var geometry = ReadLocatedGeometry(geometryReader.ReadBytes(geometryReader.ReadInt32()));
+                shpWriter.Geometry = geometry is null ? nullShape : new GeometryEditor(geometry.Factory).Edit(
+                    NormalizeGeometry(geometry, run.GeometryType), ordinateLayout);
+                // Fields are matched by position: the DBF format trims a truncated name's trailing space on read.
+                for (var index = 0; index < dbfReader.Fields.Count; index++)
+                {
+                    shpWriter.Fields[index].Value = dbfReader.Fields[index].Value;
+                }
+
+                WriteRecord(shpWriter.Write, shpWriter.Fields);
+                writtenCount++;
+            }
+        }
+
+        Directory.Delete(spool.Directory, recursive: true);
+        return writtenCount;
+    }
+
+    // A missing or empty geometry is written as a Null Shape record.
+    private static Geometry? ReadLocatedGeometry(byte[]? wkb)
+        => wkb is { Length: > 0 } && WkbReaderCache.Get().Read(wkb) is { IsEmpty: false } geometry ? geometry : null;
 
     private static void FinalizeEmptyShapeHeader(string path)
     {
@@ -258,36 +346,12 @@ internal static class ShapefileExportWriter
                     dbfFields.AddDateField(dbfName);
                     break;
                 default:
-                    dbfFields.AddCharacterField(dbfName, length: 254);
+                    dbfFields.AddCharacterField(dbfName, length: ShapefileDbfRowWriter.MaxDbfTextBytes);
                     break;
             }
         }
 
         return dbfFields.ToArray();
-    }
-
-    private static void SetDbfValues(
-        DbfFieldCollection writerFields,
-        ExportField[] fields,
-        Dictionary<string, string> dbfFieldMap,
-        ImmutableDictionary<string, object?> attributes)
-    {
-        foreach (var field in fields)
-        {
-            if (!dbfFieldMap.TryGetValue(field.Name, out var dbfName))
-            {
-                continue;
-            }
-
-            var dbfField = writerFields[dbfName];
-            if (dbfField is null)
-            {
-                continue;
-            }
-
-            attributes.TryGetValue(field.Name, out var value);
-            dbfField.Value = NormalizeDbfValue(value, field.Type);
-        }
     }
 
     private static string CreateUniqueDbfFieldName(string name, HashSet<string> usedNames)
@@ -362,7 +426,7 @@ internal static class ShapefileExportWriter
             result.SetY(i, sequence.GetY(i));
             if (hasZ)
             {
-                result.SetZ(i, z);
+                result.SetZ(i, double.IsNaN(z) ? 0 : z);
             }
 
             if (hasM)
@@ -453,44 +517,24 @@ internal static class ShapefileExportWriter
 
         return baseType;
     }
+}
 
-    private static object? NormalizeDbfValue(object? value, ExportFieldType fieldType)
-    {
-        if (value is null or DBNull)
-            return null;
+internal sealed record ShapefileRun(string ShpPath, DbfField[] DbfFields, ShapefileDbfRowWriter RowWriter)
+{
+    public required ExportGeometryType GeometryType { get; init; }
+}
 
-        return fieldType switch
-        {
-            ExportFieldType.Boolean when value is bool b => b,
-            ExportFieldType.Boolean when value is string s &&
-                bool.TryParse(s, out var parsedBool) => parsedBool,
-            ExportFieldType.DateTime or ExportFieldType.Date => NormalizeDbfDateValue(value),
-            // An exact decimal arrives as canonical text; the DBF numeric column takes the double.
-            ExportFieldType.Double when value is string text && ExactAttributeValues.ToFiniteDouble(text) is { } number => number,
-            ExportFieldType.String
-                or ExportFieldType.Time
-                or ExportFieldType.Json
-                or ExportFieldType.Binary
-                or ExportFieldType.Uuid
-                or ExportFieldType.Unknown => Convert.ToString(value, CultureInfo.InvariantCulture),
-            _ => value
-        };
-    }
+internal sealed class SpooledRows(string directory)
+{
+    public string Directory { get; } = directory;
 
-    private static DateTime? NormalizeDbfDateValue(object value)
-    {
-        return value switch
-        {
-            DateTime dt => dt,
-            DateTimeOffset dto => dto.DateTime,
-            string s when DateTimeOffset.TryParse(
-                s,
-                CultureInfo.InvariantCulture,
-                DateTimeStyles.AssumeUniversal | DateTimeStyles.AllowWhiteSpaces,
-                out var dto) => dto.DateTime,
-            _ => null
-        };
-    }
+    public string DbfPath => Path.Join(Directory, "rows.dbf");
+
+    public string GeometryPath => Path.Join(Directory, "geometries.bin");
+
+    public bool HasZ { get; set; }
+
+    public bool HasM { get; set; }
 }
 
 internal sealed record ShapefileWriteResult(int WrittenCount, int SkippedNullGeometry, List<string> Warnings);

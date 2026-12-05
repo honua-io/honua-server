@@ -7,12 +7,14 @@ using System.Diagnostics;
 using FluentAssertions;
 using Honua.Core.Features.Caching;
 using Honua.Core.Features.Infrastructure.Abstractions;
+using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Caching;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Db.Postgres.Features.Metadata;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Infrastructure;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Npgsql;
 using Xunit.Abstractions;
@@ -76,15 +78,16 @@ public sealed class PostgresMetadataV2GraphCacheTests(PostgresFixture fixture, I
     }
 
     [IntegrationTest]
-    public async Task RevalidatingProvider_PublishOnInstanceA_ReadOnInstanceB_SeesNewServiceWithinTtl()
+    public async Task GenerationKeyedProvider_PublishOnInstanceA_ReadOnInstanceB_SeesNewServiceOnceGenerationIsPolled()
     {
         var schema = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresMetadataV2GraphCacheTests));
         try
         {
             await CoreMigrationTestFixture.ApplyMetadataV2Async(fixture, schema);
+            await CoreMigrationTestFixture.ApplyConfigurationGenerationAsync(fixture, schema);
             var connectionProvider = new TestConnectionProvider(fixture.DataSource, schema);
 
-            // Two Lambda instances without Redis: each owns its cache and invalidates only itself.
+            // Two tasks with no broadcast between them: each owns its cache and invalidates only itself.
             var cacheA = new MetadataV2GraphSnapshotCache(
                 Options.Create(new CacheOptions { MetadataGraphCacheEnabled = true, MetadataGraphTtlSeconds = 3600 }));
             var cacheB = new MetadataV2GraphSnapshotCache(
@@ -95,52 +98,31 @@ public sealed class PostgresMetadataV2GraphCacheTests(PostgresFixture fixture, I
                 FixtureBypassDatabaseSchemaGuard.Instance,
                 schema,
                 cache);
-            CachingMetadataV2GraphProvider RequestOnB()
+            await using var servicesOnB = new ServiceCollection()
+                .AddTransient(_ => StoreFor(cacheB))
+                .BuildServiceProvider();
+            var polledOnB = new PolledGeneration(fixture.DataSource, schema);
+            CachingMetadataV2GraphProvider RequestOnB() => new(StoreFor(cacheB), cacheB, new MetadataV2GraphCacheConfiguration
             {
-                var store = StoreFor(cacheB);
-                return new CachingMetadataV2GraphProvider(store, cacheB, Environment, store);
-            }
+                Environment = Environment,
+                LoadScopeFactory = servicesOnB.GetRequiredService<IServiceScopeFactory>(),
+                ResolveLoader = static scope => scope.GetRequiredService<PostgresMetadataV2GraphStore>(),
+                GenerationSource = polledOnB,
+            });
 
             var storeA = StoreFor(cacheA);
             var initial = await storeA.SaveAsync(BuildGraph(revision: 1, serviceCount: 1), expectedEtag: null);
-
-            // Instance B warms its cache before the publish.
+            await polledOnB.PollAsync();
             (await RequestOnB().GetCurrentAsync()).FindService("Service 1").Should().BeNull();
 
-            // Instance A publishes a new service.
             await storeA.SaveAsync(BuildGraph(revision: 2, serviceCount: 2), expectedEtag: initial.Etag);
 
-            var unprobed = new CachingMetadataV2GraphProvider(StoreFor(cacheB), cacheB, Environment);
-            (await unprobed.GetCurrentAsync()).FindService("Service 1").Should().BeNull();
-
-            // With it, the very next request on B resolves the service, well inside the 1 h TTL.
             (await RequestOnB().GetCurrentAsync()).FindService("Service 1").Should()
-                .NotBeNull("a service published on another instance must not 404 until the TTL (#6762)");
-        }
-        finally
-        {
-            await fixture.DropSchemaAsync(schema);
-        }
-    }
+                .BeNull("a read uses the generation task B last polled and does not ask the database");
 
-    [IntegrationTest]
-    public async Task RevisionProbe_ReturnsActiveEtag_AndNullBeforeFirstPublish()
-    {
-        var schema = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresMetadataV2GraphCacheTests));
-        try
-        {
-            await CoreMigrationTestFixture.ApplyMetadataV2Async(fixture, schema);
-            var store = new PostgresMetadataV2GraphStore(
-                new TestConnectionProvider(fixture.DataSource, schema),
-                Environment,
-                FixtureBypassDatabaseSchemaGuard.Instance,
-                schema);
-
-            (await store.GetCurrentEtagAsync()).Should().BeNull();
-
-            var saved = await store.SaveAsync(BuildGraph(revision: 1, serviceCount: 1), expectedEtag: null);
-            (await store.GetCurrentEtagAsync()).Should().Be(saved.Etag);
-            (await store.GetCurrentAsync()).Etag.Should().Be(saved.Etag, "the probe and the loader must agree on the active ETag");
+            await polledOnB.PollAsync();
+            (await RequestOnB().GetCurrentAsync()).FindService("Service 1").Should()
+                .NotBeNull("the first read after task B polls the advanced generation reloads the catalog");
         }
         finally
         {
@@ -278,5 +260,21 @@ public sealed class PostgresMetadataV2GraphCacheTests(PostgresFixture fixture, I
             Func<Task> operation,
             CancellationToken cancellationToken = default)
             => operation();
+    }
+
+    private sealed class PolledGeneration(NpgsqlDataSource dataSource, string schemaName) : IConfigurationGenerationSource
+    {
+        private long _observed;
+
+        public async Task PollAsync()
+        {
+            await using var connection = await dataSource.OpenConnectionAsync();
+            await using var command = connection.CreateCommand();
+            command.CommandText = $"SELECT generation FROM \"{schemaName}\".configuration_generation WHERE singleton";
+            Interlocked.Exchange(ref _observed, (long)(await command.ExecuteScalarAsync())!);
+        }
+
+        public Task<long> GetGenerationAsync(CancellationToken cancellationToken)
+            => Task.FromResult(Interlocked.Read(ref _observed));
     }
 }

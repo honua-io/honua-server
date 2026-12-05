@@ -126,7 +126,7 @@ internal static partial class ServiceSettingsEndpoints
             return TypedResults.Ok(ApiResponse<ServiceListPage>.CreateSuccess(
                 ServiceCatalogPage.Create(snapshot, listQuery, scope)));
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (IsUnexpectedFailure(ex))
         {
             ServiceSettingsLog.ListServicesFailed(logger, ex);
             return TypedResults.Problem(
@@ -170,7 +170,7 @@ internal static partial class ServiceSettingsEndpoints
             context.Response.Headers.ETag = snapshot.Etag;
             return TypedResults.Ok(ApiResponse<ServiceSettingsResponse>.CreateSuccess(response));
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (IsUnexpectedFailure(ex))
         {
             ServiceSettingsLog.GetServiceSettingsFailed(logger, LogValueRedactor.SanitizeForLog(serviceName), ex);
             return TypedResults.Problem(
@@ -232,7 +232,7 @@ internal static partial class ServiceSettingsEndpoints
             var response = BuildSettingsResponse(serviceName, updatedServices ?? Array.Empty<MetadataV2Service>());
             return TypedResults.Ok(ApiResponse<ServiceSettingsResponse>.CreateSuccess(response));
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (IsUnexpectedFailure(ex))
         {
             ServiceSettingsLog.UpdateProtocolsFailed(logger, LogValueRedactor.SanitizeForLog(serviceName), ex);
             return TypedResults.Problem(
@@ -316,7 +316,7 @@ internal static partial class ServiceSettingsEndpoints
                 detail: "Inspect service settings again before applying this access policy.",
                 statusCode: StatusCodes.Status409Conflict);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (IsUnexpectedFailure(ex))
         {
             ServiceSettingsLog.UpdateAccessPolicyFailed(logger, LogValueRedactor.SanitizeForLog(serviceName), ex);
             return TypedResults.Problem(
@@ -530,7 +530,7 @@ internal static partial class ServiceSettingsEndpoints
                 detail: ex.Message,
                 statusCode: StatusCodes.Status409Conflict);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (IsUnexpectedFailure(ex))
         {
             ServiceSettingsLog.UpdateLayerMetadataFailed(logger, LogValueRedactor.SanitizeForLog(serviceName), serviceLayerIndex, ex);
             return TypedResults.Problem(
@@ -539,6 +539,11 @@ internal static partial class ServiceSettingsEndpoints
                 statusCode: StatusCodes.Status500InternalServerError);
         }
     }
+
+    // Graph validation failures name the offending field; the exception mapper answers them
+    // with a 400 problem document instead of this handler's generic 500.
+    private static bool IsUnexpectedFailure(Exception exception)
+        => exception is not (OperationCanceledException or MetadataV2GraphValidationException);
 
     // A feature-only install cannot serve terrain or elevation, so the list does not advertise them
     // for services that leave their protocols unset. Service settings keep the full set, so a save
@@ -930,7 +935,7 @@ internal static partial class ServiceSettingsEndpoints
                 layerIds,
                 context.RequestAborted).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (IsUnexpectedFailure(ex))
         {
             ServiceSettingsLog.InvalidateServiceCatalogCacheFailed(logger, LogValueRedactor.SanitizeForLog(serviceName), ex);
         }

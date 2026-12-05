@@ -7,6 +7,7 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Honua.Core.Configuration;
 using Honua.Core.Features.Admin.Abstractions;
 using Honua.Core.Features.Import.Abstractions;
 using Honua.Core.Features.Import.Domain;
@@ -78,6 +79,7 @@ internal static partial class ImportEndpoints
         MapImportPreviewRoutes(v1Group, definitions);
         MapImportUploadRoutes(v1Group, definitions);
         MapImportJobAndStatusRoutes(v1Group, definitions);
+        ImportReportEndpoints.MapImportReportRoutes(v1Group);
         MapCoordinateSystemRoutes(app);
 
         MapCompatibilityImportRoutes(app);
@@ -106,6 +108,7 @@ internal static partial class ImportEndpoints
         _ = AdminHttpOperationBinding.ApplyOperationMetadata(
             group.MapMethods(preview.RoutePattern, preview.Methods, HandlePreviewFile), preview.Definition)
             .WithSummary("Preview geospatial file contents")
+            .WithMetadata(StreamedUploadEndpointMetadata.Instance)
             .DisableAntiforgery();
         _ = group.MapMethods(preview.RoutePattern, NonPostMethods, HandlePostMethodNotAllowed)
             .WithName("PreviewFileV1MethodNotAllowed")
@@ -128,6 +131,7 @@ internal static partial class ImportEndpoints
         _ = AdminHttpOperationBinding.ApplyOperationMetadata(
             group.MapMethods(upload.RoutePattern, upload.Methods, HandleImportFile), upload.Definition)
             .WithSummary("Import geospatial file to PostgreSQL using streamed multipart ingest")
+            .WithMetadata(StreamedUploadEndpointMetadata.Instance)
             .DisableAntiforgery();
         _ = group.MapMethods(upload.RoutePattern, NonPostMethods, HandlePostMethodNotAllowed)
             .WithName("ImportFileV1MethodNotAllowed")
@@ -144,7 +148,7 @@ internal static partial class ImportEndpoints
 
         var uploadObject = BindImportOperation(definitions, "admin.import.upload-object");
         _ = AdminHttpOperationBinding.ApplyOperationMetadata(
-            group.MapMethods(uploadObject.RoutePattern, uploadObject.Methods, HandleImportFileFromObjectStore), uploadObject.Definition)
+            group.MapMethods(uploadObject.RoutePattern, uploadObject.Methods, HandleIdempotentImportFileFromObjectStore), uploadObject.Definition)
             .WithSummary("Import geospatial data from an allow-listed s3 object using the host identity");
         _ = group.MapMethods(uploadObject.RoutePattern, NonPostMethods, HandlePostMethodNotAllowed)
             .WithName("ImportFileFromObjectStoreV1MethodNotAllowed")
@@ -229,6 +233,8 @@ internal static partial class ImportEndpoints
             [".kmz"] = "KMZ - Compressed KML format",
             [".wkt"] = "WKT - Well-Known Text format",
             [".csv"] = "CSV - Comma-separated values with lon/lat or WKT geometry columns",
+            [".tsv"] = "TSV - Tab-separated values, read as CSV",
+            [".txt"] = "Delimited text (Excel Text export), read as CSV",
             [".fgb"] = "FlatGeobuf - Compact binary geospatial format",
             [".gdb.zip"] = "Zipped File Geodatabase - compressed .gdb archive",
             [".parquet"] = "GeoParquet - Apache Parquet with WKB geometry encoding",
@@ -249,7 +255,12 @@ internal static partial class ImportEndpoints
     private static async Task HandlePreviewFile(HttpContext context)
     {
         CancellationToken cancellationToken = TimeoutTokenHelper.GetTimeoutAwareCancellationToken(context);
-        IFormCollection form = await context.Request.ReadFormAsync(cancellationToken);
+        IFormCollection? form = await TryReadPreviewFormAsync(context, cancellationToken);
+        if (form == null)
+        {
+            return;
+        }
+
         IFormFile? file = GetFormFile(form, "file", "File");
 
         if (file == null || file.Length == 0)
@@ -275,7 +286,7 @@ internal static partial class ImportEndpoints
         var extension = Path.GetExtension(safeFileName);
         if (string.Equals(extension, ".shp", StringComparison.OrdinalIgnoreCase))
         {
-            await AdminResponseWriter.WriteErrorAsync(context, "Shapefile uploads must be a .zip containing .shp and .dbf files.",
+            await AdminResponseWriter.WriteErrorAsync(context, BareShapefileMessage,
                 StatusCodes.Status400BadRequest);
             return;
         }
@@ -325,7 +336,7 @@ internal static partial class ImportEndpoints
             return;
         }
 
-        CancellationToken cancellationToken = TimeoutTokenHelper.GetTimeoutAwareCancellationToken(context);
+        CancellationToken cancellationToken = context.RequestAborted;
         if (!await AuthorizeImportMutationAsync(context, cancellationToken).ConfigureAwait(false))
         {
             return;
@@ -333,11 +344,10 @@ internal static partial class ImportEndpoints
 
         IFileImportService importService = context.RequestServices.GetRequiredService<IFileImportService>();
         var securityOptions = context.RequestServices.GetRequiredService<IOptions<FileUploadSecurityOptions>>();
-        var maxFileSizeBytes = Math.Max(importService.Limits.BackgroundJobThresholdBytes, importService.Limits.MaxMemoryBytes);
         var parseResult = await ParseMultipartImportUploadAsync(
             context,
             importService,
-            maxFileSizeBytes,
+            ResolveMaxImportBytes(context.RequestServices),
             securityOptions.Value.MaxSecurityScanSizeBytes,
             cancellationToken);
 
@@ -352,9 +362,9 @@ internal static partial class ImportEndpoints
 
         try
         {
-            await ExecuteStagedImportAsync(context, parseResult.Request!, cancellationToken);
+            await ExecuteIdempotentStagedImportAsync(context, parseResult.Request!, cancellationToken);
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException) when (IsCancelledOrTimedOut(context))
         {
             throw;
         }
@@ -404,12 +414,15 @@ internal static partial class ImportEndpoints
         }
 
         CancellationToken cancellationToken = TimeoutTokenHelper.GetTimeoutAwareCancellationToken(context);
-        var request = await JsonSerializer.DeserializeAsync(
-            context.Request.Body,
-            ImportJsonContext.Default.PreviewUrlImportRequest,
-            cancellationToken);
+        var body = await ImportRequestFields.ReadJsonAsync(context, ImportJsonContext.Default.PreviewUrlImportRequest, cancellationToken);
+        if (body.Error is not null)
+        {
+            await AdminResponseWriter.WriteErrorAsync(context, body.Error, StatusCodes.Status400BadRequest);
+            return;
+        }
 
-        if (request == null || string.IsNullOrWhiteSpace(request.SourceUrl))
+        var request = body.Value!;
+        if (string.IsNullOrWhiteSpace(request.SourceUrl))
         {
             await AdminResponseWriter.WriteErrorAsync(context, "SourceUrl is required", StatusCodes.Status400BadRequest);
             return;
@@ -487,16 +500,14 @@ internal static partial class ImportEndpoints
             return;
         }
 
-        var request = await JsonSerializer.DeserializeAsync(
-            context.Request.Body,
-            ImportJsonContext.Default.ImportUrlImportRequest,
-            cancellationToken);
-
-        if (request == null)
+        var body = await ImportRequestFields.ReadJsonAsync(context, ImportJsonContext.Default.ImportUrlImportRequest, cancellationToken);
+        if (body.Error is not null)
         {
-            await AdminResponseWriter.WriteErrorAsync(context, "Request body is required", StatusCodes.Status400BadRequest);
+            await AdminResponseWriter.WriteErrorAsync(context, body.Error, StatusCodes.Status400BadRequest);
             return;
         }
+
+        var request = body.Value!;
 
         if (string.IsNullOrWhiteSpace(request.SourceUrl))
         {
@@ -510,12 +521,9 @@ internal static partial class ImportEndpoints
             return;
         }
 
-        if (!ImportValidationHelpers.IsValidTableName(request.TableName))
+        if (ImportTableNameRule.FindViolation(request.TableName) is { } tableNameViolation)
         {
-            await AdminResponseWriter.WriteErrorAsync(
-                context,
-                "Invalid table name. Use only letters, numbers, and underscores.",
-                StatusCodes.Status400BadRequest);
+            await AdminResponseWriter.WriteErrorAsync(context, tableNameViolation, StatusCodes.Status400BadRequest);
             return;
         }
 
@@ -551,13 +559,12 @@ internal static partial class ImportEndpoints
 
         IFileImportService importService = context.RequestServices.GetRequiredService<IFileImportService>();
         var securityOptions = context.RequestServices.GetRequiredService<IOptions<FileUploadSecurityOptions>>();
-        var maxFileSizeBytes = Math.Max(importService.Limits.BackgroundJobThresholdBytes, importService.Limits.MaxMemoryBytes);
         var staged = await DownloadRemoteImportSourceAsync(
             context,
             request.SourceUrl,
             request.FileName,
             importService,
-            maxFileSizeBytes,
+            ResolveMaxImportBytes(context.RequestServices),
             securityOptions.Value.MaxSecurityScanSizeBytes,
             cancellationToken);
 
@@ -619,7 +626,7 @@ internal static partial class ImportEndpoints
         }
     }
 
-    private static async Task<bool> AuthorizeImportMutationAsync(HttpContext context, CancellationToken cancellationToken)
+    internal static async Task<bool> AuthorizeImportMutationAsync(HttpContext context, CancellationToken cancellationToken)
     {
         if (await ImportAdminAuthorization.IsAuthorizedAsync(context, context.User, cancellationToken).ConfigureAwait(false))
         {
@@ -646,6 +653,7 @@ internal static partial class ImportEndpoints
         CancellationToken cancellationToken)
     {
         var cloudStorage = context.RequestServices.GetService<ICloudFileStorage>();
+        var inlineImportToken = TimeoutTokenHelper.GetTimeoutAwareCancellationToken(context);
         var deleteLocalFile = true;
         var deleteCloudFile = false;
         string? cloudFileId = null;
@@ -664,7 +672,11 @@ internal static partial class ImportEndpoints
             uploadId = request.UploadId;
             IFileImportService importService = context.RequestServices.GetRequiredService<IFileImportService>();
             var limits = importService.Limits;
-            var shouldQueueBackground = request.ForceBackground || request.File.SizeBytes > limits.BackgroundJobThresholdBytes;
+            // A slow transfer can spend the request budget before the import starts; such a file
+            // is queued too, so a retry over the same link does not time out the same way.
+            var shouldQueueBackground = request.ForceBackground
+                || request.File.SizeBytes > limits.BackgroundJobThresholdBytes
+                || inlineImportToken.IsCancellationRequested;
 
             // Decide before staging anything whether this host can run a background
             // import at all. A Lambda host without a durable runner (and any host without a job
@@ -719,11 +731,14 @@ internal static partial class ImportEndpoints
                 TargetSchema = request.TargetSchema,
                 SourceSrid = request.SourceSrid,
                 SourceLayer = request.SourceLayer,
+                CsvOptions = request.CsvEncoding is null ? null : new CsvImportOptions { Encoding = request.CsvEncoding },
                 DatumTransformationWkid = request.DatumTransformationWkid,
                 DatumTransformationName = request.DatumTransformationName,
                 CoordinateEpoch = request.CoordinateEpoch,
                 TargetSrid = request.TargetSrid,
-                OverwriteExisting = request.OverwriteExisting
+                OverwriteExisting = request.OverwriteExisting,
+                ReportId = uploadId,
+                RequestedBy = CanonicalSecurityActor.Resolve(context.User)?.ActorId
             };
 
             if (shouldQueueBackground)
@@ -782,7 +797,7 @@ internal static partial class ImportEndpoints
                 return;
             }
 
-            ImportResult importResult = await importService.ImportFileAsync(importRequest, cancellationToken);
+            ImportResult importResult = await importService.ImportFileAsync(importRequest, inlineImportToken);
             importResult = importResult with
             {
                 SourceKind = importRequest.SourceKind,
@@ -811,13 +826,12 @@ internal static partial class ImportEndpoints
                     CancellationToken.None);
             }
 
-            IResult syncResult = Results.Json(importResult, ImportJsonContext.Default.ImportResult,
-                statusCode: !importResult.Success && importResult.ErrorCode == ImportTableOwnershipException.Code
-                    ? StatusCodes.Status409Conflict
-                    : StatusCodes.Status200OK);
+            IResult syncResult = importResult.Success
+                ? Results.Json(importResult, ImportJsonContext.Default.ImportResult)
+                : ImportFailureProblem.Create(context, importResult);
             await syncResult.ExecuteAsync(context);
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException) when (inlineImportToken.IsCancellationRequested)
         {
             if (cloudStorage != null && !string.IsNullOrEmpty(uploadId))
             {
@@ -1028,9 +1042,9 @@ internal static partial class ImportEndpoints
         }
 
         var boundary = HeaderUtilities.RemoveQuotes(mediaType.Boundary).Value;
-        if (string.IsNullOrWhiteSpace(boundary))
+        if (!MultipartBodyFailure.IsUsableBoundary(boundary))
         {
-            return MultipartImportParseResult.Failure("Multipart request is missing a boundary.", StatusCodes.Status400BadRequest);
+            return MultipartImportParseResult.Failure(MultipartBodyFailure.InvalidBoundaryMessage, StatusCodes.Status400BadRequest);
         }
 
         var reader = new MultipartReader(boundary, context.Request.Body);
@@ -1075,9 +1089,11 @@ internal static partial class ImportEndpoints
                 if (MultipartParsingHelpers.HasFormDataContentDisposition(contentDisposition))
                 {
                     var fieldName = HeaderUtilities.RemoveQuotes(contentDisposition.Name).Value;
-                    if (!string.IsNullOrWhiteSpace(fieldName))
+                    if (!string.IsNullOrWhiteSpace(fieldName)
+                        && !fields.TryAdd(fieldName, await MultipartParsingHelpers.ReadFormFieldStringAsync(section, cancellationToken)))
                     {
-                        fields[fieldName] = await MultipartParsingHelpers.ReadFormFieldStringAsync(section, cancellationToken);
+                        MultipartParsingHelpers.TryDeleteFile(stagedFile?.LocalFilePath);
+                        return MultipartImportParseResult.Failure(ImportRequestFields.RepeatedFieldMessage(fieldName), StatusCodes.Status400BadRequest);
                     }
                 }
             }
@@ -1087,18 +1103,22 @@ internal static partial class ImportEndpoints
                 return MultipartImportParseResult.Failure("File is required", StatusCodes.Status400BadRequest);
             }
 
+            if (ImportRequestFields.FindMultipartProblem(fields) is { } fieldProblem)
+            {
+                MultipartParsingHelpers.TryDeleteFile(stagedFile.LocalFilePath);
+                return MultipartImportParseResult.Failure(fieldProblem, StatusCodes.Status400BadRequest);
+            }
+
             if (!fields.TryGetValue("TableName", out var tableName) || string.IsNullOrWhiteSpace(tableName))
             {
                 MultipartParsingHelpers.TryDeleteFile(stagedFile.LocalFilePath);
                 return MultipartImportParseResult.Failure("Table name is required", StatusCodes.Status400BadRequest);
             }
 
-            if (!ImportValidationHelpers.IsValidTableName(tableName))
+            if (ImportTableNameRule.FindViolation(tableName) is { } tableNameViolation)
             {
                 MultipartParsingHelpers.TryDeleteFile(stagedFile.LocalFilePath);
-                return MultipartImportParseResult.Failure(
-                    "Invalid table name. Use only letters, numbers, and underscores.",
-                    StatusCodes.Status400BadRequest);
+                return MultipartImportParseResult.Failure(tableNameViolation, StatusCodes.Status400BadRequest);
             }
 
             var targetSchema = NormalizeOptionalField(fields, "TargetSchema");
@@ -1126,6 +1146,7 @@ internal static partial class ImportEndpoints
                 UploadId = NormalizeOptionalOperationId(fields, "UploadId"),
                 SourceSrid = ParseOptionalSrid(fields, "SourceSrid"),
                 SourceLayer = fields.GetValueOrDefault("SourceLayer") is { Length: > 0 } layer ? layer.Trim() : null,
+                CsvEncoding = NormalizeOptionalField(fields, "Encoding"),
                 TargetSrid = ParseOptionalSrid(fields, "TargetSrid"),
                 DatumTransformationWkid = ParseDatumTransformationWkid(fields),
                 DatumTransformationName = fields.GetValueOrDefault("DatumTransformationName"),
@@ -1137,6 +1158,11 @@ internal static partial class ImportEndpoints
             };
 
             return MultipartImportParseResult.Success(request);
+        }
+        catch (Exception ex) when (ex is ImportSourceRejectedException || (ex is IOException && MultipartBodyFailure.IsMalformedBody(ex)))
+        {
+            MultipartParsingHelpers.TryDeleteFile(stagedFile?.LocalFilePath);
+            return RejectedUpload(ex);
         }
         catch (Exception ex) when (ex is InvalidDataException or NotSupportedException or ArgumentException)
         {
@@ -1172,11 +1198,14 @@ internal static partial class ImportEndpoints
             return RemoteImportDownloadResult.Failure("SourceUrl is invalid.", StatusCodes.Status400BadRequest);
         }
 
-        var httpClientFactory = context.RequestServices.GetRequiredService<IHttpClientFactory>();
         using var requestMessage = new HttpRequestMessage(HttpMethod.Get, sourceUri);
-        var httpClient = httpClientFactory.CreateClient("import-source");
-        using var response = await httpClient
-            .SendAsync(requestMessage, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+        var sent = await RemoteImportSourceFailure.SendAsync(context, requestMessage, cancellationToken);
+        if (sent.Failure is not null)
+        {
+            return sent.Failure;
+        }
+
+        using var response = sent.Response!;
 
         // If the server responds with a redirect, reject it rather than following
         // to an unvalidated destination (SSRF defense).
@@ -1219,11 +1248,19 @@ internal static partial class ImportEndpoints
                 cancellationToken);
             return RemoteImportDownloadResult.Success(stagedFile);
         }
+        catch (ImportSourceRejectedException ex)
+        {
+            return RemoteImportDownloadResult.Failure(ex.Message, ex.StatusCode);
+        }
         catch (Exception ex) when (ex is InvalidDataException or NotSupportedException or ArgumentException)
         {
             return RemoteImportDownloadResult.Failure(
                 "Invalid remote import source.",
                 StatusCodes.Status400BadRequest);
+        }
+        catch (Exception ex) when (RemoteImportSourceFailure.Classify(ex, context.RequestAborted) is { } sourceFailure)
+        {
+            return sourceFailure;
         }
     }
 
@@ -1240,13 +1277,22 @@ internal static partial class ImportEndpoints
         var extension = Path.GetExtension(safeFileName);
         if (string.Equals(extension, ".shp", StringComparison.OrdinalIgnoreCase))
         {
-            throw new InvalidDataException("Shapefile uploads must be a .zip containing .shp and .dbf files.");
+            throw new ImportSourceRejectedException(BareShapefileMessage);
         }
 
         var tempFilePath = CreateStagedImportFilePath(safeFileName);
         try
         {
-            var sizeBytes = await MultipartParsingHelpers.CopyStreamToTempFileAsync(sourceStream, tempFilePath, maxFileSizeBytes, cancellationToken);
+            long sizeBytes;
+            try
+            {
+                sizeBytes = await MultipartParsingHelpers.CopyStreamToTempFileAsync(sourceStream, tempFilePath, maxFileSizeBytes, cancellationToken);
+            }
+            catch (InvalidDataException sizeExceeded)
+            {
+                throw ImportSourceRejectedException.TooLarge(sizeExceeded.Message);
+            }
+
             var validation = await FileUploadSecurity.ValidateFileAsync(
                 safeFileName,
                 string.IsNullOrWhiteSpace(contentType) ? "application/octet-stream" : contentType,
@@ -1257,14 +1303,10 @@ internal static partial class ImportEndpoints
                 cancellationToken);
             if (!validation.IsValid)
             {
-                throw new InvalidDataException(validation.ErrorMessage ?? "File validation failed.");
+                throw new ImportSourceRejectedException(validation.ErrorMessage ?? "File validation failed.");
             }
 
-            SupportedFileFormat? format = importService.DetectFormat(safeFileName);
-            if (format == null)
-            {
-                throw new NotSupportedException($"Unsupported file format: {Path.GetExtension(safeFileName)}");
-            }
+            EnsureReadableFormat(importService, safeFileName, sizeBytes);
 
             return new StagedImportFile
             {
@@ -1310,7 +1352,7 @@ internal static partial class ImportEndpoints
     {
         if (!fields.TryGetValue(fieldName, out var value) || string.IsNullOrWhiteSpace(value)) return null;
         if (int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed)) return parsed;
-        throw new ArgumentException("The coordinate-system code must be an integer.");
+        throw new ImportSourceRejectedException("The coordinate-system code must be an integer.");
     }
 
     private static int? ParseDatumTransformationWkid(Dictionary<string, string> fields)
@@ -1322,7 +1364,7 @@ internal static partial class ImportEndpoints
 
         if (!int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var wkid) || wkid <= 0)
         {
-            throw new ArgumentException("DatumTransformationWkid must be a positive integer.");
+            throw new ImportSourceRejectedException("DatumTransformationWkid must be a positive integer.");
         }
 
         return wkid;
@@ -1337,7 +1379,7 @@ internal static partial class ImportEndpoints
 
         if (!double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var epoch) || !double.IsFinite(epoch))
         {
-            throw new ArgumentException("coordinateEpoch must be a finite decimal year.");
+            throw new ImportSourceRejectedException("coordinateEpoch must be a finite decimal year.");
         }
 
         return epoch;
@@ -1353,7 +1395,7 @@ internal static partial class ImportEndpoints
         var trimmed = value.Trim();
         if (trimmed.Length > 128 || trimmed.Any(static ch => !(char.IsLetterOrDigit(ch) || ch is '-' or '_' or '.' or ':')))
         {
-            throw new ArgumentException("UploadId contains invalid characters.");
+            throw new ImportSourceRejectedException("UploadId contains invalid characters.");
         }
 
         return trimmed;
@@ -1627,6 +1669,7 @@ internal static partial class ImportEndpoints
             }
 
             progress = await EnrichImportReceiptAsync(context.RequestServices, progress, cancellationToken);
+            progress = await ImportReportEndpoints.LinkReportAsync(context, progress);
             IResult result = Results.Json(progress, ImportJsonContext.Default.ImportProgress);
             await result.ExecuteAsync(context);
         }
@@ -1670,12 +1713,15 @@ internal static partial class ImportEndpoints
         try
         {
             CancellationToken cancellationToken = context.RequestAborted;
-            var cancelled = await CanAccessImportJobAsync(context, jobService, jobId)
-                && await jobService.CancelJobAsync(jobId, cancellationToken);
-
-            if (!cancelled)
+            if (!await CanAccessImportJobAsync(context, jobService, jobId))
             {
                 await AdminResponseWriter.WriteErrorAsync(context, "Import job not found", StatusCodes.Status404NotFound);
+                return;
+            }
+
+            if (!await jobService.CancelJobAsync(jobId, cancellationToken))
+            {
+                await WriteCancelRefusedAsync(context, jobService, jobId);
                 return;
             }
 
@@ -1806,6 +1852,7 @@ internal sealed record ImportExecutionRequest
     public string? TargetSchema { get; init; }
     public int? SourceSrid { get; init; }
     public string? SourceLayer { get; init; }
+    public string? CsvEncoding { get; init; }
     public int? DatumTransformationWkid { get; init; }
     public string? DatumTransformationName { get; init; }
     public double? CoordinateEpoch { get; init; }

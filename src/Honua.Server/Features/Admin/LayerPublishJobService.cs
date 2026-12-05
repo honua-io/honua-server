@@ -107,10 +107,7 @@ internal sealed class LayerPublishJobService(
             connectionString, request, cancellationToken).ConfigureAwait(false);
         if (existingLayerId.HasValue)
         {
-            throw new LayerPublishingException(
-                LayerPublishingErrorKind.Conflict,
-                $"Layer already exists for table '{request.Schema.Trim()}.{request.Table.Trim()}'.",
-                existingLayerId);
+            throw LayerPublishingException.ForPublishedSourceTable($"{request.Schema.Trim()}.{request.Table.Trim()}", existingLayerId);
         }
     }
 

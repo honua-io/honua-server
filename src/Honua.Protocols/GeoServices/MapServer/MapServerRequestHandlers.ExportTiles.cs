@@ -7,6 +7,7 @@ using System.Globalization;
 using System.IO.Compression;
 using System.Text.Json;
 using Honua.Core.Configuration;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
@@ -305,7 +306,7 @@ internal static partial class MapServerEndpoints
         // Intentionally generic: this is a top-level protocol request handler; any
         // unexpected failure (parsing bugs, provider errors, etc.) must map to a
         // generic 500 rather than crash the host or leak internals to the client.
-        catch (Exception ex) when (ex is not OutOfMemoryException)
+        catch (Exception ex) when (ex is not (OutOfMemoryException or SourceSchemaDriftException))
         {
             MapServerLog.ExportTilesFailed(logger, plan.ServiceId, ex.Message, ex);
             return StandardErrorHelpers.CreateInternalServerError(context, "MapServer exportTiles failed.");
@@ -389,7 +390,7 @@ internal static partial class MapServerEndpoints
             return (null, exportError);
         }
         var (selection, access, bounds) = mapExport!;
-        var (service, _, publishedLayers) = selection;
+        var (service, snapshot, publishedLayers) = selection;
 
         var totalTileCount = ExportTileGrid.Count(bounds, requestedZooms);
         var exceededTransferLimit = totalTileCount > maxTiles;
@@ -430,13 +431,13 @@ internal static partial class MapServerEndpoints
         var renderLayers = renderSelection.Layers
             .Where(static layer => HasMapServerGeometry(layer.Layer.Resource))
             .ToArray();
-        var descriptors = renderLayers
-            .Select(static layer => CreateRenderLayerDescriptorFromV2(
+        var descriptors = MapServerPaintOrder.BottomFirst(renderLayers
+            .Select(layer => CreateRenderLayerDescriptorFromV2(
                 layer.Layer.StorageLayerId,
                 HasMapServerGeometry(layer.Layer.Resource),
                 layer.Layer.Resource.ReadGeometryType()) with
-            { Resource = layer.Layer.Resource })
-            .ToArray();
+            { Resource = layer.Layer.Resource, Source = layer.Layer.ToServiceLayer(service, snapshot) })
+            .ToArray());
 
         return (new ExportTilesPlan(
             serviceId,

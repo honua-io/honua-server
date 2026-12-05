@@ -16,6 +16,8 @@ internal sealed class DiagnoseJobTool(ILogger<DiagnoseJobTool> logger) : IMcpToo
 
     public string WorkflowFamily => McpTelemetry.WorkflowFamily.Results;
 
+    public McpToolSideEffectClass SideEffectClass => McpToolSideEffectClass.ReadOnly;
+
     public McpToolDescriptor Describe() => new()
     {
         Name = ToolName,
@@ -86,6 +88,8 @@ internal sealed class JobEvidenceTool(ILogger<JobEvidenceTool> logger) : IMcpToo
     public string Name => ToolName;
 
     public string WorkflowFamily => McpTelemetry.WorkflowFamily.Results;
+
+    public McpToolSideEffectClass SideEffectClass => McpToolSideEffectClass.ReadOnly;
 
     public McpToolDescriptor Describe() => new()
     {

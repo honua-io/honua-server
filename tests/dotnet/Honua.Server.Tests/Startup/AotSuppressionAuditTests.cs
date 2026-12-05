@@ -2,11 +2,16 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.ComponentModel.DataAnnotations;
+using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using FluentAssertions;
+using Honua.ControlPlane;
 using Honua.Core.Features.Migration.Services;
 using Honua.Plugins;
+using Honua.Server.Features.Infrastructure.Validation;
+using Honua.Server.Features.Operations.Status;
 using Honua.TestKit;
+using Honua.TestKit.Attributes;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
@@ -25,6 +30,95 @@ public sealed class AotSuppressionAuditTests
 
         GetPropertyValue(document, "PublishAot").Should().Be("true");
         GetPropertyValue(document, "JsonSerializerIsReflectionEnabledByDefault").Should().Be("false");
+        var noWarnCodes = (GetPropertyValue(document, "NoWarn") ?? string.Empty)
+            .Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        noWarnCodes.Should().NotContain(
+            code => code.StartsWith("IL2", StringComparison.OrdinalIgnoreCase)
+                || code.StartsWith("IL3", StringComparison.OrdinalIgnoreCase),
+            "publish-root IL2xxx/IL3xxx AOT and trim warnings must never be blanket-suppressed");
+        var nonFatalTrimCodes = (GetPropertyValue(document, "WarningsNotAsErrors") ?? string.Empty)
+            .Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Where(code => code.StartsWith("IL", StringComparison.OrdinalIgnoreCase));
+        nonFatalTrimCodes.Should().Equal(
+            ["IL2104", "IL3053"],
+            "only the per-package summaries of third-party trim and AOT warnings may stay non-fatal");
+    }
+
+    [UnitTest]
+    public void ShippedProjects_NoWarn_SuppressesNoTrimOrAotCode()
+    {
+        var suppressing = Directory.EnumerateFiles(RepositoryPaths.Resolve("src"), "*.csproj", SearchOption.AllDirectories)
+            .Where(path => XDocument.Load(path).Descendants()
+                .Where(element => element.Name.LocalName == "NoWarn")
+                .SelectMany(element => element.Value.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                .Any(code => code.StartsWith("IL2", StringComparison.OrdinalIgnoreCase)
+                    || code.StartsWith("IL3", StringComparison.OrdinalIgnoreCase)))
+            .Select(path => Path.GetRelativePath(RepositoryPaths.Resolve("src"), path));
+
+        suppressing.Should().BeEmpty("the Native AOT publish of the server reports trim and AOT warnings for every assembly it compiles");
+    }
+
+    [UnitTest]
+    public void NativeAotPublish_PackageTrimWarnings_AreLimitedToTheReviewedPackages()
+    {
+        var allowList = File.ReadAllLines(
+                RepositoryPaths.Resolve("src", "Honua.Server", "aot-package-trim-warning-allowlist.txt"))
+            .Select(line => line.Trim())
+            .Where(line => line.Length > 0 && !line.StartsWith('#'));
+
+        allowList.Should().BeEquivalentTo(
+            [
+                "Asp.Versioning.Http", "Grpc.AspNetCore.Server.Reflection", "Microsoft.IO.RecyclableMemoryStream",
+                "Newtonsoft.Json", "Parquet", "Serilog",
+            ],
+            "a new package with trim warnings needs its run-time paths reviewed on the AOT image first");
+        File.ReadAllText(RepositoryPaths.Resolve("docker", "Dockerfile.aot")).Should().Contain(
+            "check-aot-package-trim-warnings.sh /tmp/aot-publish.log src/Honua.Server/aot-package-trim-warning-allowlist.txt");
+        File.ReadAllText(RepositoryPaths.Resolve(".github", "workflows", "ci.yml")).Should().Contain(
+            "check-aot-package-trim-warnings.sh src/Honua.Server/aot-publish.log src/Honua.Server/aot-package-trim-warning-allowlist.txt");
+    }
+
+    [UnitTest]
+    public void AotVerificationPublishes_UseTheDefaultImageProfile()
+    {
+        var defaultImageProperties = DefaultAotImagePublishProperties();
+        var ciWorkflow = File.ReadAllText(RepositoryPaths.Resolve(".github", "workflows", "ci.yml"));
+        var prePrCheck = File.ReadAllText(RepositoryPaths.Resolve("scripts", "ci", "pre-pr-check.sh"));
+        var verificationPublishes = new Dictionary<string, string>
+        {
+            ["ci.yml AOT Build Verification"] = TextBetween(ciWorkflow, "- name: Publish AOT", "- name: Check package trim and AOT warnings"),
+            ["pre-pr-check.sh AOT build"] = TextBetween(prePrCheck, "Testing AOT build", "-o ./publish"),
+        };
+
+        defaultImageProperties.Should().Contain("-p:HonuaStoreProfile=postgis").And.Contain("-p:InvariantGlobalization=true");
+        foreach (var (verification, publish) in verificationPublishes)
+        {
+            defaultImageProperties.Should().AllSatisfy(property => publish.Should().Contain(
+                property,
+                $"{verification} must publish the default image's package closure, which the allow-list is reviewed for"));
+        }
+    }
+
+    private static List<string> DefaultAotImagePublishProperties()
+    {
+        var dockerfile = File.ReadAllText(RepositoryPaths.Resolve("docker", "Dockerfile.aot"));
+        var publishRun = dockerfile[dockerfile.IndexOf("ARG AOT_PUBLISH_MAX_ATTEMPTS", StringComparison.Ordinal)..];
+        var profileArgumentList = Regex.Match(publishRun, @"set -- (""-p:HonuaStoreProfile=[^\n]*?) &&").Groups[1].Value;
+        var postgisOnlyArgument = Regex.Match(publishRun, @"= postgis \]; then set -- ""\$@"" (""-p:[^""]+"")").Groups[1].Value;
+        var quotedPropertyWithDefault = @"""-p:(?<name>\w+)=(?:\$\{\w+:-(?<value>[^}]+)\}|(?<value>[^""$]+))""";
+
+        return Regex.Matches($"{profileArgumentList} {postgisOnlyArgument}", quotedPropertyWithDefault)
+            .Select(match => $"-p:{match.Groups["name"].Value}={match.Groups["value"].Value}")
+            .ToList();
+    }
+
+    private static string TextBetween(string text, string start, string end)
+    {
+        var startIndex = text.IndexOf(start, StringComparison.Ordinal);
+        startIndex.Should().BeGreaterThanOrEqualTo(0, $"'{start}' marks the AOT publish");
+        var endIndex = text.IndexOf(end, startIndex, StringComparison.Ordinal);
+        endIndex.Should().BeGreaterThan(startIndex, $"'{end}' ends the AOT publish");
+        return text[startIndex..endIndex];
     }
 
     [Fact]
@@ -113,6 +207,46 @@ public sealed class AotSuppressionAuditTests
             source.Should().NotContain("GeoJsonReader", path);
             source.Should().NotContain("GeoJsonWriter", path);
         }
+    }
+
+    [UnitTest]
+    public void TrimSafeDataAnnotationValidator_ValidatesRequiredRangeAndCustomRules()
+    {
+        var validResults = new List<ValidationResult>();
+        TrimSafeDataAnnotationValidator.TryValidate(
+            new AuditPluginOptions { MaxItems = 42, Mode = "strict" },
+            validResults).Should().BeTrue();
+        validResults.Should().BeEmpty();
+
+        var invalidResults = new List<ValidationResult>();
+        TrimSafeDataAnnotationValidator.TryValidate(
+            new AuditPluginOptions { MaxItems = 0, Mode = string.Empty },
+            invalidResults).Should().BeFalse();
+        invalidResults.Should().HaveCount(2);
+    }
+
+    [UnitTest]
+    public void ControlPlaneRetentionOptionsValidator_RejectsOutOfRangeDurations()
+    {
+        var validator = new ControlPlaneRetentionOptionsValidator();
+
+        validator.Validate(null, new ControlPlaneRetentionOptions()).Succeeded.Should().BeTrue();
+        validator.Validate(null, new ControlPlaneRetentionOptions { Proposals = TimeSpan.FromSeconds(10) })
+            .Failed.Should().BeTrue();
+        validator.Validate(null, new ControlPlaneRetentionOptions { WorkflowRuns = TimeSpan.FromDays(4000) })
+            .Failed.Should().BeTrue();
+    }
+
+    [UnitTest]
+    public void OperateSloOptionsValidator_RejectsOutOfRangeAvailabilityTargets()
+    {
+        var validator = new OperateSloOptionsValidator();
+
+        validator.Validate(null, new OperateSloOptions()).Succeeded.Should().BeTrue();
+        validator.Validate(null, new OperateSloOptions { Availability = new AvailabilityOptions { Target = 1.5 } })
+            .Failed.Should().BeTrue();
+        validator.Validate(null, new OperateSloOptions { Availability = new AvailabilityOptions { RollingWindowSeconds = 0 } })
+            .Failed.Should().BeTrue();
     }
 
     private static string? GetPropertyValue(XDocument document, string propertyName)

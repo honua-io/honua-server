@@ -5,7 +5,6 @@ using System.Collections;
 using System.Collections.Immutable;
 using System.Diagnostics;
 using System.Globalization;
-using System.Security;
 using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
@@ -18,6 +17,7 @@ using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Security.Abstractions;
 using Honua.Core.Features.Shared.Models;
+using Honua.Core.Features.Shared.Services;
 using Honua.Core.Queries.Filters;
 using Honua.Core.Queries.Filters.Fes20;
 using Honua.Infrastructure.Authentication;
@@ -421,7 +421,7 @@ internal sealed partial class Wfs20Handler
                 "outputFormat");
         }
 
-        if (!Wfs20Utilities.TryParseCount(count, out _))
+        if (!Wfs20Utilities.TryParseCount(count, Wfs20Utilities.ResolveLimits(context), out _))
         {
             return Wfs20ErrorResults.CreateBadRequest(
                 context,
@@ -588,7 +588,7 @@ internal sealed partial class Wfs20Handler
             }
             if (!string.IsNullOrWhiteSpace(value))
             {
-                filter = filter.Replace("${" + parameter.Name + "}", SecurityElement.Escape(value), StringComparison.Ordinal);
+                filter = filter.Replace("${" + parameter.Name + "}", OutputText.EscapeXml(value), StringComparison.Ordinal);
             }
         }
 

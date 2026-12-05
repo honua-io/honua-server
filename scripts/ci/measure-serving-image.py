@@ -14,13 +14,15 @@ import subprocess
 import tarfile
 import tempfile
 
+ORACLE_FILES = (
+    'Honua.Oracle.dll', 'Oracle.ManagedDataAccess.dll',
+    'System.Diagnostics.PerformanceCounter.dll', 'System.DirectoryServices.Protocols.dll',
+)
 STORE_FILES = (
     'Honua.DuckDB.dll', 'DuckDB.NET.Data.dll', 'DuckDB.NET.Bindings.dll', 'libduckdb.so',
     'Honua.SqlServer.dll', 'Microsoft.Data.SqlClient.dll',
     'Microsoft.SqlServer.Server.dll', 'System.Configuration.ConfigurationManager.dll',
     'Honua.MySql.dll', 'MySqlConnector.dll',
-    'Honua.Oracle.dll', 'Oracle.ManagedDataAccess.dll',
-    'System.Diagnostics.PerformanceCounter.dll', 'System.DirectoryServices.Protocols.dll',
     'Honua.Redshift.dll', 'Honua.Snowflake.dll', 'Snowflake.Data.dll',
     'Google.Api.Gax.dll', 'Google.Api.Gax.Rest.dll', 'Google.Apis.dll', 'Google.Apis.Auth.dll',
     'Google.Apis.Core.dll', 'Google.Apis.Storage.v1.dll', 'Google.Cloud.Storage.V1.dll',
@@ -63,6 +65,9 @@ def verify_files(files, profile):
     missing_formats = sorted(set(FORMAT_FILES) - files.keys())
     if missing_formats:
         raise ValueError('Missing format/render libraries: ' + ', '.join(missing_formats))
+    oracle_files = sorted(names & set(ORACLE_FILES))
+    if oracle_files:
+        raise ValueError('Excluded proprietary Oracle files in serving image: ' + ', '.join(oracle_files))
     if profile == 'postgis':
         excluded = sorted(names & set(STORE_FILES))
         if excluded:
@@ -91,9 +96,12 @@ def verify_build_inputs(evidence, profile):
         responses = '\n'.join(evidence['responses']).lower()
         if 'honua.server.dll' not in responses or '-r:' not in responses:
             raise ValueError('Missing native compiler response evidence')
-        names.update(name for name in STORE_FILES if name.lower() in responses)
+        names.update(name for name in (*STORE_FILES, *ORACLE_FILES) if name.lower() in responses)
     else:
         raise ValueError('Unknown image compilation mode')
+    oracle_inputs = sorted(names & set(ORACLE_FILES))
+    if oracle_inputs:
+        raise ValueError('Excluded proprietary Oracle compiler/runtime inputs: ' + ', '.join(oracle_inputs))
     if profile == 'postgis':
         excluded = sorted(names & set(STORE_FILES))
         if excluded:

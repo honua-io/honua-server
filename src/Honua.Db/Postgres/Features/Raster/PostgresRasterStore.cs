@@ -82,7 +82,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore
         _rasterSensorMetadataTable = SchemaSearchPath.QualifyTable("raster_sensor_metadata", schemaName);
         _rasterOverviewsTable = SchemaSearchPath.QualifyTable("raster_overviews", schemaName);
         _rasterFootprintsTable = SchemaSearchPath.QualifyTable("raster_footprints", schemaName);
-        _featuresTable = SchemaSearchPath.QualifyTable(DatabaseSchema.FeaturesTable, schemaName);
+        _featuresTable = DatabaseSchema.GetFeaturesTableName(schemaName);
     }
 
     public async Task<RasterInfo?> GetRasterInfoAsync(int layerId, long rasterId, CancellationToken cancellationToken = default)
@@ -597,6 +597,14 @@ internal sealed partial class PostgresRasterStore : IRasterStore
             }
         }
 
+        if (IsUnrenderedPicture(query))
+        {
+            sourceExpr = await ApplyDefaultDisplayStretchAsync(
+                sourceExpr,
+                new SourceRangeRequest { Connection = connection, LayerId = layerId, RasterIds = [referenceRasterId], Bands = query.Bands },
+                cancellationToken).ConfigureAwait(false);
+        }
+
         if (query.Colormap is { Entries.Count: > 0 } colormap)
         {
             sourceExpr = BuildColormapExpression(sourceExpr, colormap);
@@ -801,6 +809,14 @@ internal sealed partial class PostgresRasterStore : IRasterStore
             {
                 rasterExpr = BuildStretchedRasterExpression(rasterExpr, stretchBounds);
             }
+        }
+
+        if (IsUnrenderedPicture(query))
+        {
+            rasterExpr = await ApplyDefaultDisplayStretchAsync(
+                rasterExpr,
+                new SourceRangeRequest { Connection = connection, LayerId = layerId, RasterIds = [rasterId], Bands = query.Bands },
+                cancellationToken).ConfigureAwait(false);
         }
 
         // 1c. Apply pseudocolour colormap (renderingRule Colormap) to band 1.
@@ -1939,6 +1955,14 @@ internal sealed partial class PostgresRasterStore : IRasterStore
             }
         }
 
+        if (IsUnrenderedPicture(query))
+        {
+            postMergeRasterExpr = await ApplyDefaultDisplayStretchAsync(
+                postMergeRasterExpr,
+                new SourceRangeRequest { Connection = connection, LayerId = layerId, RasterIds = rasterIds, Bands = query.Bands },
+                cancellationToken).ConfigureAwait(false);
+        }
+
         // Apply pseudocolour colormap (renderingRule Colormap) to band 1.
         if (query.Colormap is { Entries.Count: > 0 } colormap)
         {
@@ -2735,14 +2759,9 @@ internal sealed partial class PostgresRasterStore : IRasterStore
         // Serve persisted statistics (written at import time, or backfilled below). Computing
         // ST_SummaryStats per request scans every raster pixel and takes tens of seconds on
         // real-world datasets, so the request path must never recompute.
-        var stats = await ReadPersistedRasterStatisticsAsync(connection, transaction: null, rasterId, cancellationToken).ConfigureAwait(false);
-
-        if (stats.Count == 0)
-        {
-            // Lazy backfill for rasters registered before statistics persistence existed:
-            // compute once, persist, then serve the persisted rows forever.
-            stats = await BackfillRasterStatisticsAsync(connection, layerId, rasterId, cancellationToken).ConfigureAwait(false);
-        }
+        var stats = await ReadOrBackfillRasterStatisticsAsync(
+            new SourceRangeRequest { Connection = connection, LayerId = layerId, RasterIds = [rasterId] },
+            cancellationToken).ConfigureAwait(false);
 
         if (bands != null)
         {

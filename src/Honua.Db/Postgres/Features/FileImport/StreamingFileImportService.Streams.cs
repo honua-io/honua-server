@@ -19,7 +19,20 @@ namespace Honua.Db.Postgres.Features.FileImport;
 
 internal sealed partial class StreamingFileImportService
 {
-    private sealed record ShapefileScratch(string DirectoryPath, string ShpPath);
+    private sealed record ShapefileScratch(string DirectoryPath, string ShpPath)
+    {
+        public required ImportTextEncodingChoice TextEncoding { get; init; }
+
+        public string[] AddEncodingWarning(string[] warnings)
+            => TextEncoding.FallbackEncodingName is { } fallback
+                ? [.. warnings, string.Format(null, _shapefileFallbackEncodingWarningFormat, fallback)]
+                : warnings;
+    }
+
+    private sealed record ShapefileArchiveSource(Stream Stream, string FileName)
+    {
+        public string? SourceLayer { get; init; }
+    }
 
     private sealed record GeoPackageScratch(string DirectoryPath, string FilePath);
 
@@ -181,29 +194,6 @@ internal sealed partial class StreamingFileImportService
         }
     }
 
-    private sealed record ShapefileEntries(
-        string BaseName,
-        ZipArchiveEntry ShpEntry,
-        ZipArchiveEntry DbfEntry,
-        ZipArchiveEntry? ShxEntry,
-        ZipArchiveEntry? PrjEntry,
-        ZipArchiveEntry? CpgEntry);
-
-    private sealed class ShapefileEntryGroup
-    {
-        public ShapefileEntryGroup(string baseName)
-        {
-            BaseName = baseName;
-        }
-
-        public string BaseName { get; }
-        public ZipArchiveEntry? Shp { get; set; }
-        public ZipArchiveEntry? Dbf { get; set; }
-        public ZipArchiveEntry? Shx { get; set; }
-        public ZipArchiveEntry? Prj { get; set; }
-        public ZipArchiveEntry? Cpg { get; set; }
-    }
-
     internal sealed class ArchiveExtractionBudget
     {
         public ArchiveExtractionBudget(long maxTotalBytes, long maxEntryBytes, double maxCompressionRatio)
@@ -217,5 +207,10 @@ internal sealed partial class StreamingFileImportService
         public long MaxEntryBytes { get; }
         public double MaxCompressionRatio { get; }
         public long TotalExtractedBytes { get; set; }
+
+        public long RatioCheckedEntryBytes { get; init; }
+
+        public bool ExceedsCompressionRatio(long uncompressedBytes, long compressedBytes)
+            => uncompressedBytes > RatioCheckedEntryBytes && uncompressedBytes > MaxCompressionRatio * compressedBytes;
     }
 }

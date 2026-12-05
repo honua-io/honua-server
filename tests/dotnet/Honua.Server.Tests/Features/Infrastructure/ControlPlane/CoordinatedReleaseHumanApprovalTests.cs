@@ -26,8 +26,7 @@ public sealed class CoordinatedReleaseHumanApprovalTests
         CoordinatedReleaseStep gate, bool requesterApproves, int originValue)
     {
         var origin = (AdminAuthSessionOrigin)originValue;
-        using var host = new OperationHumanApprovalTestHost(
-            options: new() { AllowSelfApproval = requesterApproves ? true : null });
+        using var host = new OperationHumanApprovalTestHost();
         var human = await host.CreateHumanAsync(origin: origin);
         var actor = CanonicalSecurityActor.Resolve(human.Principal)!.ActorId;
         var operation = Workflow(gate) with
@@ -42,6 +41,7 @@ public sealed class CoordinatedReleaseHumanApprovalTests
             OperationHumanApprovalTestHost.Approval(human), default);
 
         evidence.ActorId.Should().Be(actor);
+        evidence.ApproverIsRequester.Should().Be(requesterApproves);
         evidence.Channel.Should().Be(origin == AdminAuthSessionOrigin.Builtin
             ? OperationHumanApprovalEvidence.InteractivePasswordChannel
             : OperationHumanApprovalEvidence.InteractiveOidcChannel);
@@ -156,26 +156,6 @@ public sealed class CoordinatedReleaseHumanApprovalTests
     }
 
     [UnitTest]
-    public async Task VerifyGateAsync_SelfApprovalByDefault_RefusesDecision()
-    {
-        using var host = new OperationHumanApprovalTestHost();
-        var human = await host.CreateHumanAsync(subject: "person");
-        var actor = CanonicalSecurityActor.Resolve(human.Principal)!.ActorId;
-        var operation = Workflow() with
-        {
-            Audit = new OperationAuditInfo { RequestedBy = actor, TenantId = "tenant-a" },
-        };
-        host.GateReviewRequest(human, operation);
-        var review = await host.Authority.OpenGateReviewAsync(operation, operation.CoordinatedRelease!.CurrentStep, host.Context);
-        host.GateApproveRequest(human, operation, review);
-
-        var verify = () => host.Authority.VerifyGateAsync(
-            operation, operation.CoordinatedRelease.CurrentStep, OperationHumanApprovalTestHost.Approval(human), default);
-
-        await verify.Should().ThrowAsync<HumanApprovalRequiredException>();
-    }
-
-    [UnitTest]
     public async Task VerifyGateAsync_SelfApprovalDisabledAcrossSchemes_RefusesDecision()
     {
         using var host = new OperationHumanApprovalTestHost(options: new() { AllowSelfApproval = false });
@@ -195,7 +175,8 @@ public sealed class CoordinatedReleaseHumanApprovalTests
         var verify = () => host.Authority.VerifyGateAsync(
             operation, operation.CoordinatedRelease.CurrentStep, OperationHumanApprovalTestHost.Approval(human), default);
 
-        await verify.Should().ThrowAsync<HumanApprovalRequiredException>();
+        await verify.Should().ThrowAsync<SecondApproverRequiredException>();
+        host.AuditLog.ShouldHaveRecordedDenial(operation.OperationId, "second_approver_required");
     }
 
     [UnitTest]
@@ -220,6 +201,7 @@ public sealed class CoordinatedReleaseHumanApprovalTests
             OperationHumanApprovalTestHost.Approval(human), default);
 
         await verify.Should().ThrowAsync<HumanApprovalRequiredException>();
+        host.AuditLog.ShouldHaveRecordedDenial(operation.OperationId, "human_session_required");
     }
 
     private static WorkflowOperationRecord ChangedWorkflow(WorkflowOperationRecord operation, string change)

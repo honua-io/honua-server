@@ -1040,13 +1040,18 @@ internal static partial class FeatureServerEndpoints
             return synchronizeRbacError;
         }
 
-        var syncDirection = GetValueString(values, "syncDirection") ?? "download";
+        var syncDirection = NormalizeSyncDirection(GetValueString(values, "syncDirection"));
+        if (syncDirection is null)
+        {
+            return StandardErrorHelpers.CreateBadRequest(context,
+                "Invalid syncDirection parameter. Allowed values are 'download', 'upload', or 'bidirectional'.");
+        }
+
         var editsJson = GetValueString(values, "edits");
         // "upload" and "bidirectional" carry client edits to apply; "download" and "bidirectional" return
         // a server-to-client delta. The default (download) delivers the delta only.
-        var isUploadDirection = !string.Equals(syncDirection, "download", StringComparison.OrdinalIgnoreCase);
-        var isDownloadDirection = string.Equals(syncDirection, "download", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(syncDirection, "bidirectional", StringComparison.OrdinalIgnoreCase);
+        var isUploadDirection = syncDirection is "upload" or "bidirectional";
+        var isDownloadDirection = syncDirection is "download" or "bidirectional";
 
         // A download returns feature data, so it needs Query access on every replica layer, as extractChanges
         // and createReplica do; write access alone must not read the layers.
@@ -2533,6 +2538,15 @@ internal static partial class FeatureServerEndpoints
                 includeZ: true,
                 includeM: true)
         };
+    }
+
+    private static readonly string[] SyncDirections = ["download", "upload", "bidirectional"];
+
+    // An absent syncDirection means download; any other value must name a direction exactly, so a typo is refused rather than applied as an upload.
+    internal static string? NormalizeSyncDirection(string? raw)
+    {
+        var requested = string.IsNullOrWhiteSpace(raw) ? "download" : raw.Trim();
+        return SyncDirections.FirstOrDefault(direction => direction.Equals(requested, StringComparison.OrdinalIgnoreCase));
     }
 
     // Z and M are requested because a plain WKB read strips them, and coordinates are reprojected to the advertised spatial reference so a storage-mapped resource is not returned in its storage CRS.

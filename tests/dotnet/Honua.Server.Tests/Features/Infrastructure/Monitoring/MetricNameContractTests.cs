@@ -20,7 +20,7 @@ namespace Honua.Server.Tests.Features.Infrastructure.Monitoring;
 // and real exposition exports those names. Agreement between only two can preserve the same error.
 [Protocol(TestProtocols.TestQuality)]
 [Collection("Performance")]
-public sealed class MetricNameContractTests : IClassFixture<TestWebApplicationFactory>
+public sealed class MetricNameContractTests : IClassFixture<TestWebApplicationFactory>, IDisposable
 {
     private const string AdminPassword = "metric-name-contract-admin-key";
 
@@ -54,6 +54,8 @@ public sealed class MetricNameContractTests : IClassFixture<TestWebApplicationFa
             builder.UseSetting("HONUA_ADMIN_PASSWORD", AdminPassword);
         });
     }
+
+    public void Dispose() => _factory.Dispose();
 
     [UnitTest]
     [Operation(Operations.TestInfrastructure)]

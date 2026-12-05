@@ -262,7 +262,9 @@ internal static class AdminDiscoveryMetadataEndpoints
         if (request.Keywords is null || request.Keywords.Length > MaxKeywords ||
             request.Keywords.Any(keyword => string.IsNullOrWhiteSpace(keyword) || !ValidText(keyword, MaxKeywordLength)))
             return "Supply at most 100 nonempty keywords of at most 256 characters each.";
-        return null;
+        var governance = MetadataV2GraphValidator.ValidateDiscoveryGovernance(
+            DiscoveryMetadataTarget.ToNormalizedGovernanceCandidate(request));
+        return governance.IsValid ? null : string.Join(" ", governance.Errors);
     }
 
     private static bool ValidText(string? value, int limit) => value is null ||
@@ -283,6 +285,12 @@ internal static class AdminDiscoveryMetadataEndpoints
             Title = target.Metadata.Title,
             Description = target.Metadata.Description,
             Keywords = target.Metadata.Keywords,
+            License = target.Metadata.License,
+            Attribution = target.Metadata.Attribution,
+            Publisher = target.Metadata.Publisher,
+            ContactPoint = DiscoveryMetadataTarget.ToContactPointResponse(target.Metadata.ContactPoint),
+            Fees = target.Metadata.Fees,
+            AccessConstraints = target.Metadata.AccessConstraints,
             AffectedPublications = target.Publications,
             CustomFields = target.Metadata.CustomFields ?? new Dictionary<string, JsonElement>(),
             CustomFieldSchemas = applicableSchemas,

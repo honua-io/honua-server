@@ -10,6 +10,7 @@ using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Middleware;
 using Honua.Infrastructure.Models;
+using Honua.Infrastructure.Validation;
 using Honua.Protocols.Ogc.Api.Features;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -192,8 +193,9 @@ public static partial class OgcMapsEndpoints
         foreach (var publication in publications)
         {
             var resource = snapshot.ResolveResource(publication)!;
+            var advertised = LayerValidationHelpers.AdvertisedCollectionId(snapshot, publication, resource);
             // Mirror the shared resolver's alias matching, including names and titles.
-            foreach (var alias in new[] { publication.ServiceLocalId, publication.Path,
+            foreach (var alias in new[] { advertised, publication.ServiceLocalId, publication.Path,
                          publication.Metadata.Name, publication.Metadata.Title, publication.Metadata.Id,
                          resource.Metadata.Name, resource.Metadata.Title, resource.Metadata.Id })
             {
@@ -220,7 +222,8 @@ public static partial class OgcMapsEndpoints
         return publications.ToDictionary(publication => publication.Metadata.Id, publication =>
         {
             var resource = snapshot.ResolveResource(publication)!;
-            var alias = publication.ServiceLocalId ?? publication.Path ?? resource.Metadata.Name;
+            var alias = LayerValidationHelpers.AdvertisedCollectionId(snapshot, publication, resource)
+                ?? resource.Metadata.Name;
             var shadowsPublicationId = publicationIds.Contains(alias) &&
                 !string.Equals(alias, publication.Metadata.Id, StringComparison.OrdinalIgnoreCase);
             return shadowsPublicationId || aliases[alias].Count > 1 ? publication.Metadata.Id : alias;

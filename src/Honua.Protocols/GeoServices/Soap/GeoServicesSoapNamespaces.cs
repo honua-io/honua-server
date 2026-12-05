@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Xml.Linq;
+using Honua.Core.Features.Shared.Services;
 
 namespace Honua.Protocols.GeoServices.Soap;
 
@@ -18,5 +19,5 @@ internal static class GeoServicesSoapNamespaces
     internal static string SerializeResponse(XDocument document)
         => string.Concat(
             "<?xml version=\"1.0\" encoding=\"utf-8\" ?>",
-            document.ToString(SaveOptions.DisableFormatting));
+            OutputXmlWriter.Serialize(document));
 }

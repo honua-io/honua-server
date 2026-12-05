@@ -8,6 +8,7 @@ using Honua.Core.Configuration;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
@@ -61,7 +62,10 @@ internal static partial class MapServerEndpoints
         int PublicLayerId,
         int StorageLayerId,
         string Name,
-        MetadataV2Object Resource);
+        MetadataV2ServiceLayerTriple Source)
+    {
+        public MetadataV2Object Resource => Source.Resource;
+    }
 
     private sealed record IdentifyRenderLayer(
         IdentifyLayerDescriptor Layer,
@@ -282,7 +286,6 @@ internal static partial class MapServerEndpoints
 
             var stopwatch = Stopwatch.StartNew();
 
-            var featureReader = context.RequestServices.GetRequiredService<IFeatureReader>();
             var geometryConverter = context.RequestServices.GetRequiredService<IGeometryConverter>();
             var filterExpressionService = context.RequestServices.GetRequiredService<IFilterExpressionService>();
             var maxIdentifyResults = context.RequestServices.GetRequiredService<IOptions<LimitsOptions>>().Value.Query.MaxRecordCount;
@@ -350,6 +353,12 @@ internal static partial class MapServerEndpoints
 
                 layerDefs.TryGetValue(layer.PublicLayerId, out var layerDef);
                 var combinedDefinition = CombineDefinitionExpressions(renderLayer.DefinitionExpression, layerDef);
+                var callerResource = await GeoServicesWithheldFields.HideMaskedFieldsAsync(
+                    context, layer.Resource, cancellationToken).ConfigureAwait(false);
+                if (FindWithheldFieldError(filterExpressionService, callerResource, layerDef) is { } withheldFieldError)
+                {
+                    return StandardErrorHelpers.CreateBadRequest(context, withheldFieldError);
+                }
 
                 var timeResolution = GeoServicesLayerTimeResolver.ResolveEffectiveTimeParameters(new EffectiveTimeRequest
                 {
@@ -395,6 +404,7 @@ internal static partial class MapServerEndpoints
                     SqlFilter = sqlFilter
                 };
 
+                var featureReader = await LayerFeatureReaders.ResolveAsync(context.RequestServices, layer.Source, cancellationToken);
                 var queryResult = await featureReader.QueryAsync(layer.StorageLayerId, featureQuery, cancellationToken);
 
                 if (queryResult.Items.Length == 0)
@@ -433,7 +443,7 @@ internal static partial class MapServerEndpoints
                     }
 
                     joinLookup = await DynamicJoinLookup.BuildAsync(
-                        featureReader,
+                        await LayerFeatureReaders.ResolveAsync(context.RequestServices, rightLayer!.Source, cancellationToken),
                         rightLayer!.StorageLayerId,
                         rightLayer.Resource.HiddenSchemaFieldNames(),
                         join.RightKey,
@@ -443,7 +453,7 @@ internal static partial class MapServerEndpoints
                 }
 
                 var objectIdField = GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(layer.Resource);
-                var displayField = ResolveDisplayField(layer.Resource, objectIdField);
+                var displayField = ResolveDisplayField(callerResource, objectIdField);
                 var hiddenFields = layer.Resource.HiddenSchemaFieldNames();
                 // Normalize both left and qualified right temporal fields using the
                 // same calendar-date/timestamp conventions as query.
@@ -897,7 +907,7 @@ internal static partial class MapServerEndpoints
                 string.IsNullOrWhiteSpace(layerName)
                     ? publicLayerId.ToString(CultureInfo.InvariantCulture)
                     : layerName,
-                resource));
+                ToLayerSource(service, snapshot, (publication, resource, storageLayerId))));
         }
 
         return [.. descriptors.OrderBy(static layer => layer.PublicLayerId)];

@@ -25,6 +25,35 @@ async function call(client, name, args) {
   return payload(result);
 }
 
+const agentExecutionPolicyRef = 'operator.agent.plan-execute';
+const canonicalExecutionPath = '/ogc/processes/processes/honua-geoprocessing/execution';
+
+async function requireAgentExecutionApproval(client, plan) {
+  const result = await client.callTool({ name: 'honua_execute_plan', arguments: { plan, idempotencyKey: plan.planId } }, undefined, { timeout: 5_000 });
+  const response = payload(result);
+  // A host with an approval lane files a proposal; a host without one refuses with approvalRequired.
+  // Either way no job may exist yet.
+  const proposed = result.isError !== true && response.status === 'AwaitingApproval'
+    && response.requiresApproval === true && typeof response.proposalId === 'string';
+  const refused = result.isError === true && response.approvalRequired === true;
+  if ((!proposed && !refused) || response.jobId !== undefined
+    || response.policyRef !== agentExecutionPolicyRef) throw new JobJourneyFailure('agent-execution-not-gated');
+  return response.policyRef;
+}
+
+async function submitAsPerson({ owner, apiKey, plan }) {
+  let response;
+  try {
+    response = await owner.fetchOwned(new URL(canonicalExecutionPath, owner.endpoint), { method: 'POST',
+      headers: { 'X-API-Key': apiKey, 'Content-Type': 'application/json', Prefer: 'respond-async', 'Idempotency-Key': plan.planId },
+      body: JSON.stringify({ inputs: { plan } }) });
+  } catch { throw new JobJourneyFailure('submission-unavailable'); }
+  if (response.status !== 201) throw new JobJourneyFailure('submission-refused');
+  const jobId = (await response.json()).jobID;
+  if (typeof jobId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(jobId)) throw new JobJourneyFailure('missing-submitted-job');
+  return jobId;
+}
+
 async function deniedResults(client, jobId) {
   const result = await client.callTool({ name: 'honua_get_job_results', arguments: { jobId } }, undefined, { timeout: 5_000 });
   if (result.isError !== true) throw new JobJourneyFailure('unexpected-tool-status');
@@ -94,14 +123,10 @@ export async function jobResultsJourney({ baseUrl, apiKey, otherApiKey, missingJ
         if (!tools.some(tool => tool.name === name)) throw new JobJourneyFailure('missing-job-tool');
       }
     }
-    const nonce = randomUUID();
-    const submitted = await call(owner.client, 'honua_execute_plan', {
-      plan: { planId: `job-tools-${nonce}`, steps: [{ stepId: 'buffer', kind: 'Geoprocess', processId: 'geometry.buffer',
-        inputs: { wkb: 'AQEAAAAAAAAAAAAAAAAAAAAAAAAA', srid: String(srid), distance: String(distance) } }], outputs: ['FeatureLayer'] },
-      idempotencyKey: `job-tools-${nonce}`,
-    });
-    const jobId = submitted.jobId;
-    if (typeof jobId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(jobId)) throw new JobJourneyFailure('missing-submitted-job');
+    const plan = { planId: `job-tools-${randomUUID()}`, steps: [{ stepId: 'buffer', kind: 'Geoprocess', processId: 'geometry.buffer',
+      inputs: { wkb: 'AQEAAAAAAAAAAAAAAAAAAAAAAAAA', srid: String(srid), distance: String(distance) } }], outputs: ['FeatureLayer'] };
+    const agentExecutionPolicy = await requireAgentExecutionApproval(owner.client, plan);
+    const jobId = await submitAsPerson({ owner, apiKey, plan });
     let status;
     let polls = 0;
     for (; polls < 100; polls++) {
@@ -125,7 +150,7 @@ export async function jobResultsJourney({ baseUrl, apiKey, otherApiKey, missingJ
     if (denied.code !== 'not_found' || missing.code !== denied.code) throw new JobJourneyFailure('cross-user-nondisclosure-failed');
     return { schema: 'honua.mcp-job-tools-journey/v1', ...owner.metadata,
       adapterSha256: await sourceSha256(import.meta.url),
-      jobId, status, polls: polls + 1, resultStatus: results.status, geometry,
+      agentExecutionPolicy, jobId, status, polls: polls + 1, resultStatus: results.status, geometry,
       crossUserRead: denied.code, crossUserListed: false };
   } finally {
     const closed = await Promise.allSettled([owner.client.close(), other?.client.close()]);

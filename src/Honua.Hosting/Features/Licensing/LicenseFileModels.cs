@@ -47,6 +47,14 @@ internal sealed class LicenseHealthSummary
 
     public int? DaysUntilExpiry { get; init; }
 
+    public DateTimeOffset? LastVerifiedAt { get; init; }
+
+    public bool InGracePeriod { get; init; }
+
+    public DateTimeOffset? GraceDeadline { get; init; }
+
+    public string? GraceReason { get; init; }
+
     public string? LicenseId { get; init; }
 
     public string? LicensedTo { get; init; }

@@ -7,6 +7,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Xml;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
@@ -89,7 +90,7 @@ internal sealed partial class Wfs20Handler
         }
 
         var requestedTypes = Wfs20Utilities.ParseTypeNames(typeNames);
-        if (!Wfs20Utilities.TryParseCount(count, out var maxFeatures))
+        if (!Wfs20Utilities.TryParseCount(count, Wfs20Utilities.ResolveLimits(context), out var maxFeatures))
         {
             return Wfs20ErrorResults.CreateBadRequest(
                 context,
@@ -208,6 +209,10 @@ internal sealed partial class Wfs20Handler
                 context,
                 "InvalidParameterValue",
                 DescribeValidationFailure(ex));
+        }
+        catch (ResourceAccessDeniedException)
+        {
+            return CreateRefusedTypeResult(context);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {

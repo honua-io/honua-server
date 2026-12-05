@@ -18,6 +18,14 @@ from typing import BinaryIO, Iterable
 
 
 FORBIDDEN_PACKAGE = re.compile(r"(?:^|[-_.]|lib)(gdal|proj|geos)(?:[-_.0-9]|$)", re.IGNORECASE)
+FORBIDDEN_ORACLE_PACKAGE = re.compile(
+    r"^(?:Oracle\.ManagedDataAccess(?:\..*)?|Honua\.Oracle)$",
+    re.IGNORECASE,
+)
+FORBIDDEN_ORACLE_ASSEMBLY = re.compile(
+    r"^(?:Oracle\.ManagedDataAccess(?:\..*)?|Honua\.Oracle)\.(?:dll|so|dylib|exe|pdb)$",
+    re.IGNORECASE,
+)
 FORBIDDEN_GDAL_LIBRARY = re.compile(
     r"^(?:lib)?gdal.*\.(?:so(?:\..*)?|dylib|dll|a)$",
     re.IGNORECASE,
@@ -121,6 +129,8 @@ def _forbidden_file_reason(path: str) -> str | None:
         return "native GDAL/PROJ/GEOS library"
     if FORBIDDEN_BINDING.match(basename) or folded.endswith(".dll") and "gdal" in folded:
         return ".NET/Python GDAL binding"
+    if FORBIDDEN_ORACLE_ASSEMBLY.match(basename):
+        return "proprietary Oracle assembly"
     return None
 
 
@@ -180,6 +190,8 @@ def scan_rootfs(stream: BinaryIO, entrypoint: str, compilation: str = "native-ao
             for package in _package_names(path, extracted.read()):
                 if FORBIDDEN_PACKAGE.search(package):
                     violations.append(f"forbidden package '{package}' recorded in {path}")
+                elif FORBIDDEN_ORACLE_PACKAGE.fullmatch(package):
+                    violations.append(f"forbidden proprietary Oracle package '{package}' recorded in {path}")
 
     if not entrypoint_seen:
         violations.append(f"native entrypoint is missing: {entrypoint}")
@@ -487,7 +499,7 @@ def verify_serving_request(args: argparse.Namespace) -> int:
             Path(args.attestation_report).write_text(report, encoding="utf-8")
     return _write_result(
         violations,
-        f"Serving image {args.serving_image} is {args.compilation} and GDAL/PROJ/GEOS-free.",
+        f"Serving image {args.serving_image} is {args.compilation}, GDAL/PROJ/GEOS-free, and Oracle-free.",
     )
 
 

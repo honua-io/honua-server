@@ -58,8 +58,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 $"Layer {layerId.ToString(CultureInfo.InvariantCulture)} keeps its features in the managed feature store and has no source table to refresh from.");
         }
 
-        return await RebuildLayerSnapshotAsync(connectionString, metadata, connectionId, cancellationToken)
-            .ConfigureAwait(false);
+        return await RefreshSourceLayerAsync(new(connectionString, [metadata], connectionId), cancellationToken).ConfigureAwait(false);
     }
 
     public Task<IReadOnlyList<MaterializedFeatureRefreshResult>> RefreshMaterializedFeaturesForSourceTableAsync(
@@ -79,11 +78,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
         ArgumentException.ThrowIfNullOrWhiteSpace(table);
 
-        var layerMetadata = await ResolveMaterializeRefreshMetadataBySourceAsync(
-                connectionString,
-                schema,
-                table,
-                cancellationToken)
+        var layerMetadata = await ResolveMaterializeRefreshMetadataBySourceAsync(connectionString, schema, table, cancellationToken)
             .ConfigureAwait(false);
         if (layerMetadata.Count == 0)
         {
@@ -92,12 +87,16 @@ internal sealed partial class PostgreSqlLayerPublishingService
 
         await ValidateTenantAccessAsync(null, layerMetadata.Select(metadata => metadata.LayerId).ToHashSet(), new LayerStorageScope(connectionId), cancellationToken)
             .ConfigureAwait(false);
+        if (await FollowSourceColumnChangesAsync(new(connectionString, layerMetadata, connectionId), cancellationToken).ConfigureAwait(false))
+        {
+            layerMetadata = await ResolveMaterializeRefreshMetadataBySourceAsync(connectionString, schema, table, cancellationToken)
+                .ConfigureAwait(false);
+        }
 
         var results = new List<MaterializedFeatureRefreshResult>(layerMetadata.Count);
         foreach (var metadata in layerMetadata)
         {
-            var result = await RebuildLayerSnapshotAsync(connectionString, metadata, connectionId, cancellationToken)
-                .ConfigureAwait(false);
+            var result = await RebuildLayerSnapshotAsync(connectionString, metadata, connectionId, cancellationToken).ConfigureAwait(false);
             if (result != null)
             {
                 results.Add(result);
@@ -128,13 +127,22 @@ internal sealed partial class PostgreSqlLayerPublishingService
             return null;
         }
 
-        var attributeColumns = SelectMaterializedAttributeColumns(
+        var sourceColumns = await ReadSourceColumnsAsync(
+            new RefreshedSource(connectionId, [new(metadata.LayerId, metadata.Schema, metadata.Table)]), cancellationToken).ConfigureAwait(false);
+        var snapshotAttributes = SelectMaterializedAttributes(
             tableInfo,
-            metadata.FieldNames,
+            metadata.FieldNames
+                .Select(name => new SnapshotAttribute(name, sourceColumns.GetValueOrDefault(name) ?? name))
+                .ToList(),
             metadata.GeometryColumn);
 
         await using var connection = new NpgsqlConnection(connectionString);
         await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await RequireUniqueSourceKeyAsync(
+                connection,
+                new SourceKeyCandidate(metadata.Schema, metadata.Table, metadata.PrimaryKeyColumn),
+                cancellationToken)
+            .ConfigureAwait(false);
         // Keep delete-and-copy atomic, with one source snapshot across all pages.
         await using var transaction = await connection.BeginTransactionAsync(
             System.Data.IsolationLevel.RepeatableRead, cancellationToken).ConfigureAwait(false);
@@ -150,13 +158,15 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 metadata.Table,
                 metadata.GeometryColumn,
                 metadata.Srid,
-                attributeColumns,
+                snapshotAttributes,
                 featuresSchema: null,
                 cancellationToken)
             .ConfigureAwait(false);
 
         await ValidateTenantAccessAsync(null, new HashSet<int> { metadata.LayerId }, new LayerStorageScope(connectionId), cancellationToken).ConfigureAwait(false);
         await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
+        await RefreshDataExtentsAsync(connection, new DataExtentTarget(metadata.LayerId, connectionId), cancellationToken)
+            .ConfigureAwait(false);
 
         Log.LayerSnapshotRefreshed(_logger, metadata.LayerId, materializedCount);
 
@@ -170,9 +180,18 @@ internal sealed partial class PostgreSqlLayerPublishingService
         };
     }
 
-    private static List<ColumnInfo> SelectMaterializedAttributeColumns(
+    private async Task<IReadOnlyDictionary<string, string>> ReadSourceColumnsAsync(
+        RefreshedSource source, CancellationToken cancellationToken)
+    {
+        var (graph, _) = await LoadCurrentOrEmptyGraphAsync(null, cancellationToken).ConfigureAwait(false);
+        return (FindRefreshedResource(graph, source)?.SchemaFields ?? [])
+            .Where(static field => field.SourceColumn is not null)
+            .ToDictionary(static field => field.Name, static field => field.SourceColumn!, StringComparer.OrdinalIgnoreCase);
+    }
+
+    private static List<SnapshotAttribute> SelectMaterializedAttributes(
         TableInfo tableInfo,
-        IReadOnlyList<string> publishedFieldNames,
+        IReadOnlyList<SnapshotAttribute> publishedAttributes,
         string geometryColumn)
     {
         // Mirror the publish-time projection: every published, non-geometry source column is
@@ -183,18 +202,18 @@ internal sealed partial class PostgreSqlLayerPublishingService
             column => column.Name,
             StringComparer.OrdinalIgnoreCase);
 
-        var selected = new List<ColumnInfo>(publishedFieldNames.Count);
+        var selected = new List<SnapshotAttribute>(publishedAttributes.Count);
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var fieldName in publishedFieldNames)
+        foreach (var published in publishedAttributes)
         {
-            if (string.Equals(fieldName, geometryColumn, StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(published.SourceColumn, geometryColumn, StringComparison.OrdinalIgnoreCase))
             {
                 continue;
             }
 
-            if (sourceColumns.TryGetValue(fieldName, out var column) && seen.Add(column.Name))
+            if (sourceColumns.TryGetValue(published.SourceColumn, out var column) && seen.Add(column.Name))
             {
-                selected.Add(column);
+                selected.Add(published with { SourceColumn = column.Name });
             }
         }
 
@@ -235,7 +254,8 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 table_name,
                 geometry_column,
                 COALESCE(NULLIF(srid, 0), NULLIF(storage_srid, 0), @catalogSrid) AS layer_srid,
-                COALESCE(storage_options ->> 'managedStore', 'false') = 'true' AS managed_store
+                COALESCE(storage_options ->> 'managedStore', 'false') = 'true' AS managed_store,
+                primary_key_column
             FROM {LayersTable}
             WHERE layer_id = @layerId
               AND COALESCE(storage_options->>'managedCopy', 'false') <> 'true';
@@ -281,7 +301,8 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 table_name,
                 geometry_column,
                 COALESCE(NULLIF(srid, 0), NULLIF(storage_srid, 0), @catalogSrid) AS layer_srid,
-                COALESCE(storage_options ->> 'managedStore', 'false') = 'true' AS managed_store
+                COALESCE(storage_options ->> 'managedStore', 'false') = 'true' AS managed_store,
+                primary_key_column
             FROM {LayersTable}
             WHERE (
                 table_name = @table
@@ -362,7 +383,10 @@ internal sealed partial class PostgreSqlLayerPublishingService
             reader.GetString(4),
             reader.GetInt32(5),
             reader.GetBoolean(6),
-            []);
+            [])
+        {
+            PrimaryKeyColumn = reader.IsDBNull(7) ? null : reader.GetString(7)
+        };
     }
 
     private async Task<IReadOnlyList<string>> ReadLayerFieldNamesAsync(
@@ -397,5 +421,8 @@ internal sealed partial class PostgreSqlLayerPublishingService
         string GeometryColumn,
         int Srid,
         bool IsManagedStore,
-        IReadOnlyList<string> FieldNames);
+        IReadOnlyList<string> FieldNames)
+    {
+        public string? PrimaryKeyColumn { get; init; }
+    }
 }

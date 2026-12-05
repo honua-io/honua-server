@@ -462,6 +462,8 @@ public sealed partial class McpTaxonomyAlignmentTests
             ["honua_studio_propose_publication"] = (Destructive: false, Idempotent: true),
         };
 
+    internal static IReadOnlyList<IMcpTool> BuildAllRegisteredToolsForTest() => BuildTools();
+
     [UnitTest]
     public void EveryTool_AdvertisesAnnotations_WithTitle()
     {

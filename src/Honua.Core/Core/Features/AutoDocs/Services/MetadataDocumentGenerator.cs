@@ -6,6 +6,7 @@ using System.Text;
 using System.Xml;
 using Honua.Core.Features.AutoDocs.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Shared.Services;
 
 namespace Honua.Core.Features.AutoDocs.Services;
 
@@ -31,7 +32,7 @@ internal sealed class MetadataDocumentGenerator
     private static string GenerateIso19115(MetadataDocumentRequest request)
     {
         var sb = new StringBuilder();
-        using var writer = XmlWriter.Create(sb, new XmlWriterSettings
+        using var writer = OutputXmlWriter.Open(sb, new XmlWriterSettings
         {
             Indent = true,
             OmitXmlDeclaration = false,
@@ -219,7 +220,7 @@ internal sealed class MetadataDocumentGenerator
     private static string GenerateFgdc(MetadataDocumentRequest request)
     {
         var sb = new StringBuilder();
-        using var writer = XmlWriter.Create(sb, new XmlWriterSettings
+        using var writer = OutputXmlWriter.Open(sb, new XmlWriterSettings
         {
             Indent = true,
             OmitXmlDeclaration = false,

@@ -59,6 +59,10 @@ internal sealed class DisabledLicenseService : ILicenseEntitlementService, ILice
 
     public bool IsBlocked => false;
 
+    public bool InGracePeriod => false;
+
+    public DateTimeOffset? GraceDeadline => null;
+
     public CancellationToken OperationCancellation => CancellationToken.None;
 
     public LicenseStatus GetCurrentStatus() => new(

@@ -8,6 +8,7 @@ using Honua.Core.Exceptions;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.Metadata.Crosswalk;
 using Honua.Core.Features.FeatureStore.Abstractions;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
@@ -205,7 +206,16 @@ internal static class CollectionsEndpoints
                 }
             }
 
-            var visiblePublications = publicationsByResource.Values.ToList();
+            var visiblePublications = new List<(MetadataV2Layer Publication, MetadataV2Service Service, MetadataV2Object Resource)>();
+            foreach (var (visiblePublication, visibleService, visibleResource) in publicationsByResource.Values)
+            {
+                if (await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync(
+                        context, visibleResource, cancellationToken).ConfigureAwait(false) is { } callerResource)
+                {
+                    visiblePublications.Add((visiblePublication, visibleService, callerResource));
+                }
+            }
+
             var result = await CollectionsCacheHelper.FormatCollectionsResponseAsync(
                 context,
                 outputFormat,
@@ -249,7 +259,7 @@ internal static class CollectionsEndpoints
         // Intentionally generic: this is the top-level request handler boundary; any
         // unanticipated failure not already handled by the specific catches above must map
         // to a generic 500 rather than crash the request.
-        catch (Exception ex) when (ex is not OutOfMemoryException)
+        catch (Exception ex) when (ex is not (OutOfMemoryException or SourceSchemaDriftException))
         {
             CollectionsEndpointLogging.LogCollectionsQueryFailed(logger, ex);
             HonuaTelemetry.RecordException(Activity.Current, ex);
@@ -314,7 +324,8 @@ internal static class CollectionsEndpoints
                 return validation.ErrorResult!;
             }
 
-            var resource = validation.Resource!;
+            var resource = await CallerVisibleSchema.HideMaskedFieldsAsync(context, validation.Resource!, cancellationToken)
+                .ConfigureAwait(false);
             var publication = validation.Publication!;
             var service = validation.Service;
             var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
@@ -489,22 +500,51 @@ internal static class CollectionsEndpoints
     {
         var collections = await OgcCommonUtilities.ProjectWithLimitedConcurrencyAsync(
             args.VisiblePublications,
-            (entry, ct) => CreateCollectionAsync(
+            async (entry, ct) => await CreateCollectionAsync(
                 entry.Resource, entry.Publication, entry.Service,
-                args.Snapshot, args.BaseUrl, args.FeatureReader,
-                args.CrsRegistry, args.CoordinateTransformService, ct),
+                args.Snapshot, args.BaseUrl,
+                await ResolveCollectionReaderAsync(
+                    args.Request, CollectionLayer(args.Snapshot, (entry.Service, entry.Publication, entry.Resource)), args.FeatureReader)
+                    .ConfigureAwait(false),
+                args.CrsRegistry, args.CoordinateTransformService, ct).ConfigureAwait(false),
             args.CancellationToken).ConfigureAwait(false);
         return CollectionsCacheHelper.FinalizeCollectionsResponse(args, collections);
     }
 
     private static async Task<CollectionInfo> BuildSingleCollectionPayloadAsync(SingleCollectionBuildArgs args)
     {
+        var featureReader = args.Service is null
+            ? args.FeatureReader
+            : await ResolveCollectionReaderAsync(
+                args.Request, CollectionLayer(args.Snapshot, (args.Service, args.Publication, args.Resource)), args.FeatureReader)
+                .ConfigureAwait(false);
         var built = await CreateCollectionAsync(
             args.Resource, args.Publication, args.Service,
-            args.Snapshot, args.BaseUrl, args.FeatureReader,
+            args.Snapshot, args.BaseUrl, featureReader,
             args.CrsRegistry, args.CoordinateTransformService, args.CancellationToken).ConfigureAwait(false);
         return CollectionsCacheHelper.FinalizeSingleCollectionResponse(args, built);
     }
+
+    // A collection's temporal extent is read like its items: a layer published from a customer's table through
+    // the reader bound to its storage, anything else through the server's store.
+    private static async Task<IFeatureReader> ResolveCollectionReaderAsync(
+        HttpRequest request,
+        MetadataV2ServiceLayerTriple layer,
+        IFeatureReader serverStore)
+    {
+        var sourceReader = await LayerFeatureReaders.ResolveSourceAsync(
+            request.HttpContext.RequestServices, layer, request.HttpContext.RequestAborted).ConfigureAwait(false);
+        return sourceReader ?? serverStore;
+    }
+
+    private static MetadataV2ServiceLayerTriple CollectionLayer(
+        MetadataV2GraphSnapshot snapshot,
+        (MetadataV2Service Service, MetadataV2Layer Publication, MetadataV2Object Resource) layer)
+        => new(layer.Service, layer.Publication, layer.Resource)
+        {
+            StorageLayerId = snapshot.ResolveStorageLayerId(layer.Publication),
+            Snapshot = snapshot
+        };
 
     // Metadata v2 builder for an OGC API Features CollectionInfo. The collection
     // id is the publication's ServiceLocalId, falling back to its resource name when the
@@ -522,8 +562,7 @@ internal static class CollectionsEndpoints
         ICoordinateTransformService coordinateTransformService,
         CancellationToken cancellationToken)
     {
-        var collectionId = publication.ServiceLocalId
-            ?? publication.Path
+        var collectionId = LayerValidationHelpers.AdvertisedCollectionId(snapshot, publication, resource)
             ?? resource.Metadata.Name;
         var descriptive = DescriptiveMetadataResolver.ForDataset(snapshot.Graph, new(resource, service, publication));
         var displayName = descriptive.Title;

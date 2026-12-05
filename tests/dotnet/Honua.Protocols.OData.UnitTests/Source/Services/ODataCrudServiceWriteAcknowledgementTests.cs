@@ -1,0 +1,80 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using FluentAssertions;
+using Honua.Core.Features.Edit;
+using Honua.Core.Features.FeatureStore.Abstractions;
+using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Protocols.OData.Services;
+using Honua.TestKit.Attributes;
+using NSubstitute;
+using Xunit;
+using static Honua.Protocols.OData.Tests.Services.ODataCrudServiceFixture;
+
+namespace Honua.Protocols.OData.Tests.Services;
+
+[Trait("Category", "Unit")]
+[Trait("Component", "OData")]
+[Trait("Feature", "Crud")]
+public sealed class ODataCrudServiceWriteAcknowledgementTests
+{
+    private const string RowSecurityMessage = "Edit not permitted: the feature would fall outside the row-level security scope of the caller.";
+
+    [UnitTheory]
+    [InlineData(EditOperationResult.NotPermittedErrorCode, 403)]
+    [InlineData(FeatureEditGate.RejectedErrorCode, 400)]
+    [InlineData(1000, 500)]
+    public async Task UpdateFeatureAsync_WhenTheWriterFailsTheRow_ReturnsTheRowError(int rowErrorCode, int expectedStatus)
+    {
+        var writer = new StubFeatureWriter(FeatureEditResult.Success(0, 0, 0,
+            updateResults: [EditOperationResult.Failure(RowSecurityMessage, rowErrorCode, ObjectId)]));
+
+        var result = await UpdateStoredRowAsync(writer, CreateNamedResource(), new Dictionary<string, object?> { ["name"] = "south" });
+
+        result.IsSuccess.Should().BeFalse();
+        result.StatusCode.Should().Be(expectedStatus);
+        result.MutationFeature.Should().BeNull();
+    }
+
+    [UnitTest]
+    public async Task UpdateFeatureAsync_WhenTheCommitOutcomeIsUnknown_ReturnsServerError()
+    {
+        var writer = new StubFeatureWriter(FeatureEditResult.Success(0, 0, 0,
+            updateResults: [EditOperationResult.FailureWithUnknownCommitOutcome("Update failed.", objectId: ObjectId)]));
+
+        var result = await UpdateStoredRowAsync(writer, CreateNamedResource(), new Dictionary<string, object?> { ["name"] = "south" });
+
+        result.IsSuccess.Should().BeFalse();
+        result.StatusCode.Should().Be(500);
+        result.ErrorMessage.Should().NotContain("Update failed.", "server failures keep the generic message");
+    }
+
+    [UnitTest]
+    public async Task DeleteFeatureAsync_WhenRowSecurityRejectsTheRow_ReturnsForbidden()
+    {
+        var reader = ReaderWithStoredRow(new Dictionary<string, object?>());
+        var service = CreateCommittedService(reader, new StubFeatureWriter(FeatureEditResult.Success(0, 0, 0,
+            deleteResults: [EditOperationResult.Failure(RowSecurityMessage, EditOperationResult.NotPermittedErrorCode, ObjectId)])));
+
+        var result = await service.DeleteFeatureAsync(
+            new ODataDeleteRequest(LayerId, ObjectId, null, null, LayerId, CreateNamedResource(), reader), CancellationToken.None);
+
+        result.IsSuccess.Should().BeFalse();
+        result.StatusCode.Should().Be(403);
+    }
+
+    [UnitTest]
+    public async Task CreateFeatureAsync_WhenRowSecurityRejectsTheRow_ReturnsForbidden()
+    {
+        var reader = Substitute.For<IFeatureReader>();
+        var service = CreateCommittedService(reader, new StubFeatureWriter(FeatureEditResult.Success(0, 0, 0,
+            createResults: [EditOperationResult.Failure(RowSecurityMessage, EditOperationResult.NotPermittedErrorCode)])));
+
+        var result = await service.CreateFeatureAsync(
+            new ODataCreateRequest(LayerId, Payload(new Dictionary<string, object?> { ["name"] = "south" }), "https://example.test",
+                LayerId, CreateNamedResource(), reader), CancellationToken.None);
+
+        result.IsSuccess.Should().BeFalse();
+        result.StatusCode.Should().Be(403);
+    }
+}

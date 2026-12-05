@@ -1,7 +1,7 @@
 ---
 type: reference
 title: "WMS, WFS, WCS, WMTS (classic OGC)"
-description: "Honua serves the classic OGC KVP/XML web services for clients that have not moved to the OGC API family: desktop GIS, legacy integrations, and CITE-certified workflows."
+description: "Honua serves the classic OGC KVP/XML web services for clients that have not moved to the OGC API family: desktop GIS, legacy integrations, and workflows verified against official OGC CITE test suites."
 resource: "honua://capability/serve.wms"
 resources:
   - "honua://capability/serve.wmts"
@@ -9,7 +9,7 @@ resources:
 ---
 # WMS, WFS, WCS, WMTS (classic OGC)
 
-Honua serves the classic OGC KVP/XML web services for clients that have not moved to the OGC API family: desktop GIS, legacy integrations, and CITE-certified workflows.
+Honua serves the classic OGC KVP/XML web services for clients that have not moved to the OGC API family: desktop GIS, legacy integrations, and workflows verified against official OGC CITE test suites.
 
 ## Supported versions
 
@@ -176,6 +176,25 @@ All WFS versions share `GET/POST /wfs`. WFS 2.0 operations:
 | `ListStoredQueries`, `DescribeStoredQueries`, `CreateStoredQuery`, `DropStoredQuery` | Stored query management. |
 
 > Open `https://server.example.com/wfs?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES=roads&COUNT=10` in a browser.
+
+### Transaction property values
+
+`Transaction` reads each property value by the lexical space of the XSD type
+`DescribeFeatureType` advertises for it:
+
+- `xsd:boolean` accepts `true`, `false`, `1` and `0`, and also `True` and `FALSE`
+  in any letter case.
+- `xsd:decimal` accepts a leading `+`, leading zeros, `.5` and `1.`; the value is
+  stored in canonical form (`0.5`, `1`).
+- `xsd:double` and `xsd:float` accept exponents, `INF`, `-INF` and `NaN`. Features
+  are stored as JSON, which cannot hold `INF` or `NaN`, so those values are refused
+  with an error naming the field.
+- `xsd:dateTime` without a zone is read as UTC, on both date-time and
+  offset-timestamp fields.
+
+`Update` validates only the properties it changes. Values already stored, for
+example dates written through GeoServices `applyEdits`, are kept as they are. A
+refused value returns `InvalidParameterValue` with a message that names the field.
 
 ## WCS versions
 

@@ -135,7 +135,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : ITileProvider
         var bufferedEnvelope = BuildBufferedTileEnvelope(sql, spec, tileEnvelope);
         var geometry = $"{_geometryColumn}::geometry";
         var selection = ResolveTileDatumSelection(spec);
-        var geometryForTile = TransformGeometryForTile(geometry, spec.TargetSrid, selection);
+        var geometryForTile = TransformGeometryForTile(FiniteGeometrySql.NullIfNonFinite(geometry), spec.TargetSrid, selection);
         geometryForTile = ApplyPassOneSimplification(sql, spec, geometryForTile);
 
         var originalGeometryForTile = geometryForTile;
@@ -245,7 +245,8 @@ internal sealed partial class PostgresStorageMappedFeatureReader : ITileProvider
 
         AppendFilter(sql, spec.EffectiveQuery);
         sql.Append(CultureInfo.InvariantCulture,
-            $" {BuildWhereJoiner(sql)} {geom.Geometry} && {geom.EnvelopeForFilter} AND ST_Intersects({geom.Geometry}, {geom.EnvelopeForFilter})");
+            $" {BuildWhereJoiner(sql)} {geom.Geometry} && {geom.EnvelopeForFilter} AND ST_Intersects({geom.Geometry}, {geom.EnvelopeForFilter})"
+            + $" AND {FiniteGeometrySql.IsFinite(geom.Geometry)}");
 
         if (req.TileLimits.MaxFeaturesPerTile > 0)
         {
@@ -259,8 +260,11 @@ internal sealed partial class PostgresStorageMappedFeatureReader : ITileProvider
     private async Task<PooledTileData?> ExecuteTilePooledAsync(SqlBuilder sql, long maxTileSize, CancellationToken token)
     {
         await using var connection = await OpenConnectionAsync(token).ConfigureAwait(false);
-        await using var command = CreateReadCommand(connection, sql);
-        return await PostgresMvtReader.ReadPooledAsync(command, maxTileSize, token).ConfigureAwait(false);
+        var readRequest = CreateCachedPlanReadRequest(connection, sql, "storage_mapped_mvt_tile");
+        return await PostgresMvtReader.ReadPooledWithPlanHealAsync(
+            readRequest,
+            new MvtTileHealReadOptions(_planHealContext, maxTileSize),
+            token).ConfigureAwait(false);
     }
 
     public Task<byte[]?> GetH3MvtTileAsync(

@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Immutable;
+using System.Globalization;
 using Grpc.Core;
 using Honua.Core.Configuration;
 using Honua.Core.Features.Edit;
@@ -9,6 +10,7 @@ using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Geometry.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Validation;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Security;
@@ -25,6 +27,10 @@ internal sealed partial class HonuaFeatureService
         public FeatureEditBatch RequestBatch { get; init; }
 
         public EditGate? Gate { get; init; }
+
+        public IReadOnlyList<FeatureEditHookRejection> InvalidRows { get; init; } = [];
+
+        public HashSet<int> InvalidUpdates => RejectedRows(InvalidRows, FeatureEditOperationKind.Update);
     }
 
     private async Task<PreparedGrpcEdit> PrepareGrpcEditAsync(EditCall call)
@@ -37,7 +43,7 @@ internal sealed partial class HonuaFeatureService
         // Dropped before the storability check, so a forged value of any wire type is ignored.
         batch = GrpcEditorTracking.OmitClientValues(layer.Resource, batch);
         (batch, var globalIds) = await PrepareGlobalIdsAsync(call, batch).ConfigureAwait(false);
-        batch = await ValidateGrpcMutationsAsync(call, batch).ConfigureAwait(false);
+        var validated = await ValidateGrpcMutationsAsync(call, batch).ConfigureAwait(false);
         if (layer.Snapshot is { } snapshot)
         {
             var binding = snapshot.ResolveStorageBinding(layer.Publication)
@@ -49,7 +55,7 @@ internal sealed partial class HonuaFeatureService
                     "The layer's storage binding does not support managed writes."));
             }
         }
-        return new PreparedGrpcEdit(call, batch, globalIds);
+        return new PreparedGrpcEdit(call, validated.Batch, globalIds) { InvalidRows = validated.Rejections };
     }
 
     // One stamp per call: every layer of a multi-layer ApplyServiceEdits records the same
@@ -66,26 +72,20 @@ internal sealed partial class HonuaFeatureService
     private async Task<PreparedGrpcEdit> PrepareGrpcTargetsAsync(PreparedGrpcEdit edit, EditorTrackingStamp stamp)
     {
         var call = edit.Call;
-        var batch = await ResolveGlobalIdTargetsAsync(edit.GlobalIds, edit.Batch, call.Context.CancellationToken)
+        var batch = await ResolveGlobalIdTargetsAsync(edit, call.Context.CancellationToken)
             .ConfigureAwait(false);
         var requestBatch = batch;
         // RLS is enforced only on reads, so every update/delete target is pre-resolved through
         // the RLS-enforced reader and fails closed when hidden.
-        var visible = await EnsureEditTargetsVisibleAsync(call.Layer.StorageLayerId, batch, call.Context.CancellationToken)
+        var visible = await EnsureEditTargetsVisibleAsync(edit, batch, call.Context.CancellationToken)
             .ConfigureAwait(false);
-        var rules = ApplyEditRules(call, visible.Batch, visible.Stored);
+        ValidateUniqueUpdateTargets(visible.Batch, edit.InvalidUpdates);
+        var rules = WithInvalidRows(ApplyEditRules(call, visible.Batch, visible.Stored), edit.InvalidRows);
         requestBatch = CalculatedEventBatch(requestBatch, rules.Batch);
         var globalIds = edit.GlobalIds with { ExistingGlobalIds = StoredGlobalIds(visible.Stored, edit.GlobalIds.Field) };
-        var owner = await OwnerEditPolicyFieldAccess.PrepareBatchAsync(
-            _featureReader, call.Layer.StorageLayerId, call.Layer.Resource.OwnerEditPolicy, rules.Batch,
-            ServiceDataEditorAuthorization.ResolveEditPrincipal(call.Context.GetHttpContext()), call.Context.CancellationToken)
-            .ConfigureAwait(false);
-        if (!owner.IsAllowed)
-        {
-            throw new RpcException(new Status(StatusCode.PermissionDenied, owner.DenialReason ?? "Edit not permitted."));
-        }
+        var owned = await ApplyOwnerPolicyAsync(edit, rules.Batch).ConfigureAwait(false);
         // Change events carry the stamped tracking values, as GeoServices events do.
-        var stamped = GrpcEditorTracking.Stamp(call.Layer.Resource, owner.Batch, stamp);
+        var stamped = GrpcEditorTracking.Stamp(call.Layer.Resource, owned, stamp);
         var gate = await CheckEditGateAsync(call, rules with { Batch = stamped }, visible.Stored).ConfigureAwait(false);
         return edit with
         {
@@ -96,7 +96,41 @@ internal sealed partial class HonuaFeatureService
         };
     }
 
-    private async Task<FeatureEditBatch> ValidateGrpcMutationsAsync(
+    // Rows rejected by validation are never written, so the owner check sees only the rows that are.
+    private async Task<FeatureEditBatch> ApplyOwnerPolicyAsync(PreparedGrpcEdit edit, FeatureEditBatch batch)
+    {
+        var call = edit.Call;
+        var owner = await OwnerEditPolicyFieldAccess.PrepareBatchAsync(
+            _featureReader, call.Layer.StorageLayerId, call.Layer.Resource.OwnerEditPolicy,
+            FeatureEditGate.WithoutRejected(batch, edit.InvalidRows),
+            ServiceDataEditorAuthorization.ResolveEditPrincipal(call.Context.GetHttpContext()), call.Context.CancellationToken)
+            .ConfigureAwait(false);
+        if (!owner.IsAllowed)
+        {
+            throw new RpcException(new Status(StatusCode.PermissionDenied, owner.DenialReason ?? "Edit not permitted."));
+        }
+
+        var invalid = edit.InvalidRows;
+        return owner.Batch with
+        {
+            Creates = WithRowsRestored(owner.Batch.Creates, batch.Creates, RejectedRows(invalid, FeatureEditOperationKind.Create)),
+            Updates = WithRowsRestored(owner.Batch.Updates, batch.Updates, RejectedRows(invalid, FeatureEditOperationKind.Update)),
+        };
+    }
+
+    private static ImmutableArray<Feature> WithRowsRestored(
+        ImmutableArray<Feature> kept, ImmutableArray<Feature> all, HashSet<int> restored)
+    {
+        if (restored.Count == 0)
+        {
+            return kept;
+        }
+
+        var next = 0;
+        return [.. all.Select((feature, index) => restored.Contains(index) ? feature : kept[next++])];
+    }
+
+    private async Task<FeatureEditPreparation> ValidateGrpcMutationsAsync(
         EditCall call,
         FeatureEditBatch batch)
     {
@@ -106,57 +140,104 @@ internal sealed partial class HonuaFeatureService
                 new Honua.Core.Features.FeatureStore.ReadOnlyProviders.ReadOnlyGeometryTopologyValidator("gRPC"),
                 _logger);
         var mutationValidator = new FeatureMutationValidator(geometryValidator);
-        var validation = new GrpcMutationValidation(call, mutationValidator, GrpcMutationMode.Create);
+        var validation = new GrpcMutationValidation(call, mutationValidator, FeatureEditOperationKind.Create);
         var creates = await ValidateGrpcFeaturesAsync(batch.Creates, validation).ConfigureAwait(false);
-        var updates = await ValidateGrpcFeaturesAsync(batch.Updates, validation with { Mode = GrpcMutationMode.Update })
+        var updates = await ValidateGrpcFeaturesAsync(batch.Updates, validation with { Kind = FeatureEditOperationKind.Update })
             .ConfigureAwait(false);
-        return batch with { Creates = creates, Updates = updates };
+        return new FeatureEditPreparation(
+            batch with { Creates = creates.Features, Updates = updates.Features },
+            [.. creates.Rejections, .. updates.Rejections]);
     }
 
-    private enum GrpcMutationMode { Create, Update }
-
     private readonly record struct GrpcMutationValidation(
-        EditCall Call, FeatureMutationValidator Validator, GrpcMutationMode Mode);
+        EditCall Call, FeatureMutationValidator Validator, FeatureEditOperationKind Kind);
 
-    private static async Task<ImmutableArray<Feature>> ValidateGrpcFeaturesAsync(
+    private readonly record struct ValidatedRows(ImmutableArray<Feature> Features, IReadOnlyList<FeatureEditHookRejection> Rejections);
+
+    // An invalid row fails the call under rollback_on_failure; otherwise it stays in the batch, is
+    // reported in its own result and is never written, as GeoServices applyEdits reports it.
+    private static async Task<ValidatedRows> ValidateGrpcFeaturesAsync(
         ImmutableArray<Feature> features, GrpcMutationValidation validation)
     {
         if (features.IsDefaultOrEmpty)
         {
-            return features.IsDefault ? ImmutableArray<Feature>.Empty : features;
+            return new(features.IsDefault ? ImmutableArray<Feature>.Empty : features, []);
         }
         var validated = ImmutableArray.CreateBuilder<Feature>(features.Length);
-        foreach (var feature in features)
+        var rejections = new List<FeatureEditHookRejection>();
+        for (var index = 0; index < features.Length; index++)
         {
-            var geometry = await ValidateGrpcGeometryAsync(feature.Geometry, validation).ConfigureAwait(false);
-            var attributes = validation.Validator.ValidateAttributes(validation.Call.Layer.Resource,
-                feature.Attributes, ValidationExtensions.AttributeValidationMode.Strict,
-                validation.Mode == GrpcMutationMode.Update);
-            if (!attributes.IsValid)
+            var row = await ValidateGrpcRowAsync(features[index], validation).ConfigureAwait(false);
+            if (row.IsValid)
             {
-                throw new RpcException(new Status(StatusCode.InvalidArgument,
-                    BoundEditValidationMessage(attributes.ErrorMessage, "Invalid attributes.")));
+                validated.Add(row.Value);
+                continue;
             }
-            validated.Add(feature with { Geometry = geometry, Attributes = attributes.Value ?? feature.Attributes });
+            var rejection = new FeatureEditHookRejection(
+                validation.Kind, index, BoundEditValidationMessage(row.ErrorMessage, "Invalid feature data."));
+            if (validation.Call.Request.RollbackOnFailure)
+            {
+                throw RejectedRowException(rejection);
+            }
+            rejections.Add(rejection);
+            validated.Add(features[index]);
         }
-        return validated.MoveToImmutable();
+        return new(validated.MoveToImmutable(), rejections);
     }
 
-    private static async Task<byte[]?> ValidateGrpcGeometryAsync(byte[]? geometry, GrpcMutationValidation validation)
+    private static async Task<ValidationResult<Feature>> ValidateGrpcRowAsync(Feature feature, GrpcMutationValidation validation)
     {
-        if (geometry is not { Length: > 0 })
+        var resource = validation.Call.Layer.Resource;
+        var geometry = feature.Geometry is { Length: > 0 } submitted
+            ? await validation.Validator.ValidateGeometryAsync(resource, submitted, validation.Call.Context.CancellationToken)
+                .ConfigureAwait(false)
+            : GeometryMutationResult.Success(feature.Geometry);
+        if (!geometry.IsValid)
         {
-            return geometry;
+            return ValidationResult<Feature>.Failure(geometry.ErrorMessage ?? "Invalid geometry.");
         }
-        var result = await validation.Validator.ValidateGeometryAsync(validation.Call.Layer.Resource,
-            geometry, validation.Call.Context.CancellationToken).ConfigureAwait(false);
-        if (!result.IsValid)
+        var readBack = GrpcReadBackValues.ToStoredForms(resource, feature.Attributes);
+        if (!readBack.IsValid)
         {
-            throw new RpcException(new Status(StatusCode.InvalidArgument,
-                BoundEditValidationMessage(result.ErrorMessage, "Invalid geometry.")));
+            return ValidationResult<Feature>.Failure(readBack.ErrorMessage!);
         }
-        return result.Geometry;
+        var attributes = validation.Validator.ValidateAttributes(resource, readBack.Value!,
+            ValidationExtensions.AttributeValidationMode.Strict, validation.Kind == FeatureEditOperationKind.Update);
+        return attributes.IsValid
+            ? ValidationResult<Feature>.Success(feature with { Geometry = geometry.Geometry, Attributes = attributes.Value ?? readBack.Value! })
+            : ValidationResult<Feature>.Failure(attributes.ErrorMessage ?? "Invalid attributes.");
     }
+
+    private static RpcException RejectedRowException(FeatureEditHookRejection rejection)
+        => new(new Status(StatusCode.InvalidArgument, $"{RowLocation(rejection)}: {rejection.Message}"));
+
+    private static string RowLocation(FeatureEditHookRejection rejection)
+    {
+        var list = rejection.Kind switch
+        {
+            FeatureEditOperationKind.Create => "adds",
+            FeatureEditOperationKind.Update => "updates",
+            _ => "deletes",
+        };
+        return string.Create(CultureInfo.InvariantCulture, $"{list}[{rejection.Index}]");
+    }
+
+    // Rows that failed input validation join the rule rejections, so the gate reports or rolls them back.
+    private static FeatureEditPreparation WithInvalidRows(FeatureEditPreparation rules, IReadOnlyList<FeatureEditHookRejection> invalidRows)
+        => invalidRows.Count == 0
+            ? rules
+            : rules with
+            {
+                Rejections =
+                [
+                    .. invalidRows,
+                    .. rules.Rejections.Where(rule => !invalidRows.Any(row => row.Kind == rule.Kind && row.Index == rule.Index)),
+                ],
+            };
+
+    // A rejected row is never written, so it neither needs a resolvable target nor claims one.
+    private static HashSet<int> RejectedRows(IEnumerable<FeatureEditHookRejection> rejections, FeatureEditOperationKind kind)
+        => [.. rejections.Where(row => row.Kind == kind).Select(static row => row.Index)];
 
     private static string BoundEditValidationMessage(string? message, string fallback)
     {

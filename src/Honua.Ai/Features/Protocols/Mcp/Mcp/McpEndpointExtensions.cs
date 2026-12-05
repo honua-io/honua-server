@@ -30,6 +30,12 @@ internal static class McpEndpointExtensions
     {
         ArgumentNullException.ThrowIfNull(endpoints);
 
+        var mcpOptions = endpoints.ServiceProvider.GetService<IOptions<McpOptions>>()?.Value;
+        if (mcpOptions is { Enabled: false })
+        {
+            return endpoints;
+        }
+
         endpoints.MapMcpProtectedResourceMetadata();
 
         endpoints.MapPost(RoutePath,
@@ -37,17 +43,20 @@ internal static class McpEndpointExtensions
             .AddEndpointFilter(ProtectedResourceChallengeFilter)
             .AddEndpointFilter(McpModernHttp.ValidateOriginAsync)
             .AddEndpointFilter(McpBearerAuthenticationEndpointExtensions.AuthenticateBearerAsync)
+            .AddEndpointFilter(McpBearerAuthenticationEndpointExtensions.RequireDiscoveryAuthenticationAsync)
             .WithDisplayName("MCP Operator Surface")
             .WithName("McpDataAccessSurface")
             .WithSummary("MCP JSON-RPC dispatcher for planning, execution, lifecycle, and results.")
             .WithDescription("Accepts JSON-RPC 2.0 requests over the Streamable-HTTP transport. Supports stateless 2026-07-28 requests with per-request metadata and mirrored headers, including server/discover. Legacy initialize negotiates 2025-06-18 or 2025-03-26 sessions. Responds with application/json or, when the client accepts text/event-stream, a single SSE message frame. Modern requests are single messages. Legacy batches support: notifications/initialized, tools/list, tools/call, resources/list, resources/templates/list, resources/read, prompts/list, and prompts/get.")
-            .WithTags("Mcp");
+            .WithTags("Mcp")
+            .WithRouteAgentRule("Enforces central MCP tool side-effect and human-approval gating at dispatch.");
 
         endpoints.MapGet(RoutePath,
                 static (HttpContext context, CancellationToken ct) => HandleGetAsync(context, ct))
             .AddEndpointFilter(ProtectedResourceChallengeFilter)
             .AddEndpointFilter(McpModernHttp.ValidateOriginAsync)
             .AddEndpointFilter(McpBearerAuthenticationEndpointExtensions.AuthenticateBearerAsync)
+            .AddEndpointFilter(McpBearerAuthenticationEndpointExtensions.RequireDiscoveryAuthenticationAsync)
             .WithDisplayName("MCP Operator Surface (SSE stream)")
             .WithName("McpDataAccessSurfaceStream")
             .WithMetadata(LongLivedStreamEndpointMetadata.Instance)
@@ -60,11 +69,13 @@ internal static class McpEndpointExtensions
             .AddEndpointFilter(ProtectedResourceChallengeFilter)
             .AddEndpointFilter(McpModernHttp.ValidateOriginAsync)
             .AddEndpointFilter(McpBearerAuthenticationEndpointExtensions.AuthenticateBearerAsync)
+            .AddEndpointFilter(McpBearerAuthenticationEndpointExtensions.RequireDiscoveryAuthenticationAsync)
             .WithDisplayName("MCP Operator Surface (session termination)")
             .WithName("McpDataAccessSurfaceTerminate")
             .WithSummary("Terminates a legacy MCP session.")
             .WithDescription("Legacy Streamable-HTTP DELETE endpoint. Removes the session identified by the Mcp-Session-Id header. The modern transport uses POST.")
-            .WithTags("Mcp");
+            .WithTags("Mcp")
+            .WithRouteAgentRule("Terminates only the caller's own MCP session.");
 
         return endpoints;
     }
@@ -101,7 +112,7 @@ internal static class McpEndpointExtensions
         var logger = context.RequestServices.GetRequiredService<ILogger<McpDataAccessSurface>>();
         var options = context.RequestServices.GetRequiredService<IOptions<McpOptions>>().Value;
 
-        // SEC-18: bound the body before parsing so an oversized request is refused
+        // Bound the body before parsing so an oversized request is refused
         // without buffering it whole.
         var maxBodyBytes = ResolveMaxRequestBodyBytes(options);
         var body = await ReadBoundedBodyAsync(context.Request, maxBodyBytes, cancellationToken).ConfigureAwait(false);
@@ -578,7 +589,7 @@ internal static class McpEndpointExtensions
             return;
         }
 
-        // SEC-18: bound the batch before dispatching any element, so one request
+        // Bound the batch before dispatching any element, so one request
         // cannot fan out into an unbounded run of serial dispatches. The batch as a
         // whole is refused, so no element's id is echoed.
         var maxBatchSize = Math.Max(1, options.MaxBatchSize);

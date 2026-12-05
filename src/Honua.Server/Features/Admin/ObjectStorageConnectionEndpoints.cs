@@ -73,7 +73,10 @@ internal static class ObjectStorageConnectionEndpoints
         var setup = NewSetup(context, bucket!, normalized);
         if (!await store.SaveSetupAsync(setup, options.MaxOpenSetupsPerPrincipal, context.RequestAborted).ConfigureAwait(false))
         {
-            return TypedResults.Json(ApiResponse<object>.Failure(TooManySetupsMessage), statusCode: StatusCodes.Status429TooManyRequests);
+            return TypedResults.Json(
+                ApiResponse<object>.Failure(TooManySetupsMessage),
+                SecureConnectionJsonContext.Default.ApiResponseObject,
+                statusCode: StatusCodes.Status429TooManyRequests);
         }
 
         await RecordSetupAsync(context, setup).ConfigureAwait(false);
@@ -105,7 +108,8 @@ internal static class ObjectStorageConnectionEndpoints
             new SecureConnectionAuditDetails { Provider = ObjectStorageConnectionKinds.Provider, Bucket = setup.Bucket, Prefix = setup.Prefix },
             context.RequestAborted);
 
-    private static async Task<IResult> HandleBrowseAsync(Guid id, [FromQuery] string? prefix, HttpContext context)
+    private static async Task<IResult> HandleBrowseAsync(
+        Guid id, [AsParameters] ObjectStorageBrowseQuery query, HttpContext context)
     {
         var services = context.RequestServices;
         var connection = await services.GetRequiredService<IObjectStorageConnectionResolver>()
@@ -115,7 +119,7 @@ internal static class ObjectStorageConnectionEndpoints
             return TypedResults.NotFound(ApiResponse<object>.Failure("Connection not found"));
         }
 
-        var browsePrefix = ObjectStoragePolicy.ResolveBrowsePrefix(connection.Prefix, prefix);
+        var browsePrefix = ObjectStoragePolicy.ResolveBrowsePrefix(connection.Prefix, query.Prefix);
         if (browsePrefix is null)
         {
             return TypedResults.BadRequest(ApiResponse<object>.Failure("The prefix must be a plain folder path under the connection prefix."));
@@ -129,7 +133,7 @@ internal static class ObjectStorageConnectionEndpoints
         try
         {
             var page = await connector.BrowseAsync(
-                new ObjectStorageBrowseRequest { Connection = connection, Prefix = browsePrefix },
+                new ObjectStorageBrowseRequest { Connection = connection, Prefix = browsePrefix, ContinuationToken = query.ContinuationToken },
                 context.RequestAborted).ConfigureAwait(false);
             return TypedResults.Ok(ApiResponse<ObjectStorageBrowseResponse>.CreateSuccess(ToResponse(page)));
         }
@@ -137,7 +141,10 @@ internal static class ObjectStorageConnectionEndpoints
         {
             return ex.Code == ImportObjectStoreProblems.NotFound
                 ? TypedResults.NotFound(ApiResponse<object>.Failure(ex.Message))
-                : TypedResults.Json(ApiResponse<object>.Failure(ex.Message), statusCode: StatusCodes.Status403Forbidden);
+                : TypedResults.Json(
+                    ApiResponse<object>.Failure(ex.Message),
+                    SecureConnectionJsonContext.Default.ApiResponseObject,
+                    statusCode: StatusCodes.Status403Forbidden);
         }
     }
 
@@ -184,7 +191,10 @@ internal static class ObjectStorageConnectionEndpoints
     }
 
     internal static IResult ServiceUnavailable(string message)
-        => TypedResults.Json(ApiResponse<object>.Failure(message), statusCode: StatusCodes.Status503ServiceUnavailable);
+        => TypedResults.Json(
+            ApiResponse<object>.Failure(message),
+            SecureConnectionJsonContext.Default.ApiResponseObject,
+            statusCode: StatusCodes.Status503ServiceUnavailable);
 
     private static ObjectStorageBrowseResponse ToResponse(ObjectStorageBrowseResult page) => new()
     {
@@ -199,5 +209,15 @@ internal static class ObjectStorageConnectionEndpoints
             LastModified = entry.LastModified,
         }).ToList(),
         Truncated = page.Truncated,
+        NextContinuationToken = page.NextContinuationToken,
     };
+}
+
+internal sealed class ObjectStorageBrowseQuery
+{
+    [FromQuery(Name = "prefix")]
+    public string? Prefix { get; init; }
+
+    [FromQuery(Name = "continuationToken")]
+    public string? ContinuationToken { get; init; }
 }

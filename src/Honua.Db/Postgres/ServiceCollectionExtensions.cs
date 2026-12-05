@@ -394,6 +394,7 @@ internal static partial class ServiceCollectionExtensions
                 serviceProvider.GetRequiredService<IMetadataV2GraphCacheInvalidator>())
             {
                 ActorProvider = serviceProvider.GetService<IMetadataActorProvider>(),
+                GenerationRefresher = serviceProvider.GetService<IConfigurationGenerationRefresher>(),
             });
 
         // A host that replaces or decorates IMetadataV2GraphStore has no activation journal: the watch
@@ -406,25 +407,13 @@ internal static partial class ServiceCollectionExtensions
         // The read surface is the cached path; the write surface (IMetadataV2GraphStore) stays the
         // raw store so read-modify-write publish paths always load a fresh persisted snapshot.
         // Cache-miss loads are shared across callers and outlive a cancelled initiator, so they
-        // resolve the store from their own scope instead of the initiating request's. Another node's
-        // publish is seen by comparing the snapshot's ETag with the current-pointer row: at most once
-        // per interval per node for reads, and always for work that requires the current revision.
-        services.TryAddSingleton(static serviceProvider => new MetadataV2GraphRevisionProbeSchedule(
-            serviceProvider.GetService<TimeProvider>() ?? TimeProvider.System));
+        // resolve the store from their own scope instead of the initiating request's. The snapshot is
+        // keyed by the configuration generation, which each task polls, so another task's change is
+        // seen without reading the catalog on every request.
         services.AddScoped<IMetadataV2GraphProvider>(serviceProvider =>
         {
             var store = serviceProvider.GetRequiredService<IMetadataV2GraphStore>();
             var cache = serviceProvider.GetRequiredService<MetadataV2GraphSnapshotCache>();
-            var revisionProbe = store is IMetadataV2GraphRevisionProbe databaseProbe
-                ? new IntervalMetadataV2GraphRevisionProbe(
-                    databaseProbe,
-                    serviceProvider.GetRequiredService<MetadataV2GraphRevisionProbeSchedule>(),
-                    new MetadataV2GraphRevalidation(
-                        TimeSpan.FromSeconds(
-                            (serviceProvider.GetService<IOptions<CacheOptions>>()?.Value ?? new CacheOptions())
-                            .MetadataGraphRevalidationSeconds),
-                        serviceProvider.GetService<IMetadataGraphFreshnessRequirement>()?.RequireCurrentRevision ?? true))
-                : null;
             return new CachingMetadataV2GraphProvider(
                 store,
                 cache,
@@ -433,7 +422,6 @@ internal static partial class ServiceCollectionExtensions
                     Environment = metadataEnvironment,
                     LoadScopeFactory = serviceProvider.GetRequiredService<IServiceScopeFactory>(),
                     ResolveLoader = static loadScope => loadScope.GetRequiredService<IMetadataV2GraphStore>(),
-                    RevisionProbe = revisionProbe,
                     GenerationSource = serviceProvider.GetService<IConfigurationGenerationSource>()
                 });
         });
@@ -586,13 +574,7 @@ internal static partial class ServiceCollectionExtensions
                 serviceProvider.GetRequiredService<ILogger<PostgresFieldProfilingService>>(),
                 configuration["Database:Schema"]));
 
-        // Register table discovery implementation
-        services.AddScoped<ITableDiscoveryService>(provider => new PostgreSqlTableDiscoveryService(
-            provider.GetRequiredService<ILogger<PostgreSqlTableDiscoveryService>>(),
-            new PostgreSqlTableDiscoveryOptions(
-                provider.GetService<ISchemaContext>(),
-                provider.GetRequiredService<PostgresSchemaConfiguration>(),
-                (connectionString, cancellationToken) => CreateTargetConnectionAsync(provider, connectionString, cancellationToken))));
+        AddTableDiscoveryServices(services, configuration);
 
         // Register layer publishing implementation
         // Snapshot copies of large imported tables need a longer, explicit budget than ordinary
@@ -608,6 +590,12 @@ internal static partial class ServiceCollectionExtensions
             .Validate(
                 static options => LayerPublishingOptions.IsValidMaterializationBatchSize(options.MaterializationBatchSize),
                 $"{LayerPublishingOptions.SectionName}:MaterializationBatchSize must be at least 1.")
+            .Validate(
+                static options => options.ValidationSampleRows >= 1,
+                $"{LayerPublishingOptions.SectionName}:ValidationSampleRows must be at least 1.")
+            .Validate(
+                static options => LayerPublishingOptions.IsValidMaterializationTimeout(options.ValidationTimeoutSeconds),
+                $"{LayerPublishingOptions.SectionName}:ValidationTimeoutSeconds must be between 1 and {LayerPublishingOptions.MaximumMaterializationTimeoutSeconds}.")
             .ValidateOnStart();
         services.AddScoped<ILayerPublishingService>(serviceProvider =>
             new PostgreSqlLayerPublishingService(
@@ -776,6 +764,9 @@ internal static partial class ServiceCollectionExtensions
                     MaxArchiveCompressionRatio = ParsePositiveDoubleOrDefault(
                         section["MaxArchiveCompressionRatio"],
                         limits.MaxArchiveCompressionRatio),
+                    MinArchiveRatioCheckedBytes = ParsePositiveLongOrDefault(
+                        section["MinArchiveRatioCheckedBytes"],
+                        limits.MinArchiveRatioCheckedBytes),
                     MaxArchiveEntries = ParsePositiveIntOrDefault(section["MaxArchiveEntries"], limits.MaxArchiveEntries),
                     MaxConcurrentBackgroundJobs = ParsePositiveIntOrDefault(
                         section["MaxConcurrentBackgroundJobs"],
@@ -826,7 +817,7 @@ internal static partial class ServiceCollectionExtensions
             var logger = serviceProvider.GetRequiredService<ILogger<StreamingFileImportService>>();
             var cloudStorage = serviceProvider.GetService<Honua.Core.Features.Infrastructure.Abstractions.ICloudFileStorage>();
 
-            return new StreamingFileImportService(
+            return Core.Features.Import.Reports.ReportingFileImportService.Decorate(serviceProvider, new StreamingFileImportService(
                 serviceProvider.GetRequiredService<IAdoNetDatabaseConnectionProvider>(),
                 serviceProvider.GetRequiredService<ICrsDetectionService>(),
                 serviceProvider.GetRequiredService<IFileFormatDetectionService>(),
@@ -836,7 +827,7 @@ internal static partial class ServiceCollectionExtensions
                 cloudStorage,
                 serviceProvider.GetRequiredService<PostgresSchemaConfiguration>(),
                 serviceProvider.GetService<Honua.Core.Features.Infrastructure.Crs.IDatumTransformationCatalog>(),
-                serviceProvider.GetRequiredService<Microsoft.Extensions.Options.IOptions<PostgresSessionLockConnections>>());
+                serviceProvider.GetRequiredService<Microsoft.Extensions.Options.IOptions<PostgresSessionLockConnections>>()));
         });
 
         // Shared catalog receipt for honua_ingest_job_artifact. Registered before MCP so the
@@ -849,17 +840,25 @@ internal static partial class ServiceCollectionExtensions
 
         // Register universal import job service using unified progress store
         // This replaces the in-memory job service with one that uses centralized progress tracking
-        services.AddSingleton<IImportJobService>(serviceProvider =>
+        services.TryAddSingleton(serviceProvider =>
         {
             var scopeFactory = serviceProvider.GetRequiredService<IServiceScopeFactory>();
             var progressStore = serviceProvider.GetRequiredService<IUniversalProgressStore>();
             var performanceMonitor = serviceProvider.GetRequiredService<IPerformanceMonitor>();
             var logger = serviceProvider.GetRequiredService<ILogger<UniversalImportJobService>>();
+            var leaseStore = serviceProvider.GetService<Honua.Core.Features.Infrastructure.Coordination.ILeaseStore>();
             return new UniversalImportJobService(scopeFactory, progressStore, performanceMonitor, logger,
                 serviceProvider.GetService<Honua.Core.Features.Licensing.Abstractions.ILicenseOperationPolicy>(),
                 serviceProvider.GetRequiredService<Core.Features.Import.Domain.ImportLimits>(),
-                serviceProvider.GetService<Honua.Core.Features.Infrastructure.Abstractions.IInstanceIdentity>()?.InstanceId);
+                serviceProvider.GetService<Honua.Core.Features.Infrastructure.Abstractions.IInstanceIdentity>()?.InstanceId)
+            {
+                Leases = leaseStore is null ? null : new InProcessImportJobLeases(leaseStore),
+            };
         });
+        services.AddSingleton<IImportJobService>(static serviceProvider => serviceProvider.GetRequiredService<UniversalImportJobService>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<Microsoft.Extensions.Hosting.IHostedService, InProcessImportJobRecoveryService>());
+        services.TryAddScoped<IInterruptedImportCleanup>(static serviceProvider =>
+            (IInterruptedImportCleanup)serviceProvider.GetRequiredService<IFileImportService>());
 
         // Register ArcGIS REST client for Geoservices service imports with resilience
         services.AddResilientHttpClient<GeoServicesRestClient>(
@@ -870,7 +869,8 @@ internal static partial class ServiceCollectionExtensions
                 client.DefaultRequestHeaders.Add("User-Agent", "HonuaServer/1.0");
                 client.Timeout = TimeSpan.FromMinutes(5);
             },
-            configureHandler: static () => GeoServicesRestClient.CreatePinnedDnsHttpMessageHandler())
+            configureHandler: static () => Honua.Core.Features.Infrastructure.Validation.PinnedDnsConnector.CreatePinnedDnsHttpMessageHandler(
+                GeoServicesRestClient.PinnedDnsOptions))
             .AddHttpMessageHandler<MigrationRequestCountingHandler>();
 
         // Register the published-layer lifecycle service the importer delegates to (AutoPublish ->
@@ -920,7 +920,8 @@ internal static partial class ServiceCollectionExtensions
                 client.DefaultRequestHeaders.Add("User-Agent", "HonuaServer/1.0");
                 client.Timeout = TimeSpan.FromMinutes(5);
             },
-            configureHandler: static () => GeoServerRestClient.CreatePinnedDnsHttpMessageHandler())
+            configureHandler: static () => Honua.Core.Features.Infrastructure.Validation.PinnedDnsConnector.CreatePinnedDnsHttpMessageHandler(
+                GeoServerRestClient.PinnedDnsOptions))
             .AddHttpMessageHandler<MigrationRequestCountingHandler>();
 
         // Register migration catalog writer used by apply-mode imports.
@@ -965,7 +966,8 @@ internal static partial class ServiceCollectionExtensions
                 client.DefaultRequestHeaders.Add("User-Agent", "HonuaServer/1.0");
                 client.Timeout = TimeSpan.FromMinutes(10);
             },
-            configureHandler: static () => OgcApiFeaturesImportService.CreatePinnedDnsHttpMessageHandler());
+            configureHandler: static () => Honua.Core.Features.Infrastructure.Validation.PinnedDnsConnector.CreatePinnedDnsHttpMessageHandler(
+                OgcApiFeaturesImportService.PinnedDnsOptions));
         services.AddScoped<IOgcApiFeaturesImportService>(serviceProvider =>
             serviceProvider.GetRequiredService<OgcApiFeaturesImportService>());
 
@@ -978,7 +980,8 @@ internal static partial class ServiceCollectionExtensions
                 client.DefaultRequestHeaders.Add("User-Agent", "HonuaServer/1.0");
                 client.Timeout = TimeSpan.FromMinutes(2);
             },
-            configureHandler: static () => OgcServiceMigrationScanner.CreatePinnedDnsHttpMessageHandler())
+            configureHandler: static () => Honua.Core.Features.Infrastructure.Validation.PinnedDnsConnector.CreatePinnedDnsHttpMessageHandler(
+                OgcServiceMigrationScanner.PinnedDnsOptions))
             .AddHttpMessageHandler<MigrationRequestCountingHandler>();
         services.AddScoped<IOgcServiceMigrationScanner>(serviceProvider =>
             serviceProvider.GetRequiredService<OgcServiceMigrationScanner>());
@@ -995,7 +998,8 @@ internal static partial class ServiceCollectionExtensions
                 client.DefaultRequestHeaders.Add("User-Agent", "HonuaServer/1.0");
                 client.Timeout = TimeSpan.FromMinutes(5);
             },
-            configureHandler: static () => OgcServiceMigrationScanner.CreatePinnedDnsHttpMessageHandler());
+            configureHandler: static () => Honua.Core.Features.Infrastructure.Validation.PinnedDnsConnector.CreatePinnedDnsHttpMessageHandler(
+                OgcServiceMigrationScanner.PinnedDnsOptions));
         services.AddScoped<IOgcWfsImportService>(serviceProvider =>
         {
             var httpClientFactory = serviceProvider.GetRequiredService<IHttpClientFactory>();
@@ -1037,7 +1041,8 @@ internal static partial class ServiceCollectionExtensions
                 client.DefaultRequestHeaders.Add("User-Agent", "HonuaServer/1.0");
                 client.Timeout = TimeSpan.FromMinutes(10);
             },
-            configureHandler: static () => OgcApiFeaturesImportService.CreatePinnedDnsHttpMessageHandler());
+            configureHandler: static () => Honua.Core.Features.Infrastructure.Validation.PinnedDnsConnector.CreatePinnedDnsHttpMessageHandler(
+                OgcApiFeaturesImportService.PinnedDnsOptions));
         services.AddScoped<IDagFeatureSource>(serviceProvider =>
             serviceProvider.GetRequiredService<OgcFeaturesDagSource>());
 
@@ -1049,7 +1054,8 @@ internal static partial class ServiceCollectionExtensions
                 client.DefaultRequestHeaders.Add("User-Agent", "HonuaServer/1.0");
                 client.Timeout = TimeSpan.FromMinutes(5);
             },
-            configureHandler: static () => OgcServiceMigrationScanner.CreatePinnedDnsHttpMessageHandler());
+            configureHandler: static () => Honua.Core.Features.Infrastructure.Validation.PinnedDnsConnector.CreatePinnedDnsHttpMessageHandler(
+                OgcServiceMigrationScanner.PinnedDnsOptions));
         services.AddScoped<IDagFeatureSource>(serviceProvider =>
             serviceProvider.GetRequiredService<WfsDagSource>());
 
@@ -1065,7 +1071,8 @@ internal static partial class ServiceCollectionExtensions
                 client.DefaultRequestHeaders.Add("User-Agent", "HonuaServer/1.0");
                 client.Timeout = TimeSpan.FromMinutes(2);
             },
-            configureHandler: static () => OgcServiceMigrationScanner.CreatePinnedDnsHttpMessageHandler());
+            configureHandler: static () => Honua.Core.Features.Infrastructure.Validation.PinnedDnsConnector.CreatePinnedDnsHttpMessageHandler(
+                OgcServiceMigrationScanner.PinnedDnsOptions));
         services.AddScoped<IOgcTileCacheSink, PostgresOgcTileCacheSink>();
 
         // Esri tile/vector-tile cache package importer + serving binding.
@@ -1145,17 +1152,33 @@ internal static partial class ServiceCollectionExtensions
     private static async ValueTask<NpgsqlConnection> CreateTargetConnectionAsync(
         IServiceProvider provider, string connectionString, CancellationToken cancellationToken)
     {
-        // Migrate-only composition has no serving pool. Discovery and explicit migration targets retain their
-        // connection string; only the resolved serving configuration shares its managed budget.
+        return await SharesServingPoolAsync(provider, connectionString, cancellationToken).ConfigureAwait(false)
+            ? provider.GetRequiredService<NpgsqlDataSource>().CreateConnection()
+            : new NpgsqlConnection(connectionString);
+    }
+
+    // Migrate-only composition has no serving pool. Discovery and explicit migration targets retain their
+    // connection string; only the resolved serving configuration shares its managed budget.
+    private static async ValueTask<bool> SharesServingPoolAsync(
+        IServiceProvider provider, string connectionString, CancellationToken cancellationToken)
+    {
         var cache = provider.GetService<PostgresConnectionStringCache>();
-        if (cache is not null && string.Equals(connectionString,
-                await cache.ResolvedConnectionStringTask.WaitAsync(cancellationToken).ConfigureAwait(false),
-                StringComparison.Ordinal))
+        return cache is not null && string.Equals(connectionString,
+            await cache.ResolvedConnectionStringTask.WaitAsync(cancellationToken).ConfigureAwait(false),
+            StringComparison.Ordinal);
+    }
+
+    // On the serving pool the server's identity is read before discovery takes its own lease, so the
+    // server-owned check never waits for a second lease from the same pool.
+    private static async ValueTask<NpgsqlConnection> CreateDiscoveryConnectionAsync(
+        IServiceProvider provider, string connectionString, CancellationToken cancellationToken)
+    {
+        if (await SharesServingPoolAsync(provider, connectionString, cancellationToken).ConfigureAwait(false))
         {
-            return provider.GetRequiredService<NpgsqlDataSource>().CreateConnection();
+            await provider.GetRequiredService<ServerFeatureTable>().CaptureAsync(cancellationToken).ConfigureAwait(false);
         }
 
-        return new NpgsqlConnection(connectionString);
+        return await CreateTargetConnectionAsync(provider, connectionString, cancellationToken).ConfigureAwait(false);
     }
 
     private static void AddAttachmentUploadServices(
@@ -1219,6 +1242,23 @@ internal static partial class ServiceCollectionExtensions
             ? value
             : 2000;
 
+    private static void AddTableDiscoveryServices(IServiceCollection services, IConfiguration configuration)
+    {
+        services.AddScoped(serviceProvider => new ServerFeatureTable(
+            serviceProvider.GetRequiredService<IAdoNetDatabaseConnectionProvider>(),
+            configuration["Database:Schema"]));
+        services.AddScoped<IServerOwnedTableCheck>(serviceProvider => serviceProvider.GetRequiredService<ServerFeatureTable>());
+        services.AddScoped<ITableDiscoveryService>(provider => new PostgreSqlTableDiscoveryService(
+            provider.GetRequiredService<ILogger<PostgreSqlTableDiscoveryService>>(),
+            new PostgreSqlTableDiscoveryOptions(
+                provider.GetService<ISchemaContext>(),
+                provider.GetRequiredService<PostgresSchemaConfiguration>(),
+                (connectionString, cancellationToken) => CreateDiscoveryConnectionAsync(provider, connectionString, cancellationToken))
+            {
+                ServerFeatureTable = provider.GetRequiredService<ServerFeatureTable>()
+            }));
+    }
+
     private static void AddGeoServerImportService(IServiceCollection services)
     {
         services.AddScoped<IGeoServerImportService>(serviceProvider =>
@@ -1239,7 +1279,9 @@ internal static partial class ServiceCollectionExtensions
     private static void RegisterAssetStores(IServiceCollection services, IConfiguration configuration)
     {
         services.AddScoped<Honua.Core.Features.Assets.IAssetProfileStore, Features.Assets.PostgresAssetProfileStore>();
-        services.AddScoped<Honua.Core.Features.Assets.IWorkTaskStore, Features.Assets.PostgresWorkTaskStore>();
+        services.AddScoped<Honua.Core.Features.Assets.IWorkTaskStore>(provider =>
+            new Features.Assets.PostgresWorkTaskStore(
+                provider.GetRequiredService<IAdoNetDatabaseConnectionProvider>(), configuration["Database:Schema"]));
         services.AddScoped<Honua.Core.Features.Assets.IWorkTaskCompletionStore>(provider =>
             new Features.Assets.PostgresWorkTaskCompletionStore(
                 provider.GetRequiredService<IAdoNetDatabaseConnectionProvider>(),
@@ -1248,6 +1290,9 @@ internal static partial class ServiceCollectionExtensions
 
         services.AddScoped<Honua.Core.Features.Assets.IWorkTaskAttachmentStore>(provider =>
             new Features.Assets.PostgresWorkTaskAttachmentStore(
+                provider.GetRequiredService<IAdoNetDatabaseConnectionProvider>(), configuration["Database:Schema"]));
+        services.AddScoped<Honua.Core.Features.Assets.IWorkTaskRequestPhotoStore>(provider =>
+            new Features.Assets.PostgresWorkTaskRequestPhotoStore(
                 provider.GetRequiredService<IAdoNetDatabaseConnectionProvider>(), configuration["Database:Schema"]));
     }
 }

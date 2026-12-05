@@ -52,7 +52,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
 
         foreach (var field in nativeFields)
         {
-            var column = ValidateAndQuoteIdentifier(field.Name);
+            var column = QuoteSourceColumn(field);
             var key = sql.AddParameter(field.Name);
             // Match actual database types, not stale publication hints. Unknown,
             // floating, numeric, temporal, domain and other types retain exactly
@@ -71,7 +71,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         return $"({string.Join(" || ", parts)})";
     }
 
-    private static string BuildNativeAttributeSelect(SqlBuilder sql)
+    private string BuildNativeAttributeSelect(SqlBuilder sql)
     {
         if (sql.NativeAttributeNames.Length == 0)
         {
@@ -79,7 +79,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         }
 
         return ", " + string.Join(", ", sql.NativeAttributeNames.Select((name, index) =>
-            ValidateAndQuoteIdentifier(name) + " AS " + NativeAttributeAliasPrefix + index.ToString(CultureInfo.InvariantCulture)));
+            QuoteFieldColumn(name) + " AS " + NativeAttributeAliasPrefix + index.ToString(CultureInfo.InvariantCulture)));
     }
 
     private static NativeAttributeDecoder? BindNativeAttributeDecoder(SqlBuilder sql, NpgsqlDataReader reader)
@@ -123,11 +123,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
     }
 
     private static bool IsNativeCachedResultTypeChange(PostgresException exception)
-        => exception.SqlState == PostgresErrorCodes.FeatureNotSupported &&
-           string.Equals(exception.Routine, "RevalidateCachedQuery", StringComparison.Ordinal) &&
-           string.Equals(exception.File, "plancache.c", StringComparison.Ordinal) &&
-           string.Equals(exception.MessageText, "cached plan must not change result type", StringComparison.Ordinal) &&
-           string.IsNullOrEmpty(exception.Where) && string.IsNullOrEmpty(exception.InternalQuery);
+        => Honua.Db.Postgres.Features.Infrastructure.Caching.PostgresCachedPlanHealer.IsCachedPlanInvalidation(exception);
 
     private enum NativeAttributeKind
     {

@@ -292,8 +292,8 @@ public sealed class OperationsToolsetTests
             descriptor.ImplementationFactory != null).Should().Be(
                 AdminConnectImportOperationCatalog.Definitions.Count +
                 AdminApiOperationCatalog.Definitions.Count +
-                (AdminOperateOperationCatalog.Definitions.Count * 2) + 4 + 18 + 4,
-                "Lanes A and B are idempotent, Lane D composes on each call, and the four legacy adapters and eighteen typed actuators and four AI admission controls remain unique");
+                (AdminOperateOperationCatalog.Definitions.Count * 2) + 4 + 19 + 4,
+                "Lanes A and B are idempotent, Lane D composes on each call, and the four legacy adapters, nineteen typed actuators (including the agent tool-call replay) and four AI admission controls remain unique");
     }
 
     [UnitTest]
@@ -318,8 +318,8 @@ public sealed class OperationsToolsetTests
                 descriptor.ServiceType == typeof(IOperationExecutor) &&
                 descriptor.ImplementationFactory != null)
             .Should().Be(
-                AdminOperateOperationCatalog.Definitions.Count + 4 + 18 + 4,
-                "each admin operation, legacy operation class, and typed actuator gets one deferred projection");
+                AdminOperateOperationCatalog.Definitions.Count + 4 + 19 + 4,
+                "each admin operation, legacy operation class, and typed actuator (including the agent tool-call replay) gets one deferred projection");
 
         // Repeated composition must be idempotent.
         services.AddOperationsToolset(new ConfigurationBuilder().Build(), environment);
@@ -327,8 +327,8 @@ public sealed class OperationsToolsetTests
                 descriptor.ServiceType == typeof(IOperationExecutor) &&
                 descriptor.ImplementationFactory != null)
             .Should().Be(
-                (AdminOperateOperationCatalog.Definitions.Count * 2) + 4 + 18 + 4,
-                "re-registration must not duplicate the legacy adapters even though admin executors are added again");
+                (AdminOperateOperationCatalog.Definitions.Count * 2) + 4 + 19 + 4,
+                "re-registration must not duplicate the legacy adapters or the agent tool-call replay even though admin executors are added again");
     }
 
     [UnitTest]

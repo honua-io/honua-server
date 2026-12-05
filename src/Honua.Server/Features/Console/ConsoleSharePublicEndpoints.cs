@@ -31,7 +31,7 @@ internal static class ConsoleSharePublicEndpoints
             .HasApiVersion(1, 0)
             .WithTags("Console")
             .AllowAnonymous()
-            // NoCache is required (SEC-20), matching the open-data sibling: the share
+            // NoCache is required, matching the open-data sibling: the share
             // token is the bearer of authorization and its tier, expiry and revocation
             // are mutable, so a stored 200 would keep a revoked or downgraded link
             // resolving for the cache TTL. Every request must re-resolve the token.

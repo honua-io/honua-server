@@ -1,12 +1,8 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Authorization.Domain;
-using Honua.Core.Features.FeatureStore.Domain;
-using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Exports;
-using Honua.Core.Queries.Filters;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Models;
 using Honua.Server.Features.Infrastructure.FileStorage;
@@ -38,7 +34,8 @@ internal static class ExportReadEndpoints
             return unauthorized;
         }
         var target = await reader.ResolveCurrentAsync(exportId, cancellationToken).ConfigureAwait(false);
-        var error = await RequireAccessAsync(context, target, cancellationToken).ConfigureAwait(false);
+        var error = await RequireAccessAsync(context, target, cancellationToken).ConfigureAwait(false) ??
+            await ImmutableArchiveReadPolicy.RequireReadScopeAsync(context, target!.Archive, cancellationToken).ConfigureAwait(false);
         return error ?? Results.Redirect(
             $"{context.Request.PathBase}/api/v1/exports/{exportId}/{target!.Descriptor.Version}/{ExportCollectionDocument.FileName}",
             permanent: false, preserveMethod: true);
@@ -64,6 +61,13 @@ internal static class ExportReadEndpoints
         {
             return Results.NotFound();
         }
+        // Each version carries the read scope it was captured with.
+        var scopeRefusal = await ImmutableArchiveReadPolicy.RequireReadScopeAsync(
+            context, target.Archive, cancellationToken).ConfigureAwait(false);
+        if (scopeRefusal is not null)
+        {
+            return scopeRefusal;
+        }
         var metadata = await reader.GetFileAsync(target, fileName, cancellationToken).ConfigureAwait(false);
         return metadata is null ? Results.NotFound() :
             await ArtifactHttpResponse.ServeAsync(context, metadata, byteReader, cancellationToken).ConfigureAwait(false);
@@ -88,24 +92,7 @@ internal static class ExportReadEndpoints
         {
             return Results.NotFound();
         }
-        var accessError = await AccessPolicyHelpers.RequireResourceAccessAsync(
+        return await AccessPolicyHelpers.RequireResourceAccessAsync(
             context, target.Source.Resource, AuthorizationOperation.Export, target.Source.Service, cancellationToken).ConfigureAwait(false);
-        if (accessError is not null)
-        {
-            return accessError;
-        }
-
-        // Immutable archives cannot apply request-specific read policies. Resolve the
-        // same current policy as feature reads before redirects, conditions or bytes.
-        var services = context.RequestServices;
-        var security = new LayerReadSecurityResolver(
-            null,
-            services.GetRequiredService<IFilterExpressionService>(),
-            services.GetRequiredService<IRowLevelSecurityFilterSource>(),
-            services.GetRequiredService<IFieldMaskSource>());
-        var query = await security.ApplyAsync(target.Source.Resource, new FeatureQuery(), cancellationToken).ConfigureAwait(false);
-        return query.EnforcedSqlFilter is not null || query.EnforcedMaskedFields is { IsDefaultOrEmpty: false }
-            ? StandardErrorHelpers.CreateForbidden(context, "This Export cannot satisfy the current read policy.")
-            : null;
     }
 }

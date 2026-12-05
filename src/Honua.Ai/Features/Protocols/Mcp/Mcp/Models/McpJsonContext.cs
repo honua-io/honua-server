@@ -53,6 +53,7 @@ namespace Honua.Ai.Protocols.Mcp.Models;
 [JsonSerializable(typeof(McpValidatePlanOutput))]
 [JsonSerializable(typeof(McpDryRunOutput))]
 [JsonSerializable(typeof(McpExecuteOutput))]
+[JsonSerializable(typeof(Honua.Ai.Protocols.Mcp.Tools.McpApprovalProposalOutput))]
 [JsonSerializable(typeof(McpCancelJobOutput))]
 [JsonSerializable(typeof(McpProposeOperationOutput))]
 [JsonSerializable(typeof(McpConvergenceTargetOutput))]

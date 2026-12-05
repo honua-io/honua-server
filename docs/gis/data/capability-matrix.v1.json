@@ -18,7 +18,7 @@
     "tests/baselines/client-compat/"
   ],
   "evidenceFreshness": {
-    "anchor": "2026-11-25T18:06:46.547678Z",
+    "anchor": null,
     "maxAgeDays": 14,
     "basis": "Newest run_date across the committed client-compat envelopes; deterministic by design so the drift gate stays byte-stable (see #2897)."
   },
@@ -30,7 +30,7 @@
       "edition": "Community",
       "status": null,
       "entryCount": 441,
-      "provingTestCount": 2119,
+      "provingTestCount": 2137,
       "maturity": {
         "implemented": 439,
         "experimental": 2
@@ -139,7 +139,7 @@
       "edition": "Community",
       "status": null,
       "entryCount": 4,
-      "provingTestCount": 186,
+      "provingTestCount": 190,
       "maturity": {
         "implemented": 4
       },
@@ -856,10 +856,10 @@
       "category": "FieldOps",
       "edition": "Community",
       "status": null,
-      "entryCount": 33,
-      "provingTestCount": 116,
+      "entryCount": 39,
+      "provingTestCount": 187,
       "maturity": {
-        "implemented": 33
+        "implemented": 39
       },
       "noSurface": null,
       "cite": [],
@@ -1275,7 +1275,7 @@
       "edition": "Community",
       "status": null,
       "entryCount": 22,
-      "provingTestCount": 99,
+      "provingTestCount": 102,
       "maturity": {
         "implemented": 22
       },
@@ -1483,7 +1483,7 @@
       "edition": "Pro",
       "status": null,
       "entryCount": 9,
-      "provingTestCount": 40,
+      "provingTestCount": 42,
       "maturity": {
         "implemented": 9
       },
@@ -1690,9 +1690,9 @@
           "clientLane": "js-cesium",
           "protocol": "elevation",
           "freshness": {
-            "state": "fresh",
-            "ageDays": 0,
-            "runDate": "2026-11-25T18:00:43.161000Z"
+            "state": "unknown",
+            "ageDays": null,
+            "runDate": null
           }
         }
       ],
@@ -1744,18 +1744,18 @@
           "clientLane": "geoservices-rest-stub",
           "protocol": "featureserver",
           "freshness": {
-            "state": "stale",
-            "ageDays": 0,
-            "runDate": "2026-11-25T18:02:26.323094Z"
+            "state": "unknown",
+            "ageDays": null,
+            "runDate": null
           }
         },
         {
           "clientLane": "cli",
           "protocol": "featureserver",
           "freshness": {
-            "state": "fresh",
-            "ageDays": 1,
-            "runDate": "2026-11-23T20:16:07.831211Z"
+            "state": "unknown",
+            "ageDays": null,
+            "runDate": null
           }
         },
         {
@@ -1925,18 +1925,18 @@
           "clientLane": "geoservices-rest-stub",
           "protocol": "mapserver",
           "freshness": {
-            "state": "stale",
-            "ageDays": 0,
-            "runDate": "2026-11-25T18:02:26.420475Z"
+            "state": "unknown",
+            "ageDays": null,
+            "runDate": null
           }
         },
         {
           "clientLane": "cli",
           "protocol": "mapserver",
           "freshness": {
-            "state": "fresh",
-            "ageDays": 2,
-            "runDate": "2026-11-23T11:04:36.127067Z"
+            "state": "unknown",
+            "ageDays": null,
+            "runDate": null
           }
         },
         {
@@ -2174,7 +2174,7 @@
       "edition": "Community",
       "status": null,
       "entryCount": 20,
-      "provingTestCount": 398,
+      "provingTestCount": 413,
       "maturity": {
         "implemented": 20
       },
@@ -2195,27 +2195,27 @@
           "clientLane": "js",
           "protocol": "ogc-features",
           "freshness": {
-            "state": "stale",
-            "ageDays": 0,
-            "runDate": "2026-11-25T18:00:40.289000Z"
+            "state": "unknown",
+            "ageDays": null,
+            "runDate": null
           }
         },
         {
           "clientLane": "desktop-qgis",
           "protocol": "ogc-features",
           "freshness": {
-            "state": "stale",
-            "ageDays": 95,
-            "runDate": "2026-08-22T02:57:06.792964Z"
+            "state": "unknown",
+            "ageDays": null,
+            "runDate": null
           }
         },
         {
           "clientLane": "cli",
           "protocol": "ogc-features",
           "freshness": {
-            "state": "fresh",
-            "ageDays": 2,
-            "runDate": "2026-11-23T11:04:36.127067Z"
+            "state": "unknown",
+            "ageDays": null,
+            "runDate": null
           }
         },
         {
@@ -2254,18 +2254,18 @@
           "clientLane": "js",
           "protocol": "ogc-maps",
           "freshness": {
-            "state": "stale",
-            "ageDays": 0,
-            "runDate": "2026-11-25T18:00:39.979000Z"
+            "state": "unknown",
+            "ageDays": null,
+            "runDate": null
           }
         },
         {
           "clientLane": "js-cesium",
           "protocol": "ogc-maps",
           "freshness": {
-            "state": "stale",
-            "ageDays": 0,
-            "runDate": "2026-11-25T18:00:43.161000Z"
+            "state": "unknown",
+            "ageDays": null,
+            "runDate": null
           }
         }
       ],
@@ -2291,9 +2291,9 @@
           "clientLane": "py-owslib",
           "protocol": "ogc-api-records",
           "freshness": {
-            "state": "fresh",
-            "ageDays": 0,
-            "runDate": "2026-11-25T18:06:46.546858Z"
+            "state": "unknown",
+            "ageDays": null,
+            "runDate": null
           }
         }
       ],
@@ -2306,7 +2306,7 @@
       "edition": "Community",
       "status": null,
       "entryCount": 13,
-      "provingTestCount": 82,
+      "provingTestCount": 83,
       "maturity": {
         "implemented": 13
       },
@@ -2327,9 +2327,9 @@
           "clientLane": "js-cesium",
           "protocol": "ogc-tiles",
           "freshness": {
-            "state": "stale",
-            "ageDays": 0,
-            "runDate": "2026-11-25T18:00:43.161000Z"
+            "state": "unknown",
+            "ageDays": null,
+            "runDate": null
           }
         }
       ],
@@ -2373,9 +2373,9 @@
           "clientLane": "py-pystac",
           "protocol": "stac",
           "freshness": {
-            "state": "fresh",
-            "ageDays": 0,
-            "runDate": "2026-11-25T18:01:29.235505Z"
+            "state": "unknown",
+            "ageDays": null,
+            "runDate": null
           }
         }
       ],
@@ -2401,9 +2401,9 @@
           "clientLane": "js-cesium",
           "protocol": "quantized-mesh",
           "freshness": {
-            "state": "fresh",
-            "ageDays": 0,
-            "runDate": "2026-11-25T18:00:43.161000Z"
+            "state": "unknown",
+            "ageDays": null,
+            "runDate": null
           }
         }
       ],
@@ -2416,7 +2416,7 @@
       "edition": "Community",
       "status": null,
       "entryCount": 11,
-      "provingTestCount": 117,
+      "provingTestCount": 127,
       "maturity": {
         "implemented": 11
       },
@@ -2429,9 +2429,9 @@
           "clientLane": "js",
           "protocol": "mvt",
           "freshness": {
-            "state": "stale",
-            "ageDays": 202,
-            "runDate": "2026-05-07T14:05:52.394000Z"
+            "state": "unknown",
+            "ageDays": null,
+            "runDate": null
           }
         }
       ],
@@ -2444,7 +2444,7 @@
       "edition": "Community",
       "status": null,
       "entryCount": 2,
-      "provingTestCount": 34,
+      "provingTestCount": 35,
       "maturity": {
         "implemented": 2
       },
@@ -2517,27 +2517,27 @@
           "clientLane": "js",
           "protocol": "wfs",
           "freshness": {
-            "state": "stale",
-            "ageDays": 0,
-            "runDate": "2026-11-25T18:00:41.191000Z"
+            "state": "unknown",
+            "ageDays": null,
+            "runDate": null
           }
         },
         {
           "clientLane": "desktop-qgis",
           "protocol": "wfs",
           "freshness": {
-            "state": "stale",
-            "ageDays": 95,
-            "runDate": "2026-08-22T02:57:06.793352Z"
+            "state": "unknown",
+            "ageDays": null,
+            "runDate": null
           }
         },
         {
           "clientLane": "cli",
           "protocol": "wfs",
           "freshness": {
-            "state": "fresh",
-            "ageDays": 2,
-            "runDate": "2026-11-23T11:04:36.127067Z"
+            "state": "unknown",
+            "ageDays": null,
+            "runDate": null
           }
         }
       ],
@@ -2553,7 +2553,7 @@
       "edition": "Community",
       "status": null,
       "entryCount": 1,
-      "provingTestCount": 34,
+      "provingTestCount": 35,
       "maturity": {
         "implemented": 1
       },
@@ -2574,18 +2574,18 @@
           "clientLane": "js",
           "protocol": "wms",
           "freshness": {
-            "state": "stale",
-            "ageDays": 0,
-            "runDate": "2026-11-25T18:00:39.181000Z"
+            "state": "unknown",
+            "ageDays": null,
+            "runDate": null
           }
         },
         {
           "clientLane": "js-cesium",
           "protocol": "wms",
           "freshness": {
-            "state": "stale",
-            "ageDays": 0,
-            "runDate": "2026-11-25T18:00:43.161000Z"
+            "state": "unknown",
+            "ageDays": null,
+            "runDate": null
           }
         },
         {
@@ -2633,18 +2633,18 @@
           "clientLane": "js",
           "protocol": "wmts",
           "freshness": {
-            "state": "stale",
-            "ageDays": 0,
-            "runDate": "2026-11-25T18:00:37.501000Z"
+            "state": "unknown",
+            "ageDays": null,
+            "runDate": null
           }
         },
         {
           "clientLane": "js-cesium",
           "protocol": "wmts",
           "freshness": {
-            "state": "stale",
-            "ageDays": 0,
-            "runDate": "2026-11-25T18:00:43.161000Z"
+            "state": "unknown",
+            "ageDays": null,
+            "runDate": null
           }
         },
         {
@@ -2668,7 +2668,7 @@
       "edition": "Community",
       "status": "preview",
       "entryCount": 3,
-      "provingTestCount": 31,
+      "provingTestCount": 37,
       "maturity": {
         "preview": 3
       },
@@ -2876,7 +2876,7 @@
       "edition": "Community",
       "status": null,
       "entryCount": 6,
-      "provingTestCount": 25,
+      "provingTestCount": 26,
       "maturity": {
         "implemented": 6
       },

@@ -1,7 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Text.Json;
 using Honua.Core.Features.Admin.Abstractions;
 using Honua.Core.Features.Admin.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
@@ -21,9 +20,6 @@ namespace Honua.Server.Features.Admin;
 internal static class AdminLayerFieldConfigurationEndpoints
 {
     private const int MaxFieldAliasLength = 256;
-    private const int MaxDomainNameLength = 128;
-    private const int MaxDomainLabelLength = 256;
-    private const int MaxCodedValues = 512;
     internal const string SchemaRemovedExtensionKey = "honua:schemaRemoved";
     private static readonly JsonElement TrueJsonElement = JsonElement.Parse("true");
 
@@ -44,7 +40,7 @@ internal static class AdminLayerFieldConfigurationEndpoints
         _ = group.MapMethods(setFields.RoutePattern, setFields.Methods, HandleUpdateLayerFields)
             .WithAdminOperation(setFields.Definition)
             .AddAgentApprovalFilter(AgentApprovalFilter.AccessGrants)
-            .WithSummary("Update persisted layer field aliases, coded-value domains, and visibility");
+            .WithSummary("Update persisted layer field aliases, domains, and visibility");
 
         _ = group.MapPost("/{storageLayerId:int}/sync-schema", HandleSyncLayerSchema)
             .WithName("SyncAdminLayerSchema")
@@ -105,11 +101,12 @@ internal static class AdminLayerFieldConfigurationEndpoints
             return ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status400BadRequest, validationError);
         }
 
+        var layerFields = SchemaFieldsByName(layerResult.Resource);
         var updates = request.Fields
             .Select(field => new LayerFieldConfigurationUpdate(
                 field.Name.Trim(),
                 NormalizeAlias(field.Alias),
-                field.Domain,
+                LayerFieldDomainRules.Normalize(layerFields[field.Name.Trim()], field.Domain),
                 field.Hidden))
             .ToArray();
 
@@ -253,6 +250,9 @@ internal static class AdminLayerFieldConfigurationEndpoints
             LayerFieldConfigurationJsonContext.Default.ApiResponseLayerSyncSchemaResponse);
     }
 
+    private static Dictionary<string, MetadataV2Field> SchemaFieldsByName(MetadataV2Object resource)
+        => resource.SchemaFields.ToDictionary(field => field.Name, StringComparer.OrdinalIgnoreCase);
+
     private static string? ValidateRequest(
         int storageLayerId,
         MetadataV2Object resource,
@@ -263,7 +263,7 @@ internal static class AdminLayerFieldConfigurationEndpoints
             return "At least one field configuration update is required.";
         }
 
-        var knownFields = resource.SchemaFields.ToDictionary(field => field.Name, StringComparer.OrdinalIgnoreCase);
+        var knownFields = SchemaFieldsByName(resource);
         var primaryIdFieldName = resource.FindPrimaryIdField()?.Name;
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
@@ -295,7 +295,7 @@ internal static class AdminLayerFieldConfigurationEndpoints
                 return $"Field '{fieldName}' cannot be hidden because it is required by public protocol contracts.";
             }
 
-            var domainError = ValidateDomain(fieldName, field.Domain);
+            var domainError = LayerFieldDomainRules.Validate(layerField, field.Domain);
             if (domainError != null)
             {
                 return domainError;
@@ -310,55 +310,6 @@ internal static class AdminLayerFieldConfigurationEndpoints
            || (primaryIdFieldName is not null
                && field.Name.Equals(primaryIdFieldName, StringComparison.OrdinalIgnoreCase))
            || field.Name.Equals(FieldNames.ObjectId, StringComparison.OrdinalIgnoreCase);
-
-    private static string? ValidateDomain(string fieldName, MetadataV2FieldDomain? domain)
-    {
-        if (domain == null)
-        {
-            return null;
-        }
-
-        if (string.IsNullOrWhiteSpace(domain.Name) || domain.Name.Length > MaxDomainNameLength)
-        {
-            return $"Domain name for field '{fieldName}' must be 1 to {MaxDomainNameLength} characters.";
-        }
-
-        if (!string.Equals(domain.Type, "codedValue", StringComparison.OrdinalIgnoreCase))
-        {
-            return $"Domain for field '{fieldName}' must use type 'codedValue'.";
-        }
-
-        if (domain.CodedValues.Count == 0)
-        {
-            return $"Domain for field '{fieldName}' must include at least one coded value.";
-        }
-
-        if (domain.CodedValues.Count > MaxCodedValues)
-        {
-            return $"Domain for field '{fieldName}' must include {MaxCodedValues} coded values or fewer.";
-        }
-
-        var seenCodes = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var codedValue in domain.CodedValues)
-        {
-            if (codedValue.Code.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null)
-            {
-                return $"Domain code for field '{fieldName}' is required.";
-            }
-
-            if (string.IsNullOrWhiteSpace(codedValue.Name) || codedValue.Name.Length > MaxDomainLabelLength)
-            {
-                return $"Domain label for field '{fieldName}' must be 1 to {MaxDomainLabelLength} characters.";
-            }
-
-            if (!seenCodes.Add(codedValue.Code.GetRawText()))
-            {
-                return $"Domain code '{codedValue.Code.GetRawText()}' for field '{fieldName}' is duplicated.";
-            }
-        }
-
-        return null;
-    }
 
     private static LayerFieldConfigurationResponse BuildResponse(
         int storageLayerId,

@@ -546,7 +546,7 @@ internal sealed partial class ImageServerExportHandler
             cancellationToken: cancellationToken);
         var response = new ExportImageResponse
         {
-            Href = imageUrl,
+            Href = BaseUrlResolver.ToAbsoluteUrl(context, imageUrl),
             Width = raster.Width,
             Height = raster.Height,
             Extent = BuildExtent(raster.Extent, request.Bbox, bboxSrid, raster.Srid),
@@ -611,7 +611,7 @@ internal sealed partial class ImageServerExportHandler
 
         var response = new ExportImageResponse
         {
-            Href = imageUrl,
+            Href = BaseUrlResolver.ToAbsoluteUrl(context, imageUrl),
             Width = image.Width,
             Height = image.Height,
             Extent = BuildExtent(image.Extent, request.Bbox, bboxSrid: SpatialReferenceHelpers.TryParseSrid(request.BboxSr), image.Srid),

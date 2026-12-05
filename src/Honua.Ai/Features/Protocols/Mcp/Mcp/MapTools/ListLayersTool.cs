@@ -29,6 +29,8 @@ internal sealed class ListLayersTool : IMcpTool
 
     public string WorkflowFamily => McpTelemetry.WorkflowFamily.Results;
 
+    public McpToolSideEffectClass SideEffectClass => McpToolSideEffectClass.ReadOnly;
+
     public McpToolDescriptor Describe() => new()
     {
         Name = ToolName,

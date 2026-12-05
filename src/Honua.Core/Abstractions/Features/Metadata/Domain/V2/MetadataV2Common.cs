@@ -329,6 +329,10 @@ public sealed record MetadataV2Field : ExtensibleJsonRecord
     [JsonPropertyName("sqlType")]
     public string? SqlType { get; init; }
 
+    // The physical source-table column when its name is not one protocols can express.
+    [JsonPropertyName("sourceColumn")]
+    public string? SourceColumn { get; init; }
+
     [JsonPropertyName("extensions")]
     public IReadOnlyDictionary<string, JsonElement> Extensions { get; init; } = new Dictionary<string, JsonElement>();
 }

@@ -11,7 +11,8 @@ internal sealed class McpTokenReplayScopeResolver : ITokenReplayScopeResolver
     public bool OwnsRequest(HttpContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
-        return McpBearerAuthenticationEndpointExtensions.IsMcpTransportPath(context.Request.Path);
+        return McpBearerAuthenticationEndpointExtensions.IsMcpTransportPath(context.Request.Path)
+            || IsMcpMetadataPath(context.Request.Path);
     }
 
     public TokenReplayScope ResolveScope(HttpContext context, string? validatedTokenFingerprint)
@@ -19,6 +20,11 @@ internal sealed class McpTokenReplayScopeResolver : ITokenReplayScopeResolver
         if (!OwnsRequest(context))
         {
             return TokenReplayScope.HttpApi;
+        }
+
+        if (IsMcpMetadataPath(context.Request.Path) && validatedTokenFingerprint is not null)
+        {
+            return TokenReplayScope.MetadataDiscovery("mcp-metadata", validatedTokenFingerprint);
         }
 
         if (IsSessionlessCandidate(context.Request) && validatedTokenFingerprint is not null)
@@ -33,6 +39,10 @@ internal sealed class McpTokenReplayScopeResolver : ITokenReplayScopeResolver
         return TokenReplayScope.ContinuationSurface(continuationId is null
             ? null : BuildTokenReplayContinuationMarker(continuationId));
     }
+
+    private static bool IsMcpMetadataPath(PathString path) =>
+        path.Equals(McpProtectedResourceMetadata.RoutePath, StringComparison.OrdinalIgnoreCase)
+        || path.Equals($"{McpProtectedResourceMetadata.RoutePath}/", StringComparison.OrdinalIgnoreCase);
 
     private static bool IsSessionlessCandidate(HttpRequest request)
     {

@@ -23,7 +23,7 @@ Uploaded via `POST /api/v1/admin/import/upload` (or `upload-url`, with `preview`
 | GML | `.gml` | Geography Markup Language vector features. |
 | WKT | `.wkt` | Well-known text geometries. |
 | WKB | `.wkb` | Well-known binary geometries. |
-| CSV | `.csv` | Needs lon/lat columns or a WKT geometry column. WKT geometry preserves XY, Z and M ordinates on import and bulk export. Bulk, OGC API Features and WFS CSV output share null/empty string escaping. |
+| CSV | `.csv`, `.tsv`, `.txt` | Needs lon/lat columns or a WKT geometry column; without sourceSrid, longitude/latitude values are read as WGS 84 with a warning. The delimiter is detected, or taken from an Excel `sep=` first line. WKT geometry preserves XY, Z and M ordinates on import and bulk export. Bulk, OGC API Features and WFS CSV output share null/empty string escaping. |
 | FlatGeobuf | `.fgb` | Compact binary format. |
 | File Geodatabase | `.gdb.zip` | Zipped File Geodatabase (`.gdb`) directory. |
 | GeoParquet | `.parquet`, `.geoparquet` | GeoParquet 1.0.0/1.1.0, one WKB geometry column, planar edges; null-geometry rows retain attributes. CRS validation and outstanding nested/epoch/dimension fidelity work are described in the [input contract](../guides/publish/import-files.md#geoparquet-input-contract). |
@@ -39,11 +39,12 @@ CSV preserves quoted empty strings (`""`) and whitespace-only attribute values. 
 | Limit | Default | Variable |
 | --- | --- | --- |
 | Preview | 10 MiB | `Limits__Imports__MaxPreviewSize` |
-| Synchronous import | 50 MiB | `Limits__Imports__MaxSyncImportSize` |
-| Any import (async job) | 500 MiB | `Limits__Imports__MaxImportSize` |
+| Upload or URL import run in the request | 10 MiB | `Import__Limits__BackgroundJobThresholdBytes` |
+| Any upload or URL import | 500 MiB | `Limits__Imports__MaxImportSize` |
+| GeoServices JSON and WKB files (parsed whole in memory) | 100 MiB | `Import__Limits__MaxMemoryBytes` |
 | Preview feature count | 100 | `Limits__Imports__MaxPreviewFeatures` |
 
-Files above the synchronous threshold run as background jobs (`/api/v1/admin/import/jobs`).
+Files above the in-request threshold return `202 Accepted` and run as background jobs (`/api/v1/admin/import/jobs`). A file above a size limit is refused with `413` naming the limit before any job is queued.
 
 ## Raster import formats
 
@@ -98,7 +99,7 @@ FlatGeobuf responses include a readable header even when no rows match. The head
 | GML 3.2 | Default (`application/gml+xml; version=3.2`); the only format for the `GetFeatureById` stored query. |
 | GeoJSON | `application/geo+json`. |
 | JSON | `application/json`. |
-| CSV | `text/csv` (or `csv`). Uses shared CSV escaping: null is an unquoted blank; an empty string is `""`. |
+| CSV | `.csv`, `.tsv`, `.txt` | Needs lon/lat columns or a WKT geometry column; without sourceSrid, longitude/latitude values are read as WGS 84 with a warning. The delimiter is detected, or taken from an Excel `sep=` first line. WKT geometry preserves XY, Z and M ordinates on import and bulk export. Bulk, OGC API Features and WFS CSV output share null/empty string escaping. |
 
 ### OData v4 (`/odata`)
 
@@ -145,6 +146,33 @@ See the protocol pages for parameters: [vector tiles](protocols/vector-tiles.md)
 ### gRPC
 
 `geospatial.v1.FeatureService` streams protobuf-encoded features; see the [gRPC reference](protocols/grpc.md).
+
+## Characters an output format cannot carry
+
+A stored text value can hold characters that a format has no way to write. Every output replaces each such character with U+FFFD (the replacement character), keeps the rest of the value, and stays valid:
+
+- XML outputs (GML 2, 3.1 and 3.2, WFS responses, KML, capabilities documents, ISO 19139 and 19115-3 metadata) replace every character XML 1.0 cannot carry: control characters other than tab, line feed and carriage return, unpaired surrogates, U+FFFE and U+FFFF.
+- CSV, Shapefile (DBF) and GeoPackage outputs replace NUL and unpaired surrogates.
+- JSON outputs write NUL as `\u0000` and replace unpaired surrogates.
+
+## Statistics over numbers that are not finite
+
+FeatureServer `outStatistics` (with or without `groupByFieldsForStatistics`), OGC API Features `aggregate` and OData `$apply` leave NaN and infinite values in Float, Double and Decimal fields out of statistics, the same way they leave out NULL: `count` does not count them, and a group that holds only such values reports a count of 0 and null for the other statistics. FeatureServer and OGC API Features compute these statistics as exact numerics in the database and report each result as a double, so a sum carries no binary rounding and very large `numeric` values do not overflow. OData `$apply` computes them in double precision.
+
+## Rows with an empty or missing geometry
+
+Every output serves a row whose geometry is NULL or empty (for example `POINT EMPTY`); the row is never dropped and never fails the response. An empty geometry is written the way the format writes a missing one: no geometry element in GML and KML, a null geometry in JSON, GeoJSON and gRPC, and a Null Shape record in Shapefile.
+
+The one exception is `f=geobuf`: the PostGIS encoder leaves out a row whose geometry is NULL, so a geobuf response carries only the rows that have a geometry (an empty geometry is kept).
+
+## Values a format has no type for
+
+A binary format writes a value its column type cannot hold as text instead of failing the response:
+
+- A date or timestamp outside the range the format can carry (`infinity`, year 10000, a BC date) keeps the database's text. A reader that parses dates strictly (for example GDAL) may read that value as empty.
+- An array or JSON value in a column without a JSON type is written as its JSON text.
+
+Shapefile export writes a layer without geometry as its attribute table (`.dbf`) alone. When some rows carry Z, every row is written with Z, and rows without Z get Z = 0. A value or a column count the DBF cannot hold (a number wider than the numeric field, more than 255 columns) refuses the export with HTTP 400 and a message naming the field or the limit; a background export job reports the same message as its failure reason.
 
 ## Related pages
 

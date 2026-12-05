@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import sys
+import tempfile
 from pathlib import Path
 
 from shard_capacity_partition import expected_rank
@@ -744,24 +746,40 @@ test_method_partition_rejects_unresolved_runnable_methods()
 test_gp_nas_partition_preserves_every_runnable_method_and_budget()
 
 
-def test_soap_packing_preserves_filters_paths_and_execution_contract() -> None:
-    contract = json.loads((SCRIPT.parent / "fixtures/soap-packing-contract.json").read_text())
-    originals = contract["originalShards"]
-    config = json.loads((REPOSITORY_ROOT / ".github/ci-shards.json").read_text())
-    packed = next(s for s in config["shards"] if s["name"] == originals[0]["name"])
-    assert originals[1]["name"] not in {s["name"] for s in config["shards"]}
+def _assert_packed_shard_contract(config: dict, originals: list[dict], estimates: dict) -> None:
+    by_name = {s["name"]: s for s in config["shards"]}
+    packed = by_name[originals[0]["name"]]
+    for absorbed in originals[1:]:
+        assert absorbed["name"] not in by_name
     assert packed["filter"] == "|".join(f"({s['filter']})" for s in originals)
     assert set(packed["paths"]) == {path for s in originals for path in s["paths"]}
-    estimates = contract["estimatedRanks"]["ranks"]
-    assert estimates[packed["name"]] == sum(s["dispatch_rank"] for s in originals)
+    assert estimates[packed["name"]] == round(sum(s["dispatch_rank"] for s in originals), 1)
     assert packed["dispatch_rank"] == expected_rank(packed["name"], 0, estimates)
     for original in originals:
         for key in ("csproj", "timeout_minutes", "test_timeout_minutes", "max_cpu_count",
                     "upload_operator_eval_report", "upload_odata_evidence"):
-            assert packed[key] == original[key], key
+            assert packed.get(key) == original.get(key), (packed["name"], key)
+
+
+def test_soap_packing_preserves_filters_paths_and_execution_contract() -> None:
+    contract = json.loads((SCRIPT.parent / "fixtures/soap-packing-contract.json").read_text())
+    config = json.loads((REPOSITORY_ROOT / ".github/ci-shards.json").read_text())
+    _assert_packed_shard_contract(config, contract["originalShards"], contract["estimatedRanks"]["ranks"])
 
 
 test_soap_packing_preserves_filters_paths_and_execution_contract()
+
+
+def test_same_project_packing_preserves_filters_paths_and_execution_contract() -> None:
+    contract = json.loads((SCRIPT.parent / "fixtures/same-project-packing-contract.json").read_text())
+    config = json.loads((REPOSITORY_ROOT / ".github/ci-shards.json").read_text())
+    estimates = contract["estimatedRanks"]["ranks"]
+    for group in contract["groups"]:
+        assert group["packedName"] == group["originalShards"][0]["name"]
+        _assert_packed_shard_contract(config, group["originalShards"], estimates)
+
+
+test_same_project_packing_preserves_filters_paths_and_execution_contract()
 
 
 
@@ -886,3 +904,35 @@ def test_admin_auth_capacity_split_preserves_methods_paths_and_budgets() -> None
 
 
 test_admin_auth_capacity_split_preserves_methods_paths_and_budgets()
+
+
+def run_main_against(shards: list[dict], classes: dict[str, dict]) -> int:
+    real_config, real_enumerate, real_argv = MODULE.CONFIG_FILE, MODULE.enumerate_classes, sys.argv
+    with tempfile.TemporaryDirectory() as directory:
+        config = Path(directory) / "ci-shards.json"
+        config.write_text(json.dumps({"shards": shards}), encoding="utf-8")
+        MODULE.CONFIG_FILE = config
+        MODULE.enumerate_classes = lambda: classes
+        sys.argv = [str(SCRIPT)]
+        try:
+            return MODULE.main()
+        finally:
+            MODULE.CONFIG_FILE, MODULE.enumerate_classes, sys.argv = real_config, real_enumerate, real_argv
+
+
+def inventory_with_fqn(*entries: tuple[str, str, tuple[str, ...]]) -> dict[str, dict]:
+    classes = inventory(*entries)
+    for fqn, entry in classes.items():
+        entry.update(fqn=fqn, unresolved_methods=False)
+    return classes
+
+
+def test_a_test_class_no_shard_claims_fails_the_guard() -> None:
+    shards = [{"name": "Claimed", "csproj": KNOWN, "filter": "FullyQualifiedName~Ns.ClaimedTests"}]
+    claimed = ("Ns.ClaimedTests", KNOWN, ("Runs",))
+    assert run_main_against(shards, inventory_with_fqn(claimed)) == 0
+    unclaimed = ("Ns.NewlyAddedTests", KNOWN, ("NeverRuns",))
+    assert run_main_against(shards, inventory_with_fqn(claimed, unclaimed)) == 1
+
+
+test_a_test_class_no_shard_claims_fails_the_guard()

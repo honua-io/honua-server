@@ -12,7 +12,8 @@ internal enum OperationApprovalDenialReason
 {
     HumanSessionRequired,
     EvidenceInvalid,
-    CurrentAuthority
+    CurrentAuthority,
+    SecondApproverRequired
 }
 
 internal enum OperationApprovalDecision
@@ -21,9 +22,34 @@ internal enum OperationApprovalDecision
     Reject
 }
 
+// What was refused: an agent proposal, or a deploy or coordinated-release workflow approved directly.
+internal sealed record OperationApprovalDenialSubject
+{
+    public required string ResourceType { get; init; }
+    public required string ResourceId { get; init; }
+    public required string Kind { get; init; }
+    public required string CorrelationId { get; init; }
+
+    public static OperationApprovalDenialSubject For(OperationProposal proposal) => new()
+    {
+        ResourceType = "operation_proposal",
+        ResourceId = proposal.ProposalId,
+        Kind = Enum.IsDefined(proposal.Kind) ? proposal.Kind.ToString() : "Unknown",
+        CorrelationId = proposal.Audit.CorrelationId ?? proposal.ProposalId,
+    };
+
+    public static OperationApprovalDenialSubject For(WorkflowOperationRecord workflow) => new()
+    {
+        ResourceType = "workflow_operation",
+        ResourceId = workflow.OperationId,
+        Kind = Enum.IsDefined(workflow.Kind) ? workflow.Kind.ToString() : "Unknown",
+        CorrelationId = workflow.Audit.CorrelationId ?? workflow.OperationId,
+    };
+}
+
 internal readonly record struct OperationApprovalDenial
 {
-    public required OperationProposal Proposal { get; init; }
+    public required OperationApprovalDenialSubject Subject { get; init; }
     public required string Actor { get; init; }
     public required OperationApprovalDenialReason Reason { get; init; }
     public required OperationApprovalDecision Decision { get; init; }
@@ -33,16 +59,22 @@ internal static class OperationApprovalDenialRecorder
 {
     internal const string UnavailableMessage = "The approval decision audit is unavailable.";
 
+    public static OperationApprovalDenialReason HumanApprovalReason(Exception exception)
+        => exception is SecondApproverRequiredException
+            ? OperationApprovalDenialReason.SecondApproverRequired
+            : OperationApprovalDenialReason.HumanSessionRequired;
+
     public static async Task RecordAsync(
         IServiceScopeFactory scopeFactory,
         OperationApprovalDenial denial,
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var (proposal, actor, reason, decision) = (denial.Proposal, denial.Actor, denial.Reason, denial.Decision);
+        var (subject, actor, reason, decision) = (denial.Subject, denial.Actor, denial.Reason, denial.Decision);
         var reasonCode = reason switch
         {
             OperationApprovalDenialReason.HumanSessionRequired => "human_session_required",
+            OperationApprovalDenialReason.SecondApproverRequired => "second_approver_required",
             OperationApprovalDenialReason.EvidenceInvalid => "evidence_invalid",
             OperationApprovalDenialReason.CurrentAuthority => "current_authority",
             _ => throw new ArgumentOutOfRangeException(nameof(denial), reason, "Unknown approval denial reason.")
@@ -53,7 +85,6 @@ internal static class OperationApprovalDenialRecorder
             OperationApprovalDecision.Reject => "reject",
             _ => throw new ArgumentOutOfRangeException(nameof(denial), decision, "Unknown approval decision.")
         };
-        var kind = Enum.IsDefined(proposal.Kind) ? proposal.Kind.ToString() : "Unknown";
         try
         {
             await using var scope = scopeFactory.CreateAsyncScope();
@@ -67,12 +98,12 @@ internal static class OperationApprovalDenialRecorder
                 Actor = actor,
                 ActorType = AuditActorType.UserId,
                 ActorAgent = context is null ? null : AuditContextResolver.ResolveAgent(context),
-                ResourceType = "operation_proposal",
-                ResourceId = proposal.ProposalId,
+                ResourceType = subject.ResourceType,
+                ResourceId = subject.ResourceId,
                 Action = "operation.approval_denied",
                 Outcome = AuditOutcome.Denied,
-                CorrelationId = proposal.Audit.CorrelationId ?? proposal.ProposalId,
-                Details = "{\"kind\":\"" + kind + "\",\"reason\":\"" + reasonCode
+                CorrelationId = subject.CorrelationId,
+                Details = "{\"kind\":\"" + subject.Kind + "\",\"reason\":\"" + reasonCode
                     + "\",\"decision\":\"" + decisionCode + "\"}"
             }, cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();

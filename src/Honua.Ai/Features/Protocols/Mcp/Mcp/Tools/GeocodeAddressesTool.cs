@@ -32,6 +32,8 @@ internal sealed class GeocodeAddressesTool : IMcpTool
 
     public string WorkflowFamily => McpTelemetry.WorkflowFamily.Execution;
 
+    public McpToolSideEffectClass SideEffectClass => McpToolSideEffectClass.ReadOnly;
+
     public McpToolDescriptor Describe() => new()
     {
         Name = ToolName,

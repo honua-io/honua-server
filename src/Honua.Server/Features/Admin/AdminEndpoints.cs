@@ -187,7 +187,10 @@ internal static class AdminEndpoints
 
             var response = new TableDiscoveryResponse
             {
-                Tables = tables
+                Tables = tables,
+                HiddenSchemas = await tableDiscoveryService.DiscoverHiddenSpatialSchemasAsync(
+                    connectionString,
+                    context.RequestAborted)
             };
 
             AdminLog.TableDiscoverySuccessful(logger, tables.Count, id);
@@ -209,6 +212,15 @@ internal static class AdminEndpoints
 
     private static IResult CreateTableDiscoveryProblem(HttpContext context, Exception exception)
     {
+        if (exception is DataConnectionInactiveException)
+        {
+            return ProblemDetailsHelpers.CreateAdminProblem(
+                context,
+                StatusCodes.Status503ServiceUnavailable,
+                "Data connection inactive",
+                DataConnectionInactiveException.ClientMessage);
+        }
+
         if (exception is ServiceUnavailableException)
         {
             return ProblemDetailsHelpers.CreateAdminProblem(

@@ -12,6 +12,7 @@ using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Import.TileCachePackage;
+using Honua.Server.Tests.Features.Admin;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Extensions;
@@ -146,6 +147,37 @@ public sealed class TileCachePackageEndpointTests : IAsyncLifetime
         await tileResponse.AssertGeoServicesErrorAsync(404, allowEmpty: true);
     }
 
+    [IntegrationTheory]
+    [Endpoint("GET /tiles/imported/{tileCacheId}")]
+    [Endpoint("GET /tiles/imported/{tileCacheId}/{z}/{x}/{y}")]
+    [InlineData(ReadRestriction.RowFilter)]
+    [InlineData(ReadRestriction.FieldMask)]
+    public async Task ImportedTileCache_CallerReadPolicyRestrictsLayer_IsNotServed(ReadRestriction restriction)
+    {
+        var tileBytes = Encoding.ASCII.GetBytes("RESTRICTED-LAYER-TILE");
+        var package = BuildCompactV2Package(tiles: [(2, 5, tileBytes)], level: 3);
+        using var content = new ByteArrayContent(package);
+        content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
+        var resource = _fixture.GetCurrentV2GraphSnapshot().Index.ResourcesByStorageLayerId[WebAppFixture.TestLayerId];
+        using var admin = _fixture.CreateAdminClient();
+        var importResponse = await admin.PostAsync(
+            $"/api/v1/admin/import/tile-package?tilesetId={Uri.EscapeDataString(resource.Metadata.Id)}&fileName=restricted.tpkx", content);
+        importResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+        using var importDoc = JsonDocument.Parse(await importResponse.Content.ReadAsStringAsync());
+        var tileCacheId = importDoc.RootElement.GetProperty("tileCacheId").GetString();
+
+        await using (await CallerReadPolicy.RestrictAsync(_fixture.Services, resource.Metadata.Name, restriction))
+        {
+            await (await admin.GetAsync($"/tiles/imported/{tileCacheId}")).AssertGeoServicesErrorAsync(404);
+            var refused = await admin.GetAsync($"/tiles/imported/{tileCacheId}/3/5/2");
+            await refused.AssertGeoServicesErrorAsync(404, allowEmpty: true);
+        }
+
+        var served = await admin.GetAsync($"/tiles/imported/{tileCacheId}/3/5/2");
+        served.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await served.Content.ReadAsByteArrayAsync()).Should().Equal(tileBytes);
+    }
+
     [IntegrationTest]
     [Endpoint("GET /tiles/imported/{tileCacheId}")]
     public async Task GetImportedTileSet_UnknownCache_ReturnsNotFound()
@@ -154,11 +186,13 @@ public sealed class TileCachePackageEndpointTests : IAsyncLifetime
         await response.AssertGeoServicesErrorAsync(404);
     }
 
-    private async Task<string> PublishedLayerResourceIdAsync()
+    private Task<string> PublishedLayerResourceIdAsync() => PublishedLayerResourceIdAsync(_fixture);
+
+    internal static async Task<string> PublishedLayerResourceIdAsync(WebAppFixture fixture)
     {
         // A numeric collection id is a service-local layer index and is shared across
         // services, so bind by the resource id, which names exactly one layer.
-        var graphProvider = _fixture.Services.GetRequiredService<IMetadataV2GraphProvider>();
+        var graphProvider = fixture.Services.GetRequiredService<IMetadataV2GraphProvider>();
         var snapshot = await graphProvider.GetCurrentAsync();
         var resourceId = snapshot.Graph.Resources
             .Select(resource => resource.Metadata.Id)
@@ -167,7 +201,7 @@ public sealed class TileCachePackageEndpointTests : IAsyncLifetime
         return resourceId!;
     }
 
-    private static byte[] BuildCompactV2Package((int Row, int Col, byte[] Bytes)[] tiles, int level)
+    internal static byte[] BuildCompactV2Package((int Row, int Col, byte[] Bytes)[] tiles, int level)
     {
         using var buffer = new MemoryStream();
         using (var archive = new ZipArchive(buffer, ZipArchiveMode.Create, leaveOpen: true))

@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.7@sha256:a57df69d0ea827fb7266491f2813635de6f17269be881f696fbfdf2d83dda33e
-# Default rc.2 serving image: chiseled JIT runtime and PostGIS-only database stores.
-# Native AOT remains available separately through docker/Dockerfile.aot.
+# Chiseled JIT serving image variant (-jit / -full); PostGIS-only by default, additional stores via HONUA_STORE_PROFILE=full.
+# The default published serving image is Native AOT (docker/Dockerfile.aot).
 # Enhanced security: minimal attack surface, non-root user, read-only filesystem
 
 # Base images are digest-pinned for reproducible builds and supply-chain integrity.
@@ -107,7 +107,7 @@ RUN --mount=type=cache,target=/root/.nuget/packages \
 # Copy source code
 COPY . .
 
-# Build application (disable AOT for default image).
+# Build application (JIT variant; Native AOT default is built by docker/Dockerfile.aot).
 # SC2086 suppression rationale: EXTRA_MSBUILD_ARGS holds multiple MSBuild flags that must
 # word-split into separate `-p:` arguments. Quoting collapses them into a single (invalid) argument.
 ARG CONFIGURATION=Release

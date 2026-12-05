@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.ComponentModel.DataAnnotations;
+using Honua.Server.Features.Infrastructure.Validation;
 using Honua.Core.Features.Collaboration.Operations;
 using Honua.Infrastructure.Models;
 using Honua.Server.Features.Collaboration.Checkpoints;
@@ -295,7 +296,7 @@ internal static class SavedMapOperationEndpoints
     private static bool TryValidate(SavedMapOperationAppendApiRequest request, out string error)
     {
         var results = new List<ValidationResult>();
-        if (Validator.TryValidateObject(request, new ValidationContext(request), results, validateAllProperties: true))
+        if (TrimSafeDataAnnotationValidator.TryValidate(request, results))
         {
             error = string.Empty;
             return true;

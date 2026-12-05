@@ -62,6 +62,7 @@ DELETE /api/v{version:apiVersion}/console/content/{id}/open-data/stac
 DELETE /api/v{version:apiVersion}/console/content/{id}/share/link/{tokenId}
 DELETE /api/v{version:apiVersion}/console/workflow-publications/{publicationId}
 DELETE /api/v{version:apiVersion}/streaming/conformance/runs/{runId}
+DELETE /mcp
 DELETE /ogc/styles/{styleId}
 DELETE /sta/v1.1/Datastreams({id:long})
 DELETE /sta/v1.1/FeaturesOfInterest({id:long})
@@ -185,6 +186,7 @@ POST /api/v{version:apiVersion}/admin/import/ogc/coverages/import
 POST /api/v{version:apiVersion}/admin/import/preview
 POST /api/v{version:apiVersion}/admin/import/preview-url
 POST /api/v{version:apiVersion}/admin/import/raster/
+POST /api/v{version:apiVersion}/admin/import/reports/{reportId}/acknowledge
 POST /api/v{version:apiVersion}/admin/import/scan
 POST /api/v{version:apiVersion}/admin/import/tile-package/
 POST /api/v{version:apiVersion}/admin/import/toolbox/translation/validate
@@ -310,6 +312,7 @@ POST /api/v{version:apiVersion}/temporal/services/{serviceId}/layers/{layerId:in
 POST /geospatial.v1.SpecService/ApplySpec
 POST /geospatial.v1.SpecService/CancelApply
 POST /geospatial.v1.SpecService/PlanSpec
+POST /mcp
 POST /ogc/styles/
 POST /sharing/rest/oauth2/introspect
 POST /sta/v1.1/Datastreams

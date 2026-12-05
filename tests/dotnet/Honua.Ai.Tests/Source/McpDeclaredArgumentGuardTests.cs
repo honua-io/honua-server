@@ -112,6 +112,8 @@ public sealed class McpDeclaredArgumentGuardTests
 
         public string Name => ToolName;
 
+        public McpToolSideEffectClass SideEffectClass => McpToolSideEffectClass.ReadOnly;
+
         public string WorkflowFamily => McpTelemetry.WorkflowFamily.Results;
 
         public McpToolDescriptor Describe() =>

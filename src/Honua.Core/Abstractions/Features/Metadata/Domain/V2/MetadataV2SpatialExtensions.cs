@@ -11,6 +11,13 @@ public static class MetadataV2SpatialExtensions
         return resource.Spatial?.SpatialReference?.ResolveSrid();
     }
 
+    // The SRID of the stored geometry column, which predicates compare against.
+    public static int? ReadStorageSrid(this MetadataV2Object resource)
+    {
+        ArgumentNullException.ThrowIfNull(resource);
+        return resource.Spatial?.StorageCrs?.ResolveSrid() ?? resource.ReadSrid();
+    }
+
     public static MetadataV2Bbox? ReadBbox(this MetadataV2Object resource)
     {
         ArgumentNullException.ThrowIfNull(resource);
@@ -94,6 +101,14 @@ public static class MetadataV2SpatialExtensions
         }
         return null;
     }
+
+    // Only a declared primary id counts: legacy metadata without roles may name a source attribute id or objectid.
+    public static MetadataV2Field? FindDeclaredIntegerPrimaryIdField(this MetadataV2Object resource)
+        => resource.FindPrimaryIdField() is { } field && field.IsDeclaredIntegerPrimaryId() ? field : null;
+
+    public static bool IsDeclaredIntegerPrimaryId(this MetadataV2Field field)
+        => field.Type is MetadataV2FieldType.Integer or MetadataV2FieldType.BigInteger
+           && field.SemanticRoles.Contains("id.primary", StringComparer.OrdinalIgnoreCase);
 }
 
 public readonly record struct MetadataV2TemporalFields(string? StartTimeField, string? EndTimeField, string? TrackIdField);

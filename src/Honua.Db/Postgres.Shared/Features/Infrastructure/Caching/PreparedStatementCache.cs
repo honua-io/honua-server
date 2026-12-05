@@ -25,6 +25,7 @@ internal sealed partial class PreparedStatementCache : IPreparedStatementCacheSt
     private readonly ConcurrentDictionary<int, byte> _subscribedConnections = new();
     private readonly ConcurrentDictionary<string, ConnectionPreparePolicy> _connectionPolicies = new(StringComparer.Ordinal);
     private readonly Timer _cleanupTimer;
+    private long _planInvalidationHeals;
     private volatile bool _disposed;
 
     private enum ConnectionPreparePolicy
@@ -274,11 +275,15 @@ internal sealed partial class PreparedStatementCache : IPreparedStatementCacheSt
 
             // Pass metrics so configureParameters is invoked exactly once and parameter
             // distributions are recorded from the same invocation that applies values.
-            var cachedClone = await CreatePreparedExecutionCommandAsync(
-                cached,
-                connection,
-                configureParameters,
-                metrics,
+            var cachedClone = await TryCreatePreparedExecutionCommandAsync(
+                new PreparedCommandCloneRequest
+                {
+                    CachedStatement = cached,
+                    Connection = connection,
+                    ConfigureParameters = configureParameters,
+                    Metrics = metrics,
+                    Operation = "prepare_cache_hit"
+                },
                 cancellationToken).ConfigureAwait(false);
 
             if (cachedClone != null)
@@ -387,11 +392,14 @@ internal sealed partial class PreparedStatementCache : IPreparedStatementCacheSt
         {
             existing.LastUsed = DateTime.UtcNow;
             existing.IncrementHitCount();
-            var cachedClone = await CreatePreparedExecutionCommandAsync(
-                existing,
-                connection,
-                configureParameters,
-                metrics: null,
+            var cachedClone = await TryCreatePreparedExecutionCommandAsync(
+                new PreparedCommandCloneRequest
+                {
+                    CachedStatement = existing,
+                    Connection = connection,
+                    ConfigureParameters = configureParameters,
+                    Operation = "prepare_priority_hit"
+                },
                 cancellationToken).ConfigureAwait(false);
 
             if (cachedClone != null)
@@ -456,7 +464,8 @@ internal sealed partial class PreparedStatementCache : IPreparedStatementCacheSt
             TotalStatements = _executionCounts.Count,
             CacheHits = totalHits,
             CacheMisses = Math.Max(0, totalCachedEligibleExecutions - totalHits),
-            PreparedStatements = _cache.Count
+            PreparedStatements = _cache.Count,
+            PlanInvalidationHeals = Volatile.Read(ref _planInvalidationHeals)
         };
     }
 
@@ -718,7 +727,7 @@ internal sealed partial class PreparedStatementCache : IPreparedStatementCacheSt
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static int GetConnectionId(NpgsqlConnection connection)
+    internal static int GetConnectionId(NpgsqlConnection connection)
     {
         try
         {

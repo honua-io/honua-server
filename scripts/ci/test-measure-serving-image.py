@@ -215,6 +215,31 @@ class ServingImageMeasurementTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Honua.MySql.dll'):
             self.measurement.verify_files(files, 'full')
 
+    def test_serving_images_reject_proprietary_oracle_assemblies(self):
+        for profile in ('postgis', 'full'):
+            for oracle_file in ('Oracle.ManagedDataAccess.dll', 'Honua.Oracle.dll'):
+                with self.subTest(profile=profile, file=oracle_file):
+                    files = {name: 1 for name in self.measurement.FORMAT_FILES}
+                    if profile == 'full':
+                        files.update({'app/' + name: 1 for name in self.measurement.STORE_FILES})
+                    files['app/' + oracle_file] = 20
+                    with self.assertRaisesRegex(ValueError, oracle_file):
+                        self.measurement.verify_files(files, profile)
+
+    def test_serving_images_reject_proprietary_oracle_build_inputs(self):
+        for profile in ('postgis', 'full'):
+            with self.subTest(profile=profile, compilation='jit'):
+                evidence = {'assets': {'targets': {}}, 'responses': [], 'compilation': 'jit',
+                            'deps': {'targets': {'net11.0': {'Oracle.ManagedDataAccess.Core/23.9.1': {
+                                'runtime': {'Oracle.ManagedDataAccess.dll': {}}}}}}}
+                with self.assertRaisesRegex(ValueError, 'Oracle.ManagedDataAccess.dll'):
+                    self.measurement.verify_build_inputs(evidence, profile)
+            with self.subTest(profile=profile, compilation='aot'):
+                evidence = {'assets': {'targets': {}}, 'responses': ['Honua.Server.dll\n-r:/app/Honua.Oracle.dll'],
+                            'compilation': 'aot'}
+                with self.assertRaisesRegex(ValueError, 'Honua.Oracle.dll'):
+                    self.measurement.verify_build_inputs(evidence, profile)
+
     def test_image_rejects_a_runtime_shell(self):
         files = {name: 1 for name in self.measurement.FORMAT_FILES}
         files['usr/bin/dash'] = 30

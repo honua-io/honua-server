@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Immutable;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
@@ -102,8 +103,9 @@ internal static class CollectionEndpoints
             var baseUrl = BaseUrlResolver.GetBaseUrl(context);
             var stacBase = $"{baseUrl}/stac";
 
-            var visible = await StacV2Lookups.ResolveVisibleStacPublicationsAsync(context, cancellationToken)
-                .ConfigureAwait(false);
+            var visible = await WithCallerSchemasAsync(context,
+                await StacV2Lookups.ResolveVisibleStacPublicationsAsync(context, cancellationToken).ConfigureAwait(false),
+                cancellationToken).ConfigureAwait(false);
 
             var result = await MetadataDocumentByteCache.GetOrBuildJsonAsync(
                 context,
@@ -171,8 +173,15 @@ internal static class CollectionEndpoints
         {
             var cancellationToken = TimeoutTokenHelper.GetTimeoutAwareCancellationToken(context);
 
-            var resolved = await StacV2Lookups.ResolveStacPublicationAsync(
+            var resolution = await StacV2Lookups.ResolveStacPublicationResultAsync(
                 context, collectionId, cancellationToken).ConfigureAwait(false);
+            if (resolution.AmbiguityError is not null)
+            {
+                StacTelemetry.SetFailed(activity, "collection_ambiguous");
+                return StandardErrorHelpers.CreateConflict(context, resolution.AmbiguityError);
+            }
+
+            var resolved = resolution.Publication;
             if (resolved is null)
             {
                 StacTelemetry.SetFailed(activity, "collection_not_found");
@@ -190,7 +199,7 @@ internal static class CollectionEndpoints
             }
 
             var baseUrl = BaseUrlResolver.GetBaseUrl(context);
-            var resolvedEntry = resolved.Value;
+            var resolvedEntry = await WithCallerSchemaAsync(context, resolved.Value, cancellationToken).ConfigureAwait(false);
             var cacheKey = StacCollectionsCacheHelper.BuildCollectionKey(baseUrl, resolvedEntry);
             var result = await MetadataDocumentByteCache.GetOrBuildJsonAsync(
                 context,
@@ -212,6 +221,10 @@ internal static class CollectionEndpoints
         {
             StacTelemetry.RecordException(activity, ex);
             throw;
+        }
+        catch (ResourceAccessDeniedException ex)
+        {
+            return StandardErrorHelpers.CreateFromException(context, ex);
         }
         // Endpoint boundary: catch-all is intentional here, telemetry-recorded and logged below.
         catch (Exception ex) when (ex is not OutOfMemoryException)
@@ -271,9 +284,14 @@ internal static class CollectionEndpoints
         {
             var cancellationToken = TimeoutTokenHelper.GetTimeoutAwareCancellationToken(context);
 
-            var resolved = await StacV2Lookups.ResolveStacPublicationAsync(
+            var resolution = await StacV2Lookups.ResolveStacPublicationResultAsync(
                 context, collectionId, cancellationToken).ConfigureAwait(false);
+            if (resolution.AmbiguityError is not null)
+            {
+                return StandardErrorHelpers.CreateConflict(context, resolution.AmbiguityError);
+            }
 
+            var resolved = resolution.Publication;
             if (resolved is null)
             {
                 StacLog.CollectionNotFound(logger, collectionId);
@@ -294,7 +312,8 @@ internal static class CollectionEndpoints
             var escapedCollectionId = Uri.EscapeDataString(collectionId);
             var queryablesId = $"{baseUrl}/stac/collections/{escapedCollectionId}/queryables";
 
-            var schema = BuildCollectionQueryablesSchema(resolved.Value.Resource, queryablesId);
+            var callerEntry = await WithCallerSchemaAsync(context, resolved.Value, cancellationToken).ConfigureAwait(false);
+            var schema = BuildCollectionQueryablesSchema(callerEntry.Resource, queryablesId);
 
             return Results.Json(schema, StacJsonContext.Default.QueryablesSchema, MediaTypes.SchemaJson);
         }
@@ -303,6 +322,10 @@ internal static class CollectionEndpoints
         {
             throw;
         }
+        catch (ResourceAccessDeniedException ex)
+        {
+            return StandardErrorHelpers.CreateFromException(context, ex);
+        }
         // Endpoint boundary: catch-all is intentional here, already logged below.
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -310,6 +333,31 @@ internal static class CollectionEndpoints
             return StandardErrorHelpers.CreateInternalServerError(
                 context, "An error occurred while retrieving the STAC collection queryables.");
         }
+    }
+
+    // Collections are built from the caller's view of each resource, so a masked field's values never reach them.
+    private static async Task<StacV2Lookups.ResolvedStacPublication> WithCallerSchemaAsync(
+        HttpContext context, StacV2Lookups.ResolvedStacPublication entry, CancellationToken cancellationToken)
+        => entry with
+        {
+            Resource = await Honua.Infrastructure.Authentication.CallerVisibleSchema
+                .HideMaskedFieldsAsync(context, entry.Resource, cancellationToken).ConfigureAwait(false),
+        };
+
+    private static async Task<StacV2Lookups.ResolvedStacPublication[]> WithCallerSchemasAsync(
+        HttpContext context, StacV2Lookups.ResolvedStacPublication[] entries, CancellationToken cancellationToken)
+    {
+        var callerEntries = new List<StacV2Lookups.ResolvedStacPublication>(entries.Length);
+        foreach (var entry in entries)
+        {
+            if (await Honua.Infrastructure.Authentication.CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync(
+                    context, entry.Resource, cancellationToken).ConfigureAwait(false) is { } callerResource)
+            {
+                callerEntries.Add(entry with { Resource = callerResource });
+            }
+        }
+
+        return [.. callerEntries];
     }
 
     private sealed class StacCollectionsBuildArgs

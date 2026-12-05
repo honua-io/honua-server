@@ -54,7 +54,7 @@ internal static class CogArtifactEndpoints
     {
         if (request is null || request.LayerId < 0)
         {
-            return StandardErrorHelpers.CreateBadRequest(context, "layerId must be a non-negative publication layer index.");
+            return StandardErrorHelpers.CreateBadRequest(context, "layerId must be a non-negative storage layer id.");
         }
 
         var source = await service.ResolveSourceAsync(request.LayerId, cancellationToken).ConfigureAwait(false);
@@ -98,9 +98,12 @@ internal static class CogArtifactEndpoints
 
         var accessError = await AccessPolicyHelpers.RequireResourceAccessAsync(
             context, target.Source.Resource, AuthorizationOperation.Export, target.Source.Service, cancellationToken).ConfigureAwait(false);
-        if (accessError is not null)
+        // A raster export applies no row filter and withholds no field.
+        var refusal = accessError ?? await ImmutableArchiveReadPolicy.RequireReadScopeAsync(
+            context, ImmutableArchive.Unscoped(target.Source.Resource), cancellationToken).ConfigureAwait(false);
+        if (refusal is not null)
         {
-            return accessError;
+            return refusal;
         }
 
         return await ArtifactHttpResponse.ServeAsync(

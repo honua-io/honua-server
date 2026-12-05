@@ -82,6 +82,18 @@ public sealed class ReadPolicyEnforceabilityCheckerTests
         target.Should().Be(new UnenforceableReadPolicyTarget("parcels", DataProviderNames.DuckDb));
     }
 
+    // A layer with no numeric identifier field is still described with the fallback object ID name.
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task FindLayerIdentifiedByMaskedFieldAsync_FallbackObjectIdName_ReturnsTheLayer()
+    {
+        var checker = CreateChecker();
+
+        var layer = await checker.FindLayerIdentifiedByMaskedFieldAsync(new FieldMaskTarget("*", "parcels", "objectid"));
+
+        layer.Should().Be("parcels");
+    }
+
     private static ReadPolicyEnforceabilityChecker CreateChecker()
     {
         var registry = new FeatureDataProviderRegistry(

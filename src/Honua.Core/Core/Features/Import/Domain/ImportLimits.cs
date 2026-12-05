@@ -1,7 +1,9 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Globalization;
 using Honua.Core.Configuration;
+using Honua.Core.Features.FileImport.Domain;
 
 namespace Honua.Core.Features.Import.Domain;
 
@@ -11,7 +13,8 @@ public sealed record ImportLimits
 
     public long MaxMemoryBytes { get; init; } = FileSizeConstants.OneHundredMB;
 
-    public long BackgroundJobThresholdBytes { get; init; } = FileSizeConstants.OneHundredMB;
+    // Larger uploads run as a durable background job so the import never races the request timeout.
+    public long BackgroundJobThresholdBytes { get; init; } = FileSizeConstants.TenMB;
 
     // An object above this limit is refused before any byte is read.
     public long MaxObjectStoreImportBytes { get; init; } = 50 * FileSizeConstants.OneGB;
@@ -49,6 +52,10 @@ public sealed record ImportLimits
 
     public double MaxArchiveCompressionRatio { get; init; } = 200;
 
+    // Mostly blank attribute tables (ArcGIS writes 254-wide text fields) compress far beyond the ratio
+    // a bomb check allows. Smaller entries are bounded by the entry and total extraction caps instead.
+    public long MinArchiveRatioCheckedBytes { get; init; } = FileSizeConstants.OneHundredMB;
+
     public int MaxArchiveEntries { get; init; } = 10_000;
 
     public int MaxConcurrentBackgroundJobs { get; init; } = 2;
@@ -56,6 +63,16 @@ public sealed record ImportLimits
     public int MaxBackgroundJobQueueDepth { get; init; } = 16;
 
     public bool SkipInvalidGeometry { get; init; } = true;
+
+    // GeoServices JSON and WKB readers parse the whole source in memory; every other reader streams.
+    public bool FitsInMemoryBoundReader(SupportedFileFormat format, long sizeBytes)
+        => format is not (SupportedFileFormat.GeoServicesJson or SupportedFileFormat.Wkb)
+            || sizeBytes <= MaxMemoryBytes;
+
+    public string InMemoryLimitMessage(SupportedFileFormat format)
+        => string.Create(
+            CultureInfo.InvariantCulture,
+            $"{format} files are parsed whole in memory and are limited to {MaxMemoryBytes:N0} bytes. Convert the file to GeoJSON, GeoPackage or another streaming format.");
 
     public static ImportLimits Default => new();
 

@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Exceptions;
 using Honua.Core.Features.Metadata.Services;
 using System.Collections.Immutable;
 using System.Diagnostics;
@@ -12,6 +13,7 @@ using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
+using Honua.Core.Features.Shared.Services;
 using Honua.Core.Queries.Filters;
 using Honua.Core.Queries.Filters.Fes20;
 using Honua.Infrastructure.Authentication;
@@ -47,8 +49,8 @@ internal sealed partial class Wfs20Handler
         activity?.SetTag(HonuaTelemetry.Tags.Protocol, IsWfs10(version) ? "WFS-1.0.0" : "WFS-1.1.0");
         activity?.SetTag(HonuaTelemetry.Tags.Operation, Wfs20Utilities.Operations.GetCapabilities);
 
-        var descriptors = SelectAdvertisedFeatureTypes(
-            await GetPublishedFeatureTypesAsync(context, cancellationToken).ConfigureAwait(false));
+        var descriptors = await WithoutRefusedTypesAsync(context, SelectAdvertisedFeatureTypes(
+            await GetPublishedFeatureTypesAsync(context, cancellationToken).ConfigureAwait(false)), cancellationToken).ConfigureAwait(false);
         var featureTypes = await BuildFeatureTypesAsync(descriptors, cancellationToken).ConfigureAwait(false);
         var wfsUrl = BaseUrlResolver.PreserveToken(context.Request, $"{baseUrl.TrimEnd('/')}/wfs");
 
@@ -103,8 +105,11 @@ internal sealed partial class Wfs20Handler
                     : $"Unknown feature types: {string.Join(", ", unknownTypes.Select(type => $"'{type}'"))}.");
         }
 
+        var describedTypes = SelectDescribedFeatureTypes(publishedTypes, requestedTypes);
         var selectedTypes = await WithCallerMasksAsync(
-            context, SelectDescribedFeatureTypes(publishedTypes, requestedTypes), cancellationToken).ConfigureAwait(false);
+            context,
+            requestedTypes.Length == 0 ? await WithoutRefusedTypesAsync(context, describedTypes, cancellationToken).ConfigureAwait(false) : describedTypes,
+            cancellationToken).ConfigureAwait(false);
         if (selectedTypes.Length == 0 && requestedTypes.Length > 0)
         {
             throw new ArgumentException($"Requested feature type(s) not found: {string.Join(", ", requestedTypes)}.");
@@ -145,7 +150,7 @@ internal sealed partial class Wfs20Handler
                 IsWfs10(version) ? StatusCodes.Status200OK : StatusCodes.Status400BadRequest);
         }
 
-        if (!Wfs20Utilities.TryParseCount(maxFeatures, out var limit))
+        if (!Wfs20Utilities.TryParseCount(maxFeatures, Wfs20Utilities.ResolveLimits(context), out var limit))
         {
             return CreateLegacyWfsException(
                 version,
@@ -219,6 +224,10 @@ internal sealed partial class Wfs20Handler
         {
             Wfs20Log.ParameterValidationFailed(_logger, ex.Message);
             return CreateLegacyWfsException(version, ex.ExceptionCode, ex.Message, ex.Locator);
+        }
+        catch (ResourceAccessDeniedException)
+        {
+            return CreateLegacyRefusedTypeResult(version);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -695,12 +704,19 @@ internal sealed partial class Wfs20Handler
             return;
         }
 
+        // An empty geometry is written like a missing one: the feature carries no geometry property.
+        var geometry = LegacyWkbReader.Read(feature.Geometry);
+        if (geometry.IsEmpty)
+        {
+            return;
+        }
+
         var geometryField = plan.Descriptor.Resource.FindPrimaryGeometryField();
         writer.WriteStartElement(
             geometryField is null ? plan.Descriptor.NamespacePrefix : GetFieldNamespacePrefix(plan.Descriptor, geometryField),
             XmlConvert.EncodeLocalName(geometryPropertyName),
             geometryField is null ? plan.Descriptor.NamespaceUri : GetFieldNamespaceUri(plan.Descriptor, geometryField));
-        WriteLegacyGeometry(writer, version, plan, feature.Geometry);
+        WriteLegacyGeometry(writer, version, plan, geometry);
         writer.WriteEndElement();
     }
 
@@ -732,9 +748,8 @@ internal sealed partial class Wfs20Handler
     private static string GetFieldNamespaceUri(WfsFeatureTypeDescriptor descriptor, MetadataV2Field field)
         => descriptor.Declared.IsGmlField(field.Name) ? GmlLegacyNamespace : descriptor.NamespaceUri;
 
-    private static void WriteLegacyGeometry(XmlWriter writer, string version, LayerQueryPlan plan, byte[] geometryWkb)
+    private static void WriteLegacyGeometry(XmlWriter writer, string version, LayerQueryPlan plan, Geometry geometry)
     {
-        var geometry = LegacyWkbReader.Read(geometryWkb);
         var outputSrid = plan.Query.OutputSrid ??
             plan.Query.SpatialReferenceSrid ??
             plan.Descriptor.Resource.ReadSrid() ??
@@ -766,6 +781,11 @@ internal sealed partial class Wfs20Handler
 
         // A fresh reader: NTS WKBReader is not safe to share across requests.
         var geometry = new WKBReader().Read(geometryWkb);
+        if (geometry.IsEmpty)
+        {
+            return null;
+        }
+
         var outputSrid = plan.Query.OutputSrid ??
             plan.Query.SpatialReferenceSrid ??
             plan.Descriptor.Resource.ReadSrid() ??
@@ -779,7 +799,7 @@ internal sealed partial class Wfs20Handler
             Indent = false
         };
         var builder = new StringBuilder();
-        using (var writer = XmlWriter.Create(builder, settings))
+        using (var writer = OutputXmlWriter.Open(builder, settings))
         {
             WriteGml31Geometry(writer, geometry, srsName, axisOrder, includeSrsName: true, gmlNamespace);
             writer.Flush();

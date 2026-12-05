@@ -58,16 +58,88 @@ internal sealed record DiscoveryMetadataTarget(
         Revision = graph.Revision + 1
     };
 
+    public static MetadataV2ObjectMetadata ToNormalizedGovernanceCandidate(DiscoveryMetadataUpdateRequest request) => new()
+    {
+        License = request.License is null ? null : NormalizeLicense(request.License),
+        Attribution = request.Attribution is null ? null : NormalizeText(request.Attribution),
+        Publisher = request.Publisher is null ? null : NormalizeText(request.Publisher),
+        Fees = request.Fees is null ? null : NormalizeText(request.Fees),
+        AccessConstraints = request.AccessConstraints is null ? null : NormalizeText(request.AccessConstraints),
+        ContactPoint = request.ContactPoint is null ? null : ApplyContactPoint(null, request.ContactPoint),
+    };
+
+    public static DiscoveryContactPoint? ToContactPointResponse(MetadataV2ContactPoint? contactPoint)
+    {
+        if (contactPoint is null)
+            return null;
+        var name = NormalizeText(contactPoint.Name);
+        var email = NormalizeText(contactPoint.Email);
+        var url = NormalizeText(contactPoint.Url);
+        var phone = NormalizeText(contactPoint.Phone);
+        return name is null && email is null && url is null && phone is null
+            ? null
+            : new DiscoveryContactPoint { Name = name, Email = email, Url = url, Phone = phone };
+    }
+
     private static MetadataV2ObjectMetadata ApplyFields(MetadataV2ObjectMetadata metadata,
         DiscoveryMetadataUpdateRequest request) => metadata with
         {
             Title = request.Title,
             Description = request.Description,
             Keywords = request.Keywords,
+            License = request.License is null ? metadata.License : NormalizeLicense(request.License),
+            Attribution = request.Attribution is null ? metadata.Attribution : NormalizeText(request.Attribution),
+            Publisher = request.Publisher is null ? metadata.Publisher : NormalizeText(request.Publisher),
+            Fees = request.Fees is null ? metadata.Fees : NormalizeText(request.Fees),
+            AccessConstraints = request.AccessConstraints is null
+                ? metadata.AccessConstraints
+                : NormalizeText(request.AccessConstraints),
+            ContactPoint = request.ContactPoint is null
+                ? metadata.ContactPoint
+                : ApplyContactPoint(metadata.ContactPoint, request.ContactPoint),
             CustomFields = request.CustomFields is null
                 ? metadata.CustomFields
                 : CloneCustomFields(request.CustomFields),
         };
+
+    private static string? NormalizeText(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            return null;
+        return value.Trim();
+    }
+
+    private static string? NormalizeLicense(string value)
+    {
+        var trimmed = NormalizeText(value);
+        return trimmed is not null && string.Equals(trimmed, "proprietary", StringComparison.OrdinalIgnoreCase)
+            ? "proprietary"
+            : trimmed;
+    }
+
+    private static MetadataV2ContactPoint? ApplyContactPoint(
+        MetadataV2ContactPoint? current,
+        DiscoveryContactPoint requested)
+    {
+        var name = NormalizeText(requested.Name);
+        var email = NormalizeText(requested.Email);
+        var url = NormalizeText(requested.Url);
+        var phone = NormalizeText(requested.Phone);
+        if (name is null && email is null && url is null && phone is null)
+        {
+            return current?.AdditionalProperties is { Count: > 0 }
+                ? current with { Name = null, Email = null, Url = null, Phone = null }
+                : null;
+        }
+
+        return (current ?? new MetadataV2ContactPoint()) with
+        {
+            Name = name,
+            Email = email,
+            Url = url,
+            Phone = phone,
+        };
+    }
 
     private static Dictionary<string, JsonElement>? CloneCustomFields(IReadOnlyDictionary<string, JsonElement> fields)
     {

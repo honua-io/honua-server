@@ -1,7 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Diagnostics;
 using System.Globalization;
 using System.Net;
 using System.Security.Cryptography;
@@ -37,7 +36,8 @@ public sealed class CandidateODataDeltaCertificationTests
         Skip.If(string.IsNullOrWhiteSpace(imageReference), $"Set {CandidateImageEnvVar} to run the exact-candidate OData delta lane.");
         Skip.IfNot(await Docker.IsAvailableAsync(), "Docker is not available for the exact-candidate OData delta lane.");
 
-        var image = await Docker.ResolveImageAsync(imageReference!);
+        var candidate = await Docker.ResolveImageAsync(imageReference!);
+        var image = new ImageIdentity(candidate.Reference, candidate.Id, candidate.RepoDigests);
         await using var env = await CandidateODataEnvironment.StartAsync(image, _output);
 
         var state = new Dictionary<long, string>();
@@ -301,6 +301,7 @@ public sealed class CandidateODataDeltaCertificationTests
                     "-e", "ASPNETCORE_ENVIRONMENT=Production",
                     "-e", $"ConnectionStrings__DefaultConnection=Host={postgresContainerName};Port=5432;Database=honua;Username=honua;Password={DatabasePassword}",
                     "-e", "HONUA_ADMIN_PASSWORD=Candidate-3872-Odata-Delta!admin",
+                    "-e", CandidateServer.KeyRingSecretSetting,
                     "-e", "Security__ConnectionEncryption__MasterKey=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
                     "-e", "HostValidation__AllowedHosts__0=127.0.0.1",
                     "-e", "HostValidation__AllowedHosts__1=localhost",
@@ -540,95 +541,4 @@ public sealed class CandidateODataDeltaCertificationTests
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         WriteIndented = true
     };
-
-    private static class Docker
-    {
-        public static async Task<bool> IsAvailableAsync()
-        {
-            try
-            {
-                var (exitCode, _, _) = await RunAsync(["version", "--format", "{{.Server.Version}}"]);
-                return exitCode == 0;
-            }
-            catch (Exception ex) when (ex is not OutOfMemoryException)
-            {
-                return false;
-            }
-        }
-
-        public static async Task<ImageIdentity> ResolveImageAsync(string reference)
-        {
-            var (exitCode, stdout, _) = await RunAsync(["image", "inspect", "-f", "{{.Id}}|{{join .RepoDigests \",\"}}", reference]);
-            if (exitCode != 0)
-            {
-                await RunCheckedAsync(["pull", "-q", reference]);
-                (exitCode, stdout, _) = await RunAsync(["image", "inspect", "-f", "{{.Id}}|{{join .RepoDigests \",\"}}", reference]);
-            }
-
-            exitCode.Should().Be(0, $"image '{reference}' must be resolvable to an immutable id");
-            var parts = stdout.Trim().Split('|');
-            return new ImageIdentity(
-                reference,
-                parts[0],
-                parts.Length > 1 ? parts[1].Split(',', StringSplitOptions.RemoveEmptyEntries) : []);
-        }
-
-        public static async Task<int> MappedHostPortAsync(string containerName, int containerPort)
-        {
-            var (exitCode, stdout, stderr) = await RunAsync(["port", containerName, containerPort.ToString(CultureInfo.InvariantCulture)]);
-            exitCode.Should().Be(0, $"container '{containerName}' must publish port {containerPort.ToString(CultureInfo.InvariantCulture)}: {stderr}");
-            var mapping = stdout.Trim().Split('\n')[0];
-            var port = mapping[(mapping.LastIndexOf(':') + 1)..];
-            return int.Parse(port, CultureInfo.InvariantCulture);
-        }
-
-        public static async Task RunCheckedAsync(IReadOnlyList<string> arguments)
-        {
-            var (exitCode, _, stderr) = await RunAsync(arguments);
-            if (exitCode != 0)
-            {
-                throw new InvalidOperationException($"docker {arguments[0]} failed (exit {exitCode.ToString(CultureInfo.InvariantCulture)}): {stderr.Trim()}");
-            }
-        }
-
-        public static async Task<(int ExitCode, string StandardOutput, string StandardError)> RunAsync(IReadOnlyList<string> arguments)
-        {
-            var startInfo = new ProcessStartInfo
-            {
-                FileName = "docker",
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                UseShellExecute = false,
-                CreateNoWindow = true
-            };
-            foreach (var argument in arguments)
-            {
-                startInfo.ArgumentList.Add(argument);
-            }
-
-            using var process = new Process { StartInfo = startInfo };
-            var stdout = new StringBuilder();
-            var stderr = new StringBuilder();
-            process.OutputDataReceived += (_, e) =>
-            {
-                if (e.Data is not null)
-                {
-                    stdout.AppendLine(e.Data);
-                }
-            };
-            process.ErrorDataReceived += (_, e) =>
-            {
-                if (e.Data is not null)
-                {
-                    stderr.AppendLine(e.Data);
-                }
-            };
-
-            process.Start();
-            process.BeginOutputReadLine();
-            process.BeginErrorReadLine();
-            await process.WaitForExitAsync();
-            return (process.ExitCode, stdout.ToString(), stderr.ToString());
-        }
-    }
 }

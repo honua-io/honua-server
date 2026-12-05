@@ -1356,6 +1356,8 @@ public sealed partial class McpWorkflowViewTests
 
         public string Name => _name;
 
+        public McpToolSideEffectClass SideEffectClass => McpToolSideEffectClass.ReadOnly;
+
         public string WorkflowFamily => McpTelemetry.WorkflowFamily.Lifecycle;
 
         public McpToolDescriptor Describe() => DescribeOperation(_name);

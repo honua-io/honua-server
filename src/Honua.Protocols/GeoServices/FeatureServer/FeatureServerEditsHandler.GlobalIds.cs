@@ -80,6 +80,13 @@ internal sealed partial class FeatureServerEditsHandler
 
         try
         {
+            if (slotRequest.Context.ObjectIdsAreStorageKeys)
+            {
+                return await ResolveFeaturesByStorageKeysAsync(
+                    new StorageKeyLookup(slotRequest.StorageLayerId, slotRequest.SlotObjectIds, slotRequest.VersionContext),
+                    cancellationToken).ConfigureAwait(false);
+            }
+
             return await ResolveFeaturesByGeoServicesObjectIdsAsync(
                 slotRequest.Resource, slotRequest.StorageLayerId, slotRequest.SlotObjectIds, slotRequest.VersionContext, cancellationToken).ConfigureAwait(false);
         }
@@ -140,12 +147,7 @@ internal sealed partial class FeatureServerEditsHandler
 
         try
         {
-            return await ResolveFeaturesByGeoServicesObjectIdsAsync(
-                slotRequest.Target.Resource,
-                slotRequest.Target.StorageLayerId,
-                slotRequest.SlotObjectIds,
-                slotRequest.Target.VersionContext,
-                cancellationToken).ConfigureAwait(false);
+            return await ResolveDeleteTargetsAsync(slotRequest, cancellationToken).ConfigureAwait(false);
         }
         catch (ArgumentException ex)
         {
@@ -156,6 +158,20 @@ internal sealed partial class FeatureServerEditsHandler
             return null;
         }
     }
+
+    private Task<IReadOnlyDictionary<long, Feature>> ResolveDeleteTargetsAsync(
+        DeleteSlotRequest slotRequest,
+        CancellationToken cancellationToken)
+        => ObjectIdsResolveAsStorageKeys(slotRequest.Target)
+            ? ResolveFeaturesByStorageKeysAsync(
+                new StorageKeyLookup(slotRequest.Target.StorageLayerId, slotRequest.SlotObjectIds, slotRequest.Target.VersionContext),
+                cancellationToken)
+            : ResolveFeaturesByGeoServicesObjectIdsAsync(
+                slotRequest.Target.Resource,
+                slotRequest.Target.StorageLayerId,
+                slotRequest.SlotObjectIds,
+                slotRequest.Target.VersionContext,
+                cancellationToken);
 
     private static void FailObjectIdSlots(
         long?[] slotObjectIds,

@@ -9,6 +9,7 @@ using System.Security.Claims;
 using System.Text.Json;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Licensing.Domain;
@@ -237,23 +238,26 @@ internal static class PrintingToolsRequestHandlers
                 OutputSrid = extentSrid,
                 Limit = MaxFeaturesPerLayer
             };
-            var queryResult = await featureReader.QueryAsync(resolved.StorageLayerId, featureQuery, cancellationToken);
-
-            if (queryResult.Items.Length == 0) continue;
-
             // Render this layer's features directly onto the composite canvas
             using var renderer = new SkiaMapRenderer();
-            if (resolved.OperationalLayer.Opacity.HasValue && resolved.OperationalLayer.Opacity.Value < 1.0)
+            using var opacityPaint = resolved.OperationalLayer.Opacity is double opacity and < 1.0
+                ? new SKPaint { Color = SKColors.White.WithAlpha((byte)(opacity * 255)) }
+                : null;
+            var restoreCount = opacityPaint is null ? canvas.Save() : canvas.SaveLayer(opacityPaint);
+            var source = new LayerFeatureSource
             {
-                using var opacityPaint = new SKPaint { Color = SKColors.White.WithAlpha((byte)(resolved.OperationalLayer.Opacity.Value * 255)) };
-                var count = canvas.SaveLayer(opacityPaint);
-                renderer.RenderFeaturesOnCanvas(canvas, queryResult.Items, styleLayers, renderExtent, imageWidth, imageHeight, renderGeometryType, renderZoom);
-                canvas.RestoreToCount(count);
-            }
-            else
+                Reader = authorizationServices is null
+                    ? featureReader
+                    : await LayerFeatureReaders.ResolveAsync(authorizationServices, resolved.Source, cancellationToken).ConfigureAwait(false),
+                LayerId = resolved.StorageLayerId,
+                Query = featureQuery
+            };
+            await foreach (var features in RasterMapRenderingPipeline.ReadDrawBatchesAsync(source, styleLayers, cancellationToken))
             {
-                renderer.RenderFeaturesOnCanvas(canvas, queryResult.Items, styleLayers, renderExtent, imageWidth, imageHeight, renderGeometryType, renderZoom);
+                renderer.RenderFeaturesOnCanvas(canvas, features, styleLayers, renderExtent, imageWidth, imageHeight, renderGeometryType, renderZoom);
             }
+
+            canvas.RestoreToCount(restoreCount);
         }
 
         // Encode the composite map frame as PNG
@@ -384,7 +388,10 @@ internal static class PrintingToolsRequestHandlers
                     resource!,
                     storageLayerId.Value,
                     resource!.ReadGeometryType(),
-                    []);
+                    [])
+                {
+                    Snapshot = snapshot
+                };
             }
         }
     }
@@ -418,7 +425,13 @@ internal static class PrintingToolsRequestHandlers
         MetadataV2Object Resource,
         int StorageLayerId,
         MetadataV2GeometryType GeometryType,
-        MapLibreStyleLayer[] StyleLayers);
+        MapLibreStyleLayer[] StyleLayers)
+    {
+        public required MetadataV2GraphSnapshot Snapshot { get; init; }
+
+        public MetadataV2ServiceLayerTriple Source
+            => new(Service, Publication, Resource) { StorageLayerId = StorageLayerId, Snapshot = Snapshot };
+    }
 
     private static byte[] RenderPdf(
         PrintLayoutTemplate template,

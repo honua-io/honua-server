@@ -61,7 +61,9 @@ internal static class ImportedTileCacheAccess
             }
         }
 
-        return true;
+        // A package built outside this server carries no record of the read scope it was built with.
+        var archive = ImmutableArchive.Unscoped(sources[0].Resource);
+        return await ImmutableArchiveReadPolicy.AllowsCallerAsync(context, archive, cancellationToken).ConfigureAwait(false);
     }
 
     internal static IReadOnlyList<ImportedTileCacheSource> ResolveSources(

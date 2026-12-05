@@ -4,6 +4,7 @@
 using System.Collections.Immutable;
 using System.Security.Claims;
 using FluentAssertions;
+using Honua.Core.Exceptions;
 using Grpc.Core;
 using Honua.Core.Configuration;
 using Honua.Core.Features.Authorization.Abstractions;
@@ -147,7 +148,7 @@ public sealed partial class GrpcMaskedFieldPredicateTests
 
         var exception = await act.Should().ThrowAsync<RpcException>();
         exception.Which.StatusCode.Should().Be(StatusCode.InvalidArgument);
-        exception.Which.Status.Detail.Should().Contain(MaskedField).And.Contain("masked");
+        exception.Which.Status.Detail.Should().Be(UnknownFilterFieldException.ForProperty(MaskedField).Message);
 
         AssertNoRead();
     }

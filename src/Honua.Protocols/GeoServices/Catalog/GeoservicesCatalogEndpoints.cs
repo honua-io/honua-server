@@ -15,6 +15,7 @@ using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Scene.Abstractions;
 using Honua.Core.Features.Scene.Domain;
 using Honua.Core.Features.Security.Domain;
+using Honua.Core.Features.Shared.Services;
 using Honua.Geocoding.Features.Geocoding.Abstractions;
 using Honua.Geocoding.Features.Geocoding.Domain;
 using Honua.Infrastructure.Authentication;
@@ -296,7 +297,7 @@ internal static class GeoservicesCatalogEndpoints
 
         var document = new XDocument(new XDeclaration("1.0", "utf-8", null), definitions);
         return Results.Content(
-            document.ToString(SaveOptions.DisableFormatting),
+            OutputXmlWriter.Serialize(document),
             contentType: Soap11ContentType,
             contentEncoding: Encoding.UTF8);
     }
@@ -895,7 +896,7 @@ internal static class GeoservicesCatalogEndpoints
         try
         {
             var options = context.RequestServices.GetService<IOptions<GeocodingConfiguration>>()?.Value;
-            if (options is not { Enabled: true })
+            if (options is not { Enabled: true } || string.IsNullOrWhiteSpace(options.DefaultProvider))
             {
                 return;
             }

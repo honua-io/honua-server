@@ -5,6 +5,7 @@ using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Raster.Domain;
 using Honua.TestKit.Infrastructure;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -17,6 +18,7 @@ internal static class ImageServerTestFixtures
     {
         var services = new ServiceCollection();
         services.AddSingleton<ILoggerFactory>(NullLoggerFactory.Instance);
+        services.AddSingleton<IConfiguration>(new ConfigurationBuilder().Build());
         configureServices?.Invoke(services);
 
         var context = new DefaultHttpContext();
@@ -29,6 +31,8 @@ internal static class ImageServerTestFixtures
     public static TestMetadataV2GraphProvider BuildGraphWithLayer(int layerIndex)
         => new TestMetadataV2GraphBuilder()
             .AddResource($"resource-{layerIndex}", "test-layer", MetadataV2ObjectType.RasterDataset)
+            .AddStorageBinding($"binding-{layerIndex}", $"resource-{layerIndex}", $"rasters:{layerIndex}",
+                storageLayerId: layerIndex)
             .AddService($"service-{layerIndex}", $"image-svc-{layerIndex}", protocols: [ServiceProtocols.ImageServer])
             .AddPublication(
                 $"publication-{layerIndex}",
@@ -36,6 +40,7 @@ internal static class ImageServerTestFixtures
                 $"resource-{layerIndex}",
                 layerIndex: layerIndex,
                 serviceLocalId: "test-layer",
+                storageBindingId: $"binding-{layerIndex}",
                 publicationType: MetadataV2LayerType.EsriImageLayer)
             .BuildProvider();
 

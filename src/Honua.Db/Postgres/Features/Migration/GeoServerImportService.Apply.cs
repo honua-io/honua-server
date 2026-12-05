@@ -238,9 +238,13 @@ internal sealed partial class GeoServerImportService
             }
 
             return await ApplyLayerGroupCatalogStepAsync(
-                    step,
-                    layerGroupsById,
-                    request,
+                    new LayerGroupCatalogStepContext
+                    {
+                        Step = step,
+                        LayerGroupsById = layerGroupsById,
+                        Layers = filteredResources.Layers,
+                        Request = request
+                    },
                     cancellationToken)
                 .ConfigureAwait(false);
         }
@@ -524,7 +528,7 @@ internal sealed partial class GeoServerImportService
                     targetServiceName: targetServiceName,
                     targetResourceName: workspace.Name,
                     description: BuildWorkspaceDescription(workspace, applyPlan),
-                    srid: request.TargetSrid ?? 4326,
+                    srid: GeoServerCatalogSridResolver.ResolveWorkspaceSrid(filteredResources.Layers, workspace.Name, request.TargetSrid),
                     applyMode: request.ApplyMode,
                     deferredMessage: "Workspace catalog persistence is deferred until applyMode=true and a catalog writer is configured.",
                     cancellationToken)
@@ -1062,12 +1066,22 @@ internal sealed partial class GeoServerImportService
             $"Catalog write for {kind} '{sourceId}' rejected: source workspace '{workspaceName}' is outside the requested workspace scope (issue #1098).");
     }
 
+    private sealed record LayerGroupCatalogStepContext
+    {
+        public required MigrationApplyPlanStep Step { get; init; }
+        public required Dictionary<string, GeoServerLayerGroupInfo> LayerGroupsById { get; init; }
+        public required GeoServerLayerInfo[] Layers { get; init; }
+        public required GeoServerImportRequest Request { get; init; }
+    }
+
     private async Task<MigrationApplyExecutionStepResult> ApplyLayerGroupCatalogStepAsync(
-        MigrationApplyPlanStep step,
-        Dictionary<string, GeoServerLayerGroupInfo> layerGroupsById,
-        GeoServerImportRequest request,
+        LayerGroupCatalogStepContext context,
         CancellationToken cancellationToken)
     {
+        var step = context.Step;
+        var layerGroupsById = context.LayerGroupsById;
+        var layers = context.Layers;
+        var request = context.Request;
         if (!layerGroupsById.TryGetValue(step.SourceId, out var layerGroup))
         {
             return CreateExecutionStepResult(
@@ -1090,7 +1104,7 @@ internal sealed partial class GeoServerImportService
                 step,
                 targetServiceName,
                 description,
-                srid: request.TargetSrid ?? 4326,
+                srid: GeoServerCatalogSridResolver.ResolveLayerGroupSrid(layerGroup, layers, request.TargetSrid),
                 applyMode: request.ApplyMode,
                 deferredMessage: "Layer-group catalog persistence is deferred until applyMode=true and a catalog writer is configured; layer membership and rendering remain manual review.",
                 cancellationToken)
@@ -1329,18 +1343,7 @@ internal sealed partial class GeoServerImportService
     }
 
     private static int? ResolveSrid(string? srs)
-    {
-        if (string.IsNullOrWhiteSpace(srs))
-        {
-            return null;
-        }
-
-        var separatorIndex = srs.LastIndexOf(':');
-        var candidate = separatorIndex >= 0 ? srs[(separatorIndex + 1)..] : srs;
-        return int.TryParse(candidate, NumberStyles.Integer, CultureInfo.InvariantCulture, out var srid) && srid > 0
-            ? srid
-            : null;
-    }
+        => GeoServerCatalogSridResolver.ResolveSrid(srs);
 
     private static List<string> BuildApplyPlanWarnings(
         MigrationApplyPlanArtifact applyPlan,

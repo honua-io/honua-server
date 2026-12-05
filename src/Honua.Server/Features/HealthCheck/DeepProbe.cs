@@ -64,6 +64,7 @@ internal sealed class DeepProbe(IServiceScopeFactory scopes, ILoggerFactory logg
 
         await catalog.GetCurrentAsync(deadline).AsTask().WaitAsync(deadline);
         deadline.ThrowIfCancellationRequested();
-        return ReadinessResult.Ready();
+        var result = ReadinessResult.Ready();
+        return services.GetService<LicenseDeepProbeCheck>()?.Evaluate(result) ?? result;
     }
 }

@@ -35,7 +35,7 @@ namespace Honua.Server.Tests.Features.Alerts;
 // checkpoint and one event per generation.
 [Protocol(ProtocolNames.Infrastructure)]
 [Operation(Operations.ContractTesting)]
-public sealed class AlertEvaluationLeaderHandoffQualificationTests
+public sealed partial class AlertEvaluationLeaderHandoffQualificationTests
 {
     private static readonly TimeSpan IdleDelay = TimeSpan.FromMilliseconds(50);
     private static readonly TimeSpan LeaderLease = TimeSpan.FromSeconds(1);
@@ -123,12 +123,13 @@ public sealed class AlertEvaluationLeaderHandoffQualificationTests
             Note(timeline, $"generation 1 evaluated by {firstLeader.Name}; follower {firstFollower.Name}");
 
             await firstLeader.Gate.PauseAsync();
-            DateTimeOffset lostAt;
+            LeaseSnapshot? leaseSnapshot;
+            DateTimeOffset publishedAt;
             try
             {
-                lostAt = DateTimeOffset.UtcNow;
+                leaseSnapshot = await ReadLeaseSnapshotAsync(dataSource, LeaseLeaderElectionStrategy.LeadershipKey);
                 Note(timeline, $"{firstLeader.Name} stopped renewing its leader lease");
-                await PublishAsync(dataSource, 2);
+                publishedAt = await PublishAsync(dataSource, 2);
                 await WaitUntilAsync(() => attempts.Any(attempt =>
                     attempt.Generation == 2 && attempt.Wrote && attempt.Replica == firstFollower.Name));
             }
@@ -136,9 +137,16 @@ public sealed class AlertEvaluationLeaderHandoffQualificationTests
             {
                 firstLeader.Gate.Resume();
             }
-            var handoffAt = attempts.Where(attempt => attempt.Generation == 2 && attempt.Wrote).Min(static attempt => attempt.At);
-            var handoffBudget = LeaderLease + IdleDelay + IdleDelay;
-            handoffAt.Should().BeOnOrBefore(lostAt + handoffBudget);
+            await AssertHandoffTimingOnDatabaseClockAsync(
+                dataSource,
+                new HandoffTimingExpectation
+                {
+                    LeaseBeforePublish = leaseSnapshot,
+                    PublishedAt = publishedAt,
+                    PreviousLeaderId = firstLeader.Gate.InstanceId,
+                    SuccessorId = firstFollower.Gate.InstanceId,
+                },
+                generation: 2);
             attempts.Where(static attempt => attempt.Generation == 2).Select(static attempt => attempt.Replica)
                 .Distinct()
                 .Should()
@@ -425,14 +433,20 @@ public sealed class AlertEvaluationLeaderHandoffQualificationTests
         await command.ExecuteNonQueryAsync();
     }
 
-    private static async Task PublishAsync(NpgsqlDataSource dataSource, long generation)
+    private static async Task<DateTimeOffset> PublishAsync(NpgsqlDataSource dataSource, long generation)
     {
         await using var connection = await dataSource.OpenConnectionAsync();
         await using var command = new NpgsqlCommand(
-            "INSERT INTO honua.alert_eval_qualification_source (generation) VALUES (@generation);",
+            "INSERT INTO honua.alert_eval_qualification_source (generation) VALUES (@generation) RETURNING now();",
             connection);
         command.Parameters.AddWithValue("generation", generation);
-        await command.ExecuteNonQueryAsync();
+        var publishedAt = await command.ExecuteScalarAsync();
+        return publishedAt switch
+        {
+            DateTimeOffset dto => dto,
+            DateTime dt => new DateTimeOffset(DateTime.SpecifyKind(dt, DateTimeKind.Utc)),
+            _ => throw new InvalidOperationException("Expected a timestamp from INSERT ... RETURNING now()."),
+        };
     }
 
     private static async Task<long> CountEventsAsync(NpgsqlDataSource dataSource)

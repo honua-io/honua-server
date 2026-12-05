@@ -8,21 +8,26 @@ namespace Honua.Core.Features.Raster.CogParser;
 
 public static class CogPublicationBinding
 {
-    // Prefer the single image publication; when none exists, keep the single publication of any type, and fail closed when that choice is ambiguous.
-    public static MetadataV2Layer? Resolve(MetadataV2GraphSnapshot snapshot, int layerIndex)
+    // COG registrations are keyed by storage layer id. Prefer the single image publication of that
+    // storage layer, else its single publication of any type, failing closed on ambiguity.
+    public static MetadataV2Layer? Resolve(MetadataV2GraphSnapshot snapshot, int storageLayerId)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
-        if (!snapshot.Index.RoutablePublicationsByLayerIndex.TryGetValue(layerIndex, out var publications))
-        {
-            return null;
-        }
-
-        return SelectPublication(publications);
+        return snapshot.Index.RoutablePublicationsByStorageLayerId.TryGetValue(storageLayerId, out var publications)
+            ? SelectPublication(publications)
+            : null;
     }
 
-    public static MetadataV2Layer? Resolve(MetadataV2GraphSnapshot snapshot, int layerIndex, string? tenantId)
+    public static bool IsLayerIndexOnly(MetadataV2GraphSnapshot snapshot, int layerId)
     {
-        var match = Resolve(snapshot, layerIndex);
+        ArgumentNullException.ThrowIfNull(snapshot);
+        return !snapshot.Index.ResourcesByStorageLayerId.ContainsKey(layerId)
+            && snapshot.Index.RoutablePublicationsByLayerIndex.ContainsKey(layerId);
+    }
+
+    public static MetadataV2Layer? Resolve(MetadataV2GraphSnapshot snapshot, int storageLayerId, string? tenantId)
+    {
+        var match = Resolve(snapshot, storageLayerId);
         if (match is null)
         {
             return null;

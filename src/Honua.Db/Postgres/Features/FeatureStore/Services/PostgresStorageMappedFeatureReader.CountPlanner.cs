@@ -67,19 +67,34 @@ internal sealed partial class PostgresStorageMappedFeatureReader
                 ? CreateSerialSourceSpatialCountBatch(connection, sql, disableJit)
                 : CreateScopedPlannerReadBatch(connection, sql,
                     "SELECT pg_catalog.set_config('jit', 'off', true)");
-            await using var reader = await batch.ExecuteReaderAsync(options.CancellationToken).ConfigureAwait(false);
-            if (!await reader.NextResultAsync(options.CancellationToken).ConfigureAwait(false) ||
-                !await reader.ReadAsync(options.CancellationToken).ConfigureAwait(false))
+            return await ReadBatchCountAsync(batch, options.CancellationToken).ConfigureAwait(false);
+        }
+
+        var readRequest = CreateCachedPlanReadRequest(connection, sql, "storage_mapped_count");
+        var result = await ExecuteScalarWithPlanHealAsync(readRequest, options.CancellationToken).ConfigureAwait(false);
+        return Convert.ToInt64(result, CultureInfo.InvariantCulture);
+    }
+
+    // The count is the batch's second statement, so its error can surface while advancing to its result.
+    private async Task<long> ReadBatchCountAsync(NpgsqlBatch batch, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await using var reader = await batch.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            if (!await reader.NextResultAsync(cancellationToken).ConfigureAwait(false) ||
+                !await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
             {
                 throw new InvalidOperationException("The scoped planner batch did not return a count.");
             }
 
             return reader.GetInt64(0);
         }
-
-        await using var command = CreateReadCommand(connection, sql);
-        var result = await command.ExecuteScalarAsync(options.CancellationToken).ConfigureAwait(false);
-        return Convert.ToInt64(result, CultureInfo.InvariantCulture);
+        catch (PostgresException exception) when (IsPossibleSchemaDrift(exception))
+        {
+            await ThrowIfSchemaDriftAsync(exception, new SchemaDriftProbe(batch.Connection!, batch.Transaction), cancellationToken)
+                .ConfigureAwait(false);
+            throw;
+        }
     }
 
     private static NpgsqlBatch CreateSerialSourceSpatialCountBatch(

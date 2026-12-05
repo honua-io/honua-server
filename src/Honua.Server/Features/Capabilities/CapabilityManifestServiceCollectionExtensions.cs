@@ -29,7 +29,14 @@ internal static class CapabilityManifestServiceCollectionExtensions
             options.FromRegistry = configuration.GetValue<bool>(
                 CapabilityManifestFeatureOptions.FromRegistryConfigKey));
         services.TryAddSingleton<RealtimeCapabilityLimits>();
-        services.AddSingleton<CapabilityManifestOptionsSnapshot>();
+        services.AddSingleton(sp =>
+        {
+            var snapshot = ActivatorUtilities.CreateInstance<CapabilityManifestOptionsSnapshot>(sp);
+            snapshot.ApplyRuntimeProtocols(
+                configuration,
+                sp.GetService<Microsoft.Extensions.Options.IOptions<Honua.Ai.Protocols.Mcp.McpOptions>>()?.Value);
+            return snapshot;
+        });
         services.AddSingleton<DeploymentCapabilityProfile>();
         services.AddSingleton<DeploymentIdentity>();
         services.AddSingleton<DeploymentCapabilityRouteCatalog>();

@@ -141,6 +141,12 @@ public sealed class TestWebApplicationFactory : WebApplicationFactory<Program>
                 ["Geocoding:Providers:Nominatim:BaseUrl"] = StableTestGeocodingBaseUrl,
                 ["HONUA_SKIP_MIGRATIONS"] = "true",
                 ["HONUA_SERVE_API_DOCS"] = "true",
+                // Non-Test environments (e.g. Development/Production startup tests) run the production
+                // Postgres data source factory whose default MinConnectionPoolSize=20 would pre-warm
+                // 20 physical connections per test host against a shared CI Postgres container.
+                ["Limits:Connections:MinConnectionPoolSize"] = "0",
+                ["Limits:Connections:ConnectionIdleLifetimeSeconds"] = "15",
+                ["Limits:Connections:ConnectionPruningIntervalSeconds"] = "5",
                 ["FileStorage:Provider"] = "Local",
                 ["FileStorage:LocalStorage:BasePath"] = attachmentsPath,
                 ["FileStorage:LocalStorage:CreateDirectoryIfNotExists"] = "true"
@@ -375,7 +381,7 @@ public sealed class TestWebApplicationFactory : WebApplicationFactory<Program>
     {
         private readonly ConcurrentDictionary<string, ReplicaState> _replicas = new(StringComparer.OrdinalIgnoreCase);
 
-        public Task SetAsync(ReplicaState replica, TimeSpan? ttl = null, CancellationToken cancellationToken = default)
+        public Task SetAsync(ReplicaState replica, CancellationToken cancellationToken = default)
         {
             _replicas[replica.ReplicaId] = replica;
             return Task.CompletedTask;
@@ -385,7 +391,6 @@ public sealed class TestWebApplicationFactory : WebApplicationFactory<Program>
             ReplicaState replica,
             long expectedLastSyncGeneration,
             long expectedUploadBaseGeneration,
-            TimeSpan? ttl = null,
             CancellationToken cancellationToken = default)
         {
             while (true)

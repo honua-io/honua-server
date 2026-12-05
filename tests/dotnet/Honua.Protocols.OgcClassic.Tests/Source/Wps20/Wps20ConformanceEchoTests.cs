@@ -3,6 +3,7 @@
 
 using System.Net;
 using FluentAssertions;
+using Honua.TestKit.Attributes;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 using NSubstitute;
@@ -11,7 +12,7 @@ namespace Honua.Protocols.Ogc.Classic.Wps20;
 
 public sealed class Wps20ConformanceEchoTests
 {
-    [Fact]
+    [UnitTest]
     public async Task ResolveInputAsync_SlowBodyAfterHeaders_ThrowsTranslatedTimeout()
     {
         var options = Substitute.For<IOptionsMonitor<Wps20Options>>();
@@ -41,7 +42,7 @@ public sealed class Wps20ConformanceEchoTests
         exception.Which.Message.Should().Be("Reference input retrieval timed out.");
     }
 
-    [Fact]
+    [UnitTest]
     public async Task ConnectPinnedAsync_CancellationDisposesCurrentSocket()
     {
         var options = Substitute.For<IOptionsMonitor<Wps20Options>>();

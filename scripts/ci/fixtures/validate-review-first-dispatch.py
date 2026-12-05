@@ -14,11 +14,10 @@ REVIEW_GATE = ROOT / ".github/workflows/review-gate.yml"
 REVIEW_BRIDGE = ROOT / ".github/workflows/review-event-bridge.yml"
 WORKFLOW_DIR = ROOT / ".github/workflows"
 AGENTS = ROOT / "AGENTS.md"
-GATE_MODEL = ROOT / "docs/internal/ci/gate-model.md"
 # validate-review-first-dispatch.sh projects this head's inventory into a scratch
-# file; the tracked page is trunk-published and may lag the workflow YAML.
+# file from scripts/ci/workflow-inventory.template.md.
 WORKFLOW_INVENTORY = Path(os.environ.get("HONUA_WORKFLOW_INVENTORY")
-                          or ROOT / "docs/internal/ci/workflow-inventory.md")
+                          or ROOT / "scripts/ci/workflow-inventory.template.md")
 # Jobs that queue superseded review events: resolver and attestation; the bridge.
 QUEUED_REVIEW_GATE_JOBS = 2
 QUEUED_REVIEW_BRIDGE_JOBS = 1
@@ -396,14 +395,22 @@ def main() -> None:
     )
 
     # The inventory may be a scratch projection; name the file an author edits.
-    for policy_file, label in ((AGENTS, AGENTS), (GATE_MODEL, GATE_MODEL),
-                               (WORKFLOW_INVENTORY, "scripts/ci/workflow-inventory.template.md")):
-        policy = read_text(policy_file)
-        if "`PR Gate` and `Review Gate`" not in policy:
-            raise AssertionError(
-                f"{label}: branch-protection contract must require PR Gate and Review Gate"
-            )
     agents = read_text(AGENTS)
+    for required_check in (
+        "`PR Gate`",
+        "`PR Gate / Affected shards`",
+        "`clean-code / Clean code`",
+        "`repo-hygiene / Repository hygiene`",
+    ):
+        if required_check not in agents:
+            raise AssertionError(
+                f"{AGENTS}: branch-protection contract must document required check {required_check}"
+            )
+    inventory_policy = read_text(WORKFLOW_INVENTORY)
+    if "`PR Gate` and `Review Gate`" not in inventory_policy:
+        raise AssertionError(
+            "scripts/ci/workflow-inventory.template.md: branch-protection contract must require PR Gate and Review Gate"
+        )
     if "pr-merge-train.yml" in agents:
         raise AssertionError("AGENTS.md must not instruct operators to wait for the deleted lander")
     # The inventory is only useful if it is COMPLETE and HONEST. It had silently
@@ -421,7 +428,7 @@ def main() -> None:
     )
     if not retired_section:
         raise AssertionError(
-            "docs/internal/ci/workflow-inventory.md must keep a '## Recently retired' section"
+            "workflow inventory must keep a '## Recently retired' section"
         )
     row = re.compile(r"^\| `([a-z0-9._-]+\.ya?ml)`", re.MULTILINE)
     retired = set(row.findall(retired_section.group("body")))
@@ -440,13 +447,13 @@ def main() -> None:
     undocumented = sorted(present - documented)
     if undocumented:
         raise AssertionError(
-            "docs/internal/ci/workflow-inventory.md is missing a row for: "
+            "workflow inventory is missing a row for: "
             + ", ".join(undocumented)
         )
     phantom = sorted(documented - present)
     if phantom:
         raise AssertionError(
-            "docs/internal/ci/workflow-inventory.md documents workflows that do not "
+            "workflow inventory documents workflows that do not "
             f"exist: {', '.join(phantom)}. Move them to 'Recently retired' or delete the row."
         )
 

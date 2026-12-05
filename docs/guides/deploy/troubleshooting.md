@@ -24,6 +24,8 @@ A single-node deployment whose feature-change events run in node-local in-memory
 | Exits at once on x64 with no Honua log line, or `honua-cpu-preflight` reports missing CPU features | The CPU or the VM's CPU model lacks x86-64-v2, which .NET 11 releases (2026.1 and later) require | See [CPU baseline (x86-64-v2)](#cpu-baseline-x86-64-v2) |
 | Exits with "Master key must be at least 32 characters long" | `Security__ConnectionEncryption__MasterKey` too short | Set a value of 32+ characters |
 | Exits with "Master key not configured" | Connection encryption used without a master key | Set `Security__ConnectionEncryption__MasterKey` |
+| Exits with "'Operations:SecretChannel:KeyRingCertificatePath' is required outside Development and Test" | A database is configured outside Development and Test, and the operation key ring has no certificate or secret | Mount a key-ring certificate, or set `Operations__SecretChannel__KeyRingSecret` to a random value of 43+ characters (`openssl rand -base64 48`) and reuse it on every start |
+| Exits with "The key ring holds keys wrapped with a different 'Operations:SecretChannel:KeyRingSecret'" | The key-ring secret changed since the ring was created | Restore the original secret; it cannot be rotated or regenerated |
 | Refuses to start, log mentions dev auth | `HONUA_DEV_AUTH=true` in a Production environment | Remove `HONUA_DEV_AUTH`; the bypass only works in `ASPNETCORE_ENVIRONMENT=Test` |
 | Exits with an options-validation error naming a `Limits` or `ControlPlane` setting | Out-of-range or malformed env value (validated at startup) | Correct the named variable; compare against [.env.example](../../../.env.example) |
 | Container restart loop, log shows migration failure | Database migration failed at startup | Fix DB connectivity/permissions; check `GET /api/v1/admin/observability/migrations` once up. `HONUA_SKIP_MIGRATIONS=true` defers (does not fix) the migration |
@@ -140,7 +142,7 @@ Connectivity check: `psql -h db.example.com -U honua -d honua -c "SELECT 1;"` an
 
 ## Rate limiting
 
-Rate limiting belongs at the edge (WAF, API gateway, ingress, or load balancer) for the default MVP posture. Honua also has an opt-in application limiter (`RateLimiting__Enabled=true`), but it is off by default and supplements rather than replaces edge enforcement. The `HonuaRateLimitViolationsHigh` example alert is currently **inert** because Honua does not yet emit `honua_rate_limit_violations_total`; if a deployment supplies that metric, investigate it at the component that emits it.
+Rate limiting belongs at the edge (WAF, API gateway, ingress, or load balancer). Honua's general request limits (`RateLimiting__General__Enabled=true`) are off by default and supplement rather than replace edge enforcement; the sign-in, token, invalid-credential and Studio AI throttles (`RateLimiting__Throttles__*`) are on by default. A `429` body names the limit that was hit and its setting; see [rate limits and throttles](../../reference/configuration/environment-variables.md#rate-limits-and-throttles). The `HonuaRateLimitViolationsHigh` example alert is currently **inert** because Honua does not yet emit `honua_rate_limit_violations_total`; if a deployment supplies that metric, investigate it at the component that emits it.
 
 The application limiter counts requests in a fixed window per server node, for both
 the shared subject limit and any endpoint-specific limit. Counters are not shared
@@ -226,7 +228,7 @@ capabilities and are not provided by these local commands.
 | Queries/tiles return nothing where data exists | SRID mismatch between request and stored geometry | `SELECT ST_SRID(geometry) ... GROUP BY 1;` then match the request CRS (`inSR`/`outSR`, `bbox-crs`) |
 | Tiles slow or timing out | Missing spatial index or oversized tiles | `CREATE INDEX CONCURRENTLY ... USING gist(geometry);`; lower `Limits__Tiles__MaxFeaturesPerTile`, raise `TileOptions__SimplifyZoom` |
 | Some features render, others don't | Invalid geometries | Find with `ST_IsValid`, repair with `ST_MakeValid` |
-| Large-area requests rejected | Bbox area guard | Intentional (`Limits__Query__MaxBboxAreaSqKm`); tile the request or raise the limit deliberately |
+| Large-area requests rejected | Bbox area guard (off by default) | An operator set `Limits__Query__MaxBboxAreaSqKm`; tile the request, raise the limit, or set it to `0` to turn the check off |
 | Stale tiles after edits | Edge/CDN caching | Tiles honor `TileOptions__CacheMaxAge`; purge the CDN or lower the TTL |
 
 ## Memory and performance

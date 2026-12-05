@@ -36,17 +36,33 @@ docker compose ps
 
 Open <http://localhost:8080/healthz/ready> in a browser and wait for `Ready`.
 
-The bootstrap generates per-install datastore passwords in a private `.env` file; retain it with your volumes. All published ports default to loopback. The default `docker-compose.yml` builds the server image from source on first run, so expect the first `up` to take a few minutes; for an instant start use the pre-built image below. PostGIS and Honua Server start automatically; migrations run on first boot. HTTP/1 REST and gRPC-Web are at `http://localhost:8080`, native h2c gRPC at `http://localhost:8081`. Use the [package quickstart](docs/get-started/quickstart.md) for an isolated install, import, publish, and verified SDK query; continue this source installation with the [source quickstart](docs/internal/developer/source-quickstart.md) to see a browser map. To add Console and its embedded Studio editor, run `docker compose --profile console up -d` and open <http://localhost:5174>. Compose defaults to the release-manifest Console image pinned by digest; `HONUA_CONSOLE_IMAGE` can select another compatible image. See the [source quickstart](docs/internal/developer/source-quickstart.md) for operator sign-in and callback configuration.
+The bootstrap generates per-install datastore passwords in a private `.env` file; retain it with your volumes. All published ports default to loopback. The default `docker-compose.yml` builds the server image from source on first run, so expect the first `up` to take a few minutes; for an instant start use the pre-built image below. PostGIS and Honua Server start automatically; migrations run on first boot. HTTP/1 REST and gRPC-Web are at `http://localhost:8080`, native h2c gRPC at `http://localhost:8081`. Use the [package quickstart](docs/get-started/quickstart.md) for an isolated install, import, publish, and verified SDK query. To add Console and its embedded Studio editor, run `docker compose --profile console up -d` and open <http://localhost:5174>. Compose defaults to the release-manifest Console image pinned by digest; `HONUA_CONSOLE_IMAGE` can select another compatible image. See [local development](docs/guides/deploy/local-development.md) for operator sign-in and callback configuration.
 
-**Pre-built image** (bring your own PostGIS):
+**Pre-built image** (PostGIS in a second container):
 
 ```bash
-docker run -p 8080:8080 -p 8081:8081 \
-  -e ConnectionStrings__DefaultConnection="Host=host.docker.internal;Database=honua;Username=postgres;Password=postgres" \
-  -e HONUA_ADMIN_PASSWORD="change-me" \
-  -e Security__ConnectionEncryption__MasterKey="change-me-random-string-32-plus-characters" \
+# Generate these once and keep them: every later start needs the same values.
+HONUA_DB_PASSWORD="$(openssl rand -hex 24)"
+HONUA_ADMIN_PASSWORD='Admin1!'"$(openssl rand -hex 12)"
+HONUA_MASTER_KEY="$(openssl rand -base64 48)"
+HONUA_KEYRING_SECRET="$(openssl rand -base64 48)"
+docker network create honua
+docker run -d --name honua-postgis --network honua \
+  -e POSTGRES_PASSWORD="$HONUA_DB_PASSWORD" -e POSTGRES_DB=honua \
+  postgis/postgis:18-3.6
+until docker exec honua-postgis pg_isready -h 127.0.0.1 -U postgres -d honua >/dev/null; do sleep 1; done
+docker run --name honua-server --network honua \
+  -p 127.0.0.1:8080:8080 -p 127.0.0.1:8081:8081 \
+  -e ConnectionStrings__DefaultConnection="Host=honua-postgis;Database=honua;Username=postgres;Password=$HONUA_DB_PASSWORD" \
+  -e HONUA_ADMIN_PASSWORD="$HONUA_ADMIN_PASSWORD" \
+  -e Security__ConnectionEncryption__MasterKey="$HONUA_MASTER_KEY" \
+  -e Operations__SecretChannel__KeyRingSecret="$HONUA_KEYRING_SECRET" \
   honuaio/honua-server:nightly
 ```
+
+Outside Development the server refuses example passwords, an admin password shorter than 16 characters or without upper case, lower case, a digit and a symbol, and a missing key ring. To use a PostGIS server you already run, drop `docker network create`, the PostGIS `docker run`, the `pg_isready` wait and `--network honua`, and point `Host=` at it; for a database on the Docker host itself, use `Host=host.docker.internal` and add `--add-host=host.docker.internal:host-gateway` on Linux.
+
+Keep the key-ring secret and pass the same value on every start: the server stores its key ring in the database wrapped with this secret and refuses to start if the secret changes, and the secret cannot be rotated. For production, mount a key-ring certificate instead (`Operations__SecretChannel__KeyRingCertificatePath`); see [cloud deployments](docs/guides/deploy/cloud-deployments.md).
 
 `:nightly` and `:trunk` are moving evaluation tags. Pin the registry image digest for a repeatable installation and record its source revision; a dated tag or a successful historical test run does not establish release qualification. Consult the published release manifest and notes for a supported combination when one becomes available.
 
@@ -103,7 +119,7 @@ Every published layer is reachable through every protocol its service enables. T
 
 Surfaces marked **experimental opt-in** are off by default and answer 404 until you set `Capabilities:Experimental:{capability}:Enabled=true` (`serve.ogc-api-edr`, `serve.sensorthings`, `serve.3d-tiles-scene`); check `available` and `reasonCode` in `/api/v1/capabilities/manifest` to see what a deployment serves.
 
-Path shapes differ on purpose: each protocol carries exactly the scope its own specification makes the addressable unit. WMS, WMTS and WCS render a composition, so a service is in the path; WFS returns features that `TYPENAMES` already identifies, so it is served unscoped at `/wfs` with no service-scoped form and no GeoServices alias. The rule, and why adding one for symmetry would be a regression, is [ADR-0079](docs/internal/contributor/adr/0079-protocol-route-scoping.md).
+Path shapes differ on purpose: each protocol carries exactly the scope its own specification makes the addressable unit. WMS, WMTS and WCS render a composition, so a service is in the path; WFS returns features that `TYPENAMES` already identifies, so it is served unscoped at `/wfs` with no service-scoped form and no GeoServices alias.
 
 With licensing **Enabled**, surfaces marked **(Pro)** / **(Enterprise)** require the corresponding signed entitlements; everything unmarked is Community. The 2026.1 **Disabled** deployment posture grants these entitlements while preserving maturity and runtime requirements. The machine-readable capability vocabulary behind this table is [`docs/gis/data/capability-keys.v1.json`](docs/gis/data/capability-keys.v1.json) (generated from `CapabilityKeyCatalog.cs`) — keep the table in sync with it.
 
@@ -111,7 +127,7 @@ Plus operational surfaces: health probes (`/healthz/live`, `/healthz/ready`), Op
 
 ## Compliance
 
-- **OGC CITE historical evidence:** the 2026-09-18 run at source `80e23bedfe8ff7b43362c8d8ea22bfae1756df7d` passed 1138 / 1138 assertions across 14 suites, including WFS 2.0 `basic` at 167/167. This result covers that source and those profiles; newer images need their own evidence. See the [authoritative snapshot and run receipt](docs/cite-status.md) and [OGC conformance evidence](docs/reference/compatibility/ogc-conformance.md).
+- **OGC CITE test suites:** Honua passes official OGC CITE test suites (1138 / 1138 assertions across 14 suites, including WFS 2.0 `basic` at 167/167, in self-run CI on 2026-11-20 at source `207c709fc988f269e2ef7c2dea462f32b96c4b0a`; Honua is not yet listed in the official OGC compliance database). This result covers that source and those profiles; scheduled weekly and release-tag CITE runs verify newer images. See the [authoritative snapshot and run receipt](docs/cite-status.md) and [OGC conformance evidence](docs/reference/compatibility/ogc-conformance.md).
 - **Client compatibility:** the supported client x protocol matrix — including known limitations — is the [compatibility contract](docs/reference/compatibility/clients.md); GeoServices REST parity is tracked in [GeoServices parity](docs/reference/compatibility/geoservices-parity.md).
 - **gRPC stability:** gRPC remains supported for 2026.1. `Geospatial.Grpc` is on nuget.org (`dotnet add package Geospatial.Grpc`). See the [gRPC reference](docs/reference/protocols/grpc.md#net-package-installation) for versioning and stability guarantees.
 - **Control plane stability:** admin/control-plane API versioning is governed by [versioning and support](docs/reference/versioning-and-support.md).
@@ -165,13 +181,20 @@ All settings are environment variables. Copy [`.env.example`](.env.example) for 
 **Required (PostgreSQL provider — default):**
 
 ```bash
-ConnectionStrings__DefaultConnection="Host=postgres;Database=honua;Username=postgres;Password=postgres"
-HONUA_ADMIN_PASSWORD="change-me"
+ConnectionStrings__DefaultConnection="Host=postgres;Database=honua;Username=postgres;Password=$(openssl rand -hex 24)"
+# 16+ characters with upper case, lower case, a digit and a symbol outside Development.
+HONUA_ADMIN_PASSWORD='Admin1!'"$(openssl rand -hex 12)"
 # Encrypts stored data-connection credentials (>=32 chars). Required outside
 # Development — startup fails without it; in dev, registering a data
 # connection fails until it is set.
-Security__ConnectionEncryption__MasterKey="change-me-random-string-32-plus-characters"
+Security__ConnectionEncryption__MasterKey="$(openssl rand -base64 48)"
+# Wraps the operation key ring stored in the database. Required outside
+# Development unless a key-ring certificate is mounted; keep the value, the
+# server refuses to start if it changes.
+Operations__SecretChannel__KeyRingSecret="$(openssl rand -base64 48)"
 ```
+
+Generate each value once and keep it; the database password must match the one PostgreSQL was created with, and example values are refused outside Development.
 
 **Common options:**
 
@@ -202,7 +225,7 @@ Frequent destinations:
 | I want to… | Go to |
 |---|---|
 | Install published packages, import, publish, and query a dataset | [Quickstart](docs/get-started/quickstart.md) |
-| Build from source and see a browser map | [Source quickstart](docs/internal/developer/source-quickstart.md) |
+| Run locally from source | [Local development](docs/guides/deploy/local-development.md) |
 | Deploy to production | [Docker Compose](docs/guides/deploy/docker-compose.md) · [Kubernetes](docs/guides/deploy/kubernetes.md) · [Cloud deployments](docs/guides/deploy/cloud-deployments.md) |
 | Operate, monitor, back up, scale | [Operating Honua](docs/guides/operate/README.md) · [Monitoring](docs/guides/deploy/monitoring.md) |
 | Connect a client | [Desktop GeoServices REST clients](docs/guides/connect/geoservices-desktop-clients.md) · [QGIS](docs/guides/connect/qgis.md) · [Excel/Power BI](docs/guides/connect/excel-power-bi.md) · [MapLibre](docs/guides/connect/maplibre-web-maps.md) · [AI agents (MCP)](docs/guides/connect/ai-agents-mcp.md) |

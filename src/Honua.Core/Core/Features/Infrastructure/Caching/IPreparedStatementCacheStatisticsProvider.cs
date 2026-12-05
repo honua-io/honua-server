@@ -18,6 +18,8 @@ public sealed record PreparedStatementCacheStatistics
 
     public int PreparedStatements { get; init; }
 
+    public long PlanInvalidationHeals { get; init; }
+
     public double HitRatio => CacheHits + CacheMisses > 0
         ? (double)CacheHits / (CacheHits + CacheMisses)
         : 0;

@@ -37,7 +37,7 @@ internal static class ExportStacFacts
                 producer["url"] = url;
             }
 
-            providers.Add(producer);
+            providers.Add((JsonNode)producer);
         }
 
         var host = new JsonObject
@@ -51,7 +51,7 @@ internal static class ExportStacFacts
             host["email"] = input.Metadata.ContactPoint.Email.Trim();
         }
 
-        providers.Add(host);
+        providers.Add((JsonNode)host);
         return providers;
     }
 

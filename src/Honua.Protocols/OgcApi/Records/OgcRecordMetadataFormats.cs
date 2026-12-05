@@ -2,9 +2,9 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Text;
-using System.Xml;
 using System.Xml.Linq;
 using Honua.Core.Features.Metadata.Crosswalk;
+using Honua.Core.Features.Shared.Services;
 using Honua.Protocols.Ogc.Common;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Net.Http.Headers;
@@ -117,36 +117,14 @@ internal static class OgcRecordMetadataFormats
     {
         foreach (var text in document.DescendantNodes().OfType<XText>())
         {
-            text.Value = XmlSafe(text.Value);
+            text.Value = OutputText.ForXml(text.Value);
         }
 
         foreach (var attribute in document.Descendants().Attributes())
         {
-            attribute.Value = XmlSafe(attribute.Value);
+            attribute.Value = OutputText.ForXml(attribute.Value);
         }
 
         return Results.Content(document.ToString(), $"{mediaType}; charset=utf-8");
-    }
-
-    private static string XmlSafe(string value)
-    {
-        if (value.All(XmlConvert.IsXmlChar))
-        {
-            return value;
-        }
-
-        var builder = new StringBuilder(value.Length);
-        for (var index = 0; index < value.Length; index++)
-        {
-            if (index + 1 < value.Length && XmlConvert.IsXmlSurrogatePair(value[index + 1], value[index]))
-            {
-                builder.Append(value, index++, 2);
-                continue;
-            }
-
-            builder.Append(XmlConvert.IsXmlChar(value[index]) ? value[index] : '\uFFFD');
-        }
-
-        return builder.ToString();
     }
 }

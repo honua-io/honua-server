@@ -25,6 +25,14 @@ public sealed class LicenseStatusResponse
 
     public DateTimeOffset? IssuedAt { get; init; }
 
+    public DateTimeOffset? LastVerifiedAt { get; init; }
+
+    public bool InGracePeriod { get; init; }
+
+    public DateTimeOffset? GraceDeadline { get; init; }
+
+    public string? GraceReason { get; init; }
+
     public IReadOnlyList<EntitlementResponse> Entitlements { get; init; } = [];
 }
 

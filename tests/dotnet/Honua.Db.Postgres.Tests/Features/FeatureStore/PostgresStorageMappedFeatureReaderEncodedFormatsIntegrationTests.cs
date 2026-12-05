@@ -16,6 +16,7 @@ using Honua.Core.Features.Shared.Models;
 using Honua.Core.Features.Tiles;
 using Honua.Core.Queries.Filters;
 using Honua.Db.Postgres.Features.FeatureStore.Services;
+using Honua.Db.Postgres.Features.Infrastructure;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Formats;
@@ -267,8 +268,9 @@ public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsInte
     }
 
     [Theory]
-    [InlineData(null, 3857)]
+    [InlineData(null, 4326)]
     [InlineData(4326, 4326)]
+    [InlineData(3857, 3857)]
     public async Task QueryFlatGeobufAsync_StorageCrsDiffersFromAdvertisedCrs_LabelsActualCoordinates(
         int? outputSrid, int expectedSrid)
     {
@@ -276,7 +278,7 @@ public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsInte
             ALTER TABLE {_schema}.cities ALTER COLUMN geom TYPE geometry(Point, 3857)
                 USING ST_Transform(geom, 3857);
             """);
-        // The advertised resource remains WGS84; storage coordinates are Web Mercator.
+        // The advertised resource remains WGS84 and is the default output; storage coordinates are Web Mercator.
         var reader = CreateReader(storageSrid: 3857);
         var payload = await reader.QueryFlatGeobufAsync(1,
             new FeatureQuery { OutputSrid = outputSrid }, CancellationToken.None);
@@ -673,7 +675,7 @@ public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsInte
 
     }
 
-    private sealed class FixtureConnectionProvider : IAdoNetDatabaseConnectionProvider
+    private sealed class FixtureConnectionProvider : IPrimaryDatabaseConnectionProvider
     {
         private readonly string _connectionString;
 

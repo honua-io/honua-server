@@ -124,22 +124,10 @@ internal static partial class FeatureServerEndpoints
             return (null, $"Field '{matchingField}' does not exist on the layer.");
         }
 
-        var keys = new List<string>();
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var feature in features)
+        var (keys, repeated) = CollectAppendMatchKeys(features, field);
+        if (repeated is not null)
         {
-            if (!TryGetAppendAttribute(feature.Attributes, field.Name, out var raw))
-            {
-                continue;
-            }
-
-            var key = NormalizeAppendMatchKey(raw, field.Type);
-            if (key is null || !seen.Add(key))
-            {
-                continue;
-            }
-
-            keys.Add(key);
+            return (null, $"upsertMatchingField '{field.Name}' repeats the value '{repeated}' more than once in this batch. Send each key once.");
         }
 
         var matches = new Dictionary<string, long>(StringComparer.Ordinal);
@@ -211,7 +199,7 @@ internal static partial class FeatureServerEndpoints
                     var objectId = GeoServicesObjectIdFieldResolver.ResolveObjectIdValue(stored, objectIdFieldName);
                     if (matches.TryGetValue(storedKey, out var existing) && existing != objectId)
                     {
-                        return (null, $"upsertMatchingField '{field.Name}' matches more than one feature.");
+                        return (null, $"upsertMatchingField '{field.Name}' matches more than one feature for the value '{storedKey}'. Remove the duplicate features or choose a unique field.");
                     }
 
                     matches[storedKey] = objectId;
@@ -235,35 +223,87 @@ internal static partial class FeatureServerEndpoints
         return (matches, null);
     }
 
-    internal static (GeoServicesFeature[] Adds, GeoServicesFeature[] Updates) PartitionAppendFeatures(
-        IReadOnlyList<GeoServicesFeature> features,
-        IReadOnlyDictionary<string, long> existingObjectIdByKey,
-        string matchingField,
-        string objectIdFieldName,
-        MetadataV2FieldType matchingFieldType = MetadataV2FieldType.String)
+    // A key sent twice would be inserted twice when it is new, or applied twice when it exists.
+    private static (List<string> Keys, string? Repeated) CollectAppendMatchKeys(
+        IReadOnlyList<GeoServicesFeature> features, MetadataV2Field field)
     {
-        var adds = new List<GeoServicesFeature>();
-        var updates = new List<GeoServicesFeature>();
+        var keys = new List<string>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var feature in features)
         {
-            if (!TryGetAppendAttribute(feature.Attributes, matchingField, out var raw))
+            if (TryGetAppendAttribute(feature.Attributes, field.Name, out var raw)
+                && NormalizeAppendMatchKey(raw, field.Type) is { } key)
             {
-                adds.Add(feature);
-                continue;
-            }
+                if (!seen.Add(key))
+                {
+                    return (keys, key);
+                }
 
-            var key = NormalizeAppendMatchKey(raw, matchingFieldType);
-            if (key is null || !existingObjectIdByKey.TryGetValue(key, out var objectId))
-            {
-                adds.Add(feature);
-                continue;
+                keys.Add(key);
             }
-
-            updates.Add(StampAppendObjectId(feature, objectIdFieldName, objectId));
         }
 
-        return (adds.ToArray(), updates.ToArray());
+        return (keys, null);
     }
+
+    internal static AppendPartition PartitionAppendFeatures(
+        IReadOnlyList<GeoServicesFeature> features,
+        IReadOnlyDictionary<string, long> existingObjectIdByKey,
+        AppendMatchField matchingField)
+    {
+        var addPositions = new List<int>();
+        var updatePositions = new List<int>();
+        var updates = new List<GeoServicesFeature>();
+        for (var position = 0; position < features.Count; position++)
+        {
+            var feature = features[position];
+            if (TryGetAppendAttribute(feature.Attributes, matchingField.Name, out var raw)
+                && NormalizeAppendMatchKey(raw, matchingField.Type) is { } key
+                && existingObjectIdByKey.TryGetValue(key, out var objectId))
+            {
+                updatePositions.Add(position);
+                updates.Add(StampAppendObjectId(feature, matchingField.ObjectIdFieldName, objectId));
+                continue;
+            }
+
+            addPositions.Add(position);
+        }
+
+        return new AppendPartition([.. addPositions.Select(position => features[position])], [.. updates])
+        {
+            AddPositions = [.. addPositions],
+            UpdatePositions = [.. updatePositions],
+        };
+    }
+
+    // Reports each refused feature by its position in the submitted batch, so a client can see why it failed.
+    internal static AppendResponse CreateAppendResponse(ApplyEditsResponse edits, AppendPartition partition)
+    {
+        var errors = Failures(edits.AddResults, partition.AddPositions)
+            .Concat(Failures(edits.UpdateResults, partition.UpdatePositions))
+            .OrderBy(static error => error.Index)
+            .ToList();
+        var attempted = (edits.AddResults?.Length ?? 0) + (edits.UpdateResults?.Length ?? 0);
+        return new AppendResponse
+        {
+            Success = edits.Success,
+            NumFeaturesAppended = attempted - errors.Count,
+            NumFeaturesFailed = errors.Count,
+            Errors = errors.Count == 0 ? null : errors,
+        };
+    }
+
+    private static IEnumerable<AppendFeatureError> Failures(IReadOnlyList<EditResult>? results, int[] positions)
+        => (results ?? [])
+            .Select((result, order) => (result, order))
+            .Where(static entry => !entry.result.Success)
+            .Select(entry => new AppendFeatureError
+            {
+                Index = entry.order < positions.Length ? positions[entry.order] : entry.order,
+                ObjectId = entry.result.ObjectId,
+                Code = entry.result.Error?.Code ?? 0,
+                Description = entry.result.Error?.Description ?? "The feature was not applied.",
+            });
 
     internal static ApplyEditsRequest CreateAppendApplyEditsRequest(
         GeoServicesFeature[] adds,
@@ -336,6 +376,24 @@ internal static partial class FeatureServerEndpoints
         return false;
     }
 
+    // GeoServices clients send a boolean as true/false or 1/0, as JSON or as text; all spell the same key.
+    private static string? NormalizeBooleanMatchKey(object value)
+    {
+        var text = value is JsonElement element ? element.ValueKind switch
+        {
+            JsonValueKind.True => "true",
+            JsonValueKind.False => "false",
+            JsonValueKind.String => element.GetString(),
+            _ => element.GetRawText(),
+        } : Convert.ToString(value, CultureInfo.InvariantCulture);
+        return text?.Trim().ToLowerInvariant() switch
+        {
+            "true" or "1" => "true",
+            "false" or "0" => "false",
+            _ => text,
+        };
+    }
+
     private static string? NormalizeAppendMatchKey(object? value, MetadataV2FieldType fieldType)
     {
         if (value is null)
@@ -346,6 +404,11 @@ internal static partial class FeatureServerEndpoints
         if (fieldType == MetadataV2FieldType.Decimal)
         {
             return NormalizeDecimalMatchKey(value);
+        }
+
+        if (fieldType == MetadataV2FieldType.Boolean)
+        {
+            return NormalizeBooleanMatchKey(value);
         }
 
         if (fieldType is MetadataV2FieldType.DateTime or MetadataV2FieldType.Date or MetadataV2FieldType.TimestampOffset)

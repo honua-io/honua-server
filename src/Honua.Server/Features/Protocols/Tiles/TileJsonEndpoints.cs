@@ -7,6 +7,7 @@ using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
 using Honua.Core.Features.Tiles;
+using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Caching;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Models;
@@ -66,8 +67,8 @@ internal static class TileJsonEndpoints
         }
         var resource = layerValidation.Resource!;
         var publication = layerValidation.Publication!;
-        var publicLayerId = ResolvePublicTileLayerId(publication, layerId);
         var extentLayerId = ResolveExtentStorageLayerId(layerValidation.Snapshot, publication, resource, layerId);
+        var publicLayerId = ResolvePublicTileLayerId(layerValidation.Snapshot, publication, layerId);
 
         var tileLimits = limitsOptions.Value.Tiles;
         var minZoom = Math.Max(0, tileLimits.MinTileZoom);
@@ -86,6 +87,8 @@ internal static class TileJsonEndpoints
         var styleUrl = BaseUrlResolver.PreserveToken(context.Request,
             $"{baseUrl}/api/styles/{Uri.EscapeDataString(publication.Metadata.Id)}.json");
 
+        var callerResource = await CallerVisibleSchema.HideMaskedFieldsAsync(context, resource, cancellationToken)
+            .ConfigureAwait(false);
         var title = resource.Metadata.Title ?? resource.Metadata.Name;
         var description = resource.Metadata.Description;
 
@@ -100,7 +103,7 @@ internal static class TileJsonEndpoints
             MaxZoom = maxZoom,
             Bounds = bounds,
             Center = center,
-            VectorLayers = [BuildVectorLayer(resource, title, description, minZoom, maxZoom)],
+            VectorLayers = [BuildVectorLayer(callerResource, title, description, minZoom, maxZoom)],
             Style = styleUrl
         };
 
@@ -117,8 +120,11 @@ internal static class TileJsonEndpoints
         return storageLayerId ?? publication.LayerIndex ?? routeLayerId;
     }
 
-    internal static int ResolvePublicTileLayerId(MetadataV2Layer publication, int routeLayerId)
-        => publication.LayerIndex ?? routeLayerId;
+    internal static int ResolvePublicTileLayerId(
+        MetadataV2GraphSnapshot? snapshot,
+        MetadataV2Layer publication,
+        int routeLayerId)
+        => snapshot?.ResolveStorageLayerId(publication, resource: null) ?? publication.LayerIndex ?? routeLayerId;
 
     // A single point (or a line along one axis) would advertise zero-width bounds; widen it to
     // one finest-zoom tile, as the OGC Tiles and WMTS discovery documents do. TileJSON clients

@@ -503,7 +503,7 @@ internal sealed partial class OgcFeaturesTransactionHandler(
                     context,
                     $"Payload public feature ID '{payloadPublicId}' does not match route feature ID '{featureId}'.");
             }
-            requestFeature = EnsureFeaturePublicId(requestFeature, resource, expectedFeatureId);
+            requestFeature = PrepareReplacement(requestFeature, resource, existing);
 
             var buildResult = await OgcFeatureMutationHelpers.TryBuildFeatureAsync(
                 context.Request,
@@ -871,10 +871,11 @@ internal sealed partial class OgcFeaturesTransactionHandler(
                     $"Invalid geometry: {geometryValidation.ErrorMessage}");
             }
 
-            var trackingFields = EditorTrackingFields.Names(resource.Editing).ToHashSet(StringComparer.OrdinalIgnoreCase);
             var fieldsByName = resource.SchemaFields.ToDictionary(field => field.Name, StringComparer.OrdinalIgnoreCase);
-            var properties = patchRequest.Properties?.Where(property => !trackingFields.Contains(property.Key))
-                .ToImmutableDictionary(
+            var properties = (patchRequest.Properties is { } submittedProperties
+                    ? UpdateEchoes.Omit(resource, submittedProperties, existing.Attributes)
+                    : null)
+                ?.ToImmutableDictionary(
                     property => property.Key,
                     property => MergePropertyValueWithExisting(existing.Attributes, fieldsByName, property.Key, property.Value),
                     StringComparer.OrdinalIgnoreCase);
@@ -1386,7 +1387,7 @@ internal sealed partial class OgcFeaturesTransactionHandler(
         {
             operation = operation with
             {
-                Feature = EnsureFeaturePublicId(operation.Feature, resource, expectedFeatureId)
+                Feature = PrepareReplacement(operation.Feature, resource, resolvedFeature.Feature)
             };
         }
         else
@@ -1460,6 +1461,24 @@ internal sealed partial class OgcFeaturesTransactionHandler(
 
         return true;
     }
+
+    // The caller has matched any submitted id to the addressed row. The replacement keeps that row's
+    // public id, and read-only values that only echo the stored row are not treated as changes.
+    private static GeoJsonFeature PrepareReplacement(GeoJsonFeature feature, MetadataV2Object resource, Feature stored)
+    {
+        var withPublicId = EnsureFeaturePublicId(feature, resource, OgcFeatureIdentifierResolver.FormatPublicId(stored, resource));
+        return withPublicId with
+        {
+            Id = null,
+            Properties = UpdateEchoes.Omit(resource, withPublicId.Properties, StoredValuesWithPublicId(stored, resource)),
+        };
+    }
+
+    // A row that keeps its public id as its key rather than as an attribute still has that id to echo.
+    private static ImmutableDictionary<string, object?> StoredValuesWithPublicId(Feature stored, MetadataV2Object resource)
+        => OgcFeatureIdentifierResolver.ResolveWritablePublicIdField(resource) is { } field && !stored.Attributes.ContainsKey(field.Name)
+            ? stored.Attributes.SetItem(field.Name, stored.Id)
+            : stored.Attributes;
 
     private static GeoJsonFeature EnsureFeaturePublicId(
         GeoJsonFeature feature,

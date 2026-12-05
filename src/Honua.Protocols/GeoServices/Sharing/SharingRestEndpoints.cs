@@ -14,12 +14,14 @@ using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.MultiTenancy.Abstractions;
 using Honua.Core.Features.Portal.Abstractions;
 using Honua.Core.Features.Portal.Domain;
+using Honua.Core.Features.Shared.Services;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Caching;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Licensing;
 using Honua.Infrastructure.Middleware;
 using Honua.Infrastructure.Models;
+using Honua.Infrastructure.RateLimiting;
 using Honua.Infrastructure.Security;
 using Honua.Routing.Features.Routing.Abstractions;
 using Honua.Routing.Features.Routing.Domain;
@@ -58,6 +60,7 @@ public static class SharingRestEndpoints
         endpoints.MapPost("/sharing/rest/generateToken", HandleGenerateTokenAsync)
             .WithMetadata(CredentialResponseCacheMetadata.Instance)
             .WithDisplayName("ArcGIS Portal Generate Token")
+            .WithMetadata(new RateLimitAttribute(EndpointThrottle.PortalToken))
             .WithName("SharingRestGenerateTokenPost")
             .WithSummary("Issue an ArcGIS-compatible portal token")
             .WithDescription("Issues an opaque bearer token bound to either the supplied referer (client=referer) or the request's client IP (client=ip / client=requestip) for the configured TTL.")
@@ -72,6 +75,7 @@ public static class SharingRestEndpoints
         endpoints.MapGet("/sharing/rest/generateToken", HandleGenerateTokenAsync)
             .WithMetadata(CredentialResponseCacheMetadata.Instance)
             .WithDisplayName("ArcGIS Portal Generate Token (GET)")
+            .WithMetadata(new RateLimitAttribute(EndpointThrottle.PortalToken))
             .WithName("SharingRestGenerateTokenGet")
             .WithSummary("Issue an ArcGIS-compatible portal token (query-string credentials refused by default)")
             .WithDescription(
@@ -83,7 +87,7 @@ public static class SharingRestEndpoints
             .WithTags("GeoServices Sharing")
             .WithMetadata(new HeadRequestRejectedEndpointMetadata([HttpMethods.Get, HttpMethods.Post]))
             .AllowAnonymous()
-            // NoCache is required (SEC-20): the response body is a freshly issued,
+            // NoCache is required: the response body is a freshly issued,
             // caller-bound credential, so it must never enter the shared output cache
             // where the next caller of the same URL would be handed it.
             .CacheOutput(NoOutputCache)
@@ -244,7 +248,7 @@ public static class SharingRestEndpoints
             document.Add(new XElement("Secure", baseUrl));
         }
 
-        return Results.Content(document.ToString(SaveOptions.DisableFormatting), "application/xml", Encoding.UTF8);
+        return Results.Content(OutputXmlWriter.Serialize(document), "application/xml", Encoding.UTF8);
     }
 
     internal static async Task<IResult> HandleGenerateTokenAsync(
@@ -423,7 +427,7 @@ public static class SharingRestEndpoints
                 AcceptMissingReferer: clientType == PortalTokenClientType.Referer,
                 // Carry the verified credential so the issuer clamps this token's lifetime to
                 // that credential's own expiry and re-checks it on every restore, instead of
-                // leaving the token valid after the credential stops being (SEC-9).
+                // leaving the token valid after the credential expires or is revoked.
                 Source: verified.Source)
             {
                 RolesDependOnlyOnRoleClaimSelection = verified.RolesDependOnlyOnRoleClaimSelection,

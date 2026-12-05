@@ -117,4 +117,67 @@ internal static partial class LicenseRuntimeLog
         Level = LogLevel.Information,
         Message = "License loaded from secret reference.")]
     public static partial void LicenseLoadedFromSecret(ILogger logger);
+
+    [LoggerMessage(
+        EventId = 10018,
+        Level = LogLevel.Warning,
+        Message = "License expiry warning: {Hours}-hour threshold; expiresAt={ExpiresAt}. Renew the license or complete backup/export before expiry. Paid operations, including reads and exports, stop at expiry; in-flight jobs fail with reason 'license expired'.")]
+    public static partial void ExpiryWarningHours(ILogger logger, int hours, DateTimeOffset expiresAt);
+
+    [LoggerMessage(
+        EventId = 10019,
+        Level = LogLevel.Warning,
+        Message = "License entered fail-soft grace period. licenseId={LicenseId} reason={Reason} graceDeadline={GraceDeadline} lastVerifiedAt={LastVerifiedAt}")]
+    public static partial void EnteredGracePeriod(
+        ILogger logger,
+        string? licenseId,
+        string reason,
+        DateTimeOffset graceDeadline,
+        DateTimeOffset? lastVerifiedAt);
+
+    [LoggerMessage(
+        EventId = 10020,
+        Level = LogLevel.Error,
+        Message = "License fail-soft grace period expired; blocking paid operations. licenseId={LicenseId} reason={Reason} graceDeadline={GraceDeadline}")]
+    public static partial void GracePeriodExpired(
+        ILogger logger,
+        string? licenseId,
+        string reason,
+        DateTimeOffset graceDeadline);
+
+    [LoggerMessage(
+        EventId = 10021,
+        Level = LogLevel.Information,
+        Message = "License recovered from fail-soft grace period. licenseId={LicenseId} expiresAt={ExpiresAt}")]
+    public static partial void GracePeriodRecovered(ILogger logger, string? licenseId, DateTimeOffset? expiresAt);
+
+    [LoggerMessage(
+        EventId = 10022,
+        Level = LogLevel.Error,
+        Message = "License is revoked and rejected immediately. licenseId={LicenseId}")]
+    public static partial void LicenseRevoked(ILogger logger, string? licenseId);
+
+    [LoggerMessage(
+        EventId = 10023,
+        Level = LogLevel.Warning,
+        Message = "Admitting request during license fail-soft grace period. path={Path} graceDeadline={GraceDeadline}")]
+    public static partial void GraceRequestAdmitted(ILogger logger, string path, DateTimeOffset? graceDeadline);
+
+    [LoggerMessage(
+        EventId = 10024,
+        Level = LogLevel.Information,
+        Message = "License hot reload triggered. source={Source}")]
+    public static partial void LicenseHotReloadTriggered(ILogger logger, string source);
+
+    [LoggerMessage(
+        EventId = 10025,
+        Level = LogLevel.Warning,
+        Message = "License file hot-reload watcher could not be started; periodic re-validation remains active. reason={Reason}")]
+    public static partial void LicenseHotReloadWatcherUnavailable(ILogger logger, string reason);
+
+    [LoggerMessage(
+        EventId = 10026,
+        Level = LogLevel.Warning,
+        Message = "Proactive license alert dispatch failed. alertKind={AlertKind} reason={Reason}")]
+    public static partial void LicenseAlertDispatchFailed(ILogger logger, string alertKind, string reason);
 }

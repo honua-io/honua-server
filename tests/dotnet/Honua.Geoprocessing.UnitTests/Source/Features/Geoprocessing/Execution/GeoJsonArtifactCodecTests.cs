@@ -6,6 +6,7 @@ using FluentAssertions;
 using Honua.Geoprocessing.Execution;
 using Honua.TestKit.Attributes;
 using NetTopologySuite;
+using NetTopologySuite.Algorithm;
 using NetTopologySuite.Features;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.IO;
@@ -135,6 +136,22 @@ public sealed class GeoJsonArtifactCodecTests
             props.GetProperty("scores")[1].GetProperty("nested").GetString().Should().Be("ok");
             serialized.Should().NotContain("ValueKind");
         }
+    }
+
+    [UnitTest]
+    public void Writer_PolygonRings_EnforcesRfc7946WindingOrder()
+    {
+        var factory = NtsGeometryServices.Instance.CreateGeometryFactory(srid: 4326);
+        var clockwiseExterior = factory.CreateLinearRing([new(0, 0), new(0, 10), new(10, 10), new(10, 0), new(0, 0)]);
+        var ccwHole = factory.CreateLinearRing([new(2, 2), new(4, 2), new(4, 4), new(2, 4), new(2, 2)]);
+        var polygon = factory.CreatePolygon(clockwiseExterior, [ccwHole]);
+
+        var serialized = GeoJsonArtifactCodec.CreateWriter().Write(polygon);
+        var roundTripped = GeoJsonArtifactCodec.CreateReader().Read<Polygon>(serialized);
+
+        roundTripped.Should().NotBeNull();
+        Orientation.IsCCW(roundTripped!.ExteriorRing.CoordinateSequence).Should().BeTrue();
+        Orientation.IsCCW(roundTripped.GetInteriorRingN(0).CoordinateSequence).Should().BeFalse();
     }
 
     private static IFeature[] BuildSampleFeatures(GeometryFactory factory)

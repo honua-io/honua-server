@@ -214,6 +214,43 @@ public sealed class DatabaseRecoveryCompletionTests
         context.IsRecovered.Should().BeTrue();
     }
 
+    [UnitTest]
+    public async Task Recovery_WhenMigrationHitsLockTimeout_RetriesAndRecoversWhenPeerCompletesAsNoOp()
+    {
+        var context = new DegradedStartupContext();
+        context.MarkDegraded(migrationsPending: true, Assembly.GetExecutingAssembly());
+        var state = new MigrationState();
+        var attempts = 0;
+        var runner = Substitute.For<IDatabaseMigrationRunner>();
+        runner.RunMigrationsAsync(Arg.Any<string>(), Arg.Any<Assembly>(), Arg.Any<CancellationToken>())
+            .Returns(_ =>
+            {
+                if (Interlocked.Increment(ref attempts) == 1)
+                {
+                    var lockTimeout = new TimeoutException("Timed out waiting 5 minute(s) for database migration lock.");
+                    return Task.FromResult(DatabaseMigrationResult.Failed(lockTimeout, lockTimeout.Message));
+                }
+
+                return Task.FromResult(DatabaseMigrationResult.Succeeded([]));
+            });
+
+        using var services = new ServiceCollection().AddSingleton(runner).BuildServiceProvider();
+        using var recovery = Service(context, state, services, new StartupResilienceOptions
+        {
+            RetryBaseDelay = TimeSpan.FromMilliseconds(10),
+            RetryMaxDelay = TimeSpan.FromMilliseconds(25),
+        });
+
+        await recovery.StartAsync(CancellationToken.None);
+        await WaitForAsync(() => context.IsRecovered);
+        await recovery.StopAsync(CancellationToken.None);
+
+        attempts.Should().Be(2);
+        context.RecoveryFailure.Should().BeNull();
+        context.IsAwaitingDatabase.Should().BeFalse();
+        state.IsReady.Should().BeTrue();
+    }
+
     private static DatabaseRecoveryBackgroundService Service(DegradedStartupContext context, MigrationState state,
         IServiceProvider services, StartupResilienceOptions options, bool lambda = false)
     {

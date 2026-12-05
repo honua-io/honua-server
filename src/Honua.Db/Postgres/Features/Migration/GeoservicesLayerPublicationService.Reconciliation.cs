@@ -116,7 +116,7 @@ internal sealed partial class GeoservicesLayerPublicationService
                 extent.Ymin,
                 extent.Xmax,
                 extent.Ymax,
-                extent.SpatialReferenceWkid ?? layerInfo.SpatialReferenceWkid ?? request.TargetSrid)
+                extent.SpatialReferenceWkid ?? layerInfo.SpatialReferenceWkid ?? GeoservicesImportService.ResolveTargetSrid(request.TargetSrid, layerInfo))
             : null;
 
         var layerInput = new LayerReconciliationLayerInput
@@ -178,7 +178,7 @@ internal sealed partial class GeoservicesLayerPublicationService
         string jobId,
         GeoservicesLayerInfo layerInfo,
         PublishedLayerSummary publishedLayer,
-        int plannedTargetSrid,
+        int? plannedTargetSrid,
         ExtentBox? observedTargetExtent,
         CancellationToken cancellationToken)
     {

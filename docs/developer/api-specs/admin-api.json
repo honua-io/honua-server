@@ -1356,8 +1356,19 @@
           "Connections"
         ],
         "summary": "List Secure Connections",
-        "description": "Get all configured database connections (credential values are never exposed)",
+        "description": "Get every configured database connection, active and inactive, with its isActive state (credential values are never exposed)",
         "operationId": "getConnections",
+        "parameters": [
+          {
+            "name": "isActive",
+            "in": "query",
+            "required": false,
+            "description": "Return only active (true) or only inactive (false) connections. Omit to list both.",
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "List of secure connections",
@@ -3336,6 +3347,11 @@
                       "type": "string",
                       "nullable": true,
                       "description": "Stable failure code. IMPORT_TARGET_NOT_OWNED means an unmarked target or staging table was refused without modifying that table."
+                    },
+                    "reportUrl": {
+                      "type": "string",
+                      "nullable": true,
+                      "description": "The job's saved import report, once the import has started."
                     }
                   }
                 }
@@ -19432,7 +19448,7 @@
             "name": "layerId",
             "in": "query",
             "required": true,
-            "description": "Layer whose COG registrations should be returned.",
+            "description": "Storage layer id whose COG registrations should be returned.",
             "schema": {
               "type": "integer",
               "format": "int32"
@@ -21534,7 +21550,7 @@
           "Security"
         ],
         "summary": "Sign In Browser Administrator Session",
-        "description": "Signs a browser administrator in with the built-in administrator password and sets a 30-minute HttpOnly, Secure admin session cookie. HTTPS only. The request must be same-origin and carry the antiforgery request token from `GET /auth/csrf` in the `X-Honua-CSRF` header together with its antiforgery cookie. Any existing session for the caller is replaced. Rate limited to 5 requests per minute. Responses from the handler are `no-store`.",
+        "description": "Signs a browser administrator in with the built-in administrator password and sets a 30-minute HttpOnly, Secure admin session cookie. HTTPS only. The request must be same-origin and carry the antiforgery request token from `GET /auth/csrf` in the `X-Honua-CSRF` header together with its antiforgery cookie. Any existing session for the caller is replaced. Throttled per source address by `RateLimiting:Throttles:PasswordSignInPerMinute` (default 30). Responses from the handler are `no-store`.",
         "operationId": "createAdminPasswordSession",
         "security": [],
         "parameters": [
@@ -21631,7 +21647,7 @@
           "Security"
         ],
         "summary": "Sign In Browser Administrator Bearer",
-        "description": "Exchanges the built-in administrator password for a short-lived (30 minute) operator bearer, for browser clients served from an explicitly allowed CORS origin that cannot use the session cookie. HTTPS only; the `Origin` header must be an explicitly configured CORS origin and the request must not carry an admin session cookie. Rate limited to 5 requests per minute. The response is `no-store` and is not wrapped in the standard admin envelope.",
+        "description": "Exchanges the built-in administrator password for a short-lived (30 minute) operator bearer, for browser clients served from an explicitly allowed CORS origin that cannot use the session cookie. HTTPS only; the `Origin` header must be an explicitly configured CORS origin and the request must not carry an admin session cookie. Throttled per source address by `RateLimiting:Throttles:PasswordSignInPerMinute` (default 30). The response is `no-store` and is not wrapped in the standard admin envelope.",
         "operationId": "createAdminPasswordBearer",
         "security": [],
         "requestBody": {
@@ -21774,7 +21790,7 @@
           "Security"
         ],
         "summary": "Create Admin Auth Authorize Url",
-        "description": "Starts the backend-assisted admin OIDC login. The server reads the provider's discovery document, generates the `state` and a PKCE (S256) verifier/challenge pair, stores them in a pending session (15 minute lifetime) referenced by an HttpOnly cookie, drops any existing authenticated session, and returns the fully-built provider authorization URL. Client secrets and connection details stay server-side. Rate limited to 5 requests per minute. The request body is a placeholder object; send `{}`.",
+        "description": "Starts the backend-assisted admin OIDC login. The server reads the provider's discovery document, generates the `state` and a PKCE (S256) verifier/challenge pair, stores them in a pending session (15 minute lifetime) referenced by an HttpOnly cookie, drops any existing authenticated session, and returns the fully-built provider authorization URL. Client secrets and connection details stay server-side. Throttled per source address by `RateLimiting:Throttles:SingleSignOnPerMinute` (default 300). The request body is a placeholder object; send `{}`.",
         "operationId": "createAdminAuthAuthorizeUrl",
         "security": [],
         "parameters": [
@@ -21838,7 +21854,7 @@
           "Security"
         ],
         "summary": "Request Admin Auth Token",
-        "description": "Completes the backend-assisted admin OIDC login. Only the `authorization_code` grant is accepted. The server matches the supplied `state` against the pending-session cookie, exchanges the code with the provider using the stored PKCE verifier, validates the returned ID token (signature against the provider JWKS, issuer, audience, and lifetime), projects the claims into a server-side session, and sets the authenticated-session cookie. Tokens are never returned to the client: on success the response is 204 with no body. The session lifetime is clamped to the earlier of the provider's `expires_in` and the ID token `exp`. Rate limited to 5 requests per minute.",
+        "description": "Completes the backend-assisted admin OIDC login. Only the `authorization_code` grant is accepted. The server matches the supplied `state` against the pending-session cookie, exchanges the code with the provider using the stored PKCE verifier, validates the returned ID token (signature against the provider JWKS, issuer, audience, and lifetime), projects the claims into a server-side session, and sets the authenticated-session cookie. Tokens are never returned to the client: on success the response is 204 with no body. The session lifetime is clamped to the earlier of the provider's `expires_in` and the ID token `exp`. Throttled per source address by `RateLimiting:Throttles:SingleSignOnPerMinute` (default 300).",
         "operationId": "requestAdminAuthToken",
         "security": [],
         "parameters": [
@@ -22160,7 +22176,7 @@
           "Rate Limits"
         ],
         "summary": "List Rate Limit Policies",
-        "description": "Lists every configured rate limit policy. The app-level rate limiter is opt-in (`RateLimiting:Enabled`, off by default); policies can be managed regardless of whether enforcement is currently active.",
+        "description": "Lists every configured rate limit policy. Policies apply when general request limiting is on (`RateLimiting:General:Enabled`, off by default); they can be managed regardless of whether enforcement is currently active.",
         "operationId": "listRateLimitPolicies",
         "responses": {
           "200": {
@@ -26061,6 +26077,361 @@
         }
       }
     },
+    "/import/reports": {
+      "get": {
+        "tags": [
+          "Import"
+        ],
+        "summary": "List Import Reports for a Dataset",
+        "description": "Returns the newest saved import reports for one Dataset (at most 20), newest first. `table` matches the table name given at import or the stored table name.",
+        "operationId": "listImportReports",
+        "parameters": [
+          {
+            "name": "table",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "schema",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Saved import reports.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportReportList"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "description": "Import reports need the system database.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        }
+      }
+    },
+    "/import/reports/{reportId}": {
+      "get": {
+        "tags": [
+          "Import"
+        ],
+        "summary": "Get an Import Report",
+        "description": "Returns one saved import report. A background import's report id is its job id.",
+        "operationId": "getImportReport",
+        "parameters": [
+          {
+            "name": "reportId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The import report.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportReport"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "description": "Import reports need the system database.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        }
+      }
+    },
+    "/import/reports/{reportId}/rows": {
+      "get": {
+        "tags": [
+          "Import"
+        ],
+        "summary": "List Import Report Rows",
+        "description": "Pages through the source rows an import rejected or repaired, in source order.",
+        "operationId": "listImportReportRows",
+        "parameters": [
+          {
+            "name": "reportId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000,
+              "default": 100
+            }
+          },
+          {
+            "name": "action",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "rejected",
+                "repaired"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of report rows.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportReportRowPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "description": "Import reports need the system database.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        }
+      }
+    },
+    "/import/reports/{reportId}/rejected-rows": {
+      "get": {
+        "tags": [
+          "Import"
+        ],
+        "summary": "Download Rejected Rows",
+        "description": "Streams the rejected source rows with `_honua_row`, `_honua_reason` and `_honua_field` added: CSV for CSV sources, GeoJSON otherwise. In CSV, a value a spreadsheet would run as a formula starts with an apostrophe, which a CSV import removes again. The `X-Honua-Rejected-Rows-Truncated: true` header marks an incomplete download: rows beyond the listing limits, or rows whose source data could not be kept.",
+        "operationId": "downloadImportRejectedRows",
+        "parameters": [
+          {
+            "name": "reportId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The rejected rows as a file attachment.",
+            "content": {
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "application/geo+json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "description": "Import reports need the system database.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        }
+      }
+    },
+    "/import/reports/{reportId}/acknowledge": {
+      "post": {
+        "tags": [
+          "Import"
+        ],
+        "summary": "Acknowledge an Import Report",
+        "description": "Marks the report as seen so it leaves the needs-attention list. Repeating it changes nothing.",
+        "operationId": "acknowledgeImportReport",
+        "parameters": [
+          {
+            "name": "reportId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The report was acknowledged."
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "description": "Import reports need the system database.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        }
+      }
+    },
+    "/import/attention": {
+      "get": {
+        "tags": [
+          "Import"
+        ],
+        "summary": "List Imports Needing Attention",
+        "description": "Lists imports that failed or left rejected or repaired rows, that nobody acknowledged and that no later clean import to the same Dataset superseded (at most 200, newest first).",
+        "operationId": "listImportsNeedingAttention",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Imports needing attention.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportAttentionList"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "description": "Import reports need the system database.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        }
+      }
+    },
     "/metadata/layers/{storageLayerId}/sync-schema": {
       "post": {
         "tags": [
@@ -29288,6 +29659,14 @@
             },
             "nullable": true,
             "description": "Capability tokens declared on the layer's feature publication. Set on publish responses; null on listings."
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "nullable": true,
+            "description": "Changes the publication made that the caller should know about, such as a source column published under another name. Set on publish responses; null on listings."
           }
         }
       },
@@ -34802,7 +35181,8 @@
               "UnknownKey",
               "InvalidSignature",
               "Expired",
-              "Disabled"
+              "Disabled",
+              "Revoked"
             ],
             "description": "Runtime validation state for the active license snapshot."
           },
@@ -34818,6 +35198,27 @@
             "type": "string",
             "format": "date-time",
             "nullable": true
+          },
+          "lastVerifiedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true,
+            "description": "Timestamp when the active signed license was last cryptographically verified."
+          },
+          "inGracePeriod": {
+            "type": "boolean",
+            "description": "True when operating under a bounded fail-soft grace window backed by the last verified signed license."
+          },
+          "graceDeadline": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true,
+            "description": "UTC deadline when the active fail-soft grace window expires, or null when not in grace."
+          },
+          "graceReason": {
+            "type": "string",
+            "nullable": true,
+            "description": "Sanitized diagnostic reason that triggered fail-soft grace mode."
           },
           "entitlements": {
             "type": "array",
@@ -50634,7 +51035,7 @@
           "layerId": {
             "type": "integer",
             "format": "int32",
-            "description": "Published layer to associate the COG with. Must be positive."
+            "description": "Storage layer id of the published raster to associate the COG with. Must be positive. A service layer index is rejected with 400."
           },
           "name": {
             "type": "string",
@@ -56141,6 +56542,31 @@
           }
         }
       },
+      "DiscoveryContactPoint": {
+        "type": "object",
+        "nullable": true,
+        "properties": {
+          "name": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 256
+          },
+          "email": {
+            "type": "string",
+            "nullable": true
+          },
+          "url": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 2048
+          },
+          "phone": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 64
+          }
+        }
+      },
       "DiscoveryMetadataUpdateRequest": {
         "type": "object",
         "required": [
@@ -56170,6 +56596,40 @@
               "minLength": 1,
               "maxLength": 256
             }
+          },
+          "license": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 256,
+            "description": "Canonical SPDX license expression or 'proprietary'. Omit to preserve the stored value; send an empty string to clear."
+          },
+          "attribution": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 512,
+            "description": "Attribution text. Omit to preserve the stored value; send an empty string to clear."
+          },
+          "publisher": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 256,
+            "description": "Publisher organization or steward name. Omit to preserve the stored value; send an empty string to clear."
+          },
+          "contactPoint": {
+            "$ref": "#/components/schemas/DiscoveryContactPoint",
+            "description": "Contact point published in capabilities documents. Omit to preserve the stored value; send an empty object {} to clear."
+          },
+          "fees": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 4096,
+            "description": "Fees statement published in OGC capabilities documents. Omit to preserve the stored value; send an empty string to clear."
+          },
+          "accessConstraints": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 4096,
+            "description": "Access constraints statement published in OGC capabilities documents. Omit to preserve the stored value; send an empty string to clear."
           }
         }
       },
@@ -56209,6 +56669,29 @@
             "items": {
               "type": "string"
             }
+          },
+          "license": {
+            "type": "string",
+            "nullable": true
+          },
+          "attribution": {
+            "type": "string",
+            "nullable": true
+          },
+          "publisher": {
+            "type": "string",
+            "nullable": true
+          },
+          "contactPoint": {
+            "$ref": "#/components/schemas/DiscoveryContactPoint"
+          },
+          "fees": {
+            "type": "string",
+            "nullable": true
+          },
+          "accessConstraints": {
+            "type": "string",
+            "nullable": true
           },
           "affectedPublications": {
             "type": "array",
@@ -57578,6 +58061,327 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/MetadataCustomFieldSchema"
+            }
+          }
+        }
+      },
+      "ImportReportDataset": {
+        "type": "object",
+        "required": [
+          "table"
+        ],
+        "properties": {
+          "schema": {
+            "type": "string",
+            "nullable": true
+          },
+          "table": {
+            "type": "string"
+          },
+          "physicalTable": {
+            "type": "string",
+            "nullable": true,
+            "description": "Stored table name once the import created or found it."
+          }
+        }
+      },
+      "ImportReport": {
+        "type": "object",
+        "required": [
+          "reportId",
+          "dataset",
+          "sourceName",
+          "sourceKind",
+          "loadMode",
+          "outcome",
+          "startedAt",
+          "rowsStored",
+          "rowsRejected",
+          "rowsRepaired",
+          "categories",
+          "warnings",
+          "url",
+          "rowsUrl",
+          "acknowledgeUrl"
+        ],
+        "properties": {
+          "reportId": {
+            "type": "string"
+          },
+          "dataset": {
+            "$ref": "#/components/schemas/ImportReportDataset"
+          },
+          "runBy": {
+            "type": "string",
+            "nullable": true
+          },
+          "sourceName": {
+            "type": "string"
+          },
+          "sourceKind": {
+            "type": "string"
+          },
+          "sourceFormat": {
+            "type": "string",
+            "nullable": true
+          },
+          "loadMode": {
+            "type": "string"
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "running",
+              "succeeded",
+              "succeeded-with-issues",
+              "failed",
+              "cancelled"
+            ]
+          },
+          "startedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "finishedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "rowsRead": {
+            "type": "integer",
+            "nullable": true
+          },
+          "rowsStored": {
+            "type": "integer"
+          },
+          "rowsRejected": {
+            "type": "integer"
+          },
+          "rowsRepaired": {
+            "type": "integer"
+          },
+          "categories": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "Exact row count per category, kept even when the row list is capped."
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "errorCode": {
+            "type": "string",
+            "nullable": true
+          },
+          "errorMessage": {
+            "type": "string",
+            "nullable": true
+          },
+          "rowsListed": {
+            "type": "integer"
+          },
+          "rowListTruncated": {
+            "type": "boolean"
+          },
+          "rejectedRowsTruncated": {
+            "type": "boolean"
+          },
+          "acknowledgedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "acknowledgedBy": {
+            "type": "string",
+            "nullable": true
+          },
+          "url": {
+            "type": "string"
+          },
+          "rowsUrl": {
+            "type": "string"
+          },
+          "rejectedRowsUrl": {
+            "type": "string",
+            "nullable": true,
+            "description": "Present only when rows were rejected."
+          },
+          "acknowledgeUrl": {
+            "type": "string"
+          }
+        }
+      },
+      "ImportReportList": {
+        "type": "object",
+        "required": [
+          "reports"
+        ],
+        "properties": {
+          "reports": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ImportReport"
+            }
+          }
+        }
+      },
+      "ImportReportRow": {
+        "type": "object",
+        "required": [
+          "entry",
+          "category",
+          "action",
+          "reason"
+        ],
+        "properties": {
+          "entry": {
+            "type": "integer"
+          },
+          "sourceRow": {
+            "type": "integer",
+            "nullable": true
+          },
+          "featureId": {
+            "type": "string",
+            "nullable": true
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "invalid-geometry",
+              "repaired-geometry",
+              "geometry-too-large",
+              "coordinate-out-of-range",
+              "type-mismatch",
+              "missing-required",
+              "duplicate-key",
+              "unreadable-row",
+              "write-failed"
+            ]
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "rejected",
+              "repaired"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          },
+          "field": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "ImportReportRowPage": {
+        "type": "object",
+        "required": [
+          "rows",
+          "offset",
+          "limit",
+          "total"
+        ],
+        "properties": {
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ImportReportRow"
+            }
+          },
+          "offset": {
+            "type": "integer"
+          },
+          "limit": {
+            "type": "integer"
+          },
+          "total": {
+            "type": "integer"
+          }
+        }
+      },
+      "ImportAttentionItem": {
+        "type": "object",
+        "required": [
+          "reportId",
+          "dataset",
+          "outcome",
+          "title",
+          "summary",
+          "runByCaller",
+          "rowsRejected",
+          "rowsRepaired",
+          "reportUrl",
+          "acknowledgeUrl"
+        ],
+        "properties": {
+          "reportId": {
+            "type": "string"
+          },
+          "dataset": {
+            "$ref": "#/components/schemas/ImportReportDataset"
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "running",
+              "succeeded",
+              "succeeded-with-issues",
+              "failed",
+              "cancelled"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "runBy": {
+            "type": "string",
+            "nullable": true
+          },
+          "runByCaller": {
+            "type": "boolean"
+          },
+          "finishedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "rowsRejected": {
+            "type": "integer"
+          },
+          "rowsRepaired": {
+            "type": "integer"
+          },
+          "reportUrl": {
+            "type": "string"
+          },
+          "rejectedRowsUrl": {
+            "type": "string",
+            "nullable": true
+          },
+          "acknowledgeUrl": {
+            "type": "string"
+          }
+        }
+      },
+      "ImportAttentionList": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ImportAttentionItem"
             }
           }
         }

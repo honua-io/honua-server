@@ -7,6 +7,7 @@ using System.Runtime.CompilerServices;
 using Honua.Core.Features.Authorization;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Validation.Abstractions;
 using Honua.Infrastructure.Tiles;
 using Honua.Protocols.GeoServices.MapServer;
 using Microsoft.Extensions.DependencyInjection;
@@ -117,7 +118,7 @@ internal static class MapTileExportLayerResolver
         ImmutableArray<TileExportMapLayerSelection> pinnedLayers,
         out int serviceSrid)
     {
-        var resolved = new List<(int StorageLayerId, MetadataV2Object Resource)>(pinnedLayers.Length);
+        var resolved = new List<(int StorageLayerId, MetadataV2ServiceLayerTriple Source)>(pinnedLayers.Length);
         var publicationsByLayerId = ResolvePublicationsByLayerId(snapshot, service);
         foreach (var selection in pinnedLayers)
         {
@@ -133,20 +134,33 @@ internal static class MapTileExportLayerResolver
                 continue;
             }
 
-            var storageLayerId = snapshot.ResolveStorageLayerId(publication)
-                ?? snapshot.ResolveStorageLayerId(resource)
-                ?? ParseLayerId(selection.LayerId);
-            resolved.Add((storageLayerId, resource));
+            var source = PinnedLayerSource(snapshot, service, (publication, resource));
+            resolved.Add((source.StorageLayerId ?? ParseLayerId(selection.LayerId), source));
         }
 
         serviceSrid = service.SpatialReference?.ResolveSrid()
-            ?? resolved.Select(static layer => layer.Resource.ReadSrid()).FirstOrDefault(static srid => srid.HasValue)
+            ?? resolved.Select(static layer => layer.Source.Resource.ReadSrid()).FirstOrDefault(static srid => srid.HasValue)
             ?? Honua.Core.Features.Shared.Models.SpatialReference.WGS84.Wkid;
 
-        return [.. resolved.Select(static layer =>
-            CreateRenderLayerDescriptorFromV2(layer.StorageLayerId, true, layer.Resource.ReadGeometryType())
-                with { Resource = layer.Resource })];
+        return MapServerPaintOrder.BottomFirst(resolved
+            .Select(static layer => CreateRenderLayerDescriptorFromV2(
+                layer.StorageLayerId,
+                true,
+                layer.Source.Resource.ReadGeometryType()) with
+            { Resource = layer.Source.Resource, Source = layer.Source })
+            .ToArray());
     }
+
+    // The public layer index stands in for the server's store only; a source read needs the binding's own storage layer id.
+    private static MetadataV2ServiceLayerTriple PinnedLayerSource(
+        MetadataV2GraphSnapshot snapshot,
+        MetadataV2Service service,
+        (MetadataV2Layer Publication, MetadataV2Object Resource) layer)
+        => new(service, layer.Publication, layer.Resource)
+        {
+            StorageLayerId = snapshot.ResolveStorageLayerId(layer.Publication) ?? snapshot.ResolveStorageLayerId(layer.Resource),
+            Snapshot = snapshot
+        };
 
     internal static bool AllPinnedLayersResolve(
         MetadataV2GraphSnapshot snapshot,
