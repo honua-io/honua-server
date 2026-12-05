@@ -1,14 +1,32 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Security.Claims;
+using System.Text;
 using FluentAssertions;
+using Honua.ControlPlane;
 using Honua.Core.Features.Admin.Domain;
+using Honua.Core.Features.Authorization;
+using Honua.Core.Features.Authorization.Domain;
+using Honua.Core.Features.ControlPlane.Abstractions;
+using Honua.Core.Features.ControlPlane.Domain;
+using Honua.Core.Features.Infrastructure.Abstractions;
+using Honua.Core.Features.Metadata.Abstractions;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Db.Postgres.Features.Admin;
+using Honua.Db.Postgres.Features.Geoprocessing;
 using Honua.Db.Postgres.Features.Infrastructure;
 using Honua.Db.Postgres.Features.Metadata;
+using Honua.Geoprocessing;
+using Honua.Geoprocessing.Execution;
+using Honua.Server.Tests.Infrastructure;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using NSubstitute;
+using Npgsql;
 
 namespace Honua.Server.Tests.Features.Admin;
 
@@ -127,6 +145,113 @@ public sealed class ServerOwnedTableGuardTests : IAsyncLifetime
         listed.Select(table => $"{table.Schema}.{table.Table}").Should().Contain("honua_data.features");
         layer.Schema.Should().Be("honua_data");
         layer.Table.Should().Be("features");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Create)]
+    public async Task HonuaLayerSink_DefaultInstallServerFeaturesTable_RefusedAsInvalidInputAndUnchanged()
+    {
+        var before = await _database.CountAsync("public.features");
+
+        var result = await RunHonuaLayerSinkAsync("public", "features", _database.ServerDataSource);
+
+        result.Status.Should().Be(ExecutionJobStatus.Failed);
+        result.IsRetryable.Should().BeFalse();
+        result.ErrorMessage.Should().Contain("'public.features' is a server-owned table");
+        (await _database.CountAsync("public.features")).Should().Be(before);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Create)]
+    public async Task HonuaLayerSink_CustomerTableNamedFeatures_IsAppended()
+    {
+        await _database.ExecuteAsync(
+            "CREATE TABLE honua_data.features (id bigserial PRIMARY KEY, geom geometry(Geometry, 4326), attributes jsonb NOT NULL);");
+
+        var result = await RunHonuaLayerSinkAsync("honua_data", "features", _database.ServerDataSource);
+
+        result.Status.Should().Be(ExecutionJobStatus.Succeeded, result.ErrorMessage);
+        (await _database.CountAsync("honua_data.features")).Should().Be(1);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Create)]
+    public async Task HonuaLayerSink_SingleConnectionPool_ChecksOwnershipWithoutWaitingOnItsOwnWriter()
+    {
+        await _database.ExecuteAsync(
+            "CREATE TABLE honua_data.features (id bigserial PRIMARY KEY, geom geometry(Geometry, 4326), attributes jsonb NOT NULL);");
+        await using var singleConnection = NpgsqlDataSource.Create(
+            new NpgsqlConnectionStringBuilder(_database.ConnectionString) { MaxPoolSize = 1, Timeout = 5 });
+
+        var result = await RunHonuaLayerSinkAsync("honua_data", "features", singleConnection);
+
+        result.Status.Should().Be(ExecutionJobStatus.Succeeded, result.ErrorMessage);
+        (await _database.CountAsync("honua_data.features")).Should().Be(1);
+    }
+
+    private async Task<JobExecutionResult> RunHonuaLayerSinkAsync(string schema, string table, NpgsqlDataSource dataSource)
+    {
+        using var submitter = JobSecurityScope.Begin(new JobSecurityContext(
+            PrincipalId: "sink-guard-test", TenantId: null, Claims: [new JobSecurityClaim(ClaimTypes.Role, "admin")]));
+        var scopes = SinkScopeFactory(dataSource);
+        var options = Substitute.For<IOptionsMonitor<GeoprocessingExecutorOptions>>();
+        options.CurrentValue.Returns(new GeoprocessingExecutorOptions());
+        var executor = new HonuaLayerSinkExecutor(
+            options,
+            NullLogger<HonuaLayerSinkExecutor>.Instance,
+            new PostgresHonuaLayerSink(dataSource, scopes, _database.SchemaConfiguration),
+            scopes);
+        const string input = """{"type":"FeatureCollection","features":[{"type":"Feature","geometry":{"type":"Point","coordinates":[-157.85,21.3]},"properties":{"name":"kept"}}]}""";
+        return await executor.ExecuteAsync(
+            SinkJob(new Dictionary<string, string>
+            {
+                ["schema"] = schema,
+                ["layer"] = table,
+                ["targetSrid"] = "4326",
+                ["input"] = "data:application/geo+json;base64," + Convert.ToBase64String(Encoding.UTF8.GetBytes(input)),
+            }),
+            Substitute.For<IJobExecutionContext>(),
+            CancellationToken.None);
+    }
+
+    private static IServiceScopeFactory SinkScopeFactory(NpgsqlDataSource dataSource)
+    {
+        var catalog = Substitute.For<IMetadataV2GraphProvider>();
+        catalog.GetCurrentAsync(Arg.Any<CancellationToken>()).Returns(
+            new MetadataV2GraphSnapshot(new MetadataV2Graph { Revision = 1 }, "\"empty\"", DateTimeOffset.UnixEpoch));
+        var services = new ServiceCollection();
+        services.AddSingleton(catalog);
+        services.AddScoped<IServerOwnedTableCheck>(_ => new ServerFeatureTable(new TestDatabaseConnectionProvider(dataSource), metadataSchema: null));
+        return services.BuildServiceProvider().GetRequiredService<IServiceScopeFactory>();
+    }
+
+    private static ExecutionJobRecord SinkJob(Dictionary<string, string> stepInputs)
+    {
+        var parameters = new Dictionary<string, string>
+        {
+            ["protocolProcessId"] = "sink.honua-layer",
+            [ExecutionJobParameterKeys.GeoprocessingProcessDefinitions] = "sink.honua-layer"
+        };
+        foreach (var (key, value) in stepInputs)
+        {
+            parameters[ExecutionJobParameterKeys.GeoprocessingStepInputPrefix + "0." + key] = value;
+        }
+
+        return new ExecutionJobRecord
+        {
+            OperationId = "sink-guard-operation",
+            Status = ExecutionJobStatus.Running,
+            CreatedAt = DateTimeOffset.UtcNow,
+            UpdatedAt = DateTimeOffset.UtcNow,
+            Spec = new ExecutionJobSpec
+            {
+                Kind = ExecutionJobKind.Geoprocessing,
+                TargetKind = BatchComputeTargetKind.KubernetesJob,
+                Backend = "local",
+                WorkloadName = "geoprocessing:sink.honua-layer",
+                Parameters = parameters
+            }
+        };
     }
 
     private PostgreSqlTableDiscoveryService CreateDiscovery()

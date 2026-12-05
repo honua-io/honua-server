@@ -202,7 +202,9 @@ internal static partial class ServiceCollectionExtensions
             Features.Geoprocessing.PostgresFeatureLayerCopyService>();
         services.TryAddSingleton<Honua.Core.Features.Geoprocessing.Abstractions.IHonuaLayerSink>(
             serviceProvider => new Features.Geoprocessing.PostgresHonuaLayerSink(
-                serviceProvider.GetRequiredService<NpgsqlDataSource>()));
+                serviceProvider.GetRequiredService<NpgsqlDataSource>(),
+                serviceProvider.GetRequiredService<IServiceScopeFactory>(),
+                serviceProvider.GetRequiredService<PostgresSchemaConfiguration>()));
 
         services.TryAddScoped(serviceProvider => new PostgresWorkspaceStore(
             serviceProvider.GetRequiredService<IAdoNetDatabaseConnectionProvider>(), defaultSchema,
