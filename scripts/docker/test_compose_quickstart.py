@@ -526,13 +526,13 @@ class ComposeQuickstartTests(QuickstartFixture, unittest.TestCase):
                         patch('compose_quickstart.subprocess.call', return_value=0) as start:
                     self.assertEqual(0, compose_quickstart.main())
                     self.assertEqual(str(identity), start.call_args.kwargs['env']['HONUA_IDENTITY_DIRECTORY'])
-                self.assert_projected_identity_render(path, identity, parent, clean)
+                self.assert_projected_identity_render(path, identity, clean)
 
-    def assert_projected_identity_render(self, path, identity, cwd, env):
+    def assert_projected_identity_render(self, path, identity, env):
         command = ['docker', 'compose', '--project-directory', str(path), '--project-name', 'identity-test']
         for name in ('compose.yaml', 'compose.executor.yaml', 'compose.executor.image.yaml'):
             command.extend(('-f', str(path / name)))
-        result = subprocess.run(command + ['config', '--format', 'json'], cwd=cwd, env=env, capture_output=True, text=True)
+        result = subprocess.run(command + ['config', '--format', 'json'], cwd=path.parent, env=env, capture_output=True, text=True)
         self.assertEqual(0, result.returncode, 'Executor must render from the saved installation settings')
         self.assertNotIn('private-test-token', result.stdout)
         services = json.loads(result.stdout)['services']
