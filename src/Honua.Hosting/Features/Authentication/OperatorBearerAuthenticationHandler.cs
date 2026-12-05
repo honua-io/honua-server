@@ -56,15 +56,6 @@ internal sealed class OperatorBearerAuthenticationHandler(
             return AuthenticateResult.Fail("The administrator password this operator bearer was issued from has changed.");
         }
 
-        if (validation.Binding.LocalCredential is { } localBinding)
-        {
-            validation = await RevalidateLocalBearerAsync(validation, localBinding).ConfigureAwait(false);
-            if (validation is null)
-            {
-                return AuthenticateResult.Fail("The local user credential this operator bearer was issued from is no longer valid.");
-            }
-        }
-
         return CreateResult(validation, token);
     }
 
@@ -121,24 +112,6 @@ internal sealed class OperatorBearerAuthenticationHandler(
 
     // Fails closed like the session check: a bearer minted from the administrator password is refused
     // once the password is rotated or when its authority cannot be read, the rule portal tokens minted from the password follow.
-    private async Task<OperatorBearerValidation?> RevalidateLocalBearerAsync(
-        OperatorBearerValidation validation,
-        LocalCredentialBinding localBinding)
-    {
-        var localUser = await LocalCredentialRevalidator
-            .ValidateAsync(Context.RequestServices, localBinding, Context.RequestAborted)
-            .ConfigureAwait(false);
-        if (localUser is null)
-        {
-            return null;
-        }
-
-        return validation with
-        {
-            Claims = LocalCredentialRevalidator.ReplaceRoleClaims(validation.Claims, localUser.Roles)
-        };
-    }
-
     private async Task<bool> IsAdminPasswordCurrentAsync(string version)
     {
         var validator = Context.RequestServices.GetService<IPortalTokenSourceValidator>();

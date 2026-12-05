@@ -1,42 +1,42 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using Honua.Core.Features.Metadata.Domain.V2;
-
 namespace Honua.Core.Features.Admin.Abstractions;
 
-public sealed record LayerTableIntrospectionTarget(
-    string SchemaName,
-    string TableName,
-    string? ConnectionId = null,
-    string? SecretRef = null,
-    bool IsManagedConnection = false);
+// A null connection id names the server's own database.
+public sealed record LayerTableIntrospectionTarget
+{
+    public required string SchemaName { get; init; }
 
-public sealed record IntrospectedTableColumn(
-    string Name,
-    string DataType,
-    string UdtName,
-    MetadataV2FieldType FieldType,
-    bool IsNullable,
-    int? MaxLength,
-    bool IsPrimaryKey,
-    bool IsGeometry,
-    bool IsInternalImportColumn);
+    public required string TableName { get; init; }
 
-public sealed record IntrospectedForeignKey(
-    string ConstraintName,
-    bool IsIncoming,
-    string OriginField,
-    string DestinationField,
-    string RelatedSchemaName,
-    string RelatedTableName);
+    public string? ConnectionId { get; init; }
+}
+
+public enum ForeignKeyDirection
+{
+    Outgoing,
+    Incoming,
+}
+
+// Origin is the column on the layer's table and destination the column on the related table.
+public sealed record IntrospectedForeignKey
+{
+    public required string ConstraintName { get; init; }
+
+    public required ForeignKeyDirection Direction { get; init; }
+
+    public required string OriginField { get; init; }
+
+    public required string DestinationField { get; init; }
+
+    public required string RelatedSchemaName { get; init; }
+
+    public required string RelatedTableName { get; init; }
+}
 
 public interface ILayerTableIntrospectionService
 {
-    Task<IReadOnlyList<IntrospectedTableColumn>?> GetTableColumnsAsync(
-        LayerTableIntrospectionTarget target,
-        CancellationToken cancellationToken = default);
-
     Task<IReadOnlyList<IntrospectedForeignKey>> GetForeignKeysAsync(
         LayerTableIntrospectionTarget target,
         CancellationToken cancellationToken = default);

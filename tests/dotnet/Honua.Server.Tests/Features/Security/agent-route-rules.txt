@@ -12,7 +12,6 @@ DELETE /api/v{version:apiVersion}/console/access/{environmentId}/roles/{roleId:g
 DELETE /mcp | Terminates only the caller's own MCP session.
 PATCH /api/v{version:apiVersion}/console/content/{id} | Its own agent rule decides (AgentApprovalFilter.ContentVisibility).
 PATCH /api/v{version:apiVersion}/console/publications/{publicationId}/policy | Its own agent rule decides (AgentApprovalFilter.AccessGrants).
-POST /api/v{version:apiVersion}/admin/connections/discover-databases | Discovers database names and changes nothing; the attempt is audited.
 POST /api/v{version:apiVersion}/admin/connections/encryption/validate | Changes nothing.
 POST /api/v{version:apiVersion}/admin/connections/test | Tests a connection and changes nothing; the attempt is audited.
 POST /api/v{version:apiVersion}/admin/connections/{id:guid}/test | Tests a connection and changes nothing; the attempt is audited.

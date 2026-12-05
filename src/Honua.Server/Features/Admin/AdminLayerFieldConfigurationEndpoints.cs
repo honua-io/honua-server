@@ -17,11 +17,9 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace Honua.Server.Features.Admin;
 
-internal static class AdminLayerFieldConfigurationEndpoints
+internal static partial class AdminLayerFieldConfigurationEndpoints
 {
     private const int MaxFieldAliasLength = 256;
-    internal const string SchemaRemovedExtensionKey = "honua:schemaRemoved";
-    private static readonly JsonElement TrueJsonElement = JsonElement.Parse("true");
 
     public static void MapAdminLayerFieldConfigurationEndpoints(this IEndpointRouteBuilder endpoints)
     {
@@ -44,7 +42,8 @@ internal static class AdminLayerFieldConfigurationEndpoints
 
         _ = group.MapPost("/{storageLayerId:int}/sync-schema", HandleSyncLayerSchema)
             .WithName("SyncAdminLayerSchema")
-            .WithSummary("Re-introspect backing PostGIS table columns and synchronize layer schema fields");
+            .AddAgentApprovalFilter(AgentApprovalFilter.LayerState)
+            .WithSummary("Bring a source-backed layer's fields back in line with its source table");
     }
 
     private static async Task<IResult> HandleGetLayerFields(
@@ -134,122 +133,6 @@ internal static class AdminLayerFieldConfigurationEndpoints
             LayerFieldConfigurationJsonContext.Default.ApiResponseLayerFieldConfigurationResponse);
     }
 
-    private static async Task<IResult> HandleSyncLayerSchema(
-        int storageLayerId,
-        HttpContext context,
-        [FromServices] IResourceValidator resourceValidator,
-        [FromServices] ILayerFieldConfigurationStore fieldConfigurationStore,
-        [FromServices] IMetadataV2GraphStore graphStore,
-        [FromServices] OutputCacheInvalidationService cacheInvalidator,
-        CancellationToken cancellationToken)
-    {
-        var layerResult = await ServiceResourceValidationHelpers.ValidateAdminStorageLayerAsync(
-                (storageLayerId, context), resourceValidator, cancellationToken)
-            .ConfigureAwait(false);
-        if (layerResult.Problem != null || layerResult.Resource == null)
-        {
-            return layerResult.Problem!;
-        }
-
-        var snapshot = await graphStore.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
-        var preview = AdminLayerConfigurationTargets.Resolve(snapshot, storageLayerId);
-        if (preview.IsAmbiguous)
-        {
-            return ProblemDetailsHelpers.CreateAdminProblem(
-                context,
-                StatusCodes.Status409Conflict,
-                preview.ConflictDetail ?? "The layer id is published by more than one resource.");
-        }
-
-        var targetResource = preview.Resource ?? layerResult.Resource;
-        var tableResolution = AdminLayerTableTargetResolver.ResolvePostgresTable(snapshot, targetResource, storageLayerId);
-        if (tableResolution.Target is null)
-        {
-            return ProblemDetailsHelpers.CreateAdminProblem(
-                context,
-                StatusCodes.Status409Conflict,
-                tableResolution.UnsupportedReason ?? "Layer is not backed by an introspectable PostGIS table.");
-        }
-
-        var introspection = context.RequestServices.GetService<ILayerTableIntrospectionService>();
-        if (introspection is null)
-        {
-            return ProblemDetailsHelpers.CreateAdminProblem(
-                context,
-                StatusCodes.Status501NotImplemented,
-                "PostGIS table introspection is not available in this host.");
-        }
-
-        IReadOnlyList<IntrospectedTableColumn>? tableColumns;
-        try
-        {
-            tableColumns = await introspection.GetTableColumnsAsync(tableResolution.Target, cancellationToken)
-                .ConfigureAwait(false);
-        }
-        catch (InvalidOperationException ex)
-        {
-            return ProblemDetailsHelpers.CreateAdminProblem(
-                context,
-                StatusCodes.Status503ServiceUnavailable,
-                ex.Message);
-        }
-
-        if (tableColumns is null)
-        {
-            return ProblemDetailsHelpers.CreateAdminProblem(
-                context,
-                StatusCodes.Status404NotFound,
-                $"Backing table '{tableResolution.Target.SchemaName}.{tableResolution.Target.TableName}' was not found in the database.");
-        }
-
-        var existingConfigurations = await fieldConfigurationStore.GetFieldConfigurationsAsync(storageLayerId, cancellationToken)
-            .ConfigureAwait(false);
-
-        SchemaSyncMergeResult? mergeResult = null;
-        MetadataV2Object? mutatedResource = null;
-        var written = await AdminLayerConfigurationTargets.WriteAsync(
-                graphStore,
-                storageLayerId,
-                resource =>
-                {
-                    mergeResult = MergeSchemaFields(resource.SchemaFields, tableColumns, existingConfigurations);
-                    mutatedResource = resource with { SchemaFields = mergeResult.Fields };
-                    return mutatedResource;
-                },
-                cancellationToken)
-            .ConfigureAwait(false);
-        if (written.IsAmbiguous)
-        {
-            return ProblemDetailsHelpers.CreateAdminProblem(
-                context,
-                StatusCodes.Status409Conflict,
-                written.ConflictDetail ?? "The layer id is published by more than one resource.");
-        }
-
-        var effectiveMerge = mergeResult ?? MergeSchemaFields(targetResource.SchemaFields, tableColumns, existingConfigurations);
-        var updatedResource = mutatedResource ?? (targetResource with { SchemaFields = effectiveMerge.Fields });
-
-        var storeUpdates = BuildFieldStoreSyncUpdates(existingConfigurations, effectiveMerge);
-        var persistedConfigurations = storeUpdates.Count > 0
-            ? await fieldConfigurationStore.UpdateFieldConfigurationsAsync(storageLayerId, storeUpdates, cancellationToken)
-                .ConfigureAwait(false)
-            : existingConfigurations;
-
-        await cacheInvalidator.InvalidateServiceCatalogAsync(null, [storageLayerId], cancellationToken).ConfigureAwait(false);
-
-        var response = new LayerSyncSchemaResponse
-        {
-            StorageLayerId = storageLayerId,
-            AddedFields = effectiveMerge.AddedFields,
-            RemovedFields = effectiveMerge.RemovedFields,
-            UpdatedFields = effectiveMerge.UpdatedFields,
-            Fields = BuildFieldItems(updatedResource, persistedConfigurations),
-        };
-        return Results.Json(
-            ApiResponse<LayerSyncSchemaResponse>.CreateSuccess(response),
-            LayerFieldConfigurationJsonContext.Default.ApiResponseLayerSyncSchemaResponse);
-    }
-
     private static Dictionary<string, MetadataV2Field> SchemaFieldsByName(MetadataV2Object resource)
         => resource.SchemaFields.ToDictionary(field => field.Name, StringComparer.OrdinalIgnoreCase);
 
@@ -316,207 +199,30 @@ internal static class AdminLayerFieldConfigurationEndpoints
         MetadataV2Object resource,
         IReadOnlyList<LayerFieldConfiguration> configurations)
     {
-        return new LayerFieldConfigurationResponse
-        {
-            StorageLayerId = storageLayerId,
-            Fields = BuildFieldItems(resource, configurations)
-        };
-    }
-
-    private static LayerFieldConfigurationItem[] BuildFieldItems(
-        MetadataV2Object resource,
-        IReadOnlyList<LayerFieldConfiguration> configurations)
-    {
         var configurationMap = configurations.ToDictionary(field => field.Name, StringComparer.OrdinalIgnoreCase);
-        // When no override row exists in layer_fields, fall back to the Metadata v2 field
-        // values (Alias ?? Description, Domain, Hidden) so newly synced or removed fields
-        // still report accurate configuration.
-        return resource.SchemaFields
+        // MetadataV2Field has no Domain/IsHidden — those are operator-only overrides held
+        // in the configuration store. When no override row exists the response falls back
+        // to Description for alias, null Domain, and Hidden=false (the V2 baseline).
+        var fields = resource.SchemaFields
             .Select(field =>
             {
                 configurationMap.TryGetValue(field.Name, out var configuration);
-                var removed = IsFieldMarkedRemoved(field);
                 return new LayerFieldConfigurationItem
                 {
                     Name = field.Name,
                     Type = field.Type.ToString(),
-                    Alias = configuration is null ? field.Alias ?? field.Description : configuration.Alias,
-                    Domain = configuration is null ? field.Domain : configuration.Domain,
-                    Hidden = (configuration is null ? field.Hidden : configuration.Hidden) || removed,
-                    Removed = removed
+                    Alias = configuration is null ? field.Description : configuration.Alias,
+                    Domain = configuration?.Domain,
+                    Hidden = configuration?.Hidden ?? false
                 };
             })
             .ToArray();
-    }
 
-    internal static bool IsFieldMarkedRemoved(MetadataV2Field field)
-        => field.Extensions.TryGetValue(SchemaRemovedExtensionKey, out var value)
-           && value.ValueKind == JsonValueKind.True;
-
-    internal static SchemaSyncMergeResult MergeSchemaFields(
-        IReadOnlyList<MetadataV2Field> existingFields,
-        IReadOnlyList<IntrospectedTableColumn> tableColumns,
-        IReadOnlyList<LayerFieldConfiguration>? existingConfigurations = null)
-    {
-        var configMap = (existingConfigurations ?? Array.Empty<LayerFieldConfiguration>())
-            .ToDictionary(item => item.Name, StringComparer.OrdinalIgnoreCase);
-        var columnMap = tableColumns
-            .GroupBy(column => column.Name, StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(group => group.Key, group => group.First(), StringComparer.OrdinalIgnoreCase);
-
-        var merged = new List<MetadataV2Field>(existingFields.Count + tableColumns.Count);
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var added = new List<string>();
-        var removed = new List<string>();
-        var updated = new List<string>();
-
-        foreach (var existing in existingFields)
+        return new LayerFieldConfigurationResponse
         {
-            seen.Add(existing.Name);
-            configMap.TryGetValue(existing.Name, out var storedConfig);
-            var preservedAlias = storedConfig is not null ? storedConfig.Alias : existing.Alias;
-            var preservedDomain = storedConfig is not null ? storedConfig.Domain : existing.Domain;
-            var preservedHidden = storedConfig is not null ? storedConfig.Hidden : existing.Hidden;
-
-            if (columnMap.TryGetValue(existing.Name, out var column))
-            {
-                var wasRemoved = IsFieldMarkedRemoved(existing);
-                var nextType = ResolveSyncedFieldType(existing.Type, column);
-                var nextExtensions = wasRemoved
-                    ? WithoutExtension(existing.Extensions, SchemaRemovedExtensionKey)
-                    : existing.Extensions;
-                var nextHidden = wasRemoved ? false : preservedHidden;
-
-                var changed = !string.Equals(existing.Name, column.Name, StringComparison.Ordinal)
-                    || existing.Type != nextType
-                    || existing.Nullable != column.IsNullable
-                    || existing.Length != column.MaxLength;
-
-                merged.Add(existing with
-                {
-                    Name = column.Name,
-                    Type = nextType,
-                    Nullable = column.IsNullable,
-                    Length = column.MaxLength,
-                    SqlType = column.DataType,
-                    Alias = preservedAlias,
-                    Domain = preservedDomain,
-                    Hidden = nextHidden,
-                    Extensions = nextExtensions
-                });
-
-                if (wasRemoved)
-                {
-                    added.Add(column.Name);
-                }
-                else if (changed)
-                {
-                    updated.Add(column.Name);
-                }
-            }
-            else
-            {
-                merged.Add(existing with
-                {
-                    Alias = preservedAlias,
-                    Domain = preservedDomain,
-                    Hidden = true,
-                    Extensions = WithExtension(existing.Extensions, SchemaRemovedExtensionKey, TrueJsonElement)
-                });
-                removed.Add(existing.Name);
-            }
-        }
-
-        foreach (var column in tableColumns)
-        {
-            if (column.IsInternalImportColumn || !seen.Add(column.Name))
-            {
-                continue;
-            }
-
-            merged.Add(new MetadataV2Field
-            {
-                Name = column.Name,
-                Type = column.FieldType,
-                Nullable = column.IsNullable,
-                Length = column.MaxLength,
-                SqlType = column.DataType,
-                Hidden = false
-            });
-            added.Add(column.Name);
-        }
-
-        return new SchemaSyncMergeResult(merged, added, removed, updated);
-    }
-
-    private static MetadataV2FieldType ResolveSyncedFieldType(
-        MetadataV2FieldType existingType,
-        IntrospectedTableColumn column)
-    {
-        if (existingType == MetadataV2FieldType.Decimal
-            && (column.DataType.Equals("numeric", StringComparison.OrdinalIgnoreCase)
-                || column.DataType.Equals("decimal", StringComparison.OrdinalIgnoreCase)))
-        {
-            return MetadataV2FieldType.Decimal;
-        }
-
-        if (existingType == MetadataV2FieldType.TimestampOffset
-            && column.DataType.Equals("timestamp with time zone", StringComparison.OrdinalIgnoreCase))
-        {
-            return MetadataV2FieldType.TimestampOffset;
-        }
-
-        return column.FieldType;
-    }
-
-    private static List<LayerFieldConfigurationUpdate> BuildFieldStoreSyncUpdates(
-        IReadOnlyList<LayerFieldConfiguration> existingConfigurations,
-        SchemaSyncMergeResult mergeResult)
-    {
-        if (existingConfigurations.Count == 0)
-        {
-            return [];
-        }
-
-        var configMap = existingConfigurations.ToDictionary(item => item.Name, StringComparer.OrdinalIgnoreCase);
-        var updates = new List<LayerFieldConfigurationUpdate>();
-        foreach (var field in mergeResult.Fields)
-        {
-            if (!configMap.TryGetValue(field.Name, out var config))
-            {
-                continue;
-            }
-
-            if (config.Hidden != field.Hidden)
-            {
-                updates.Add(new LayerFieldConfigurationUpdate(
-                    field.Name,
-                    config.Alias,
-                    config.Domain,
-                    field.Hidden));
-            }
-        }
-
-        return updates;
-    }
-
-    private static Dictionary<string, JsonElement> WithExtension(
-        IReadOnlyDictionary<string, JsonElement> existing,
-        string key,
-        JsonElement value)
-    {
-        var copy = existing.ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);
-        copy[key] = value;
-        return copy;
-    }
-
-    private static Dictionary<string, JsonElement> WithoutExtension(
-        IReadOnlyDictionary<string, JsonElement> existing,
-        string key)
-    {
-        var copy = existing.ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);
-        copy.Remove(key);
-        return copy;
+            StorageLayerId = storageLayerId,
+            Fields = fields
+        };
     }
 
     // The graph is written before the field store so a graph failure does not leave alias, domain, and hidden rows committed.
@@ -619,9 +325,3 @@ internal readonly record struct AdminLayerFieldApplyResult(
     public static AdminLayerFieldApplyResult Ambiguous(string detail)
         => new(true, detail, Array.Empty<LayerFieldConfiguration>());
 }
-
-internal sealed record SchemaSyncMergeResult(
-    IReadOnlyList<MetadataV2Field> Fields,
-    IReadOnlyList<string> AddedFields,
-    IReadOnlyList<string> RemovedFields,
-    IReadOnlyList<string> UpdatedFields);

@@ -5,7 +5,10 @@ namespace Honua.Server.Features.Infrastructure.Configuration;
 
 // Optimistic writes re-read after conflicts, so independent tasks never overwrite unseen changes.
 internal sealed class ConfigurationCollectionStore<T>(
-    PostgresConfigurationDocuments documents, ConfigurationCollection<T> collection, IHttpContextAccessor? contexts = null)
+    PostgresConfigurationDocuments documents,
+    ConfigurationCollection<T> collection,
+    IHttpContextAccessor? contexts = null,
+    ConfigurationRuntimeRefresh? observedGeneration = null)
     where T : class
 {
     private Cached? _current;
@@ -13,7 +16,8 @@ internal sealed class ConfigurationCollectionStore<T>(
     public Task<ConfigurationSnapshot<T>> ReadAsync(CancellationToken token) => documents.ReadAsync(collection, token);
 
     // Hot-path readers reuse the decrypted snapshot while the shared generation is unchanged. The request's
-    // generation was captured before authentication; outside a request the generation row is read directly.
+    // generation was captured before authentication; outside a request the generation this task polled is used
+    // when the store was given one, and the generation row is read directly otherwise.
     public async Task<ConfigurationSnapshot<T>> ReadCurrentAsync(CancellationToken token)
         => (await ReadCachedAsync(token).ConfigureAwait(false)).Snapshot;
 
@@ -25,7 +29,7 @@ internal sealed class ConfigurationCollectionStore<T>(
     {
         var generation = contexts?.HttpContext?.Items[RequestConfigurationGeneration.ContextKey] is long captured
             ? captured
-            : await documents.GetGenerationAsync(token).ConfigureAwait(false);
+            : await ReadUncapturedGenerationAsync(token).ConfigureAwait(false);
         // A write committed through this task's documents since the snapshot was read discards it too, so the writing
         // request reads its own change; the count is taken first, so a read that began before a write is never kept.
         var localWrites = documents.CommittedWrites;
@@ -38,6 +42,11 @@ internal sealed class ConfigurationCollectionStore<T>(
         Volatile.Write(ref _current, current);
         return current;
     }
+
+    private Task<long> ReadUncapturedGenerationAsync(CancellationToken token)
+        => observedGeneration is null
+            ? documents.GetGenerationAsync(token)
+            : observedGeneration.GetCurrentGenerationAsync(token);
 
     public async Task<T> CreateAsync(string key, T value, CancellationToken token)
     {

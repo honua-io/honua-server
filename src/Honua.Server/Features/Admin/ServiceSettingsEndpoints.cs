@@ -669,10 +669,7 @@ internal static partial class ServiceSettingsEndpoints
             && MetadataV2EditCapabilities.Supports(service, publication, MetadataV2EditCapabilities.Update);
         var allowDelete = service is not null && publication is not null
             && MetadataV2EditCapabilities.Supports(service, publication, MetadataV2EditCapabilities.Delete);
-        var supportsAttachments = resource.Editing?.SupportsAttachments
-            ?? ReadAttachmentAnnotation(resource, "honua.io/attachments")
-            ?? ReadAttachmentAnnotation(resource, "supportsAttachments")
-            ?? false;
+        var supportsAttachments = MetadataV2EditingConfiguration.SupportsAttachments(resource);
 
         return new LayerMetadataResponse
         {
@@ -719,10 +716,6 @@ internal static partial class ServiceSettingsEndpoints
             Extrusion = resource.Extrusion
         };
     }
-
-    private static bool? ReadAttachmentAnnotation(MetadataV2Object resource, string key)
-        => resource.Metadata.Annotations.TryGetValue(key, out var value) && bool.TryParse(value, out var parsed)
-            ? parsed : null;
 
     // Validates an incoming extrusion block against the layer's fields, as the scene guide documents:
     // an invalid block is refused with 422 and the validator's stable codes, never silently dropped.

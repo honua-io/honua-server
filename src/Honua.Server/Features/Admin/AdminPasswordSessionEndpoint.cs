@@ -20,15 +20,15 @@ internal sealed class AdminPasswordSessionEndpoint(
             return TypedResults.BadRequest();
         }
 
-        var signIn = await authenticator.AuthenticateAsync(context, request).ConfigureAwait(false);
-        if (signIn.Failure is not null)
+        var validation = await authenticator.ValidateAsync(context, request.Password).ConfigureAwait(false);
+        if (validation.Success?.Principal is not { } principal)
         {
-            return signIn.Failure;
+            return AdminPasswordAuthenticator.Reject(context, validation);
         }
 
         try
         {
-            return await CreateSessionAsync(context, signIn.Principal!).ConfigureAwait(false);
+            return await CreateSessionAsync(context, principal).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException and not OperationCanceledException)
         {
@@ -38,9 +38,7 @@ internal sealed class AdminPasswordSessionEndpoint(
         }
     }
 
-    private async Task<IResult> CreateSessionAsync(
-        HttpContext context,
-        AuthenticatedPasswordPrincipal principal)
+    private async Task<IResult> CreateSessionAsync(HttpContext context, System.Security.Claims.ClaimsPrincipal principal)
     {
         var lifetime = TimeSpan.FromMinutes(30);
         await sessionStore.RemoveAuthenticatedSessionAsync(
@@ -48,11 +46,10 @@ internal sealed class AdminPasswordSessionEndpoint(
             .ConfigureAwait(false);
         var sessionId = await sessionStore.CreateAuthenticatedSessionAsync(new AdminAuthAuthenticatedSession
         {
-            Origin = principal.Origin,
-            ProviderKey = principal.ProviderKey,
+            Origin = AdminAuthSessionOrigin.Builtin,
+            ProviderKey = "builtin",
             AccessToken = string.Empty,
-            LocalCredential = principal.LocalCredential,
-            Claims = principal.Claims,
+            Claims = AdminPasswordAuthenticator.CreateClaims(principal),
             ExpiresAt = DateTimeOffset.UtcNow.Add(lifetime)
         }, context.RequestAborted).ConfigureAwait(false);
         context.Response.Cookies.Append(AdminAuthSessionStore.AuthSessionCookieName, sessionId,

@@ -75,14 +75,6 @@ internal static partial class UserManagementEndpoints
         var effective = AdminHttpOperationRouteBinding.ForAccess("admin.user.effective-permissions", "/users");
         group.MapMethods(effective.RoutePattern, effective.Methods, HandleGetEffectivePermissions)
             .WithAdminOperation(effective.Definition).WithDisplayName("Get User Effective Permissions");
-
-        group.MapPost(string.Empty, HandleCreateLocalUser)
-            .WithDisplayName("Create Local User")
-            .RequireAdminCredentialManagementAuthorization();
-
-        group.MapPut("/{id}/password", HandleResetUserPassword)
-            .WithDisplayName("Reset Local User Password")
-            .RequireAdminCredentialManagementAuthorization();
     }
 
     private static UserResponse ToResponse(ManagedUser u) => new()
@@ -97,114 +89,6 @@ internal static partial class UserManagementEndpoints
         CreatedAt = u.CreatedAt,
         UpdatedAt = u.UpdatedAt,
     };
-
-    private static async Task<IResult> HandleCreateLocalUser(
-        CreateLocalUserRequest request,
-        [FromServices] ILocalUserStore localUserStore,
-        [FromServices] ILogger<UserManagementEndpointsLog> logger,
-        HttpContext context)
-    {
-        var username = request.Username?.Trim() ?? string.Empty;
-        if (username.Length is < 1 or > 128)
-        {
-            return TypedResults.BadRequest(ApiResponse<object>.Failure("Username must be between 1 and 128 characters."));
-        }
-
-        if (username.Equals("admin", StringComparison.OrdinalIgnoreCase))
-        {
-            return TypedResults.Conflict(ApiResponse<object>.Failure("Username 'admin' is reserved for the built-in administrator."));
-        }
-
-        if (string.IsNullOrEmpty(request.Password) || request.Password.Length < 8 || request.Password.Length > 1024)
-        {
-            return TypedResults.BadRequest(ApiResponse<object>.Failure("Password must be between 8 and 1024 characters."));
-        }
-
-        var roles = request.Roles is { Count: > 0 } requestedRoles
-            ? requestedRoles.Where(static r => !string.IsNullOrWhiteSpace(r)).Select(static r => r.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).ToArray()
-            : ["viewer"];
-        if (roles.Any(static r => r.Length > MaxRoleNameLength))
-        {
-            return TypedResults.BadRequest(ApiResponse<object>.Failure($"Role names must be at most {MaxRoleNameLength} characters."));
-        }
-
-        try
-        {
-            var passwordHash = LocalUserPasswordHasher.Hash(request.Password);
-            var created = await localUserStore.CreateLocalUserAsync(
-                new CreateLocalUserInput(
-                    Username: username,
-                    DisplayName: string.IsNullOrWhiteSpace(request.DisplayName) ? username : request.DisplayName.Trim(),
-                    Email: string.IsNullOrWhiteSpace(request.Email) ? null : request.Email.Trim(),
-                    PasswordHash: passwordHash,
-                    Roles: roles),
-                context.RequestAborted).ConfigureAwait(false);
-            if (created is null)
-            {
-                return TypedResults.Conflict(ApiResponse<object>.Failure($"User '{username}' already exists."));
-            }
-
-            return TypedResults.Created(
-                $"/api/v1/admin/users/{Uri.EscapeDataString(created.UserId)}",
-                ApiResponse<UserResponse>.CreateSuccess(ToResponse(created)));
-        }
-        catch (Exception ex) when (ex is not OutOfMemoryException and not OperationCanceledException)
-        {
-            UserManagementLog.GetUserFailed(logger, username, ex);
-            return TypedResults.Problem(
-                title: "User creation failed",
-                detail: "An internal error occurred while creating the user.",
-                statusCode: StatusCodes.Status500InternalServerError);
-        }
-    }
-
-    private static async Task<IResult> HandleResetUserPassword(
-        string id,
-        ResetUserPasswordRequest request,
-        [FromServices] IUserStore userStore,
-        [FromServices] ILocalUserStore localUserStore,
-        [FromServices] ILogger<UserManagementEndpointsLog> logger,
-        HttpContext context)
-    {
-        if (string.IsNullOrEmpty(request.Password) || request.Password.Length < 8 || request.Password.Length > 1024)
-        {
-            return TypedResults.BadRequest(ApiResponse<object>.Failure("Password must be between 8 and 1024 characters."));
-        }
-
-        try
-        {
-            var existing = await userStore.GetUserAsync(id, context.RequestAborted).ConfigureAwait(false);
-            if (existing is null)
-            {
-                return TypedResults.NotFound(ApiResponse<object>.Failure("User not found"));
-            }
-
-            if (!existing.IsActive)
-            {
-                return TypedResults.BadRequest(ApiResponse<object>.Failure("Cannot reset password for an inactive user."));
-            }
-
-            var passwordHash = LocalUserPasswordHasher.Hash(request.Password);
-            var updated = await localUserStore.UpdateLocalUserPasswordHashAsync(
-                existing.UserId,
-                passwordHash,
-                context.RequestAborted).ConfigureAwait(false);
-            if (updated is null)
-            {
-                return TypedResults.NotFound(ApiResponse<object>.Failure("User not found"));
-            }
-
-            return TypedResults.Ok(ApiResponse<UserResponse>.CreateSuccess(ToResponse(updated)));
-        }
-        catch (Exception ex) when (ex is not OutOfMemoryException and not OperationCanceledException)
-        {
-            UserManagementLog.GetUserFailed(logger, id, ex);
-            return TypedResults.Problem(
-                title: "Password reset failed",
-                detail: "An internal error occurred while resetting the user's password.",
-                statusCode: StatusCodes.Status500InternalServerError);
-        }
-    }
 
     private static async Task<Results<Ok<ApiResponse<UserListResponse>>, ProblemHttpResult>>
         HandleListUsers(

@@ -351,15 +351,6 @@ internal static partial class ServiceCollectionExtensions
 
         services.AddScoped<ILayerFieldConfigurationStore, PostgresLayerFieldConfigurationStore>();
         services.AddScoped<ILayerTableIntrospectionService, PostgresLayerTableIntrospectionService>();
-        services.AddSingleton<IRuntimeCorsSettingsStore>(serviceProvider =>
-            new PostgresRuntimeCorsSettingsStore(
-                serviceProvider.GetRequiredService<NpgsqlDataSource>(),
-                configuration["Database:Schema"]));
-        services.AddSingleton<IRuntimeServerSettingsStore>(serviceProvider =>
-            new PostgresRuntimeServerSettingsStore(
-                serviceProvider.GetRequiredService<NpgsqlDataSource>(),
-                configuration["Database:Schema"]));
-        services.AddSingleton<IPostgresDatabaseDiscoveryService, PostgresDatabaseDiscoveryService>();
 
         // Register FieldCollection mobile sync store
         services.AddScoped<IFieldCollectionSyncStore, PostgresFieldCollectionSyncStore>();
@@ -519,8 +510,6 @@ internal static partial class ServiceCollectionExtensions
                 serviceProvider.GetRequiredService<NpgsqlDataSource>(),
                 configuration["Database:Schema"]));
         services.AddSingleton<Honua.Core.Features.Identity.Abstractions.IUserStore>(static serviceProvider =>
-            serviceProvider.GetRequiredService<Features.Identity.PostgresUserStore>());
-        services.AddSingleton<Honua.Core.Features.Identity.Abstractions.ILocalUserStore>(static serviceProvider =>
             serviceProvider.GetRequiredService<Features.Identity.PostgresUserStore>());
         services.AddSingleton<Honua.Core.Features.Identity.Abstractions.IScimUserStore>(static serviceProvider =>
             serviceProvider.GetRequiredService<Features.Identity.PostgresUserStore>());

@@ -2,9 +2,9 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Features.Admin.Abstractions;
-using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Validation.Abstractions;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Models;
 using Honua.Server.Features.Admin.Models;
@@ -12,6 +12,8 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace Honua.Server.Features.Admin;
 
+// Suggests relationships from the foreign keys declared on a layer's table. Related tables are matched to the
+// layers this administrator can see on the same database.
 internal static partial class AdminLayerAuthoringEndpoints
 {
     private sealed record PublishedTableLayer(int StorageLayerId, string ResourceId, string LayerName);
@@ -19,222 +21,113 @@ internal static partial class AdminLayerAuthoringEndpoints
     private static async Task<IResult> HandleGetForeignKeys(
         int storageLayerId,
         HttpContext context,
+        [FromServices] IResourceValidator resourceValidator,
         [FromServices] IMetadataV2GraphStore graphStore,
-        CancellationToken cancellationToken)
+        [FromServices] ILayerTableIntrospectionService? introspection,
+        [FromServices] ILogger<AdminLayerAuthoringEndpointsLog> logger)
     {
-        var snapshot = await graphStore.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
-        var (resource, error) = ResolveRelationshipResource(storageLayerId, snapshot, context);
-        if (error is not null || resource is null)
+        var layerResult = await ServiceResourceValidationHelpers.ValidateAdminStorageLayerAsync((storageLayerId, context), resourceValidator, context.RequestAborted).ConfigureAwait(false);
+        if (layerResult.Problem != null || layerResult.Resource == null)
         {
-            return ProblemDetailsHelpers.CreateAdminProblem(
-                context,
-                StatusCodes.Status404NotFound,
-                error ?? $"Layer {storageLayerId} was not found.");
+            return layerResult.Problem!;
         }
 
-        var tableResolution = AdminLayerTableTargetResolver.ResolvePostgresTable(snapshot, resource, storageLayerId);
-        if (tableResolution.Target is null)
+        var snapshot = await graphStore.GetCurrentAsync(context.RequestAborted).ConfigureAwait(false);
+        var table = AdminLayerTableTargetResolver.ResolvePostgresTable(snapshot, layerResult.Resource, storageLayerId).Target;
+        if (table is null || introspection is null)
         {
-            return Results.Json(
-                ApiResponse<LayerForeignKeysResponse>.CreateSuccess(new LayerForeignKeysResponse
-                {
-                    StorageLayerId = storageLayerId,
-                    ForeignKeys = Array.Empty<LayerForeignKeyCandidate>(),
-                }),
-                LayerAuthoringJsonContext.Default.ApiResponseLayerForeignKeysResponse);
-        }
-
-        var introspection = context.RequestServices.GetService<ILayerTableIntrospectionService>();
-        if (introspection is null)
-        {
-            return Results.Json(
-                ApiResponse<LayerForeignKeysResponse>.CreateSuccess(new LayerForeignKeysResponse
-                {
-                    StorageLayerId = storageLayerId,
-                    SchemaName = tableResolution.Target.SchemaName,
-                    TableName = tableResolution.Target.TableName,
-                    ForeignKeys = Array.Empty<LayerForeignKeyCandidate>(),
-                }),
-                LayerAuthoringJsonContext.Default.ApiResponseLayerForeignKeysResponse);
+            return ForeignKeysResponse(new LayerForeignKeysResponse { StorageLayerId = storageLayerId });
         }
 
         IReadOnlyList<IntrospectedForeignKey> foreignKeys;
         try
         {
-            foreignKeys = await introspection.GetForeignKeysAsync(tableResolution.Target, cancellationToken)
-                .ConfigureAwait(false);
+            foreignKeys = await introspection.GetForeignKeysAsync(table, context.RequestAborted).ConfigureAwait(false);
         }
-        catch (InvalidOperationException ex)
+        catch (Exception ex) when (ex is Npgsql.NpgsqlException or InvalidOperationException)
         {
+            AdminLayerAuthoringLog.ForeignKeyIntrospectionFailed(logger, storageLayerId, ex);
             return ProblemDetailsHelpers.CreateAdminProblem(
-                context,
-                StatusCodes.Status503ServiceUnavailable,
-                ex.Message);
+                context, StatusCodes.Status503ServiceUnavailable, "The layer's database could not be read to list its foreign keys.");
         }
 
-        var candidates = BuildForeignKeyCandidates(
-            resource,
-            tableResolution.Target,
-            foreignKeys,
-            snapshot,
-            context);
-
-        return Results.Json(
-            ApiResponse<LayerForeignKeysResponse>.CreateSuccess(new LayerForeignKeysResponse
-            {
-                StorageLayerId = storageLayerId,
-                SchemaName = tableResolution.Target.SchemaName,
-                TableName = tableResolution.Target.TableName,
-                ForeignKeys = candidates,
-            }),
-            LayerAuthoringJsonContext.Default.ApiResponseLayerForeignKeysResponse);
+        return ForeignKeysResponse(new LayerForeignKeysResponse
+        {
+            StorageLayerId = storageLayerId,
+            SchemaName = table.SchemaName,
+            TableName = table.TableName,
+            ForeignKeys = BuildForeignKeyCandidates(layerResult.Resource, table, foreignKeys, PublishedTablesOnSameDatabase(table, snapshot, context)),
+        });
     }
+
+    private static IResult ForeignKeysResponse(LayerForeignKeysResponse response)
+        => Results.Json(
+            ApiResponse<LayerForeignKeysResponse>.CreateSuccess(response),
+            LayerAuthoringJsonContext.Default.ApiResponseLayerForeignKeysResponse);
 
     internal static LayerForeignKeyCandidate[] BuildForeignKeyCandidates(
         MetadataV2Object resource,
-        LayerTableIntrospectionTarget sourceTarget,
+        LayerTableIntrospectionTarget table,
         IReadOnlyList<IntrospectedForeignKey> foreignKeys,
-        MetadataV2GraphSnapshot snapshot,
-        HttpContext context)
+        IReadOnlyDictionary<(string Schema, string Table), PublishedTableLayer> publishedTables)
     {
-        if (foreignKeys.Count == 0)
+        var sourceName = DisplayName(resource);
+        return [.. foreignKeys.Select(foreignKey =>
         {
-            return Array.Empty<LayerForeignKeyCandidate>();
-        }
-
-        var tableLookup = BuildPublishedTableLookup(sourceTarget, snapshot, context);
-        var sourceDisplayName = string.IsNullOrWhiteSpace(resource.Metadata.Title)
-            ? resource.Metadata.Name
-            : resource.Metadata.Title;
-
-        var candidates = new List<LayerForeignKeyCandidate>(foreignKeys.Count);
-        foreach (var fk in foreignKeys)
-        {
-            var key = NormalizeTableKey(fk.RelatedSchemaName, fk.RelatedTableName);
-            tableLookup.TryGetValue(key, out var matchedLayer);
-
-            var alreadyConfigured = matchedLayer is not null
-                && resource.Relationships.Any(rel =>
-                    string.Equals(rel.RelatedResourceId, matchedLayer.ResourceId, StringComparison.Ordinal)
-                    && string.Equals(rel.OriginField, fk.OriginField, StringComparison.OrdinalIgnoreCase)
-                    && string.Equals(rel.DestinationField, fk.DestinationField, StringComparison.OrdinalIgnoreCase));
-
-            var relatedDisplayName = matchedLayer?.LayerName ?? fk.RelatedTableName;
-            candidates.Add(new LayerForeignKeyCandidate
+            publishedTables.TryGetValue(TableKey(foreignKey.RelatedSchemaName, foreignKey.RelatedTableName), out var related);
+            var incoming = foreignKey.Direction == ForeignKeyDirection.Incoming;
+            return new LayerForeignKeyCandidate
             {
-                ConstraintName = fk.ConstraintName,
-                Direction = fk.IsIncoming ? "incoming" : "outgoing",
-                OriginField = fk.OriginField,
-                DestinationField = fk.DestinationField,
-                RelatedSchemaName = fk.RelatedSchemaName,
-                RelatedTableName = fk.RelatedTableName,
-                RelatedStorageLayerId = matchedLayer?.StorageLayerId,
-                RelatedLayerName = matchedLayer?.LayerName,
-                SuggestedRole = fk.IsIncoming ? "origin" : "destination",
+                ConstraintName = foreignKey.ConstraintName,
+                Direction = incoming ? "incoming" : "outgoing",
+                OriginField = foreignKey.OriginField,
+                DestinationField = foreignKey.DestinationField,
+                RelatedSchemaName = foreignKey.RelatedSchemaName,
+                RelatedTableName = foreignKey.RelatedTableName,
+                RelatedStorageLayerId = related?.StorageLayerId,
+                RelatedLayerName = related?.LayerName,
+                SuggestedRole = incoming ? "origin" : "destination",
                 SuggestedCardinality = "one-to-many",
-                SuggestedName = $"{sourceDisplayName} to {relatedDisplayName}",
-                AlreadyConfigured = alreadyConfigured,
-            });
-        }
-
-        return candidates.ToArray();
+                SuggestedName = $"{sourceName} to {related?.LayerName ?? foreignKey.RelatedTableName}",
+                AlreadyConfigured = related is not null && IsConfigured(resource, related, foreignKey),
+            };
+        })];
     }
 
-    private static Dictionary<(string Schema, string Table), PublishedTableLayer> BuildPublishedTableLookup(
-        LayerTableIntrospectionTarget sourceTarget,
-        MetadataV2GraphSnapshot snapshot,
-        HttpContext context)
+    private static bool IsConfigured(MetadataV2Object resource, PublishedTableLayer related, IntrospectedForeignKey foreignKey)
+        => resource.Relationships.Any(relationship =>
+            string.Equals(relationship.RelatedResourceId, related.ResourceId, StringComparison.Ordinal)
+            && string.Equals(relationship.OriginField, foreignKey.OriginField, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(relationship.DestinationField, foreignKey.DestinationField, StringComparison.OrdinalIgnoreCase));
+
+    private static Dictionary<(string Schema, string Table), PublishedTableLayer> PublishedTablesOnSameDatabase(
+        LayerTableIntrospectionTarget table, MetadataV2GraphSnapshot snapshot, HttpContext context)
     {
-        var result = new Dictionary<(string Schema, string Table), PublishedTableLayer>();
-
-        foreach (var candidate in snapshot.Graph.Resources)
+        var published = new Dictionary<(string Schema, string Table), PublishedTableLayer>();
+        foreach (var candidate in snapshot.Graph.Resources.Where(candidate =>
+                     candidate.Type is MetadataV2ObjectType.FeatureDataset or MetadataV2ObjectType.Table
+                     && ServiceResourceValidationHelpers.IsAdminResourceTenantVisible(context, snapshot, candidate)))
         {
-            if (candidate.Type is not (MetadataV2ObjectType.FeatureDataset or MetadataV2ObjectType.Table))
+            if (snapshot.ResolveStorageLayerId(candidate) is not { } layerId
+                || AdminLayerTableTargetResolver.ResolvePostgresTable(snapshot, candidate, layerId).Target is not { } candidateTable
+                || !string.Equals(candidateTable.ConnectionId, table.ConnectionId, StringComparison.OrdinalIgnoreCase))
             {
                 continue;
             }
 
-            if (!ServiceResourceValidationHelpers.IsAdminResourceTenantVisible(context, snapshot, candidate))
+            var key = TableKey(candidateTable.SchemaName, candidateTable.TableName);
+            if (!published.TryGetValue(key, out var existing) || layerId < existing.StorageLayerId)
             {
-                continue;
-            }
-
-            var candidateLayerId = snapshot.ResolveStorageLayerId(candidate);
-            if (candidateLayerId is not { } resolvedLayerId)
-            {
-                continue;
-            }
-
-            var binding = AdminLayerTableTargetResolver.FindStorageBinding(snapshot, candidate, resolvedLayerId);
-            if (binding is null || binding.StorageType != MetadataV2StorageType.RelationalTable)
-            {
-                continue;
-            }
-
-            if (!IsSameConnection(sourceTarget, binding, snapshot))
-            {
-                continue;
-            }
-
-            FeatureStorageMapping mapping;
-            try
-            {
-                mapping = FeatureStorageMapping.FromMetadata(candidate, binding);
-            }
-            catch (InvalidOperationException)
-            {
-                continue;
-            }
-
-            if (AdminLayerTableTargetResolver.IsManagedJsonbStorage(mapping))
-            {
-                continue;
-            }
-
-            var key = NormalizeTableKey(
-                string.IsNullOrWhiteSpace(mapping.SchemaName) ? "public" : mapping.SchemaName,
-                mapping.TableName);
-            var layerName = string.IsNullOrWhiteSpace(candidate.Metadata.Title)
-                ? candidate.Metadata.Name
-                : candidate.Metadata.Title;
-            var entry = new PublishedTableLayer(resolvedLayerId, candidate.Metadata.Id, layerName);
-
-            if (!result.TryGetValue(key, out var existing) || entry.StorageLayerId < existing.StorageLayerId)
-            {
-                result[key] = entry;
+                published[key] = new PublishedTableLayer(layerId, candidate.Metadata.Id, DisplayName(candidate));
             }
         }
 
-        return result;
+        return published;
     }
 
-    private static bool IsSameConnection(
-        LayerTableIntrospectionTarget sourceTarget,
-        MetadataV2StorageBinding candidateBinding,
-        MetadataV2GraphSnapshot snapshot)
-    {
-        var candidateConnection = string.IsNullOrWhiteSpace(candidateBinding.ConnectionId)
-            ? null
-            : snapshot.Graph.Connections.FirstOrDefault(c =>
-                string.Equals(c.Metadata.Id, candidateBinding.ConnectionId, StringComparison.OrdinalIgnoreCase));
+    private static string DisplayName(MetadataV2Object resource)
+        => string.IsNullOrWhiteSpace(resource.Metadata.Title) ? resource.Metadata.Name : resource.Metadata.Title;
 
-        var candidateIsManaged = candidateConnection is { Type: MetadataV2ConnectionType.Managed }
-            || string.IsNullOrWhiteSpace(candidateBinding.ConnectionId)
-            || string.Equals(candidateBinding.ConnectionId, "managed", StringComparison.OrdinalIgnoreCase);
-
-        if (sourceTarget.IsManagedConnection && candidateIsManaged)
-        {
-            return true;
-        }
-
-        if (sourceTarget.IsManagedConnection || candidateIsManaged)
-        {
-            return false;
-        }
-
-        return string.Equals(sourceTarget.ConnectionId, candidateBinding.ConnectionId, StringComparison.OrdinalIgnoreCase);
-    }
-
-    private static (string Schema, string Table) NormalizeTableKey(string schema, string table)
+    private static (string Schema, string Table) TableKey(string schema, string table)
         => (schema.Trim().ToLowerInvariant(), table.Trim().ToLowerInvariant());
 }

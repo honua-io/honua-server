@@ -128,7 +128,6 @@ POST /api/v{version:apiVersion}/admin/compliance/encryption/rotate-key
 POST /api/v{version:apiVersion}/admin/compliance/residency/evaluate
 POST /api/v{version:apiVersion}/admin/config
 POST /api/v{version:apiVersion}/admin/connections/
-POST /api/v{version:apiVersion}/admin/connections/discover-databases
 POST /api/v{version:apiVersion}/admin/connections/encryption/rotate-key
 POST /api/v{version:apiVersion}/admin/connections/encryption/validate
 POST /api/v{version:apiVersion}/admin/connections/object-storage/setup
@@ -273,7 +272,6 @@ POST /api/v{version:apiVersion}/admin/tenants/{tenantId}/suspend
 POST /api/v{version:apiVersion}/admin/tile-operations/jobs
 POST /api/v{version:apiVersion}/admin/tile-operations/jobs/{jobId}/cancel
 POST /api/v{version:apiVersion}/admin/tile-operations/jobs/{jobId}/retry
-POST /api/v{version:apiVersion}/admin/users/
 POST /api/v{version:apiVersion}/admin/zarr-stores/
 POST /api/v{version:apiVersion}/admin/zarr-stores/{id:long}/refresh
 POST /api/v{version:apiVersion}/analysis/content/items
@@ -386,9 +384,7 @@ PUT /api/v{version:apiVersion}/admin/services/{serviceName}/layers/{serviceLayer
 PUT /api/v{version:apiVersion}/admin/services/{serviceName}/mapserver
 PUT /api/v{version:apiVersion}/admin/services/{serviceName}/protocols
 PUT /api/v{version:apiVersion}/admin/services/{serviceName}/timeinfo
-PUT /api/v{version:apiVersion}/admin/settings/runtime
 PUT /api/v{version:apiVersion}/admin/share/exports/{exportId}
-PUT /api/v{version:apiVersion}/admin/users/{id}/password
 PUT /api/v{version:apiVersion}/admin/users/{id}/roles
 PUT /api/v{version:apiVersion}/assets/profiles/{profileId:guid}
 PUT /api/v{version:apiVersion}/console/access/{environmentId}/roles/{roleId:guid}

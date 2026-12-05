@@ -33,7 +33,6 @@ internal static class ControlPlaneIamDefaults
         // across replicas and restarts.
         services.TryAddSingleton<InMemoryUserStore>();
         services.TryAddSingleton<IUserStore>(static sp => sp.GetRequiredService<InMemoryUserStore>());
-        services.TryAddSingleton<ILocalUserStore>(static sp => sp.GetRequiredService<InMemoryUserStore>());
         services.TryAddSingleton<IScimUserStore>(static sp => sp.GetRequiredService<InMemoryUserStore>());
         services.TryAddSingleton<IScimGroupStore>(static sp =>
             new InMemoryScimGroupStore(sp.GetRequiredService<InMemoryUserStore>()));
@@ -45,9 +44,6 @@ internal static class ControlPlaneIamDefaults
         services.TryAddSingleton<IPrincipalMembershipSource, ManagedUserPrincipalMembershipSource>();
 
         services.TryAddSingleton<IRoleStore, InMemoryRoleStore>();
-        services.TryAddSingleton<Honua.Core.Features.Admin.Abstractions.IRuntimeCorsSettingsStore, InMemoryRuntimeCorsSettingsStore>();
-        services.TryAddSingleton<Honua.Core.Features.Admin.Abstractions.IRuntimeServerSettingsStore, InMemoryRuntimeServerSettingsStore>();
-        services.AddHostedService<Honua.Server.Features.Admin.RuntimeServerSettingsStartupHydrator>();
 
         return services;
     }

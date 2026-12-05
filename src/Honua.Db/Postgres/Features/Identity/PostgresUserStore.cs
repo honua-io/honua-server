@@ -9,7 +9,7 @@ using NpgsqlTypes;
 
 namespace Honua.Db.Postgres.Features.Identity;
 
-internal sealed partial class PostgresUserStore : IUserStore, ILocalUserStore, IScimUserStore
+internal sealed class PostgresUserStore : IUserStore, IScimUserStore
 {
     private const string UserColumns =
         "u.user_id, u.external_id, u.external_issuer, u.display_name, u.email, u.provisioning_source, u.provider_id, u.is_active, u.created_at, u.updated_at";

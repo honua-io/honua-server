@@ -14,7 +14,6 @@ using Honua.Core.Features.Collaboration.FeatureLocks;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.HealthCheck.Abstractions;
-using Honua.Core.Features.Identity.Abstractions;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
@@ -24,7 +23,6 @@ using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Events;
 using Honua.Infrastructure.Security;
 using Honua.Protocols.GeoServices.FeatureServer;
-using Honua.Server.Features.Admin.Services;
 using Honua.Server.Features.Operations;
 using Honua.Core.Queries.Filters;
 using Honua.TestKit.Infrastructure;
@@ -175,17 +173,6 @@ public sealed class TestWebApplicationFactory : WebApplicationFactory<Program>
         services.AddSingleton<ITokenReplayStore, InMemoryTokenReplayStore>();
         services.RemoveAll<ISecurityTokenStore>();
         services.AddSingleton<ISecurityTokenStore, InMemorySecurityTokenStore>();
-        services.RemoveAll<IUserStore>();
-        services.RemoveAll<ILocalUserStore>();
-        services.RemoveAll<IScimUserStore>();
-        services.AddSingleton<InMemoryUserStore>();
-        services.AddSingleton<IUserStore>(provider => provider.GetRequiredService<InMemoryUserStore>());
-        services.AddSingleton<ILocalUserStore>(provider => provider.GetRequiredService<InMemoryUserStore>());
-        services.AddSingleton<IScimUserStore>(provider => provider.GetRequiredService<InMemoryUserStore>());
-        services.RemoveAll<IRuntimeCorsSettingsStore>();
-        services.AddSingleton<IRuntimeCorsSettingsStore, InMemoryRuntimeCorsSettingsStore>();
-        services.RemoveAll<IRuntimeServerSettingsStore>();
-        services.AddSingleton<IRuntimeServerSettingsStore, InMemoryRuntimeServerSettingsStore>();
     }
 
     // Durable operation startup checks and reconcilers require real persistence.

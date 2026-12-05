@@ -158,7 +158,6 @@ public static partial class EndpointRegistry
         new("GET", "/api/v1/admin/connections/{id}"),
         new("POST", "/api/v1/admin/connections"),
         new("POST", "/api/v1/admin/connections/test"),
-        new("POST", "/api/v1/admin/connections/discover-databases"),
         new("PUT", "/api/v1/admin/connections/{id}"),
         new("DELETE", "/api/v1/admin/connections/{id}"),
         new("POST", "/api/v1/admin/connections/{id}/test"),
@@ -239,18 +238,13 @@ public static partial class EndpointRegistry
 
         // v1 admin user management endpoints
         new("GET", "/api/v1/admin/users"),
-        new("POST", "/api/v1/admin/users"),
         new("GET", "/api/v1/admin/users/{id}"),
         new("PUT", "/api/v1/admin/users/{id}/roles"),
-        new("PUT", "/api/v1/admin/users/{id}/password"),
         new("DELETE", "/api/v1/admin/users/{id}"),
         new("GET", "/api/v1/admin/users/{id}/effective-permissions"),
 
-        // v1 admin runtime CORS & server settings endpoints
         new("GET", "/api/v1/admin/security/cors"),
         new("PUT", "/api/v1/admin/security/cors"),
-        new("GET", "/api/v1/admin/settings/runtime"),
-        new("PUT", "/api/v1/admin/settings/runtime"),
 
         // v1 admin role management endpoints
         new("GET", "/api/v1/admin/roles"),

@@ -36,24 +36,6 @@ public sealed class UpdateUserRolesRequest
     public required IReadOnlyList<string> Roles { get; init; }
 }
 
-public sealed class CreateLocalUserRequest
-{
-    public required string Username { get; init; }
-
-    public string? DisplayName { get; init; }
-
-    public string? Email { get; init; }
-
-    public required string Password { get; init; }
-
-    public IReadOnlyList<string>? Roles { get; init; }
-}
-
-public sealed class ResetUserPasswordRequest
-{
-    public required string Password { get; init; }
-}
-
 public sealed class EffectivePermissionsResponse
 {
     public required string UserId { get; init; }

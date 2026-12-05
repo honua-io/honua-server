@@ -43,16 +43,11 @@ public sealed class LayerFieldConfigurationItem
     public MetadataV2FieldDomain? Domain { get; init; }
 
     public bool Hidden { get; init; }
-
-    public bool Removed { get; init; }
 }
 
 public sealed class LayerSyncSchemaResponse
 {
     public int StorageLayerId { get; init; }
-
-    // Deprecated wire alias of StorageLayerId; published clients still read layerId.
-    public int LayerId => StorageLayerId;
 
     public IReadOnlyList<string> AddedFields { get; init; } = Array.Empty<string>();
 

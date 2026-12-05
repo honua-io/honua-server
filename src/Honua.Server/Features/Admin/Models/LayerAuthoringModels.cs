@@ -126,9 +126,6 @@ public sealed class LayerForeignKeysResponse
 {
     public int StorageLayerId { get; init; }
 
-    // Deprecated wire alias of StorageLayerId; published clients still read layerId.
-    public int LayerId => StorageLayerId;
-
     public string? SchemaName { get; init; }
 
     public string? TableName { get; init; }
@@ -151,9 +148,6 @@ public sealed class LayerForeignKeyCandidate
     public required string RelatedTableName { get; init; }
 
     public int? RelatedStorageLayerId { get; init; }
-
-    // Deprecated wire alias of RelatedStorageLayerId; published clients still read relatedLayerId.
-    public int? RelatedLayerId => RelatedStorageLayerId;
 
     public string? RelatedLayerName { get; init; }
 

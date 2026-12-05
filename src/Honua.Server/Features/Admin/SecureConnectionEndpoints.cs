@@ -104,10 +104,6 @@ internal static partial class SecureConnectionEndpoints
             .WithDisplayName("Test Connection Health")
             .WithRouteAgentRule("Tests a connection and changes nothing; the attempt is audited.");
 
-        group.MapPost("/discover-databases", HandleDiscoverDatabases)
-            .WithDisplayName("Discover Connection Databases")
-            .WithRouteAgentRule("Discovers database names and changes nothing; the attempt is audited.");
-
         MapEncryptionManagementEndpoints(group);
     }
 
@@ -849,19 +845,53 @@ internal static partial class SecureConnectionEndpoints
                 }
             }
 
-            var credentials = await ResolveUpdatedCredentialsAsync(new ConnectionCredentialUpdateInput
+            byte[]? encryptedConnection = existing.ConnectionStringEncrypted;
+            int encryptionVersion = existing.EncryptionKeyVersion;
+            string? secretRef = existing.SecretRef;
+            string? secretType = existing.SecretType;
+
+            // Managed (encrypted) connections embed host/port/database/username/ssl-mode in the stored
+            // connection string. Changing any of those without re-supplying the password would update the
+            // display metadata while the encrypted connection string silently keeps targeting the old
+            // endpoint, so reject the request instead of persisting a divergent record.
+            if (string.IsNullOrWhiteSpace(request.Password) &&
+                existing.ConnectionStringEncrypted != null &&
+                (!string.Equals(host, existing.Host, StringComparison.Ordinal) ||
+                 port != existing.Port ||
+                 !string.Equals(databaseName, existing.DatabaseName, StringComparison.Ordinal) ||
+                 !string.Equals(username, existing.Username, StringComparison.Ordinal) ||
+                 sslMode != existing.SslMode))
             {
-                Existing = existing,
-                Request = request,
-                Host = host,
-                Port = port,
-                DatabaseName = databaseName,
-                Username = username,
-                SslMode = sslMode,
-            }, context).ConfigureAwait(false);
-            if (credentials.ValidationError is not null)
+                return TypedResults.BadRequest(ApiResponse<object>.Failure(
+                    "Password must be provided when changing host, port, database, username, or SSL mode of a managed connection so the stored connection string can be rebuilt."));
+            }
+
+            if (!string.IsNullOrWhiteSpace(request.Password))
             {
-                return TypedResults.BadRequest(ApiResponse<object>.Failure(credentials.ValidationError));
+                // Rebuild in the engine's native format (Npgsql / MySqlConnector / Microsoft.Data.SqlClient /
+                // Oracle) for the connection's provider, mirroring HandleCreateConnection. Falls back to the
+                // PostgreSQL builder when no driver is registered for the provider.
+                var driver = driverRegistry.Find(existing.Provider);
+                var connectionString = driver is not null
+                    ? driver.BuildConnectionString(new ConnectionTarget(
+                        host,
+                        port,
+                        databaseName,
+                        username,
+                        request.Password,
+                        sslMode))
+                    : connectionStringBuilder.BuildConnectionString(
+                        host,
+                        port,
+                        databaseName,
+                        username,
+                        request.Password,
+                        sslMode);
+
+                encryptedConnection = await encryptionService.EncryptConnectionStringAsync(connectionString);
+                encryptionVersion = await encryptionService.GetCurrentKeyVersionAsync();
+                secretRef = null;
+                secretType = null;
             }
 
             var updatedConnection = new DataConnection
@@ -876,10 +906,10 @@ internal static partial class SecureConnectionEndpoints
                 Provider = existing.Provider,
                 SslRequired = sslRequired,
                 SslMode = sslMode,
-                ConnectionStringEncrypted = credentials.EncryptedConnection,
-                EncryptionKeyVersion = credentials.EncryptionKeyVersion,
-                SecretRef = credentials.SecretRef,
-                SecretType = credentials.SecretType,
+                ConnectionStringEncrypted = encryptedConnection,
+                EncryptionKeyVersion = encryptionVersion,
+                SecretRef = secretRef,
+                SecretType = secretType,
                 CreatedAt = existing.CreatedAt,
                 UpdatedAt = DateTime.UtcNow,
                 CreatedBy = existing.CreatedBy,

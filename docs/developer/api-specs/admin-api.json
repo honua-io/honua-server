@@ -20309,77 +20309,6 @@
             "$ref": "#/components/responses/TooManyRequests"
           }
         }
-      },
-      "post": {
-        "tags": [
-          "Users"
-        ],
-        "summary": "Create Local User",
-        "description": "Creates a locally provisioned user with a salted PBKDF2-SHA512 password hash and initial role assignments.",
-        "operationId": "createLocalUser",
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "required": [
-                  "username",
-                  "password"
-                ],
-                "properties": {
-                  "username": {
-                    "type": "string"
-                  },
-                  "displayName": {
-                    "type": "string"
-                  },
-                  "email": {
-                    "type": "string",
-                    "nullable": true
-                  },
-                  "password": {
-                    "type": "string",
-                    "format": "password"
-                  },
-                  "roles": {
-                    "type": "array",
-                    "items": {
-                      "type": "string"
-                    }
-                  }
-                }
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": {
-            "description": "Local user created successfully.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/BadRequest"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "429": {
-            "$ref": "#/components/responses/TooManyRequests"
-          },
-          "409": {
-            "$ref": "#/components/responses/Conflict"
-          }
-        }
       }
     },
     "/users/{id}": {
@@ -26437,8 +26366,8 @@
         "tags": [
           "Metadata"
         ],
-        "summary": "Sync Layer Table Schema",
-        "description": "Re-introspects the backing PostGIS table columns for a published layer, adds newly discovered columns, marks missing columns as removed, and preserves existing aliases, coded-value domains, and operator visibility settings.",
+        "summary": "Sync Layer Schema With Its Source Table",
+        "description": "Refreshes a layer read from a table on a registered connection: published fields the table no longer has are removed, retyped and added columns are followed, and the feature snapshot is rebuilt, in the same refresh as the connection's feature refresh. Returns the added, removed and updated field names and the resulting field configuration.",
         "operationId": "syncAdminLayerSchema",
         "parameters": [
           {
@@ -26470,6 +26399,9 @@
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
           }
         }
       }
@@ -26480,7 +26412,7 @@
           "Metadata"
         ],
         "summary": "List Layer Foreign Key Candidates",
-        "description": "Introspects incoming and outgoing PostGIS foreign key constraints for the layer's backing table and resolves matching published layers and suggested relationship metadata.",
+        "description": "Lists the single-column foreign keys declared on the layer's PostgreSQL table, in both directions, with the visible published layer for each related table and a suggested relationship. Read-only.",
         "operationId": "getAdminLayerForeignKeys",
         "parameters": [
           {
@@ -26512,73 +26444,9 @@
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
-          }
-        }
-      }
-    },
-    "/users/{id}/password": {
-      "put": {
-        "tags": [
-          "Users"
-        ],
-        "summary": "Reset Local User Password",
-        "description": "Replaces the salted PBKDF2-SHA512 password hash for an existing locally provisioned user.",
-        "operationId": "resetLocalUserPassword",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "description": "Managed user identifier.",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "required": [
-                  "password"
-                ],
-                "properties": {
-                  "password": {
-                    "type": "string",
-                    "format": "password"
-                  }
-                }
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Password reset successfully.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object"
-                }
-              }
-            }
           },
-          "400": {
-            "$ref": "#/components/responses/BadRequest"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "429": {
-            "$ref": "#/components/responses/TooManyRequests"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
+          "503": {
+            "description": "The layer's database could not be read."
           }
         }
       }
@@ -26588,8 +26456,8 @@
         "tags": [
           "Security"
         ],
-        "summary": "Get Runtime CORS Settings",
-        "description": "Returns the effective runtime CORS allow-list, credentials flag, preflight max-age, and source (database override or startup configuration).",
+        "summary": "Get Cross-Origin Settings",
+        "description": "Returns the cross-origin settings in force: the origins saved at runtime, or the configured ones until an administrator saves origins. Platform administrators only.",
         "operationId": "getRuntimeCorsSettings",
         "responses": {
           "200": {
@@ -26617,8 +26485,8 @@
         "tags": [
           "Security"
         ],
-        "summary": "Update Runtime CORS Settings",
-        "description": "Persists runtime CORS origins, credentials, and preflight settings and applies them immediately without restarting the server.",
+        "summary": "Update Cross-Origin Settings",
+        "description": "Replaces the configured production cross-origin settings on every server task without a restart. Origins follow the configured rules: explicit origins, and subdomain wildcards only when credentials are not allowed; any other origin is refused. Platform administrators only; every change is audited.",
         "operationId": "updateRuntimeCorsSettings",
         "requestBody": {
           "required": true,
@@ -26637,11 +26505,15 @@
                     }
                   },
                   "allowCredentials": {
-                    "type": "boolean"
+                    "type": "boolean",
+                    "default": false
                   },
                   "preflightMaxAgeMinutes": {
                     "type": "integer",
-                    "format": "int32"
+                    "format": "int32",
+                    "minimum": 0,
+                    "maximum": 1440,
+                    "default": 10
                   }
                 }
               }
@@ -26651,174 +26523,6 @@
         "responses": {
           "200": {
             "description": "Updated runtime CORS settings.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/BadRequest"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "429": {
-            "$ref": "#/components/responses/TooManyRequests"
-          }
-        }
-      }
-    },
-    "/settings/runtime": {
-      "get": {
-        "tags": [
-          "Configuration"
-        ],
-        "summary": "Get Runtime Server Settings",
-        "description": "Returns persisted runtime server settings (public catalog toggle, default max record count, default basemap URL, and Mapbox token metadata) falling back to startup configuration.",
-        "operationId": "getRuntimeServerSettings",
-        "responses": {
-          "200": {
-            "description": "Effective runtime server settings.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object"
-                }
-              }
-            }
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "429": {
-            "$ref": "#/components/responses/TooManyRequests"
-          }
-        }
-      },
-      "put": {
-        "tags": [
-          "Configuration"
-        ],
-        "summary": "Update Runtime Server Settings",
-        "description": "Persists editable runtime server settings and applies them dynamically without restarting the server.",
-        "operationId": "updateRuntimeServerSettings",
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "publicCatalogEnabled": {
-                    "type": "boolean"
-                  },
-                  "defaultMaxRecordCount": {
-                    "type": "integer",
-                    "format": "int32"
-                  },
-                  "defaultBasemapUrl": {
-                    "type": "string",
-                    "nullable": true
-                  },
-                  "mapboxToken": {
-                    "type": "string",
-                    "nullable": true
-                  },
-                  "clearMapboxToken": {
-                    "type": "boolean"
-                  }
-                }
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Updated runtime server settings.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/BadRequest"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "429": {
-            "$ref": "#/components/responses/TooManyRequests"
-          }
-        }
-      }
-    },
-    "/connections/discover-databases": {
-      "post": {
-        "tags": [
-          "Connections"
-        ],
-        "summary": "Discover Databases",
-        "description": "Connects to a validated PostgreSQL/PostGIS server target and lists accessible non-template database names for connection setup.",
-        "operationId": "discoverConnectionDatabases",
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "provider": {
-                    "type": "string"
-                  },
-                  "host": {
-                    "type": "string"
-                  },
-                  "port": {
-                    "type": "integer",
-                    "format": "int32"
-                  },
-                  "username": {
-                    "type": "string"
-                  },
-                  "password": {
-                    "type": "string",
-                    "format": "password"
-                  },
-                  "sslRequired": {
-                    "type": "boolean"
-                  },
-                  "sslMode": {
-                    "type": "string"
-                  },
-                  "secretReference": {
-                    "type": "string"
-                  },
-                  "secretType": {
-                    "type": "string"
-                  }
-                }
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Discovered database names.",
             "content": {
               "application/json": {
                 "schema": {

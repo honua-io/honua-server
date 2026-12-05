@@ -7,102 +7,81 @@ using Honua.Core.Features.Metadata.Domain.V2;
 
 namespace Honua.Server.Features.Admin;
 
+// Finds the PostgreSQL table a layer reads. A layer stored as rows of the managed feature store has no table of its own.
 internal static class AdminLayerTableTargetResolver
 {
-    public sealed record Resolution(
-        LayerTableIntrospectionTarget? Target,
-        string? UnsupportedReason);
+    private const string DefaultSchema = "public";
 
-    public static Resolution ResolvePostgresTable(
-        MetadataV2GraphSnapshot snapshot,
-        MetadataV2Object resource,
-        int storageLayerId)
+    public sealed record Resolution(LayerTableIntrospectionTarget? Target, string? UnsupportedReason);
+
+    public static Resolution ResolvePostgresTable(MetadataV2GraphSnapshot snapshot, MetadataV2Object resource, int storageLayerId)
     {
         var binding = FindStorageBinding(snapshot, resource, storageLayerId);
-        if (binding is null)
+        if (binding is null || binding.StorageType != MetadataV2StorageType.RelationalTable)
         {
-            return new(null, $"Layer {storageLayerId} has no storage binding.");
+            return new(null, $"Layer {storageLayerId} is not stored in a relational table.");
         }
 
-        if (binding.StorageType != MetadataV2StorageType.RelationalTable)
-        {
-            return new(null, $"Layer {storageLayerId} uses '{binding.StorageType}' storage, not a relational PostGIS table.");
-        }
-
-        FeatureStorageMapping mapping;
-        try
-        {
-            mapping = FeatureStorageMapping.FromMetadata(resource, binding);
-        }
-        catch (InvalidOperationException ex)
-        {
-            return new(null, ex.Message);
-        }
-
-        if (IsManagedJsonbStorage(mapping))
-        {
-            return new(null,
-                "Layer uses Honua managed JSONB storage rather than a dedicated relational PostGIS table.");
-        }
-
-        MetadataV2Connection? connection = null;
-        if (!string.IsNullOrWhiteSpace(binding.ConnectionId))
-        {
-            connection = snapshot.Graph.Connections.FirstOrDefault(candidate =>
-                string.Equals(candidate.Metadata.Id, binding.ConnectionId, StringComparison.OrdinalIgnoreCase));
-        }
-
+        var connection = FindConnection(snapshot, binding);
         if (connection is not null && !IsPostgresProvider(connection.Provider))
         {
-            return new(null,
-                $"Table introspection is supported for PostgreSQL/PostGIS layers, not provider '{connection.Provider}'.");
+            return new(null, $"Layer {storageLayerId} is not stored in PostgreSQL.");
         }
 
-        var isManaged = connection is { Type: MetadataV2ConnectionType.Managed }
-            || string.IsNullOrWhiteSpace(binding.ConnectionId)
-            || string.Equals(binding.ConnectionId, "managed", StringComparison.OrdinalIgnoreCase);
-
-        var schemaName = string.IsNullOrWhiteSpace(mapping.SchemaName) ? "public" : mapping.SchemaName.Trim();
-        var tableName = mapping.TableName.Trim();
-
-        return new(
-            new LayerTableIntrospectionTarget(
-                SchemaName: schemaName,
-                TableName: tableName,
-                ConnectionId: binding.ConnectionId,
-                SecretRef: connection?.SecretRef,
-                IsManagedConnection: isManaged),
-            null);
-    }
-
-    public static MetadataV2StorageBinding? FindStorageBinding(
-        MetadataV2GraphSnapshot snapshot,
-        MetadataV2Object resource,
-        int storageLayerId)
-    {
-        if (!string.IsNullOrWhiteSpace(resource.PrimaryStorageBindingId))
+        var mapping = TryMap(resource, binding);
+        if (mapping is null || IsManagedFeatureStore(mapping))
         {
-            var primary = snapshot.Graph.StorageBindings.FirstOrDefault(binding =>
-                string.Equals(binding.Metadata.Id, resource.PrimaryStorageBindingId, StringComparison.Ordinal));
-            if (primary is not null)
-            {
-                return primary;
-            }
+            return new(null, $"Layer {storageLayerId} keeps its features in the managed feature store, which has no table of its own.");
         }
 
-        return snapshot.Graph.StorageBindings.FirstOrDefault(binding =>
-                   string.Equals(binding.ResourceId, resource.Metadata.Id, StringComparison.Ordinal)
-                   && binding.StorageLayerId == storageLayerId)
-               ?? snapshot.Graph.StorageBindings.FirstOrDefault(binding =>
-                   string.Equals(binding.ResourceId, resource.Metadata.Id, StringComparison.Ordinal));
+        return new(new LayerTableIntrospectionTarget
+        {
+            SchemaName = string.IsNullOrWhiteSpace(mapping.SchemaName) ? DefaultSchema : mapping.SchemaName.Trim(),
+            TableName = mapping.TableName.Trim(),
+            ConnectionId = IsServerDatabase(connection, binding) ? null : binding.ConnectionId,
+        }, null);
     }
 
-    public static bool IsManagedJsonbStorage(FeatureStorageMapping mapping)
+    public static MetadataV2StorageBinding? FindStorageBinding(MetadataV2GraphSnapshot snapshot, MetadataV2Object resource, int storageLayerId)
+    {
+        var bindings = snapshot.Graph.StorageBindings;
+        return bindings.FirstOrDefault(binding => string.Equals(binding.Metadata.Id, resource.PrimaryStorageBindingId, StringComparison.Ordinal))
+            ?? bindings.FirstOrDefault(binding => IsBindingOf(binding, resource) && binding.StorageLayerId == storageLayerId)
+            ?? bindings.FirstOrDefault(binding => IsBindingOf(binding, resource));
+    }
+
+    public static FeatureStorageMapping? TryMap(MetadataV2Object resource, MetadataV2StorageBinding binding)
+    {
+        try
+        {
+            return FeatureStorageMapping.FromMetadata(resource, binding);
+        }
+        catch (InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
+    public static bool IsManagedFeatureStore(FeatureStorageMapping mapping)
         => FeatureStorageMapping.ManagedFeaturesTableName.Equals(mapping.TableName, StringComparison.OrdinalIgnoreCase)
            && string.Equals(mapping.AttributesColumn, "attributes", StringComparison.OrdinalIgnoreCase)
            && string.Equals(mapping.LayerDiscriminatorColumn, "layer_id", StringComparison.OrdinalIgnoreCase);
 
-    public static bool IsPostgresProvider(string? provider)
+    public static bool IsServerDatabase(MetadataV2Connection? connection, MetadataV2StorageBinding binding)
+        => connection is { Type: MetadataV2ConnectionType.Managed }
+           || string.IsNullOrWhiteSpace(binding.ConnectionId)
+           || string.Equals(binding.ConnectionId, "managed", StringComparison.OrdinalIgnoreCase);
+
+    public static MetadataV2Connection? FindConnection(MetadataV2GraphSnapshot snapshot, MetadataV2StorageBinding binding)
+        => string.IsNullOrWhiteSpace(binding.ConnectionId)
+            ? null
+            : snapshot.Graph.Connections.FirstOrDefault(candidate =>
+                string.Equals(candidate.Metadata.Id, binding.ConnectionId, StringComparison.OrdinalIgnoreCase));
+
+    private static bool IsBindingOf(MetadataV2StorageBinding binding, MetadataV2Object resource)
+        => string.Equals(binding.ResourceId, resource.Metadata.Id, StringComparison.Ordinal);
+
+    private static bool IsPostgresProvider(string? provider)
         => string.IsNullOrWhiteSpace(provider)
            || provider.Equals("postgres", StringComparison.OrdinalIgnoreCase)
            || provider.Equals("postgresql", StringComparison.OrdinalIgnoreCase)

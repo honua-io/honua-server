@@ -8,10 +8,9 @@ using Honua.Core.Features.Identity.Domain;
 namespace Honua.Server.Features.Admin.Services;
 
 // This node-local store is only the no-database default, because it cannot answer membership queries across replicas or restarts.
-internal sealed class InMemoryUserStore : IUserStore, ILocalUserStore, IScimUserStore
+internal sealed class InMemoryUserStore : IUserStore, IScimUserStore
 {
     private readonly ConcurrentDictionary<string, ManagedUser> _users = new(StringComparer.OrdinalIgnoreCase);
-    private readonly ConcurrentDictionary<string, string> _passwordHashes = new(StringComparer.OrdinalIgnoreCase);
     private readonly object _externalIdWriteLock = new();
 
     internal void Seed(ManagedUser user) => _users[user.UserId] = user;
@@ -127,79 +126,6 @@ internal sealed class InMemoryUserStore : IUserStore, ILocalUserStore, IScimUser
 
         _users[userId] = Deactivate(existing);
         return Task.FromResult(true);
-    }
-
-    // ---- ILocalUserStore ------------------------------------------------------
-
-    public Task<ManagedUser?> CreateLocalUserAsync(
-        CreateLocalUserInput input,
-        CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(input);
-        var userId = input.Username.Trim();
-        lock (_externalIdWriteLock)
-        {
-            if (FindByUserNameInternal(userId) is not null)
-            {
-                return Task.FromResult<ManagedUser?>(null);
-            }
-
-            var now = DateTimeOffset.UtcNow;
-            var user = new ManagedUser
-            {
-                UserId = userId,
-                DisplayName = string.IsNullOrWhiteSpace(input.DisplayName) ? userId : input.DisplayName.Trim(),
-                Email = string.IsNullOrWhiteSpace(input.Email) ? null : input.Email.Trim(),
-                ProvisioningSource = "local",
-                ProviderId = null,
-                IsActive = true,
-                Roles = NormalizeRoles(input.Roles),
-                CreatedAt = now,
-                UpdatedAt = now,
-            };
-
-            if (!_users.TryAdd(user.UserId, user))
-            {
-                return Task.FromResult<ManagedUser?>(null);
-            }
-
-            _passwordHashes[user.UserId] = input.PasswordHash;
-            return Task.FromResult<ManagedUser?>(user);
-        }
-    }
-
-    public Task<ManagedUser?> UpdateLocalUserPasswordHashAsync(
-        string userId,
-        string passwordHash,
-        CancellationToken cancellationToken = default)
-    {
-        if (!_users.TryGetValue(userId, out var existing))
-        {
-            return Task.FromResult<ManagedUser?>(null);
-        }
-
-        _passwordHashes[existing.UserId] = passwordHash;
-        var updated = Clone(existing, existing.IsActive, existing.Roles);
-        _users[existing.UserId] = updated;
-        return Task.FromResult<ManagedUser?>(updated);
-    }
-
-    public Task<LocalUserCredential?> FindLocalUserWithPasswordAsync(
-        string username,
-        CancellationToken cancellationToken = default)
-    {
-        if (string.IsNullOrWhiteSpace(username))
-        {
-            return Task.FromResult<LocalUserCredential?>(null);
-        }
-
-        var user = FindByUserNameInternal(username.Trim());
-        if (user is null || !_passwordHashes.TryGetValue(user.UserId, out var hash))
-        {
-            return Task.FromResult<LocalUserCredential?>(null);
-        }
-
-        return Task.FromResult<LocalUserCredential?>(new LocalUserCredential(user, hash));
     }
 
     // ---- IScimUserStore -------------------------------------------------------

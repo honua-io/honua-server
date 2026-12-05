@@ -15,8 +15,6 @@ namespace Honua.Server.Features.Admin.Models;
 [JsonSerializable(typeof(ApiResponse<EffectivePermissionsResponse>))]
 [JsonSerializable(typeof(ApiResponse<object>))]
 [JsonSerializable(typeof(UpdateUserRolesRequest))]
-[JsonSerializable(typeof(CreateLocalUserRequest))]
-[JsonSerializable(typeof(ResetUserPasswordRequest))]
 [JsonSerializable(typeof(UserListResponse))]
 [JsonSerializable(typeof(UserResponse))]
 [JsonSerializable(typeof(EffectivePermissionsResponse))]

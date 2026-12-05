@@ -200,52 +200,11 @@ public sealed class UpdateSecureConnectionRequest
     [StringLength(255)]
     public string? Password { get; init; }
 
-    [StringLength(255)]
-    public string? SecretReference { get; init; }
-
-    [StringLength(32)]
-    public string? SecretType { get; init; }
-
     public bool? SslRequired { get; init; }
 
     public string? SslMode { get; init; }
 
     public bool? IsActive { get; init; }
-}
-
-public sealed class DiscoverDatabasesRequest
-{
-    [StringLength(32, MinimumLength = 1)]
-    public string Provider { get; init; } = DataProviderNames.Postgis;
-
-    [StringLength(255)]
-    public string? Host { get; init; }
-
-    [Range(1, 65535)]
-    public int? Port { get; init; }
-
-    [StringLength(64)]
-    public string? Username { get; init; }
-
-    [StringLength(255)]
-    public string? Password { get; init; }
-
-    [StringLength(255)]
-    public string? SecretReference { get; init; }
-
-    [StringLength(32)]
-    public string? SecretType { get; init; }
-
-    public bool SslRequired { get; init; }
-
-    public string SslMode { get; init; } = "Prefer";
-}
-
-public sealed class DiscoverDatabasesResponse
-{
-    public required IReadOnlyList<string> Databases { get; init; }
-
-    public required string Provider { get; init; }
 }
 
 public sealed class ConnectionTestResult

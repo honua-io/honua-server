@@ -26,8 +26,6 @@ internal sealed class OperatorBearerTokenService(IOptions<OperatorBearerOptions>
         JwtRegisteredClaimNames.Jti,
         SessionBindingClaimType,
         AdminPasswordVersionClaimType,
-        LocalUserIdClaimType,
-        LocalPasswordVersionClaimType,
         SubjectIssuerClaimType,
         OwnerIdentityScope.SubjectIssuerClaim,
     };
@@ -38,12 +36,6 @@ internal sealed class OperatorBearerTokenService(IOptions<OperatorBearerOptions>
     // Present on bearers minted from the administrator password; the request path refuses the
     // bearer once the password it was minted from is rotated (the marker portal tokens minted from the password use).
     internal const string AdminPasswordVersionClaimType = "honua_admin_password_version";
-
-    // Present on bearers minted from a locally provisioned user password; the request path revalidates
-    // the local user's active status, current roles, and password version on every use.
-    internal const string LocalUserIdClaimType = "honua_local_user_id";
-
-    internal const string LocalPasswordVersionClaimType = "honua_local_password_version";
 
     // Preserves the upstream IdP issuer across the operator-bearer issuer rewrite so managed-user
     // revalidation still resolves issuer-scoped SCIM/OIDC accounts.
@@ -107,18 +99,11 @@ internal sealed class OperatorBearerTokenService(IOptions<OperatorBearerOptions>
             return null;
         }
 
-        var localUserId = NullIfEmpty(result.ClaimsIdentity.FindFirst(LocalUserIdClaimType)?.Value);
-        var localPasswordVersion = NullIfEmpty(result.ClaimsIdentity.FindFirst(LocalPasswordVersionClaimType)?.Value);
-        var localCredential = localUserId is not null || localPasswordVersion is not null
-            ? new LocalCredentialBinding(localUserId ?? string.Empty, localPasswordVersion ?? string.Empty)
-            : null;
-
         return new OperatorBearerValidation(
             claims,
             new OperatorBearerBinding(
                 NullIfEmpty(result.ClaimsIdentity.FindFirst(SessionBindingClaimType)?.Value),
-                NullIfEmpty(result.ClaimsIdentity.FindFirst(AdminPasswordVersionClaimType)?.Value),
-                localCredential),
+                NullIfEmpty(result.ClaimsIdentity.FindFirst(AdminPasswordVersionClaimType)?.Value)),
             NullIfEmpty(result.ClaimsIdentity.FindFirst(SubjectIssuerClaimType)?.Value));
     }
 
@@ -191,12 +176,6 @@ internal sealed class OperatorBearerTokenService(IOptions<OperatorBearerOptions>
             claims.Add(new Claim(AdminPasswordVersionClaimType, binding.AdminPasswordVersion));
         }
 
-        if (binding.LocalCredential is { } localCredential)
-        {
-            claims.Add(new Claim(LocalUserIdClaimType, localCredential.UserId));
-            claims.Add(new Claim(LocalPasswordVersionClaimType, localCredential.PasswordVersion));
-        }
-
         return claims;
     }
 
@@ -232,11 +211,6 @@ internal sealed record OperatorBearerValidation(
     OperatorBearerBinding Binding,
     string? SubjectIssuer = null);
 
-internal sealed record LocalCredentialBinding(string UserId, string PasswordVersion);
-
-// What a bearer is revoked with: the browser session it was minted from, the administrator
-// password version, or the local user credential version it was minted from.
-internal readonly record struct OperatorBearerBinding(
-    string? Session = null,
-    string? AdminPasswordVersion = null,
-    LocalCredentialBinding? LocalCredential = null);
+// What a bearer is revoked with: the browser session it was minted from, or the administrator
+// password version it was minted from.
+internal readonly record struct OperatorBearerBinding(string? Session = null, string? AdminPasswordVersion = null);
