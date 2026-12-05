@@ -437,6 +437,10 @@ Leave services and external deliveries stopped while reconciling principal and A
 
 ## Upgrade & Rollback
 
+Start the managed-key release in a fresh installation. For a cross-version recovery,
+use an image pair qualified with the same managed-key format and retain the original
+wrapping keys. [Managed key custody](upgrade-and-rollback.md#managed-key-custody).
+
 When the Compose executor from the [quickstart](../../get-started/quickstart.md#approved-operations-and-recovery) is enabled, convergence and rollback of the registered project are product-managed. The server asks a sidecar over a local socket. A rollback across a reader-incompatible or contract migration restores a verified database backup and invalidates credentials. The executor keeps a durable `restore-pending` file in its backup directory. Verify the restored schema and credentials, reconcile revocations and queued work, then clear the file and resume the rollback. The file-storage archive in the backup recipe above stays an operator step. The executor does not run arbitrary Compose commands, and contract-migration nonces stay on the migrate-only path.
 
 Use the signed release lock's next server digest and compatible clients together.

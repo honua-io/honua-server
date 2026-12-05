@@ -15,6 +15,15 @@ Schema migrations are forward-only. They must be idempotent and tested on an ins
 
 Image rollback does not undo schema changes. Recovery to an older image requires its matching database backup unless that specific recovery has been qualified. Existing migration safety approval settings and schema-reader startup refusals remain runtime safeguards; they do not impose a release-wide compatibility promise.
 
+### Managed key custody
+
+Start the managed-key release in a fresh installation. A database created with
+the earlier password-protected key ring requires its original release and recovery
+procedure. For a managed installation, keep both wrapping keys, their retained
+versions, the PostgreSQL backup and the matching installation package. Grant
+the replacement workload identity access to the original keys before starting
+the restored image. [Back up and restore](backup-and-restore.md#restore-sequence).
+
 ### Database migration deadlocks
 
 An upgrade can contend with writes from an older serving task. On PostgreSQL
@@ -504,72 +513,20 @@ it does not submit another restore blindly. Inspect the operation and the databa
 before attempting recovery. Success is recorded only after the restored deployment
 and its protection window complete and the restore is verified.
 
-The automated MCP upgrade/restore journey uses a test-only rc.2-era prior image
-built from pinned launcher-compatible source, with embedded migrations capped at
-schema 140. It pins both images by digest and retains the approval, backup,
-checksum and isolation checks. This fixture is never published as a release or
-candidate. rc.1 predates the launcher, so its rollback follows the separate manual
-procedure below against the real published rc.1 image.
+The packaged Compose recovery test starts the candidate with two separate KMS
+keys, backs up PostgreSQL, and replaces the database. It checks that a different
+ring key causes startup to fail and that the original keys let a new container
+using the same image recover its data. Qualifying a cross-version rollback
+requires a restore with the specific prior and candidate images under the same
+key custody format.
 
 ### Manual Compose rollback to rc.1
 
-Retain the deployment configuration together with each immutable image. The rc.2
-Compose file uses `/app/honua-entrypoint`; rc.1 does not contain that executable.
-Starting rc.1 with the rc.2 configuration cannot restore service. The rc.1
-image-only executor cannot switch configuration files, so this boundary requires
-an operator-managed rollback. Automated paired rollback applies only to releases
-whose executor supports their matching configuration.
-
-Before upgrading, retain the installation directory, secret files, named volumes
-and an off-host backup of file storage. Stop serving writes, take a custom-format
-PostgreSQL dump, record its SHA-256 and the prior image digest, and protect both
-the dump and its checksum. Retain the exact rc.2 installation package for the
-return trip. A rollback restores the database to the backup's point in time.
-
-Select the historical configuration from a trusted, pinned checkout of the
-release repository. Establish trust in that checkout before running its selector;
-checksums detect file changes but do not authenticate the checkout itself:
-
-```bash
-python3 tools/deployment_configuration.py --image \
-  ghcr.io/honua-io/honua-server@sha256:c8d7aef98761618145725530b6a4e4b25ea4a9ae121da168362f9be4cf5f7d37 \
-  --kind compose
-```
-
-The selector validates the catalog and all retained checksums before returning
-the absolute Compose path and `rollbackMode: manual`. Use that path with explicit
-`docker compose --project-directory <existing-install> -p <existing-project> -f
-<retained-compose>` arguments. Keep the project name and volumes unchanged. Do
-not recreate dependency services the current installation also runs: stop only
-`honua` and restore the verified database dump through the existing Postgres
-service. Then start, under the retained file, each service its `honua` depends on
-that the current file does not define, such as rc.1's cache service after the
-upgrade removed it (`up -d --wait <service>`; compare the `depends_on` list in
-`config --format json` for both files). Start only `honua` last, with
-`up -d --no-deps` under the retained file.
-Never restore while a serving process can write to the database.
-
-The retained rc.1 file reads `POSTGRES_PASSWORD`, `HONUA_ADMIN_PASSWORD`,
-`HONUA_MASTER_KEY` and `HONUA_KEYRING_PASSWORD` from the operator process
-environment. Supply the existing values through a private, short-lived process
-using the installation's secret files. Do not write them into `.env`, enable
-shell tracing, or render that legacy configuration into logs. rc.2 keeps those
-secrets out of Compose interpolation; the historical boundary requires this
-restricted process until rc.2 is restored.
-
-Add a local override disabling the inherited rc.1 container health check; its
-image lacks the rc.2 compiled readiness probe. Check `/healthz/ready` from the
-host, verify the running image identity against the selected digest, and check
-the restored schema and known pre-upgrade data before admitting traffic. Preserve
-an explicit record that this uses historical configuration, rather than current
-install certification.
-
-To return to rc.2, stop rc.1 serving, restore the matching rc.2 package's Compose
-files and immutable image lock, then start its serving service against the same
-volumes and secret files. Remove the legacy secret environment from that process.
-Wait for readiness and verify the candidate image, migrated schema and retained
-data. The manual lifecycle integration test exercises rc.1 -> rc.2 -> restored
-rc.1 -> rc.2 with the catalog-selected file and a checksum-verified backup.
+The published rc.1 image and the private schema-140 test fixture predate managed
+key custody. Recover an installation from that period with its own image,
+configuration, key material and matching database backup. The archived
+procedure covers the historical rc.1 and rc.2 images.
+[Historical Compose rollback procedure](https://github.com/honua-io/honua-server/blob/0399f30e76e97a1c2bed4bdf4871603616998183/docs/guides/deploy/upgrade-and-rollback.md#manual-compose-rollback-to-rc1).
 
 ### Rollback target eligibility
 

@@ -41,6 +41,7 @@ README = (
     'Images in images.json are immutable digests from one candidate build. '
     'For an upgrade, set HONUA_RELEASE_IMAGE, HONUA_RELEASE_WORKER_IMAGE and HONUA_RELEASE_VERSION '
     'in .env from the new release lock. Pull the new serving image before approving. '
+    'Start with a fresh managed-key installation. Upgrade or roll back between images qualified together with the same key format. '
     'For older images without a schema label, configure HONUA_PRIOR_MAX_SCHEMA from that exact image. '
     'Never guess its schema.\n\n'
     'AI coding agents working in this directory: read `AGENTS.md` first. It covers secrets, '
