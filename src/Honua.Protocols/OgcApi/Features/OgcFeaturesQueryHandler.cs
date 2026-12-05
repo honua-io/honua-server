@@ -342,7 +342,7 @@ internal sealed partial class OgcFeaturesQueryHandler(
                 featureReader is IPagedRawGeoServicesFeatureStore rawPointFeatureStore)
             {
                 pagedRawPointResult = await rawPointFeatureStore.QueryGeoServicesRawPointPageAsync(
-                    layerId, query with { PreferNativePointAttributes = true }, cancellationToken);
+                    layerId, query with { PreferRecordPointAttributes = true }, cancellationToken);
             }
             else if (canUseRawGeoJsonFastPath &&
                 featureReader is IPagedRawGeoJsonFeatureStore rawGeoJsonFeatureStore)
@@ -1229,18 +1229,10 @@ internal sealed partial class OgcFeaturesQueryHandler(
         long objectId,
         string? publicIdJson,
         JsonElement? propertiesElement,
-        string? publicIdPropertyName,
-        IReadOnlyDictionary<string, object?>? nativeAttributes = null)
+        string? publicIdPropertyName)
     {
         if (TryWriteRawJsonId(writer, publicIdJson))
         {
-            return;
-        }
-
-        if (publicIdPropertyName is not null && nativeAttributes is not null &&
-            nativeAttributes.TryGetValue(publicIdPropertyName, out var id) && id is string or long or bool)
-        {
-            WriteDirectValue(writer, id);
             return;
         }
 
@@ -1317,11 +1309,10 @@ internal sealed partial class OgcFeaturesQueryHandler(
     private static void WriteSchemaProperties(
         Utf8JsonWriter writer,
         JsonElement? propertiesElement,
-        SchemaPropertyWriter schema,
-        IReadOnlyDictionary<string, object?>? nativeAttributes = null)
+        SchemaPropertyWriter schema)
     {
         writer.WriteStartObject();
-        if (schema.PropertyFields.Length == 0 || schema.Lookup is null)
+        if (!propertiesElement.HasValue || schema.PropertyFields.Length == 0 || schema.Lookup is null)
         {
             writer.WriteEndObject();
             return;
@@ -1331,23 +1322,14 @@ internal sealed partial class OgcFeaturesQueryHandler(
         // TryAdd keeps the first occurrence of a duplicate-case property name,
         // matching the original scan's "first match wins" semantics.
         schema.Lookup.Clear();
-        if (propertiesElement.HasValue)
+        foreach (var candidate in propertiesElement.Value.EnumerateObject())
         {
-            foreach (var candidate in propertiesElement.Value.EnumerateObject())
-            {
-                schema.Lookup.TryAdd(candidate.Name, candidate.Value);
-            }
+            schema.Lookup.TryAdd(candidate.Name, candidate.Value);
         }
 
         for (var fieldIndex = 0; fieldIndex < schema.PropertyFields.Length; fieldIndex++)
         {
-            var field = schema.PropertyFields[fieldIndex];
-            if (nativeAttributes is not null && nativeAttributes.TryGetValue(field, out var nativeValue))
-            {
-                writer.WritePropertyName(schema.EncodedPropertyFields[fieldIndex]);
-                WriteDirectValue(writer, nativeValue);
-            }
-            else if (schema.Lookup.TryGetValue(field, out var value))
+            if (schema.Lookup.TryGetValue(schema.PropertyFields[fieldIndex], out var value))
             {
                 writer.WritePropertyName(schema.EncodedPropertyFields[fieldIndex]);
                 value.WriteTo(writer);

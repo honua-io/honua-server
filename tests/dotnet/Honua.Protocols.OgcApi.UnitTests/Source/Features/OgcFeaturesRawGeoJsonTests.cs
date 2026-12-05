@@ -17,27 +17,6 @@ namespace Honua.Server.Tests.Features.Protocols.Ogc.Api.Features;
 [global::Xunit.Trait("Tier", "Fast")]
 public sealed class OgcFeaturesRawGeoJsonTests
 {
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void WriteDirectFeatureId_BooleanFallbackPreservesPageContract(bool paged)
-    {
-        using var buffer = new MemoryStream();
-        using (var writer = new Utf8JsonWriter(buffer))
-        {
-            writer.WriteStartObject();
-            OgcFeaturesQueryHandler.WriteDirectFeatureId(writer, true, normalize: paged);
-            writer.WriteEndObject();
-        }
-
-        using var document = JsonDocument.Parse(buffer.ToArray());
-        document.RootElement.TryGetProperty("id", out var id).Should().Be(!paged);
-        if (!paged)
-        {
-            id.GetBoolean().Should().BeTrue();
-        }
-    }
-
     [Fact]
     public void FeatureCollectionTimeStamp_UsesFixedWidthRfc3339UtcSerialization()
     {
@@ -168,34 +147,6 @@ public sealed class OgcFeaturesRawGeoJsonTests
         rawFeature.GetProperty("properties").TryGetProperty("id", out _).Should().BeFalse();
         rawFeature.GetProperty("properties").GetProperty("category").GetString().Should().Be("park");
         rawFeature.GetProperty("properties").TryGetProperty("internal_secret", out _).Should().BeFalse();
-    }
-
-    [UnitTest]
-    public void CreateRawPointFeatureCollectionPayload_NativeAndResidualPropertiesMatchJsonProjection()
-    {
-        var resource = CreateResource(
-            new MetadataV2Field { Name = "id", Type = MetadataV2FieldType.Integer },
-            new MetadataV2Field { Name = "rating", Type = MetadataV2FieldType.Double },
-            new MetadataV2Field { Name = "label", Type = MetadataV2FieldType.String });
-        var context = new OgcFeaturesQueryHandler.RawPayloadContext(resource, ImmutableArray<Link>.Empty, 1);
-        var json = RawGeoServicesFeature.Create(987,
-            """{"id":123,"rating":123456789.01234567890123456789,"label":null,"category":"<park>","secret":7}""", 1.25, 2.5);
-        var native = json with
-        {
-            AttributesJson = """{"rating":123456789.01234567890123456789}""",
-            NativeAttributes = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
-            {
-                ["ID"] = 123L,
-                ["LABEL"] = null,
-                ["CATEGORY"] = "<park>",
-                ["secret"] = 7L
-            }
-        };
-        var expected = OgcFeaturesQueryHandler.CreateRawPointFeatureCollectionPayload([json], context);
-        var actual = OgcFeaturesQueryHandler.CreateRawPointFeatureCollectionPayload([native], context);
-
-        actual.Bytes.Span[..actual.StableHashLength].SequenceEqual(
-            expected.Bytes.Span[..expected.StableHashLength]).Should().BeTrue();
     }
 
     [UnitTest]
