@@ -24,6 +24,11 @@ internal sealed partial class StreamingFileImportService
     private static bool HasConflictingSourceSrid(IFeature feature, int sourceSrid)
         => feature.Geometry is { SRID: > 0 } geometry && geometry.SRID != sourceSrid;
 
+    // Mapped coordinate or address columns are the only geometry a CSV import reads, so a WKT column's SRID
+    // declares nothing about them.
+    private static bool ReadsOnlyMappedCsvColumns(SupportedFileFormat format, CsvImportOptions? csvOptions)
+        => format == SupportedFileFormat.Csv && CsvFormatReader.MapsGeometryColumns(csvOptions);
+
     private readonly record struct SourceCrsUniformityCheck(
         SupportedFileFormat Format, int SourceSrid, CsvImportOptions? CsvOptions);
 

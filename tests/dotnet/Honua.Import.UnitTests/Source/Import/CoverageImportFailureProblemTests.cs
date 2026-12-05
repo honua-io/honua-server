@@ -16,16 +16,21 @@ namespace Honua.Server.Tests.Import;
 public sealed class CoverageImportFailureProblemTests
 {
     [UnitTheory]
-    [InlineData(OgcCoverageFailureKinds.SourceUnavailable, OgcCoverageFailureKinds.SourceUnavailable, 502, "import.coverage_source_unavailable")]
-    [InlineData(OgcCoverageFailureKinds.SourceUnavailable, OgcCoverageFailureKinds.SourceTimeout, 502, "import.coverage_source_unavailable")]
-    [InlineData(OgcCoverageFailureKinds.SourceTimeout, OgcCoverageFailureKinds.SourceTimeout, 504, "import.coverage_source_timeout")]
-    [InlineData(OgcCoverageFailureKinds.SourceUnavailable, OgcCoverageFailureKinds.Data, 422, "import.coverage_failed")]
-    public async Task WhenNothingImported_AnswersBySourceOrDataFailure(string firstKind, string secondKind, int status, string code)
+    [InlineData(OgcCoverageFailureKinds.SourceUnavailable, OgcCoverageFailureKinds.SourceUnavailable, 502)]
+    [InlineData(OgcCoverageFailureKinds.SourceUnavailable, OgcCoverageFailureKinds.SourceTimeout, 502)]
+    [InlineData(OgcCoverageFailureKinds.SourceTimeout, OgcCoverageFailureKinds.SourceTimeout, 504)]
+    [InlineData(OgcCoverageFailureKinds.SourceUnavailable, OgcCoverageFailureKinds.Data, 422)]
+    public async Task WhenNothingImported_AnswersBySourceOrDataFailure(string firstKind, string secondKind, int status)
     {
         var (statusCode, problem) = await RenderAsync(Failed("a", firstKind), Failed("b", secondKind) with { Warnings = ["band 2 dropped"] });
 
         statusCode.Should().Be(status);
-        problem.GetProperty("code").GetString().Should().Be(code);
+        problem.GetProperty("code").GetString().Should().Be(status switch
+        {
+            502 => "import.coverage_source_unavailable",
+            504 => "import.coverage_source_timeout",
+            _ => "import.coverage_failed",
+        });
         var errors = problem.GetProperty("errors").EnumerateArray().ToArray();
         errors.Select(static error => error.GetProperty("path").GetString())
             .Should().Equal("/records/0", "/records/1", "/records/1/warnings/0");
