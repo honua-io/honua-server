@@ -91,6 +91,25 @@ public sealed class RemoteSourceExecutorTests
     }
 
     [UnitTest]
+    public async Task RemoteSource_LayerReadInItsStorageCrs_IsLabelledWithThatCrs()
+    {
+        var fake = new FakeDagFeatureSource("source.honua-layer",
+        [new DagSourceFeature { GeometryGeoJson = """{"type":"Point","coordinates":[6000000,2000000]}""", Srid = 2227,
+            Attributes = new Dictionary<string, object?> { ["name"] = "parcel" } }]);
+
+        var (status, uri, _) = await RunAsync(fake, ("layerId", "7"));
+
+        status.Should().Be(ExecutionJobStatus.Succeeded);
+        using var output = JsonDocument.Parse(Convert.FromBase64String(uri![DataUriPrefix.Length..]));
+        var frame = output.RootElement.GetProperty("honua:spatialReference");
+        frame.GetProperty("state").GetString().Should().Be("known");
+        frame.GetProperty("srid").GetInt32().Should().Be(2227);
+        FeatureCollectionArtifact.TryParseDataUri(uri, out var parsed, out _).Should().BeTrue();
+        parsed.Single().Geometry.SRID.Should().Be(2227);
+        parsed.Single().Geometry.Coordinate.X.Should().Be(6000000);
+    }
+
+    [UnitTest]
     public async Task RemoteSource_PermittedPasswordSecretReference_PassesTheResolvedValueToTheSource()
     {
         var fake = new FakeDagFeatureSource("source.ogc-features", []);
