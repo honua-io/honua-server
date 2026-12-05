@@ -711,6 +711,7 @@ public sealed class OgcProcessesEndpointsTests : IClassFixture<WebAppFixture>
         // The whole lifecycle degrades consistently: a client that polls a job id it was never
         // able to obtain gets the same typed receipt as the submission that refused it.
         var response = await _fixture.Client.GetAsync("/ogc/processes/jobs/does-not-exist");
+        response.Headers.Contains("Honua-Job-Store").Should().BeFalse();
 
         response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
 
