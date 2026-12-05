@@ -41,6 +41,8 @@ internal static class FileImportJobParameters
 
     public const string Runner = "import.runner";
 
+    private const string EarlierOverwriteExisting = "import.overwrite_existing";
+
     public static Dictionary<string, string> Build(ImportRequest request, long fileSizeBytes)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -142,11 +144,10 @@ internal static class FileImportJobParameters
             return false;
         }
 
-        var loadMode = ImportLoadMode.CreateOnly;
-        if (Get(parameters, LoadMode) is { } loadModeText
-            && !Enum.TryParse(loadModeText, ignoreCase: false, out loadMode))
+        var (loadMode, loadModeError) = ParseLoadMode(parameters);
+        if (loadModeError is not null)
         {
-            error = $"'{LoadMode}' value '{loadModeText}' is not a known load mode.";
+            error = loadModeError;
             return false;
         }
 
@@ -241,6 +242,25 @@ internal static class FileImportJobParameters
         }
 
         return (datumTransformationWkid, coordinateEpoch, null);
+    }
+
+    // A job queued with the earlier overwrite flag off stored Replace for an import that never asked to replace a table.
+    private static (ImportLoadMode Mode, string? Error) ParseLoadMode(IReadOnlyDictionary<string, string> parameters)
+    {
+        if (Get(parameters, LoadMode) is not { } loadModeText)
+        {
+            return (ImportLoadMode.CreateOnly, null);
+        }
+
+        if (!Enum.TryParse(loadModeText, ignoreCase: false, out ImportLoadMode loadMode))
+        {
+            return (ImportLoadMode.CreateOnly, $"'{LoadMode}' value '{loadModeText}' is not a known load mode.");
+        }
+
+        var replaceWasNotAsked = loadMode == ImportLoadMode.Replace
+            && Get(parameters, EarlierOverwriteExisting) is { } overwrite
+            && !string.Equals(overwrite, "true", StringComparison.OrdinalIgnoreCase);
+        return (replaceWasNotAsked ? ImportLoadMode.CreateOnly : loadMode, null);
     }
 
     private static string? Get(IReadOnlyDictionary<string, string> parameters, string key)

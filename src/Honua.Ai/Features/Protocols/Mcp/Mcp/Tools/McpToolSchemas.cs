@@ -337,7 +337,7 @@ internal static class McpToolSchemas
             "format": {
               "type": "string",
               "enum": ["csv", "geojson"],
-              "description": "Caller-supplied. Inline data format: \"csv\" (text with a header row) or \"geojson\" (a GeoJSON FeatureCollection document)."
+              "description": "Caller-supplied. Inline data format."
             },
             "data": {
               "type": "string",
@@ -374,7 +374,7 @@ internal static class McpToolSchemas
             "loadMode": {
               "type": "string",
               "enum": ["createOnly", "append", "replace"],
-              "description": "What to do with the table. createOnly (the default) refuses a table that already exists; append adds the rows to it; replace replaces its rows."
+              "description": "createOnly (default) refuses an existing table; append adds rows; replace swaps them."
             }
           }
         }
