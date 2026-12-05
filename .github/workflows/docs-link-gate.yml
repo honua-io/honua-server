@@ -67,6 +67,8 @@ on:
       - 'scripts/docs-validation/test_windows_package_verification.py'
       - 'scripts/docs-validation/install_artifacts.py'
       - 'scripts/docs-validation/test_install_artifacts.py'
+      - 'scripts/docs-validation/validate_migrate_commands.py'
+      - 'scripts/docs-validation/test_migrate_commands.py'
       - '.github/workflows/docs-link-gate.yml'
   workflow_dispatch:
 
@@ -128,6 +130,13 @@ jobs:
         run: |
           python3 scripts/docs-validation/test_install_artifacts.py
           python3 scripts/docs-validation/install_artifacts.py
+
+      # The migration guides pin one honua-migrate release; every subcommand and option
+      # they name must exist in that release's --help.
+      - name: Check documented honua-migrate commands against the pinned CLI
+        run: |
+          python3 scripts/docs-validation/test_migrate_commands.py
+          python3 scripts/docs-validation/validate_migrate_commands.py
 
       - name: Check documentation links, anchors, and code-referenced anchors
         run: python3 scripts/ci/check-doc-links.py
