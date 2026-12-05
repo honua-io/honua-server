@@ -45,19 +45,9 @@ internal static partial class FeatureServerEndpoints
             return StandardErrorHelpers.CreateBadRequest(context, idempotencyError!);
         }
 
-        var (versionContext, versionError) = await FeatureServerVersioning.ResolveEditVersionAsync(
-            context, request.SharedOptions.GdbVersion, cancellationToken).ConfigureAwait(false);
-        if (versionError is not null)
+        if (await RejectVersionedServiceEditsAsync(request, cancellationToken).ConfigureAwait(false) is { } versionRejection)
         {
-            return versionError;
-        }
-
-        if (versionContext is { IsDefault: false })
-        {
-            return StandardErrorHelpers.CreateBadRequest(
-                context,
-                "rollbackOnFailure=true is not supported for versioned edits across layers",
-                ["Edits to a named version across several layers cannot be applied in one transaction. Set rollbackOnFailure=false or submit each layer separately."]);
+            return versionRejection;
         }
 
         IFeatureWriterTransaction transaction;
@@ -80,26 +70,47 @@ internal static partial class FeatureServerEndpoints
             {
                 EditsHandler = request.EditsHandler,
                 Transaction = transaction,
-                StageAsync = async (ambient, ct) =>
-                {
-                    var staged = await StageServiceLayerEditsAsync(request, new SharedServiceEdits(ambient, serviceEditsKey), ct)
-                        .ConfigureAwait(false);
-                    if (staged.Error is not null)
-                    {
-                        return SharedEditStage.ReturnWithoutCommit(staged.Error);
-                    }
-
-                    return staged.FailedLayerIndex is { } failedLayerIndex
-                        ? SharedEditStage.ReturnWithoutCommit(CreateServiceApplyEditsResult(
-                            BuildRolledBackServiceResults(request.Layers, staged.Results, failedLayerIndex)))
-                        : SharedEditStage.CommitThenReturn(CreateServiceApplyEditsResult(staged.Results!));
-                },
+                StageAsync = (ambient, ct) => StageServiceEditsForCommitAsync(request, new SharedServiceEdits(ambient, serviceEditsKey), ct),
                 CommitOutcomeUnknown = () => CreateServiceApplyEditsResult(BuildLayerFailureResults(
                     request.Layers,
                     ServiceEditsCommitUnknownDescription,
                     GeoServicesEditErrorCodes.CommitOutcomeUnknown)),
             },
             cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task<IResult?> RejectVersionedServiceEditsAsync(
+        ServiceEditTransactionRequest request,
+        CancellationToken cancellationToken)
+    {
+        var (versionContext, versionError) = await FeatureServerVersioning.ResolveEditVersionAsync(
+            request.Context, request.SharedOptions.GdbVersion, cancellationToken).ConfigureAwait(false);
+        if (versionError is not null || versionContext is not { IsDefault: false })
+        {
+            return versionError;
+        }
+
+        return StandardErrorHelpers.CreateBadRequest(
+            request.Context,
+            "rollbackOnFailure=true is not supported for versioned edits across layers",
+            ["Edits to a named version across several layers cannot be applied in one transaction. Set rollbackOnFailure=false or submit each layer separately."]);
+    }
+
+    private static async Task<SharedEditStage> StageServiceEditsForCommitAsync(
+        ServiceEditTransactionRequest request,
+        SharedServiceEdits shared,
+        CancellationToken cancellationToken)
+    {
+        var staged = await StageServiceLayerEditsAsync(request, shared, cancellationToken).ConfigureAwait(false);
+        if (staged.Error is not null)
+        {
+            return SharedEditStage.ReturnWithoutCommit(staged.Error);
+        }
+
+        return staged.FailedLayerIndex is { } failedLayerIndex
+            ? SharedEditStage.ReturnWithoutCommit(CreateServiceApplyEditsResult(
+                BuildRolledBackServiceResults(request.Layers, staged.Results, failedLayerIndex)))
+            : SharedEditStage.CommitThenReturn(CreateServiceApplyEditsResult(staged.Results!));
     }
 
     // Caller keys cannot hold control characters, so this prefix keeps a multi-layer request's receipts out of reach of any standalone edit key.
@@ -129,16 +140,7 @@ internal static partial class FeatureServerEndpoints
                 return new StagedServiceEdits { Error = layerResult };
             }
 
-            results[i] = new ServiceLayerEditResult
-            {
-                Id = entry.Id,
-                AddResults = response.AddResults ?? [],
-                UpdateResults = response.UpdateResults ?? [],
-                DeleteResults = response.DeleteResults ?? [],
-                EditMoment = request.SharedOptions.ReturnEditMoment
-                    ? response.EditMoment ?? ResolveEditMoment(request.Context)
-                    : null
-            };
+            results[i] = ToServiceLayerResult(request, entry.Id, response);
 
             if (!response.Success)
             {
@@ -148,6 +150,21 @@ internal static partial class FeatureServerEndpoints
 
         return new StagedServiceEdits { Results = results };
     }
+
+    private static ServiceLayerEditResult ToServiceLayerResult(
+        ServiceEditTransactionRequest request,
+        int layerId,
+        ApplyEditsResponse response)
+        => new()
+        {
+            Id = layerId,
+            AddResults = response.AddResults ?? [],
+            UpdateResults = response.UpdateResults ?? [],
+            DeleteResults = response.DeleteResults ?? [],
+            EditMoment = request.SharedOptions.ReturnEditMoment
+                ? response.EditMoment ?? ResolveEditMoment(request.Context)
+                : null
+        };
 
     // The failing layer keeps its own per-edit errors; every other layer reports its edits as rolled back.
     private static ServiceLayerEditResult[] BuildRolledBackServiceResults(

@@ -756,17 +756,23 @@ internal static partial class FeatureServerEndpoints
                         ambient,
                         ct).ConfigureAwait(false);
                     return batchResult.Succeeded
-                        ? SharedEditStage.CommitThenReturn(CalculateResult(success: true, batchResult.UpdatedCount))
+                        ? SharedEditStage.CommitThenReturn(CalculateSucceeded(batchResult.UpdatedCount))
                         : SharedEditStage.ReturnWithoutCommit(batchResult.Result!);
                 },
-                CommitOutcomeUnknown = () => CalculateResult(success: false, updatedCount: 0),
+                CommitOutcomeUnknown = CalculateUpdatedNothing,
             },
             cancellationToken).ConfigureAwait(false);
     }
 
-    private static IResult CalculateResult(bool success, int updatedCount)
+    private static IResult CalculateSucceeded(int updatedCount)
         => Results.Json(
-            new CalculateResponse { Success = success, UpdatedFeatureCount = updatedCount },
+            new CalculateResponse { Success = true, UpdatedFeatureCount = updatedCount },
+            FeatureServerJsonContext.Default.CalculateResponse,
+            contentType: "application/json");
+
+    private static IResult CalculateUpdatedNothing()
+        => Results.Json(
+            new CalculateResponse { Success = false, UpdatedFeatureCount = 0 },
             FeatureServerJsonContext.Default.CalculateResponse,
             contentType: "application/json");
 

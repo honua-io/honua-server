@@ -56,10 +56,14 @@ internal static partial class FeatureServerEndpoints
         public required Func<IResult> CommitOutcomeUnknown { get; init; }
     }
 
-    private readonly record struct SharedEditStage(IResult Result, bool Commit)
+    private sealed class SharedEditStage
     {
-        public static SharedEditStage CommitThenReturn(IResult result) => new(result, Commit: true);
+        public required IResult Result { get; init; }
 
-        public static SharedEditStage ReturnWithoutCommit(IResult result) => new(result, Commit: false);
+        public bool Commit { get; private init; }
+
+        public static SharedEditStage CommitThenReturn(IResult result) => new() { Result = result, Commit = true };
+
+        public static SharedEditStage ReturnWithoutCommit(IResult result) => new() { Result = result };
     }
 }

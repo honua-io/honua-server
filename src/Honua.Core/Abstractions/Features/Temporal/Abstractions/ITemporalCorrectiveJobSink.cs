@@ -11,12 +11,16 @@ public interface ITemporalCorrectiveJobSink
         CancellationToken cancellationToken = default);
 }
 
-public sealed record TemporalCorrectiveJob(
-    string OperationName,
-    string ServiceId,
-    int LayerId,
-    Func<CancellationToken, Task> Work)
+public sealed record TemporalCorrectiveJob
 {
+    public required string OperationName { get; init; }
+
+    public required string ServiceId { get; init; }
+
+    public required int LayerId { get; init; }
+
+    public required Func<CancellationToken, Task> Work { get; init; }
+
     // The tenant that submitted the job; status reads are limited to that tenant.
     public string? TenantId { get; init; }
 }
