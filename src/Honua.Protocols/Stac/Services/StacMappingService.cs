@@ -112,7 +112,7 @@ internal sealed class StacMappingService
         IFeatureReader FeatureReader, string BaseUrl, ICoordinateTransformService? CoordinateTransformService)
     {
         // Resolves the reader bound to a source-backed layer, so its extent describes its table as it is now.
-        public IServiceProvider? Services { get; init; }
+        public HttpContext? Http { get; init; }
     }
 
     public static async Task<StacCollection> MapResourceToCollectionAsync(
@@ -187,10 +187,10 @@ internal sealed class StacMappingService
             });
         }
 
-        var sourceReader = context.Services is null
+        var sourceReader = context.Http is null
             ? null
             : await LayerFeatureReaders.ResolveSourceAsync(
-                context.Services,
+                context.Http.RequestServices,
                 new MetadataV2ServiceLayerTriple(resolved.Service, publication, resource).BoundTo(resolved.Snapshot),
                 cancellationToken).ConfigureAwait(false);
         var extent = await BuildStacExtentV2Async(
@@ -201,6 +201,8 @@ internal sealed class StacMappingService
             cancellationToken).ConfigureAwait(false);
         if (sourceReader is not null && resolved.StorageLayerId is int sourceLayerId)
         {
+            // A live extent changes with the table and is filtered by the caller's row access, so no shared cache keeps it.
+            context.Http!.Response.Headers.CacheControl = "no-store";
             extent = extent with
             {
                 Spatial = await ReadSourceSpatialExtentAsync(resource, sourceLayerId, sourceReader, cancellationToken)

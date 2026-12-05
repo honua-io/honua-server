@@ -77,7 +77,15 @@ internal static class TileJsonEndpoints
 
         var layerReader = await LayerFeatureReaders.ResolveSourceAsync(
             context.RequestServices, layerValidation.ToServiceLayer(), cancellationToken).ConfigureAwait(false);
-        var extent = await ResolveExtentAsync(resource, extentLayerId, layerReader ?? featureReader, cancellationToken);
+        if (layerReader is not null)
+        {
+            // A live extent changes with the table and is filtered by the caller's row access, so no shared cache keeps it.
+            context.Response.Headers.CacheControl = "no-store";
+        }
+
+        var extent = layerReader is null
+            ? await ResolveExtentAsync(resource, extentLayerId, featureReader, cancellationToken)
+            : await layerReader.GetExtentAsync(extentLayerId, CreateExtentQuery(resource), cancellationToken);
         var bounds = extent.HasValue ? ToTileBounds(extent.Value, maxZoom) : null;
 
         var center = bounds == null
@@ -146,13 +154,7 @@ internal static class TileJsonEndpoints
         CancellationToken cancellationToken)
     {
         var srid = resource.ReadSrid() ?? SpatialReference.WGS84.Wkid;
-        var query = new FeatureQuery
-        {
-            SpatialReferenceSrid = srid,
-            OutputSrid = SpatialReference.WGS84.Wkid
-        };
-
-        var extent = await featureReader.GetExtentAsync(layerId, query, cancellationToken);
+        var extent = await featureReader.GetExtentAsync(layerId, CreateExtentQuery(resource), cancellationToken);
         if (extent.HasValue)
         {
             return extent;
@@ -166,6 +168,13 @@ internal static class TileJsonEndpoints
 
         return null;
     }
+
+    private static FeatureQuery CreateExtentQuery(MetadataV2Object resource)
+        => new()
+        {
+            SpatialReferenceSrid = resource.ReadSrid() ?? SpatialReference.WGS84.Wkid,
+            OutputSrid = SpatialReference.WGS84.Wkid
+        };
 
     private static TileJsonVectorLayer BuildVectorLayer(
         MetadataV2Object resource,

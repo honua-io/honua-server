@@ -142,8 +142,8 @@ internal static class CollectionEndpoints
         {
             StacTelemetry.RecordException(activity, ex);
             StacLog.OperationFailed(logger, ex);
-            return StandardErrorHelpers.CreateInternalServerError(
-                context, "An error occurred while retrieving STAC collections.");
+            return StandardErrorHelpers.CreateReadFailure(
+                context, ex, "An error occurred while retrieving STAC collections.");
         }
     }
 
@@ -209,7 +209,7 @@ internal static class CollectionEndpoints
                     TypeInfo = StacJsonContext.Default.StacCollection,
                     BuildAsync = () => StacMappingService.MapResourceToCollectionAsync(
                         resolvedEntry,
-                        new(featureReader, baseUrl, coordinateTransformService) { Services = context.RequestServices },
+                        new(featureReader, baseUrl, coordinateTransformService) { Http = context },
                         cancellationToken)
                 }).ConfigureAwait(false);
 
@@ -231,8 +231,8 @@ internal static class CollectionEndpoints
         {
             StacTelemetry.RecordException(activity, ex);
             StacLog.OperationFailed(logger, ex);
-            return StandardErrorHelpers.CreateInternalServerError(
-                context, "An error occurred while retrieving the STAC collection.");
+            return StandardErrorHelpers.CreateReadFailure(
+                context, ex, "An error occurred while retrieving the STAC collection.");
         }
     }
 
@@ -378,7 +378,7 @@ internal static class CollectionEndpoints
         var mapping = new StacMappingService.CollectionMappingContext(
             args.FeatureReader, args.BaseUrl, args.CoordinateTransformService)
         {
-            Services = args.Context.RequestServices
+            Http = args.Context
         };
         var collections = listing.Complete(await OgcCommonUtilities.ProjectWithLimitedConcurrencyAsync(
             args.Visible,

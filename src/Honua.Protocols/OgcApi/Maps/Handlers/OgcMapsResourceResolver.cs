@@ -254,18 +254,19 @@ internal static class OgcMapsResourceResolver
     }
 
     public static MetadataV2Service? ResolveOgcApiMapsService(MetadataV2GraphSnapshot snapshot, MetadataV2Object resource, string? tenantId = null)
-        => ResolveOgcApiMapsPublication(snapshot, resource, tenantId)?.Service;
+        => EnumerateOgcApiMapsPublications(snapshot, resource, tenantId).FirstOrDefault()?.Service;
 
-    // The publication a map is drawn through, so a layer published from a customer's table is drawn from that table.
+    // The publication bound to the requested storage layer, so a layer published from a customer's table is drawn from that table.
     public static MetadataV2ServiceLayerTriple? ResolveRenderSource(
         MetadataV2GraphSnapshot snapshot,
         (MetadataV2Object Resource, int StorageLayerId) layer,
         string? tenantId)
-        => ResolveOgcApiMapsPublication(snapshot, layer.Resource, tenantId) is { } source
-            ? source with { StorageLayerId = layer.StorageLayerId, Snapshot = snapshot }
-            : null;
+        => EnumerateOgcApiMapsPublications(snapshot, layer.Resource, tenantId)
+            .Where(source => snapshot.ResolveStorageLayerId(source.Publication, layer.Resource) == layer.StorageLayerId)
+            .Select(source => (MetadataV2ServiceLayerTriple?)(source with { StorageLayerId = layer.StorageLayerId, Snapshot = snapshot }))
+            .FirstOrDefault();
 
-    private static MetadataV2ServiceLayerTriple? ResolveOgcApiMapsPublication(
+    private static IEnumerable<MetadataV2ServiceLayerTriple> EnumerateOgcApiMapsPublications(
         MetadataV2GraphSnapshot snapshot,
         MetadataV2Object resource,
         string? tenantId)
@@ -277,10 +278,9 @@ internal static class OgcMapsResourceResolver
                 snapshot.Index.ServicesById.TryGetValue(publication.ServiceId, out var candidate) &&
                 IsProtocolEnabled(candidate, OgcApiMapsProtocol))
             {
-                return new MetadataV2ServiceLayerTriple(candidate, publication, resource);
+                yield return new MetadataV2ServiceLayerTriple(candidate, publication, resource);
             }
         }
-        return null;
     }
 
     public static bool IsProtocolEnabled(MetadataV2Service? service, string protocol)
