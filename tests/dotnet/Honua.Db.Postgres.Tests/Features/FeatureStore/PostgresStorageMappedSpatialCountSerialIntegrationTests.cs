@@ -42,11 +42,11 @@ public sealed partial class PostgresStorageMappedSpatialCountSerialIntegrationTe
                 (3, ST_SetSRID(ST_MakePoint(1, 1), 4326)),
                 (4, ST_SetSRID(ST_MakePoint(2, 2), 4326)),
                 (5, NULL), (6, ST_GeomFromText('POINT EMPTY', 4326));
-            CREATE TABLE {{_schema}}.observations (jit text, workers text);
+            CREATE TABLE {{_schema}}.observations (jit text, workers text, plan_mode text DEFAULT current_setting('plan_cache_mode'));
             CREATE FUNCTION {{_schema}}.observe_geom(value geometry) RETURNS geometry
             LANGUAGE plpgsql VOLATILE AS $body$
             BEGIN
-                INSERT INTO {{_schema}}.observations VALUES
+                INSERT INTO {{_schema}}.observations (jit, workers) VALUES
                     (current_setting('jit'), current_setting('max_parallel_workers_per_gather'));
                 RETURN value;
             END $body$;
