@@ -6,6 +6,7 @@ using System.Globalization;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using FluentAssertions;
 using Xunit.Abstractions;
 
@@ -201,32 +202,44 @@ internal sealed class CandidateServer : IAsyncDisposable
 
 internal static class Docker
 {
-    private const string ImageFormat =
-        "{{.Id}}|{{join .RepoDigests \",\"}}|{{index .Config.Labels \"org.opencontainers.image.revision\"}}|{{index .Config.Labels \"honua.runtime.compilation\"}}";
-
     public static async Task<bool> IsAvailableAsync()
         => (await RunAsync(["version", "--format", "{{.Server.Version}}"])).ExitCode == 0;
 
     public static async Task<CandidateImageIdentity> ResolveImageAsync(string reference)
     {
-        var (exitCode, stdout, _) = await RunAsync(["image", "inspect", "-f", ImageFormat, reference]);
+        var (exitCode, stdout, stderr) = await RunAsync(["image", "inspect", reference]);
         if (exitCode != 0)
         {
             await RunCheckedAsync(["pull", "-q", reference]);
-            (exitCode, stdout, _) = await RunAsync(["image", "inspect", "-f", ImageFormat, reference]);
+            (exitCode, stdout, stderr) = await RunAsync(["image", "inspect", reference]);
         }
 
-        exitCode.Should().Be(0, $"image '{reference}' must resolve to an immutable id");
-        var parts = stdout.Trim().Split('|');
+        exitCode.Should().Be(0, $"image '{reference}' must resolve to an immutable id: {stderr.Trim()}");
+        using var inspection = JsonDocument.Parse(stdout);
+        var image = inspection.RootElement[0];
         return new CandidateImageIdentity
         {
             Reference = reference,
-            Id = parts[0],
-            RepoDigests = parts[1].Split(',', StringSplitOptions.RemoveEmptyEntries),
-            Revision = parts[2],
-            Compilation = parts[3],
+            Id = image.GetProperty("Id").GetString()!,
+            RepoDigests = StringArray(image, "RepoDigests"),
+            Revision = ImageLabel(image, "org.opencontainers.image.revision"),
+            Compilation = ImageLabel(image, "honua.runtime.compilation"),
         };
     }
+
+    private static string[] StringArray(JsonElement element, string propertyName)
+        => element.TryGetProperty(propertyName, out var values) && values.ValueKind == JsonValueKind.Array
+            ? [.. values.EnumerateArray().Select(value => value.GetString()!)]
+            : [];
+
+    private static string ImageLabel(JsonElement image, string labelName)
+        => image.TryGetProperty("Config", out var config)
+           && config.ValueKind == JsonValueKind.Object
+           && config.TryGetProperty("Labels", out var labels)
+           && labels.ValueKind == JsonValueKind.Object
+           && labels.TryGetProperty(labelName, out var label)
+            ? label.GetString() ?? string.Empty
+            : string.Empty;
 
     public static async Task<int> MappedHostPortAsync(string containerName, int containerPort)
     {
