@@ -70,6 +70,7 @@ internal static class ExportCreateDefaults
             Operation = TileCacheExecutionSpecBuilder.ExportOperation,
             ServiceId = source.Service.Metadata.Id,
             LayerId = source.Publication.LayerIndex ?? request.Source!.LayerId,
+            ExportPublicationId = source.Publication.Metadata.Id,
             ExportId = request.ExportId ?? Slug(resource.Metadata.Name, resource.Metadata.Id),
             IdentityField = identity.Field,
             MinZoom = zoom.MinZoom,

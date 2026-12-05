@@ -171,7 +171,8 @@ public sealed partial class ExportEndpointTests
             Operation = TileCacheExecutionSpecBuilder.ExportOperation,
             ServiceId = serviceId,
             LayerId = WebAppFixture.TestLayerId,
-            ExportMetadataRevision = original.Revision
+            ExportMetadataRevision = original.Revision,
+            ExportPublicationId = "pub-feature-0"
         };
         _fixture.MutateV2Graph(graph => graph with
         {
@@ -199,7 +200,8 @@ public sealed partial class ExportEndpointTests
             Operation = TileCacheExecutionSpecBuilder.ExportOperation,
             ServiceId = "svc-test-feature",
             LayerId = WebAppFixture.TestLayerId,
-            ExportMetadataRevision = snapshot.Revision
+            ExportMetadataRevision = snapshot.Revision,
+            ExportPublicationId = "pub-feature-0"
         };
         var source = await ExportLayerSource.OpenAsync(graph, services, request, CancellationToken.None);
         var reader = await source.ResolveReaderAsync(graph, services, CancellationToken.None);

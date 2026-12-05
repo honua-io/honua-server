@@ -45,9 +45,9 @@ When omitted, Honua selects safe defaults:
 - `identityField`: the Layer's declared unique text key, or its object ID formatted as text, linking each tile feature to its GeoParquet row.
 - `minZoom`, `maxZoom`, `maxTiles`: requested zooms are clamped to the server's tile ceiling. An omitted zoom is chosen from the captured extent: `minZoom` is the deepest level that shows the whole layer in at most four tiles, and `maxZoom` is the deepest level (up to 14, past which clients overzoom) whose tile pyramid still fits `maxTiles`. When only one level fits, `minZoom` steps up a level so the archive keeps two, unless `maxTiles` cannot hold even that. If no tile holds any feature, the Export fails and nothing is published; set a higher `maxZoom`.
 
-Queued jobs use the source metadata revision authorized at submission. If an
-older job lacks that revision, or the revision has changed, submit a fresh
-Export so the current source can be authorized.
+Queued jobs use the source publication and metadata revision authorized at
+submission. If the source can no longer be verified, submit a fresh Export
+so the current source can be authorized.
 
 To set explicit values (for example `exportId: "maui-county-parcels"` and `identityField: "tmk_txt"`):
 

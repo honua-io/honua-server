@@ -102,6 +102,25 @@ public sealed class TileCacheExecutionSpecBuilderTests
     }
 
     [UnitTest]
+    public void BuildThenTryParse_Export_RoundTripsTheAuthorizedPublication()
+    {
+        var request = new TileOperationStartRequest
+        {
+            Operation = TileCacheExecutionSpecBuilder.ExportOperation,
+            ServiceId = "svc-roads",
+            LayerId = 3,
+            ExportMetadataRevision = 123,
+            ExportPublicationId = "pub-roads"
+        };
+
+        var spec = TileCacheExecutionSpecBuilder.Build(request, schemaName: null, new TileCacheBatchOptions());
+
+        TileCacheExecutionSpecBuilder.TryParse(spec.Parameters, out var decoded, out _, out _).Should().BeTrue();
+        decoded.ExportMetadataRevision.Should().Be(request.ExportMetadataRevision);
+        decoded.ExportPublicationId.Should().Be(request.ExportPublicationId);
+    }
+
+    [UnitTest]
     public void BuildThenTryParse_RoundTrips_GenerationId()
     {
         var request = new TileOperationStartRequest

@@ -91,11 +91,6 @@ internal static class TileCacheExecutionSpecBuilder
             parameters[TileCacheJobParameterKeys.IdentityField] = request.IdentityField;
         }
 
-        if (request.ExportMetadataRevision is { } exportRevision)
-        {
-            parameters[TileCacheJobParameterKeys.ExportMetadataRevision] = exportRevision.ToString(CultureInfo.InvariantCulture);
-        }
-
         if (!string.IsNullOrWhiteSpace(schemaName))
         {
             parameters[TileCacheJobParameterKeys.SchemaName] = schemaName;
@@ -107,6 +102,16 @@ internal static class TileCacheExecutionSpecBuilder
         foreach (var kv in options.Parameters)
         {
             parameters[kv.Key] = kv.Value;
+        }
+
+        if (request.ExportMetadataRevision is { } exportRevision)
+        {
+            parameters[TileCacheJobParameterKeys.ExportMetadataRevision] = exportRevision.ToString(CultureInfo.InvariantCulture);
+        }
+
+        if (!string.IsNullOrWhiteSpace(request.ExportPublicationId))
+        {
+            parameters[TileCacheJobParameterKeys.ExportPublicationId] = request.ExportPublicationId;
         }
 
         var serviceSegment = string.IsNullOrWhiteSpace(request.ServiceId) ? "_" : request.ServiceId;
@@ -239,6 +244,7 @@ internal static class TileCacheExecutionSpecBuilder
         }
 
         parameters.TryGetValue(TileCacheJobParameterKeys.ExportMetadataRevision, out var exportRevision);
+        parameters.TryGetValue(TileCacheJobParameterKeys.ExportPublicationId, out var exportPublicationId);
         var parsedRequest = new TileOperationStartRequest
         {
             Operation = operation,
@@ -255,6 +261,7 @@ internal static class TileCacheExecutionSpecBuilder
             ExportMetadataRevision = long.TryParse(exportRevision, NumberStyles.None, CultureInfo.InvariantCulture, out var revision)
                 ? revision
                 : null,
+            ExportPublicationId = string.IsNullOrWhiteSpace(exportPublicationId) ? null : exportPublicationId,
             GenerationId = string.IsNullOrWhiteSpace(generationId) ? null : generationId,
             TileCompression = TileArchiveCompression.Normalize(tileCompression),
         };

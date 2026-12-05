@@ -68,6 +68,20 @@ internal static class PMTilesProxySourceResolver
             ? null
             : ResolveServiceLayer(snapshot, snapshot.FindServiceByNameOrId(serviceId), layerId);
 
+    internal static PMTilesPublishedSource? ResolvePublication(MetadataV2GraphSnapshot snapshot, string publicationId)
+    {
+        if (!snapshot.Index.PublicationsById.TryGetValue(publicationId, out var publication) ||
+            !snapshot.IsRoutable(publication) ||
+            !snapshot.Index.ServicesById.TryGetValue(publication.ServiceId, out var service) ||
+            !service.IsRoutable() ||
+            snapshot.ResolveResource(publication) is not { } resource)
+        {
+            return null;
+        }
+
+        return new PMTilesPublishedSource(resource, service, publication);
+    }
+
     private static PMTilesPublishedSource? ResolveServiceLayer(
         MetadataV2GraphSnapshot snapshot,
         MetadataV2Service? service,
@@ -238,46 +252,34 @@ internal static class PMTilesProxySourceResolver
         int layerId,
         string publicationId)
     {
-        if (!snapshot.Index.PublicationsById.TryGetValue(publicationId, out var publication) ||
-            !snapshot.IsRoutable(publication))
+        var source = ResolvePublication(snapshot, publicationId);
+        if (source is null)
         {
             return null;
         }
 
+        var publication = source.Publication;
         if (publication.LayerIndex != layerId &&
             snapshot.ResolveStorageLayerId(publication) != layerId)
         {
             return null;
         }
 
-        var resource = snapshot.ResolveResource(publication);
-        if (resource is null)
-        {
-            return null;
-        }
-
         if (values.TryGetValue(ResourceIdMetadataKey, out var resourceId) &&
             !string.IsNullOrWhiteSpace(resourceId) &&
-            !string.Equals(resourceId, resource.Metadata.Id, StringComparison.Ordinal))
-        {
-            return null;
-        }
-
-        if (!snapshot.Index.ServicesById.TryGetValue(publication.ServiceId, out var service) ||
-            !service.IsRoutable())
+            !string.Equals(resourceId, source.Resource.Metadata.Id, StringComparison.Ordinal))
         {
             return null;
         }
 
         if (values.TryGetValue(ServiceIdMetadataKey, out var serviceId) &&
             !string.IsNullOrWhiteSpace(serviceId) &&
-            !string.Equals(serviceId, service.Metadata.Id, StringComparison.Ordinal) &&
-            !string.Equals(serviceId, service.Metadata.Name, StringComparison.Ordinal))
+            !string.Equals(serviceId, source.Service.Metadata.Id, StringComparison.Ordinal) &&
+            !string.Equals(serviceId, source.Service.Metadata.Name, StringComparison.Ordinal))
         {
             return null;
         }
 
-        var source = new PMTilesPublishedSource(resource, service, publication);
         if (values.TryGetValue(StorageBindingIdMetadataKey, out var bindingId) &&
             !string.IsNullOrWhiteSpace(bindingId) &&
             !string.Equals(bindingId, BindingId(source), StringComparison.Ordinal))

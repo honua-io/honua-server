@@ -46,7 +46,9 @@ internal static class ExportUnpublishGuard
 
         var snapshot = await services.GetRequiredService<IMetadataV2GraphProvider>().GetCurrentAsync(cancellationToken)
             .ConfigureAwait(false);
-        return ExportLayerSource.AuthorizationRevisionProblem(snapshot.Revision, request.ExportMetadataRevision);
+        return ExportLayerSource.ResolveAuthorizedPublication(snapshot, request) is null
+            ? ExportLayerSource.UnverifiedSourceMessage
+            : null;
     }
 
     public static async Task RequireNotUnpublishedAsync(

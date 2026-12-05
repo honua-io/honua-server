@@ -212,11 +212,12 @@ public sealed partial class ExportEndpointTests(ExportEndpointTests.ExportHost h
         var request = new TileOperationStartRequest
         {
             Operation = "export",
-            ServiceId = WebAppFixture.TestServiceId,
+            ServiceId = "svc-test-feature",
             LayerId = WebAppFixture.TestLayerId,
             ExportId = _exportId,
             IdentityField = IdentityField,
             ExportMetadataRevision = snapshot.Revision,
+            ExportPublicationId = "pub-feature-0",
             TileMatrixSetId = "WebMercatorQuad",
             MinZoom = 0,
             MaxZoom = 2,
