@@ -43,6 +43,10 @@ class MigrateGuideTests(unittest.TestCase):
             [["services", "geoserver", "apply", "--honua-url=x", "--run-out", "run.json"]], help_for)
         self.assertEqual(["honua-migrate services geoserver apply: no option --run-out"], problems)
 
+    def test_unknown_short_option_fails(self):
+        problems = migrate.check_invocations([["plan", "verify", "-Z", "plan.json"]], help_for)
+        self.assertEqual(["honua-migrate plan verify: no option -Z"], problems)
+
     def test_unreleased_fence_is_not_checked(self):
         guide = f"{migrate.UNRELEASED}\n```bash\nhonua-migrate services geoserver apply --run-out r.json\n```\n"
         self.assertEqual([], migrate.documented_invocations(guide))

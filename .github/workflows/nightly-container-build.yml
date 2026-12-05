@@ -72,9 +72,10 @@ jobs:
   #     which must still be a certified trunk sha. The run never re-dispatches,
   #     and it moves channel tags like a trunk build (mode build-candidate).
   # Every build and attest job re-checks candidate == github.sha and fails
-  # otherwise. Branch proofs (any other ref, mode proof) check candidate selection
-  # and routing only: they build and certify no image, so a green proof is not
-  # image evidence.
+  # otherwise. Branch proofs (any other ref, mode proof) build only the Lambda AOT
+  # candidate, by digest and without tags. The default ECS AOT image, its manifests
+  # and its certification run only on trunk and candidate-tag runs, so a green proof
+  # is not evidence for the default image.
   select-candidate:
     name: Select certified trunk candidate
     runs-on: ubuntu-24.04
@@ -144,7 +145,7 @@ jobs:
               ;;
           esac
           if [ "${GITHUB_REF}" != "refs/heads/trunk" ]; then
-            echo "Branch proof on ${GITHUB_REF} at ${GITHUB_SHA}: selection and routing only; no image is built or published."
+            echo "Branch proof on ${GITHUB_REF} at ${GITHUB_SHA}: Lambda AOT candidate by digest only; the default AOT image is not built or certified and no channel tags move."
             {
               echo "sha=${GITHUB_SHA}"
               echo "sha7=${GITHUB_SHA:0:7}"

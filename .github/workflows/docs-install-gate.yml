@@ -26,6 +26,7 @@ jobs:
         run: python3 scripts/docs-validation/validate_public_install.py
       - name: Start the README pre-built image as written
         if: always()
+        timeout-minutes: 20
         run: python3 scripts/docs-validation/validate_readme_image.py
       - name: Upload bounded installation evidence
         if: always()

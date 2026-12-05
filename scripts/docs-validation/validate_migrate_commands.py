@@ -22,7 +22,7 @@ UNRELEASED = "<!-- migrate-cli:unreleased -->"
 FENCE = re.compile(rf"^(?P<marker>{re.escape(UNRELEASED)}\n)?```(?:bash|sh)\n(?P<body>.*?)^```\s*$", re.M | re.S)
 ANY_FENCE = re.compile(r"^```.*?^```\s*$", re.M | re.S)
 INLINE = re.compile(r"`(honua-migrate [^`]+)`")
-OPTION = re.compile(r"(?<![\w-])(--[a-z0-9][a-z0-9-]*)")
+OPTION = re.compile(r"(?<![\w-])(--[a-z0-9][a-z0-9-]*|-[A-Za-z])(?![\w-])")
 
 
 def documented_invocations(text: str) -> list[list[str]]:
@@ -106,7 +106,9 @@ def main() -> int:
             if path not in cache:
                 result = subprocess.run([cli, *path, "--help"], env=env, text=True,
                                         capture_output=True, timeout=60)
-                cache[path] = result.stdout if result.returncode == 0 else ""
+                if result.returncode:
+                    raise RuntimeError(f"honua-migrate {' '.join(path)} --help failed: {result.stderr[-2000:]}")
+                cache[path] = result.stdout
             return cache[path]
 
         problems = [f"{guide}: {problem}" for guide, text in texts.items()

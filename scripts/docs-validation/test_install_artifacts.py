@@ -167,7 +167,7 @@ class ReadmeStartTests(unittest.TestCase):
     def test_readme_start_runs_isolated_and_detached(self):
         start = readme.StartCommand(readme.readme_start(), "fixture", (18080, 18081))
         self.assertIn("docker network create honua-readme-fixture\n", start.script)
-        self.assertIn("docker run -d --name honua-server-fixture ", start.script)
+        self.assertIn("docker run --pull always -d --name honua-server-fixture ", start.script)
         self.assertIn("Host=honua-postgis-fixture;", start.script)
         self.assertIn("127.0.0.1:18080:8080", start.script)
         self.assertNotIn("--network honua ", start.script)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import tempfile
@@ -16,6 +17,8 @@ from install_artifacts import README, README_START_BLOCK, ROOT, annotated_fence
 from validate_public_install import free_ports
 
 READINESS_BUDGET_SECONDS = 180
+# Below the workflow step timeout, so cleanup and the receipt still run when a start hangs.
+START_BUDGET_SECONDS = 360
 
 
 class StartCommand:
@@ -33,6 +36,8 @@ class StartCommand:
             "docker run --name honua-server ": f"docker run -d --name {self.server} ",
             "127.0.0.1:8080:8080": f"127.0.0.1:{http}:8080",
             "127.0.0.1:8081:8081": f"127.0.0.1:{grpc}:8081",
+            # A locally cached image must not stand in for the published one.
+            "docker run ": "docker run --pull always ",
         })
         self.base_url = f"http://127.0.0.1:{http}"
 
@@ -96,9 +101,10 @@ def main() -> int:
 
         try:
             print(f"Running the README block {README_START_BLOCK}", flush=True)
+            daemon = {name: os.environ[name] for name in ("DOCKER_HOST", "DOCKER_CONTEXT") if name in os.environ}
             result = subprocess.run(["bash", "-euo", "pipefail", "-c", start.script], text=True,
-                                    capture_output=True, timeout=900,
-                                    env={"PATH": "/usr/local/bin:/usr/bin:/bin", "DOCKER_CONFIG": str(anonymous)})
+                                    capture_output=True, timeout=START_BUDGET_SECONDS,
+                                    env={"PATH": "/usr/local/bin:/usr/bin:/bin", "DOCKER_CONFIG": str(anonymous), **daemon})
             if result.returncode:
                 raise RuntimeError("The README start command failed:\n" + result.stderr[-4000:])
             wait_ready(start.base_url, server_running)

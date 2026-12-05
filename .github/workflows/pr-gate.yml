@@ -703,7 +703,7 @@ jobs:
 
       - name: Prove the README pre-built image start
         if: steps.public-install.outputs.smoke == 'true'
-        timeout-minutes: 15
+        timeout-minutes: 20
         run: python3 scripts/docs-validation/validate_readme_image.py
 
       - name: Upload public installation evidence
