@@ -21,7 +21,7 @@ HEAVY_JOBS = {
 HOSTED_JOBS = {
     "pr-template-check", "pr-readiness", "supersede-trailing-runs", "changes", "targeted-shards",
     "ci-router-validation", "dotnet-foundation-tests", "js-typecheck", "test-all",
-    "merge-queue-gate", "ci-gate", "protocol-profiles",
+    "merge-queue-gate", "ci-gate", "protocol-profiles", "shard-runner-split",
 }
 REUSABLE_JOBS = {
     "store-image-proofs": "./.github/workflows/store-image-size.yml",
@@ -90,6 +90,8 @@ def ephemeral_port_jobs(workflow):
     names = [SHARD_JOBS[workflow][0]]
     if workflow == "pr-gate.yml":
         names.append("affected-shard-held")
+    if workflow == "ci.yml":
+        names.append("server-tests-light")
     return names
 
 
@@ -230,7 +232,7 @@ class HeavyRunnerContractTests(unittest.TestCase):
                 self.assertNotIn("runs-on", self.jobs[name])
 
     def test_every_ci_job_has_a_runner_class(self):
-        self.assertEqual(set(self.jobs), HEAVY_JOBS | HOSTED_JOBS | PINNED_JOBS | set(REUSABLE_JOBS) | {"build", "aot-build", "core-package-compatibility", SHARD_JOBS["ci.yml"][0]})
+        self.assertEqual(set(self.jobs), HEAVY_JOBS | HOSTED_JOBS | PINNED_JOBS | set(REUSABLE_JOBS) | {"build", "aot-build", "core-package-compatibility", SHARD_JOBS["ci.yml"][0], "server-tests-light"})
 
 
 PR_GATE_SELECTED_JOBS = {"pr-gate", "server-test-producer"}

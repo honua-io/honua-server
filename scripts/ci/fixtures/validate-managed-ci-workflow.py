@@ -48,7 +48,7 @@ class ManagedWorkflowTests(unittest.TestCase):
 
     def test_shard_managed_first_cache_compatibility_and_missing_only(self):
         shard = job('server-tests')
-        self.assertIn('needs: [changes, targeted-shards, build]', shard)
+        self.assertIn('needs: [changes, targeted-shards, build, shard-runner-split]', shard)
         self.assertLess(shard.index('Consume managed shard'), shard.index('Plan shard-local exact-head cache'))
         self.assertIn("if: (steps.managed-status.outputs.restored != 'true' || "
                       "steps.setup-dotnet.outputs.host-package-fallback-used == 'true') && "
