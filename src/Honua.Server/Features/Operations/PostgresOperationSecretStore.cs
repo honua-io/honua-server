@@ -1,10 +1,10 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Security.Cryptography;
 using Honua.ControlPlane;
 using Honua.Core.Features.Operations.Abstractions;
 using Honua.Core.Features.Operations.Domain;
+using Honua.Server.Features.Infrastructure.SecurityState;
 using Microsoft.AspNetCore.DataProtection;
 using Npgsql;
 using NpgsqlTypes;
@@ -15,13 +15,13 @@ namespace Honua.Server.Features.Operations;
 internal sealed class PostgresOperationSecretStore(
     NpgsqlDataSource dataSource,
     JobStoreDatabase database,
-    IDataProtectionProvider dataProtectionProvider) : IOperationSecretStore, IExpiredRowSweep
+    ManagedDataProtection protection) : IOperationSecretStore, IExpiredRowSweep
 {
     private const string AnonymousPrincipal = "anonymous";
     private static readonly TimeSpan _defaultLifetime = TimeSpan.FromMinutes(15);
 
     private readonly string _secrets = database.Table("operation_secrets");
-    private readonly IDataProtector _protector = dataProtectionProvider.CreateProtector("Honua.OperationSecrets.v1");
+    private readonly IDataProtector _protector = protection.Provider.CreateProtector("Honua.OperationSecrets.v1");
 
     public bool IsAvailable => true;
 
@@ -33,6 +33,7 @@ internal sealed class PostgresOperationSecretStore(
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         ArgumentException.ThrowIfNullOrWhiteSpace(value);
 
+        VerifyCustody();
         var reference = new OperationSecretReference
         {
             ReferenceId = $"opsecret-{Guid.NewGuid():N}",
@@ -59,29 +60,27 @@ internal sealed class PostgresOperationSecretStore(
         ArgumentNullException.ThrowIfNull(reference);
         ArgumentNullException.ThrowIfNull(binding);
 
-        using var command = dataSource.CreateCommand(
+        using var connection = dataSource.OpenConnection();
+        using var transaction = connection.BeginTransaction();
+        using var command = new NpgsqlCommand(
             $"""
             DELETE FROM {_secrets}
             WHERE reference_id = @reference_id AND operation_instance_id = @operation_instance_id
               AND operation_id = @operation_id AND principal_id = @principal_id AND tenant_id = @tenant_id
               AND expires_at > now()
             RETURNING protected_value
-            """);
+            """, connection, transaction);
         AddBindingParameters(command, reference.ReferenceId, binding);
         if (command.ExecuteScalar() is not string protectedValue)
         {
             return null;
         }
 
-        try
-        {
-            return _protector.Unprotect(protectedValue);
-        }
-        catch (CryptographicException)
-        {
-            // The row is already deleted, so a key-ring mismatch cannot become a second retrieval.
-            return null;
-        }
+        // A failed unwrap rolls back the deletion. Concurrent consumers wait for this transaction.
+        VerifyCustody();
+        var value = _protector.Unprotect(protectedValue);
+        transaction.Commit();
+        return value;
     }
 
     public async Task<int> DeleteExpiredAsync(int batchSize, CancellationToken cancellationToken)
@@ -97,6 +96,10 @@ internal sealed class PostgresOperationSecretStore(
         command.Parameters.Add(new NpgsqlParameter("batch_size", NpgsqlDbType.Integer) { Value = batchSize });
         return await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
+
+    // Approval mappers use the synchronous operation secret store. Check live custody here
+    // even when Data Protection has already cached the unwrapped key ring.
+    private void VerifyCustody() => protection.VerifyCustodyAsync(CancellationToken.None).GetAwaiter().GetResult();
 
     private static void AddBindingParameters(NpgsqlCommand command, string referenceId, OperationSecretBinding binding)
     {

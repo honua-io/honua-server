@@ -8261,8 +8261,18 @@
           "403": {
             "$ref": "#/components/responses/Forbidden"
           },
+          "422": {
+            "description": "Nothing was imported and at least one coverage failed on its downloaded data.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportProblemDetails"
+                }
+              }
+            }
+          },
           "502": {
-            "description": "Failed to connect to the WCS source service.",
+            "description": "The source service could not be reached or answered an error status, and nothing was imported.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -8272,7 +8282,7 @@
             }
           },
           "504": {
-            "description": "The WCS coverage import timed out.",
+            "description": "The source service timed out, and nothing was imported.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -8399,8 +8409,18 @@
           "403": {
             "$ref": "#/components/responses/Forbidden"
           },
+          "422": {
+            "description": "Nothing was imported and at least one coverage failed on its downloaded data.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportProblemDetails"
+                }
+              }
+            }
+          },
           "502": {
-            "description": "Failed to connect to the coverage source service.",
+            "description": "The source service could not be reached or answered an error status, and nothing was imported.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -8410,7 +8430,7 @@
             }
           },
           "504": {
-            "description": "The coverage import timed out.",
+            "description": "The source service timed out, and nothing was imported.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -19490,7 +19510,7 @@
           "Cloud Rasters"
         ],
         "summary": "Register Cloud Raster",
-        "description": "Registers a cloud-hosted Cloud Optimized GeoTIFF for direct serving. The layer must already be published (otherwise 404), `Local` storage is rejected, and a duplicate layer/provider/bucket/object-key tuple returns 409. Image metadata is populated by a later refresh, not at registration time.",
+        "description": "Registers a cloud-hosted Cloud Optimized GeoTIFF for direct serving. The layer must already be published (otherwise 404), `Local` storage is rejected, and a duplicate layer/provider/bucket/object-key tuple returns 409. Image metadata is populated by a later refresh, not at registration time. When an object store reader is configured, the COG header is read and a source no tile could serve (non-EPSG:3857 CRS, off the WebMercatorQuad grid, untiled, unsupported codec or JPEG layout, unreadable header) returns 422 with a support-matrix code.",
         "operationId": "registerCloudRaster",
         "requestBody": {
           "required": true,
@@ -19527,6 +19547,16 @@
           },
           "409": {
             "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "description": "The COG cannot be served directly; the problem's code and detail name the reason and the fix.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
@@ -38917,6 +38947,21 @@
             "items": {
               "type": "string"
             }
+          },
+          "errorMessage": {
+            "type": "string",
+            "nullable": true,
+            "description": "Why the coverage failed, naming the source HTTP status when there is one."
+          },
+          "failureKind": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              "source_unavailable",
+              "source_timeout",
+              "data"
+            ],
+            "description": "For a failed coverage: the source service was unreachable or answered an error status, timed out, or the downloaded data could not be imported."
           }
         }
       },

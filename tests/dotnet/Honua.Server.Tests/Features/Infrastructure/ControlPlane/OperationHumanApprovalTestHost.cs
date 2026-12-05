@@ -239,12 +239,13 @@ internal sealed class RecordingApprovalAuditLog : IAuditLog
         return Task.FromResult<string?>("receipt");
     }
 
-    public void ShouldHaveRecordedDenial(string workflowId, string reason)
+    public AuditEvent ShouldHaveRecordedDenial(string workflowId, string reason)
     {
         var denial = Events.Should().ContainSingle(audit => audit.Action == "operation.approval_denied").Which;
         denial.ResourceId.Should().Be(workflowId);
         denial.Outcome.Should().Be(AuditOutcome.Denied);
         using var details = JsonDocument.Parse(denial.Details!);
         details.RootElement.GetProperty("reason").GetString().Should().Be(reason);
+        return denial;
     }
 }

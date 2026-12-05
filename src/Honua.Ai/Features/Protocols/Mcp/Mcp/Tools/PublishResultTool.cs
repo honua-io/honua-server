@@ -34,6 +34,8 @@ internal sealed class PublishResultTool : IMcpApprovedReplayTool, IMcpInputRequi
     }
 
     private const string DeploymentTargetKind = "deployment";
+    private const string VisibilityArgument = "visibility";
+    private const string PublicVisibility = "public";
 
     private readonly IGeoprocessingJobService _jobService;
     private readonly ILogger<PublishResultTool> _logger;
@@ -104,6 +106,7 @@ internal sealed class PublishResultTool : IMcpApprovedReplayTool, IMcpInputRequi
             return resumed;
         }
 
+        RejectPublicVisibility(argument.Visibility);
         var sourceId = argument.SourceId;
         if (string.IsNullOrWhiteSpace(sourceId))
         {
@@ -157,7 +160,13 @@ internal sealed class PublishResultTool : IMcpApprovedReplayTool, IMcpInputRequi
         HttpContext httpContext,
         JsonElement? arguments,
         CancellationToken cancellationToken)
-        => McpApprovedToolCall.ProposeAsync(
+    {
+        if (arguments is { } value)
+        {
+            RejectPublicVisibility(McpApprovedToolCall.StringArgument(value, VisibilityArgument));
+        }
+
+        return McpApprovedToolCall.ProposeAsync(
             httpContext,
             new McpToolCallProposal
             {
@@ -167,6 +176,18 @@ internal sealed class PublishResultTool : IMcpApprovedReplayTool, IMcpInputRequi
                     + "for honua_query_features and honua_render_map.",
             },
             cancellationToken);
+    }
+
+    // A published result is always sign-in only; accepting "public" would let the caller report access it never got.
+    private static void RejectPublicVisibility(string? visibility)
+    {
+        if (string.Equals(visibility?.Trim(), PublicVisibility, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new GeoprocessingValidationException(
+                "publish_result publishes the layer for signed-in users only; visibility 'public' is not applied. "
+                + "Omit 'visibility' (or use 'workspace_shared'), then have an administrator grant public access to the layer.");
+        }
+    }
 
     // Null means an agent's request that waits for a person's approval; nothing is created yet.
     private sealed record InlinePublish(McpPublishResultArgument Argument, string JobId, AnalysisResultPackage Package);

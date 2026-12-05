@@ -6,6 +6,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Honua.Core.Exceptions;
+using Honua.Core.Features.AuditLog.Abstractions;
 using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
@@ -166,20 +167,23 @@ internal sealed partial class OperationHumanApprovalAuthority(
         };
     }
 
-    // A refused direct deploy or release approval is audited like a refused proposal approval.
-    private async Task<VerifiedHumanDecision> VerifyWorkflowCapabilityAsync(
-        WorkflowApprovalTarget workflow, OperationProposalApprovalContext approval, CancellationToken cancellationToken)
+    // Every refused direct deploy or release approval is audited like a refused proposal approval.
+    private async Task<T> AuditWorkflowRefusalAsync<T>(
+        WorkflowApprovalAttempt attempt, Func<Task<T>> verify, CancellationToken cancellationToken)
     {
         try
         {
-            return await VerifyCapabilityAsync(workflow.Target, approval, cancellationToken).ConfigureAwait(false);
+            if (string.IsNullOrWhiteSpace(attempt.Approval.ApprovedBy))
+                throw new HumanApprovalRefusedException(OperationApprovalDenialReason.ActorIdentityMissing);
+            return await verify().ConfigureAwait(false);
         }
         catch (HumanApprovalRequiredException exception)
         {
             await OperationApprovalDenialRecorder.RecordAsync(scopes, new()
             {
-                Subject = OperationApprovalDenialSubject.For(workflow.Operation),
-                Actor = approval.ApprovedBy,
+                Subject = OperationApprovalDenialSubject.For(attempt.Operation),
+                Actor = string.IsNullOrWhiteSpace(attempt.Approval.ApprovedBy)
+                    ? AuditEvent.AnonymousActor : attempt.Approval.ApprovedBy,
                 Reason = OperationApprovalDenialRecorder.HumanApprovalReason(exception),
                 Decision = OperationApprovalDecision.Approve,
             }, cancellationToken).ConfigureAwait(false);
@@ -348,7 +352,7 @@ internal sealed partial class OperationHumanApprovalAuthority(
     private sealed record HumanApprovalTarget(string Kind, string Id, long Version, string? TenantId,
         string BindingDigest, DateTimeOffset? ExpiresAt, Func<ClaimsPrincipal, bool> PermitsScope,
         string? RequestedBy = null);
-    private sealed record WorkflowApprovalTarget(WorkflowOperationRecord Operation, HumanApprovalTarget Target);
+    private sealed record WorkflowApprovalAttempt(WorkflowOperationRecord Operation, OperationProposalApprovalContext Approval);
     private sealed record HumanApprovalGrant(DateTimeOffset ExpiresAt, string Capability);
     private sealed record VerifiedHumanDecision
     {
@@ -376,6 +380,11 @@ internal class HumanApprovalRequiredException(string message) : InvalidOperation
         : this("Human approval requires a live interactive browser session and a valid review capability. Open the proposal in Console; MCP tokens and API keys cannot approve it.")
     {
     }
+}
+
+internal sealed class HumanApprovalRefusedException(OperationApprovalDenialReason reason) : HumanApprovalRequiredException
+{
+    public OperationApprovalDenialReason Reason { get; } = reason;
 }
 
 internal sealed class SecondApproverRequiredException() : HumanApprovalRequiredException(

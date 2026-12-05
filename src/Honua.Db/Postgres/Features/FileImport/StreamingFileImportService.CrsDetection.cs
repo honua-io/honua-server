@@ -24,23 +24,37 @@ internal sealed partial class StreamingFileImportService
     private static bool HasConflictingSourceSrid(IFeature feature, int sourceSrid)
         => feature.Geometry is { SRID: > 0 } geometry && geometry.SRID != sourceSrid;
 
+    // Mapped coordinate or address columns are the only geometry a CSV import reads, so a WKT column's SRID
+    // declares nothing about them.
+    private static bool ReadsOnlyMappedCsvColumns(SupportedFileFormat format, CsvImportOptions? csvOptions)
+        => format == SupportedFileFormat.Csv && CsvFormatReader.MapsGeometryColumns(csvOptions);
+
     private readonly record struct SourceCrsUniformityCheck(
         SupportedFileFormat Format, int SourceSrid, CsvImportOptions? CsvOptions);
 
-    private static async Task<bool> HasUniformSourceCrsAsync(
+    // Returns the refusal naming the first row whose own SRID disagrees with the file's, or null when every row agrees.
+    private static async Task<string?> FindMixedSourceCrsAsync(
         Stream stream, SourceCrsUniformityCheck check, CancellationToken cancellationToken)
     {
         try
         {
+            var skippedWkt = new WktGeometryDiagnostics();
             var features = check.Format == SupportedFileFormat.Csv
                 ? CsvFormatReader.ReadStreamingAsync(stream, delimiterOverride: null, diagnostics: null,
                     options: check.CsvOptions is null ? null : check.CsvOptions with { AddressGeocoder = null }, cancellationToken)
-                : WktFormatReader.ReadStreamingAsync(stream, cancellationToken);
+                : WktFormatReader.ReadStreamingAsync(stream, skippedWkt, cancellationToken);
+            var read = 0;
             await foreach (var feature in features.WithCancellation(cancellationToken))
             {
-                if (HasConflictingSourceSrid(feature, check.SourceSrid)) return false;
+                var row = ++read + skippedWkt.UnparseableRecords;
+                if (HasConflictingSourceSrid(feature, check.SourceSrid))
+                {
+                    return FormattableString.Invariant(
+                        $"Row {row} is in EPSG:{feature.Geometry!.SRID}, but the file is read as EPSG:{check.SourceSrid}. ")
+                        + "Import each coordinate system separately or supply a source SRID override.";
+                }
             }
-            return true;
+            return null;
         }
         finally
         {

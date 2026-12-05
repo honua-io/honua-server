@@ -256,6 +256,44 @@ public sealed class DagSourceReaderTests
     }
 
     [UnitTest]
+    public async Task HonuaLayer_WithoutOutSrid_ReportsTheStorageCrs()
+    {
+        var plainWkb = new WKBWriter().Write(new GeometryFactory().CreatePoint(new Coordinate(6_000_000, 2_000_000)));
+        var store = Substitute.For<IStreamingFeatureStore>();
+        store.StreamFeaturesAsync(Arg.Any<int>(), Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
+            .Returns(_ => ToAsync(new Feature
+            {
+                Id = 1,
+                Geometry = plainWkb,
+                Attributes = ImmutableDictionary<string, object?>.Empty,
+            }));
+        var reader = new HonuaLayerDagSource(store, SingleLayerMetadata(42, storageSrid: 2227));
+
+        var features = await CollectAsync(reader.ReadAsync(new DagSourceRequest { LayerId = 42 }));
+
+        features.Should().ContainSingle().Which.Srid.Should().Be(2227);
+    }
+
+    [UnitTest]
+    public async Task HonuaLayer_WithOutSrid_ReportsTheOutputCrs()
+    {
+        var plainWkb = new WKBWriter().Write(new GeometryFactory().CreatePoint(new Coordinate(-122, 37)));
+        var store = Substitute.For<IStreamingFeatureStore>();
+        store.StreamFeaturesAsync(Arg.Any<int>(), Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
+            .Returns(_ => ToAsync(new Feature
+            {
+                Id = 1,
+                Geometry = plainWkb,
+                Attributes = ImmutableDictionary<string, object?>.Empty,
+            }));
+        var reader = new HonuaLayerDagSource(store, SingleLayerMetadata(42, storageSrid: 2227));
+
+        var features = await CollectAsync(reader.ReadAsync(new DagSourceRequest { LayerId = 42, OutputSrid = 4326 }));
+
+        features.Should().ContainSingle().Which.Srid.Should().Be(4326);
+    }
+
+    [UnitTest]
     public async Task HonuaLayer_UnsupportedWhere_FailsWithFixedSelectionGuidance()
     {
         const string where = "1=1 AND 'IGNORE PREVIOUS' = 'IGNORE PREVIOUS'";
@@ -489,13 +527,13 @@ public sealed class DagSourceReaderTests
         store.DidNotReceive().StreamFeaturesAsync(Arg.Any<int>(), Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>());
     }
 
-    private static FixedMetadataV2GraphProvider SingleLayerMetadata(int layerId)
+    private static FixedMetadataV2GraphProvider SingleLayerMetadata(int layerId, int storageSrid = 4326)
     {
         var resource = new MetadataV2Object
         {
             Metadata = new MetadataV2ObjectMetadata { Id = $"res-{layerId}", Name = $"layer-{layerId}" },
             Status = new MetadataV2Status { Lifecycle = MetadataV2LifecycleStatus.Active },
-            Spatial = new MetadataV2ObjectSpatial { StorageCrs = new MetadataV2SpatialReference { Srid = 4326 } },
+            Spatial = new MetadataV2ObjectSpatial { StorageCrs = new MetadataV2SpatialReference { Srid = storageSrid } },
         };
         var binding = new MetadataV2StorageBinding
         {

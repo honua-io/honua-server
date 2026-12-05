@@ -175,7 +175,7 @@ public sealed class AzureKeyVaultLicenseContentResolverTests
                     [relabeledKeyId] = license.PublicKeySetting
                 }
             }),
-            new BouncyCastleEd25519Verifier(),
+            new MlDsaLicenseSignatureVerifier(),
             NullLogger<FileBackedLicenseService>.Instance,
             [resolver]);
 
@@ -195,7 +195,7 @@ public sealed class AzureKeyVaultLicenseContentResolverTests
         var resolver = CreateResolver(_ => throw new RequestFailedException(404, "SecretNotFound"));
         using var service = new FileBackedLicenseService(
             Options.Create(new LicenseOptions { Edition = HonuaEdition.Pro, LicenseContentSecretRef = ValidRef }),
-            new BouncyCastleEd25519Verifier(),
+            new MlDsaLicenseSignatureVerifier(),
             NullLogger<FileBackedLicenseService>.Instance,
             [resolver]);
 

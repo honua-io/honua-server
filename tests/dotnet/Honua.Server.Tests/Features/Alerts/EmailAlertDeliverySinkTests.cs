@@ -83,9 +83,7 @@ public sealed class EmailAlertDeliverySinkTests
     {
         var content = EmailAlertDeliverySink.BuildContent(AlertTestFixtures.CreateOpsAlertEvent());
 
-        Assert.Contains("[Honua Ops]", content.Subject, StringComparison.Ordinal);
-        Assert.Contains("Deploy prod-web failed", content.Subject, StringComparison.Ordinal);
-        Assert.Contains("Critical", content.Subject, StringComparison.Ordinal);
+        Assert.Equal("[Honua] Critical: Deploy prod-web failed", content.Subject);
         Assert.Contains("Deployment of prod-web", content.Body, StringComparison.Ordinal);
         Assert.Contains("operationId: op-9f3c", content.Body, StringComparison.Ordinal);
         // Ops events are not linked to a rule; the rule header must be omitted (not "0").

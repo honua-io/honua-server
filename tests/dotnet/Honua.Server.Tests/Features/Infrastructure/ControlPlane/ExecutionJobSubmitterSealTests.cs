@@ -5,7 +5,6 @@ using FluentAssertions;
 using Honua.ControlPlane;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.ControlPlane.Domain;
-using Honua.Server.Features.Infrastructure.SecurityState;
 using Honua.Server.Tests.Infrastructure;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
@@ -91,9 +90,13 @@ public sealed class ExecutionJobSubmitterSealTests(DatabaseFixtureAdapter databa
     {
         await using var harness = await CreateHarnessAsync();
         var job = WithSubmitter(CreateQueuedJob("unsealed"), "reader");
-        (await harness.JobStore.TryCreateAsync(job)).Should().BeTrue();
+        var store = SealingStore(harness, new EphemeralDataProtectionProvider());
+        (await store.TryCreateAsync(job)).Should().BeTrue();
+        await harness.ExecuteAsync(
+            $"UPDATE {harness.JobsTable} SET record = record::jsonb #- '{{audit,submitterSecurityContextSeal}}' WHERE operation_id = @id",
+            new NpgsqlParameter("id", job.OperationId));
 
-        var read = await SealingStore(harness, new EphemeralDataProtectionProvider()).GetAsync(job.OperationId);
+        var read = await store.GetAsync(job.OperationId);
 
         read!.Audit.SubmitterSecurityContext.Should().BeNull();
     }

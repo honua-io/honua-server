@@ -40,6 +40,7 @@ internal static partial class FeatureServerEndpoints
         ArgumentNullException.ThrowIfNull(snapshot);
         publications = [.. publications.Select(pair =>
             (ManagedWriteStorage.WithoutUnservableEdits(snapshot, service, pair.Publication), pair.Resource))];
+        offlineSyncEnabled &= publications.All(pair => TracksChangesForSync(snapshot, pair));
 
         var objectIdField = ResolveServiceObjectIdFieldV2(service, snapshot);
         var supportsStatistics = true;
@@ -201,7 +202,12 @@ internal static partial class FeatureServerEndpoints
             UniqueIdField = new UniqueIdFieldInfo { Name = objectIdField, IsSystemMaintained = true },
             DrawingInfo = drawingInfo.HasValue ? drawingInfo.Value : null,
             PopupInfo = popupInfo.HasValue ? popupInfo.Value : null,
-            Capabilities = BuildLayerCapabilitiesV2(service, resource, publication, supportsAttachmentUploads, offlineSyncEnabled),
+            Capabilities = BuildLayerCapabilitiesV2(
+                service,
+                resource,
+                publication,
+                supportsAttachmentUploads,
+                offlineSyncEnabled && TracksChangesForSync(snapshot, (publication, resource))),
             SupportsAdvancedQueries = supportsAdvancedQueries,
             SupportsStatistics = supportsStatistics,
             SupportsCountDistinct = supportsStatistics,
@@ -340,8 +346,19 @@ internal static partial class FeatureServerEndpoints
                 .Where(pair => pair.Resource is not null && visible.Contains(pair.Resource))
                 .Select(static pair => (pair.Publication, pair.Resource!))
         ];
-        return BuildServiceCapabilitiesV2(service, publications, supportsAttachmentUploads: false, offlineSyncEnabled);
+        return BuildServiceCapabilitiesV2(
+            service,
+            publications,
+            supportsAttachmentUploads: false,
+            offlineSyncEnabled && publications.All(pair => TracksChangesForSync(snapshot, pair)));
     }
+
+    // Only the server's own features table records the change generations a replica syncs from.
+    internal static bool TracksChangesForSync(
+        MetadataV2GraphSnapshot snapshot,
+        (MetadataV2Layer Publication, MetadataV2Object Resource) layer)
+        => snapshot.ResolveStorageBinding(layer.Publication) is not { } binding
+            || FeatureStorageMapping.IsServerManagedTable(layer.Resource, binding);
 
     internal static string BuildServiceCapabilitiesV2(
         MetadataV2Service service,

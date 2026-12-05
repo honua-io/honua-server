@@ -7,13 +7,20 @@ using Honua.Core.Features.Observability.Abstractions;
 
 namespace Honua.Cloud.Aws.Features.Monitoring;
 
-internal sealed record AwsOpsWatchdogMode(string ParameterName, string ResumeMode);
+internal sealed record AwsOpsWatchdogMode(string ParameterName, string ResumeMode)
+{
+    internal const string Act = "Act";
+    internal const string NotifyOnly = "NotifyOnly";
+    internal const string Off = "Off";
+
+    internal string SuspendMode => ResumeMode == Off ? Off : NotifyOnly;
+}
 
 internal sealed class AwsOpsWatchdogKillSwitch(
     Func<PutParameterRequest, CancellationToken, Task<PutParameterResponse>> putParameter,
     AwsOpsWatchdogMode mode) : IOpsWatchdogKillSwitch
 {
-    public Task SuspendAsync(CancellationToken cancellationToken) => SetModeAsync("Off", cancellationToken);
+    public Task SuspendAsync(CancellationToken cancellationToken) => SetModeAsync(mode.SuspendMode, cancellationToken);
 
     public Task ResumeAsync(CancellationToken cancellationToken) => SetModeAsync(mode.ResumeMode, cancellationToken);
 

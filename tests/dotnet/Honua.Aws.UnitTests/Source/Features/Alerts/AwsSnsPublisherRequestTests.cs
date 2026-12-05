@@ -27,7 +27,7 @@ public sealed class AwsSnsPublisherRequestTests
             ["honua.severity"] = "Warning",
         };
 
-        var result = await publisher.PublishAsync(TopicArn, "body", "subject", attributes, CancellationToken.None);
+        var result = await publisher.PublishAsync(new SnsMessage { TopicArn = TopicArn, Message = "body", Subject = "subject", Attributes = attributes }, CancellationToken.None);
 
         Assert.True(result.Succeeded);
         var request = Assert.IsType<PublishRequest>(client.Captured);
@@ -43,10 +43,23 @@ public sealed class AwsSnsPublisherRequestTests
         using var client = new CapturingSnsClient();
         using var publisher = new AwsSnsPublisher(client);
 
-        var result = await publisher.PublishAsync(TopicArn, "body", null, [], CancellationToken.None);
+        var result = await publisher.PublishAsync(new SnsMessage { TopicArn = TopicArn, Message = "body" }, CancellationToken.None);
 
         Assert.True(result.Succeeded);
         Assert.Empty(Assert.IsType<PublishRequest>(client.Captured).MessageAttributes);
+    }
+
+    [UnitTest]
+    public async Task PublishAsync_PerProtocolMessage_SendsTheJsonMessageStructure()
+    {
+        using var client = new CapturingSnsClient();
+        using var publisher = new AwsSnsPublisher(client);
+
+        await publisher.PublishAsync(
+            new SnsMessage { TopicArn = TopicArn, Message = "{\"default\":\"text\"}", MessageStructure = "json" },
+            CancellationToken.None);
+
+        Assert.Equal("json", Assert.IsType<PublishRequest>(client.Captured).MessageStructure);
     }
 
     private sealed class CapturingSnsClient() : AmazonSimpleNotificationServiceClient(new AnonymousAWSCredentials(), RegionEndpoint.USEast1)

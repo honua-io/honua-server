@@ -5,6 +5,7 @@ using System.Collections.Immutable;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using Honua.Core.Features.Authorization;
+using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Validation.Abstractions;
@@ -108,6 +109,22 @@ internal sealed class MapTileExportSourceFence(IServiceScopeFactory scopeFactory
             && snapshot.Index.ServicesById.TryGetValue(plan.ResourceId, out var service)
             && MapTileExportLayerResolver.AllPinnedLayersResolve(snapshot, service, descriptor.Layers);
     }
+
+    public async ValueTask<bool> ReadsLiveSourceAsync(TileExportJobPlan plan, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(plan);
+        if (plan.Source is not TileExportMapSourceDescriptor descriptor)
+        {
+            return false;
+        }
+
+        await using var scope = scopeFactory.CreateAsyncScope();
+        var graphProvider = scope.ServiceProvider.GetRequiredService<IMetadataV2GraphProvider>();
+        var snapshot = await graphProvider.GetByRevisionAsync(descriptor.MetadataRevision, cancellationToken).ConfigureAwait(false);
+        return snapshot is null
+            || !snapshot.Index.ServicesById.TryGetValue(plan.ResourceId, out var service)
+            || MapTileExportLayerResolver.AnyPinnedLayerReadsSource(snapshot, service, descriptor.Layers);
+    }
 }
 
 internal static class MapTileExportLayerResolver
@@ -183,6 +200,21 @@ internal static class MapTileExportLayerResolver
         }
 
         return true;
+    }
+
+    // A layer published from a customer's table changes with that table, not with the metadata revision.
+    internal static bool AnyPinnedLayerReadsSource(
+        MetadataV2GraphSnapshot snapshot,
+        MetadataV2Service service,
+        ImmutableArray<TileExportMapLayerSelection> pinnedLayers)
+    {
+        var publicationsByLayerId = ResolvePublicationsByLayerId(snapshot, service);
+        return pinnedLayers.Any(selection =>
+            int.TryParse(selection.LayerId, NumberStyles.None, CultureInfo.InvariantCulture, out var publicLayerId)
+            && publicationsByLayerId.TryGetValue(publicLayerId, out var publication)
+            && snapshot.ResolveResource(publication) is { } resource
+            && snapshot.ResolveStorageBinding(publication) is { } binding
+            && !FeatureStorageMapping.IsServerManagedTable(resource, binding));
     }
 
     private static MetadataV2Layer ResolvePublication(

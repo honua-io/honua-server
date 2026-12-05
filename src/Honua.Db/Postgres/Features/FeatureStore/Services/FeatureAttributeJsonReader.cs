@@ -12,7 +12,7 @@ internal static class FeatureAttributeJsonReader
     internal static void ReadInto(
         string? json,
         Dictionary<string, object?> destination,
-        FeatureAttributeNameCache? names = null)
+        FeatureAttributeReadOptions options = default)
     {
         if (string.IsNullOrWhiteSpace(json))
         {
@@ -23,13 +23,13 @@ internal static class FeatureAttributeJsonReader
         // dictionary and an independently owned JsonElement for each scalar.
         // JSONB already guarantees unique property names; read its object once.
         using var document = JsonDocument.Parse(json);
-        ReadInto(document.RootElement, destination, names);
+        ReadInto(document.RootElement, destination, options);
     }
 
     internal static void ReadInto(
         JsonElement attributes,
         Dictionary<string, object?> destination,
-        FeatureAttributeNameCache? names = null)
+        FeatureAttributeReadOptions options = default)
     {
         if (attributes.ValueKind == JsonValueKind.Null)
         {
@@ -44,13 +44,29 @@ internal static class FeatureAttributeJsonReader
         var index = 0;
         foreach (var property in attributes.EnumerateObject())
         {
-            var name = names is null ? property.Name : names.GetName(property, index);
+            var name = options.Names is null ? property.Name : options.Names.GetName(property, index);
             index++;
             var value = property.Value;
-            destination[name] = value.ValueKind is JsonValueKind.Object or JsonValueKind.Array
-                ? value.Clone() // Nested values outlive this document, as in the original reader.
+            destination[name] = KeepsJsonValue(value, name, options.JsonFields)
+                ? value.Clone() // Kept values outlive this document, as in the original reader.
                 : JsonElementConverter.ConvertToScalar(value);
         }
+    }
+
+    // Converting a JSON field's number to long or double changes its text or rounds it.
+    private static bool KeepsJsonValue(JsonElement value, string name, IReadOnlySet<string>? jsonFields)
+        => value.ValueKind is JsonValueKind.Object or JsonValueKind.Array
+            || (value.ValueKind == JsonValueKind.Number && jsonFields?.Contains(name) == true);
+
+    internal static IReadOnlySet<string>? ToFieldSet(IEnumerable<string>? jsonFields)
+    {
+        if (jsonFields is null)
+        {
+            return null;
+        }
+
+        var fields = new HashSet<string>(jsonFields, StringComparer.OrdinalIgnoreCase);
+        return fields.Count == 0 ? null : fields;
     }
 }
 
@@ -60,17 +76,18 @@ internal sealed class FeatureAttributeReadContext
     private const uint JsonOid = 114;
     private const uint JsonbOid = 3802;
 
-    private readonly FeatureAttributeNameCache? _names;
+    private readonly FeatureAttributeReadOptions _options;
 
-    internal static FeatureAttributeReadContext Uncached { get; } = new(null);
+    internal static FeatureAttributeReadContext Uncached { get; } = new(default(FeatureAttributeReadOptions));
 
-    public FeatureAttributeReadContext() : this(new FeatureAttributeNameCache())
+    public FeatureAttributeReadContext(IEnumerable<string>? jsonFields = null)
+        : this(new FeatureAttributeReadOptions(new FeatureAttributeNameCache(), FeatureAttributeJsonReader.ToFieldSet(jsonFields)))
     {
     }
 
-    private FeatureAttributeReadContext(FeatureAttributeNameCache? names)
+    private FeatureAttributeReadContext(FeatureAttributeReadOptions options)
     {
-        _names = names;
+        _options = options;
     }
 
     // json/jsonb columns are parsed from the UTF-8 bytes Npgsql already holds; GetString would
@@ -88,13 +105,16 @@ internal sealed class FeatureAttributeReadContext
         if (reader.GetDataTypeOID(ordinal) is JsonbOid or JsonOid)
         {
             using var document = reader.GetFieldValue<JsonDocument>(ordinal);
-            FeatureAttributeJsonReader.ReadInto(document.RootElement, destination, _names);
+            FeatureAttributeJsonReader.ReadInto(document.RootElement, destination, _options);
             return;
         }
 
-        FeatureAttributeJsonReader.ReadInto(reader.GetString(ordinal), destination, _names);
+        FeatureAttributeJsonReader.ReadInto(reader.GetString(ordinal), destination, _options);
     }
 }
+
+// Names reuses key strings across rows; JsonFields names the fields whose numbers keep their JSON value.
+internal readonly record struct FeatureAttributeReadOptions(FeatureAttributeNameCache? Names, IReadOnlySet<string>? JsonFields);
 
 // JSONB stores object keys in a fixed order (by length, then bytes), so the rows of one result set
 // present the same names at the same positions. A hit is checked in place and reuses the cached

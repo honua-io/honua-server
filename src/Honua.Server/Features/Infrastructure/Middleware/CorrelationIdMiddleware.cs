@@ -2,15 +2,20 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Diagnostics;
+using Honua.Infrastructure.Monitoring;
 using Honua.ServiceDefaults;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Primitives;
 using Serilog.Context;
 using InfrastructureLog = Honua.Infrastructure.Logging.Log;
 
 namespace Honua.Infrastructure.Middleware;
 
-internal sealed class CorrelationIdMiddleware(RequestDelegate next, ILogger<CorrelationIdMiddleware> logger)
+internal sealed class CorrelationIdMiddleware(
+    RequestDelegate next,
+    ILogger<CorrelationIdMiddleware> logger,
+    IOptionsMonitor<OpsFindingsOptions> findingsOptions)
 {
     private const string CorrelationIdHeader = "X-Correlation-ID";
     private const string CorrelationIdLogProperty = "CorrelationId";
@@ -139,7 +144,7 @@ internal sealed class CorrelationIdMiddleware(RequestDelegate next, ILogger<Corr
     }
 
     // Health probes and the metrics scrape are excluded from the serving histogram, because their volume would dilute the error-budget denominator.
-    private static void RecordServingRequestMetric(HttpContext context, long startTimestamp)
+    private void RecordServingRequestMetric(HttpContext context, long startTimestamp)
     {
         var protocol = RequestTelemetryClassifier.ResolveProtocol(context.Request.Path);
         if (string.IsNullOrWhiteSpace(protocol) ||
@@ -155,6 +160,10 @@ internal sealed class CorrelationIdMiddleware(RequestDelegate next, ILogger<Corr
         // equivalent so gRPC errors count as errors in the histogram and the ops-health reservoir.
         var statusCode = RequestTelemetryClassifier.ResolveServingStatusCode(context, protocol);
         HonuaTelemetry.RecordServingRequest(protocol, operation, statusCode, elapsedMs);
+        if (ServingLatencySampling.Counts(context, findingsOptions.CurrentValue))
+        {
+            HonuaTelemetry.RecordServingLatencySample(protocol, statusCode, elapsedMs);
+        }
     }
 
     private static bool TryGetRouteValue(

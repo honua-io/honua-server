@@ -31,12 +31,7 @@ internal static class AuditContextResolver
                 CanonicalSecurityActor.CanonicalActorClaim);
             if (!string.IsNullOrWhiteSpace(canonicalActor))
             {
-                actorType = string.Equals(
-                    identity.AuthenticationType,
-                    Honua.Infrastructure.Authentication.AuthenticationExtensions.ApiKeyScheme,
-                    StringComparison.OrdinalIgnoreCase)
-                    ? AuditActorType.ApiKey
-                    : AuditActorType.UserId;
+                actorType = ActorTypeFor(identity.AuthenticationType);
                 return canonicalActor;
             }
 
@@ -103,18 +98,20 @@ internal static class AuditContextResolver
                 CanonicalSecurityActor.CanonicalActorClaim))
             && CanonicalSecurityActor.Resolve(principal) is { } actor)
         {
-            var actorType = string.Equals(
-                actor.AuthenticationScheme,
-                Honua.Infrastructure.Authentication.AuthenticationExtensions.ApiKeyScheme,
-                StringComparison.OrdinalIgnoreCase)
-                ? AuditActorType.ApiKey
-                : AuditActorType.UserId;
-            return (actor.ActorId, actorType);
+            return (actor.ActorId, ActorTypeFor(actor.AuthenticationScheme));
         }
 
         var fallbackActor = ResolveActor(context, out var fallbackActorType);
         return (fallbackActor, fallbackActorType);
     }
+
+    public static AuditActorType ActorTypeFor(string? authenticationScheme)
+        => string.Equals(
+            authenticationScheme,
+            Honua.Infrastructure.Authentication.AuthenticationExtensions.ApiKeyScheme,
+            StringComparison.OrdinalIgnoreCase)
+            ? AuditActorType.ApiKey
+            : AuditActorType.UserId;
 
     public static void MarkAuthorizationFailureAudited(HttpContext context)
     {

@@ -16,24 +16,6 @@ PASSWORD_KEYS = ("POSTGRES_PASSWORD", "MINIO_ROOT_PASSWORD", "HONUA_ADMIN_PASSWO
 # Documented sample values that must never be accepted as an install's credentials.
 PUBLISHED_SAMPLE_VALUES = frozenset({"quickstart-admin-password"})
 AUDIT_KEY = "AuditLog__ChainVerification__Key"
-# Protects the data-protection key ring the server keeps in its database.
-KEY_RING_KEY = "HONUA_KEY_RING_SECRET"
-MINIMUM_LENGTH = {KEY_RING_KEY: 43}
-
-
-def require_valid_credential(key, value):
-    if key == AUDIT_KEY:
-        try:
-            valid = len(base64.b64decode(value, validate=True)) >= 32
-        except (binascii.Error, ValueError):
-            valid = False
-        if not valid:
-            raise ValueError(f"{key} must be base64 encoding at least 32 bytes; migrate existing credentials explicitly")
-    elif (len(value) < MINIMUM_LENGTH.get(key, 24)
-          or not re.fullmatch(r"[A-Za-z0-9_-]+", value)
-          or value in PUBLISHED_SAMPLE_VALUES):
-        raise ValueError(f"{key} must contain at least {MINIMUM_LENGTH.get(key, 24)} letters, digits, underscores "
-                         "or hyphens; migrate existing credentials explicitly")
 
 
 def initialize(env_file):
@@ -41,7 +23,7 @@ def initialize(env_file):
     # dotenv settings, and require explicit migration of old placeholder values.
     existing = env_file.read_text() if env_file.exists() else ""
     additions = []
-    for key in (*PASSWORD_KEYS, KEY_RING_KEY, AUDIT_KEY):
+    for key in (*PASSWORD_KEYS, AUDIT_KEY):
         match = re.search(rf"^\s*{key}\s*=\s*(.*?)\s*$", existing, re.MULTILINE)
         value = match.group(1).strip("\"'") if match else None
         supplied = os.environ.get(key)
@@ -49,8 +31,16 @@ def initialize(env_file):
             if value is not None and supplied != value:
                 raise ValueError(f"{key} differs between the environment and the saved env file")
             value = supplied
-        if value is not None:
-            require_valid_credential(key, value)
+        if key == AUDIT_KEY and value is not None:
+            try:
+                valid = len(base64.b64decode(value, validate=True)) >= 32
+            except (binascii.Error, ValueError):
+                valid = False
+            if not valid:
+                raise ValueError(f"{key} must be base64 encoding at least 32 bytes; migrate existing credentials explicitly")
+        elif value is not None and (len(value) < 24 or not re.fullmatch(r"[A-Za-z0-9_-]+", value)
+                                    or value in PUBLISHED_SAMPLE_VALUES):
+            raise ValueError(f"{key} must contain at least 24 letters, digits, underscores or hyphens; migrate existing credentials explicitly")
         if not match:
             if value is None:
                 value = (base64.b64encode(secrets.token_bytes(32)).decode("ascii")

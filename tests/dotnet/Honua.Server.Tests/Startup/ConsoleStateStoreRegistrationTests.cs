@@ -80,6 +80,7 @@ public sealed class ConsoleStateStoreRegistrationTests
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddSingleton<IDataProtectionProvider>(new EphemeralDataProtectionProvider());
+        services.AddSingleton<IExecutionJobSecretProtector>(static provider => new DataProtectionExecutionJobSecrets(provider));
         if (dataSource is not null)
         {
             services.AddSingleton(dataSource);

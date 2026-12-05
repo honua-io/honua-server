@@ -10,6 +10,8 @@ using Honua.Infrastructure.Abstractions;
 using Honua.TestKit.Attributes;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Hosting.Internal;
 using Microsoft.Extensions.Options;
 using NSubstitute;
 
@@ -73,9 +75,16 @@ public sealed class AlertsServiceCollectionExtensionsTests
             values["MultiTenancy:Enabled"] = tenantResolution;
         }
 
+        var services = CreateHostServices();
+        services.AddAlerts(new ConfigurationBuilder().AddInMemoryCollection(values).Build());
+        return services;
+    }
+
+    private static ServiceCollection CreateHostServices()
+    {
         var services = new ServiceCollection();
         services.AddLogging();
-        services.AddAlerts(new ConfigurationBuilder().AddInMemoryCollection(values).Build());
+        services.AddSingleton<IHostEnvironment>(new HostingEnvironment { EnvironmentName = Environments.Production });
         return services;
     }
 
@@ -95,9 +104,8 @@ public sealed class AlertsServiceCollectionExtensionsTests
     public void AddAlerts_WithDefaultConfiguration_LeavesBufferedChannelsUnsupported()
     {
         var configuration = new ConfigurationBuilder().Build();
-        var services = new ServiceCollection();
+        var services = CreateHostServices();
 
-        services.AddLogging();
         services.AddSingleton(Substitute.For<IRealtimeFanoutProvider>());
         services.AddAlerts(configuration);
 

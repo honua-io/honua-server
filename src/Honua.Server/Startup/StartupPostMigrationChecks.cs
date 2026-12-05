@@ -3,16 +3,11 @@
 
 using System.Reflection;
 using Honua.Core.Configuration;
-using Honua.Core.Features.Infrastructure.Health;
 using Honua.Core.Features.Infrastructure.Resilience;
-using Honua.Core.Features.Security.Abstractions;
 using Honua.Infrastructure.Monitoring;
 using Honua.Server.Hosting;
 using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.DataProtection.KeyManagement;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Options;
-using Npgsql;
 
 namespace Honua.Server.Startup;
 
@@ -41,8 +36,6 @@ internal sealed class StartupDegradedArmRequest
     public required string FailureClass { get; init; }
     public required StartupMigrationOwnership MigrationOwnership { get; init; }
     public required Assembly MigrationsAssembly { get; init; }
-    public string? ReasonCode { get; init; }
-    public string? Reason { get; init; }
 }
 
 internal sealed class StartupDegradedFailure
@@ -73,68 +66,12 @@ internal static class StartupPostMigrationChecks
         }
 #endif
 
-        if (!await ValidateStoredConnectionKeyAsync(app, options).ConfigureAwait(false))
-        {
-            return false;
-        }
-
         if (options.KeyRingMode == StartupKeyRingMode.Durable)
         {
             return await ValidateDurableKeyRingAsync(app, options).ConfigureAwait(false);
         }
 
         return true;
-    }
-
-    private static async Task<bool> ValidateStoredConnectionKeyAsync(
-        WebApplication app,
-        StartupPostMigrationOptions options)
-    {
-        if (GatedBootShutdown.IsInProcessTestServer(app))
-        {
-            return true;
-        }
-
-        try
-        {
-            if (await FindStoredConnectionRefusalAsync(app.Services).ConfigureAwait(false) is not { } refusal)
-            {
-                return true;
-            }
-
-            await GatedBootShutdown.StopRefusedHostAsync(app, refusal).ConfigureAwait(false);
-            return false;
-        }
-        catch (Exception ex) when (ex is not OutOfMemoryException and not InvalidOperationException)
-        {
-            var failure = new StartupDegradedFailure { Phase = "stored connection key validation", Error = ex, Options = options };
-            if (TryEnterDegradedStart(app, failure))
-            {
-                return true;
-            }
-
-            throw;
-        }
-    }
-
-    private static async Task<string?> FindStoredConnectionRefusalAsync(IServiceProvider services)
-    {
-        await using var startupScope = services.CreateAsyncScope();
-        if (startupScope.ServiceProvider.GetService<ISecureConnectionRegistry>() is not { } registry)
-        {
-            return null;
-        }
-
-        try
-        {
-            return await StoredConnectionKeyCheck.FindRefusalAsync(
-                registry, startupScope.ServiceProvider.GetService<IConnectionEncryptionService>).ConfigureAwait(false);
-        }
-        catch (PostgresException ex) when (string.Equals(ex.SqlState, "42P01", StringComparison.Ordinal))
-        {
-            // The connection table is created by a migration this host does not own yet: nothing is stored.
-            return null;
-        }
     }
 
 #if HONUA_POSTGIS_ONLY
@@ -174,13 +111,22 @@ internal static class StartupPostMigrationChecks
     }
 #endif
 
-    private static async Task<bool> ValidateDurableKeyRingAsync(
-        WebApplication app,
-        StartupPostMigrationOptions options)
+    private static async Task<bool> ValidateDurableKeyRingAsync(WebApplication app, StartupPostMigrationOptions options)
     {
         try
         {
-            _ = app.Services.GetRequiredService<IOptions<KeyManagementOptions>>().Value;
+            await ManagedSecretStartup.EnsureRingReadyAsync(app.Services, app.Lifetime.ApplicationStopping)
+                .ConfigureAwait(false);
+            return true;
+        }
+        catch (DeferredDatabaseUnavailableException ex) when (TryArmDegradedStart(app, new StartupDegradedArmRequest
+        {
+            Phase = "managed key readiness verification",
+            FailureClass = ex.FailureClass,
+            MigrationOwnership = options.MigrationOwnership,
+            MigrationsAssembly = options.MigrationsAssembly
+        }))
+        {
             return true;
         }
         catch (InvalidOperationException ex) when (!GatedBootShutdown.IsInProcessTestServer(app))
@@ -188,37 +134,7 @@ internal static class StartupPostMigrationChecks
             await GatedBootShutdown.StopRefusedHostAsync(app, ex.Message).ConfigureAwait(false);
             return false;
         }
-        catch (PostgresException ex) when (string.Equals(ex.SqlState, "42P01", StringComparison.Ordinal))
-        {
-            if (TryArmMissingKeyRingTable(app, options))
-            {
-                return true;
-            }
-
-            throw;
-        }
-        catch (Exception ex) when (ex is not OutOfMemoryException and not InvalidOperationException)
-        {
-            var failure = new StartupDegradedFailure { Phase = "key-ring validation", Error = ex, Options = options };
-            if (TryEnterDegradedStart(app, failure))
-            {
-                return true;
-            }
-
-            throw;
-        }
     }
-
-    private static bool TryArmMissingKeyRingTable(WebApplication app, StartupPostMigrationOptions options)
-        => TryArmDegradedStart(app, new StartupDegradedArmRequest
-        {
-            Phase = "key-ring validation",
-            FailureClass = "missing-schema",
-            MigrationOwnership = options.MigrationOwnership,
-            MigrationsAssembly = options.MigrationsAssembly,
-            ReasonCode = ReadinessReasonCodes.SchemaFloor,
-            Reason = "key-ring validation: table 'data_protection_keys' is not yet present"
-        });
 
     private static bool TryEnterDegradedStart(WebApplication app, StartupDegradedFailure failure)
     {
@@ -244,9 +160,7 @@ internal static class StartupPostMigrationChecks
             return false;
         }
 
-        var warning = request.ReasonCode == ReadinessReasonCodes.SchemaFloor
-            ? StartupDatabasePreflight.BuildSchemaFloorWarning(request.FailureClass)
-            : StartupDatabaseResilience.BuildDegradedStartWarning(request.Phase, request.FailureClass);
+        var warning = StartupDatabaseResilience.BuildDegradedStartWarning(request.Phase, request.FailureClass);
         Honua.Infrastructure.Logging.Log.DatabaseStartupDegraded(app.Logger, warning);
 
         var migrationsPending = request.MigrationOwnership == StartupMigrationOwnership.HostManagesMigrations;
@@ -254,9 +168,8 @@ internal static class StartupPostMigrationChecks
         degradedContext.MarkDegraded(
             migrationsPending,
             request.MigrationsAssembly,
-            request.Reason ?? StartupDatabasePreflight.BuildReason(request.Phase, request.FailureClass),
-            schemaGuardPending: !migrationsPending,
-            reasonCode: request.ReasonCode);
+            StartupDatabasePreflight.BuildReason(request.Phase, request.FailureClass),
+            schemaGuardPending: !migrationsPending);
         return true;
     }
 }

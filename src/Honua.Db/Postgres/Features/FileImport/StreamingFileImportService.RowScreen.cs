@@ -17,6 +17,10 @@ internal sealed partial class StreamingFileImportService
     private sealed record RowScreenSource(ImportRequest Request, SupportedFileFormat Format, int SourceSrid)
     {
         public required ImportLimits Limits { get; init; }
+
+        // Source rows skipped before the screen sees a feature (unparseable WKT records, unreadable features)
+        // still occupy rows of the file.
+        public Func<int>? SkippedRows { get; init; }
     }
 
     private readonly record struct RowRejection(GateIssue Issue, string? Field);
@@ -40,17 +44,22 @@ internal sealed partial class StreamingFileImportService
 
         public int Rejected { get; private set; }
 
+        // The source row of the feature Screen yielded last.
+        public int ReleasedRow { get; private set; }
+
         public async IAsyncEnumerable<IFeature> Screen(
             IAsyncEnumerable<IFeature> features,
             [EnumeratorCancellation] CancellationToken cancellationToken = default)
         {
-            var row = 0;
+            var read = 0;
             await foreach (var feature in features.WithCancellation(cancellationToken))
             {
-                foreach (var (held, heldRow) in Hold(feature, ++row))
+                var row = ++read + (source.SkippedRows?.Invoke() ?? 0);
+                foreach (var (held, heldRow) in Hold(feature, row))
                 {
                     if (await PassesAsync(held, heldRow, cancellationToken))
                     {
+                        ReleasedRow = heldRow;
                         yield return held;
                     }
                 }
@@ -60,6 +69,7 @@ internal sealed partial class StreamingFileImportService
             {
                 if (await PassesAsync(held, heldRow, cancellationToken))
                 {
+                    ReleasedRow = heldRow;
                     yield return held;
                 }
             }
@@ -95,7 +105,7 @@ internal sealed partial class StreamingFileImportService
 
         private async ValueTask<bool> PassesAsync(IFeature feature, int row, CancellationToken cancellationToken)
         {
-            if (feature is UnreadableSourceFeature || (CoordinateRejection(feature) ?? ValueRejection(feature)) is not { } rejection)
+            if ((CoordinateRejection(feature) ?? ValueRejection(feature)) is not { } rejection)
             {
                 return true;
             }

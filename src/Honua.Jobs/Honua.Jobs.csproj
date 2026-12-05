@@ -33,6 +33,7 @@
       Honua.Worker.Gdal reuse the substrate without taking a ProjectReference on
       Honua.Server.
     -->
+    <PackageReference Include="Microsoft.AspNetCore.DataProtection" />
     <PackageReference Include="Npgsql" />
   </ItemGroup>
 

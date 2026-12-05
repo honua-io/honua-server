@@ -1,6 +1,8 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Features.Infrastructure.Abstractions;
+
 namespace Honua.Routing.Features.Routing.Domain;
 
 public sealed record NetworkDataset(
@@ -17,7 +19,7 @@ public sealed record NetworkDataset(
     public static NetworkDataset Default { get; } = new(
         DefaultId,
         "Default network dataset",
-        "public.ways",
-        "public.ways_vertices_pgr",
+        RoutingTopologyTables.QualifiedEdges,
+        RoutingTopologyTables.QualifiedVertices,
         4326);
 }

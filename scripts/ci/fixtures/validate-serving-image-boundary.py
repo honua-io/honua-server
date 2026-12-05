@@ -152,13 +152,17 @@ def fake_worker_run(arguments: list[str], **_: object) -> CompletedProcess[str]:
     raise AssertionError(f"unexpected worker smoke command: {arguments}")
 
 
+fixture_connection = "Host=127.0.0.1;Port=5432;Database=worker_fixture"
 with patch.object(MODULE.subprocess, "run", side_effect=fake_worker_run):
-    smoke_violations = MODULE._smoke_worker_entrypoint("worker:fixture", "127.0.0.1:6379")
+    smoke_violations = MODULE._smoke_worker_entrypoint("worker:fixture", fixture_connection)
 
 if smoke_violations:
     raise AssertionError(f"expected clean worker entrypoint smoke, got {smoke_violations}")
 if "--entrypoint" in worker_runs[0]:
     raise AssertionError(f"worker smoke overrode the image entrypoint: {worker_runs[0]}")
+worker_env = [value for flag, value in zip(worker_runs[0], worker_runs[0][1:]) if flag == "--env"]
+assert "DOTNET_ENVIRONMENT=Test" in worker_env
+assert f"ConnectionStrings__DefaultConnection={fixture_connection}" in worker_env
 if worker_runs[0][-1] != "worker:fixture":
     raise AssertionError(f"worker smoke did not launch the requested image: {worker_runs[0]}")
 

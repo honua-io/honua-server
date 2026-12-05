@@ -106,17 +106,6 @@ class QuickstartTests(unittest.TestCase):
             self.assertEqual(1, len(admin))
             self.assertGreaterEqual(len(admin[0]), 24)
 
-    def test_key_ring_secret_is_generated_wired_to_server_and_short_values_refused(self):
-        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {}, clear=True):
-            env_file = Path(directory) / ".env"
-            initialize(env_file)
-            secret = self.render(env_file)["honua"]["environment"]["Operations__SecretChannel__KeyRingSecret"]
-            self.assertRegex(secret, r"^[0-9a-f]{64}$")
-            short = Path(directory) / "short"
-            short.write_text("HONUA_KEY_RING_SECRET=" + "k" * 42 + "\n")
-            with self.assertRaises(ValueError):
-                initialize(short)
-
     def test_admin_key_is_generated_and_the_published_sample_is_refused(self):
         with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {}, clear=True):
             env_file = Path(directory) / ".env"
@@ -185,7 +174,7 @@ class QuickstartTests(unittest.TestCase):
         env = {key: value for key, value in os.environ.items()
                if key not in ("POSTGRES_PASSWORD", "MINIO_ROOT_PASSWORD", "HONUA_ADMIN_PASSWORD", "HONUA_BIND_ADDRESS",
                               "HONUA_CONSOLE_IMAGE", "HONUA_PUBLIC_BASE_URL", "AuditLog__ChainVerification__Key",
-                              "LayerPublishing__MaterializationTimeoutSeconds", "HONUA_KEY_RING_SECRET")}
+                              "LayerPublishing__MaterializationTimeoutSeconds")}
         env["HONUA_ADMIN_PASSWORD"] = os.urandom(32).hex()
         env.update(overrides)
         result = subprocess.run(
