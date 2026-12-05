@@ -31,6 +31,12 @@ internal readonly record struct MvtGeometryEncoding(string Envelope, string Exte
 // rule so a tile that already fits retains its geometry and attributes.
 internal static class MvtTileBudget
 {
+    // A tile denser than the feature cap keeps a sample spread evenly over its features. Object ids follow
+    // import order, not space, so the lowest ids would fill one part of the tile and leave the rest blank.
+    // The id's hash orders the sample independently of import order and is the same on every request.
+    internal static string ThinningOrder(string objectIdExpression)
+        => $"hashint8(({objectIdExpression})::bigint), {objectIdExpression}";
+
     // Map-unit simplification distance for a pass. Full fidelity, and a pass with no
     // simplify scale, return 0 and the caller keeps the geometry it already had.
     // useWebMercatorZoomFloor is true only for the built-in Web Mercator

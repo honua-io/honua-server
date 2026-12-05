@@ -974,7 +974,7 @@ internal sealed partial class FeatureQueryBuilder : IFeatureQueryBuilder
         {
             var limitParam = $"${parameters.Count + 1}";
             parameters.Add(configuredMaxFeatures);
-            sql.Append(CultureInfo.InvariantCulture, $" ORDER BY {DatabaseSchema.ObjectIdColumn} LIMIT {limitParam}");
+            sql.Append(CultureInfo.InvariantCulture, $" ORDER BY {MvtTileBudget.ThinningOrder(DatabaseSchema.ObjectIdColumn)} LIMIT {limitParam}");
         }
 
         sql.Append(@"

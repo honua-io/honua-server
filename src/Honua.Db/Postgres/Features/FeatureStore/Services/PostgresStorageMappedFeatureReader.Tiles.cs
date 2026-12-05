@@ -251,7 +251,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : ITileProvider
         if (req.TileLimits.MaxFeaturesPerTile > 0)
         {
             sql.Append(CultureInfo.InvariantCulture,
-                $" ORDER BY {_primaryKeyColumn} LIMIT {sql.AddParameter(req.TileLimits.MaxFeaturesPerTile)}");
+                $" ORDER BY {MvtTileBudget.ThinningOrder(_primaryKeyColumn)} LIMIT {sql.AddParameter(req.TileLimits.MaxFeaturesPerTile)}");
         }
 
         sql.Append(CultureInfo.InvariantCulture, " ) AS tile");
