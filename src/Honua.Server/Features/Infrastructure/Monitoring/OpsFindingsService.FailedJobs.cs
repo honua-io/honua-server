@@ -38,11 +38,11 @@ internal sealed partial class OpsFindingsService
             .Select(group => FailedJobFinding(group.Key, group.OrderByDescending(job => job.UpdatedAt).ToArray())));
     }
 
-    private static OpsFinding FailedJobFinding(string workload, IReadOnlyList<ExecutionJobRecord> failures)
+    private static OpsFinding FailedJobFinding(string workload, ExecutionJobRecord[] failures)
     {
         var latest = failures[0];
         var subject = new OpsFindingSubject { WorkloadId = workload };
-        var runs = failures.Count == 1 ? "One run" : $"{failures.Count} runs";
+        var runs = failures.Length == 1 ? "One run" : $"{failures.Length} runs";
         var reason = string.IsNullOrWhiteSpace(latest.ErrorMessage) ? "" : $" The latest failure: {latest.ErrorMessage}";
         return new OpsFinding
         {
