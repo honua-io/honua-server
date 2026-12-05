@@ -327,13 +327,14 @@ public sealed class PostgresRasterImportServiceTests(PostgresFixture fixture)
     }
 
     [IntegrationTest]
-    public async Task FindDisabledGdalDriversAsync_WithOnlyGeoTiffEnabled_NamesPngAndJpeg()
+    public async Task FindDisabledGdalDriversAsync_NamesOnlyDriversMissingFromTheSetting()
     {
         await using var restricted = CreateDataSourceWithGdalDrivers(PostgresRasterGdalDriverProbe.GeoTiff);
+        await using var enableAll = CreateDataSourceWithGdalDrivers("ENABLE_ALL");
 
         var restrictedDrivers = await new PostgresRasterStorageAvailability(new FixtureConnectionProvider(restricted))
             .FindDisabledGdalDriversAsync(CancellationToken.None);
-        var enabledDrivers = await new PostgresRasterStorageAvailability(new FixtureConnectionProvider(fixture.DataSource))
+        var enabledDrivers = await new PostgresRasterStorageAvailability(new FixtureConnectionProvider(enableAll))
             .FindDisabledGdalDriversAsync(CancellationToken.None);
 
         restrictedDrivers.Should().Equal(PostgresRasterGdalDriverProbe.Png, PostgresRasterGdalDriverProbe.Jpeg);
