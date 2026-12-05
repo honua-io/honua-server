@@ -15,6 +15,9 @@ namespace Honua.Server.Tests.Hosting;
 public sealed class ConfigurationValidationRefusalExitTests
 {
     private const string LoopbackDatabase = "Host=127.0.0.1;Port=5432;Database=honua;Username=honua;Password=unused";
+    private const string KeyRingProvider = "Operations__SecretChannel__KeyRingProvider";
+    private const string RingKey = "Operations__SecretChannel__AwsKmsKeyArn";
+    private const string ConnectionKey = "Operations__SecretChannel__AwsKmsConnectionKeyArn";
 
     private static readonly string[] InheritedKeysToRemove =
     [
@@ -46,22 +49,26 @@ public sealed class ConfigurationValidationRefusalExitTests
         run.Output.Should().NotContain("Now listening on:");
     }
 
-    [IntegrationTheory]
+    [IntegrationTest]
     [Operation(Operations.ContractTesting)]
-    [InlineData(false, "KeyRingProvider' must select AwsKms or VaultTransit")]
-    [InlineData(true, "require distinct managed wrapping keys")]
-    public async Task Production_InvalidManagedKeyCustody_RefusesBoot(bool reuseRingKey, string expectedError)
-    {
-        const string provider = "Operations__SecretChannel__KeyRingProvider";
-        const string ring = "Operations__SecretChannel__AwsKmsKeyArn";
-        const string connections = "Operations__SecretChannel__AwsKmsConnectionKeyArn";
-        var start = RefusedBootRun.ProductionServer(LoopbackDatabase, [.. InheritedKeysToRemove, provider, ring, connections]);
-        if (reuseRingKey)
-        {
-            RefusedBootRun.ConfigureManagedKeys(start);
-            start.Environment[connections] = start.Environment[ring];
-        }
+    public Task Production_MissingManagedKeyProvider_RefusesBoot()
+        => AssertCustodyRefusalAsync(CustodyServerStart(), "KeyRingProvider' must select AwsKms or VaultTransit");
 
+    [IntegrationTest]
+    [Operation(Operations.ContractTesting)]
+    public Task Production_ReusedManagedWrappingKey_RefusesBoot()
+    {
+        var start = CustodyServerStart();
+        RefusedBootRun.ConfigureManagedKeys(start);
+        start.Environment[ConnectionKey] = start.Environment[RingKey];
+        return AssertCustodyRefusalAsync(start, "require distinct managed wrapping keys");
+    }
+
+    private static ProcessStartInfo CustodyServerStart()
+        => RefusedBootRun.ProductionServer(LoopbackDatabase, [.. InheritedKeysToRemove, KeyRingProvider, RingKey, ConnectionKey]);
+
+    private static async Task AssertCustodyRefusalAsync(ProcessStartInfo start, string expectedError)
+    {
         var run = await RefusedBootRun.RunAsync(start, TimeSpan.FromMinutes(1));
 
         Assert.True(run.Exited, run.Tail);

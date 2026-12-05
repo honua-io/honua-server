@@ -552,7 +552,7 @@ public sealed record ExecutionJobDefinition
 
 public sealed record ExecutionJobRecord : Honua.Core.Serialization.ExtensibleJsonRecord
 {
-    /// <summary>Identifies the store that supplied this record on the current read.</summary>
+    // Identifies the store that supplied this record on the current read.
     [System.Text.Json.Serialization.JsonIgnore]
     public string? ReadStore { get; init; }
 

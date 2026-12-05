@@ -156,16 +156,7 @@ public sealed class AiAdmissionControlHostTests
         try
         {
             await fixture.InitializeAsync();
-            // Apply the exact additive migration to this fixture schema even when the shared
-            // test template predates this component. No manually mirrored test table contract.
-            var assembly = typeof(AiAdmissionControlExecutor).Assembly;
-            var resource = assembly.GetManifestResourceNames().Single(name => name.EndsWith("140_CreateAiExecutionAdmission.sql", StringComparison.Ordinal));
-            await using var stream = assembly.GetManifestResourceStream(resource)!;
-            using var reader = new StreamReader(stream);
-            var sql = (await reader.ReadToEndAsync()).Replace("$HonuaSchema$", $"\"{fixture.CurrentSchema}\"", StringComparison.Ordinal);
-            await using var connection = await fixture.Postgres.DataSource.OpenConnectionAsync();
-            await using var command = new NpgsqlCommand(sql, connection);
-            await command.ExecuteNonQueryAsync();
+            await ApplyAdmissionMigrationAsync(fixture);
             return fixture;
         }
         catch
@@ -173,6 +164,19 @@ public sealed class AiAdmissionControlHostTests
             await fixture.DisposeAsync();
             throw;
         }
+    }
+
+    private static async Task ApplyAdmissionMigrationAsync(WebAppFixture fixture)
+    {
+        // The shared test template may predate this migration.
+        var assembly = typeof(AiAdmissionControlExecutor).Assembly;
+        var resource = assembly.GetManifestResourceNames().Single(name => name.EndsWith("140_CreateAiExecutionAdmission.sql", StringComparison.Ordinal));
+        await using var stream = assembly.GetManifestResourceStream(resource)!;
+        using var reader = new StreamReader(stream);
+        var sql = (await reader.ReadToEndAsync()).Replace("$HonuaSchema$", $"\"{fixture.CurrentSchema}\"", StringComparison.Ordinal);
+        await using var connection = await fixture.Postgres.DataSource.OpenConnectionAsync();
+        await using var command = new NpgsqlCommand(sql, connection);
+        await command.ExecuteNonQueryAsync();
     }
 
     private static HttpClient Admin(WebAppFixture fixture)

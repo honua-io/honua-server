@@ -13,6 +13,33 @@ public sealed partial class LocalSubstrateMigrateOnlyTests
     private static async Task<ServerRun> RunServerProcessAsync(
         string connectionString, IReadOnlyDictionary<string, string>? custodyEnvironment = null)
     {
+        using var process = new Process { StartInfo = CreateServerProcessStart(connectionString, custodyEnvironment) };
+        process.Start().Should().BeTrue();
+        var stdoutTask = process.StandardOutput.ReadToEndAsync();
+        var stderrTask = process.StandardError.ReadToEndAsync();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(8));
+        try
+        {
+            await process.WaitForExitAsync(timeout.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            process.Kill(entireProcessTree: true);
+            throw new TimeoutException("The migrate-only process did not exit: " + await stderrTask);
+        }
+
+        var stdout = await stdoutTask;
+        var stderr = await stderrTask;
+        var lines = stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        lines.Should().ContainSingle("standard output carries only the summary. stdout:{0}{1}{0}stderr:{0}{2}",
+            Environment.NewLine, stdout, stderr.Length <= 4000 ? stderr : stderr[^4000..]);
+        using var document = JsonDocument.Parse(lines[0]);
+        return new ServerRun(process.ExitCode, document.RootElement.Clone(), stderr);
+    }
+
+    private static ProcessStartInfo CreateServerProcessStart(
+        string connectionString, IReadOnlyDictionary<string, string>? custodyEnvironment)
+    {
         var serverDirectory = AppContext.BaseDirectory;
         var serverAssembly = Path.Join(serverDirectory, "Honua.Server.dll");
         File.Exists(serverAssembly).Should().BeTrue("the test output carries the server runtime ({0})", serverDirectory);
@@ -45,28 +72,7 @@ public sealed partial class LocalSubstrateMigrateOnlyTests
             }
         }
 
-        using var process = new Process { StartInfo = start };
-        process.Start().Should().BeTrue();
-        var stdoutTask = process.StandardOutput.ReadToEndAsync();
-        var stderrTask = process.StandardError.ReadToEndAsync();
-        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(8));
-        try
-        {
-            await process.WaitForExitAsync(timeout.Token);
-        }
-        catch (OperationCanceledException)
-        {
-            process.Kill(entireProcessTree: true);
-            throw new TimeoutException("The migrate-only process did not exit: " + await stderrTask);
-        }
-
-        var stdout = await stdoutTask;
-        var stderr = await stderrTask;
-        var lines = stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        lines.Should().ContainSingle("standard output carries only the summary. stdout:{0}{1}{0}stderr:{0}{2}",
-            Environment.NewLine, stdout, stderr.Length <= 4000 ? stderr : stderr[^4000..]);
-        using var document = JsonDocument.Parse(lines[0]);
-        return new ServerRun(process.ExitCode, document.RootElement.Clone(), stderr);
+        return start;
     }
 
     private static bool IsInheritedHonuaSetting(string key)

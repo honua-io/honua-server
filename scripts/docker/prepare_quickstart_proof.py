@@ -47,6 +47,25 @@ def select_candidate(expected_source: str | None = None) -> tuple[dict, str]:
     raise CandidateArchiveUnavailable(f"No successful official candidate run has an available quickstart archive{scope}")
 
 
+def prepare_candidate(output: Path, run: dict, name: str) -> None:
+    output.mkdir(parents=True)
+    print(f"Selected official candidate run {run['id']} at {run['head_sha']}: {name}", flush=True)
+    download = output / "published"
+    github("run", "download", str(run["id"]), "--repo", REPOSITORY, "--name", name, "--dir", str(download))
+    archive = download / "honua-compose-quickstart.tar.gz"
+    unpack(archive, download / "contents")
+    published_digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+    source = run["head_sha"]
+    for path in (archive, archive.with_name(archive.name + ".sha256")):
+        path.rename(output / path.name)
+    payload = json.loads(github("api", f"repos/{REPOSITORY}/contents/docs/get-started/quickstart.md?ref={source}"))
+    document = base64.b64decode(payload["content"], validate=False)
+    (output / "quickstart.md").write_bytes(document)
+    metadata = {"packageKind": "candidate", "packageSourceSha": source, "serverSourceSha": source,
+                "publishedRunId": run["id"], "publishedArchiveSha256": published_digest, "archiveSha256": published_digest}
+    (output / "input.json").write_text(json.dumps(metadata, indent=2) + "\n")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
@@ -70,26 +89,10 @@ def main() -> None:
         with args.github_output.open("a") as stream:
             stream.write("available=false\n")
         return
-    args.output.mkdir(parents=True)
-    print(f"Selected official candidate run {run['id']} at {run['head_sha']}: {name}", flush=True)
-    download = args.output / "published"
-    github("run", "download", str(run["id"]), "--repo", REPOSITORY, "--name", name, "--dir", str(download))
-    archive = download / "honua-compose-quickstart.tar.gz"
-    unpack(archive, download / "contents")
-    published_digest = hashlib.sha256(archive.read_bytes()).hexdigest()
-    source = run["head_sha"]
-    for path in (archive, archive.with_name(archive.name + ".sha256")):
-        path.rename(args.output / path.name)
-    payload = json.loads(github("api", f"repos/{REPOSITORY}/contents/docs/get-started/quickstart.md?ref={source}"))
-    document = base64.b64decode(payload["content"], validate=False)
-    (args.output / "quickstart.md").write_bytes(document)
-    metadata = {"packageKind": "candidate", "packageSourceSha": source, "serverSourceSha": source,
-                "publishedRunId": run["id"], "publishedArchiveSha256": published_digest, "archiveSha256": published_digest}
-    (args.output / "input.json").write_text(json.dumps(metadata, indent=2) + "\n")
+    prepare_candidate(args.output, run, name)
     if args.github_output:
         with args.github_output.open("a") as stream:
             stream.write("available=true\n")
-
 
 
 if __name__ == "__main__":

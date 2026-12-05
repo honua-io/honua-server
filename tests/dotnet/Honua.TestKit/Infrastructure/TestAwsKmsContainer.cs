@@ -14,18 +14,18 @@ internal sealed class TestAwsKmsContainer : IAsyncDisposable
     private const string Credential = "test";
     private const int Port = 4566;
     private readonly IContainer _container;
+    private readonly KeyArns _keys;
 
-    private TestAwsKmsContainer(IContainer container, string endpoint, string ringKeyArn, string? connectionKeyArn)
+    private TestAwsKmsContainer(IContainer container, string endpoint, KeyArns keys)
     {
         _container = container;
         Endpoint = endpoint;
-        RingKeyArn = ringKeyArn;
-        ConnectionKeyArn = connectionKeyArn;
+        _keys = keys;
     }
 
     private string Endpoint { get; }
-    private string RingKeyArn { get; }
-    private string? ConnectionKeyArn { get; }
+
+    private sealed record KeyArns(string Ring, string? Connections);
 
     public IReadOnlyDictionary<string, string> Environment
     {
@@ -38,11 +38,11 @@ internal sealed class TestAwsKmsContainer : IAsyncDisposable
                 ["AWS_SECRET_ACCESS_KEY"] = Credential,
                 ["AWS_ENDPOINT_URL_KMS"] = Endpoint,
                 ["Operations__SecretChannel__KeyRingProvider"] = "AwsKms",
-                ["Operations__SecretChannel__AwsKmsKeyArn"] = RingKeyArn,
+                ["Operations__SecretChannel__AwsKmsKeyArn"] = _keys.Ring,
             };
-            if (ConnectionKeyArn is not null)
+            if (_keys.Connections is { } connectionKeyArn)
             {
-                environment.Add("Operations__SecretChannel__AwsKmsConnectionKeyArn", ConnectionKeyArn);
+                environment.Add("Operations__SecretChannel__AwsKmsConnectionKeyArn", connectionKeyArn);
             }
 
             return environment;
@@ -82,7 +82,7 @@ internal sealed class TestAwsKmsContainer : IAsyncDisposable
             var endpoint = network is null
                 ? $"http://{container.Hostname}:{container.GetMappedPublicPort(Port)}"
                 : $"http://{container.Name.TrimStart('/')}:{Port}";
-            return new TestAwsKmsContainer(container, endpoint, ringKeyArn, connectionKeyArn);
+            return new TestAwsKmsContainer(container, endpoint, new KeyArns(ringKeyArn, connectionKeyArn));
         }
         catch
         {
@@ -128,7 +128,7 @@ internal sealed class TestAwsKmsContainer : IAsyncDisposable
                     trap 'rm -f "$1"' EXIT
                     awslocal kms encrypt --key-id "$2" --plaintext "fileb://$1" \
                         --encryption-context "HonuaPurpose=$3" --query CiphertextBlob --output text
-                    """, "encrypt", input, kms.RingKeyArn, context.Purpose,
+                    """, "encrypt", input, kms._keys.Ring, context.Purpose,
                 ], cancellationToken);
             return Convert.FromBase64String(ciphertext);
         }
