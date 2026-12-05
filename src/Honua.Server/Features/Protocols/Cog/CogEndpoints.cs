@@ -123,18 +123,16 @@ internal static class CogEndpoints
             return layerProblem;
         }
 
+        var registrationRequest = ToRegistrationRequest(request);
+        if (await FindUnservableSourceProblemAsync(context, registrationRequest).ConfigureAwait(false) is { } sourceProblem)
+        {
+            return sourceProblem;
+        }
+
         CogRegistration registration;
         try
         {
-            registration = await store.RegisterAsync(new CogRegistrationRequest
-            {
-                LayerId = request.LayerId,
-                Name = request.Name,
-                Description = request.Description,
-                Provider = request.Provider,
-                Bucket = request.Bucket,
-                ObjectKey = request.ObjectKey
-            }, cancellationToken);
+            registration = await store.RegisterAsync(registrationRequest, cancellationToken);
         }
         catch (InvalidOperationException ex) when (ex.InnerException is not null &&
             ex.Message.Contains("already registered", StringComparison.Ordinal))
@@ -147,6 +145,31 @@ internal static class CogEndpoints
             providerName, registration.Bucket, registration.ObjectKey);
 
         return Results.Json(ToResponse(registration), CogJsonContext.Default.CogRegistrationResponse, statusCode: 201);
+    }
+
+    private static CogRegistrationRequest ToRegistrationRequest(RegisterCogRequest request) => new()
+    {
+        LayerId = request.LayerId,
+        Name = request.Name,
+        Description = request.Description,
+        Provider = request.Provider,
+        Bucket = request.Bucket,
+        ObjectKey = request.ObjectKey
+    };
+
+    private static async Task<IResult?> FindUnservableSourceProblemAsync(
+        HttpContext context,
+        CogRegistrationRequest registrationRequest)
+    {
+        var sourceCheck = context.RequestServices.GetRequiredService<CogRegistrationSourceCheck>();
+        if (await sourceCheck.FindUnservableSourceAsync(registrationRequest, context.RequestAborted).ConfigureAwait(false) is not { } unservable)
+        {
+            return null;
+        }
+
+        return await context.RequestServices.GetRequiredService<CogUnsupportedProblemWriter>()
+            .CreateAsync(context, unservable, StatusCodes.Status422UnprocessableEntity)
+            .ConfigureAwait(false);
     }
 
     private static async Task<IResult> HandleList(HttpContext context, int? layerId = null)

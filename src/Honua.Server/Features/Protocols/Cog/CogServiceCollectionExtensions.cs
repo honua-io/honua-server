@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Features.Authorization.Abstractions;
+using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.Geoprocessing.Abstractions;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Licensing.Abstractions;
@@ -50,6 +51,11 @@ internal static class CogServiceCollectionExtensions
 
     private static void AddCogTileServing(IServiceCollection services)
     {
+        services.AddSingleton(sp => new CogUnsupportedProblemWriter(sp.GetService<IExecutionJobDefinitionRegistry>()));
+        services.AddScoped(sp => new CogRegistrationSourceCheck(
+            sp.GetServices<ICloudRangeReader>(),
+            sp.GetRequiredService<ICogMetadataReader>(),
+            sp.GetRequiredService<ILogger<CogRegistrationSourceCheck>>()));
         services.AddScoped(sp => new CogTileResolver(new CogTileResolverDependencies
         {
             RangeReaders = sp.GetServices<ICloudRangeReader>(),
@@ -67,6 +73,7 @@ internal static class CogServiceCollectionExtensions
             Resolver = sp.GetRequiredService<CogTileResolver>(),
             GraphProvider = sp.GetRequiredService<IMetadataV2GraphProvider>(),
             LayerAccessAuthorizer = sp.GetRequiredService<ILayerAccessAuthorizer>(),
+            ProblemWriter = sp.GetRequiredService<CogUnsupportedProblemWriter>(),
             LicenseEntitlementService = sp.GetService<ILicenseEntitlementService>()
         }));
     }

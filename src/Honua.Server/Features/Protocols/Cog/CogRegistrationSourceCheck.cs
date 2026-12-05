@@ -1,0 +1,75 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using Honua.Core.Features.Infrastructure.Abstractions;
+using Honua.Core.Features.Raster.Abstractions;
+using Honua.Core.Features.Raster.CogParser;
+using Honua.Core.Features.Raster.Domain;
+
+namespace Honua.Server.Features.Protocols.Cog;
+
+// Reads the COG header at registration so a source that can never be served directly (wrong CRS,
+// untiled, unsupported codec) is refused with its reason instead of registering and then failing
+// every tile. A source that cannot be read yet is registered unscanned, as before.
+internal sealed class CogRegistrationSourceCheck(
+    IEnumerable<ICloudRangeReader> rangeReaders,
+    ICogMetadataReader metadataReader,
+    ILogger<CogRegistrationSourceCheck> logger)
+{
+    public async Task<CogSupportEvaluation?> FindUnservableSourceAsync(
+        CogRegistrationRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (await TryReadMetadataAsync(request, cancellationToken).ConfigureAwait(false) is not { } metadata)
+        {
+            return null;
+        }
+
+        var evaluation = CogSupportMatrix.EvaluateSource(metadata);
+        if (evaluation.IsSupported)
+        {
+            return null;
+        }
+
+        CogLog.RegistrationRefused(logger, request.LayerId, evaluation.Code);
+        return evaluation;
+    }
+
+    private async Task<CogMetadata?> TryReadMetadataAsync(
+        CogRegistrationRequest request,
+        CancellationToken cancellationToken)
+    {
+        var reader = rangeReaders.FirstOrDefault(candidate => candidate.Provider == request.Provider);
+        if (reader is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            var objectMetadata = await reader.GetObjectMetadataAsync(request.Bucket, request.ObjectKey, cancellationToken)
+                .ConfigureAwait(false);
+            if (objectMetadata.SizeBytes <= 0 || string.IsNullOrWhiteSpace(objectMetadata.ETag))
+            {
+                return null;
+            }
+
+            return await metadataReader.ReadMetadataAsync(
+                new CogPinnedRangeReader(reader, objectMetadata.ETag),
+                request.Bucket,
+                request.ObjectKey,
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        // Intentional catch-all: an unreadable source keeps the unscanned registration path; the
+        // refresh endpoint and the tile path report read failures.
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            CogLog.RegistrationSourceUnreadable(logger, ex, request.LayerId);
+            return null;
+        }
+    }
+}

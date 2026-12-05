@@ -92,6 +92,24 @@ public sealed class CogSupportMatrixTests
     }
 
     [UnitTest]
+    public void EvaluateSource_UtmCrs_RefusesWithSelfServeRemedy()
+    {
+        var evaluation = CogSupportMatrix.EvaluateSource(CreateBaseMetadata() with { Srid = 32610 });
+
+        evaluation.Code.Should().Be("COG_UNSUPPORTED_CRS");
+        evaluation.Reason.Should().Contain("EPSG:32610").And.Contain("gdalwarp").And.NotContain("durable GDAL");
+    }
+
+    [UnitTest]
+    public void EvaluateSource_JpegCompressedWebMercator_IsServableWhateverTheRequestedFormat()
+    {
+        var metadata = CreateBaseMetadata() with { Compression = "JPEG", BandCount = 3, PhotometricInterpretation = 2 };
+
+        CogSupportMatrix.EvaluateSource(metadata).IsSupported.Should().BeTrue();
+        CogSupportMatrix.Evaluate(metadata, CogTileOutputFormat.Png).IsSupported.Should().BeFalse();
+    }
+
+    [UnitTest]
     public void EvaluateTileMatrixSet_NonWebMercator_FailsClosedWithPromotionHint()
     {
         CogSupportMatrix.EvaluateTileMatrixSet("WebMercatorQuad").IsSupported.Should().BeTrue();

@@ -129,6 +129,16 @@ public static class CogSupportMatrix
             ?? EvaluateFormatCompatibility(metadata, format);
     }
 
+    // Whether any tile of the source can be served directly, whatever format a request asks for.
+    public static CogSupportEvaluation EvaluateSource(CogMetadata metadata)
+    {
+        ArgumentNullException.ThrowIfNull(metadata);
+
+        return EvaluateContainerStructure(metadata)
+            ?? EvaluateCodecAndLayout(metadata)
+            ?? Supported();
+    }
+
     private static CogSupportEvaluation? EvaluateContainerStructure(CogMetadata metadata)
     {
         if (metadata.TileWidth <= 0 || metadata.TileHeight <= 0 || metadata.OverviewLevels.Length == 0)
@@ -144,7 +154,9 @@ public static class CogSupportMatrix
             return Unsupported(
                 CogSupportDisposition.UnsupportedCrs,
                 "COG_UNSUPPORTED_CRS",
-                $"Managed COG direct tile serving requires EPSG:3857 (found EPSG:{metadata.Srid}). Reproject via durable GDAL geoprocessing.");
+                $"Managed COG tile serving requires EPSG:3857 on the WebMercatorQuad grid (found EPSG:{metadata.Srid}). " +
+                "Reproject the file before registering it, for example with gdalwarp -t_srs EPSG:3857 and " +
+                "gdal_translate -of COG -co TILING_SCHEME=GoogleMapsCompatible, or import it as a GeoTIFF raster instead.");
         }
 
         return null;
@@ -199,7 +211,7 @@ public static class CogSupportMatrix
         return Unsupported(
             CogSupportDisposition.UnsupportedOutputFormat,
             "COG_UNSUPPORTED_OUTPUT_FORMAT",
-            $"Pixel layout ({metadata.PixelType}, {metadata.BandCount} band(s), photometric {metadata.PhotometricInterpretation}) cannot be directly encoded as {format}. Request GeoTIFF or promote to durable GDAL rendering.");
+            $"Pixel layout ({metadata.PixelType}, {metadata.BandCount} band(s), photometric {metadata.PhotometricInterpretation}) cannot be directly encoded as {format}. Request GeoTIFF instead.");
     }
 
     private static CogSupportEvaluation EvaluateJpegCompatibility(CogMetadata metadata, CogTileOutputFormat format)
@@ -220,7 +232,7 @@ public static class CogSupportMatrix
             return Unsupported(
                 CogSupportDisposition.UnsupportedOutputFormat,
                 "COG_JPEG_TRANSCODE_UNSUPPORTED",
-                "JPEG-compressed COGs are served directly as jpg without transcoding. Request .jpg or promote to durable GDAL rendering.");
+                "JPEG-compressed COGs are served directly as jpg without transcoding. Request .jpg instead.");
         }
 
         return Supported();

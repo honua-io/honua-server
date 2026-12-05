@@ -5,8 +5,12 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using FluentAssertions;
+using Honua.Core.Features.Infrastructure.Abstractions;
+using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Raster.Abstractions;
+using Honua.Core.Features.Raster.Domain;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
@@ -14,6 +18,7 @@ using Honua.TestKit.Extensions;
 using Honua.TestKit.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Protocols.Cog;
 
@@ -53,7 +58,59 @@ public class CogEndpointTests : IAsyncLifetime
             services.RemoveAll<IMetadataV2GraphStore>();
             services.AddSingleton<IMetadataV2GraphProvider>(graph);
             services.AddSingleton<IMetadataV2GraphStore>(graph);
+            services.RemoveAll<ICloudRangeReader>();
+            services.AddSingleton(CreateRangeReaderWithUtmObject());
+            services.RemoveAll<ICogMetadataReader>();
+            services.AddSingleton(CreateMetadataReaderWithUtmObject());
         });
+    }
+
+    private const string UtmObjectKey = "utm-drone.tif";
+
+    // Only the UTM object has readable metadata; every other object stays unscanned at registration.
+    private static ICloudRangeReader CreateRangeReaderWithUtmObject()
+    {
+        var reader = Substitute.For<ICloudRangeReader>();
+        reader.Provider.Returns(CloudStorageProvider.AwsS3);
+        reader.GetObjectMetadataAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(new CloudObjectMetadata { SizeBytes = 0 });
+        reader.GetObjectMetadataAsync("test-bucket", UtmObjectKey, Arg.Any<CancellationToken>())
+            .Returns(new CloudObjectMetadata { SizeBytes = 4096, ETag = "utm-etag" });
+        return reader;
+    }
+
+    private static ICogMetadataReader CreateMetadataReaderWithUtmObject()
+    {
+        var metadataReader = Substitute.For<ICogMetadataReader>();
+        metadataReader.ReadMetadataAsync(Arg.Any<ICloudRangeReader>(), "test-bucket", UtmObjectKey, Arg.Any<CancellationToken>())
+            .Returns(new CogMetadata(
+                Width: 512,
+                Height: 512,
+                BandCount: 3,
+                PixelType: "uint8",
+                Srid: 32610,
+                Compression: "DEFLATE",
+                TileWidth: 256,
+                TileHeight: 256,
+                OverviewLevels: [new CogOverviewLevel(0, 512, 512, 8, [64, 128, 192, 256], [64, 64, 64, 64])],
+                Extent: new RasterExtent { XMin = 500000, YMin = 4100000, XMax = 500512, YMax = 4100512, Srid = 32610 },
+                PhotometricInterpretation: 2));
+        return metadataReader;
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/cloud-rasters")]
+    public async Task RegisterCog_UtmSourceOnManagedOnlyInstall_Returns422WithoutGdalRemedy()
+    {
+        using var response = await RegisterObjectAsync(layerId: 1, UtmObjectKey);
+
+        response.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
+        using var problem = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        problem.RootElement.GetProperty("code").GetString().Should().Be("COG_UNSUPPORTED_CRS");
+        problem.RootElement.GetProperty("detail").GetString().Should().Contain("EPSG:32610");
+        problem.RootElement.TryGetProperty("promotion", out _).Should().BeFalse(
+            "a managed-only install has no native worker to run the GDAL promotion");
+        (await ListStoredRegistrationsAsync(1)).Should().NotContain(registration => registration.ObjectKey == UtmObjectKey);
     }
 
     public async Task InitializeAsync()

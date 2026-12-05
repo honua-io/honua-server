@@ -80,6 +80,18 @@ internal static partial class CogLog
     public static partial void UndecodableJpegTile(ILogger logger, long registrationId, int level, int row, int col);
 
     [LoggerMessage(
+        EventId = 7927,
+        Level = LogLevel.Warning,
+        Message = "Refused COG registration for layer {LayerId}: {Code}")]
+    public static partial void RegistrationRefused(ILogger logger, int layerId, string code);
+
+    [LoggerMessage(
+        EventId = 7928,
+        Level = LogLevel.Warning,
+        Message = "COG registration for layer {LayerId} could not read the source metadata; it is registered unscanned")]
+    public static partial void RegistrationSourceUnreadable(ILogger logger, Exception ex, int layerId);
+
+    [LoggerMessage(
         EventId = 7911,
         Level = LogLevel.Information,
         Message = "Resolved COG {RegistrationId} for GP from a {ObjectSize}-byte object using {RangeCount} ETag-conditional header ranges ({RequestedBytes} bytes requested, {ReceivedBytes} bytes received); no pixel payload was materialized")]
