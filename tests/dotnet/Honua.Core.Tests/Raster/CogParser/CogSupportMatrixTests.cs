@@ -92,6 +92,53 @@ public sealed class CogSupportMatrixTests
     }
 
     [UnitTest]
+    public void EvaluateSource_UtmCrs_RefusesWithSelfServeRemedy()
+    {
+        var evaluation = CogSupportMatrix.EvaluateSource(CreateBaseMetadata() with { Srid = 32610 });
+
+        evaluation.Code.Should().Be("COG_UNSUPPORTED_CRS");
+        evaluation.Reason.Should().Contain("EPSG:32610").And.Contain("gdalwarp").And.NotContain("durable GDAL");
+    }
+
+    [UnitTest]
+    public void EvaluateSource_JpegCompressedWebMercator_IsServableWhateverTheRequestedFormat()
+    {
+        var metadata = CreateBaseMetadata() with { Compression = "JPEG", BandCount = 3, PhotometricInterpretation = 2 };
+
+        CogSupportMatrix.EvaluateSource(metadata).IsSupported.Should().BeTrue();
+        CogSupportMatrix.Evaluate(metadata, CogTileOutputFormat.Png).IsSupported.Should().BeFalse();
+    }
+
+    [UnitTest]
+    public void EvaluateSource_OffGridWebMercator_RefusesAsMisaligned()
+    {
+        const double halfTile = 20037508.342789244;
+        var aligned = CreateBaseMetadata() with
+        {
+            Width = 512,
+            Height = 512,
+            OverviewLevels = [new CogOverviewLevel(0, 512, 512, 8, [64, 128, 192, 256], [64, 64, 64, 64])],
+        };
+        var shifted = aligned with
+        {
+            Extent = aligned.Extent with { XMin = aligned.Extent.XMin + (halfTile / 2), XMax = aligned.Extent.XMax + (halfTile / 2) },
+        };
+
+        CogSupportMatrix.EvaluateSource(aligned).IsSupported.Should().BeTrue();
+        var refusal = CogSupportMatrix.EvaluateSource(shifted);
+        refusal.Disposition.Should().Be(CogSupportDisposition.MisalignedGrid);
+        refusal.Code.Should().Be("COG_MISALIGNED_GRID");
+    }
+
+    [UnitTest]
+    public void EvaluateSource_FourBandJpeg_RefusesTheLayout()
+    {
+        var metadata = CreateBaseMetadata() with { Compression = "JPEG", BandCount = 4, PhotometricInterpretation = 5 };
+
+        CogSupportMatrix.EvaluateSource(metadata).Code.Should().Be("COG_UNSUPPORTED_JPEG_LAYOUT");
+    }
+
+    [UnitTest]
     public void EvaluateTileMatrixSet_NonWebMercator_FailsClosedWithPromotionHint()
     {
         CogSupportMatrix.EvaluateTileMatrixSet("WebMercatorQuad").IsSupported.Should().BeTrue();

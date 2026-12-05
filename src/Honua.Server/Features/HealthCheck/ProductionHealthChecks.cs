@@ -17,6 +17,7 @@ namespace Honua.Server.Features.HealthCheck;
 internal static class ProductionHealthChecks
 {
     private static readonly string[] DatabaseTags = ["db", "sql", "postgres"];
+    private static readonly string[] RasterTags = ["raster", "postgres"];
     private static readonly string[] UploadTags = ["upload", "queue"];
     private static readonly string[] MetricsTags = ["metrics", "monitoring"];
     private static readonly string[] OutboxTags = ["outbox", "events"];
@@ -40,6 +41,11 @@ internal static class ProductionHealthChecks
                 "database",
                 HealthStatus.Degraded,
                 DatabaseTags);
+
+            healthChecksBuilder.AddCheck<RasterGdalDriversHealthCheck>(
+                RasterGdalDriversHealthCheck.CheckName,
+                HealthStatus.Degraded,
+                RasterTags);
         }
 
         // File upload service health check
