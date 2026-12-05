@@ -7,6 +7,8 @@ using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Tiles.Services;
 
+using Honua.Server.Features.Protocols.Tiles.PMTilesProxy;
+
 namespace Honua.Server.Features.Admin.TileOperations;
 
 internal sealed partial class TileOperationExecutionCore
@@ -38,8 +40,9 @@ internal sealed partial class TileOperationExecutionCore
             // Job IDs are service-local cache targets, not physical storage handles. Resolve
             // each independently so service-wide seed/warm jobs may span several connections.
             var candidates = publications
-                .Where(publication => (publication.LayerIndex ?? snapshot.ResolveStorageLayerId(publication)) == layerId ||
-                    (service is null && snapshot.ResolveStorageLayerId(publication) == layerId))
+                .Where(publication => service is null
+                    ? snapshot.ResolveStorageLayerId(publication) == layerId
+                    : PMTilesProxySourceResolver.ServiceLayerId(snapshot, publication) == layerId)
                 .ToArray();
             if (candidates.Length == 0)
             {
