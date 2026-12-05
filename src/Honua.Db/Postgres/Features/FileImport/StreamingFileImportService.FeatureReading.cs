@@ -61,18 +61,21 @@ internal sealed partial class StreamingFileImportService
     {
         await foreach (var feature in features.WithCancellation(cancellationToken))
         {
-            if (feature.Attributes is { } attributes)
-            {
-                foreach (var name in attributes.GetNames())
-                {
-                    if (ImportRejectedRowColumns.IsDiagnostic(name))
-                    {
-                        attributes.DeleteAttribute(name);
-                    }
-                }
-            }
-
+            RemoveRejectedRowDiagnostics(feature.Attributes);
             yield return feature;
+        }
+    }
+
+    private static void RemoveRejectedRowDiagnostics(IAttributesTable? attributes)
+    {
+        if (attributes is null)
+        {
+            return;
+        }
+
+        foreach (var name in attributes.GetNames().Where(ImportRejectedRowColumns.IsDiagnostic))
+        {
+            attributes.DeleteAttribute(name);
         }
     }
 

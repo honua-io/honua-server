@@ -303,6 +303,13 @@ internal static partial class ImportEndpoints
             return;
         }
 
+        if (!importService.Limits.FitsInMemoryBoundReader(format.Value, file.Length))
+        {
+            await AdminResponseWriter.WriteErrorAsync(context, importService.Limits.InMemoryLimitMessage(format.Value),
+                StatusCodes.Status413PayloadTooLarge);
+            return;
+        }
+
         try
         {
             using Stream stream = file.OpenReadStream();
