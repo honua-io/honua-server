@@ -312,9 +312,10 @@ public sealed partial class PostgresBoundedSpatialPlannerIntegrationTests(Databa
     }
 
     [IntegrationTheory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task QueryPage_Cancellation_RestoresSettingOnSamePooledBackend(bool rawPointPage)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task QueryPage_Cancellation_RestoresSettingOnSamePooledBackend(bool rawPointPage, bool forceCustomPlan)
     {
         var processId = await ReadPoolProcessIdAsync();
         using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(20));
@@ -326,7 +327,7 @@ public sealed partial class PostgresBoundedSpatialPlannerIntegrationTests(Databa
                        current_setting('plan_cache_mode') AS plan_mode
                 FROM {{_schema}}.points AS p CROSS JOIN pg_sleep(30);
             """);
-        var reader = CreateReader();
+        var reader = CreateReader(forceCustomPlanForPointViewports: forceCustomPlan);
         Task pending = rawPointPage
             ? reader.QueryGeoServicesRawPointPageAsync(1, Bbox(), cancellation.Token)
             : reader.QueryPageAsync(1, Bbox(), cancellation.Token);
