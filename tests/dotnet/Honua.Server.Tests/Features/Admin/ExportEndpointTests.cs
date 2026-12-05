@@ -19,6 +19,7 @@ using Honua.Core.Features.Tiles.PMTiles;
 using Honua.Server.Features.Admin.Exports;
 using Honua.Server.Features.Admin.TileOperations;
 using Honua.Infrastructure.Progress;
+using Honua.Infrastructure.Middleware;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
@@ -211,8 +212,9 @@ public sealed partial class ExportEndpointTests(ExportEndpointTests.ExportHost h
         var jobs = scope.ServiceProvider.GetRequiredService<IExecutionJobStore>();
         var job = await jobs.GetAsync(original.JobId);
         job.Should().NotBeNull();
-        TileCacheExecutionSpecBuilder.TryParse(job!.Spec.Parameters, out var request, out _, out var error)
+        TileCacheExecutionSpecBuilder.TryParse(job!.Spec.Parameters, out var request, out var schemaName, out var error)
             .Should().BeTrue(error);
+        scope.ServiceProvider.GetRequiredService<SchemaContext>().CurrentSchema = schemaName;
         var core = ActivatorUtilities.CreateInstance<TileOperationExecutionCore>(scope.ServiceProvider, NullLogger.Instance, 100);
 
         var replayed = await core.ExecuteAsync(original with
