@@ -126,7 +126,7 @@ internal static class GPServerEsriOutputTranslation
     // while an artifact whose producer reported an unknown or mixed frame is left unlabelled.
     private static int ResolveOutputSrid(JsonElement root, int workingSrid)
     {
-        var frame = ReadArtifactFrame(root);
+        var frame = FeatureArtifactSpatialReference.ReadOrUnknown(root);
         if (frame is { State: "known", Srid: { } verified })
         {
             return verified;
@@ -138,23 +138,6 @@ internal static class GPServerEsriOutputTranslation
         }
 
         return frame is null ? Wgs84Srid : 0;
-    }
-
-    private static FeatureArtifactSpatialReference? ReadArtifactFrame(JsonElement root)
-    {
-        if (root.ValueKind != JsonValueKind.Object)
-        {
-            return null;
-        }
-
-        try
-        {
-            return FeatureArtifactSpatialReference.Read(root);
-        }
-        catch (InvalidDataException)
-        {
-            return new FeatureArtifactSpatialReference("unknown", null);
-        }
     }
 
     private static void WriteFeatureSet(Utf8JsonWriter writer, JsonElement root, int srid, JsonElement? schema)
