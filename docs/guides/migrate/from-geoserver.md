@@ -27,7 +27,7 @@ export HONUA_API_KEY=your-admin-api-key
 export GEOSERVER_URL=https://geoserver.example.com/geoserver/rest
 ```
 
-The CLI resolves `env:HONUA_API_KEY` locally for Honua authentication. The GeoServer password reference is interpreted by Honua, so its environment must contain the referenced variable and the operator must permit it under `Security__RequestSecretReferences__*`, for example `Security__RequestSecretReferences__AllowedEnvironmentVariables__0=GEOSERVER_PASSWORD` ([References supplied in a request](../deploy/configuration.md#references-supplied-in-a-request)). Nothing is permitted by default, and the AWS Launch Stack does not configure these entries yet. `plan` and `apply` require the reference.
+The CLI resolves `env:HONUA_API_KEY` locally for Honua authentication. The GeoServer password reference is interpreted by Honua, so its environment must contain the referenced variable and the operator must permit it under `Security__RequestSecretReferences__*`, for example `Security__RequestSecretReferences__AllowedEnvironmentVariables__0=GEOSERVER_PASSWORD` ([References supplied in a request](../deploy/configuration.md#references-supplied-in-a-request)). Nothing is permitted by default. On an AWS Launch Stack install the stack permits Secrets Manager secrets whose names start with the stack output `ConnectionSecretPrefix` (`honua/<installation-id>/connections/`) and lets the server read them; pass `aws:secretsmanager:` followed by the secret's full name. Store the password there and pass that reference, or add an entry for the variable you use. `plan` and `apply` require the reference.
 
 ## 1. Assess with a read-only catalog scan
 

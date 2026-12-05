@@ -39,7 +39,7 @@ public sealed partial class LayerPublishingIntegrationTests
             upload.Add(new StringContent("4326"), "TargetSrid");
             using var sourceSrid = new StringContent("4326");
             upload.Add(sourceSrid, "SourceSrid");
-            upload.Add(new StringContent(loadMode == "Replace" ? "true" : "false"), "OverwriteExisting");
+            upload.Add(new StringContent(loadMode), "LoadMode");
             using var response = await _client.PostAsync("/api/v1/admin/import/upload", upload);
             var payload = await response.Content.ReadAsStringAsync();
             response.StatusCode.Should().Be(HttpStatusCode.OK, payload);

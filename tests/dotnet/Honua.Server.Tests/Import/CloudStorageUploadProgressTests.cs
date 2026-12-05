@@ -86,7 +86,7 @@ public sealed class AwsS3UploadProgressTests : IAsyncLifetime
         content.Add(new StringContent(tableName), "TableName");
         content.Add(new StringContent("4326"), "SourceSrid");
         content.Add(new StringContent("4326"), "TargetSrid");
-        content.Add(new StringContent("true"), "OverwriteExisting");
+        content.AddLoadMode("Replace");
         content.Add(new StringContent("true"), "ForceBackground");
         content.Add(new StringContent("true"), "TrackProgress");
 

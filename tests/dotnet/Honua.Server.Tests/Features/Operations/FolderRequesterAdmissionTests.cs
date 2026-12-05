@@ -27,20 +27,20 @@ public sealed partial class FolderOperationIntegrationTests
     {
         var initial = await SnapshotAsync();
         await ApplyAsync("folder.create", new() { ["name"] = "Destination", ["If-Match"] = initial.Etag });
-        var restricted = await RestrictLastServiceFacetAsync();
+        var current = await SnapshotAsync();
         var payload = new AdminApiOperationApprovalPayload
         {
             OperationId = "service.move",
             ServiceName = "test",
             TenantId = "public",
             SchemaName = _fixture.CurrentSchema,
-            Parameters = new() { ["folderId"] = restricted.Graph.Folders.Single().Metadata.Id, ["If-Match"] = restricted.Etag }
+            Parameters = new() { ["folderId"] = current.Graph.Folders.Single().Metadata.Id, ["If-Match"] = current.Etag }
         };
         _memberships.Current = new PrincipalMembership(true, ["admin", "service-owner"]);
         await WithRequesterContextAsync(payload, async context =>
         {
             context.User.IsInRole("service-owner").Should().BeTrue();
-            var facet = restricted.Graph.Services.Last(service => service.Metadata.Name == "test");
+            var facet = current.Graph.Services.Last(service => service.Metadata.Name == "test");
             (await FolderEndpoints.RequireServiceAccessAsync(context, facet)).Should().BeNull();
             _memberships.Current = new PrincipalMembership(true, ["admin"]);
             var result = await _fixture.Services.GetRequiredService<IOperationGateway>().CreateApprovalProposalAsync("stale-" + Guid.NewGuid().ToString("N"), new()
@@ -58,7 +58,7 @@ public sealed partial class FolderOperationIntegrationTests
             result.Message.Should().Be(FolderApprovalAuthorization.FreshProposalRequired);
             result.ProposalId.Should().BeNull();
         }, "folder-requester");
-        (await SnapshotAsync()).Etag.Should().Be(restricted.Etag);
+        (await SnapshotAsync()).Etag.Should().Be(current.Etag);
     }
 
     [IntegrationTheory]

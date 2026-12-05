@@ -151,9 +151,12 @@ Managed keys are stored in the system PostgreSQL database; their metadata is not
 automatically deleted on expiry. Internal approval replay credentials remain
 short-lived and are removed by the expired-row cleanup after credential expiry.
 
-An empty permissions array is normalized to `admin:*` for legacy compatibility and
-therefore grants full admin access; do not use it for CI. Grant only the operations
-the job needs, and prefer a narrower service or layer grant when available.
+A key needs at least one permission, and every permission must be one listed in the
+[grant grammar](../../reference/admin-api/users-roles-licensing.md#grant-grammar).
+A request with an empty list, an unknown grant such as `admin:wirte`, or a
+`read:`, `write:` or `execute:` grant naming a service that does not exist answers
+`400` and names the grant. Grant only the operations the job needs, and prefer a
+narrower service or layer grant when available.
 
 Data access for a key without a full-admin grant comes only from `read:` grants:
 `read:{service}/{layer}` reads one layer, `read:{service}` or `read:{service}/*`

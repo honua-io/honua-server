@@ -21,7 +21,7 @@ namespace Honua.Db.Postgres.Features.FileImport;
 
 internal sealed partial class StreamingFileImportService
 {
-    private async Task<(int imported, int failed, int repaired, string[] warnings, IReadOnlyList<ImportValidationIssue> rowIssues, string physicalTableName, bool replacementBlocked, IReadOnlyList<ImportTypedColumn> typedColumns, int storedSrid)> ImportStreamingAsync(
+    private async Task<(int imported, int failed, int repaired, string[] warnings, IReadOnlyList<ImportValidationIssue> rowIssues, string physicalTableName, bool replacementBlocked, IReadOnlyList<ImportTypedColumn> typedColumns, int storedSrid, ImportTargetChange? targetChange)> ImportStreamingAsync(
         ImportRequest request,
         Stream fileStream,
         SupportedFileFormat format,
@@ -46,7 +46,7 @@ internal sealed partial class StreamingFileImportService
         var targetSchema = ResolveTargetSchema(request.TargetSchema);
         var allowedTableName = await ResolvePhysicalTableNameAsync(
             connection, targetSchema, request.TableName, cancellationToken);
-        var loadMode = request.EffectiveLoadMode;
+        var loadMode = request.LoadMode;
 
         // Every load mode shares one staging name per logical target. Hold the replace
         // advisory lock for append and upsert too, so a concurrent replace cannot drop
@@ -77,7 +77,7 @@ internal sealed partial class StreamingFileImportService
             var loadTableName = target.LoadTableName;
             var hadExistingTarget = target.HadExistingTarget;
             appendUsesStaging = target.AppendUsesStaging;
-            var directGuard = loadMode is ImportLoadMode.Replace or ImportLoadMode.CreateOnly || appendUsesStaging
+            var directGuard = loadMode.SwapsInWholeTable() || appendUsesStaging
                 ? null
                 : new DirectImportGuard(target.LiveIdentity!.Value, coordinateEpoch);
             var directBatchAttempted = false;
@@ -259,12 +259,12 @@ internal sealed partial class StreamingFileImportService
                 totalFailed += unreadableFeatures.Count + rowScreen.Rejected;
                 ReportReaderRows(request, sourceRows + rowScreen.Rejected, unreadableFeatures.Count + (wktGeometryDiagnostics?.UnparseableRecords ?? 0));
 
-                if (loadMode == ImportLoadMode.CreateOnly && csvGeometryDiagnostics is not null)
+                if (loadMode == ImportLoadMode.CreateValidated && csvGeometryDiagnostics is not null)
                 {
                     ThrowIfCreateOnlyCsvIncomplete(csvGeometryDiagnostics);
                 }
 
-                if (loadMode == ImportLoadMode.CreateOnly && (totalFailed > 0 || totalImported == 0))
+                if (loadMode == ImportLoadMode.CreateValidated && (totalFailed > 0 || totalImported == 0))
                 {
                     throw new InvalidDataException("Create-only import requires a nonempty dataset with every source feature imported.");
                 }
@@ -279,7 +279,7 @@ internal sealed partial class StreamingFileImportService
                 // Append into an owned target uses the same sibling and merges only after the
                 // whole file has loaded, so a failure before that merge leaves the live table as it was.
                 var replacementBlocked = loadMode == ImportLoadMode.Replace && hadExistingTarget && totalFailed > 0;
-                var stagesIntoSibling = loadMode is ImportLoadMode.Replace or ImportLoadMode.CreateOnly || appendUsesStaging;
+                var stagesIntoSibling = loadMode.SwapsInWholeTable() || appendUsesStaging;
                 IReadOnlyList<ImportTypedColumn> typedColumns = [];
                 IReadOnlyList<string> appendFitWarnings = [];
                 ImportAddedColumns.AppendedTable? appendedTable = null;
@@ -288,7 +288,7 @@ internal sealed partial class StreamingFileImportService
                     cancellationToken.ThrowIfCancellationRequested();
                 }
 
-                if (loadMode is ImportLoadMode.Replace or ImportLoadMode.CreateOnly)
+                if (loadMode.SwapsInWholeTable())
                 {
                     if (replacementBlocked || totalImported == 0)
                     {
@@ -404,7 +404,7 @@ internal sealed partial class StreamingFileImportService
 
                 if (dataCommitted)
                 {
-                    if (loadMode is not (ImportLoadMode.Replace or ImportLoadMode.CreateOnly))
+                    if (!loadMode.SwapsInWholeTable())
                     {
                         // Append and upsert write to the live table. Refresh their projections
                         // before reporting completion, even if cancellation arrived after commit.
@@ -468,7 +468,7 @@ internal sealed partial class StreamingFileImportService
                     Warnings = completionWarnings,
                     CurrentPhase = "Import completed"
                 };
-                if (dataCommitted && loadMode == ImportLoadMode.CreateOnly)
+                if (dataCommitted && loadMode == ImportLoadMode.CreateValidated)
                 {
                     ReportCommittedCompletion(progress, completion);
                 }
@@ -477,7 +477,8 @@ internal sealed partial class StreamingFileImportService
                     progress?.Report(completion);
                 }
 
-                return (totalImported, totalFailed, repairTally.Repaired, completionWarnings, rowIssues, allowedTableName, replacementBlocked, typedColumns, request.TargetSrid!.Value);
+                var targetChange = dataCommitted ? await TargetAfterLoadAsync(connection, target.Change, (targetSchema, allowedTableName)) : target.Change;
+                return (totalImported, totalFailed, repairTally.Repaired, completionWarnings, rowIssues, allowedTableName, replacementBlocked, typedColumns, request.TargetSrid!.Value, targetChange);
             }
             catch when (directBatchAttempted)
             {
@@ -500,7 +501,7 @@ internal sealed partial class StreamingFileImportService
 
                 throw;
             }
-            catch when ((loadMode is ImportLoadMode.Replace or ImportLoadMode.CreateOnly || appendUsesStaging) && !dataCommitted)
+            catch when ((loadMode.SwapsInWholeTable() || appendUsesStaging) && !dataCommitted)
             {
                 try
                 {

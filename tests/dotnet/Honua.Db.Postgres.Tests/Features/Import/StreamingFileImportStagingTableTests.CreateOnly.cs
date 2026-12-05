@@ -150,7 +150,7 @@ public sealed partial class StreamingFileImportStagingTableTests
                 TargetSchema = schema,
                 SourceSrid = 4326,
                 TargetSrid = 4326,
-                LoadMode = ImportLoadMode.CreateOnly,
+                LoadMode = ImportLoadMode.CreateValidated,
             });
 
             result.Success.Should().BeFalse();
@@ -181,7 +181,7 @@ public sealed partial class StreamingFileImportStagingTableTests
                 TargetSchema = schema,
                 SourceSrid = 4326,
                 TargetSrid = 4326,
-                LoadMode = ImportLoadMode.CreateOnly,
+                LoadMode = ImportLoadMode.CreateValidated,
             });
 
             result.Success.Should().BeFalse();
@@ -219,7 +219,7 @@ public sealed partial class StreamingFileImportStagingTableTests
             TargetSchema = schema,
             SourceSrid = 4326,
             TargetSrid = 4326,
-            LoadMode = ImportLoadMode.CreateOnly,
+            LoadMode = ImportLoadMode.CreateValidated,
             CommitParticipant = commitParticipant,
         }, progress);
     }

@@ -89,6 +89,9 @@ services:
       # This does not enable the optional AI proxy or provider calls.
       Studio__EndUserAuthorization__Enabled: "true"
       AuditLog__ChainVerification__Key: "${AuditLog__ChainVerification__Key:-}"
+      # quickstart.py generates it. With it the key ring lives in the database, so saved sign-in
+      # providers, policies and job secrets stay readable after the container restarts.
+      Operations__SecretChannel__KeyRingSecret: "${HONUA_KEY_RING_SECRET:-}"
       FileStorage__Provider: "${HONUA_STORAGE_PROVIDER:-Local}"
       FileStorage__LocalStorage__BasePath: "/var/lib/honua/storage"
       SceneGeneration__OutputRoot: /var/lib/honua/storage/scenes-generated

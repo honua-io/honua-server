@@ -39,8 +39,7 @@ public sealed partial class ServerJobArtifactImporterTests
         var first = await ImportStagedAsync(scenario, command);
         var replay = await ImportStagedAsync(scenario, command);
 
-        scenario.Recording.Request!.LoadMode.Should().Be(ImportLoadMode.CreateOnly);
-        scenario.Recording.Request.OverwriteExisting.Should().BeFalse();
+        scenario.Recording.Request!.LoadMode.Should().Be(ImportLoadMode.CreateValidated);
         replay.Should().BeSameAs(first);
         await scenario.Recording.Service.Received(1).ImportFileAsync(
             Arg.Any<ImportRequest>(), Arg.Any<CancellationToken>());

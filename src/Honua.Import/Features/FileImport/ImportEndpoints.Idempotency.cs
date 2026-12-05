@@ -68,7 +68,7 @@ internal static partial class ImportEndpoints
         ("datumTransformationName", request.DatumTransformationName),
         ("csvEncoding", request.CsvEncoding),
         ("coordinateEpoch", request.CoordinateEpoch?.ToString("R", CultureInfo.InvariantCulture)),
-        ("overwriteExisting", request.OverwriteExisting ? "true" : "false"),
+        ("loadMode", request.LoadMode.ToString()),
         ("forceBackground", request.ForceBackground ? "true" : "false"),
         ("trackProgress", request.TrackProgress ? "true" : "false"),
     ];

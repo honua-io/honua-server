@@ -352,8 +352,7 @@ internal static partial class ServerJobArtifactImporter
                     SourceKind = DatasetImportSourceKinds.ServerJobArtifact,
                     SourceSrid = sourceSrid,
                     TargetSrid = command.TargetSrid,
-                    OverwriteExisting = false,
-                    LoadMode = command.StagePreview is null ? ImportLoadMode.Append : ImportLoadMode.CreateOnly,
+                    LoadMode = command.StagePreview is null ? ImportLoadMode.CreateOnly : ImportLoadMode.CreateValidated,
                     CommitParticipant = attempt.Participant,
                 },
                 cancellationToken).ConfigureAwait(false);
