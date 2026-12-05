@@ -42,7 +42,6 @@ internal sealed partial class PostgresFeatureStoreRefactored : IFeatureDataProvi
     private readonly ILogger<PostgresStorageMappedFeatureReader>? _storageMappedReaderLogger;
     private readonly string? _managedFeatureSchema;
     private readonly bool? _preferSerialBoundedSpatialReads;
-    private readonly bool _forceCustomPlanForPointViewports;
     private readonly bool _disableJitForSourceSpatialCounts;
     private readonly bool? _preferSerialSourceSpatialCounts;
     private readonly LayerReadSecurityResolver _readSecurity;
@@ -83,8 +82,7 @@ internal sealed partial class PostgresFeatureStoreRefactored : IFeatureDataProvi
         bool disableJitForSourceSpatialCounts = false,
         bool? preferSerialSourceSpatialCounts = null,
         IRequestSecretReferenceResolver? secretReferenceResolver = null,
-        IResolvedConnectionStringValidator? resolvedConnectionStringValidator = null,
-        bool forceCustomPlanForPointViewports = false)
+        IResolvedConnectionStringValidator? resolvedConnectionStringValidator = null)
     {
         _secretReferenceResolver = secretReferenceResolver;
         _resolvedConnectionStringValidator = resolvedConnectionStringValidator;
@@ -100,7 +98,6 @@ internal sealed partial class PostgresFeatureStoreRefactored : IFeatureDataProvi
         _storageMappedReaderLogger = storageMappedReaderLogger;
         _managedFeatureSchema = string.IsNullOrWhiteSpace(managedFeatureSchema) ? null : managedFeatureSchema.Trim();
         _preferSerialBoundedSpatialReads = preferSerialBoundedSpatialReads;
-        _forceCustomPlanForPointViewports = forceCustomPlanForPointViewports;
         _disableJitForSourceSpatialCounts = disableJitForSourceSpatialCounts;
         _preferSerialSourceSpatialCounts = preferSerialSourceSpatialCounts;
         _rlsFilterSource = rlsFilterSource;
@@ -112,6 +109,7 @@ internal sealed partial class PostgresFeatureStoreRefactored : IFeatureDataProvi
 
     public FeatureProviderCapabilities Capabilities => FeatureProviderCapabilities.ReadWritePostgis;
 
+    internal bool ForceCustomPlanForPointViewports { get; init; }
     internal ILayerSourceChangeLog? SourceChangeLog { get; init; }
 
     public IFeatureReader Reader => this;
@@ -144,9 +142,9 @@ internal sealed partial class PostgresFeatureStoreRefactored : IFeatureDataProvi
             _disableJitForSourceSpatialCounts,
             preferSerialSourceSpatialCounts: _preferSerialSourceSpatialCounts,
             secretReferenceResolver: _secretReferenceResolver,
-            resolvedConnectionStringValidator: _resolvedConnectionStringValidator,
-            forceCustomPlanForPointViewports: _forceCustomPlanForPointViewports)
+            resolvedConnectionStringValidator: _resolvedConnectionStringValidator)
         {
+            ForceCustomPlanForPointViewports = this.ForceCustomPlanForPointViewports,
             SourceChanges = SourceChangeLog is null ? null : new(SourceChangeLog, binding.StorageLayerId),
         };
     }

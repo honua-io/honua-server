@@ -222,21 +222,22 @@ public sealed class DenseLowZoomMvtBudgetIntegrationTests : IAsyncLifetime
             CreateReader().GetMvtTileAsync(1, 0, 0, 0, query, options, limits));
     }
 
-    [IntegrationTheory]
-    [InlineData(true, 3)]
-    [InlineData(false, 8)]
-    public async Task GetMvtTile_OverBudgetPointLayer_RequiresAPointTypmodToSkipFiveEncodes(
-        bool pointColumn, int expectedReads)
+    [IntegrationTest]
+    public async Task GetMvtTile_OverBudgetPointColumn_SkipsFiveEncodes()
     {
-        if (pointColumn)
-        {
-            await _fixture.ExecuteAsync($"""
-                DELETE FROM {_schema}.dense_features WHERE ST_GeometryType(geom) <> 'ST_Point';
-                ALTER TABLE {_schema}.dense_features ALTER COLUMN geom TYPE geometry(Point,4326);
-                """);
-        }
+        await _fixture.ExecuteAsync($"""
+            DELETE FROM {_schema}.dense_features WHERE ST_GeometryType(geom) <> 'ST_Point';
+            ALTER TABLE {_schema}.dense_features ALTER COLUMN geom TYPE geometry(Point,4326);
+            """);
+        await AssertPointLayerRefusalAsync(expectedReads: 3);
+    }
 
-        // Both publications advertise Point. The generic column still contains polygons.
+    [IntegrationTest]
+    public Task GetMvtTile_OverBudgetGenericColumnPublishedAsPoint_TriesEveryEncode()
+        => AssertPointLayerRefusalAsync(expectedReads: 8);
+
+    private async Task AssertPointLayerRefusalAsync(int expectedReads)
+    {
         var provider = new FixtureConnectionProvider(_fixture.ConnectionString);
         var reader = CreateReader(provider, MetadataV2GeometryType.Point);
         var refusal = await Assert.ThrowsAsync<TileSizeLimitExceededException>(() =>

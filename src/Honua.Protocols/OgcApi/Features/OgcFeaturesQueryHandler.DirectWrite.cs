@@ -15,6 +15,12 @@ namespace Honua.Protocols.Ogc.Api.Features;
 
 internal sealed partial class OgcFeaturesQueryHandler
 {
+    internal enum FeatureIdFormat
+    {
+        AsProvided,
+        StringOrInteger
+    }
+
     private sealed class DirectFeaturePayloadContext
     {
         public required MetadataV2Object Resource { get; init; }
@@ -23,13 +29,14 @@ internal sealed partial class OgcFeaturesQueryHandler
         public ImmutableHashSet<string>? ProjectedProperties { get; init; }
         public ImmutableArray<Link> Links { get; init; }
         public long? NumberMatched { get; init; }
-        public bool NormalizeFeatureIds { get; init; }
+        public FeatureIdFormat IdFormat { get; init; }
         public OgcFeatureLinkTemplate? LinkTemplate { get; init; }
         public GeoJsonFeatureBaseBuilder.PreparedSchema? Schema { get; init; }
     }
 
     private sealed class DirectFeatureWritePlan
     {
+        public FeatureIdFormat IdFormat { get; init; }
         public required GeoJsonFeatureBaseBuilder.PropertyWritePlan Properties { get; init; }
         public required MetadataV2Object Resource { get; init; }
         public required AxisOrder AxisOrder { get; init; }
@@ -76,7 +83,7 @@ internal sealed partial class OgcFeaturesQueryHandler
         WriteCollectionHeader(writer);
         foreach (var feature in features)
         {
-            WriteDirectFeature(writer, feature, plan, context.NormalizeFeatureIds);
+            WriteDirectFeature(writer, feature, plan);
         }
 
         return CompleteCollectionPayload(
@@ -91,6 +98,7 @@ internal sealed partial class OgcFeaturesQueryHandler
             new GeoJsonFeatureBaseBuilder.PreparedSchema(context.Resource, includeAdditionalAttributes: false);
         return new DirectFeatureWritePlan
         {
+            IdFormat = context.IdFormat,
             Properties = OgcGeoJsonFeatureBuilder.PreparePropertyWritePlan(schema, context.ProjectedProperties),
             Resource = context.Resource,
             AxisOrder = context.AxisOrder,
@@ -101,12 +109,11 @@ internal sealed partial class OgcFeaturesQueryHandler
     private static void WriteDirectFeature(
         Utf8JsonWriter writer,
         Feature feature,
-        DirectFeatureWritePlan plan,
-        bool normalizeFeatureIds)
+        DirectFeatureWritePlan plan)
     {
         writer.WriteStartObject();
         writer.WriteString("type", "Feature");
-        WriteDirectFeatureId(writer, OgcFeatureIdentifierResolver.GetPublicId(feature, plan.Resource), normalizeFeatureIds);
+        WriteDirectFeatureId(writer, OgcFeatureIdentifierResolver.GetPublicId(feature, plan.Resource), plan.IdFormat);
         writer.WritePropertyName("geometry");
         WriteDirectGeometry(writer, feature.Geometry, plan);
         writer.WritePropertyName("properties");
@@ -114,9 +121,9 @@ internal sealed partial class OgcFeaturesQueryHandler
         writer.WriteEndObject();
     }
 
-    internal static void WriteDirectFeatureId(Utf8JsonWriter writer, object? id, bool normalize)
+    internal static void WriteDirectFeatureId(Utf8JsonWriter writer, object? id, FeatureIdFormat format)
     {
-        if (normalize)
+        if (format == FeatureIdFormat.StringOrInteger)
         {
             id = OgcExtensions.NormalizeFeatureId(id);
             if (id is null)

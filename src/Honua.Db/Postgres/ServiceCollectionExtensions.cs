@@ -212,10 +212,7 @@ internal static partial class ServiceCollectionExtensions
 
         // Register refactored feature store implementation
         services.AddRefactoredFeatureStore(configuration["Database:Schema"],
-            configuration.GetValue<bool?>("Database:PreferSerialBoundedSpatialReads"),
-            configuration.GetValue<bool>("Database:DisableJitForSourceSpatialCounts"),
-            preferSerialSourceSpatialCounts: configuration.GetValue<bool?>("Database:PreferSerialSourceSpatialCounts"),
-            forceCustomPlanForPointViewports: configuration.GetValue<bool>("Database:ForceCustomPlanForPointViewports"));
+            PostgresFeaturePlannerOptions.FromConfiguration(configuration));
         services.TryAddScoped<IFeatureDataProviderRegistry>(serviceProvider =>
             new FeatureDataProviderRegistry(serviceProvider.GetServices<IFeatureDataProvider>()));
         services.TryAddScoped(serviceProvider =>

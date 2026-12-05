@@ -495,7 +495,7 @@ internal sealed partial class OgcFeaturesQueryHandler(
                     ProjectedProperties = projectedProperties,
                     Links = links,
                     NumberMatched = queryTotalCount,
-                    NormalizeFeatureIds = pagedFeatureResult.HasValue
+                    IdFormat = pagedFeatureResult.HasValue ? FeatureIdFormat.StringOrInteger : FeatureIdFormat.AsProvided
                 });
                 return await CreateRawCollectionResultAsync(context, payload, cacheTarget);
             }

@@ -236,12 +236,18 @@ public sealed class FeatureChangePrefixDriverTests(FeatureChangeDatabaseFixture 
         (await TickAsync(repository)).Should().ContainSingle().Which.EventId.Should().Be("wake-event");
     }
 
+    public enum EventIdIndex
+    {
+        Unique,
+        Absent
+    }
+
     [IntegrationTheory(Timeout = 120000)]
-    [InlineData(0, true)]
-    [InlineData(2, true)]
-    [InlineData(2, false)]
+    [InlineData(0, EventIdIndex.Unique)]
+    [InlineData(2, EventIdIndex.Unique)]
+    [InlineData(2, EventIdIndex.Absent)]
     public async Task WriteOutboxRow_InvalidJoinCardinality_RejectsWriteWithoutWakingDispatcher(
-        int matches, bool enforceEventUniqueness)
+        int matches, EventIdIndex index)
     {
         var wake = new PollWakeSignal<IFeatureChangeOutboxRepository>();
         await using var provider = new GatedProvider(database.ConnectionString);
@@ -249,24 +255,12 @@ public sealed class FeatureChangePrefixDriverTests(FeatureChangeDatabaseFixture 
         await using var writer = await database.DataSource.OpenConnectionAsync();
         await using var transaction = await writer.BeginTransactionAsync();
         await AllocateAsync(writer);
-        if (!enforceEventUniqueness)
-        {
-            // Exercise the driver's row-count check independently of the schema constraint.
-            // The fixture rolls back this DDL with the rejected write.
-            await using var removeIndex = new NpgsqlCommand("DROP INDEX honua.ux_feature_changes_event_id", writer, transaction);
-            await removeIndex.ExecuteNonQueryAsync();
-        }
-        await using var seed = new NpgsqlCommand("""
-            INSERT INTO honua.feature_changes (generation, layer_id, objectid, operation, changed_at)
-            SELECT currval('honua.sync_generation'), 734401, 2, 1, now() FROM generate_series(1, $1);
-            """, writer, transaction);
-        seed.Parameters.AddWithValue(matches);
-        await seed.ExecuteNonQueryAsync();
+        await SeedChangeLogMatchesAsync(transaction, matches, index);
         var entry = NewEntry("invalid-join") with { ObjectId = 2 };
 
         var write = () => repository.WriteOutboxRowAsync(writer, transaction, entry, CancellationToken.None);
 
-        if (matches > 1 && enforceEventUniqueness)
+        if (matches > 1 && index == EventIdIndex.Unique)
         {
             var error = (await write.Should().ThrowAsync<PostgresException>()).Which;
             error.SqlState.Should().Be(PostgresErrorCodes.UniqueViolation);
@@ -281,6 +275,23 @@ public sealed class FeatureChangePrefixDriverTests(FeatureChangeDatabaseFixture 
         wake.Version.Should().Be(0);
         await transaction.RollbackAsync();
         (await TickAsync(repository)).Should().BeEmpty();
+    }
+
+    private static async Task SeedChangeLogMatchesAsync(NpgsqlTransaction transaction, int matches, EventIdIndex index)
+    {
+        if (index == EventIdIndex.Absent)
+        {
+            // Exercise the driver's row-count check independently of the schema constraint.
+            // The fixture rolls back this DDL with the rejected write.
+            await using var removeIndex = new NpgsqlCommand("DROP INDEX honua.ux_feature_changes_event_id", transaction.Connection, transaction);
+            await removeIndex.ExecuteNonQueryAsync();
+        }
+        await using var seed = new NpgsqlCommand("""
+            INSERT INTO honua.feature_changes (generation, layer_id, objectid, operation, changed_at)
+            SELECT currval('honua.sync_generation'), 734401, 2, 1, now() FROM generate_series(1, $1);
+            """, transaction.Connection, transaction);
+        seed.Parameters.AddWithValue(matches);
+        await seed.ExecuteNonQueryAsync();
     }
 
     private static FeatureChangeOutboxEntry NewEntry(string eventId) => new()

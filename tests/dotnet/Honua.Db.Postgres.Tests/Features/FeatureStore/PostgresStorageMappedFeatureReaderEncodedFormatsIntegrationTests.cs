@@ -74,7 +74,7 @@ public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsInte
             UPDATE {_schema}.cities SET reading = 0.99999999999999999999 WHERE objectid = 1;
             UPDATE {_schema}.cities SET reading = 2 WHERE objectid = 2;
             """);
-        var reader = CreateReader(includeDecimalField: true, smallintHint: smallintHint);
+        var reader = CreateReader(smallintHint: smallintHint, additionalFields: [new() { Name = "reading", Type = MetadataV2FieldType.Double }]);
         var result = await reader.QueryPageAsync(1, new FeatureQuery
         {
             SqlFilter = new SqlFragment("NULLIF(\"attributes\" ->> 'reading', '')::double precision = @p0", [1])
@@ -587,7 +587,6 @@ public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsInte
     private PostgresStorageMappedFeatureReader CreateReader(
         string? attributesColumn = null,
         bool includeNamespacedField = false,
-        bool includeDecimalField = false,
         MetadataV2Field[]? additionalFields = null,
         bool smallintHint = false,
         string? connectionString = null,
@@ -597,7 +596,7 @@ public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsInte
         string primaryKeyColumn = "objectid",
         bool legacyPrimaryIdLast = false,
         bool semanticPrimaryId = false,
-        bool sourceBacked = false)
+        IReadOnlyDictionary<string, string>? providerOptions = null)
     {
         var schemaFields = new List<MetadataV2Field>
         {
@@ -609,10 +608,6 @@ public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsInte
         if (includeNamespacedField)
         {
             schemaFields.Add(new MetadataV2Field { Name = "eo:cloud_cover", Type = MetadataV2FieldType.Double });
-        }
-        if (includeDecimalField)
-        {
-            schemaFields.Add(new MetadataV2Field { Name = "reading", Type = MetadataV2FieldType.Double });
         }
 
         if (additionalFields is not null)
@@ -648,7 +643,7 @@ public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsInte
                     [FeatureStorageMapping.SourceBackedOption] = "true",
                     ["postgresSmallintColumn:population"] = "true"
                 }
-                : sourceBacked ? new Dictionary<string, string> { [FeatureStorageMapping.SourceBackedOption] = "true" } : null);
+                : providerOptions);
 
         return new PostgresStorageMappedFeatureReader(
             connectionProvider ?? new FixtureConnectionProvider(connectionString ?? _fixture.ConnectionString),

@@ -116,6 +116,12 @@ internal readonly record struct MvtTileBudgetRead<TQuery>(
     Func<TQuery, long, CancellationToken, Task<PooledTileData?>> Execute)
 {
     internal Func<CancellationToken, Task<bool>>? HasPointTypmod { get; init; }
+
+    // Simplification cannot shrink a point tile once its optional attributes have been removed.
+    internal Task<bool> IsUnsimplifiablePointTileAsync(MvtTileBudgetStep step, CancellationToken cancellationToken)
+        => step.Index == 1 && HasPointTypmod is { } hasPointTypmod
+            ? hasPointTypmod(cancellationToken)
+            : Task.FromResult(false);
 }
 
 internal static class MvtTileBudgetFitter
@@ -158,10 +164,8 @@ internal static class MvtTileBudgetFitter
             }
             catch (TileSizeLimitExceededException ex) when (step.Next() is { } next)
             {
-                if (step.Index == 1 && read.HasPointTypmod is { } hasPointTypmod &&
-                    await hasPointTypmod(cancellationToken).ConfigureAwait(false))
+                if (await read.IsUnsimplifiablePointTileAsync(step, cancellationToken).ConfigureAwait(false))
                 {
-                    // The attribute-free tile already contains only points. Simplification leaves them intact.
                     throw;
                 }
 
@@ -176,13 +180,7 @@ internal static class MvtTileBudgetFitter
             }
 
             tile?.Dispose();
-            if (step.Next() is { } nextStep)
-            {
-                step = nextStep;
-                continue;
-            }
-
-            throw refusal ?? new TileSizeLimitExceededException(-1, read.MaxTileSize);
+            step = step.Next() ?? throw (refusal ?? new TileSizeLimitExceededException(-1, read.MaxTileSize));
         }
     }
 }

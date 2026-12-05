@@ -17,25 +17,32 @@ namespace Honua.Server.Tests.Features.Protocols.Ogc.Api.Features;
 [global::Xunit.Trait("Tier", "Fast")]
 public sealed class OgcFeaturesRawGeoJsonTests
 {
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void WriteDirectFeatureId_BooleanFallbackPreservesPageContract(bool paged)
+    [Fact]
+    public void WriteDirectFeatureId_AsProvided_PreservesBooleanId()
+    {
+        var feature = SerializeBooleanId(OgcFeaturesQueryHandler.FeatureIdFormat.AsProvided);
+        feature.GetProperty("id").GetBoolean().Should().BeTrue();
+    }
+
+    [Fact]
+    public void WriteDirectFeatureId_StringOrInteger_OmitsBooleanId()
+    {
+        var feature = SerializeBooleanId(OgcFeaturesQueryHandler.FeatureIdFormat.StringOrInteger);
+        feature.TryGetProperty("id", out _).Should().BeFalse();
+    }
+
+    private static JsonElement SerializeBooleanId(OgcFeaturesQueryHandler.FeatureIdFormat format)
     {
         using var buffer = new MemoryStream();
         using (var writer = new Utf8JsonWriter(buffer))
         {
             writer.WriteStartObject();
-            OgcFeaturesQueryHandler.WriteDirectFeatureId(writer, true, normalize: paged);
+            OgcFeaturesQueryHandler.WriteDirectFeatureId(writer, true, format);
             writer.WriteEndObject();
         }
 
         using var document = JsonDocument.Parse(buffer.ToArray());
-        document.RootElement.TryGetProperty("id", out var id).Should().Be(!paged);
-        if (!paged)
-        {
-            id.GetBoolean().Should().BeTrue();
-        }
+        return document.RootElement.Clone();
     }
 
     [Fact]

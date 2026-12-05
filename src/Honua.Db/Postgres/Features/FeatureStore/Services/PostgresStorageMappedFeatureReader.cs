@@ -49,7 +49,6 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
     private readonly string _qualifiedTableName;
     private readonly string? _managedFeatureSchema;
     private readonly bool? _preferSerialBoundedSpatialReads;
-    private readonly bool _forceCustomPlanForPointViewports;
     private readonly bool _disableJitForSourceSpatialCounts;
     private readonly bool? _preferSerialSourceSpatialCounts;
     private readonly string _primaryKeyColumn;
@@ -64,6 +63,8 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
     private readonly string? _layerDiscriminatorColumn;
     private readonly int? _layerDiscriminatorValue;
     private string? _resolvedBoundConnectionString;
+
+    internal bool ForceCustomPlanForPointViewports { get; init; }
 
     public PostgresStorageMappedFeatureReader(
         IAdoNetDatabaseConnectionProvider connectionProvider,
@@ -82,8 +83,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         bool disableJitForSourceSpatialCounts = false,
         bool? preferSerialSourceSpatialCounts = null,
         IRequestSecretReferenceResolver? secretReferenceResolver = null,
-        IResolvedConnectionStringValidator? resolvedConnectionStringValidator = null,
-        bool forceCustomPlanForPointViewports = false)
+        IResolvedConnectionStringValidator? resolvedConnectionStringValidator = null)
     {
         _secretReferenceResolver = secretReferenceResolver;
         _resolvedConnectionStringValidator = resolvedConnectionStringValidator;
@@ -93,7 +93,6 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         _mapping = mapping ?? throw new ArgumentNullException(nameof(mapping));
         _managedFeatureSchema = string.IsNullOrWhiteSpace(managedFeatureSchema) ? null : managedFeatureSchema.Trim();
         _preferSerialBoundedSpatialReads = preferSerialBoundedSpatialReads;
-        _forceCustomPlanForPointViewports = forceCustomPlanForPointViewports;
         _disableJitForSourceSpatialCounts = disableJitForSourceSpatialCounts;
         _preferSerialSourceSpatialCounts = preferSerialSourceSpatialCounts;
         _connection = connection;
