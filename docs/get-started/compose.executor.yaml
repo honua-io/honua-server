@@ -17,6 +17,7 @@ services:
   honua:
     environment:
       AllowedHosts: "localhost;127.0.0.1;honua"
+      Database__Schema: ${Database__Schema:-honua}
   # This stable management process survives replacement of the serving container. It has
   # its own database so installing the candidate cannot migrate the serving database early.
   compose-manager:
@@ -143,6 +144,7 @@ services:
       ControlPlane__ComposeExecutor__ServiceName: honua
       ControlPlane__ComposeExecutor__PostgresService: postgres
       ControlPlane__ComposeExecutor__DatabaseName: honua
+      ControlPlane__ComposeExecutor__DatabaseSchema: ${Database__Schema:-honua}
       ControlPlane__ComposeExecutor__DatabaseUser: honua
       ControlPlane__ComposeExecutor__BackupDirectory: ${HONUA_COMPOSE_PROJECT_DIRECTORY:?Set the absolute host project directory}/backups
       ControlPlane__ComposeExecutor__HealthProbeUrl: http://honua:8080/healthz/ready

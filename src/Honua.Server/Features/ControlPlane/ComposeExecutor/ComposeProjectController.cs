@@ -488,7 +488,7 @@ internal sealed partial class ComposeProjectController : IDisposable
         var remote = $"/tmp/honua-{backupId}.dump";
         try
         {
-            var dumped = await ComposeAsync(DumpTimeout, ["exec", "-T", "--", _options.PostgresService, "pg_dump", "-U", _options.DatabaseUser, "-d", _options.DatabaseName, "-Fc", "-f", remote], cancellationToken)
+            var dumped = await ComposeAsync(DumpTimeout, ["exec", "-T", "--", _options.PostgresService, "pg_dump", "-U", _options.DatabaseUser, "-d", _options.DatabaseName, "-Fc", $"--exclude-table-data=\"{_options.DatabaseSchema}\".operation_secrets", "-f", remote], cancellationToken)
                 .ConfigureAwait(false);
             if (dumped.ExitCode != 0)
             {
@@ -555,6 +555,14 @@ internal sealed partial class ComposeProjectController : IDisposable
             if (restored.ExitCode != 0)
             {
                 return Refuse(null, PreMigrationRestoreCodes.RestoreIncomplete, "pg_restore did not complete.");
+            }
+
+            // A snapshot can predate redemption. Invalidate its entire one-time channel before serving.
+            var cleared = await PsqlAsync(_options.DatabaseName, $"DELETE FROM \"{_options.DatabaseSchema}\".operation_secrets", cancellationToken)
+                .ConfigureAwait(false);
+            if (cleared is null)
+            {
+                return Refuse(null, PreMigrationRestoreCodes.RestoreIncomplete, "Restored operation secrets could not be invalidated.");
             }
 
             return null;

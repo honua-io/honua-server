@@ -120,6 +120,7 @@ public sealed partial class ComposeProposalExecutorTests
     {
         var root = Path.Combine(Path.GetTempPath(), "honua-compose-unit", Guid.NewGuid().ToString("N"));
         var options = ValidOptions(root, Digest('a'));
+        options.DatabaseSchema = "ServingData";
         var docker = new StagingDocker();
         using var controller = new ComposeProjectController(options, docker);
 
@@ -137,6 +138,11 @@ public sealed partial class ComposeProposalExecutorTests
         Assert.Equal(2, docker.DumpPaths.Distinct(StringComparer.Ordinal).Count());
         Assert.DoesNotContain(docker.RestorePaths, path => docker.DumpPaths.Contains(path));
         Assert.Empty(docker.StagedFiles);
+        Assert.All(docker.Dumps, args => Assert.Contains("--exclude-table-data=\"ServingData\".operation_secrets", args));
+        Assert.Contains("DELETE FROM \"ServingData\".operation_secrets", Assert.Single(docker.Invalidations), StringComparison.Ordinal);
+        docker.RefuseInvalidation = true;
+        var failure = await controller.ApplyDumpAsync(manifest, CancellationToken.None);
+        Assert.Equal(PreMigrationRestoreCodes.RestoreIncomplete, failure?.Code);
     }
 
     // Models a sticky Postgres temporary directory: a dump copied by the executor has a
@@ -145,6 +151,9 @@ public sealed partial class ComposeProposalExecutorTests
     {
         public Dictionary<string, string> StagedFiles { get; } = new(StringComparer.Ordinal);
         public List<string> DumpPaths { get; } = [];
+        public List<string[]> Dumps { get; } = [];
+        public List<string> Invalidations { get; } = [];
+        public bool RefuseInvalidation { get; set; }
         public List<string> RestorePaths { get; } = [];
 
         public async Task<DockerProcessResult> RunAsync(IReadOnlyList<string> arguments, TimeSpan timeout, CancellationToken cancellationToken)
@@ -153,6 +162,7 @@ public sealed partial class ComposeProposalExecutorTests
             if (Array.IndexOf(args, "pg_dump") >= 0)
             {
                 var remote = args[Array.LastIndexOf(args, "-f") + 1];
+                Dumps.Add(args);
                 DumpPaths.Add(remote);
                 if (StagedFiles.TryGetValue(remote, out var owner) && owner != "postgres-container")
                     return new DockerProcessResult(1, string.Empty, "permission denied");
@@ -170,6 +180,12 @@ public sealed partial class ComposeProposalExecutorTests
                     RestorePaths.Add(remote);
                     StagedFiles[remote] = "executor";
                 }
+            }
+            else if (Array.IndexOf(args, "psql") >= 0)
+            {
+                Invalidations.Add(args[^1]);
+                if (RefuseInvalidation)
+                    return new DockerProcessResult(1, string.Empty, "invalidation failed");
             }
             else if (Array.IndexOf(args, "rm") is var rm && rm >= 0)
                 StagedFiles.Remove(args[^1]);
