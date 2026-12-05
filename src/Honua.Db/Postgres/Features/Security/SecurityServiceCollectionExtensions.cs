@@ -23,13 +23,6 @@ internal static class SecurityServiceCollectionExtensions
         this IServiceCollection services,
         IConfiguration configuration)
     {
-        // Register encryption service as singleton for performance
-        // The service maintains key state and can be safely shared across requests
-        services.AddSingleton<IConnectionEncryptionService>(serviceProvider =>
-            new ConnectionEncryptionService(
-                configuration,
-                serviceProvider.GetRequiredService<ILogger<ConnectionEncryptionService>>()));
-
         services.TryAddSingleton<IDatabaseConnectionStringBuilder, PostgresConnectionStringBuilder>();
         services.TryAddSingleton<ICatalogConnectionIdentityMatcher, PostgresCatalogConnectionIdentityMatcher>();
         services.TryAddSingleton<IConnectionHealthTester, PostgresConnectionHealthTester>();
@@ -80,7 +73,7 @@ internal static class SecurityServiceCollectionExtensions
 
         services.AddScoped(provider => new SecureConnectionResolver(
             provider.GetRequiredService<ISecureConnectionRegistry>(),
-            provider.GetRequiredService<IConnectionEncryptionService>(),
+            provider.GetService<IConnectionEncryptionService>(),
             provider.GetRequiredService<IRequestSecretReferenceResolver>(),
             provider.GetRequiredService<ILogger<SecureConnectionResolver>>(),
             provider.GetService<Honua.Core.Features.Security.Abstractions.IConnectionDriverRegistry>(),

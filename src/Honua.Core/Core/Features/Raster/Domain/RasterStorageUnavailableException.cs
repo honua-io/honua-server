@@ -3,8 +3,9 @@
 
 namespace Honua.Core.Features.Raster.Domain;
 
-// Raster storage is optional: a feature-only install has no raster tables. Writes that need
-// them raise this so callers answer with an operator action instead of an internal error.
+// Raster storage is optional: a feature-only install has no raster tables, and a database can
+// disable the GDAL drivers raster files pass through. Writes that need them raise this so
+// callers answer with an operator action instead of an internal error or a bad-file reply.
 public sealed class RasterStorageUnavailableException : Exception
 {
     public const string CapabilityMessage =
@@ -15,6 +16,14 @@ public sealed class RasterStorageUnavailableException : Exception
         : base(CapabilityMessage)
     {
     }
+
+    public static string DisabledGdalDriversMessage(IEnumerable<string> disabledDrivers) =>
+        "Raster import and rendering are unavailable on this server: the database has these PostGIS GDAL drivers " +
+        $"disabled: {string.Join(", ", disabledDrivers)}. Enable them in the postgis.gdal_enabled_drivers database " +
+        "setting, then retry.";
+
+    public static RasterStorageUnavailableException ForDisabledGdalDrivers(IEnumerable<string> disabledDrivers)
+        => new(DisabledGdalDriversMessage(disabledDrivers));
 
     public RasterStorageUnavailableException(string message)
         : base(message)

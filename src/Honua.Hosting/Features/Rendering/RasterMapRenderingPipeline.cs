@@ -411,9 +411,16 @@ internal static partial class RasterMapRenderingPipeline
             => new(false, [], 0, error);
     }
 
+    // Source is the publication the layer was resolved through; a layer published from a customer's table is drawn from it.
+    internal readonly record struct VectorCollectionLayer(int LayerId, MetadataV2ServiceLayerTriple? Source);
+
+    // Skia returns no surface when it cannot allocate one at this size.
+    private static SKSurface? CreateRenderSurface(int imageWidth, int imageHeight)
+        => SKSurface.Create(new SKImageInfo(imageWidth, imageHeight, SKColorType.Rgba8888, SKAlphaType.Premul));
+
     internal static async Task<VectorCollectionRenderResult> RenderVectorCollectionAsync(
         HttpContext context,
-        int layerId,
+        VectorCollectionLayer layer,
         MetadataV2GeometryType geometryType,
         int serviceSrid,
         string? mapLibreStyleJson,
@@ -460,7 +467,7 @@ internal static partial class RasterMapRenderingPipeline
             queryExtent = extentTransformResult.Extent;
         }
 
-        using var surface = SKSurface.Create(new SKImageInfo(imageWidth, imageHeight, SKColorType.Rgba8888, SKAlphaType.Premul));
+        using var surface = CreateRenderSurface(imageWidth, imageHeight);
         if (surface is null)
         {
             return VectorCollectionRenderResult.Failure(
@@ -474,7 +481,8 @@ internal static partial class RasterMapRenderingPipeline
         var totalFeatureCount = 0;
         if (geometryType != MetadataV2GeometryType.None)
         {
-            var featureReader = context.RequestServices.GetRequiredService<IFeatureReader>();
+            var featureReader = await LayerFeatureReaders.ResolveAsync(context.RequestServices, layer.Source, cancellationToken)
+                .ConfigureAwait(false);
             var transform = SkiaMapRenderer.BuildTransform(requestExtent, imageWidth, imageHeight);
             var renderZoom = await DeriveRenderZoomAsync(
                 context,
@@ -498,7 +506,7 @@ internal static partial class RasterMapRenderingPipeline
                 {
                     Canvas = canvas,
                     Reader = featureReader,
-                    LayerId = layerId,
+                    LayerId = layer.LayerId,
                     GeometryType = geometryType,
                     StylePlan = stylePlan,
                     Query = featureQuery,
@@ -520,7 +528,11 @@ internal static partial class RasterMapRenderingPipeline
         MetadataV2GeometryType GeometryType,
         int StorageSrid,
         string? ExplicitMapLibreStyleJson,
-        TemporalFilter? TemporalFilter = null);
+        TemporalFilter? TemporalFilter = null)
+    {
+        // Set for a layer published from a customer's table; others are read by the shared reader.
+        public IFeatureReader? Reader { get; init; }
+    }
 
     internal static async Task<byte[]> RenderBoundStyleVectorLayersAsync(
         IFeatureReader featureReader,
@@ -576,7 +588,7 @@ internal static partial class RasterMapRenderingPipeline
                 new RasterLayerDraw
                 {
                     Canvas = canvas,
-                    Reader = featureReader,
+                    Reader = layer.Reader ?? featureReader,
                     LayerId = layer.LayerId,
                     GeometryType = layer.GeometryType,
                     StylePlan = stylePlan,

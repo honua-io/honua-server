@@ -135,7 +135,7 @@ public sealed class ResolvedConnectionPolicyTests
         var registry = Substitute.For<ISecureConnectionRegistry>();
         registry.GetConnectionByNameAsync("policy-test", Arg.Any<CancellationToken>()).Returns(connection);
         var encryption = Substitute.For<IConnectionEncryptionService>();
-        encryption.DecryptConnectionStringAsync(Arg.Any<byte[]>(), Arg.Any<int>()).Returns(connectionString);
+        encryption.DecryptConnectionStringAsync(Arg.Any<Guid>(), Arg.Any<byte[]>(), Arg.Any<int>()).Returns(connectionString);
         var secrets = Substitute.For<IRequestSecretReferenceResolver>();
         secrets.ResolveAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(connectionString);
         var hosts = Substitute.For<IConnectionHostAllowlist>();

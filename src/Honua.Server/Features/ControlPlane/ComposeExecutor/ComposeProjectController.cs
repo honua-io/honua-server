@@ -9,6 +9,7 @@ using System.Text;
 using System.Text.Json;
 using Honua.Core.Features.Infrastructure.Migrations;
 using Honua.Core.Features.ControlPlane.Restore;
+using Honua.Server.Features.Protocols.Grpc;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Honua.ControlPlane;
@@ -140,6 +141,7 @@ internal sealed partial class ComposeProjectController : IDisposable
         CancellationToken cancellationToken)
         => request.Op switch
         {
+            "converge" or "rollback" or "restart" when IsRestoreHeld() => RestoreHold(request),
             "observe" => await ObserveServicesAsync(request, cancellationToken).ConfigureAwait(false),
             "status" => await StatusAsync(request, cancellationToken).ConfigureAwait(false),
             "converge" => await ConvergeAsync(request, cancellationToken).ConfigureAwait(false),
@@ -488,7 +490,7 @@ internal sealed partial class ComposeProjectController : IDisposable
         var remote = $"/tmp/honua-{backupId}.dump";
         try
         {
-            var dumped = await ComposeAsync(DumpTimeout, ["exec", "-T", "--", _options.PostgresService, "pg_dump", "-U", _options.DatabaseUser, "-d", _options.DatabaseName, "-Fc", "-f", remote], cancellationToken)
+            var dumped = await ComposeAsync(DumpTimeout, ["exec", "-T", "--", _options.PostgresService, "pg_dump", "-U", _options.DatabaseUser, "-d", _options.DatabaseName, "-Fc", $"--exclude-table-data=\"{_options.DatabaseSchema}\".operation_secrets", "-f", remote], cancellationToken)
                 .ConfigureAwait(false);
             if (dumped.ExitCode != 0)
             {
@@ -543,6 +545,7 @@ internal sealed partial class ComposeProjectController : IDisposable
                 return Refuse(null, PreMigrationRestoreCodes.RestoreIncomplete, "The backup could not be copied into Postgres.");
             }
 
+            await FenceRestoredCredentialsAsync(manifest.BackupId!, cancellationToken).ConfigureAwait(false);
             var dropped = await ComposeAsync(CommandTimeout, ["exec", "-T", "--", _options.PostgresService, "dropdb", "-U", _options.DatabaseUser, "--force", "--if-exists", _options.DatabaseName], cancellationToken)
                 .ConfigureAwait(false);
             if (dropped.ExitCode != 0)
@@ -557,12 +560,39 @@ internal sealed partial class ComposeProjectController : IDisposable
                 return Refuse(null, PreMigrationRestoreCodes.RestoreIncomplete, "pg_restore did not complete.");
             }
 
-            return null;
+            return await InvalidateRestoredSecretsAsync(cancellationToken).ConfigureAwait(false);
         }
         finally
         {
             await RemoveStagedDumpAsync(remote).ConfigureAwait(false);
         }
+    }
+
+    private async Task FenceRestoredCredentialsAsync(string backupId, CancellationToken cancellationToken)
+    {
+        // The database cannot tell which grants were revoked or which effects ran after its snapshot.
+        // Persist the hold outside it before the first destructive command, including across executor restarts.
+        await File.WriteAllTextAsync(RestoreHoldPath, backupId, cancellationToken).ConfigureAwait(false);
+        // Stopping the service fences issuance. Its last attachment links still work with the restored key ring.
+        await File.WriteAllTextAsync(AttachmentFencePath, backupId, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<ComposeExecutorResponse?> InvalidateRestoredSecretsAsync(CancellationToken cancellationToken)
+    {
+        // A snapshot can predate redemption. Verify the committed deletion in a fresh database session.
+        var commands = new RestoreCredentialCommands(_options.DatabaseSchema);
+        var deleted = await PsqlAsync(_options.DatabaseName, commands.DeleteSql, cancellationToken).ConfigureAwait(false);
+        if (deleted is not null)
+        {
+            var remaining = await PsqlAsync(_options.DatabaseName, commands.CountSql, cancellationToken)
+                .ConfigureAwait(false);
+            if (string.Equals(remaining?.Trim(), "0", StringComparison.Ordinal))
+            {
+                return null;
+            }
+        }
+
+        return Refuse(null, PreMigrationRestoreCodes.RestoreIncomplete, "Restored credentials could not be invalidated and verified.");
     }
 
     private async Task RemoveStagedDumpAsync(string remote)
@@ -579,8 +609,25 @@ internal sealed partial class ComposeProjectController : IDisposable
         }
     }
 
+    private string RestoreHoldPath => Path.Join(_options.BackupDirectory, "restore-pending");
+
+    private string AttachmentFencePath => Path.Join(_options.BackupDirectory, "attachment-issuance-stopped");
+
+    private bool IsRestoreHeld() =>
+        File.Exists(RestoreHoldPath) ||
+        DateTime.UtcNow - File.GetLastWriteTimeUtc(AttachmentFencePath) <= AttachmentDownloadLinks.Lifetime;
+
+    private static ComposeExecutorResponse RestoreHold(ComposeExecutorRequest? request) =>
+        Refuse(request, PreMigrationRestoreCodes.RestoreIncomplete,
+            "Keep the service stopped until restored credentials are reconciled and outstanding attachment links have expired. Follow the backup and restore guide.");
+
     internal async Task<ComposeExecutorResponse?> StartImageAsync(string image, CancellationToken cancellationToken)
     {
+        if (IsRestoreHeld())
+        {
+            return RestoreHold(null);
+        }
+
         var written = await WriteImageOverrideAsync(image, cancellationToken).ConfigureAwait(false);
         if (written != null)
         {

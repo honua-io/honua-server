@@ -13,7 +13,7 @@ Honua is configured entirely through environment variables (or the equivalent `a
 | --- | --- |
 | `ConnectionStrings__DefaultConnection` | Always (PostgreSQL provider, the default). |
 | `HONUA_ADMIN_PASSWORD` | Production — admin endpoints refuse to operate without it. |
-| `Security__ConnectionEncryption__MasterKey` | Non-development environments — startup fails without it. Encrypts stored data-connection credentials (minimum 32 characters); in Development, registering a data connection fails until it is set. |
+| [Managed wrapping keys](../../guides/deploy/configuration.md#managed-wrapping-keys) | System PostgreSQL is configured outside Development and Test. |
 
 ## Settings document
 
@@ -59,8 +59,16 @@ Provider capabilities and versions: [data sources](data-sources/README.md).
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `HONUA_ADMIN_PASSWORD` | — (**required in production**) | Password for the admin API (`/api/v1/admin/*`). Outside Development and Test, configured passwords must contain at least 16 characters, including uppercase, lowercase, a digit and a special character. This applies to inline values and Secrets Manager values at startup and after rotation. Environment names are matched case-insensitively. |
-| `Security__ConnectionEncryption__MasterKey` | — (**required outside Development**) | Master key (minimum 32 characters) used to encrypt stored data-connection credentials; startup fails without it outside Development. |
-| `Security__ConnectionEncryption__Salt` | derived from master key | Optional explicit salt for master-key derivation; set it to control salt rotation (a warning is logged when derived). |
+| `Operations__SecretChannel__KeyRingProvider` | — | `AwsKms` or `VaultTransit` for [managed key custody](../../guides/deploy/configuration.md#managed-wrapping-keys). Required with a system PostgreSQL database outside Development and Test. |
+| `Operations__SecretChannel__AwsKmsKeyArn` | — | Immutable symmetric KMS key ARN for the Data Protection key ring. |
+| `Operations__SecretChannel__AwsKmsConnectionKeyArn` | — | Different immutable symmetric KMS key ARN for saved connection credentials. |
+| `Operations__SecretChannel__VaultAddress` | — | HTTPS origin of the Vault service. |
+| `Operations__SecretChannel__VaultTransitMount` | `transit` | Transit secrets engine mount. |
+| `Operations__SecretChannel__VaultTransitKey` | — | Transit wrapping key for the Data Protection key ring. |
+| `Operations__SecretChannel__VaultTransitConnectionKey` | — | Different Transit wrapping key for saved connection credentials. |
+| `Operations__SecretChannel__VaultAuthMount` | `jwt` | Vault JWT auth mount. |
+| `Operations__SecretChannel__VaultRole` | — | Vault role bound to the workload identity. |
+| `Operations__SecretChannel__VaultJwtFile` | — | Projected workload JWT file readable by the server. |
 | `Security__RequestSecretReferences__AllowedEnvironmentVariables__0..n` | empty | Environment variable names that a request-supplied `env:NAME` secret reference may name (exact match). With every `RequestSecretReferences` list empty, all request-supplied secret references are refused. See [Secret references](../../guides/deploy/configuration.md#references-supplied-in-a-request). |
 | `Security__RequestSecretReferences__AllowedEnvironmentVariablePrefixes__0..n` | empty | Environment variable name prefixes that a request-supplied `env:NAME` reference may name. Never matches names containing `__`. |
 | `Security__RequestSecretReferences__AllowedSecretReferencePrefixes__0..n` | empty | Whole-reference prefixes (provider segment included, e.g. `aws:secretsmanager:honua/imports/`) that a request-supplied reference may name for non-environment providers. |
@@ -148,7 +156,8 @@ A proposal needs one yes from a person signed in to Console with a live browser 
 | `Licensing__LicensePath` | unset | Ordinary signed license file and path prefix for the persisted `.uploaded` override. In `Enabled` mode, Community applies when no source is configured. |
 | `Licensing__LicenseContent` | unset | Inline signed envelope, used after any uploaded override and resolved secret. |
 | `Licensing__LicenseContentSecretRef` | unset | Secret-store reference to a signed envelope, used after any uploaded override. |
-| `Licensing__TrustedKeys__{keyId}` | — | Trusted raw Ed25519 public key (base64url) per license key id. |
+| `Licensing__TrustedKeys__{keyId}` | — | Trusted raw ML-DSA-65 public key (base64url) per license key id. |
+| `Licensing__TrustedKeysSecretRef` | unset | Separate secret-store reference to a JSON object mapping license key IDs to raw ML-DSA-65 public keys. IDs must be unique across the secret and inline entries. |
 | `Licensing__AllowAdminUpload` | `false` | Allow future admin uploads; turning it off does not undo a persisted upload. |
 | `Licensing__ExpiryWarningDays` | `30` | Days before expiry at which warnings are emitted. |
 
@@ -275,6 +284,10 @@ The effective import limits are also served at `GET /api/v1/admin/import/limits`
 | `Observability__Prometheus__Path` | `/metrics` | Native Prometheus scrape endpoint path. Metrics are always collected and the endpoint is always mapped; it requires the `Admin` policy. Health probes (`/healthz/live`, `/healthz/ready`) are always registered. |
 | `Tracing__Enabled` | `true` | OpenTelemetry distributed tracing. Spans are exported once `Tracing__OtlpEndpoint` or, failing that, `OTEL_EXPORTER_OTLP_ENDPOINT` is set; set `false` to turn tracing off. |
 | `Tracing__SamplingRatio` | `0.1` | Fraction of root traces sampled, from `0.0` to `1.0`, when adaptive sampling is not configured; the shipped `appsettings.json` sets `0.1`. `0` turns sampling off and `1` samples everything; a value in between samples root traces and lets child spans follow their parent. |
+| `Observability__OpsFindings__ServingLatencyWarmUpMinutes` | `10` | Requests that finish within this many minutes of process start do not count toward serving latency (0 to 120). Health probes, event streams, WebSocket upgrades and streaming gRPC calls never count. |
+| `Observability__OpsFindings__ServingLatencyBreachWindowCount` | `3` | A serving-latency or error-rate finding opens only when the breach holds over this many consecutive windows of `Observability__OpsFindings__ServingLatencyLookbackMinutes` (default `5`, the rolling serving window each one-minute bucket records): every bucket in that span breaches, the buckets reach back at least one window less than that, and no window goes unsampled (1 to 60). Each bucket also needs `Observability__OpsFindings__ServingLatencyMinSampleCount` requests (default `20`). |
+| `Observability__OpsFindings__CacheHitRatioMinLookups` | `200` | The cache hit ratio is not judged, and never makes production health Degraded, until the cache has seen this many lookups (at least 1). |
+| `Alerts__Ops__ConsoleBaseUrl` | — (none) | The address people open the Console at, such as `https://maps.example.org/console/`. Operations notices (SMTP email and the email subscriptions of an AWS SNS topic) link to the finding or approval under it and name the install by its host. Outside Development and Test it must be an absolute `https` URL. When unset, notices name the Console page to open instead of printing a link. |
 
 ## CORS
 
@@ -296,7 +309,7 @@ Each `Cors__AllowedOrigins__N` entry is either an exact origin or a subdomain wi
 | --- | --- | --- |
 | `HONUA_SERVE_API_DOCS` (`ServeApiDocs`) | `true` in Development, else `false` | Serve the interactive API explorer at `/docs` ([details](../openapi-and-explorer.md)). |
 | `HONUA_SKIP_MIGRATIONS` | `false` | Skip database migrations on startup; the server verifies the migration journal against its binary instead. Apply the migrations out of band first with `HONUA_MIGRATE_ONLY=true`. |
-| `HONUA_MIGRATE_ONLY` | `false` | Apply database migrations, print one JSON summary line to standard output and exit, without serving. Runs the PostGIS preflight and every migration-safety setting below; starts no listener or background service and needs no licence, admin password or encryption key. Also accepted as `--HONUA_MIGRATE_ONLY=true`. Ignores `HONUA_SKIP_MIGRATIONS`; refused inside AWS Lambda. Exit codes and summary fields: [Run migrations out of band](../../guides/deploy/upgrade-and-rollback.md#run-migrations-out-of-band). |
+| `HONUA_MIGRATE_ONLY` | `false` | Apply database migrations, print one JSON summary line to standard output and exit without serving. Runs the PostGIS preflight and migration-safety checks. Outside Development and Test, the migrator requires the deployment's [managed wrapping keys](../../guides/deploy/configuration.md#managed-wrapping-keys) and verifies access before planning migrations. A licence and admin password are unnecessary. Also accepted as `--HONUA_MIGRATE_ONLY=true`. Ignores `HONUA_SKIP_MIGRATIONS` and refuses to run inside AWS Lambda. See [exit codes and summary fields](../../guides/deploy/upgrade-and-rollback.md#run-migrations-out-of-band). |
 | `Database__PreferSerialBoundedSpatialReads` | unset (automatic) | Serial planning for eligible source-backed point bbox reads with limits of 1–1,000, offsets up to 1,000 and default ordering. Set `false` to opt out; `true` explicitly enables the same bounded policy. Counts have an independent policy below. Aggregates, streaming, tiles, pages over 1,000 features, offsets beyond 1,000 and caller-owned transactions retain ordinary planning. See the [PostGIS profile](data-sources/postgis.md#bounded-source-backed-spatial-reads). |
 | `Database__ForceCustomPlanForPointViewports` | `false` | Force a transaction-local custom plan for eligible unfiltered first-page point bbox reads with a limit of 100. Requires bounded serial reads. See the [PostGIS profile](data-sources/postgis.md#bounded-source-backed-spatial-reads). |
 | `Database__DisableJitForSourceSpatialCounts` | `false` | Opt-in transaction-local JIT suppression for exact counts on source-backed point layers with simple intersects/envelope bboxes. Preserves predicates and parallel-worker settings; excludes ambient and borrowed transactions. See the [PostGIS count profile](data-sources/postgis.md#source-backed-spatial-counts). |

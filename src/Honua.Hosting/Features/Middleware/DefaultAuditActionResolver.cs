@@ -12,6 +12,7 @@ internal sealed class DefaultAuditActionResolver : IAuditActionResolver
     private const string AdminRoutePrefix = "/api/v{version:apiversion}/admin";
     private const string ConsoleRoutePrefix = "/api/v{version:apiversion}/console";
     private const string EnrichRoutePrefix = "/api/enrich/datasets";
+    private const string GenericAdminResourceType = "admin";
 
     // Mutating HTTP methods. GET/HEAD/OPTIONS/TRACE never imply a state change and
     // are only audited via the failure path (401/403) handled by the middleware.
@@ -21,6 +22,9 @@ internal sealed class DefaultAuditActionResolver : IAuditActionResolver
     // Explicit, named routes that need a more specific classification than the
     // admin-prefix fallback — security-sensitive authentication routes.
     private static readonly FrozenDictionary<string, AuditActionDescriptor> NamedRoutes = BuildNamedRoutes();
+
+    public static bool IsGenericAdminAction(AuditActionDescriptor descriptor)
+        => string.Equals(descriptor.ResourceType, GenericAdminResourceType, StringComparison.Ordinal);
 
     public AuditActionDescriptor? Resolve(string httpMethod, string? routePattern)
     {
@@ -49,7 +53,7 @@ internal sealed class DefaultAuditActionResolver : IAuditActionResolver
             {
                 EventType = AuditEventType.AdminAction,
                 Action = $"admin.{httpMethod.ToLowerInvariant()}",
-                ResourceType = "admin",
+                ResourceType = GenericAdminResourceType,
             };
         }
 

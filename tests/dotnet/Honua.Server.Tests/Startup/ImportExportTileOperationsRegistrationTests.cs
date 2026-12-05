@@ -14,6 +14,7 @@ using Honua.Server.Features.Admin;
 using Honua.Server.Features.Admin.TileOperations;
 using Honua.Server.Startup;
 using Honua.TestKit.Attributes;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -110,6 +111,7 @@ public sealed class ImportExportTileOperationsRegistrationTests
         var configuration = new ConfigurationBuilder().Build();
         var services = new ServiceCollection();
         services.AddLogging();
+        services.AddSingleton<IDataProtectionProvider>(new EphemeralDataProtectionProvider());
         services.AddOptions();
         services.AddSingleton<IConfiguration>(configuration);
         services.AddSingleton<IHostEnvironment>(new HostingEnvironment

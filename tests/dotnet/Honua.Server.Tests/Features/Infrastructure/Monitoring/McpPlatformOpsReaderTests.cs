@@ -9,6 +9,7 @@ using FluentAssertions;
 using Honua.Ai.Protocols.Mcp;
 using Honua.Ai.Protocols.Mcp.Tools;
 using Honua.Ai.Protocols.Mcp.Models;
+using Honua.Tests.Signing;
 using Honua.Ai.StudioAiProxy;
 using Honua.Ai.StudioAiProxy.Domain;
 using Honua.ControlPlane;
@@ -24,6 +25,7 @@ using Honua.Core.Features.Licensing.Domain;
 using Honua.Core.Features.Operations.Abstractions;
 using Honua.Core.Features.Operations.Domain;
 using Honua.Core.Features.Observability.Domain;
+using Honua.Geoprocessing;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Monitoring;
 using Honua.Infrastructure.Security;
@@ -37,8 +39,6 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using NSubstitute;
-using Org.BouncyCastle.Crypto.Parameters;
-using Org.BouncyCastle.Crypto.Signers;
 
 namespace Honua.Server.Tests.Features.Infrastructure.Monitoring;
 
@@ -112,23 +112,30 @@ public sealed class McpPlatformOpsReaderIntegrationTests
             new StudioAiChatEvent { Type = StudioAiChatEventType.ToolCallStop, ToolCallId = "call-1", ToolArguments = signedArguments },
             new StudioAiChatEvent { Type = StudioAiChatEventType.MessageStop, StopReason = StudioAiStopReason.ToolCall }
         };
-        var privateKey = new Ed25519PrivateKeyParameters(Enumerable.Range(1, 32).Select(value => (byte)value).ToArray(), 0);
+        var managedKey = new LocalMlDsaSigningKey();
         var signingOptions = new StudioAiProxyConfiguration();
         signingOptions.TranscriptSigning.OverlapKeys.Add(new StudioAiTranscriptVerificationKeyOptions
         {
             KeyId = "candidate-key",
-            PublicKey = Convert.ToBase64String(privateKey.GeneratePublicKey().GetEncoded()),
+            PublicKey = Convert.ToBase64String(managedKey.PublicKey),
         });
-        var signer = new StudioAiTranscriptSigner(Options.Create(signingOptions), TimeProvider.System);
-        var provenance = signer.Sign(
-            new StudioAiTranscriptSigner.SigningKey("candidate-key", privateKey, privateKey.GeneratePublicKey().GetEncoded()),
-            request, "anthropic", "claude-sonnet-4-5", events);
+        var signer = new StudioAiTranscriptSigner(Options.Create(signingOptions), TimeProvider.System, managedKey);
+        var provenance = (await signer.SignAsync(
+            new StudioAiTranscriptSigner.SigningKey("candidate-key", managedKey.PublicKey),
+            new StudioAiTranscriptSigner.TranscriptInput
+            {
+                Request = request,
+                Provider = "anthropic",
+                Model = "claude-sonnet-4-5",
+                Events = events,
+            },
+            default))!;
 
         var signedBytes = Convert.FromBase64String(provenance.CanonicalTranscript);
-        var verifier = new Ed25519Signer();
-        verifier.Init(false, privateKey.GeneratePublicKey());
-        verifier.BlockUpdate(signedBytes, 0, signedBytes.Length);
-        verifier.VerifySignature(Convert.FromBase64String(provenance.Signature)).Should().BeTrue();
+        var signatureBytes = Convert.FromBase64String(provenance.Signature);
+        signatureBytes.Should().HaveCount(3309);
+        LocalMlDsaSigningKey.Verify(managedKey.PublicKey, signedBytes, signatureBytes)
+            .Should().BeTrue();
         using var transcript = JsonDocument.Parse(signedBytes);
         transcript.RootElement.GetProperty("candidateId").GetString().Should().Be("candidate-a");
         var verifiedEvents = JsonSerializer.Deserialize(
@@ -142,12 +149,23 @@ public sealed class McpPlatformOpsReaderIntegrationTests
         using var metadata = JsonDocument.Parse(
             $$"""{"{{ProposalEvidenceVerifier.MetaProperty}}":{{signedJson}}}""");
         using var callId = JsonDocument.Parse("17");
-        var proposalEvidence = await new ProposalEvidenceVerifier(signer, TimeProvider.System)
-            .VerifyAsync(
+        var verifier = new ProposalEvidenceVerifier(signer, TimeProvider.System);
+        var caller = new ProposalEvidenceCaller("tenant-a", request.Certification!.RequestedBy, "session-candidate-a");
+        var evidenceWithTruncatedSignature = signedJson.Replace(
+            JsonSerializer.Serialize(provenance.Signature),
+            JsonSerializer.Serialize(Convert.ToBase64String(signatureBytes[..64])),
+            StringComparison.Ordinal);
+        using var truncatedMetadata = JsonDocument.Parse(
+            $$"""{"{{ProposalEvidenceVerifier.MetaProperty}}":{{evidenceWithTruncatedSignature}}}""");
+        Func<Task> verifyTruncatedSignature = () => verifier.VerifyAsync(
+            tool, verifiedCall.ToolArguments, truncatedMetadata.RootElement, caller, callId.RootElement, CancellationToken.None);
+        await verifyTruncatedSignature.Should().ThrowAsync<GeoprocessingValidationException>()
+            .WithMessage("The transcript signature is invalid.");
+        var proposalEvidence = await verifier.VerifyAsync(
                 tool,
                 verifiedCall.ToolArguments,
                 metadata.RootElement,
-                new ProposalEvidenceCaller("tenant-a", request.Certification!.RequestedBy, "session-candidate-a"),
+                caller,
                 callId.RootElement,
                 CancellationToken.None);
 
@@ -186,8 +204,16 @@ public sealed class McpPlatformOpsReaderIntegrationTests
         var proposalId = result.StructuredContent.Value.GetProperty("proposalId").GetString();
         var persisted = await proposalStore.GetAsync(proposalId!);
         persisted.Should().NotBeNull("the real store must round-trip the sealed proposal");
-        persisted!.Status.Should().Be(OperationProposalStatus.AwaitingApproval);
-        persisted.Kind.Should().Be(operationClass);
+        AssertPersistedProposal(persisted!, toolName, decision);
+        await actuator.DidNotReceive().ExecuteAsync(
+            Arg.Any<OperationGatewayRequest>(), Arg.Any<string?>(), Arg.Any<CancellationToken>());
+        await AssertRequesterSwapRefusedAtApprovalAsync(signer, tool, persisted!);
+    }
+
+    private static void AssertPersistedProposal(OperationProposal persisted, string toolName, GuardrailDecision decision)
+    {
+        persisted.Status.Should().Be(OperationProposalStatus.AwaitingApproval);
+        persisted.Kind.Should().Be(decision.OperationClass);
         persisted.Plan.ExecutionPayload.Should().Contain("candidate-a");
         persisted.Evidence.Should().NotBeNull();
         persisted.Evidence!.CandidateId.Should().Be("candidate-a");
@@ -197,9 +223,6 @@ public sealed class McpPlatformOpsReaderIntegrationTests
         persisted.Evidence.McpCallId.Should().Be("17");
         persisted.Evidence.AuthorizationDecision.Should().Be("admin-policy-authorized");
         persisted.Evidence.PolicyRevision.Should().Be(OperationGateway.ComputePolicyRevision(decision));
-        await actuator.DidNotReceive().ExecuteAsync(
-            Arg.Any<OperationGatewayRequest>(), Arg.Any<string?>(), Arg.Any<CancellationToken>());
-        await AssertRequesterSwapRefusedAtApprovalAsync(signer, tool, persisted);
     }
 
     // Approval re-verifies the signed transcript against the durable requester, not just the proposer's authority.

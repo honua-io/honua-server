@@ -7,6 +7,7 @@ using System.Text.Json.Serialization.Metadata;
 using Honua.ControlPlane;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Db.Postgres.Features.Infrastructure;
+using Honua.Server.Features.Infrastructure.SecurityState;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
@@ -16,15 +17,12 @@ namespace Honua.Server.Features.Infrastructure.Configuration;
 
 internal sealed record ConfigurationCollection<T>(string Kind, JsonTypeInfo<T> Type);
 internal sealed record ConfigurationDocument<T>(string Key, long Revision, T Value);
-internal sealed record ConfigurationSnapshot<T>(long Generation, IReadOnlyList<ConfigurationDocument<T>> Documents)
-{
-    public IReadOnlyList<string> UnreadableKeys { get; init; } = [];
-}
+internal sealed record ConfigurationSnapshot<T>(long Generation, IReadOnlyList<ConfigurationDocument<T>> Documents);
 internal sealed record ConfigurationWrite<T>(string Key, long ExpectedRevision, T? Value);
 internal sealed record ConfigurationChange(string Kind, string Key, long ExpectedRevision, byte[]? Payload);
 
 internal sealed partial class PostgresConfigurationDocuments(
-    JobStoreDatabase database, IDataProtectionProvider protection, ILogger<PostgresConfigurationDocuments>? logger = null)
+    JobStoreDatabase database, ManagedDataProtection protection, ILogger<PostgresConfigurationDocuments>? logger = null)
     : IConfigurationGenerationSource
 {
     private readonly ILogger _logger = logger ?? (ILogger)NullLogger.Instance;
@@ -51,7 +49,6 @@ internal sealed partial class PostgresConfigurationDocuments(
             command.Parameters.AddWithValue("kind", collection.Kind);
             await using var reader = await command.ExecuteReaderAsync(token).ConfigureAwait(false);
             var documents = new List<ConfigurationDocument<T>>();
-            var unreadable = new List<string>();
             long? generation = null;
             var protector = Protector(collection.Kind);
             while (await reader.ReadAsync(token).ConfigureAwait(false))
@@ -59,25 +56,11 @@ internal sealed partial class PostgresConfigurationDocuments(
                 generation = reader.GetInt64(0);
                 if (!reader.IsDBNull(1))
                 {
-                    var key = reader.GetString(1);
-                    // An unreadable document is left out (fails closed for that entry) so it cannot take down every request.
-                    try
-                    {
-                        var value = JsonSerializer.Deserialize(protector.Unprotect(reader.GetFieldValue<byte[]>(3)), collection.Type)
-                            ?? throw new JsonException("Configuration document is empty.");
-                        documents.Add(new(key, reader.GetInt64(2), value));
-                    }
-                    catch (Exception exception) when (exception is CryptographicException or JsonException)
-                    {
-                        DocumentUnreadable(_logger, collection.Kind, key, exception);
-                        unreadable.Add(key);
-                    }
+                    var document = new ConfigurationDocument<byte[]>(reader.GetString(1), reader.GetInt64(2), reader.GetFieldValue<byte[]>(3));
+                    documents.Add(ReadDocument(collection, protector, document));
                 }
             }
-            return new ConfigurationSnapshot<T>(generation ?? throw new InvalidOperationException("Configuration generation is unavailable."), documents)
-            {
-                UnreadableKeys = unreadable
-            };
+            return new ConfigurationSnapshot<T>(generation ?? throw new InvalidOperationException("Configuration generation is unavailable."), documents);
         }, StatementRepeat.SafeToRepeat, cancellationToken);
 
     // One document by key, for writers that must not load and decrypt the whole collection to change one entry.
@@ -93,18 +76,33 @@ internal sealed partial class PostgresConfigurationDocuments(
             {
                 return null;
             }
-            try
-            {
-                var value = JsonSerializer.Deserialize(Protector(collection.Kind).Unprotect(reader.GetFieldValue<byte[]>(1)), collection.Type)
-                    ?? throw new JsonException("Configuration document is empty.");
-                return new(key, reader.GetInt64(0), value);
-            }
-            catch (Exception exception) when (exception is CryptographicException or JsonException)
-            {
-                DocumentUnreadable(_logger, collection.Kind, key, exception);
-                return null;
-            }
+            var document = new ConfigurationDocument<byte[]>(key, reader.GetInt64(0), reader.GetFieldValue<byte[]>(1));
+            return ReadDocument(collection, Protector(collection.Kind), document);
         }, StatementRepeat.SafeToRepeat, cancellationToken);
+
+    // Entitlement admission counts the stored entries even if a replica cannot open their payloads.
+    public Task<int> CountAsync(string kind, CancellationToken cancellationToken)
+        => database.ExecuteAsync(async (connection, _, token) =>
+        {
+            await using var command = new NpgsqlCommand($"SELECT count(*) FROM {_documents} WHERE kind = @kind", connection);
+            command.Parameters.AddWithValue("kind", kind);
+            return checked((int)(long)(await command.ExecuteScalarAsync(token).ConfigureAwait(false))!);
+        }, StatementRepeat.SafeToRepeat, cancellationToken);
+
+    private ConfigurationDocument<T> ReadDocument<T>(ConfigurationCollection<T> collection, IDataProtector protector, ConfigurationDocument<byte[]> document)
+    {
+        try
+        {
+            var value = JsonSerializer.Deserialize(protector.Unprotect(document.Value), collection.Type)
+                ?? throw new JsonException("Configuration document is empty.");
+            return new(document.Key, document.Revision, value);
+        }
+        catch (Exception exception) when (exception is CryptographicException or JsonException)
+        {
+            DocumentUnreadable(_logger, collection.Kind, document.Key, exception);
+            throw;
+        }
+    }
 
     // Deletes the key's document in each kind in one transaction, for documents that must not outlive another.
     // Returns the kinds that had a document under the key.
@@ -176,6 +174,7 @@ internal sealed partial class PostgresConfigurationDocuments(
 
     private async Task<long> LockGenerationAsync(NpgsqlConnection connection, CancellationToken token)
     {
+        await protection.VerifyCustodyAsync(token).ConfigureAwait(false);
         await using var command = new NpgsqlCommand($"SELECT generation FROM {_generation} WHERE singleton FOR UPDATE", connection);
         return (long)(await command.ExecuteScalarAsync(token).ConfigureAwait(false)
             ?? throw new InvalidOperationException("Configuration generation is unavailable."));
@@ -196,8 +195,8 @@ internal sealed partial class PostgresConfigurationDocuments(
         return command;
     }
 
-    private IDataProtector Protector(string kind) => protection.CreateProtector("Honua.ConfigurationDocuments", kind);
+    private IDataProtector Protector(string kind) => protection.Provider.CreateProtector("Honua.ConfigurationDocuments", kind);
 
-    [LoggerMessage(Level = LogLevel.Error, Message = "Configuration document {Kind}/{Key} could not be read and is ignored.")]
+    [LoggerMessage(Level = LogLevel.Error, Message = "Configuration document {Kind}/{Key} could not be read.")]
     private static partial void DocumentUnreadable(ILogger logger, string kind, string key, Exception exception);
 }

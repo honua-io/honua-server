@@ -10,6 +10,7 @@ using System.Threading;
 using Honua.Core.Features.Authorization;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Geoprocessing.Abstractions;
 using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
@@ -34,6 +35,9 @@ internal sealed partial class HonuaLayerDagSource : IDagFeatureSource
         _metadata = metadata;
         _selectionTranslator = selectionTranslator;
     }
+
+    // Reads a layer published from a customer's table from that table as it is now.
+    public FeatureProviderQueryRouter? Router { get; init; }
 
     public string SourceId => "source.honua-layer";
 
@@ -66,6 +70,7 @@ internal sealed partial class HonuaLayerDagSource : IDagFeatureSource
 
         var query = BuildQuery(request);
         MetadataV2Object? resource = null;
+        var stream = _streamingStore;
         if (_metadata is not null)
         {
             var snapshot = await _metadata.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
@@ -74,6 +79,7 @@ internal sealed partial class HonuaLayerDagSource : IDagFeatureSource
                 throw new InvalidOperationException("Source layer does not exist.");
             }
             query = query with { SpatialReferenceSrid = snapshot.ResolveStorageSrid(layerId) };
+            stream = await ResolveStreamAsync(snapshot, layerId, cancellationToken).ConfigureAwait(false);
         }
 
         if (request.HasCanonicalSelectors || HasWatermark(request))
@@ -87,7 +93,7 @@ internal sealed partial class HonuaLayerDagSource : IDagFeatureSource
         var geoJsonWriter = new GeoJsonWriter();
 
         await foreach (var feature in UnsupportedWhereSelection.Explain(
-                _streamingStore.StreamFeaturesAsync(layerId, query, cancellationToken),
+                stream.StreamFeaturesAsync(layerId, query, cancellationToken),
                 query.SqlFilter is null ? request.Where : null,
                 cancellationToken)
             .ConfigureAwait(false))
@@ -113,6 +119,23 @@ internal sealed partial class HonuaLayerDagSource : IDagFeatureSource
                 Attributes = feature.Attributes
             };
         }
+    }
+
+    private async Task<IStreamingFeatureStore> ResolveStreamAsync(
+        MetadataV2GraphSnapshot snapshot,
+        int layerId,
+        CancellationToken cancellationToken)
+    {
+        var sourceReader = Router is null
+            ? null
+            : await Router.ResolveSourceReaderAsync(snapshot, layerId, cancellationToken).ConfigureAwait(false);
+        return sourceReader switch
+        {
+            null => _streamingStore,
+            IStreamingFeatureStore sourceStream => sourceStream,
+            _ => throw new InvalidOperationException(
+                "source.honua-layer cannot stream this layer: its data provider does not support streaming reads.")
+        };
     }
 
     private async Task<FeatureQuery> ApplyCanonicalSelectionAsync(

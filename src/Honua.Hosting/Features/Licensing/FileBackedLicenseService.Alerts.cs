@@ -28,7 +28,7 @@ internal sealed partial class FileBackedLicenseService
 
     internal FileBackedLicenseService(
         IOptions<LicenseOptions> options,
-        IEd25519Verifier verifier,
+        ILicenseSignatureVerifier verifier,
         LicenseServiceCollaborators collaborators)
         : this(options, verifier, collaborators.Logger, collaborators.SecretResolvers, collaborators.TimeProvider)
     {

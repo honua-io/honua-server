@@ -42,7 +42,8 @@ services:
     build: ../..
     image: honua-scale-test-honua:latest
     environment:
-      ASPNETCORE_ENVIRONMENT: ScaleTest
+      ASPNETCORE_ENVIRONMENT: Test
+      HONUA_REGISTER_TEST_INFRASTRUCTURE: "true"
       ASPNETCORE_URLS: "http://+:8080"
       # Database connection (shared)
       ConnectionStrings__DefaultConnection: "Host=postgres;Database=honua_scale_test;Username=honua_user;Password=honua_password"
@@ -50,14 +51,11 @@ services:
       HONUA_INSTANCE_ID: "${HOSTNAME:-scale-test}"
       HONUA_ENABLE_METRICS: "true"
       HONUA_ENABLE_TRACING: "true"
-      # Required, not defaulted: ASPNETCORE_ENVIRONMENT=ScaleTest is not a relaxed
-      # environment, so startup validation refuses shipped credential literals here.
+      # The fixture launcher supplies an explicit admin credential.
       HONUA_ADMIN_PASSWORD: "${HONUA_ADMIN_PASSWORD:?Set HONUA_ADMIN_PASSWORD to an admin password you choose}"
       HostValidation__AllowedHosts__0: "localhost"
       HostValidation__AllowedHosts__1: "127.0.0.1"
       HostValidation__AllowedHosts__2: "[::1]"
-      Security__ConnectionEncryption__MasterKey: "${HONUA_SCALE_TEST_ENCRYPTION_KEY:?Set HONUA_SCALE_TEST_ENCRYPTION_KEY to at least 32 characters}"
-      Security__ConnectionEncryption__Salt: "${HONUA_SCALE_TEST_ENCRYPTION_SALT:?Set HONUA_SCALE_TEST_ENCRYPTION_SALT to a base64 salt you choose}"
       # Caching configuration
       Cache__Enabled: "true"
       Cache__KeyPrefix: "honua:"
@@ -95,7 +93,8 @@ services:
     profiles:
       - canary
     environment:
-      ASPNETCORE_ENVIRONMENT: ScaleTest
+      ASPNETCORE_ENVIRONMENT: Test
+      HONUA_REGISTER_TEST_INFRASTRUCTURE: "true"
       ASPNETCORE_URLS: "http://+:8080"
       # Database connection (shared unless overridden for negative canary rehearsal)
       ConnectionStrings__DefaultConnection: "Host=postgres;Database=honua_scale_test;Username=honua_user;Password=honua_password"
@@ -103,14 +102,11 @@ services:
       HONUA_INSTANCE_ID: "${HOSTNAME:-scale-test-canary}"
       HONUA_ENABLE_METRICS: "true"
       HONUA_ENABLE_TRACING: "true"
-      # Required, not defaulted: ASPNETCORE_ENVIRONMENT=ScaleTest is not a relaxed
-      # environment, so startup validation refuses shipped credential literals here.
+      # The fixture launcher supplies an explicit admin credential.
       HONUA_ADMIN_PASSWORD: "${HONUA_ADMIN_PASSWORD:?Set HONUA_ADMIN_PASSWORD to an admin password you choose}"
       HostValidation__AllowedHosts__0: "localhost"
       HostValidation__AllowedHosts__1: "127.0.0.1"
       HostValidation__AllowedHosts__2: "[::1]"
-      Security__ConnectionEncryption__MasterKey: "${HONUA_SCALE_TEST_ENCRYPTION_KEY:?Set HONUA_SCALE_TEST_ENCRYPTION_KEY to at least 32 characters}"
-      Security__ConnectionEncryption__Salt: "${HONUA_SCALE_TEST_ENCRYPTION_SALT:?Set HONUA_SCALE_TEST_ENCRYPTION_SALT to a base64 salt you choose}"
       Cache__Enabled: "true"
       Cache__KeyPrefix: "honua:"
       Cache__DefaultTtlSeconds: "300"

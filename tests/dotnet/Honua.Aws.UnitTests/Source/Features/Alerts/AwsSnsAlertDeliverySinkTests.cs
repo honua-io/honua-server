@@ -1,8 +1,10 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using Honua.Core.Features.Alerts.Domain;
+using System.Text.Json;
 using Honua.Alerts;
+using Honua.Alerts.Ops;
+using Honua.Core.Features.Alerts.Domain;
 using Honua.TestKit.Attributes;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -40,7 +42,7 @@ public sealed class AwsSnsAlertDeliverySinkTests
     {
         var publisher = new FakeSnsPublisher
         {
-            PublishAsyncHandler = static (_, _, _, _, _) => Task.FromResult(new SnsPublishResult(true, false, null))
+            PublishAsyncHandler = static (_, _) => Task.FromResult(new SnsPublishResult(true, false, null))
         };
 
         var sink = new AwsSnsAlertDeliverySink(publisher, Options.Create(CreateOptionsWithSns()), NullLogger<AwsSnsAlertDeliverySink>.Instance);
@@ -57,7 +59,7 @@ public sealed class AwsSnsAlertDeliverySinkTests
     {
         var publisher = new FakeSnsPublisher
         {
-            PublishAsyncHandler = static (_, _, _, _, _) => Task.FromResult(new SnsPublishResult(false, true, "SNS publish responded with 500."))
+            PublishAsyncHandler = static (_, _) => Task.FromResult(new SnsPublishResult(false, true, "SNS publish responded with 500."))
         };
 
         var sink = new AwsSnsAlertDeliverySink(publisher, Options.Create(CreateOptionsWithSns()), NullLogger<AwsSnsAlertDeliverySink>.Instance);
@@ -74,7 +76,7 @@ public sealed class AwsSnsAlertDeliverySinkTests
     {
         var publisher = new FakeSnsPublisher
         {
-            PublishAsyncHandler = static (_, _, _, _, _) => Task.FromResult(new SnsPublishResult(false, false, "SNS authorization failed: Access denied"))
+            PublishAsyncHandler = static (_, _) => Task.FromResult(new SnsPublishResult(false, false, "SNS authorization failed: Access denied"))
         };
 
         var sink = new AwsSnsAlertDeliverySink(publisher, Options.Create(CreateOptionsWithSns()), NullLogger<AwsSnsAlertDeliverySink>.Instance);
@@ -118,6 +120,64 @@ public sealed class AwsSnsAlertDeliverySinkTests
         Assert.True(publisher.LastAttributes.ContainsKey("X-Honua-Alert-Event"));
         Assert.True(publisher.LastAttributes.ContainsKey("X-Honua-Trigger-Type"));
         Assert.True(publisher.LastAttributes.ContainsKey("X-Honua-Severity"));
+    }
+
+    [UnitTest]
+    public async Task DeliverAsync_OpsNotice_SendsPlainTextToPeopleAndJsonToPrograms()
+    {
+        var publisher = new FakeSnsPublisher();
+        var sink = new AwsSnsAlertDeliverySink(publisher, Options.Create(CreateOptionsWithSns()), NullLogger<AwsSnsAlertDeliverySink>.Instance);
+        var opsEvent = OpsLatencyNotice();
+
+        await sink.DeliverAsync(AlertTestFixtures.CreateDispatchItem(AlertChannelType.AwsSns), opsEvent);
+
+        var message = Assert.IsType<SnsMessage>(publisher.LastMessage);
+        Assert.Equal("json", message.MessageStructure);
+        Assert.Equal("[Honua] maps.example.org - Warning: Admin requests are slow", message.Subject);
+        using var perProtocol = JsonDocument.Parse(message.Message);
+        var email = perProtocol.RootElement.GetProperty("email").GetString();
+        Assert.Equal(email, perProtocol.RootElement.GetProperty("default").GetString());
+        Assert.StartsWith("Honua at maps.example.org: Admin requests are slow", email, StringComparison.Ordinal);
+        Assert.Contains("https://maps.example.org/console/operate/copilot#finding-latency", email, StringComparison.Ordinal);
+        Assert.DoesNotContain("{", email, StringComparison.Ordinal);
+        Assert.DoesNotContain("null", email, StringComparison.Ordinal);
+        Assert.Equal(opsEvent.PayloadJson, perProtocol.RootElement.GetProperty("sqs").GetString());
+        Assert.Equal(opsEvent.PayloadJson, perProtocol.RootElement.GetProperty("https").GetString());
+    }
+
+    [UnitTest]
+    public async Task DeliverAsync_GisAlert_KeepsThePayloadAsTheMessage()
+    {
+        var publisher = new FakeSnsPublisher();
+        var sink = new AwsSnsAlertDeliverySink(publisher, Options.Create(CreateOptionsWithSns()), NullLogger<AwsSnsAlertDeliverySink>.Instance);
+        var gisEvent = AlertTestFixtures.CreateAlertEvent();
+
+        await sink.DeliverAsync(AlertTestFixtures.CreateDispatchItem(AlertChannelType.AwsSns), gisEvent);
+
+        Assert.Null(publisher.LastMessage!.MessageStructure);
+        Assert.Equal(gisEvent.PayloadJson, publisher.LastMessage.Message);
+    }
+
+    private static AlertEventEnvelope OpsLatencyNotice()
+    {
+        var payload = new OpsAlertPayload
+        {
+            Source = "ops-reminders",
+            Severity = "Warning",
+            Title = "Admin requests are slow",
+            Body = "Over the last 15 minutes, 99% of Admin requests took up to 9 s (target under 5 s).",
+            InstallName = "maps.example.org",
+            OpenSince = new DateTimeOffset(2026, 12, 3, 22, 15, 0, TimeSpan.Zero),
+            WhatToDo = "Open the finding, check its evidence and decide what to change.",
+            ConsoleUrl = "https://maps.example.org/console/operate/copilot#finding-latency",
+            ConsolePage = "the Findings page under Operate",
+        };
+        return AlertTestFixtures.CreateAlertEvent(severity: AlertSeverity.Warning) with
+        {
+            Source = AlertEventSources.Ops,
+            TriggerType = AlertTriggerType.Threshold,
+            PayloadJson = JsonSerializer.Serialize(payload, OpsNotificationJsonContext.Default.OpsAlertPayload),
+        };
     }
 
     [UnitTest]

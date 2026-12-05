@@ -1494,7 +1494,7 @@
           "test": "Postgis_RegisteredExternalDatabase_PublishesOnlyPredicateWatermarkAndBboxMatches",
           "fixturePath": "tests/dotnet/Honua.Server.Tests/Features/Geoprocessing/Execution/PostgisSourceExecutionProofTests.cs",
           "assertion": "Required second real PostGIS database via encrypted registry and real resolver: production executor output exactly matches independent predicate/watermark/bbox rows, attributes, XYZ and SRID; no credential disclosure; oracle rejects valid output from a broadened predicate.",
-          "bodyDigest": "sha256:609c86795b42afdff55971d212ca702839488c9f59faacdbd8dc5f0195fe30c8"
+          "bodyDigest": "sha256:6556f3a774b016cbac51f985d79ae86ea0d52b002f0d42f284d0ba74c804b187"
         }
       ]
     },

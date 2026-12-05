@@ -1,7 +1,9 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Security.Cryptography;
 using FluentAssertions;
+using Honua.ControlPlane.Security;
 using Honua.Core.Features.Operations.Abstractions;
 using Honua.Core.Features.Operations.Domain;
 using Honua.Server.Tests.Infrastructure;
@@ -83,16 +85,39 @@ public sealed class PostgresOperationSecretStoreTests(DatabaseFixtureAdapter dat
     }
 
     [IntegrationTest]
-    public async Task Consume_WithADifferentKeyRing_ReturnsNullAndSpendsTheSecret()
+    public async Task Consume_WhenTheKeyIsUnavailable_RollsBackUntilOneCallerSucceeds()
     {
         await using var harness = await CreateHarnessAsync();
         var reference = Store(harness);
+        var binding = new OperationSecretBinding(InstanceId, OperationId, PrincipalId, TenantId);
+        var unavailable = harness.CreateSecretStore(new EphemeralDataProtectionProvider());
 
-        harness.CreateSecretStore(new EphemeralDataProtectionProvider())
-            .Consume(reference, new OperationSecretBinding(InstanceId, OperationId, PrincipalId, TenantId)).Should().BeNull();
+        await Task.WhenAll(Enumerable.Range(0, 2).Select(_ => Task.Run(() =>
+            Assert.ThrowsAny<CryptographicException>(() => unavailable.Consume(reference, binding)))));
 
-        harness.CreateSecretStore(_keyRing)
-            .Consume(reference, new OperationSecretBinding(InstanceId, OperationId, PrincipalId, TenantId)).Should().BeNull();
+        var recovered = await Task.WhenAll(Enumerable.Range(0, 2).Select(_ => Task.Run(() =>
+            harness.CreateSecretStore(_keyRing).Consume(reference, binding))));
+        recovered.Where(value => value is not null).Should().Equal(SecretValue);
+    }
+
+    [IntegrationTest]
+    public async Task StoreAndConsume_WhenManagedKeyGoesOfflineWithAWarmRing_RejectWritesAndPreserveTheClaim()
+    {
+        await using var harness = await CreateHarnessAsync();
+        var custody = new SwitchableWrappingKey();
+        using var ring = new ManagedKeyRingProtection(custody);
+        var store = harness.CreateSecretStore(_keyRing, ring);
+        var binding = new OperationSecretBinding(InstanceId, OperationId, PrincipalId, TenantId);
+        var reference = store.Store(binding, "password", SecretValue);
+
+        custody.Online = false;
+        Assert.Throws<CryptographicException>(() => store.Store(binding, "another", SecretValue));
+        Assert.Throws<CryptographicException>(() => store.Consume(reference, binding));
+        (await harness.ScalarAsync<long>($"SELECT count(*) FROM {harness.Table("operation_secrets")}")).Should().Be(1);
+
+        custody.Online = true;
+        store.Consume(reference, binding).Should().Be(SecretValue);
+        store.Consume(reference, binding).Should().BeNull();
     }
 
     private Task<ControlPlaneStateHarness> CreateHarnessAsync()
