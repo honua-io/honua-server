@@ -9,22 +9,23 @@ namespace Honua.TestKit;
 
 internal static class ManagedKeyCustodyFixtureExtensions
 {
+    internal static IReadOnlyDictionary<string, string?> BootstrapSettings { get; } = new Dictionary<string, string?>
+    {
+        ["Operations:SecretChannel:KeyRingProvider"] = "AwsKms",
+        ["Operations:SecretChannel:AwsKmsKeyArn"] =
+            "arn:aws:kms:us-east-1:123456789012:key/11111111-1111-4111-8111-111111111111",
+        ["Operations:SecretChannel:AwsKmsConnectionKeyArn"] =
+            "arn:aws:kms:us-east-1:123456789012:key/22222222-2222-4222-8222-222222222222",
+    };
+
     internal static WebAppFixture UseInProcessTestKeyCustody(this WebAppFixture fixture)
+        => fixture.WithBootstrapConfiguration(BootstrapSettings).ConfigureServices(ConfigureServices);
+
+    internal static void ConfigureServices(IServiceCollection services)
     {
         // Exercise the Production host and its PostgreSQL key ring in tests of unrelated policies.
         // Cloud integration tests exercise the real AWS and Vault wrapping operations separately.
-        return fixture.WithBootstrapConfiguration(new Dictionary<string, string?>
-            {
-                ["Operations:SecretChannel:KeyRingProvider"] = "AwsKms",
-                ["Operations:SecretChannel:AwsKmsKeyArn"] =
-                    "arn:aws:kms:us-east-1:123456789012:key/11111111-1111-4111-8111-111111111111",
-                ["Operations:SecretChannel:AwsKmsConnectionKeyArn"] =
-                    "arn:aws:kms:us-east-1:123456789012:key/22222222-2222-4222-8222-222222222222",
-            })
-            .ConfigureServices(services =>
-            {
-                services.AddSingleton(_ => new ManagedKeyRingProtection(new EphemeralWrappingKey()));
-                services.AddSingleton(_ => new ManagedConnectionEncryptionService(new EphemeralWrappingKey()));
-            });
+        services.AddSingleton(_ => new ManagedKeyRingProtection(new EphemeralWrappingKey()));
+        services.AddSingleton(_ => new ManagedConnectionEncryptionService(new EphemeralWrappingKey()));
     }
 }

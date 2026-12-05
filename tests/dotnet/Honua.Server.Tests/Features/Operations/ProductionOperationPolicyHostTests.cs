@@ -40,7 +40,6 @@ public sealed class ProductionOperationPolicyHostTests
     public ProductionOperationPolicyHostTests(DatabaseFixtureAdapter database) => _database = database;
 
     private const string AdminPassword = "ProductionPolicyAdmin123!";
-    private const string ConnectionEncryptionMasterKey = "ProductionPolicyConnectionMasterKey-123456";
 
     [IntegrationTest]
     [Endpoint("POST /api/v1/operations/{id}/submit")]
@@ -226,18 +225,14 @@ public sealed class ProductionOperationPolicyHostTests
     }
 
     private WebApplicationFactory<Program> CreateProductionFactory(IDictionary<string, string?> settings)
-        => TestWebApplicationFactory.CreateForEnvironment("Production")
+        => TestWebApplicationFactory.CreateWithInProcessTestKeyCustody(_database.ConnectionString)
             .WithWebHostBuilder(builder =>
             {
-                builder.UseEnvironment("Production");
                 builder.UseSetting("HONUA_ADMIN_PASSWORD", AdminPassword);
                 builder.ConfigureAppConfiguration((_, configuration) =>
                 {
                     var values = new Dictionary<string, string?>(settings)
                     {
-                        ["ConnectionStrings:DefaultConnection"] = _database.ConnectionString,
-                        ["ConnectionStrings:honua"] = _database.ConnectionString,
-                        ["Security:ConnectionEncryption:MasterKey"] = ConnectionEncryptionMasterKey,
                         ["HONUA_ADMIN_PASSWORD"] = AdminPassword,
                     };
                     configuration.AddInMemoryCollection(values);

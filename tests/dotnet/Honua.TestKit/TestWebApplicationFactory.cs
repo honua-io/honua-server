@@ -28,6 +28,7 @@ using Honua.Core.Queries.Filters;
 using Honua.TestKit.Infrastructure;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -39,29 +40,53 @@ public sealed class TestWebApplicationFactory : WebApplicationFactory<Program>
 {
     private const string StableTestGeocodingBaseUrl = "https://8.8.8.8/nominatim";
     private readonly string _environmentName;
+    private readonly IReadOnlyDictionary<string, string?>? _bootstrapSettings;
 
     public TestWebApplicationFactory()
         : this("Test")
     {
     }
 
-    private TestWebApplicationFactory(string environmentName)
+    private TestWebApplicationFactory(string environmentName, IReadOnlyDictionary<string, string?>? bootstrapSettings = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(environmentName);
         _environmentName = environmentName;
+        _bootstrapSettings = bootstrapSettings;
     }
 
     public static TestWebApplicationFactory CreateForEnvironment(string environmentName)
         => new(environmentName);
 
+    internal static TestWebApplicationFactory CreateWithInProcessTestKeyCustody(string connectionString)
+        => new("Production", new Dictionary<string, string?>(ManagedKeyCustodyFixtureExtensions.BootstrapSettings)
+        {
+            ["ConnectionStrings:DefaultConnection"] = connectionString,
+            ["ConnectionStrings:honua"] = connectionString,
+            ["HONUA_SKIP_MIGRATIONS"] = "true",
+        });
+
     protected override void ConfigureWebHost(IWebHostBuilder builder)
-        => ConfigureForTests(builder, _environmentName);
+    {
+        ConfigureForTests(builder, _environmentName);
+        if (_bootstrapSettings is not null)
+        {
+            builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(_bootstrapSettings));
+            builder.ConfigureTestServices(ManagedKeyCustodyFixtureExtensions.ConfigureServices);
+        }
+    }
 
     protected override IHost CreateHost(IHostBuilder builder)
-        => ConfiguredWebApplicationFactory.StartInEnvironment(
+    {
+        if (_bootstrapSettings is not null)
+        {
+            builder.ConfigureHostConfiguration(configuration => configuration.AddInMemoryCollection(_bootstrapSettings));
+        }
+
+        return ConfiguredWebApplicationFactory.StartInEnvironment(
             () => base.CreateHost(builder),
             _environmentName,
             enableTestSchemaHeaders: string.Equals(_environmentName, "Test", StringComparison.OrdinalIgnoreCase));
+    }
 
     internal static void ConfigureForTests(IWebHostBuilder builder)
         => ConfigureForTests(builder, "Test");
