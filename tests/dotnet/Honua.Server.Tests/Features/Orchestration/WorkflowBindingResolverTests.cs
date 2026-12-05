@@ -257,6 +257,50 @@ public sealed class WorkflowBindingResolverTests
         }
     };
 
+    [UnitTheory]
+    [InlineData("4326", false)]
+    [InlineData("2263", true)]
+    public async Task Resolve_StatePlaneArtifact_BoundToSimplifyWkb_IsCheckedAgainstTheStepSrid(string stepSrid, bool succeeds)
+    {
+        var statePlanePoint = new GeometryFactory(new PrecisionModel(), 2263).CreatePoint(new Coordinate(980000, 200000));
+        var artifactUri = FeatureCollectionArtifact.BuildDataUri(FeatureCollectionArtifact.WriteFeatureCollection(
+            [new NetTopologySuite.Features.Feature(statePlanePoint, new NetTopologySuite.Features.AttributesTable())], "source.test"));
+        var step = GeometryStep("geometry.simplify", "wkb");
+
+        var resolution = WorkflowBindingResolver.Resolve(step, Upstream(new ArtifactRef
+        {
+            ArtifactId = "job-1:artifact:0",
+            Kind = ArtifactKind.FeatureLayer,
+            Label = "output0",
+            ContentType = "application/geo+json",
+            Uri = artifactUri
+        }), SecurityContext);
+        resolution.Failures.Should().BeEmpty();
+        new WKBReader { HandleSRID = true }.Read(Convert.FromBase64String(resolution.ResolvedValues["wkb"])).SRID
+            .Should().Be(2263);
+
+        var executor = new GeometrySimplifyJobExecutor(
+            new StaticOptionsMonitor<GeoprocessingExecutorOptions>(new GeoprocessingExecutorOptions()),
+            NullLogger<GeometrySimplifyJobExecutor>.Instance);
+        var job = CreateGeometryJob("job-simplify-srid", "geometry.simplify", new Dictionary<string, string>
+        {
+            ["wkb"] = resolution.ResolvedValues["wkb"],
+            ["srid"] = stepSrid,
+            ["tolerance"] = "1"
+        });
+        var result = await executor.ExecuteAsync(job, new RecordingJobExecutionContext(job.OperationId), CancellationToken.None);
+
+        if (succeeds)
+        {
+            result.Status.Should().Be(ExecutionJobStatus.Succeeded, result.ErrorMessage);
+        }
+        else
+        {
+            result.Status.Should().NotBe(ExecutionJobStatus.Succeeded);
+            result.ErrorMessage.Should().Contain("embedded SRID 2263");
+        }
+    }
+
     [UnitTest]
     public void Resolve_BareGeoJsonGeometryDataUri_BoundToWkbInput_ExtractsWkb()
     {
