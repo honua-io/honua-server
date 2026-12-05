@@ -109,6 +109,7 @@ internal sealed partial class StreamingFileImportService
                 var batchesCommitted = 0;
                 var repairTally = new GeometryRepairTally();
                 var unreadableFeatures = new UnreadableSourceFeatures(_limits);
+                var rowScreen = new SourceRowScreen(new(request, format, sourceSrid) { Limits = _limits }, typedColumnInference);
                 var startTime = DateTimeOffset.UtcNow;
                 var sourceRows = 0;
                 var batchSourceRows = new List<int>(_limits.BatchSize);
@@ -122,11 +123,10 @@ internal sealed partial class StreamingFileImportService
                 // Collects CSV rows whose mapped geometry column held a value that could not be parsed
                 // (e.g. malformed WKT). Surfaced as a completion warning so the loss is never silent.
                 var csvGeometryDiagnostics = format == SupportedFileFormat.Csv ? new CsvGeometryDiagnostics() : null;
-                string? csvSourceIdAlias = null;
                 var hiddenSourceWarnings = new Dictionary<string, string>(StringComparer.Ordinal);
-                var incompatibleCsvAliases = format == SupportedFileFormat.Csv && hadExistingTarget && loadMode != ImportLoadMode.Replace
-                    ? await ReadIncompatibleCsvAliasesAsync(connection, (targetSchema, allowedTableName), cancellationToken)
-                    : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var sourceIds = new SourceIdColumn(csvGeometryDiagnostics, hadExistingTarget && loadMode != ImportLoadMode.Replace
+                    ? await ReadIncompatibleSourceIdAliasesAsync(connection, (targetSchema, allowedTableName), cancellationToken)
+                    : []);
 
                 // Collects WKT records that could not be parsed (bad WKT/EWKT, stray header lines, a
                 // truncated multi-line tail). Surfaced as a completion warning so the loss is never silent.
@@ -140,7 +140,7 @@ internal sealed partial class StreamingFileImportService
                     Shapefile = shapefileScratch,
                     FileGdbPath = fileGdbScratch?.GdbPath,
                 }, cancellationToken);
-                await foreach (var feature in unreadableFeatures.Readable(featureStream).WithCancellation(cancellationToken))
+                await foreach (var feature in unreadableFeatures.Readable(rowScreen.Screen(featureStream)).WithCancellation(cancellationToken))
                 {
                     // FileGDB included: the resolved/explicit source SRID must win over whatever the
                     // reader's geometry factory carried. CSV is the exception: an EWKT/EWKB
@@ -157,16 +157,11 @@ internal sealed partial class StreamingFileImportService
                         feature.Geometry.SRID = sourceSrid;
                     }
 
-                    if (format == SupportedFileFormat.Csv)
-                    {
-                        csvSourceIdAlias ??= ResolveCsvSourceIdAlias(csvGeometryDiagnostics!.Headers, incompatibleCsvAliases);
-                        PreserveCsvSourceId(feature, typedColumnInference, csvSourceIdAlias);
-                    }
-
-                    ObserveHiddenSourceProperties(feature, hiddenSourceWarnings, format);
-                    batchSourceRows.Add(++sourceRows + unreadableFeatures.Count);
+                    batchSourceRows.Add(++sourceRows + unreadableFeatures.Count + rowScreen.Rejected);
+                    sourceIds.Preserve(feature, batchSourceRows[^1], typedColumnInference);
+                    ObserveHiddenSourceProperties(feature, hiddenSourceWarnings);
                     batch.Add(feature);
-                    ObserveTypedColumns(typedColumnInference, feature);
+                    ObserveTypedColumns(typedColumnInference, feature, batchSourceRows[^1]);
 
                     // Process batch when full
                     if (batch.Count >= _limits.BatchSize)
@@ -261,8 +256,8 @@ internal sealed partial class StreamingFileImportService
                 // Parser skips never enter a batch, so count them before deciding whether
                 // the staging dataset is complete enough to replace an existing target.
                 totalFailed += wktGeometryDiagnostics?.UnparseableRecords ?? 0;
-                totalFailed += unreadableFeatures.Count;
-                ReportReaderRows(request, sourceRows, unreadableFeatures.Count + (wktGeometryDiagnostics?.UnparseableRecords ?? 0));
+                totalFailed += unreadableFeatures.Count + rowScreen.Rejected;
+                ReportReaderRows(request, sourceRows + rowScreen.Rejected, unreadableFeatures.Count + (wktGeometryDiagnostics?.UnparseableRecords ?? 0));
 
                 if (loadMode == ImportLoadMode.CreateValidated && csvGeometryDiagnostics is not null)
                 {
@@ -435,9 +430,10 @@ internal sealed partial class StreamingFileImportService
 
                 // After promotion, so the warnings match the columns the table publishes.
                 completionWarningsBuilder.AddRange(typedColumnInference.SkippedNameWarnings(dataCommitted ? typedColumns : null));
-                if (dataCommitted && csvSourceIdAlias is not null)
+                if (dataCommitted)
                 {
-                    completionWarningsBuilder.Add(BuildCsvSourceIdWarning(csvSourceIdAlias, typedColumns));
+                    completionWarningsBuilder.AddRange(sourceIds.Warnings(typedColumns));
+                    completionWarningsBuilder.AddRange(typedColumnInference.ValueWarnings(typedColumns));
                 }
 
                 if (dataCommitted && cancellationToken.IsCancellationRequested)

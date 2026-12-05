@@ -59,6 +59,8 @@ public sealed partial class DirectImportCrsContractTests : IAsyncLifetime
         "{\"detectedSrid\":4326,\"sourceCrsDeclared\":false,\"detectionMethod\":\"format-defined\",\"effectiveSourceSrid\":4326,\"targetSrid\":null,\"storedSrid\":4326,\"reprojected\":false,\"requiresSourceOverride\":false}")]
     [InlineData("point.csv", "geometry,name\n\"POINT (1740000 5420000)\",Unknown\n",
         "{\"detectedSrid\":null,\"sourceCrsDeclared\":false,\"detectionMethod\":\"unknown\",\"effectiveSourceSrid\":null,\"targetSrid\":null,\"storedSrid\":null,\"reprojected\":false,\"requiresSourceOverride\":true}")]
+    [InlineData("lonlat.csv", "name,lon,lat\nHonolulu,-157.85,21.30\n",
+        "{\"detectedSrid\":4326,\"sourceCrsDeclared\":false,\"detectionMethod\":\"assumed\",\"effectiveSourceSrid\":4326,\"targetSrid\":null,\"storedSrid\":4326,\"reprojected\":false,\"requiresSourceOverride\":false}")]
     [Endpoint("POST /api/v1/admin/import/preview")]
     public async Task PreviewFile_SourceMetadata_ReportsCoordinateProvenance(string fileName, string contents, string expectedJson)
     {

@@ -264,8 +264,11 @@ to report the file metadata. Results report `sourceSrid`, `storedSrid` and `repr
 
 GeoJSON without a legacy CRS declaration, KML and GPX use their format-defined WGS 84
 coordinate system. GeoParquet without a CRS member uses its format-defined CRS84 default.
-Plain WKT and CSV without embedded CRS metadata require `sourceSrid`; a target does not
-substitute for an unknown source. Unsupported or heterogeneous source systems must be
+Plain WKT, GML and CSV without embedded CRS metadata are read as WGS 84 longitude/latitude, with a
+warning, when their coordinates fit; the preview reports the same assumption as `assumed`. When most
+coordinates cannot be degrees they require `sourceSrid`; a target does not substitute for an unknown source.
+In any geographic source system, a row with a longitude beyond ±180 or a latitude beyond ±90 is rejected
+and listed in the import report. Unsupported or heterogeneous source systems must be
 resolved or split before importing. Existing callers that explicitly send a target retain
 that choice.
 

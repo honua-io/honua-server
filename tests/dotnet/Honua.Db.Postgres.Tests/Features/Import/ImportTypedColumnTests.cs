@@ -135,7 +135,8 @@ public sealed partial class ImportTypedColumnTests(PostgresFixture fixture)
             ("population", "bigint"),
             ("active", "boolean"),
             ("founded", "date"),
-            ("observed", "timestamp with time zone")
+            ("observed", "timestamp with time zone"),
+            ("source_id", "text")
         ]);
 
         await using var connection = await fixture.DataSource.OpenConnectionAsync();
