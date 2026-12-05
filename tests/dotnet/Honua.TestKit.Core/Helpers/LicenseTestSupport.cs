@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Honua.Core.Features.Licensing.Abstractions;
@@ -17,13 +18,7 @@ public static class LicenseTestSupport
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase
     };
 
-    private static readonly byte[] SigningSeed =
-    [
-        0x10, 0x42, 0x9A, 0xC1, 0x7E, 0x6D, 0x55, 0x3A,
-        0x20, 0x31, 0x48, 0x59, 0x6A, 0x7B, 0x8C, 0x9D,
-        0xAE, 0xBF, 0xC0, 0xD1, 0xE2, 0xF3, 0x04, 0x15,
-        0x26, 0x37, 0x48, 0x59, 0x6A, 0x7B, 0x8C, 0x9D
-    ];
+    private static readonly byte[] SigningSeed = RandomNumberGenerator.GetBytes(32);
 
     public const string KeyId = "test-key";
 
@@ -50,7 +45,7 @@ public static class LicenseTestSupport
         var payload = JsonSerializer.Serialize(
             new
             {
-                schema = "honua.license/v1",
+                schema = "honua.license/v2",
                 licenseId = "lic-test-338",
                 licensedTo = "Honua Test Operator",
                 edition = edition.ToString(),
@@ -72,8 +67,8 @@ public static class LicenseTestSupport
 
     private static SignedLicenseTestFile SignPayload(byte[] payloadBytes, SignedLicenseTestOptions options)
     {
-        var privateKey = new Ed25519PrivateKeyParameters(options.SigningSeed ?? SigningSeed, 0);
-        var signer = new Ed25519Signer();
+        var privateKey = MLDsaPrivateKeyParameters.FromSeed(MLDsaParameters.ml_dsa_65, options.SigningSeed ?? SigningSeed);
+        var signer = new MLDsaSigner(MLDsaParameters.ml_dsa_65, deterministic: false);
         signer.Init(true, privateKey);
         signer.BlockUpdate(payloadBytes, 0, payloadBytes.Length);
         var signature = signer.GenerateSignature();
@@ -84,7 +79,8 @@ public static class LicenseTestSupport
 
         var envelope = JsonSerializer.Serialize(new
         {
-            version = 1,
+            version = 2,
+            signatureAlgorithm = "ML-DSA-65",
             keyId = options.KeyId,
             payload = Base64Url(payloadBytes),
             signature = Base64Url(signature)
@@ -92,7 +88,7 @@ public static class LicenseTestSupport
 
         return new SignedLicenseTestFile(
             Encoding.UTF8.GetBytes(envelope),
-            "base64url:" + Base64Url(privateKey.GeneratePublicKey().GetEncoded()));
+            "base64url:" + Base64Url(privateKey.GetPublicKeyEncoded()));
     }
 
     public static string[] ActiveEntitlementsFor(HonuaEdition edition)

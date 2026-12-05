@@ -11,6 +11,9 @@ receipt_root="${HONUA_GP_RECEIPT_DIR:-${repo_root}/artifacts/gp-lifecycle}"
 base_url="http://127.0.0.1:${HONUA_GP_PORT}"
 api_key="gp-reliability-admin"
 project_name="honua-gp-reliability-${GITHUB_RUN_ID:-local}-${GITHUB_RUN_ATTEMPT:-$$}"
+kms_state_dir=""
+kms_network_id=""
+topology_started=false
 lane="${HONUA_GP_LANE:-lifecycle}"
 run_url="${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-local}/actions/runs/${GITHUB_RUN_ID:-local}"
 candidate_source_sha="${HONUA_GP_SOURCE_SHA:-}"
@@ -1239,6 +1242,16 @@ run_soak() {
   write_receipt "${scenario}" pass "duration=${duration};concurrency=${concurrency};submitted=${submitted};durable_outputs_verified=${verified}"
 }
 
+start_test_keys() {
+  kms_state_dir="$(mktemp -d)" || return 1
+  export HONUA_GP_KMS_NETWORK="${project_name}-kms"
+  export HONUA_GP_KMS_ENV_FILE="$kms_state_dir/server.env" HONUA_GP_WORKER_KMS_ENV_FILE="$kms_state_dir/worker.env"
+  kms_network_id="$(docker network create "$HONUA_GP_KMS_NETWORK")" || return 1
+  HONUA_TEST_KMS_ID_FILE="$kms_state_dir/container-id" "$repo_root/scripts/ci/start-test-kms.sh" \
+    "${project_name}-kms-service" "$HONUA_GP_KMS_NETWORK" > "$HONUA_GP_KMS_ENV_FILE" || return 1
+  awk '!/^Operations__SecretChannel__AwsKmsConnectionKeyArn=/' "$HONUA_GP_KMS_ENV_FILE" > "$HONUA_GP_WORKER_KMS_ENV_FILE"
+}
+
 run_topology() {
   local name value backlog_jobs backlog_cap soak_seconds soak_concurrency
   for name in docker curl jq python3; do
@@ -1261,6 +1274,7 @@ run_topology() {
       preflight_failure="soak duration and concurrency must be positive integers"; return 1;
     }
   fi
+  start_test_keys || { preflight_failure="managed test keys could not be provisioned"; return 1; }
   jq -n --arg server "${HONUA_SERVER_IMAGE:-}" --arg worker "${HONUA_WORKER_IMAGE:-}" \
     --arg source_sha "${candidate_source_sha}" \
     '{requested:{server_image:$server,worker_image:$worker,source_sha:$source_sha},observed:null}' \
@@ -1270,6 +1284,7 @@ run_topology() {
   fi
   # Referenced output staging is fail-closed: without an attested volume the
   # candidate cannot reach readiness at all, so provision before the first start.
+  topology_started=true
   provision_output_store || return 1
   compose up -d || { preflight_failure="candidate topology failed to start"; return 1; }
   wait_ready && wait_peer_ready || { preflight_failure="topology did not become ready"; return 1; }
@@ -1377,8 +1392,19 @@ fill_missing_receipts() {
 }
 
 cleanup_runtime() {
-  [[ -f "${observed_candidate_file}" ]] || return 0
-  compose --profile crash-boundaries down --volumes --remove-orphans >/dev/null 2>&1 || { scenario_cleanup_failure="compose cleanup failed"; return 1; }
+  local failed=0
+  if [[ $topology_started == true ]]; then
+    compose --profile crash-boundaries down --volumes --remove-orphans >/dev/null || failed=1
+  fi
+  if [[ -n $kms_state_dir && -s "$kms_state_dir/container-id" ]]; then
+    docker rm -f "$(<"$kms_state_dir/container-id")" >/dev/null || failed=1
+  fi
+  if [[ -n $kms_network_id ]]; then docker network rm "$kms_network_id" >/dev/null || failed=1; fi
+  if [[ -n $kms_state_dir ]]; then
+    rm -f "$kms_state_dir/server.env" "$kms_state_dir/worker.env" "$kms_state_dir/container-id" || failed=1
+    rmdir "$kms_state_dir" || failed=1
+  fi
+  if ((failed)); then scenario_cleanup_failure="qualification runtime cleanup failed"; return 1; fi
 }
 
 finish() {

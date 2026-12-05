@@ -11,16 +11,15 @@ using Honua.TestKit.Infrastructure;
 namespace Honua.Server.Tests.Infrastructure.Authentication;
 
 [Collection("Database")]
-public class SimpleAuthenticationTests : IAsyncLifetime, IDisposable
+public class SimpleAuthenticationTests : IAsyncLifetime, IDisposable, IClassFixture<PrivateDatabaseFixtureAdapter>
 {
-    private const string TestEncryptionMasterKey = "test-master-key-that-is-at-least-32-characters-long";
     private readonly ITestOutputHelper _output;
-    private readonly DatabaseFixtureAdapter _database;
+    private readonly PrivateDatabaseFixtureAdapter _database;
     private readonly TestWebApplicationFactory _baseFactory;
     private readonly WebApplicationFactory<Program> _factory;
     private readonly HttpClient _client;
 
-    public SimpleAuthenticationTests(DatabaseFixtureAdapter database, ITestOutputHelper output)
+    public SimpleAuthenticationTests(PrivateDatabaseFixtureAdapter database, ITestOutputHelper output)
     {
         _output = output;
         _database = database;
@@ -135,85 +134,13 @@ public class SimpleAuthenticationTests : IAsyncLifetime, IDisposable
     [Fact]
     public void ExplicitDevBypass_Production_ShouldBeRejected()
     {
-        // Arrange - Explicitly enable development bypass in production
-        using var factory = TestWebApplicationFactory.CreateForEnvironment("Production")
-            .WithWebHostBuilder(builder =>
-            {
-                builder.UseEnvironment("Production");
-                builder.UseSetting("HONUA_DEV_AUTH", "true");
-                builder.UseSetting("HONUA_ADMIN_PASSWORD", "some-password");
-                builder.UseSetting("Security:ConnectionEncryption:MasterKey", TestEncryptionMasterKey);
-                builder.UseSetting("HONUA_SKIP_MIGRATIONS", "true");
-                builder.ConfigureAppConfiguration((context, configBuilder) =>
-                {
-                    configBuilder.AddInMemoryCollection(new Dictionary<string, string?>
-                    {
-                        ["ConnectionStrings:DefaultConnection"] = _database.ConnectionString,
-                        ["ConnectionStrings:honua"] = _database.ConnectionString
-                    });
-                });
-            });
+        using var baseFactory = TestWebApplicationFactory.CreateWithInProcessTestKeyCustody(_database.ConnectionString);
+        using var factory = baseFactory.WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("HONUA_DEV_AUTH", "true");
+            builder.UseSetting("HONUA_ADMIN_PASSWORD", "some-password");
+        });
 
-        // Act & Assert - Startup should fail fast in production when DEV_AUTH is enabled.
-        // Accept either the generic "Configuration validation failed" wording or any
-        // HONUA_DEV_AUTH-mentioning rejection from the validator, so future validator
-        // wording tweaks don't break the assertion.
-        var exception = Assert.Throws<InvalidOperationException>(() => factory.CreateClient());
-        Assert.True(
-            exception.Message.Contains("HONUA_DEV_AUTH", StringComparison.OrdinalIgnoreCase) ||
-            exception.Message.Contains("Configuration validation failed", StringComparison.OrdinalIgnoreCase),
-            $"Expected production startup rejection message to mention HONUA_DEV_AUTH or 'Configuration validation failed', got: {exception.Message}");
-    }
-
-    [Fact]
-    public void MissingConnectionEncryptionMasterKey_Production_ShouldBeRejected()
-    {
-        // Arrange - Production startup with no encryption key configuration.
-        using var factory = TestWebApplicationFactory.CreateForEnvironment("Production")
-            .WithWebHostBuilder(builder =>
-            {
-                builder.UseEnvironment("Production");
-                builder.UseSetting("HONUA_ADMIN_PASSWORD", "some-password");
-                builder.UseSetting("Security:ConnectionEncryption:MasterKey", string.Empty);
-                builder.UseSetting("HONUA_SKIP_MIGRATIONS", "true");
-                builder.ConfigureAppConfiguration((context, configBuilder) =>
-                {
-                    configBuilder.AddInMemoryCollection(new Dictionary<string, string?>
-                    {
-                        ["ConnectionStrings:DefaultConnection"] = _database.ConnectionString,
-                        ["ConnectionStrings:honua"] = _database.ConnectionString
-                    });
-                });
-            });
-
-        // Act & Assert - Startup should fail fast when encryption key is missing.
-        var exception = Assert.Throws<InvalidOperationException>(() => factory.CreateClient());
-        Assert.Contains("Configuration validation failed", exception.Message);
-    }
-
-    [Fact]
-    public void InvalidConnectionEncryptionSalt_Production_ShouldBeRejected()
-    {
-        // Arrange - Production startup with an invalid base64 encryption salt.
-        using var factory = TestWebApplicationFactory.CreateForEnvironment("Production")
-            .WithWebHostBuilder(builder =>
-            {
-                builder.UseEnvironment("Production");
-                builder.UseSetting("HONUA_ADMIN_PASSWORD", "some-password");
-                builder.UseSetting("Security:ConnectionEncryption:MasterKey", TestEncryptionMasterKey);
-                builder.UseSetting("Security:ConnectionEncryption:Salt", "not-base64");
-                builder.UseSetting("HONUA_SKIP_MIGRATIONS", "true");
-                builder.ConfigureAppConfiguration((context, configBuilder) =>
-                {
-                    configBuilder.AddInMemoryCollection(new Dictionary<string, string?>
-                    {
-                        ["ConnectionStrings:DefaultConnection"] = _database.ConnectionString,
-                        ["ConnectionStrings:honua"] = _database.ConnectionString
-                    });
-                });
-            });
-
-        // Act & Assert - Startup should fail fast when encryption salt is invalid.
         var exception = Assert.Throws<InvalidOperationException>(() => factory.CreateClient());
         Assert.Contains("Configuration validation failed", exception.Message);
     }

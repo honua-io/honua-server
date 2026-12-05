@@ -322,7 +322,7 @@ public sealed class Day2SelfHealIntegrationTests
         IEnumerable<ILicenseContentSecretResolver>? resolvers = null)
         => new(
             Options.Create(options),
-            new BouncyCastleEd25519Verifier(),
+            new MlDsaLicenseSignatureVerifier(),
             logger ?? NullLogger<FileBackedLicenseService>.Instance,
             resolvers);
 

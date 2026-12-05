@@ -12,7 +12,6 @@ using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Licensing;
 using Honua.Infrastructure.Security;
-using Honua.Server.Features.Operations;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.HttpOverrides;
@@ -106,7 +105,6 @@ internal static class StartupConfigurationHelpers
     {
         ResolveEnvironmentSecretReference(configuration, "ConnectionStrings:DefaultConnection");
         ResolveEnvironmentSecretReference(configuration, "HONUA_ADMIN_PASSWORD");
-        ResolveEnvironmentSecretReference(configuration, "Security:ConnectionEncryption:MasterKey");
         ResolveEnvironmentSecretReference(configuration, AuditChainKeyConfigurationKey);
         ResolveEnvironmentSecretReference(configuration, OidcSigningKeyConfigurationKey);
     }
@@ -119,7 +117,6 @@ internal static class StartupConfigurationHelpers
     internal static readonly IReadOnlyList<string> SecuritySecretReferenceKeys =
     [
         "HONUA_ADMIN_PASSWORD",
-        "Security:ConnectionEncryption:MasterKey",
         AuditChainKeyConfigurationKey,
         OidcSigningKeyConfigurationKey
     ];
@@ -207,10 +204,8 @@ internal static class StartupConfigurationHelpers
 
             // Authentication handlers deliberately keep the reference and resolve it on each
             // request so a warm process observes secret rotation. Resolve once here only to fail
-            // startup on an inaccessible or weak deployment credential. The connection-encryption
-            // master key is different: changing it while a process is live would make existing
-            // ciphertext unreadable, so that key remains a process-lifetime snapshot. The audit-chain
-            // key is a snapshot for the same reason: a mid-process change breaks chain verification.
+            // startup on an inaccessible or weak deployment credential. The audit-chain key is
+            // captured at startup because a mid-process change breaks chain verification.
             // OIDC static keys are captured by bearer options at startup and require a restart to rotate.
             if (string.Equals(key, "HONUA_ADMIN_PASSWORD", StringComparison.OrdinalIgnoreCase))
             {
@@ -251,107 +246,6 @@ internal static class StartupConfigurationHelpers
         // those instances and reloads the original environment/JSON references.
         // InitialData survives rebuilding and keeps this process-lifetime snapshot last.
         configuration.AddInMemoryCollection(new Dictionary<string, string?> { [key] = value });
-    }
-
-    // A path that already names a file is left alone, so a mounted certificate wins.
-    public static async Task EnsureKeyRingCertificateMaterializedAsync(
-        ConfigurationManager configuration,
-        CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(configuration);
-        var path = configuration[OperationSecretKeyRingProtection.CertificatePathKey];
-        if (!string.IsNullOrWhiteSpace(path) && File.Exists(path))
-        {
-            return;
-        }
-
-        var material = configuration[OperationSecretKeyRingProtection.CertificateMaterialKey];
-        if (string.IsNullOrWhiteSpace(material))
-        {
-            return;
-        }
-
-        var resolved = await ResolveKeyRingSettingAsync(
-            material,
-            OperationSecretKeyRingProtection.CertificateMaterialKey,
-            cancellationToken).ConfigureAwait(false);
-        if (!string.IsNullOrWhiteSpace(path))
-        {
-            SetResolvedSecretValue(configuration, OperationSecretKeyRingProtection.CertificatePathKey, null);
-        }
-
-        if (!string.Equals(resolved, material, StringComparison.Ordinal))
-        {
-            SetResolvedSecretValue(configuration, OperationSecretKeyRingProtection.CertificateMaterialKey, resolved);
-        }
-    }
-
-    // The secret accepts the same env: and Secrets Manager references as the certificate bundle.
-    public static async Task EnsureKeyRingSecretResolvedAsync(
-        ConfigurationManager configuration,
-        CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(configuration);
-        var secret = configuration[OperationSecretKeyRingProtection.SecretKey];
-        if (string.IsNullOrWhiteSpace(secret))
-        {
-            return;
-        }
-
-        var resolved = await ResolveKeyRingSettingAsync(
-            secret,
-            OperationSecretKeyRingProtection.SecretKey,
-            cancellationToken).ConfigureAwait(false);
-
-        if (!string.Equals(resolved, secret, StringComparison.Ordinal))
-        {
-            SetResolvedSecretValue(configuration, OperationSecretKeyRingProtection.SecretKey, resolved);
-        }
-    }
-
-    private static async Task<string> ResolveKeyRingSettingAsync(
-        string value,
-        string key,
-        CancellationToken cancellationToken)
-    {
-        try
-        {
-            return await ResolveKeyRingMaterialAsync(value, key, cancellationToken).ConfigureAwait(false);
-        }
-        catch (Exception exception) when (exception is not InvalidOperationException and not OperationCanceledException)
-        {
-            // The caller reports InvalidOperationException as a startup refusal; anything else would abort the runtime.
-            throw new InvalidOperationException(
-                $"'{key}' could not be resolved ({exception.GetType().Name}).");
-        }
-    }
-
-    private static async Task<string> ResolveKeyRingMaterialAsync(
-        string material,
-        string key,
-        CancellationToken cancellationToken)
-    {
-        // Production validation accepts env/aws/azure references for this key, so an
-        // env: reference has to resolve here too - otherwise it would validate and
-        // then die in WritePkcs12Material as "not a PKCS#12 bundle".
-        material = SecretReferenceResolver.ResolveEnvironmentReference(material, key) ?? material;
-
-        const string awsSecretsManagerPrefix = "aws:secretsmanager:";
-        if (!material.StartsWith(awsSecretsManagerPrefix, StringComparison.OrdinalIgnoreCase))
-        {
-            return material;
-        }
-
-        using var lease = BootstrapSecretResolver.Create();
-        var resolver = lease.Resolver;
-        var resolved = await resolver.ResolveSecretAsync(material, cancellationToken).ConfigureAwait(false);
-        if (string.IsNullOrWhiteSpace(resolved))
-        {
-            throw new InvalidOperationException(
-                $"'{key}' did not resolve to a value.");
-        }
-
-        return resolved;
     }
 
     // Bootstrap uses the same licence resolvers as the request path, so a secret-only licence is not read as the community edition.

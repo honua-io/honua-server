@@ -36,16 +36,17 @@ public sealed class PostgresConfigurationStoreTests(DatabaseFixtureAdapter datab
     }
 
     [IntegrationTest]
-    public async Task CreateProviderIfBelowLimitAsync_UnreadableProvider_StillConsumesCapacity()
+    public async Task ListProvidersAsync_UnreadableProvider_RefusesPartialConfigurationAndPreservesRow()
     {
         await using var harness = await CreateHarnessAsync();
         var foreign = new PostgresOidcProviderStore(harness.CreateConfigurationDocuments(
             new Microsoft.AspNetCore.DataProtection.EphemeralDataProtectionProvider()));
         await foreign.CreateProviderAsync(Provider(true));
         var store = CreateOidcStore(harness);
-        (await store.ListProvidersAsync()).Should().BeEmpty();
+        await Assert.ThrowsAnyAsync<CryptographicException>(() => store.ListProvidersAsync());
+        (await foreign.ListProvidersAsync()).Should().ContainSingle();
 
-        (await store.CreateProviderIfBelowLimitAsync(Provider(true), 1)).Should().BeNull();
+        await Assert.ThrowsAnyAsync<CryptographicException>(() => store.CreateProviderIfBelowLimitAsync(Provider(true), 1));
         (await harness.ScalarAsync<long>($"SELECT count(*) FROM {harness.Table("configuration_documents")} WHERE kind = 'oidc-provider'"))
             .Should().Be(1);
     }
@@ -297,7 +298,7 @@ public sealed class PostgresConfigurationStoreTests(DatabaseFixtureAdapter datab
     }
 
     [IntegrationTest]
-    public async Task ReadAsync_WithDocumentFromAnotherKeyRing_SkipsItInsteadOfFailing()
+    public async Task ReadAsync_WithDocumentFromAnotherKeyRing_RefusesPartialConfiguration()
     {
         await using var harness = await CreateHarnessAsync();
         var readable = Policy(10);
@@ -305,9 +306,7 @@ public sealed class PostgresConfigurationStoreTests(DatabaseFixtureAdapter datab
         var foreign = new PostgresRateLimitPolicyStore(harness.CreateConfigurationDocuments(new Microsoft.AspNetCore.DataProtection.EphemeralDataProtectionProvider()));
         await foreign.CreatePolicyAsync(Policy(20, name: "Foreign"));
 
-        var policies = await CreateRateStore(harness).ListPoliciesAsync();
-
-        policies.Should().ContainSingle().Which.PolicyId.Should().Be(readable.PolicyId);
+        await Assert.ThrowsAnyAsync<CryptographicException>(() => CreateRateStore(harness).ListPoliciesAsync());
     }
 
     [IntegrationTest]

@@ -16,8 +16,6 @@ namespace Honua.Server.Features.Protocols.Grpc;
 
 internal sealed partial class HonuaFeatureService
 {
-    private static readonly TimeSpan AttachmentUrlLifetime = TimeSpan.FromMinutes(5);
-
     public override async Task<Proto.ListAttachmentsResponse> ListAttachments(
         Proto.ListAttachmentsRequest request, ServerCallContext context)
     {
@@ -62,7 +60,7 @@ internal sealed partial class HonuaFeatureService
         var attachment = await AttachmentService<IAttachmentStore>(context).GetAsync(
             target.Layer.StorageLayerId, target.FeatureId, request.AttachmentId, context.CancellationToken).ConfigureAwait(false)
             ?? throw AttachmentError(StatusCode.NotFound, "The attachment was not found.");
-        var expires = DateTimeOffset.UtcNow.Add(AttachmentUrlLifetime);
+        var expires = DateTimeOffset.UtcNow.Add(AttachmentDownloadLinks.Lifetime);
         var url = await ResolveAttachmentDownloadUrlAsync(new AttachmentDownloadTarget
         {
             LayerId = target.Layer.StorageLayerId,
@@ -85,7 +83,7 @@ internal sealed partial class HonuaFeatureService
         AttachmentDownloadTarget download, DateTimeOffset expires, ServerCallContext context)
     {
         var url = await AttachmentService<ICloudFileStorage>(context).GetPresignedUrlAsync(
-            download.StoragePath, AttachmentUrlLifetime, context.CancellationToken).ConfigureAwait(false);
+            download.StoragePath, AttachmentDownloadLinks.Lifetime, context.CancellationToken).ConfigureAwait(false);
         if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
         {
             return null;

@@ -3,8 +3,10 @@
 
 using System.Globalization;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
+using Honua.ControlPlane.Security;
 using Honua.Core.Configuration;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
@@ -25,29 +27,38 @@ internal static class MigrateOnlyCommand
 
     private const string ProviderName = "postgres";
 
-    internal static async Task<int> RunFromEntryPointAsync(IConfiguration configuration)
+    internal sealed record Context(IConfiguration Configuration)
+    {
+        public Func<string, string?> GetEnvironmentVariable { get; init; } = Environment.GetEnvironmentVariable;
+        public Assembly MigrationsAssembly { get; init; } = typeof(MigrateOnlyCommand).Assembly;
+        public ManagedKeyRequirement KeyRequirement { get; init; } = ManagedKeyRequirement.ManagedOnly;
+    }
+
+    private sealed record MigrationRun(Context Input, IServiceProvider Services, MigrateOnlySummary Summary);
+
+    internal static async Task<int> RunFromEntryPointAsync(IConfiguration configuration, IHostEnvironment environment)
     {
         var summaryWriter = Console.Out;
         Console.SetOut(Console.Error);
         using var cancellation = new CancellationTokenSource();
-        using var sigterm = System.Runtime.InteropServices.PosixSignalRegistration.Create(
-            System.Runtime.InteropServices.PosixSignal.SIGTERM,
-            context =>
-            {
-                context.Cancel = true;
-                cancellation.Cancel();
-            });
-        using var sigint = System.Runtime.InteropServices.PosixSignalRegistration.Create(
-            System.Runtime.InteropServices.PosixSignal.SIGINT,
-            context =>
-            {
-                context.Cancel = true;
-                cancellation.Cancel();
-            });
+        void Cancel(PosixSignalContext context)
+        {
+            context.Cancel = true;
+            cancellation.Cancel();
+        }
+
+        using var sigterm = PosixSignalRegistration.Create(PosixSignal.SIGTERM, Cancel);
+        using var sigint = PosixSignalRegistration.Create(PosixSignal.SIGINT, Cancel);
 
         try
         {
-            return await RunAsync(configuration, summaryWriter, cancellationToken: cancellation.Token).ConfigureAwait(false);
+            var context = new Context(configuration)
+            {
+                KeyRequirement = environment.IsDevelopment() || environment.IsEnvironment("Test")
+                    ? ManagedKeyRequirement.AllowEphemeral
+                    : ManagedKeyRequirement.ManagedOnly
+            };
+            return await RunAsync(context, summaryWriter, cancellation.Token).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -66,21 +77,16 @@ internal static class MigrateOnlyCommand
     }
 
     internal static async Task<int> RunAsync(
-        IConfiguration configuration,
-        TextWriter summaryWriter,
-        Func<string, string?>? environment = null,
-        Assembly? migrationsAssembly = null,
-        CancellationToken cancellationToken = default)
+        Context context, TextWriter summaryWriter, CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(configuration);
+        ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(summaryWriter);
-        environment ??= Environment.GetEnvironmentVariable;
-        migrationsAssembly ??= typeof(MigrateOnlyCommand).Assembly;
+        var configuration = context.Configuration;
 
         var summary = new MigrateOnlySummary
         {
             MetadataSchema = ResolveMetadataSchema(configuration),
-            BinarySchemaNumber = ResolveSchemaNumber(migrationsAssembly),
+            BinarySchemaNumber = ResolveSchemaNumber(context.MigrationsAssembly),
         };
 
         await using var services = MigrateOnlyComposition.Build(configuration);
@@ -89,7 +95,7 @@ internal static class MigrateOnlyCommand
 
         try
         {
-            await RunCoreAsync(configuration, environment, migrationsAssembly, services, summary, cancellationToken)
+            await RunCoreAsync(new MigrationRun(context, services, summary), cancellationToken)
                 .ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -112,14 +118,12 @@ internal static class MigrateOnlyCommand
         return summary.Outcome.ExitCode;
     }
 
-    private static async Task RunCoreAsync(
-        IConfiguration configuration,
-        Func<string, string?> environment,
-        Assembly migrationsAssembly,
-        IServiceProvider services,
-        MigrateOnlySummary summary,
-        CancellationToken cancellationToken)
+    private static async Task RunCoreAsync(MigrationRun run, CancellationToken cancellationToken)
     {
+        var configuration = run.Input.Configuration;
+        var services = run.Services;
+        var summary = run.Summary;
+        var migrationsAssembly = run.Input.MigrationsAssembly;
         if (MigrateOnlyMode.Resolve(configuration) == MigrateOnlyRequest.Invalid)
         {
             summary.Finish(MigrateOnlyOutcome.InvalidConfiguration,
@@ -127,7 +131,7 @@ internal static class MigrateOnlyCommand
             return;
         }
 
-        if (MigrateOnlyMode.IsAwsLambda(environment))
+        if (MigrateOnlyMode.IsAwsLambda(run.Input.GetEnvironmentVariable))
         {
             summary.Finish(MigrateOnlyOutcome.InvalidConfiguration,
                 $"{MigrateOnlyMode.SwitchKey}=true is not supported inside AWS Lambda: run the image as a container task or Job instead.");
@@ -203,6 +207,11 @@ internal static class MigrateOnlyCommand
             return;
         }
 
+        if (!await ValidateManagedKeysAsync(run, connectionString, cancellationToken).ConfigureAwait(false))
+        {
+            return;
+        }
+
         // 2. Plan: names and classifies the pending scripts and, when they are gated, the exact
         //    approval nonce. The run below re-plans under the migration lock and is authoritative.
         var runner = services.GetRequiredService<IDatabaseMigrationRunner>();
@@ -240,6 +249,27 @@ internal static class MigrateOnlyCommand
         summary.SchemaVerified = true;
         summary.SchemaNumber = summary.BinarySchemaNumber;
         summary.Finish(MigrateOnlyOutcome.Completed, null);
+    }
+
+    private static async Task<bool> ValidateManagedKeysAsync(MigrationRun run, string connectionString, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var configuration = run.Input.Configuration;
+            var settings = Startup.ManagedSecretStartup.ReadSettings(configuration, run.Input.KeyRequirement);
+            if (settings.IsManaged)
+            {
+                await Startup.ManagedSecretStartup.ValidateMigrationsAsync(settings,
+                    new Startup.ManagedSecretStartup.PostgreSqlTarget(connectionString, configuration["Database:Schema"]),
+                    cancellationToken).ConfigureAwait(false);
+            }
+            return true;
+        }
+        catch (InvalidOperationException exception)
+        {
+            run.Summary.Finish(MigrateOnlyOutcome.InvalidConfiguration, exception.Message);
+            return false;
+        }
     }
 
     internal static MigrateOnlyOutcome Classify(Exception error, DatabaseMigrationPlan? plan, MigrationSafetyOptions? safety)

@@ -17,7 +17,7 @@ public sealed class FileBackedLicenseUpgradeMessageTests
         var options = Options.Create(new LicenseOptions { Edition = HonuaEdition.Community });
         using var service = new FileBackedLicenseService(
             options,
-            new BouncyCastleEd25519Verifier(),
+            new MlDsaLicenseSignatureVerifier(),
             NullLogger<FileBackedLicenseService>.Instance);
 
         var first = service.CheckEntitlement(FeatureCatalog.MultiTenancyKey);
