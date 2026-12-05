@@ -13,7 +13,7 @@ Honua is configured entirely through environment variables (or the equivalent `a
 | --- | --- |
 | `ConnectionStrings__DefaultConnection` | Always (PostgreSQL provider, the default). |
 | `HONUA_ADMIN_PASSWORD` | Production — admin endpoints refuse to operate without it. |
-| `Security__ConnectionEncryption__MasterKey` | Non-development environments — startup fails without it. Encrypts stored data-connection credentials (minimum 32 characters); in Development, registering a data connection fails until it is set. |
+| [Managed wrapping keys](../../guides/deploy/configuration.md#managed-wrapping-keys) | System PostgreSQL is configured outside Development and Test. |
 
 ## Settings document
 
@@ -59,8 +59,16 @@ Provider capabilities and versions: [data sources](data-sources/README.md).
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `HONUA_ADMIN_PASSWORD` | — (**required in production**) | Password for the admin API (`/api/v1/admin/*`). Outside Development and Test, configured passwords must contain at least 16 characters, including uppercase, lowercase, a digit and a special character. This applies to inline values and Secrets Manager values at startup and after rotation. Environment names are matched case-insensitively. |
-| `Security__ConnectionEncryption__MasterKey` | — (**required outside Development**) | Master key (minimum 32 characters) used to encrypt stored data-connection credentials; startup fails without it outside Development. |
-| `Security__ConnectionEncryption__Salt` | derived from master key | Optional explicit salt for master-key derivation; set it to control salt rotation (a warning is logged when derived). |
+| `Operations__SecretChannel__KeyRingProvider` | — | `AwsKms` or `VaultTransit` for [managed key custody](../../guides/deploy/configuration.md#managed-wrapping-keys). Required with a system PostgreSQL database outside Development and Test. |
+| `Operations__SecretChannel__AwsKmsKeyArn` | — | Immutable symmetric KMS key ARN for the Data Protection key ring. |
+| `Operations__SecretChannel__AwsKmsConnectionKeyArn` | — | Different immutable symmetric KMS key ARN for saved connection credentials. |
+| `Operations__SecretChannel__VaultAddress` | — | HTTPS origin of the Vault service. |
+| `Operations__SecretChannel__VaultTransitMount` | `transit` | Transit secrets engine mount. |
+| `Operations__SecretChannel__VaultTransitKey` | — | Transit wrapping key for the Data Protection key ring. |
+| `Operations__SecretChannel__VaultTransitConnectionKey` | — | Different Transit wrapping key for saved connection credentials. |
+| `Operations__SecretChannel__VaultAuthMount` | `jwt` | Vault JWT auth mount. |
+| `Operations__SecretChannel__VaultRole` | — | Vault role bound to the workload identity. |
+| `Operations__SecretChannel__VaultJwtFile` | — | Projected workload JWT file readable by the server. |
 | `Security__RequestSecretReferences__AllowedEnvironmentVariables__0..n` | empty | Environment variable names that a request-supplied `env:NAME` secret reference may name (exact match). With every `RequestSecretReferences` list empty, all request-supplied secret references are refused. See [Secret references](../../guides/deploy/configuration.md#references-supplied-in-a-request). |
 | `Security__RequestSecretReferences__AllowedEnvironmentVariablePrefixes__0..n` | empty | Environment variable name prefixes that a request-supplied `env:NAME` reference may name. Never matches names containing `__`. |
 | `Security__RequestSecretReferences__AllowedSecretReferencePrefixes__0..n` | empty | Whole-reference prefixes (provider segment included, e.g. `aws:secretsmanager:honua/imports/`) that a request-supplied reference may name for non-environment providers. |

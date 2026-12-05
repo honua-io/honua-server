@@ -49,7 +49,7 @@ for an example document and the IAM grant.
 Options are validated at startup (`ValidateOnStart`), so a malformed value fails the process immediately instead of surfacing later:
 
 - Out-of-range `Limits__*` values, malformed control-plane URLs, and invalid TTLs abort startup with a descriptive error.
-- `Security__ConnectionEncryption__MasterKey` must be at least 32 characters.
+- A host with a system PostgreSQL database outside `Development` and `Test` requires a configured [managed wrapping provider](#managed-wrapping-keys) and verified access to its two keys.
 - `HONUA_DEV_AUTH=true` in a Production environment refuses to start.
 - A missing database connection string skips migrations and logs an error in Production.
 - A Production host with a durable operation runtime refuses to start unless `Operations__Policy__Enabled=true` and `Operations__Policy__DefaultDecision` is not `Allow`. The shipped Production policy denies by default and appends two built-in rules that let administrators (`admin`, including `admin:write` keys) and other administrative API keys (`scoped-admin-key`, for example `admin:approve`) execute typed operations; startup logs the effective policy. See [Operation policy](../../reference/configuration/environment-variables.md#operation-policy) for the built-ins, the `Operations__Policy__BuiltInProductionRules=false` opt-out, and how to add your own rules.
@@ -81,6 +81,61 @@ Static budget breaches reject before large allocations, SQL scans, or cloud rang
 GeoServices JSON error code `413` on ImageServer). Concurrency saturation returns HTTP `429` with
 `Retry-After`. Inspect effective runtime values at `GET /api/v1/admin/limits/raster` (platform admin auth).
 
+## Managed wrapping keys
+
+A deployment with a system PostgreSQL database uses one managed key to wrap its
+Data Protection key ring and a separate managed key to encrypt saved connection
+credentials. Configure the same pair on all serving instances and on Honua
+execution workers that share that database. Startup verifies access to both keys
+and the ability to read protected state. Use the ephemeral option only for
+disposable `Development` or `Test` runs. Ephemeral keys are lost on restart.
+
+### AWS KMS
+
+Provision two retained symmetric `ENCRYPT_DECRYPT` keys in the workload region.
+Configure their full immutable key ARNs and give the workload an AWS SDK identity
+such as an ECS task role, a Lambda execution role, or an EKS workload role.
+
+```bash
+Operations__SecretChannel__KeyRingProvider=AwsKms
+Operations__SecretChannel__AwsKmsKeyArn=arn:aws:kms:us-west-2:123456789012:key/11111111-1111-4111-8111-111111111111
+Operations__SecretChannel__AwsKmsConnectionKeyArn=arn:aws:kms:us-west-2:123456789012:key/22222222-2222-4222-8222-222222222222
+```
+
+Scope `kms:Encrypt` and `kms:Decrypt` in the IAM and key policies to the
+corresponding ARN and `kms:EncryptionContext:HonuaPurpose`. The values are
+`Honua.Server.DataProtectionKeyRing.v1` for the ring and
+`Honua.Server.SavedConnection.v1` for saved connections. Each connection request
+also carries its `ConnectionId` in the encryption context. Keep key
+administration and rotation permissions on an operator role.
+
+### Vault Transit
+
+Provision two non-derived `aes256-gcm96` keys. Map the workload JWT to a Vault
+JWT auth role bound to the workload identity and audience. Give the resulting
+token only `update` on the four Transit encrypt/decrypt paths for the two keys
+(for example, `transit/encrypt/honua-ring` and
+`transit/decrypt/honua-ring`). Mount the projected JWT read-only and configure
+trust for the Vault HTTPS endpoint in the workload's CA store.
+
+```bash
+Operations__SecretChannel__KeyRingProvider=VaultTransit
+Operations__SecretChannel__VaultAddress=https://vault.example.com
+Operations__SecretChannel__VaultTransitMount=transit
+Operations__SecretChannel__VaultTransitKey=honua-ring
+Operations__SecretChannel__VaultTransitConnectionKey=honua-connections
+Operations__SecretChannel__VaultAuthMount=jwt
+Operations__SecretChannel__VaultRole=honua-runtime
+Operations__SecretChannel__VaultJwtFile=/run/honua/identity/token
+```
+
+Enable provider-managed rotation in place and retain historical key versions
+for as long as any backup or surviving database row requires them. If upgrading
+from locally wrapped state, plan a controlled migration of existing
+credentials with the older deployment before presenting its database to this
+release. Follow [Back up and restore Honua](backup-and-restore.md)
+for custody and recovery.
+
 ## Secret references
 
 Secrets don't have to be inlined. Two mechanisms exist:
@@ -110,7 +165,7 @@ Imports, workflow source steps and registered connections can name a server-side
 
 A request-supplied reference must be the whole value, in the form `provider:identifier`. Placeholders such as `{env:NAME}` inside a longer string, surrounding whitespace, and literal connection strings are not references and are rejected. A refused or unresolvable reference is reported with one generic message; the server log records the provider and the reason.
 
-Give imports and connections their own variables or secret path rather than allowlisting the server's credentials (`HONUA_ADMIN_PASSWORD`, `ConnectionStrings__DefaultConnection`, `Security__ConnectionEncryption__MasterKey`, cloud access keys).
+Give imports and connections their own variables or secret path rather than allowlisting the server's credentials (`HONUA_ADMIN_PASSWORD`, `ConnectionStrings__DefaultConnection`, cloud access keys).
 
 **Upgrading:** deployments that already use request-supplied references must add matching entries before upgrading. Until they do, affected imports and workflow steps fail, new connections that use `secretReference` are rejected, and existing registered connections that resolve their credentials through `secretReference` stop resolving. Connections stored with an encrypted password are unaffected.
 

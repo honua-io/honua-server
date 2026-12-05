@@ -61,12 +61,20 @@ single-host shape from the start: Production environment, Gate migration policy,
 a trusted proxy and hostname, and PostgreSQL and file storage on volumes.
 Run these blocks on the Linux Docker host from the root of the release source
 archive. Keep `docker/compose/docker-compose.production.yml` in that subdirectory,
-with `.env.production` and `secrets/` at the archive root. `scripts/docker/smoke-production.py` runs the
-same blocks against a published image on fresh volumes.
+with `.env.production` at the archive root. `scripts/docker/smoke-production.py`
+runs the same blocks against a published image on fresh volumes using a
+provisioned workload identity.
 
 Set `HONUA_IMAGE` to the release's immutable server image (`server.image` in its
-`customer-install-manifest.json`), then generate the private env file. The block
-fills every secret the Compose file requires; edit `HONUA_HOST` and
+`customer-install-manifest.json`). Set `HONUA_MANAGED_KEY_ENV` to an absolute
+path to a file with the applicable [managed wrapping key settings](configuration.md#managed-wrapping-keys).
+This file supplies both wrapping key references and the workload identity
+settings. For AWS web identity, include `AWS_REGION`, `AWS_ROLE_ARN` and
+`AWS_WEB_IDENTITY_TOKEN_FILE=/run/honua/identity/token`. For Vault, set
+`Operations__SecretChannel__VaultJwtFile=/run/honua/identity/token`.
+Set `HONUA_IDENTITY_DIRECTORY` in that file to the absolute path of the host
+directory containing that token. Keep the issuer-managed token readable by the
+server user (UID 1001) and mount it read-only. Edit `HONUA_HOST` and
 `HONUA_CORS_ORIGIN` in `.env.production` to your public hostname and browser origin.
 
 <!-- docs-validation:production.env mode=run -->
@@ -77,35 +85,16 @@ sed -i.orig \
   -e "s|^HONUA_IMAGE=.*|HONUA_IMAGE=${HONUA_IMAGE:?Set HONUA_IMAGE to the release server image digest}|" \
   -e "s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=$(openssl rand -hex 32)|" \
   -e "s|^HONUA_ADMIN_PASSWORD=.*|HONUA_ADMIN_PASSWORD=Aa1-$(openssl rand -hex 32)|" \
-  -e "s|^HONUA_MASTER_KEY=.*|HONUA_MASTER_KEY=$(openssl rand -hex 32)|" \
-  -e "s|^HONUA_KEYRING_PASSWORD=.*|HONUA_KEYRING_PASSWORD=$(openssl rand -hex 16)|" \
+  -e '/^Operations__SecretChannel__/d' \
   .env.production
 rm -f .env.production.orig
+printf '\n' >> .env.production
+cat "${HONUA_MANAGED_KEY_ENV:?Set the path to your managed key configuration file}" >> .env.production
 ```
 
-Production refuses to start until a PKCS#12 certificate encrypts the operation key
-ring that the database holds. Generate it under `secrets/` at the archive root. A
-one-shot step in the Compose file sets it to owner root, group 1001 (the server's
-group), mode `0640` before the server starts; the block removes any earlier copy
-first because you cannot overwrite that root-owned file.
-
-<!-- docs-validation:production.keyring mode=run -->
-```bash
-mkdir -p secrets
-HONUA_KEYRING_PASSWORD="$(sed -n 's/^HONUA_KEYRING_PASSWORD=//p' .env.production)"
-openssl req -x509 -newkey rsa:2048 \
-  -keyout secrets/keyring.pem -out secrets/keyring.crt \
-  -days 3650 -nodes -subj "/CN=honua-production"
-rm -f secrets/keyring.pfx
-openssl pkcs12 -export \
-  -inkey secrets/keyring.pem -in secrets/keyring.crt \
-  -out secrets/keyring.pfx -passout "pass:${HONUA_KEYRING_PASSWORD}"
-rm -f secrets/keyring.pem secrets/keyring.crt
-chmod 600 secrets/keyring.pfx
-```
-
-Keep `.env.production` and `secrets/keyring.pfx` with the volumes. Losing the env
-file loses the database credentials and the connection encryption key.
+Keep a private backup of `.env.production` and record the two provider keys
+and their retention policy. Restore workloads obtain fresh identity credentials
+with access to the original keys and their retained versions.
 
 Start the stack. The first `create` makes the Compose network so the block can
 read its gateway: that is the source address Honua sees for a reverse proxy (such
@@ -298,19 +287,17 @@ file-ownership capabilities so the storage owner is preserved; the running
 server keeps its unprivileged, dropped-capabilities configuration. Keep
 `$Backup` — the restore needs it.
 
-The backup keeps the installation directory with the data, as `install.tar.gz`:
-`.env`, every Compose file including your own overrides and `edge.yaml`, the image
-lock `images.json`, the Console files, the PROJ grid build context, and `secrets/`,
-which holds the generated database and admin credentials, the connection
-encryption key and the operation key ring. Without `secrets/` a restored database
-cannot decrypt its stored connection credentials. The same root utility container
-as the storage archive takes it, because the quickstart makes `secrets/keyring.pfx`
-readable only by root and the containers' group; the executor's own `backups/` and
-earlier `backup-*` directories are left out. The bash block creates the backup
-directory owner-only (`mkdir -m 700`); keep the copy that private off-host. The
-local approved operations manager keeps its approvals and audit trail in its own
-volume (`compose-manager-postgres`), which this recipe does not copy: retain that
-volume, or follow the coordinated [backup and restore policy](backup-and-restore.md).
+The backup keeps the installation directory with the data as `install.tar.gz`.
+It includes `.env`, Compose files and overrides, `edge.yaml`, the image lock,
+Console files, the PROJ grid build context, and the generated database and admin
+credentials under `secrets/`. Keep any workload identity file outside the
+installation directory and exclude it from backups. Retain access to both
+managed wrapping keys, including historical versions used by the backup. Record
+the corresponding deployment configuration revision. The executor's own
+`backups/` and earlier `backup-*` directories are excluded. Keep the off-host
+copy private. The local approved operations manager keeps its approvals and audit
+trail in its own volume (`compose-manager-postgres`), which this recipe does not
+copy. Retain that volume or follow the coordinated [backup and restore policy](backup-and-restore.md).
 
 Take the backup:
 
@@ -334,8 +321,7 @@ dc start honua
 dc up -d --wait --wait-timeout 180
 ```
 
-Then read a known layer back (the quickstart's `honua query`, or `journey.py --verify-only`
-on a Linux or Windows package install).
+Then read a known layer back with the quickstart's `honua query` on a managed-key installation.
 
 <details>
 <summary>PowerShell</summary>

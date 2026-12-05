@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Boot the documented Production Compose install on fresh volumes; never print secrets.
 
-The smoke runs the annotated blocks of "Production install from the shipped Compose
+The smoke runs the annotated blocks of "Hardened evaluation install from the shipped Compose
 file" in docs/guides/deploy/docker-compose.md, verbatim, in a scratch directory that
 holds copies of the shipped docker/compose/docker-compose.production.yml and .env.production.example,
 exactly as a customer would. For isolation from other installs on the same host it
@@ -26,24 +26,17 @@ import urllib.request
 
 ROOT = Path(__file__).resolve().parents[2]
 GUIDE = ROOT / "docs/guides/deploy/docker-compose.md"
-SECTION = "## Production install from the shipped Compose file"
+SECTION = "## Hardened evaluation install from the shipped Compose file"
 BLOCK_PREFIX = "production."
 # Known startup refusals, reported by marker only so no log text (or secret) is echoed.
 DIAGNOSTICS = {
-    "missing-keyring-certificate": "KeyRingCertificatePath' is required",
-    "unreadable-keyring-certificate": "KeyRingCertificatePath' is set to",
     "invalid-limits": "Invalid limits configuration",
     "weak-admin-password": "Admin password must",
-    "missing-master-key": "Set the connection encryption master key",
-    "missing-keyring-password": "Set HONUA_KEYRING_PASSWORD",
+    "managed-key-validation": "ManagedSecretValidationException",
     "missing-image": "Set an immutable HONUA_IMAGE",
     "missing-proxy-address": "Set the trusted proxy address",
     "missing-postgis-initialization": "PostGIS extension is not installed",
 }
-TEARDOWN_PLACEHOLDERS = ("HONUA_PROXY_IP", "HONUA_MASTER_KEY", "HONUA_KEYRING_PASSWORD", "POSTGRES_PASSWORD",
-                         "HONUA_ADMIN_PASSWORD")
-
-
 def free_port():
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
@@ -85,10 +78,18 @@ def read_env(path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--image", required=True, help="Exact published image@sha256 digest")
+    parser.add_argument("--managed-env", required=True, type=Path,
+                        help="Provisioned managed key and workload identity settings env file")
     parser.add_argument("--timeout", type=int, default=240, help="Seconds to wait for readiness")
     args = parser.parse_args()
     if not re.fullmatch(r"[^\s]+@sha256:[0-9a-f]{64}", args.image):
         parser.error("--image must be an immutable published digest")
+    managed_env = args.managed_env.resolve()
+    if not managed_env.is_file():
+        parser.error("--managed-env must point to a regular file")
+    provider = read_env(managed_env).get("Operations__SecretChannel__KeyRingProvider")
+    if provider not in ("AwsKms", "VaultTransit"):
+        parser.error("--managed-env must select AwsKms or VaultTransit")
     for tool in ("docker", "openssl", "bash", "sed"):
         if not shutil.which(tool):
             parser.error(f"{tool} is required")
@@ -98,15 +99,14 @@ def main():
     http_port, grpc_port = free_port(), free_port()
     environment = {key: value for key, value in os.environ.items()
                    if not key.startswith(("HONUA_", "ConnectionStrings__", "Security__", "Cors__", "COMPOSE_",
-                                          "ForwardedHeaders__", "Authentication__", "Database__", "Operations__"))
+                                          "ForwardedHeaders__", "Authentication__", "Database__", "Operations__", "AWS_"))
                    and key != "POSTGRES_PASSWORD"}
     environment.update(HONUA_IMAGE=args.image, COMPOSE_PROJECT_NAME=project,
+                       HONUA_MANAGED_KEY_ENV=str(managed_env),
                        HONUA_HTTP_PORT=str(http_port), HONUA_GRPC_PORT=str(grpc_port))
     receipt = {"image": args.image, "fresh_volumes": True, "production": True,
                "documented_blocks": [block_id for block_id, _ in blocks], "ready": False}
 
-    # Real disk next to the checkout is not required; the bind-mounted key ring only
-    # needs a directory the Docker daemon can see.
     with tempfile.TemporaryDirectory(prefix=project + "-") as directory:
         install = Path(directory)
         (install / "docker/compose").mkdir(parents=True)
@@ -182,14 +182,17 @@ def main():
                     if not receipt["ready"]:
                         receipt["failure"] = "authentication-or-hostname"
         finally:
-            down = subprocess.run(
-                ["docker", "compose", "--project-directory", ".", "-f", "docker/compose/docker-compose.production.yml", "--env-file",
-                 ".env.production" if (install / ".env.production").exists() else ".env.production.example",
-                 "down", "--volumes", "--remove-orphans"],
-                # Placeholders only satisfy interpolation for a stack that never started;
-                # project, network and volume names still come from the env file.
-                cwd=install, env={**{key: "teardown" for key in TEARDOWN_PLACEHOLDERS}, **environment},
-                capture_output=True, text=True, timeout=300)
+            if (install / ".env.production").is_file():
+                down = subprocess.run(
+                    ["docker", "compose", "--project-directory", ".", "-f",
+                     "docker/compose/docker-compose.production.yml", "--env-file", ".env.production",
+                     "down", "--volumes", "--remove-orphans"],
+                    # Satisfy interpolation even when only the env block ran.
+                    cwd=install, env={**environment, "HONUA_PROXY_IP": "127.0.0.1",
+                                      "Operations__SecretChannel__KeyRingProvider": provider},
+                    capture_output=True, text=True, timeout=300)
+            else:
+                down = subprocess.CompletedProcess([], 0)
             receipt["cleanup_succeeded"] = down.returncode == 0
     print(json.dumps(receipt, sort_keys=True))
     return 0 if receipt["ready"] and receipt["cleanup_succeeded"] else 1

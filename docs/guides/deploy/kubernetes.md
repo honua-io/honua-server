@@ -17,9 +17,8 @@ must be enabled together.
 The authoritative chart contract lives in
 [`honua-helm`](https://github.com/honua-io/honua-helm/blob/trunk/docs/values-contract.md).
 The examples below target chart source commit
-[`cc72784a7b5d4215091232c7c90996400bd60577`](https://github.com/honua-io/honua-helm/commit/cc72784a7b5d4215091232c7c90996400bd60577).
-Pin a published chart version instead when one is available; do not deploy a
-moving branch.
+[`ad6bd23d23d2fab7208425e56d40927dc5fa3e13`](https://github.com/honua-io/honua-helm/commit/ad6bd23d23d2fab7208425e56d40927dc5fa3e13).
+Pin a published chart version that includes managed wrapping keys when one is available.
 
 ## Prerequisites
 
@@ -32,13 +31,17 @@ moving branch.
   [the CPU baseline preflight](troubleshooting.md#cpu-baseline-x86-64-v2).
 - An OpenTelemetry collector reachable at the endpoint used below.
 - An ingress controller and a TLS secret named `honua-tls`.
+- Two [AWS KMS wrapping keys](configuration.md#managed-wrapping-keys) and a
+  `honua-runtime` ServiceAccount in the release namespace with an EKS Pod Identity
+  association to the role authorized for those keys. For a Vault installation,
+  use the chart’s projected Vault JWT configuration for the API and migration Job.
 - A reviewed Honua container digest. Production examples deliberately do not
   use `latest`, `latest-aot`, or another moving tag.
 
 Set and validate the immutable inputs first:
 
 ```bash
-export HONUA_HELM_REF=cc72784a7b5d4215091232c7c90996400bd60577
+export HONUA_HELM_REF=ad6bd23d23d2fab7208425e56d40927dc5fa3e13
 export HONUA_IMAGE_DIGEST='sha256:replace-with-64-lowercase-hex-characters'
 
 if ! [[ "$HONUA_IMAGE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
@@ -76,20 +79,14 @@ umask 077
 cat > honua-runtime.env <<'EOF'
 ConnectionStrings__DefaultConnection=Host=db.example.com;Database=honua;Username=honua;Password=replace-me;SSL Mode=Require
 HONUA_ADMIN_PASSWORD=Replace-With-A-Strong-Admin-Password1!
-Security__ConnectionEncryption__MasterKey=replace-with-at-least-32-random-characters
 EOF
-# Reuse the key-ring secret from an existing install; generate one only for a new install.
-KEYRING_SECRET="$(kubectl -n honua get secret honua-runtime \
-  -o jsonpath='{.data.Operations__SecretChannel__KeyRingSecret}' 2>/dev/null | base64 -d)"
-printf 'Operations__SecretChannel__KeyRingSecret=%s\n' "${KEYRING_SECRET:-$(openssl rand -base64 48)}" >> honua-runtime.env
-unset KEYRING_SECRET
 kubectl -n honua create secret generic honua-runtime \
   --from-env-file=honua-runtime.env \
   --dry-run=client -o yaml | kubectl apply -f -
 rm -f honua-runtime.env
 ```
 
-The `honua-runtime` Secret now holds the only copy of the key-ring secret; rerunning the block keeps it. Keep it: the server stores its key ring in the database wrapped with this secret and refuses to start if the secret changes, and the secret cannot be rotated. To use a key-ring certificate instead, see [cloud deployments](cloud-deployments.md).
+Use the same two immutable KMS key ARNs in the runtime and recovery configuration. The Kubernetes Secret supplies database and admin credentials. See the [backup and restore guide](backup-and-restore.md) for key retention.
 
 Write `honua-values.yaml`. `config.env` and `secret` are the current chart
 surfaces; top-level `env` and `envFrom` are not chart values. The chart already
@@ -124,6 +121,15 @@ observability:
 secret:
   create: false
   name: honua-runtime
+serviceAccount:
+  create: false
+  name: honua-runtime
+security:
+  managedKeys:
+    provider: AwsKms
+    aws:
+      keyRingKeyArn: arn:aws:kms:us-west-2:123456789012:key/11111111-1111-4111-8111-111111111111
+      connectionKeyArn: arn:aws:kms:us-west-2:123456789012:key/22222222-2222-4222-8222-222222222222
 
 extraVolumes:
   - name: storage
@@ -220,10 +226,19 @@ observability:
   otlpProtocol: "grpc"
 
 # This existing Secret must contain ConnectionStrings__DefaultConnection,
-# HONUA_ADMIN_PASSWORD, and Security__ConnectionEncryption__MasterKey.
+# and HONUA_ADMIN_PASSWORD.
 secret:
   create: false
   name: honua-runtime
+serviceAccount:
+  create: false
+  name: honua-runtime
+security:
+  managedKeys:
+    provider: AwsKms
+    aws:
+      keyRingKeyArn: arn:aws:kms:us-west-2:123456789012:key/11111111-1111-4111-8111-111111111111
+      connectionKeyArn: arn:aws:kms:us-west-2:123456789012:key/22222222-2222-4222-8222-222222222222
 
 autoscaling:
   enabled: true
@@ -271,8 +286,7 @@ chart fails closed when more than one replica or HPA is combined with
 
 On EKS, prefer EKS Pod Identity for the server's AWS role. The server's AWS
 credential consumers support it: the built-in
-`aws:secretsmanager:` resolver (settings document, security settings,
-key-ring certificate) reads the projected token named by
+`aws:secretsmanager:` resolver (settings document and security settings) reads the projected token named by
 `AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE` on each credential refresh and sends it
 to the agent at `AWS_CONTAINER_CREDENTIALS_FULL_URI`, and the S3, Batch, and
 other AWS SDK clients use the SDK's default credential chain. IRSA
@@ -292,9 +306,11 @@ This applies to the API host and native GDAL worker's built-in secret resolver.
 
 The `honua-kubernetes-job` batch backend runs each asynchronous geoprocessing
 job as a `batch/v1` Job that starts the server image as a single-job worker.
-The worker needs the same database and master key as the server. Give it
-those through Kubernetes Secret references, not through literal values. Literal
-`env.*` and `k8s.env.*` values are written into the Job object.
+The worker needs the same database and managed AWS wrapping keys as the server.
+Supply the database credentials through a Kubernetes Secret reference and
+associate the Job ServiceAccount with the role authorized for both KMS keys.
+Chart-generated Jobs require AWS KMS when managed key custody is configured.
+Literal `env.*` and `k8s.env.*` values are written into the Job object.
 
 The server never reads the Secret. It writes only the Secret's name, and for
 single variables the data key, into the Job's container spec. The kubelet
@@ -419,6 +435,15 @@ spec:
               valueFrom:
                 secretKeyRef:
                   name: honua-runtime
+serviceAccount:
+  create: false
+  name: honua-runtime
+security:
+  managedKeys:
+    provider: AwsKms
+    aws:
+      keyRingKeyArn: arn:aws:kms:us-west-2:123456789012:key/11111111-1111-4111-8111-111111111111
+      connectionKeyArn: arn:aws:kms:us-west-2:123456789012:key/22222222-2222-4222-8222-222222222222
                   key: ConnectionStrings__DefaultConnection
 EOF
 kubectl -n honua delete job honua-migrate --ignore-not-found
