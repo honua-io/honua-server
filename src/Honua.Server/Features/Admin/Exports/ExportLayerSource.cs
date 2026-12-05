@@ -45,6 +45,11 @@ internal sealed class ExportLayerSource
     public string Revision => string.Create(
         CultureInfo.InvariantCulture, $"metadata-{MetadataRevision}:changes-{Generation}");
 
+    internal static string? AuthorizationRevisionProblem(long currentRevision, long? authorizedRevision)
+        => currentRevision == authorizedRevision
+            ? null
+            : "Source metadata changed or could not be verified for this Export. Submit a new Export request.";
+
     public static async Task<ExportLayerSource> OpenAsync(
         IMetadataV2GraphProvider graphProvider,
         IServiceProvider services,
@@ -52,9 +57,9 @@ internal sealed class ExportLayerSource
         CancellationToken cancellationToken)
     {
         var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
-        if (snapshot.Revision != request.ExportMetadataRevision)
+        if (AuthorizationRevisionProblem(snapshot.Revision, request.ExportMetadataRevision) is { } problem)
         {
-            throw new ExportException("Source metadata changed after this Export was authorized. Submit a new Export request.");
+            throw new ExportException(problem);
         }
 
         var layerId = request.LayerId!.Value;

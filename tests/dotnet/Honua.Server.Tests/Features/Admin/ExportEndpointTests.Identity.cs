@@ -135,7 +135,7 @@ public sealed partial class ExportEndpointTests
 
         var open = () => ExportLayerSource.OpenAsync(graph, services, request, CancellationToken.None);
 
-        await open.Should().ThrowAsync<ExportException>().WithMessage("*metadata changed after this Export was authorized*");
+        await open.Should().ThrowAsync<ExportException>().WithMessage("*metadata changed or could not be verified*");
     }
 
     private async Task<IReadOnlyList<string>> ReadStreamedObjectIdsAsync()

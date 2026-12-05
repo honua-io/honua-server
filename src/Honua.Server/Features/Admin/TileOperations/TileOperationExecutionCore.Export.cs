@@ -89,6 +89,7 @@ internal sealed partial class TileOperationExecutionCore
         IServiceProvider services,
         CancellationToken cancellationToken)
     {
+        var layerId = request.LayerId ?? throw new ExportException("An Export requires a source layer.");
         var graphProvider = services.GetRequiredService<IMetadataV2GraphProvider>();
         var context = await OpenExportAsync(request, graphProvider, services, cancellationToken).ConfigureAwait(false);
         var previous = await context.Store.BeginOperationAsync(progress.JobId, context.Run, cancellationToken).ConfigureAwait(false);
@@ -118,11 +119,11 @@ internal sealed partial class TileOperationExecutionCore
         };
         var capturedSources = new Dictionary<int, TileSource>
         {
-            [request.LayerId.Value] = new(tileProvider, context.Source.StorageLayerId) { Resource = context.Source.Resource }
+            [layerId] = new(tileProvider, context.Source.StorageLayerId) { Resource = context.Source.Resource }
         };
         var build = await BuildPMTilesArchiveAsync(
             TileCacheExecutionSpecBuilder.ExportOperation, progress, CapturedTileRequest(request, capture.Bounds),
-            request.LayerId.Value, capturedSources, graphProvider, inputs, cancellationToken).ConfigureAwait(false);
+            layerId, capturedSources, graphProvider, inputs, cancellationToken).ConfigureAwait(false);
         if (!build.HasArchive)
         {
             return build.Progress;

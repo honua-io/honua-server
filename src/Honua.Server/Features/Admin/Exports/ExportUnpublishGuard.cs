@@ -4,6 +4,7 @@
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
+using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Server.Features.Admin.TileOperations;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
@@ -43,7 +44,9 @@ internal static class ExportUnpublishGuard
             return $"Export '{request.ExportId}' was unpublished; start a new export with POST /api/v1/admin/exports instead of retrying an older job.";
         }
 
-        return null;
+        var snapshot = await services.GetRequiredService<IMetadataV2GraphProvider>().GetCurrentAsync(cancellationToken)
+            .ConfigureAwait(false);
+        return ExportLayerSource.AuthorizationRevisionProblem(snapshot.Revision, request.ExportMetadataRevision);
     }
 
     public static async Task RequireNotUnpublishedAsync(
