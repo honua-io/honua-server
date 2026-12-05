@@ -9,6 +9,7 @@ namespace Honua.Infrastructure.Services;
 public sealed record GeoParquetStreamEncodingOptions
 {
     public string ObjectIdFieldName { get; init; } = string.Empty;
+    public bool WriteObjectIdAsText { get; init; }
     public bool ReturnGeometry { get; init; }
     public int? OutputSrid { get; init; }
     public bool ReturnZ { get; init; }

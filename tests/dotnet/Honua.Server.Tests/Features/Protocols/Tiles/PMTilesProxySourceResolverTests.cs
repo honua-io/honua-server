@@ -213,16 +213,44 @@ public sealed class PMTilesProxySourceResolverTests
         }).Should().BeNull();
     }
 
-    [UnitTest]
-    public async Task ResolveForPublish_NamedService_BindsThatServicesLayer()
+    [UnitTheory]
+    [InlineData("parcels")]
+    [InlineData("svc-parcels")]
+    public async Task ResolveForExport_ServiceAddress_BindsThatServicesLayer(string service)
     {
         var snapshot = await SnapshotAsync(SampleGraph());
 
-        var source = PMTilesProxySourceResolver.ResolveForPublish(snapshot, "parcels", 0);
+        var source = PMTilesProxySourceResolver.ResolveForExport(snapshot, service, 0);
 
         source.Should().NotBeNull();
         source!.Service.Metadata.Id.Should().Be("svc-parcels");
         source.Publication.Metadata.Id.Should().Be("pub-parcels");
+    }
+
+    [UnitTest]
+    public async Task ResolveForExport_UnknownService_DoesNotUseStorageLayerFallback()
+    {
+        var snapshot = await SnapshotAsync(SharedLayerGraph());
+
+        PMTilesProxySourceResolver.ResolveForPublish(snapshot, null, 0).Should().NotBeNull();
+        PMTilesProxySourceResolver.ResolveForExport(snapshot, "unknown", 0).Should().BeNull();
+    }
+
+    [UnitTest]
+    public async Task Resolve_ServiceNameMatchesAnId_UsesTheOperationsAddressContract()
+    {
+        var graph = SharedLayerGraph();
+        var snapshot = await SnapshotAsync(graph with
+        {
+            Services = graph.Services.Select(service => service.Metadata.Id == "svc-public"
+                ? service with { Metadata = service.Metadata with { Name = "svc-parcels" } }
+                : service).ToArray()
+        });
+
+        PMTilesProxySourceResolver.ResolveForPublish(snapshot, "svc-parcels", 0)!.Publication.Metadata.Id
+            .Should().Be("pub-public");
+        PMTilesProxySourceResolver.ResolveForExport(snapshot, "svc-parcels", 0)!.Publication.Metadata.Id
+            .Should().Be("pub-parcels");
     }
 
     private static Dictionary<string, string> StampedMetadata() => new()

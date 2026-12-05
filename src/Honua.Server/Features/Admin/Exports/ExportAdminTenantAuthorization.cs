@@ -136,7 +136,7 @@ internal static class ExportAdminTenantAuthorization
             return null;
         }
 
-        var published = PMTilesProxySourceResolver.ResolveForPublish(scope.Snapshot, subject.ServiceId, layerId);
+        var published = PMTilesProxySourceResolver.ResolveForExport(scope.Snapshot, subject.ServiceId, layerId);
         return published is null
             ? null
             : TenantScopeHelpers.IsPublicationVisible(scope.HttpContext, published.Publication, published.Resource, published.Service);

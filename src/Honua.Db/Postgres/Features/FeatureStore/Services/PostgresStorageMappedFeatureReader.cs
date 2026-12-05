@@ -491,7 +491,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             query,
             new FeatureReadOpenOptions(FeatureReadPagingMode.ProbeNextPage, FeatureReadPlanMode.AllowSerial),
             cancellationToken).ConfigureAwait(false);
-        using var rows = await ReadFeatureRowsAsync(session, cancellationToken).ConfigureAwait(false);
+        using var rows = await ReadFeatureRowsAsync(session, query, cancellationToken).ConfigureAwait(false);
         if (rows.Count == 0)
         {
             return PagedQueryResult<Feature>.Empty();
@@ -518,7 +518,8 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             NativeAttributes = session.NativeAttributes,
             AttributesReader = new FeatureAttributeReadContext(),
             DistanceOrdinal = ResolveDistanceOrdinal(reader, session.NativeAttributes),
-            IsDistinctRow = session.ReadsDistinctRows
+            IsDistinctRow = session.ReadsDistinctRows,
+            PreserveDeclaredObjectId = query.PreserveDeclaredObjectId
         };
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
@@ -568,12 +569,13 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
                 FeatureReadPlanMode.AllowSerial,
                 BorrowedConnection: borrowedConnection),
             cancellationToken).ConfigureAwait(false);
-        using var rows = await ReadFeatureRowsAsync(session, cancellationToken).ConfigureAwait(false);
+        using var rows = await ReadFeatureRowsAsync(session, query, cancellationToken).ConfigureAwait(false);
         return rows.ToImmutable(rows.Count);
     }
 
     private async Task<PooledFeatureBuffer> ReadFeatureRowsAsync(
         FeatureReadSession session,
+        FeatureQuery query,
         CancellationToken cancellationToken)
     {
         var rows = new PooledFeatureBuffer();
@@ -585,7 +587,8 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
                 NativeAttributes = session.NativeAttributes,
                 AttributesReader = new FeatureAttributeReadContext(),
                 DistanceOrdinal = ResolveDistanceOrdinal(reader, session.NativeAttributes),
-                IsDistinctRow = session.ReadsDistinctRows
+                IsDistinctRow = session.ReadsDistinctRows,
+                PreserveDeclaredObjectId = query.PreserveDeclaredObjectId
             };
             while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
             {
@@ -702,11 +705,33 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             return "'{}'::jsonb";
         }
 
-        return BuildAttributesJsonbExpression(
-            fields,
-            useMapping: true,
-            sql.AddParameter,
-            query.Distinct || !string.IsNullOrWhiteSpace(_mapping.AttributesColumn) ? _primaryKeyColumn : null);
+        var physicalId = (!query.PreserveDeclaredObjectId && (query.Distinct || _mapping.StoresAttributesAsDocument))
+            || _documentStorePrimaryIdName is not null ? _primaryKeyColumn : null;
+        var projection = BuildAttributesJsonbExpression(fields, useMapping: true, sql.AddParameter, physicalId);
+        if (_mapping.AttributesColumn is not { Length: > 0 } document ||
+            query.ExportTextObjectIdField is not { } identity ||
+            (physicalId is not null && identity.Equals(_primaryIdFieldName, StringComparison.OrdinalIgnoreCase)) ||
+            !fields.Any(field => field.Name.Equals(identity, StringComparison.Ordinal) &&
+                field.Type is MetadataV2FieldType.Integer or MetadataV2FieldType.BigInteger))
+        {
+            return projection;
+        }
+
+        var key = $"{sql.AddParameter(identity)}::text";
+        var value = BuildLegacyExportIdentityExpression(ValidateAndQuoteIdentifier(document), key);
+        return $"({projection} || jsonb_build_object({key}, {value}))";
+    }
+
+    private static string BuildLegacyExportIdentityExpression(string document, string key)
+    {
+        var json = $"({document} -> {key})";
+        var number = $"({json}::numeric)";
+        return $"""
+            CASE jsonb_typeof({json})
+                WHEN 'number' THEN CASE WHEN {number} = trunc({number}) THEN trim_scale({number})::text END
+                WHEN 'string' THEN {document} ->> {key}
+            END
+            """;
     }
 
     private string BuildAttributesJsonbExpression(
@@ -1747,6 +1772,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
 
         // A distinct row aggregates many features: it has no key of its own, only the values it projects.
         public bool IsDistinctRow { get; init; }
+        public bool PreserveDeclaredObjectId { get; init; }
     }
 
     private Feature ReadFeature(NpgsqlDataReader reader, MappedFeatureRowContext context)
@@ -1763,7 +1789,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             }
 
             context.NativeAttributes?.ReadInto(reader, attributesDictionary);
-            if (_injectObjectId)
+            if (_injectObjectId && !context.PreserveDeclaredObjectId)
             {
                 attributesDictionary[FieldNames.ObjectId] = id;
             }

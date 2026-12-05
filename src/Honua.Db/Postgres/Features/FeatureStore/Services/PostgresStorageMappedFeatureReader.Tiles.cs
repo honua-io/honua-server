@@ -225,6 +225,23 @@ internal sealed partial class PostgresStorageMappedFeatureReader : ITileProvider
             : DatumTransformSql.BuildTransformExpression(bufferedEnvelope, _storageSrid, DatumOutputSelection.Inverse(selection), targetSrid);
     }
 
+    private string BuildMvtAttributeProjection(SqlBuilder sql, FeatureQuery query, string? attributes)
+    {
+        var objectId = query.PreserveDeclaredObjectId ? string.Empty : $"{_primaryKeyColumn}::bigint AS objectid, ";
+        if (query.ExportTextObjectIdField is not { } field)
+        {
+            return objectId + (attributes is null ? string.Empty : $"{attributes} AS attributes, ");
+        }
+
+        var key = $"{sql.AddParameter(field)}::text";
+        var isCanonical = field.Equals("objectid", StringComparison.OrdinalIgnoreCase) && !query.PreserveDeclaredObjectId;
+        var value = isCanonical ? $"{_primaryKeyColumn}::text"
+            : attributes is { } source ? $"({source} ->> {key})" : "NULL::text";
+        var identity = $"jsonb_build_object({key}, {value}) AS honua_identity, ";
+        var remaining = attributes is { } json ? $"({json} - {key}) AS attributes, " : string.Empty;
+        return (isCanonical || !_injectObjectId || query.PreserveDeclaredObjectId ? string.Empty : objectId) + identity + remaining;
+    }
+
     private void AppendTileSelectSql(SqlBuilder sql, TileBuildSpec spec, TileGeometryExpressions geom)
     {
         var req = spec.Request;
@@ -232,13 +249,13 @@ internal sealed partial class PostgresStorageMappedFeatureReader : ITileProvider
         var bufferParam = sql.AddParameter(req.TileOptions.TileBuffer);
         var attributes = geom.Step.OmitAttributes ? null : BuildAttributesJsonbExpression(spec.EffectiveQuery, sql);
         var geomSql = MvtTileBudget.EncodeGeometry(geom.GeometryForTile, geom.OriginalGeometryForTile, new(geom.TileEnvelope, extentParam, bufferParam));
-        var attrColumn = attributes is null ? string.Empty : $",\n                        {attributes} AS attributes";
+        var projection = BuildMvtAttributeProjection(sql, spec.EffectiveQuery, attributes);
 
         sql.Append(CultureInfo.InvariantCulture, $"""
             SELECT ST_AsMVT(tile, 'layer', {extentParam}, 'geom')
             FROM (
                 SELECT
-                    {_primaryKeyColumn}::bigint AS objectid{attrColumn},
+                    {projection}
                     {geomSql} AS geom
                 FROM {BuildFeatureSource(spec.EffectiveQuery, sql)}
             """);

@@ -76,7 +76,7 @@ internal sealed partial class TileOperationExecutionCore
         ArgumentNullException.ThrowIfNull(serviceProvider);
 
         var graphProvider = serviceProvider.GetRequiredService<IMetadataV2GraphProvider>();
-        var tileSources = request.Operation is "seed" or "warm" or "archive" or "publish" or TileCacheExecutionSpecBuilder.ExportOperation
+        var tileSources = request.Operation is "seed" or "warm" or "archive" or "publish"
             ? await ResolveTileSourcesAsync(request, graphProvider, serviceProvider, cancellationToken).ConfigureAwait(false)
             : new Dictionary<int, TileSource>();
 
@@ -88,7 +88,7 @@ internal sealed partial class TileOperationExecutionCore
             "purge" => await ExecuteInvalidationAsync(started, request, graphProvider, cancellationToken).ConfigureAwait(false),
             "archive" => await ExecuteArchiveAsync(started, request, tileSources, serviceProvider, cancellationToken).ConfigureAwait(false),
             "publish" => await ExecutePublishAsync(started, request, tileSources, serviceProvider, cancellationToken).ConfigureAwait(false),
-            TileCacheExecutionSpecBuilder.ExportOperation => await ExecuteExportAsync(started, request, tileSources, serviceProvider, cancellationToken).ConfigureAwait(false),
+            TileCacheExecutionSpecBuilder.ExportOperation => await ExecuteExportAsync(started, request, serviceProvider, cancellationToken).ConfigureAwait(false),
             _ => started with
             {
                 Status = OperationStatus.Failed,
@@ -777,10 +777,16 @@ internal sealed partial class TileOperationExecutionCore
         await WriteProgressAsync(current, cancellationToken).ConfigureAwait(false);
 
         var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
-        var resource = ResolveArchiveResource(snapshot, request, layerId);
+        var resource = tileSources[layerId].Resource ?? ResolveArchiveResource(snapshot, request, layerId);
         var tileQuery = inputs is null
             ? HiddenFieldMask(tileSources[layerId].Resource ?? resource)
-            : new FeatureQuery { EnforcedMaskedFields = inputs.MaskedFields, EnforcedSqlFilter = inputs.Filter };
+            : new FeatureQuery
+            {
+                EnforcedMaskedFields = inputs.MaskedFields,
+                EnforcedSqlFilter = inputs.Filter,
+                PreserveDeclaredObjectId = inputs.PreserveDeclaredObjectId,
+                ExportTextObjectIdField = inputs.TextObjectIdField
+            };
         var tileLimits = inputs?.Limits ?? _tileLimits;
 
         var writer = new PMTilesWriter(tileCompression: tileCompression);
@@ -861,8 +867,17 @@ internal sealed partial class TileOperationExecutionCore
         await WriteProgressAsync(current, cancellationToken).ConfigureAwait(false);
 
         var coverage = BuildTileCoverage(writtenCoordinates);
+        if (inputs?.CapturedBounds is [var west, var south, var east, var north])
+        {
+            coverage = new TileCoverage(coverage.MinZoom, coverage.MaxZoom, west, south, east, north);
+        }
+
         var layerName = resource?.Metadata.Title ?? resource?.Metadata.Name ?? $"Layer {layerId}";
         var vectorFields = BuildVectorFields(resource);
+        if (inputs?.TextObjectIdField is { } textObjectIdField)
+        {
+            vectorFields[textObjectIdField] = "string";
+        }
 
         var metadata = new PMTilesArchiveMetadata
         {
@@ -1273,6 +1288,9 @@ internal sealed partial class TileOperationExecutionCore
         TileLimits Limits)
     {
         public SqlFragment? Filter { get; init; }
+        public double[]? CapturedBounds { get; init; }
+        public string? TextObjectIdField { get; init; }
+        public bool PreserveDeclaredObjectId { get; init; }
     }
 
     private sealed record PMTilesBuildResult

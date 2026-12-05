@@ -37,6 +37,10 @@ public readonly record struct FeatureQuery
 
     public bool ExcludeAttributes { get; init; }
 
+    public string? ExportTextObjectIdField { get; init; }
+
+    public bool PreserveDeclaredObjectId { get; init; }
+
     public SpatialFilter? SpatialFilter { get; init; }
 
     public MetadataV2GeometryType? GeometryType { get; init; }

@@ -8,6 +8,7 @@ using Honua.Core.Features.FeatureStore.ReadOnlyProviders;
 using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Server.Features.Admin.TileOperations;
 using Honua.Server.Features.Protocols.Tiles.PMTilesProxy;
 
 namespace Honua.Server.Features.Admin.Exports;
@@ -44,16 +45,36 @@ internal sealed class ExportLayerSource
     public string Revision => string.Create(
         CultureInfo.InvariantCulture, $"metadata-{MetadataRevision}:changes-{Generation}");
 
+    internal const string UnverifiedSourceMessage =
+        "Source metadata changed or could not be verified for this Export. Submit a new Export request.";
+
+    internal static PMTilesPublishedSource? ResolveAuthorizedPublication(
+        MetadataV2GraphSnapshot snapshot, TileOperationStartRequest request)
+    {
+        if (snapshot.Revision != request.ExportMetadataRevision ||
+            request.ExportPublicationId is not { Length: > 0 } publicationId ||
+            request.LayerId is not { } layerId)
+        {
+            return null;
+        }
+
+        var source = PMTilesProxySourceResolver.ResolvePublication(snapshot, publicationId);
+        return source is not null &&
+            string.Equals(source.Service.Metadata.Id, request.ServiceId, StringComparison.Ordinal) &&
+            (source.Publication.LayerIndex ?? snapshot.ResolveStorageLayerId(source.Publication)) == layerId
+                ? source
+                : null;
+    }
+
     public static async Task<ExportLayerSource> OpenAsync(
         IMetadataV2GraphProvider graphProvider,
         IServiceProvider services,
-        string serviceId,
-        int layerId,
+        TileOperationStartRequest request,
         CancellationToken cancellationToken)
     {
         var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
-        var published = PMTilesProxySourceResolver.ResolveForPublish(snapshot, serviceId, layerId)
-            ?? throw new ExportException("The export target is not a routable layer of the service.");
+        var published = ResolveAuthorizedPublication(snapshot, request)
+            ?? throw new ExportException(UnverifiedSourceMessage);
 
         if (snapshot.ResolveStorageBinding(published.Publication) is not { } binding
             || !FeatureStorageMapping.IsServerManagedTable(published.Resource, binding))
@@ -70,7 +91,7 @@ internal sealed class ExportLayerSource
 
         var storageLayerId = snapshot.ResolveStorageLayerId(published.Publication)
             ?? snapshot.ResolveStorageLayerId(published.Resource)
-            ?? layerId;
+            ?? request.LayerId!.Value;
         var generation = await changeTracker.GetCurrentGenerationAsync(cancellationToken).ConfigureAwait(false);
         return new ExportLayerSource(published, storageLayerId, snapshot.Revision, generation, changeTracker);
     }
@@ -87,6 +108,11 @@ internal sealed class ExportLayerSource
         }
 
         var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
+        if (snapshot.Revision != MetadataRevision)
+        {
+            throw new ExportException("Source metadata changed before the Export could read its layer.");
+        }
+
         var reader = await router.ResolveReaderAsync(
             snapshot,
             Published.Service,

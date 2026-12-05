@@ -53,9 +53,25 @@ public sealed class ExportCreateDefaultsTests
         plan.Problem.Should().BeNull();
         plan.Start!.ExportId.Should().Be("county-roads");
         plan.Start.IdentityField.Should().Be("objectid");
+        plan.Start.ExportPublicationId.Should().Be("pub-roads");
         var fields = ExportFields.Resolve(resource, plan.Start.IdentityField!);
         fields.Stable.Should().BeFalse();
         fields.Declared.Single(field => field.Name == "objectid").Type.Should().Be("string");
+    }
+
+    [UnitTest]
+    public void ResolveAuthorizedPublication_RequiresTheRecordedSource()
+    {
+        var snapshot = Snapshot(Layer("County Roads"));
+        var plan = ExportCreateDefaults.Resolve(Request(), snapshot);
+        var request = plan.Start!;
+
+        ExportLayerSource.ResolveAuthorizedPublication(snapshot, request)
+            .Should().Be(plan.Source);
+        ExportLayerSource.ResolveAuthorizedPublication(snapshot, request with { ExportPublicationId = null })
+            .Should().BeNull();
+        ExportLayerSource.ResolveAuthorizedPublication(snapshot, request with { ExportPublicationId = "missing" })
+            .Should().BeNull();
     }
 
     [UnitTest]

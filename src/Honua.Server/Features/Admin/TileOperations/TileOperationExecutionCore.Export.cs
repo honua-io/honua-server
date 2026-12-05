@@ -5,6 +5,7 @@ using System.Collections.Immutable;
 using System.Globalization;
 using System.Security.Cryptography;
 using Honua.Core.Configuration;
+using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
@@ -61,13 +62,12 @@ internal sealed partial class TileOperationExecutionCore
     private async Task<TileOperationProgress> ExecuteExportAsync(
         TileOperationProgress progress,
         TileOperationStartRequest request,
-        IReadOnlyDictionary<int, TileSource> tileSources,
         IServiceProvider services,
         CancellationToken cancellationToken)
     {
         try
         {
-            return await PublishExportAsync(progress, request, tileSources, services, cancellationToken).ConfigureAwait(false);
+            return await PublishExportAsync(progress, request, services, cancellationToken).ConfigureAwait(false);
         }
         catch (ExportException ex)
         {
@@ -86,19 +86,12 @@ internal sealed partial class TileOperationExecutionCore
     private async Task<TileOperationProgress> PublishExportAsync(
         TileOperationProgress progress,
         TileOperationStartRequest request,
-        IReadOnlyDictionary<int, TileSource> tileSources,
         IServiceProvider services,
         CancellationToken cancellationToken)
     {
+        var layerId = request.LayerId ?? throw new ExportException("An Export requires a source layer.");
         var graphProvider = services.GetRequiredService<IMetadataV2GraphProvider>();
         var context = await OpenExportAsync(request, graphProvider, services, cancellationToken).ConfigureAwait(false);
-        var tileSource = tileSources[request.LayerId!.Value];
-        if (tileSource.StorageLayerId != context.Source.StorageLayerId || context.ReadScope != (await ImmutableArchiveReadPolicy
-                .CaptureBuildScopeAsync(services, tileSource.Resource, cancellationToken).ConfigureAwait(false)).ReadScope)
-        {
-            throw new ExportException("The layer was rebound or changed while the publish started; retry the publish.");
-        }
-
         var previous = await context.Store.BeginOperationAsync(progress.JobId, context.Run, cancellationToken).ConfigureAwait(false);
         if (previous is not null)
         {
@@ -106,15 +99,31 @@ internal sealed partial class TileOperationExecutionCore
         }
 
         var reader = await context.Source.ResolveReaderAsync(graphProvider, services, cancellationToken).ConfigureAwait(false);
+        if (reader is not ITileProvider tileProvider)
+        {
+            throw new ExportException("Export requires vector tiles from the managed feature binding.");
+        }
+
         var capture = await ExportFeatureCapture.ReadAsync(
             reader, context.Source.StorageLayerId, context.Fields, cancellationToken).ConfigureAwait(false);
         var limits = services.GetRequiredService<IOptions<LimitsOptions>>().Value;
         var extensions = ExportMetadata(context.Run);
         var parquet = capture.EncodeGeoParquet(context.Source.Resource, context.Fields, limits, extensions);
-        var inputs = new PMTilesBuildInputs(extensions, [.. context.Fields.Hidden, .. capture.UndeclaredAttributes], UnbudgetedTileLimits());
+        var inputs = new PMTilesBuildInputs(extensions, [.. context.Fields.Hidden, .. capture.UndeclaredAttributes], UnbudgetedTileLimits())
+        {
+            CapturedBounds = capture.Bounds,
+            PreserveDeclaredObjectId = context.Fields.PreserveDeclaredObjectId,
+            TextObjectIdField = context.Fields.WriteObjectIdAsText
+                ? context.Fields.ObjectIdField
+                : null
+        };
+        var capturedSources = new Dictionary<int, TileSource>
+        {
+            [layerId] = new(tileProvider, context.Source.StorageLayerId) { Resource = context.Source.Resource }
+        };
         var build = await BuildPMTilesArchiveAsync(
             TileCacheExecutionSpecBuilder.ExportOperation, progress, CapturedTileRequest(request, capture.Bounds),
-            request.LayerId.Value, tileSources, graphProvider, inputs, cancellationToken).ConfigureAwait(false);
+            layerId, capturedSources, graphProvider, inputs, cancellationToken).ConfigureAwait(false);
         if (!build.HasArchive)
         {
             return build.Progress;
@@ -163,7 +172,7 @@ internal sealed partial class TileOperationExecutionCore
             store, new ExportUnpublishFence(unpublishedETag, JobCreatedAt), cancellationToken).ConfigureAwait(false);
 
         var source = await ExportLayerSource.OpenAsync(
-            graphProvider, services, request.ServiceId!, request.LayerId!.Value, cancellationToken).ConfigureAwait(false);
+            graphProvider, services, request, cancellationToken).ConfigureAwait(false);
         await RequireSameSourceAsync(
             new ExportSourceCheck { Store = store, Source = source, PointerETag = pointerETag, UnpublishedETag = unpublishedETag },
             cancellationToken).ConfigureAwait(false);

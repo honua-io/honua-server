@@ -5,6 +5,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Apache.Arrow.Types;
 using FluentAssertions;
 using Honua.Tests.ParquetUnitSupport;
 using Microsoft.AspNetCore.Hosting;
@@ -12,11 +13,13 @@ using Microsoft.AspNetCore.TestHost;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Authorization;
+using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.Exports;
 using Honua.Core.Features.Tiles.PMTiles;
 using Honua.Server.Features.Admin.Exports;
 using Honua.Server.Features.Admin.TileOperations;
 using Honua.Infrastructure.Progress;
+using Honua.Infrastructure.Middleware;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
@@ -140,12 +143,19 @@ public sealed partial class ExportEndpointTests(ExportEndpointTests.ExportHost h
         using (var reader = ArrowParquetTestReader.Open(parquet))
         {
             reader.Schema.Metadata[ExportFeatureCapture.CaptureIdMetadataKey].Should().Be(published.CaptureId);
+            reader.Schema.GetFieldByName("objectid").DataType.Should().BeOfType<Int64Type>();
             reader.Schema.FieldsList.Select(field => field.Name).Should().NotContain(HiddenField);
             reader.ParquetReader.FileMetaData.NumRows.Should().Be(descriptor.Capture.FeatureCount);
         }
 
         var archive = await ReadBytesAsync(ArtifactKey(published, descriptor.Artifacts.Pmtiles.Href));
         var header = PMTilesHeader.ReadFrom(archive);
+        double[] archiveBounds =
+        [
+            header.MinLonE7 / 1e7, header.MinLatE7 / 1e7,
+            header.MaxLonE7 / 1e7, header.MaxLatE7 / 1e7
+        ];
+        archiveBounds.Should().Equal(descriptor.Bounds, (actual, expected) => Math.Abs(actual - expected) <= 1e-7);
         var metadata = JsonNode.Parse(ArchiveMetadata(archive, header))!;
         metadata[ExportFeatureCapture.CaptureIdMetadataKey]!.GetValue<string>().Should().Be(published.CaptureId);
         metadata["vector_layers"]![0]!["fields"]!.AsObject().Select(field => field.Key).Should().NotContain(HiddenField);
@@ -197,20 +207,14 @@ public sealed partial class ExportEndpointTests(ExportEndpointTests.ExportHost h
         status.Should().Be(OperationStatus.Completed);
         var original = completed.RootElement.Deserialize<TileOperationProgress>(new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
         var current = pointerMoved ? await PublishAsync(IdentityField) : original.PublishedExportVersion!;
-        var request = new TileOperationStartRequest
-        {
-            Operation = "export",
-            ServiceId = WebAppFixture.TestServiceId,
-            LayerId = WebAppFixture.TestLayerId,
-            ExportId = _exportId,
-            IdentityField = IdentityField,
-            TileMatrixSetId = "WebMercatorQuad",
-            MinZoom = 0,
-            MaxZoom = 2,
-            MaxTiles = 50
-        };
         using var scope = _fixture.Services.CreateScope();
         using var systemRead = JobSecurityScope.BeginSystem();
+        var jobs = scope.ServiceProvider.GetRequiredService<IExecutionJobStore>();
+        var job = await jobs.GetAsync(original.JobId);
+        job.Should().NotBeNull();
+        TileCacheExecutionSpecBuilder.TryParse(job!.Spec.Parameters, out var request, out var schemaName, out var error)
+            .Should().BeTrue(error);
+        scope.ServiceProvider.GetRequiredService<SchemaContext>().CurrentSchema = schemaName;
         var core = ActivatorUtilities.CreateInstance<TileOperationExecutionCore>(scope.ServiceProvider, NullLogger.Instance, 100);
 
         var replayed = await core.ExecuteAsync(original with
@@ -220,7 +224,7 @@ public sealed partial class ExportEndpointTests(ExportEndpointTests.ExportHost h
             CompletedAt = null
         }, request, scope.ServiceProvider, CancellationToken.None);
 
-        replayed.Status.Should().Be(pointerMoved ? OperationStatus.Failed : OperationStatus.Completed);
+        replayed.Status.Should().Be(pointerMoved ? OperationStatus.Failed : OperationStatus.Completed, replayed.ErrorMessage);
         if (!pointerMoved)
         {
             replayed.PublishedExportVersion.Should().Be(original.PublishedExportVersion);

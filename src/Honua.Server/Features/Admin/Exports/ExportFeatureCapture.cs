@@ -78,14 +78,12 @@ internal sealed class ExportFeatureCapture
     private static void RequireUniqueIdentity(IEnumerable<Feature> features, ExportFields fields)
     {
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        var isObjectId = string.Equals(fields.IdentityField, fields.ObjectIdField, StringComparison.OrdinalIgnoreCase);
+        var isObjectId = fields.UsesObjectIdIdentity;
         foreach (var feature in features)
         {
-            var value = feature.Attributes.TryGetValue(fields.IdentityField, out var raw)
-                ? raw?.ToString()
-                : isObjectId && feature.Id > 0
-                    ? feature.Id.ToString(System.Globalization.CultureInfo.InvariantCulture)
-                    : null;
+            var value = isObjectId
+                ? GeoParquetFeatureWriter.ResolveTextObjectIdValue(feature, fields.ObjectIdField)
+                : feature.Attributes.TryGetValue(fields.IdentityField, out var raw) ? raw?.ToString() : null;
             if (string.IsNullOrEmpty(value) || !seen.Add(value))
             {
                 throw new ExportException(
@@ -100,26 +98,32 @@ internal sealed class ExportFeatureCapture
         LimitsOptions limits,
         IReadOnlyDictionary<string, string> fileMetadata)
     {
-        var (payload, _) = GeoParquetFeatureWriter.FormatAsGeoParquet(
-            Features,
-            resource,
-            fields.ObjectIdField,
-            returnGeometry: true,
-            SpatialReference.WGS84.Wkid,
-            returnZ: false,
-            returnM: false,
-            limits.Geometry,
-            [.. fields.ParquetFields],
-            encodingLimits: GeoParquetLimits.ForArtifact(limits.GeoParquet),
-            fileMetadata: fileMetadata);
-        return payload.ToArray();
+        var (payload, _) = GeoParquetFeatureWriter.FormatAsGeoParquetStream(
+            Features, resource, new GeoParquetStreamEncodingOptions
+            {
+                ObjectIdFieldName = fields.ObjectIdField,
+                WriteObjectIdAsText = fields.WriteObjectIdAsText,
+                ReturnGeometry = true,
+                OutputSrid = SpatialReference.WGS84.Wkid,
+                GeometryLimits = limits.Geometry,
+                OutFields = [.. fields.ParquetFields],
+                EncodingLimits = GeoParquetLimits.ForArtifact(limits.GeoParquet),
+                FileMetadata = fileMetadata
+            });
+        using (payload)
+        using (var buffer = new MemoryStream())
+        {
+            payload.CopyTo(buffer);
+            return buffer.ToArray();
+        }
     }
 
     private static FeatureQuery PageQuery(ExportFields fields, int offset) => new()
     {
         EnforcedMaskedFields = fields.Hidden,
+        PreserveDeclaredObjectId = fields.PreserveDeclaredObjectId,
+        ExportTextObjectIdField = fields.WriteObjectIdAsText ? fields.ObjectIdField : null,
         OutputSrid = SpatialReference.WGS84.Wkid,
-        OrderBy = [new OrderByClause { Field = fields.ObjectIdField }],
         Offset = offset,
         Limit = PageSize
     };
@@ -147,6 +151,12 @@ internal sealed class ExportFeatureCapture
         if (envelope.IsNull || envelope.Width <= 0 || envelope.Height <= 0)
         {
             throw new ExportException("Export needs features whose geometries cover an area.");
+        }
+
+        if (envelope.MinX is not (>= -180 and <= 180) || envelope.MaxX is not (>= -180 and <= 180) ||
+            envelope.MinY is not (>= -90 and <= 90) || envelope.MaxY is not (>= -90 and <= 90))
+        {
+            throw new ExportException("Export needs finite WGS 84 bounds within longitude and latitude limits.");
         }
 
         return ([envelope.MinX, envelope.MinY, envelope.MaxX, envelope.MaxY], types.ToList());

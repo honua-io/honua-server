@@ -45,14 +45,14 @@ internal static class ExportCreateDefaults
             return Refuse("Property 'source' needs 'serviceId' and 'layerId'.", StatusCodes.Status400BadRequest);
         }
 
-        var published = PMTilesProxySourceResolver.ResolveForPublish(snapshot, source.ServiceId, source.LayerId.Value);
+        var published = PMTilesProxySourceResolver.ResolveForExport(snapshot, source.ServiceId, source.LayerId.Value);
         if (published is null)
         {
             return Refuse("The source is not a routable Layer of that Service.", StatusCodes.Status404NotFound);
         }
 
         var resource = published.Resource;
-        var start = BuildStartRequest(request, resource, bounds);
+        var start = BuildStartRequest(request, published, bounds) with { ExportMetadataRevision = snapshot.Revision };
         var title = string.IsNullOrWhiteSpace(resource.Metadata.Title) ? null : resource.Metadata.Title.Trim();
         return ExportRequestRules.Problem(start) is { } problem
             ? Refuse(problem, StatusCodes.Status400BadRequest)
@@ -60,15 +60,17 @@ internal static class ExportCreateDefaults
     }
 
     private static TileOperationStartRequest BuildStartRequest(
-        ExportCreateRequest request, MetadataV2Object resource, ExportZoomBounds bounds)
+        ExportCreateRequest request, PMTilesPublishedSource source, ExportZoomBounds bounds)
     {
+        var resource = source.Resource;
         var zoom = ClampZoom(request.MinZoom, request.MaxZoom, bounds);
         var identity = ExportFields.ChooseIdentity(resource, request.IdentityField);
         return new TileOperationStartRequest
         {
             Operation = TileCacheExecutionSpecBuilder.ExportOperation,
-            ServiceId = request.Source!.ServiceId,
-            LayerId = request.Source.LayerId,
+            ServiceId = source.Service.Metadata.Id,
+            LayerId = source.Publication.LayerIndex ?? request.Source!.LayerId,
+            ExportPublicationId = source.Publication.Metadata.Id,
             ExportId = request.ExportId ?? Slug(resource.Metadata.Name, resource.Metadata.Id),
             IdentityField = identity.Field,
             MinZoom = zoom.MinZoom,

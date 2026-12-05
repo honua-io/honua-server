@@ -33,4 +33,8 @@ internal static class TileCacheJobParameterKeys
     public const string ExportId = "honua.tilecache.export_id";
 
     public const string IdentityField = "honua.tilecache.identity_field";
+
+    public const string ExportMetadataRevision = "honua.tilecache.export_metadata_revision";
+
+    public const string ExportPublicationId = "honua.tilecache.export_publication_id";
 }

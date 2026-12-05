@@ -33,7 +33,9 @@ internal static class TileCacheTargetResolver
         }
 
         var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
-        var service = snapshot.FindService(request.ServiceId);
+        var service = request.Operation == TileCacheExecutionSpecBuilder.ExportOperation
+            ? snapshot.FindServiceByNameOrId(request.ServiceId)
+            : snapshot.FindService(request.ServiceId);
         if (service is null)
         {
             return new TileCacheTargetResolution([], [], IsServiceScoped: true);

@@ -29,4 +29,10 @@ internal sealed record TileOperationStartRequest
 
     [System.Text.Json.Serialization.JsonIgnore]
     public string? IdentityField { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public long? ExportMetadataRevision { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? ExportPublicationId { get; init; }
 }

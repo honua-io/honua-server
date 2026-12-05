@@ -24,6 +24,12 @@ internal sealed record ExportFields
 
     public required string IdentityField { get; init; }
 
+    public bool PreserveDeclaredObjectId { get; init; }
+
+    public bool WriteObjectIdAsText { get; init; }
+
+    public bool UsesObjectIdIdentity => string.Equals(IdentityField, ObjectIdField, StringComparison.OrdinalIgnoreCase);
+
     public required bool Stable { get; init; }
 
     // Column names the GeoParquet writer owns; a field with one of them would be renamed.
@@ -35,13 +41,18 @@ internal sealed record ExportFields
     {
         var primary = resource.FindPrimaryIdField();
         var declared = primary is { Type: MetadataV2FieldType.String, Hidden: false } ? primary : null;
-        var field = requested ?? declared?.Name ?? primary?.Name ?? FieldNames.ObjectId;
+        var objectId = primary?.Name ?? FieldNames.ObjectId;
+        var field = string.Equals(requested, objectId, StringComparison.OrdinalIgnoreCase)
+            ? objectId
+            : requested ?? declared?.Name ?? objectId;
         var stable = declared is not null && string.Equals(declared.Name, field, StringComparison.Ordinal);
         return (field, stable);
     }
 
     public static ExportFields Resolve(MetadataV2Object resource, string identityField)
     {
+        var identity = ChooseIdentity(resource, identityField);
+        identityField = identity.Field;
         var geometry = resource.FindPrimaryGeometryField();
         var source = resource.SchemaFields
             .Where(field => field.Type is not (MetadataV2FieldType.Geometry or MetadataV2FieldType.Geography)
@@ -66,7 +77,13 @@ internal sealed record ExportFields
             ParquetFields = parquetFields,
             ObjectIdField = objectIdField,
             IdentityField = identityField,
-            Stable = ChooseIdentity(resource, identityField).Stable
+            PreserveDeclaredObjectId = visible.Any(field =>
+                string.Equals(field.Name, FieldNames.ObjectId, StringComparison.OrdinalIgnoreCase) &&
+                (field.Type == MetadataV2FieldType.String ||
+                    !string.Equals(objectIdField, FieldNames.ObjectId, StringComparison.OrdinalIgnoreCase))),
+            WriteObjectIdAsText = string.Equals(identityField, objectIdField, StringComparison.OrdinalIgnoreCase) ||
+                resource.FindPrimaryIdField()?.Type == MetadataV2FieldType.String,
+            Stable = identity.Stable
         };
     }
 
@@ -103,11 +120,15 @@ internal sealed record ExportFields
         ImmutableArray<string> hidden,
         (string IdentityField, string ObjectIdField) keys)
     {
+        var objectId = visible.FirstOrDefault(field => string.Equals(field.Name, keys.ObjectIdField, StringComparison.OrdinalIgnoreCase));
+        if (objectId is { Type: not (MetadataV2FieldType.String or MetadataV2FieldType.Integer or MetadataV2FieldType.BigInteger) })
+        {
+            throw new ExportException($"Object ID field '{keys.ObjectIdField}' must be an integer or text field.");
+        }
+
         var identity = visible.FirstOrDefault(field => string.Equals(field.Name, keys.IdentityField, StringComparison.Ordinal));
-        var objectIdAsText = string.Equals(keys.IdentityField, keys.ObjectIdField, StringComparison.OrdinalIgnoreCase)
-            && visible.FirstOrDefault(field => string.Equals(field.Name, keys.IdentityField, StringComparison.OrdinalIgnoreCase))
-                is not { Type: MetadataV2FieldType.String };
-        if (!objectIdAsText && identity is not { Type: MetadataV2FieldType.String })
+        if (!string.Equals(keys.IdentityField, keys.ObjectIdField, StringComparison.OrdinalIgnoreCase) &&
+            identity is not { Type: MetadataV2FieldType.String })
         {
             throw new ExportException(
                 $"Identity field '{keys.IdentityField}' must be a visible text field of the layer.");
