@@ -655,7 +655,8 @@ internal sealed partial class PostgreSqlLayerPublishingService(
                     MetadataRevision = metadataMutation?.PersistedGraph.Revision,
                     StorageMode = storage.IsManagedStore ? ManagedStorageModeName : SourceStorageModeName,
                     Capabilities = publicationCapabilities,
-                    Warnings = publishedNames?.Warnings is { Count: > 0 } warnings ? warnings : null
+                    Warnings = publishedNames?.Warnings is { Count: > 0 } warnings ? warnings : null,
+                    InvalidGeometryCheck = validation.Checks.FirstOrDefault(static check => check.Code == "invalid-geometries")
                 };
             }
             catch (MetadataV2GraphConcurrencyException) when (request.ExpectedMetadataRevision is not null)

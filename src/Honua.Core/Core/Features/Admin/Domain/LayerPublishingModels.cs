@@ -269,6 +269,9 @@ public sealed class PublishedLayerSummary
     public IReadOnlyList<string>? Capabilities { get; init; }
 
     public IReadOnlyList<string>? Warnings { get; init; }
+
+    // What the publish found and did with invalid source geometry under the storage mode it used.
+    public TablePublishValidationCheck? InvalidGeometryCheck { get; init; }
 }
 
 public sealed class LayerExtentRefreshResult

@@ -51,6 +51,36 @@ public sealed partial class LayerPublishingIntegrationTests
     }
 
     [IntegrationTest]
+    [Operation(Operations.Query)]
+    [Endpoint("POST /api/v1/admin/connections/{id}/tables/validate")]
+    public async Task ValidateTableForPublish_ManagedStorageWithAnInvalidRow_SaysItIsStoredRepaired()
+    {
+        var table = await CreateTableWithBowTieAsync();
+        try
+        {
+            var result = await ValidateTableForPublishAsync(new ValidateTablePublishRequest
+            {
+                Schema = _schema,
+                Table = table,
+                LayerName = $"Layer {table}",
+                ServiceName = _serviceName,
+                TargetSrid = 4326,
+                GeometryColumn = "geom",
+                PrimaryKey = "id",
+                Fields = _idNameFields,
+                StorageMode = "managed"
+            });
+
+            result.Checks.Should().ContainSingle(check => check.Code == "invalid-geometries")
+                .Which.Message.Should().Contain("stores them repaired").And.NotContain("serves them as stored");
+        }
+        finally
+        {
+            await _fixture.Postgres.ExecuteDdlUnderLockAsync($"DROP TABLE IF EXISTS public.{table};");
+        }
+    }
+
+    [IntegrationTest]
     [Operation(Operations.Create)]
     [Endpoint("POST /api/v1/admin/connections/{id}/layers")]
     public async Task PublishEditableCopy_WithAnInvalidRow_StoresItRepaired()
@@ -77,6 +107,10 @@ public sealed partial class LayerPublishingIntegrationTests
             using var created = JsonDocument.Parse(payload);
             var data = created.RootElement.GetProperty("data");
             _layerId = data.GetProperty("storageLayerId").GetInt32();
+            var invalidGeometryCheck = data.GetProperty("invalidGeometryCheck");
+            invalidGeometryCheck.GetProperty("code").GetString().Should().Be("invalid-geometries");
+            invalidGeometryCheck.GetProperty("message").GetString().Should()
+                .Contain("7: Self-intersection").And.Contain("stores them repaired");
 
             using var query = JsonDocument.Parse(await _client.GetStringAsync(
                 $"/rest/services/{_serviceName}/FeatureServer/{data.GetProperty("serviceLayerIndex").GetInt32()}/query?f=json&where=1%3D1&outFields=*"));
