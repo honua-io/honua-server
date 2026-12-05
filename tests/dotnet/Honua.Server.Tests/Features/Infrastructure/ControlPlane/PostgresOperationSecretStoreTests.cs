@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Security.Cryptography;
 using FluentAssertions;
 using Honua.Core.Features.Operations.Abstractions;
 using Honua.Core.Features.Operations.Domain;
@@ -83,16 +84,19 @@ public sealed class PostgresOperationSecretStoreTests(DatabaseFixtureAdapter dat
     }
 
     [IntegrationTest]
-    public async Task Consume_WithADifferentKeyRing_ReturnsNullAndSpendsTheSecret()
+    public async Task Consume_WhenTheKeyIsUnavailable_RollsBackUntilOneCallerSucceeds()
     {
         await using var harness = await CreateHarnessAsync();
         var reference = Store(harness);
+        var binding = new OperationSecretBinding(InstanceId, OperationId, PrincipalId, TenantId);
+        var unavailable = harness.CreateSecretStore(new EphemeralDataProtectionProvider());
 
-        harness.CreateSecretStore(new EphemeralDataProtectionProvider())
-            .Consume(reference, new OperationSecretBinding(InstanceId, OperationId, PrincipalId, TenantId)).Should().BeNull();
+        await Task.WhenAll(Enumerable.Range(0, 2).Select(_ => Task.Run(() =>
+            Assert.ThrowsAny<CryptographicException>(() => unavailable.Consume(reference, binding)))));
 
-        harness.CreateSecretStore(_keyRing)
-            .Consume(reference, new OperationSecretBinding(InstanceId, OperationId, PrincipalId, TenantId)).Should().BeNull();
+        var recovered = await Task.WhenAll(Enumerable.Range(0, 2).Select(_ => Task.Run(() =>
+            harness.CreateSecretStore(_keyRing).Consume(reference, binding))));
+        recovered.Where(value => value is not null).Should().Equal(SecretValue);
     }
 
     private Task<ControlPlaneStateHarness> CreateHarnessAsync()

@@ -52,7 +52,7 @@ internal static class PostgresSharedStateRegistration
             provider.GetRequiredService<NpgsqlDataSource>(),
             configuration[SystemSchemaKey])
         {
-            Secrets = provider.GetService<IExecutionJobSecretProtector>() ?? UnprotectedExecutionJobSecrets.Instance,
+            Secrets = provider.GetRequiredService<IExecutionJobSecretProtector>(),
         });
         // One wake signal per store kind, shared by the store that rings it and the loops that wait on it.
         services.TryAddSingleton(typeof(PollWakeSignal<>));

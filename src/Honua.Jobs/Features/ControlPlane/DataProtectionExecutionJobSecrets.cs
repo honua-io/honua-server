@@ -2,13 +2,11 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Security.Cryptography;
-using Honua.ControlPlane;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.Extensions.DependencyInjection;
 
-namespace Honua.Server.Features.Infrastructure.SecurityState;
+namespace Honua.ControlPlane;
 
-// Stores job capabilities protected with the shared key ring. A value without the marker is a
-// record written before protection and is read as is; it is protected on its next write.
 internal sealed class DataProtectionExecutionJobSecrets : IExecutionJobSecretProtector
 {
     internal const string Marker = "dp1:";
@@ -34,25 +32,16 @@ internal sealed class DataProtectionExecutionJobSecrets : IExecutionJobSecretPro
     private const string SealPurpose = "Honua.ExecutionJobs.SubmitterSeal.v1";
 
     public string Protect(string value)
-        => value.StartsWith(Marker, StringComparison.Ordinal) ? value : Marker + _protector.Value.Protect(value);
+        => Marker + _protector.Value.Protect(value);
 
     public string Unprotect(string stored)
     {
         if (!stored.StartsWith(Marker, StringComparison.Ordinal))
         {
-            return stored;
+            throw new CryptographicException("The job credential envelope is invalid.");
         }
 
-        try
-        {
-            return _protector.Value.Unprotect(stored[Marker.Length..]);
-        }
-        catch (CryptographicException)
-        {
-            // A key outside this node's ring: the protected value never matches a presented
-            // capability, so the job fails closed, and it is kept for a node that holds the ring.
-            return stored;
-        }
+        return _protector.Value.Unprotect(stored[Marker.Length..]);
     }
 
     public string Seal(string digest) => Marker + _sealer.Value.Protect(digest);

@@ -250,7 +250,7 @@ builder.Services.AddDataProtection()
     .SetApplicationName("Honua.Server");
 // Job capabilities in stored execution records are protected with the same key ring.
 builder.Services.TryAddSingleton<Honua.ControlPlane.IExecutionJobSecretProtector>(static services =>
-    new Honua.Server.Features.Infrastructure.SecurityState.DataProtectionExecutionJobSecrets(services));
+    new Honua.ControlPlane.DataProtectionExecutionJobSecrets(services));
 // Stored submitter snapshots on approval proposals and workflow records are sealed with it too.
 builder.Services.TryAddSingleton<Honua.Core.Features.Authorization.Abstractions.IJobSecurityContextSealer,
     Honua.Server.Features.Infrastructure.SecurityState.DataProtectionJobSecurityContextSealer>();

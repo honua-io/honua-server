@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Security.Cryptography;
 using FluentAssertions;
 using Honua.Server.Features.Infrastructure.Configuration;
 
@@ -104,7 +105,7 @@ public sealed class PostgresConfiguredTrustStoreTests(DatabaseFixtureAdapter dat
     }
 
     [IntegrationTest]
-    public async Task ConfiguredProfile_WithUnreadableStoredCopy_IsNotTrustedAndDoesNotBlockOtherProfiles()
+    public async Task ConfiguredProfile_WithUnreadableStoredCopy_RejectsTheWholeSnapshot()
     {
         await using var harness = await CreateHarnessAsync();
         var foreignKeyRing = new Microsoft.AspNetCore.DataProtection.EphemeralDataProtectionProvider();
@@ -115,7 +116,7 @@ public sealed class PostgresConfiguredTrustStoreTests(DatabaseFixtureAdapter dat
 
         var restarted = new PostgresClientCertificateTrustStore(harness.CreateConfigurationDocuments(), TrustOptions(mappingEnabled: true));
 
-        (await restarted.ListProfilesAsync()).Select(profile => profile.ProfileId).Should().Equal("other");
+        await Assert.ThrowsAnyAsync<CryptographicException>(() => restarted.ListProfilesAsync());
     }
 
     [IntegrationTest]
@@ -173,7 +174,7 @@ public sealed class PostgresConfiguredTrustStoreTests(DatabaseFixtureAdapter dat
         else { changed.Value.TrustProfiles[0].PrincipalMappings = []; }
 
         var whileUnreadable = new PostgresClientCertificateTrustStore(harness.CreateConfigurationDocuments(), changed);
-        (await whileUnreadable.GetProfileAsync("partner")).Should().BeNull();
+        await Assert.ThrowsAnyAsync<CryptographicException>(() => whileUnreadable.GetProfileAsync("partner"));
         var manifests = new ConfigurationCollection<ConfiguredTrustManifest>("client-certificate-trust-configured", SharedConfigurationJsonContext.Default.ConfiguredTrustManifest);
         (await harness.CreateConfigurationDocuments().ReadAsync(manifests, CancellationToken.None)).Documents.Single().Value.Revision.Should().Be(1);
         await harness.ExecuteAsync($"UPDATE {table} SET payload = @payload WHERE kind = 'client-certificate-trust' AND key = 'PARTNER'",

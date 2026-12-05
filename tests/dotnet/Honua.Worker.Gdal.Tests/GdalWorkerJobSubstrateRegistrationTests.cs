@@ -84,7 +84,7 @@ public sealed class GdalWorkerJobSubstrateRegistrationTests
     {
         var services = new ServiceCollection();
         services.AddLogging();
-        services.AddGdalWorker(Configuration("Host=localhost;Database=unused"));
+        services.AddGdalWorker(Configuration("Host=localhost;Database=unused"), allowEphemeral: true);
         return services;
     }
 

@@ -49,7 +49,8 @@ internal static class GdalWorkerServiceCollectionExtensions
     // native-profile GDAL executors.
     public static IServiceCollection AddGdalWorker(
         this IServiceCollection services,
-        IConfiguration configuration)
+        IConfiguration configuration,
+        bool allowEphemeral = false)
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(configuration);
@@ -73,6 +74,7 @@ internal static class GdalWorkerServiceCollectionExtensions
         }
 
         services.AddJobHostSystemDataSource(configuration);
+        services.AddGdalWorkerKeyRing(configuration, allowEphemeral);
         services.TryAddPostgresExecutionJobStore(configuration);
         services.TryAddPostgresJobQueueAndLogStore();
 

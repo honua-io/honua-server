@@ -1,7 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Security.Cryptography;
 using Honua.ControlPlane;
 using Honua.Core.Features.Operations.Abstractions;
 using Honua.Core.Features.Operations.Domain;
@@ -59,29 +58,26 @@ internal sealed class PostgresOperationSecretStore(
         ArgumentNullException.ThrowIfNull(reference);
         ArgumentNullException.ThrowIfNull(binding);
 
-        using var command = dataSource.CreateCommand(
+        using var connection = dataSource.OpenConnection();
+        using var transaction = connection.BeginTransaction();
+        using var command = new NpgsqlCommand(
             $"""
             DELETE FROM {_secrets}
             WHERE reference_id = @reference_id AND operation_instance_id = @operation_instance_id
               AND operation_id = @operation_id AND principal_id = @principal_id AND tenant_id = @tenant_id
               AND expires_at > now()
             RETURNING protected_value
-            """);
+            """, connection, transaction);
         AddBindingParameters(command, reference.ReferenceId, binding);
         if (command.ExecuteScalar() is not string protectedValue)
         {
             return null;
         }
 
-        try
-        {
-            return _protector.Unprotect(protectedValue);
-        }
-        catch (CryptographicException)
-        {
-            // The row is already deleted, so a key-ring mismatch cannot become a second retrieval.
-            return null;
-        }
+        // A failed unwrap rolls back the deletion. Concurrent consumers wait for this transaction.
+        var value = _protector.Unprotect(protectedValue);
+        transaction.Commit();
+        return value;
     }
 
     public async Task<int> DeleteExpiredAsync(int batchSize, CancellationToken cancellationToken)

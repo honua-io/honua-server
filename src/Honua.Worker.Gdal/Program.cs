@@ -24,7 +24,8 @@ using (var licenseBootstrap = licenseBootstrapServices.BuildServiceProvider())
         secretResolvers: licenseBootstrap.GetServices<ILicenseContentSecretResolver>());
 }
 
-builder.Services.AddGdalWorker(builder.Configuration);
+builder.Services.AddGdalWorker(builder.Configuration,
+    builder.Environment.IsDevelopment() || builder.Environment.IsEnvironment("Testing"));
 
 if (composition.IsExecutionWorker)
 {
