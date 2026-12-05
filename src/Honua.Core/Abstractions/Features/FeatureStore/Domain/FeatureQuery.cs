@@ -35,6 +35,9 @@ public readonly record struct FeatureQuery
 
     public ImmutableArray<string>? OutFields { get; init; }
 
+    // Project physical columns as one PostgreSQL record when building raw point properties.
+    public bool PreferRecordPointAttributes { get; init; }
+
     public bool ExcludeAttributes { get; init; }
 
     public SpatialFilter? SpatialFilter { get; init; }
