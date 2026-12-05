@@ -480,7 +480,8 @@ class ComposeQuickstartTests(QuickstartFixture, unittest.TestCase):
             self.assertEqual(page.split(begin, 1)[1].split(end, 1)[0].strip() + '\n', guide,
                              'The packaged guide must be the published docs page text, not a fork')
             for rule in ('docker compose config --environment', '--no-interpolate', 'configure',
-                         'Never approve your own proposal', 'honua_propose_rollback', 'deploymentRevision'):
+                         'approve their own proposal', 'As an agent, never approve a proposal',
+                         'honua_propose_rollback', 'deploymentRevision'):
                 self.assertIn(rule, guide)
             self.assertNotIn('](', guide, 'Relative docs links do not resolve inside the package')
             self.assertIn('AGENTS.md', (path / 'README.md').read_text())
