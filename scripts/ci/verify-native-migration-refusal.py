@@ -12,8 +12,6 @@ from pathlib import Path
 
 REFUSAL = "Migration safety gate blocked pending contract-phase migration(s) on an existing database:"
 CONTRACT = "038_DropV1MetadataGraphTables"
-# The migration gate must run before contacting either key. Use syntactically valid references.
-KMS_KEY_PREFIX = "arn:aws:kms:us-east-1:111122223333:key/"
 CONTAINER_LIMITS = ("--memory", "1g", "--memory-swap", "1g", "--cpus", "1", "--pids-limit", "256",
                     "--log-opt", "max-size=10m", "--log-opt", "max-file=1")
 DUMP_LIMIT_BYTES = 64 * 1024 * 1024
@@ -38,6 +36,13 @@ VALUES ('Honua.Server.Migrations.002_CreateAttachmentsTable.sql', NOW());
 def docker(*args: str, timeout: int = 60, input: str | None = None) -> str:
     return subprocess.run(["docker", *args], check=True, capture_output=True,
                           text=True, timeout=timeout, input=input).stdout.strip()
+
+
+def kms_docker_args(container: str, network: str) -> list[str]:
+    script = Path(__file__).resolve().with_name("start-test-kms.sh")
+    result = subprocess.run(["bash", str(script), container, network], check=True,
+                            stdout=subprocess.PIPE, text=True, timeout=240)
+    return [arg for entry in result.stdout.splitlines() for arg in ("--env", entry)]
 
 
 def validate(exit_code: int, logs: str, dumps: list[str], oom: bool) -> None:
@@ -67,7 +72,7 @@ def main() -> None:
         parser.error("source SHA must be full lowercase SHA; timeout must be 1..600 seconds")
     args.output.mkdir(parents=True, exist_ok=True)
     suffix = uuid.uuid4().hex[:12]
-    network, pg, server = (f"honua-refusal-{kind}-{suffix}" for kind in ("net", "pg", "server"))
+    network, pg, kms, server = (f"honua-refusal-{kind}-{suffix}" for kind in ("net", "pg", "kms", "server"))
     receipt: dict = {"schema": "honua.native-migration-refusal/v1", "source_sha": args.source_sha,
                      "requested_image": args.image, "passed": False,
                      "dump_file_limit_bytes": DUMP_LIMIT_BYTES,
@@ -90,7 +95,7 @@ def main() -> None:
         forbidden = ("honua_skip_migrations", "honua_approve_contract_migrations", "database__migrationsafety__")
         if any(value.split("=", 1)[0].lower().startswith(forbidden) for value in env):
             raise ValueError("image bakes in migration skip, approval, or safety overrides")
-        docker("network", "create", network)
+        docker("network", "create", "--internal", network)
         docker("run", "-d", "--name", pg, "--network", network, *CONTAINER_LIMITS,
                "-e", "POSTGRES_PASSWORD=refusal-test", "-e", "POSTGRES_DB=honua_refusal",
                "postgis/postgis:16-3.4")
@@ -105,6 +110,8 @@ def main() -> None:
                 time.sleep(2)
         docker("exec", "-i", pg, "psql", "-v", "ON_ERROR_STOP=1", "-U", "postgres",
                "-d", "honua_refusal", input=SEED)
+        # Managed custody verifies both keys before checking the migration gate.
+        kms_env = kms_docker_args(kms, network)
         docker("create", "--name", server, "--network", network, *CONTAINER_LIMITS,
                "--ulimit", f"core={DUMP_LIMIT_BYTES}", "--ulimit", f"fsize={DUMP_LIMIT_BYTES}",
                "-e", "ASPNETCORE_ENVIRONMENT=Production", "-e", "DOTNET_ENVIRONMENT=Production",
@@ -113,10 +120,7 @@ def main() -> None:
                "-e", "DOTNET_DbgEnableMiniDump=1", "-e", "COMPlus_DbgEnableMiniDump=1",
                "-e", "DOTNET_DbgMiniDumpName=/tmp/gated-boot.dmp",
                "-e", "COMPlus_DbgMiniDumpName=/tmp/gated-boot.dmp",
-               "-e", "Operations__SecretChannel__KeyRingProvider=AwsKms",
-               "-e", f"Operations__SecretChannel__AwsKmsKeyArn={KMS_KEY_PREFIX}11111111-1111-4111-8111-111111111111",
-               "-e", f"Operations__SecretChannel__AwsKmsConnectionKeyArn={KMS_KEY_PREFIX}22222222-2222-4222-8222-222222222222",
-               image["Id"])
+               *kms_env, image["Id"])
         docker("start", server)
         docker("wait", server, timeout=args.timeout)
         state = json.loads(docker("inspect", server))[0]["State"]
@@ -149,7 +153,8 @@ def main() -> None:
         finally:
             (args.output / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
             cleanup_errors = []
-            for command in (("rm", "-f", server), ("rm", "-f", pg), ("network", "rm", network)):
+            cleanup = (("rm", "-f", server, kms, pg), ("network", "rm", network))
+            for command in cleanup:
                 try:
                     subprocess.run(["docker", *command], capture_output=True, timeout=60, check=False)
                 except (subprocess.TimeoutExpired, OSError) as error:

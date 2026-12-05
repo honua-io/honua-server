@@ -51,6 +51,7 @@ on:
       - 'scripts/docker/server-lock-args.sh'
       - 'scripts/ci/verify-serving-image-boundary.py'
       - 'scripts/ci/serving-image-reuse.py'
+      - 'scripts/ci/start-test-kms.sh'
       - 'scripts/ci/verify-native-migration-refusal.py'
       - 'scripts/ci/fixtures/validate-native-migration-refusal.py'
       - 'scripts/ci/fixtures/validate-serving-image-boundary.py'
@@ -133,7 +134,7 @@ jobs:
           # both and fails closed when they diverge.
           while IFS= read -r path; do
             case "$path" in
-              .dockerignore|docker/runtime/*|scripts/docker/restore-dotnet-with-github-packages.sh|scripts/docker/server-lock-args.sh|scripts/ci/verify-serving-image-boundary.py|scripts/ci/serving-image-reuse.py|scripts/ci/verify-native-migration-refusal.py|scripts/ci/fixtures/validate-native-migration-refusal.py|scripts/ci/fixtures/validate-serving-image-boundary.py|.github/workflows/serving-image-boundary.yml)
+              .dockerignore|docker/runtime/*|scripts/docker/restore-dotnet-with-github-packages.sh|scripts/docker/server-lock-args.sh|scripts/ci/verify-serving-image-boundary.py|scripts/ci/serving-image-reuse.py|scripts/ci/start-test-kms.sh|scripts/ci/verify-native-migration-refusal.py|scripts/ci/fixtures/validate-native-migration-refusal.py|scripts/ci/fixtures/validate-serving-image-boundary.py|.github/workflows/serving-image-boundary.yml)
                 generic=true
                 lambda=true
                 ;;
