@@ -169,13 +169,15 @@ def test_actual_compose_render_retains_required_inputs_for_later_cleanup(substra
         pytest.skip("Docker Compose is not installed; this test renders only and creates no resources")
     run, prepared, _ = substrate
     license_content = "synthetic-license-$NOT_FROM_ENV-${NOT_FROM_ENV}-$$"
-    master_key = "synthetic-master-$NOT_FROM_ENV"
+    admin_password = "synthetic-admin-$NOT_FROM_ENV"
+    kms_env = tmp_path / "kms.env"
+    kms_env.write_text("Operations__SecretChannel__KeyRingProvider=AwsKms\n")
     started = run("start", REAL_DOCKER=docker,
                   SOAK_SERVER_IMAGE="ghcr.io/honua-io/honua-server@sha256:" + "a" * 64,
                   SOAK_CANDIDATE_SHA="b" * 40, SOAK_DB_PASSWORD="synthetic-db",
-                  SOAK_ADMIN_PASSWORD="synthetic-admin", SOAK_MASTER_KEY=master_key,
+                  SOAK_ADMIN_PASSWORD=admin_password,
                   SOAK_LICENSE_CONTENT=license_content, SOAK_LICENSE_TRUSTED_KEY="synthetic-public-key",
-                  SOAK_KEYRING_PASSWORD="synthetic-keyring-password", SOAK_KEYRING_CERTIFICATE=str(tmp_path / "keyring.pfx"),
+                  SOAK_KMS_ENV_FILE=str(kms_env), SOAK_KMS_NETWORK="test-soak-kms",
                   SOAK_GP_ACTIVE_JOBS="101")
     assert started.returncode == 0, started.stderr
     # Parse the retained file again with actual Compose, as cleanup does, after
@@ -201,9 +203,10 @@ def test_actual_compose_render_retains_required_inputs_for_later_cleanup(substra
     # or accumulating another layer of escaping on the retained file.
     original_environment = yaml.safe_load(prepared.read_text())["services"]["honua"]["environment"]
     for key, original in (("Licensing__LicenseContent", license_content),
-                          ("Security__ConnectionEncryption__MasterKey", master_key)):
+                          ("HONUA_ADMIN_PASSWORD", admin_password)):
         assert services["honua"]["environment"][key] == original.replace("$", "$$")
         assert services["honua"]["environment"][key] == original_environment[key]
+    assert services["honua"]["environment"]["Operations__SecretChannel__KeyRingProvider"] == "AwsKms"
     assert services["honua"]["environment"]["HONUA_GIT_SHA"] == "b" * 40
     # GP admission is the lock-derived active-job limit, rendered by real Compose.
     assert services["honua"]["environment"]["ExecutionAdmission__MaxConcurrentJobsGlobal"] == "101"

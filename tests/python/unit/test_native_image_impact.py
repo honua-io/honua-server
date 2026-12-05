@@ -52,6 +52,7 @@ class NativeImageImpactTests(unittest.TestCase):
             ("docker/worker-gdal/Dockerfile", {"worker"}),
             (".trivyignore", {"worker"}),
             ("docs/gis/data/feature-catalog.json", serving),
+            ("scripts/ci/start-test-kms.sh", serving),
             ("tests/fixtures/ai-builder/spatial-query-contract-v1.json", serving),
             ("tests/fixtures/ai-builder/new-test-only-fixture.json", set()),
             ("Honua.sln", set()),

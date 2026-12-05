@@ -72,6 +72,43 @@ public sealed class FeatureProviderQueryRouter
             snapshot, layer.Service, layer.Resource, layer.Publication, storageLayerId, operation, cancellationToken).ConfigureAwait(false);
     }
 
+    // For reads that carry only a storage layer id: the reader of the layer published over it, or null when that
+    // layer lives in the server's own features table or is not published.
+    public Task<IFeatureReader?> ResolveSourceReaderAsync(
+        MetadataV2GraphSnapshot snapshot,
+        int storageLayerId,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        return FindPublishedLayer(snapshot, storageLayerId) is { } layer
+            ? ResolveSourceReaderAsync(layer, FeatureProviderReadOperation.Query, cancellationToken)
+            : Task.FromResult<IFeatureReader?>(null);
+    }
+
+    private static MetadataV2ServiceLayerTriple? FindPublishedLayer(MetadataV2GraphSnapshot snapshot, int storageLayerId)
+    {
+        if (!snapshot.Index.StorageBindingsByStorageLayerId.TryGetValue(storageLayerId, out var binding)
+            || !snapshot.Index.ResourcesById.TryGetValue(binding.ResourceId, out var resource))
+        {
+            return null;
+        }
+
+        foreach (var publication in snapshot.Index.PublicationsByResource[resource.Metadata.Id])
+        {
+            if (snapshot.ResolveStorageBinding(publication)?.Metadata.Id == binding.Metadata.Id
+                && snapshot.Index.ServicesById.TryGetValue(publication.ServiceId, out var service))
+            {
+                return new MetadataV2ServiceLayerTriple(service, publication, resource)
+                {
+                    StorageLayerId = storageLayerId,
+                    Snapshot = snapshot
+                };
+            }
+        }
+
+        return null;
+    }
+
     public async Task<FeatureProviderBinding> ResolveBindingAsync(
         MetadataV2GraphSnapshot snapshot,
         MetadataV2Service service,

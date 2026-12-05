@@ -106,7 +106,6 @@ internal static class ConfigurationValidationService
 
         ValidateHostValidationConfiguration(configuration, errors, warnings, isRelaxedEnvironment);
 
-        ValidateConnectionEncryptionConfiguration(configuration, errors, warnings, isRelaxedEnvironment);
 
         ValidateNoShippedPlaceholderSecrets(configuration, errors, isRelaxedEnvironment);
 
@@ -448,64 +447,6 @@ internal static class ConfigurationValidationService
             key.Contains("salt", StringComparison.OrdinalIgnoreCase);
     }
 
-    private static void ValidateConnectionEncryptionConfiguration(
-        IConfiguration configuration,
-        List<string> errors,
-        List<string> warnings,
-        bool isDevelopment)
-    {
-        var masterKey = configuration["Security:ConnectionEncryption:MasterKey"];
-        if (string.IsNullOrWhiteSpace(masterKey))
-        {
-            if (isDevelopment)
-            {
-                warnings.Add("Security:ConnectionEncryption:MasterKey is not configured. Secure connection encryption operations will fail until this value is set.");
-            }
-            else
-            {
-                errors.Add("Security__ConnectionEncryption__MasterKey is required in non-development environments.");
-            }
-
-            return;
-        }
-
-        if (masterKey.Length < 32)
-        {
-            const string message = "Security:ConnectionEncryption:MasterKey must be at least 32 characters long.";
-            if (isDevelopment)
-            {
-                warnings.Add(message);
-            }
-            else
-            {
-                errors.Add(message);
-            }
-        }
-
-        var salt = configuration["Security:ConnectionEncryption:Salt"];
-        if (string.IsNullOrWhiteSpace(salt))
-        {
-            return;
-        }
-
-        try
-        {
-            _ = Convert.FromBase64String(salt);
-        }
-        catch (FormatException)
-        {
-            const string message = "Security:ConnectionEncryption:Salt must be a valid base64 string when configured.";
-            if (isDevelopment)
-            {
-                warnings.Add(message);
-            }
-            else
-            {
-                errors.Add(message);
-            }
-        }
-    }
-
     private static void ValidateHostValidationConfiguration(
         IConfiguration configuration,
         List<string> errors,
@@ -658,13 +599,6 @@ internal static class ConfigurationValidationService
         }
         .ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
-    private static readonly FrozenSet<string> _resolvedAtStartupPrefixes = new[]
-        {
-            "env",
-            "aws"
-        }
-        .ToFrozenSet(StringComparer.OrdinalIgnoreCase);
-
     private static readonly FrozenSet<string> _connectionSecretPrefixes = new[]
         {
             "env",
@@ -677,7 +611,6 @@ internal static class ConfigurationValidationService
         new Dictionary<string, FrozenSet<string>>(StringComparer.Ordinal)
         {
             ["HONUA_ADMIN_PASSWORD"] = _connectionSecretPrefixes,
-            ["Security:ConnectionEncryption:MasterKey"] = _connectionSecretPrefixes,
             ["ConnectionStrings:DefaultConnection"] = _connectionSecretPrefixes,
             ["ConnectionStrings:honua"] = _connectionSecretPrefixes,
             ["Oidc:AzureAd:ClientSecret"] = _envOnlyPrefixes,
@@ -689,13 +622,6 @@ internal static class ConfigurationValidationService
             ["FileStorage:AwsS3:AccessKeyId"] = _envOnlyPrefixes,
             ["FileStorage:AwsS3:SecretAccessKey"] = _envOnlyPrefixes,
             ["FileStorage:AzureBlob:ConnectionString"] = _envOnlyPrefixes,
-            ["Operations:SecretChannel:KeyRingCertificatePassword"] = _envOnlyPrefixes,
-            // The PKCS#12 material carries the private key that decrypts the data-protection
-            // key ring, so a literal bundle in appsettings*.json is at least as dangerous as
-            // the password above. External sources only; aws/azure are allowed as well as env
-            // because the point of the key is to reference a secret bundle Lambda can read.
-            ["Operations:SecretChannel:KeyRingCertificatePkcs12"] = _connectionSecretPrefixes,
-            ["Operations:SecretChannel:KeyRingSecret"] = _resolvedAtStartupPrefixes,
             ["Monitoring:IntelligentAlerting:NotificationChannels:Email:Password"] = _envOnlyPrefixes,
             ["Monitoring:IntelligentAlerting:NotificationChannels:Slack:WebhookUrl"] = _envOnlyPrefixes,
             ["Monitoring:IntelligentAlerting:NotificationChannels:Webhook:Url"] = _envOnlyPrefixes,

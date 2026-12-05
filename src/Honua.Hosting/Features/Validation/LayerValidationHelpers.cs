@@ -4,9 +4,11 @@
 using System.Globalization;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Security.Domain;
+using Honua.Core.Features.Validation.Abstractions;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Models;
 using Microsoft.Extensions.DependencyInjection;
@@ -37,7 +39,14 @@ internal static partial class LayerValidationHelpers
         MetadataV2Object? Resource,
         MetadataV2Service? Service,
         IResult? ErrorResult,
-        MetadataV2GraphSnapshot? Snapshot = null);
+        MetadataV2GraphSnapshot? Snapshot = null)
+    {
+        // Null unless the layer resolved through a publication of a service in a snapshot.
+        public MetadataV2ServiceLayerTriple? ToServiceLayer()
+            => this is { Service: { } service, Publication: { } publication, Resource: { } resource, Snapshot: { } snapshot }
+                ? new MetadataV2ServiceLayerTriple(service, publication, resource).BoundTo(snapshot)
+                : null;
+    }
 
     private static IResult CreateODataError(HttpContext context, string message, int statusCode)
     {

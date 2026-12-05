@@ -10,6 +10,8 @@ using Honua.TestKit.Helpers;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Org.BouncyCastle.Crypto.Parameters;
+using Org.BouncyCastle.Crypto.Signers;
 
 namespace Honua.Server.Tests.Features.Licensing;
 
@@ -18,10 +20,10 @@ public sealed partial class LicenseFailureContractTests
     [UnitTest]
     public async Task ExpiredProfessionalAlias_ReportsExpiredProLicense()
     {
-        var key = new Org.BouncyCastle.Crypto.Parameters.Ed25519PrivateKeyParameters(new Org.BouncyCastle.Security.SecureRandom());
+        var key = MLDsaPrivateKeyParameters.FromSeed(MLDsaParameters.ml_dsa_65, System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
         var payload = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new
         {
-            schema = "honua.license/v1",
+            schema = "honua.license/v2",
             edition = "professional",
             licenseId = "synthetic-professional-alias",
             licensedTo = "Synthetic operator",
@@ -29,12 +31,13 @@ public sealed partial class LicenseFailureContractTests
             expiresAt = DateTimeOffset.UtcNow.AddDays(-1),
             entitlements = Array.Empty<string>()
         });
-        var signer = new Org.BouncyCastle.Crypto.Signers.Ed25519Signer();
+        var signer = new MLDsaSigner(MLDsaParameters.ml_dsa_65, deterministic: false);
         signer.Init(true, key);
         signer.BlockUpdate(payload, 0, payload.Length);
         var envelope = System.Text.Json.JsonSerializer.Serialize(new
         {
-            version = 1,
+            version = 2,
+            signatureAlgorithm = "ML-DSA-65",
             keyId = "synthetic-alias-key",
             payload = LicenseTestSupport.Base64Url(payload),
             signature = LicenseTestSupport.Base64Url(signer.GenerateSignature())
@@ -43,11 +46,33 @@ public sealed partial class LicenseFailureContractTests
         {
             ["Licensing:Edition"] = "Pro",
             ["Licensing:LicenseContent"] = envelope,
-            ["Licensing:TrustedKeys:synthetic-alias-key"] = "base64url:" + LicenseTestSupport.Base64Url(key.GeneratePublicKey().GetEncoded())
+            ["Licensing:TrustedKeys:synthetic-alias-key"] = "base64url:" + LicenseTestSupport.Base64Url(key.GetPublicKeyEncoded())
         }).Build();
         var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
             FileBackedLicenseService.LoadBootstrapSnapshotAsync(config, NullLoggerFactory.Instance));
         Assert.Equal("Honua Pro startup refused: license expired. Install a valid Pro license in the configured licensing source and restart. Community fallback is disabled.", error.Message);
+    }
+
+    [Theory]
+    [InlineData(1, "ML-DSA-65")]
+    [InlineData(2, "Ed25519")]
+    [InlineData(2, null)]
+    [Trait("Tier", "Fast")]
+    public async Task LoadBootstrapSnapshotAsync_WrongSignatureContract_RefusesPaidStartup(int version, string? algorithm)
+    {
+        var license = LicenseTestSupport.CreateSignedLicense(HonuaEdition.Pro);
+        var envelope = System.Text.Json.Nodes.JsonNode.Parse(license.LicenseData)!.AsObject();
+        envelope["version"] = version;
+        envelope["signatureAlgorithm"] = algorithm;
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Licensing:Edition"] = "Pro",
+            ["Licensing:LicenseContent"] = envelope.ToJsonString(),
+            [$"Licensing:TrustedKeys:{LicenseTestSupport.KeyId}"] = license.PublicKeySetting
+        }).Build();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            FileBackedLicenseService.LoadBootstrapSnapshotAsync(configuration, NullLoggerFactory.Instance));
     }
 
     [Theory]
@@ -139,7 +164,7 @@ public sealed partial class LicenseFailureContractTests
     public async Task StartAsync_CommunityWithoutLicense_RemainsAvailable()
     {
         var service = new FileBackedLicenseService(Options.Create(new LicenseOptions()),
-            new BouncyCastleEd25519Verifier(), NullLogger<FileBackedLicenseService>.Instance);
+            new MlDsaLicenseSignatureVerifier(), NullLogger<FileBackedLicenseService>.Instance);
         await service.StartAsync(CancellationToken.None);
         Assert.Equal(HonuaEdition.Community, service.GetSnapshot().Edition);
         Assert.True(service.GetSnapshot().HasEntitlement("temporal.filtering"));

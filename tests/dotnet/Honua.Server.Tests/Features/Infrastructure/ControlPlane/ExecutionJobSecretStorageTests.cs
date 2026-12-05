@@ -1,10 +1,10 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Security.Cryptography;
 using FluentAssertions;
 using Honua.ControlPlane;
 using Honua.Core.Features.ControlPlane.Domain;
-using Honua.Server.Features.Infrastructure.SecurityState;
 using Honua.Server.Tests.Infrastructure;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
@@ -66,16 +66,16 @@ public sealed class ExecutionJobSecretStorageTests(DatabaseFixtureAdapter databa
     }
 
     [IntegrationTest]
-    public async Task HostWithoutKeyRing_PreservesTheProtectedValueWhenItRewritesTheRecord()
+    public async Task WorkerSharingTheKeyRing_ReadsAndReprotectsTheCapability()
     {
         await using var harness = await PostgresJobSubstrateHarness.CreateAsync(database, nameof(ExecutionJobSecretStorageTests));
         var provider = new EphemeralDataProtectionProvider();
         var job = WithToken(CreateQueuedJob("worker-rewrite"));
         (await ProtectedStore(harness, provider).TryCreateAsync(job)).Should().BeTrue();
 
-        var worker = harness.CreateNodeJobStore();
+        var worker = ProtectedStore(harness, provider);
         var seen = (await worker.GetAsync(job.OperationId))!;
-        seen.Spec.Parameters[ExecutionJobSecretParameters.JobToken].Should().StartWith(DataProtectionExecutionJobSecrets.Marker);
+        seen.Spec.Parameters[ExecutionJobSecretParameters.JobToken].Should().Be(Token);
         (await worker.TrySetAsync(seen with { CurrentPhase = "rewritten" })).Should().BeTrue();
 
         (await StoredRecordTextAsync(harness, job.OperationId)).Should().NotContain(Token);
@@ -84,30 +84,43 @@ public sealed class ExecutionJobSecretStorageTests(DatabaseFixtureAdapter databa
     }
 
     [IntegrationTest]
-    public async Task RecordWrittenBeforeProtection_IsReadAndProtectedOnItsNextWrite()
+    public async Task PlaintextCredentialInStorage_IsRejected()
     {
         await using var harness = await PostgresJobSubstrateHarness.CreateAsync(database, nameof(ExecutionJobSecretStorageTests));
-        var job = WithToken(CreateQueuedJob("legacy-plaintext"));
-        (await harness.JobStore.TryCreateAsync(job)).Should().BeTrue();
         var store = ProtectedStore(harness, new EphemeralDataProtectionProvider());
+        var job = WithToken(CreateQueuedJob("plaintext"));
+        (await store.TryCreateAsync(job)).Should().BeTrue();
+        await harness.ExecuteAsync(
+            $"UPDATE {harness.JobsTable} SET record = jsonb_set(record::jsonb, '{{spec,parameters,env.HONUA_JOB_TOKEN}}', to_jsonb(@plain::text)) WHERE operation_id = @id",
+            new NpgsqlParameter("plain", Token), new NpgsqlParameter("id", job.OperationId));
 
-        var read = (await store.GetAsync(job.OperationId))!;
-        read.Spec.Parameters[ExecutionJobSecretParameters.JobToken].Should().Be(Token);
-        (await store.TrySetAsync(read with { CurrentPhase = "upgraded" })).Should().BeTrue();
-
-        (await StoredRecordTextAsync(harness, job.OperationId)).Should().NotContain(Token);
+        await Assert.ThrowsAnyAsync<CryptographicException>(() => store.GetAsync(job.OperationId));
     }
 
     [IntegrationTest]
-    public async Task ProtectedValueFromAnotherKeyRing_IsNeverExposedAsACapability()
+    public async Task CredentialStartingWithTheEnvelopeMarker_RoundTripsAsPlaintextInput()
+    {
+        await using var harness = await PostgresJobSubstrateHarness.CreateAsync(database, nameof(ExecutionJobSecretStorageTests));
+        var store = ProtectedStore(harness, new EphemeralDataProtectionProvider());
+        var credential = DataProtectionExecutionJobSecrets.Marker + Token;
+        var job = WithToken(CreateQueuedJob("marker-prefix"), credential);
+
+        (await store.TryCreateAsync(job)).Should().BeTrue();
+        (await StoredRecordTextAsync(harness, job.OperationId)).Should().NotContain(Token);
+        (await store.GetAsync(job.OperationId))!.Spec.Parameters[ExecutionJobSecretParameters.JobToken].Should().Be(credential);
+    }
+
+    [IntegrationTest]
+    public async Task ProtectedValueFromAnotherKeyRing_FailsWithoutLosingTheCredential()
     {
         await using var harness = await PostgresJobSubstrateHarness.CreateAsync(database, nameof(ExecutionJobSecretStorageTests));
         var job = WithToken(CreateQueuedJob("foreign-ring"));
-        (await ProtectedStore(harness, new EphemeralDataProtectionProvider()).TryCreateAsync(job)).Should().BeTrue();
+        var owner = ProtectedStore(harness, new EphemeralDataProtectionProvider());
+        var foreign = ProtectedStore(harness, new EphemeralDataProtectionProvider());
+        (await owner.TryCreateAsync(job)).Should().BeTrue();
 
-        var read = await ProtectedStore(harness, new EphemeralDataProtectionProvider()).GetAsync(job.OperationId);
-
-        read!.Spec.Parameters[ExecutionJobSecretParameters.JobToken].Should().StartWith(DataProtectionExecutionJobSecrets.Marker);
+        await Assert.ThrowsAnyAsync<CryptographicException>(() => foreign.GetAsync(job.OperationId));
+        (await owner.GetAsync(job.OperationId))!.Spec.Parameters[ExecutionJobSecretParameters.JobToken].Should().Be(Token);
     }
 
     private static PostgresExecutionJobStore ProtectedStore(PostgresJobSubstrateHarness harness, IDataProtectionProvider provider)
@@ -116,14 +129,14 @@ public sealed class ExecutionJobSecretStorageTests(DatabaseFixtureAdapter databa
             Options.Create(new JobStoreOptions()),
             NullLogger<PostgresExecutionJobStore>.Instance);
 
-    private static ExecutionJobRecord WithToken(ExecutionJobRecord job)
+    private static ExecutionJobRecord WithToken(ExecutionJobRecord job, string token = Token)
         => job with
         {
             Spec = job.Spec with
             {
                 Parameters = new Dictionary<string, string>(StringComparer.Ordinal)
                 {
-                    [ExecutionJobSecretParameters.JobToken] = Token,
+                    [ExecutionJobSecretParameters.JobToken] = token,
                     ["env.HONUA_JOB_ID"] = job.OperationId,
                 },
             },

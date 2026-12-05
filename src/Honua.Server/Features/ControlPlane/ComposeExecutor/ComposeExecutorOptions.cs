@@ -39,6 +39,8 @@ internal sealed class ComposeExecutorOptions
 
     public string DatabaseName { get; set; } = "honua";
 
+    public string DatabaseSchema { get; set; } = "honua";
+
     // The local Postgres socket is trust, so the executor does not pass a password.
     public string DatabaseUser { get; set; } = "honua";
 
@@ -83,9 +85,10 @@ internal sealed class ComposeExecutorOptions
         }
 
         if (!ComposeExecutorRules.SqlIdentifier().IsMatch(DatabaseName)
+            || !ComposeExecutorRules.SqlIdentifier().IsMatch(DatabaseSchema)
             || !ComposeExecutorRules.SqlIdentifier().IsMatch(DatabaseUser))
         {
-            return Scope("Database name and user are limited to SQL identifiers from configuration.");
+            return Scope("Database name, schema and user are limited to SQL identifiers from configuration.");
         }
 
         if (Revisions.Any(revision => !ComposeExecutorRules.IsImmutableImage(revision.Image) || revision.MaxSchema < 0)

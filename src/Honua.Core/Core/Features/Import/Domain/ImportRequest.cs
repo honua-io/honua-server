@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Features.AuditLog.Abstractions;
 using Honua.Core.Features.Import.Reports;
 
 namespace Honua.Core.Features.Import.Domain;
@@ -112,6 +113,14 @@ public sealed record ImportRequest
     public string? ReportId { get; init; }
 
     public string? RequestedBy { get; init; }
+
+    // The credential the requester signed in with, so import audit records match the request-level ones.
+    public AuditActorType? RequestedByType { get; init; }
+
+    // The requester as a person reads it (display name) and as the identity provider issued it (subject).
+    public string? RequestedByName { get; init; }
+
+    public string? RequestedBySubject { get; init; }
 
     public ImportReportRecorder? RowRecorder { get; init; }
 

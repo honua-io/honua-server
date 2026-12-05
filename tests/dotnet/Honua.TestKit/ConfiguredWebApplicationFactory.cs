@@ -3,6 +3,7 @@
 
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
 
 namespace Honua.TestKit;
@@ -13,11 +14,12 @@ internal static class ConfiguredWebApplicationFactory
 
     public static WebApplicationFactory<Program> Create(
         Action<IWebHostBuilder> configure,
-        string environmentName = "Test")
+        string environmentName = "Test",
+        IReadOnlyDictionary<string, string?>? bootstrapSettings = null)
     {
         ArgumentNullException.ThrowIfNull(configure);
         ArgumentException.ThrowIfNullOrWhiteSpace(environmentName);
-        return new DirectlyConfiguredFactory(configure, environmentName);
+        return new DirectlyConfiguredFactory(configure, environmentName, bootstrapSettings);
     }
 
     internal static IHost StartInTestEnvironment(Func<IHost> startHost)
@@ -61,7 +63,8 @@ internal static class ConfiguredWebApplicationFactory
 
     private sealed class DirectlyConfiguredFactory(
         Action<IWebHostBuilder> configure,
-        string environmentName) : WebApplicationFactory<Program>
+        string environmentName,
+        IReadOnlyDictionary<string, string?>? bootstrapSettings) : WebApplicationFactory<Program>
     {
         private readonly Action<IWebHostBuilder> _configure = configure;
         private readonly string _environmentName = environmentName;
@@ -83,9 +86,16 @@ internal static class ConfiguredWebApplicationFactory
         }
 
         protected override IHost CreateHost(IHostBuilder builder)
-            => StartInEnvironment(
+        {
+            if (bootstrapSettings is not null)
+            {
+                builder.ConfigureHostConfiguration(configuration => configuration.AddInMemoryCollection(bootstrapSettings));
+            }
+
+            return StartInEnvironment(
                 () => base.CreateHost(builder),
                 _environmentName,
                 enableTestSchemaHeaders: string.Equals(_environmentName, "Test", StringComparison.OrdinalIgnoreCase));
+        }
     }
 }

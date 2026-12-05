@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Candidate-origin, document-source and prospective-package refusal controls."""
+"""Candidate-origin, document-source and exact-revision refusal controls."""
 import base64
 import json
 from pathlib import Path
@@ -56,45 +56,64 @@ class CandidateTests(unittest.TestCase):
 
 
 class PrepareTests(unittest.TestCase):
-    def test_existing_output_and_invalid_prospective_source_are_refused(self):
+    def test_existing_output_and_invalid_source_are_refused(self):
         with tempfile.TemporaryDirectory() as directory:
             for arguments in (["--output", directory], ["--output", str(Path(directory) / "new"),
-                                                      "--prospective-source-sha", "invalid"]):
+                                                       "--source-sha", "invalid"]):
                 with self.subTest(arguments=arguments), patch.object(proof.sys, "argv", ["prepare", *arguments]), \
                         self.assertRaises(ValueError):
                     prepare.main()
 
-    def test_document_source_binding_and_prospective_checkout_refusal(self):
-        for prospective in (False, True):
-            with self.subTest(prospective=prospective), tempfile.TemporaryDirectory() as directory:
-                output = Path(directory) / "proof"
-                arguments = ["prepare", "--output", str(output)]
-                if prospective:
-                    arguments.extend(["--prospective-source-sha", "b" * 40, "--prospective-console-bundle", "fixture.zip"])
-                def github(*args):
-                    if args[0] == "run":
-                        target = output / "published"
-                        target.mkdir()
-                        archive = target / "honua-compose-quickstart.tar.gz"
-                        archive.write_bytes(b"fixture")
-                        archive.with_name(archive.name + ".sha256").write_text("fixture checksum")
-                        return ""
-                    self.assertIn("ref=" + "a" * 40, args[1])
-                    return json.dumps({"content": base64.b64encode(b"source-bound document").decode()})
-                with patch.object(proof.sys, "argv", arguments), \
-                        patch.object(prepare, "select_candidate", return_value=(official_run(), "artifact")), \
-                        patch.object(prepare, "github", side_effect=github), \
-                        patch.object(prepare, "unpack", return_value={}), \
-                        patch.object(prepare, "unpack_image_source", return_value={}), \
-                        patch.object(prepare.subprocess, "check_output", return_value="c" * 40):
-                    if prospective:
-                        with self.assertRaisesRegex(ValueError, "checked-out commit"):
-                            prepare.main()
-                    else:
-                        prepare.main()
-                        self.assertEqual(b"source-bound document", (output / "quickstart.md").read_bytes())
-                        self.assertEqual("candidate", json.loads((output / "input.json").read_text())["packageKind"])
+    def test_pull_request_requires_an_archive_from_its_exact_revision(self):
+        sha = "b" * 40
+        with patch.object(prepare, "github", return_value=json.dumps({
+                "workflow_runs": [official_run()]})) as github:
+            with self.assertRaisesRegex(ValueError, f"No successful.*{sha}"):
+                prepare.select_candidate(sha)
+        github.assert_called_once()
+        self.assertIn(f"head_sha={sha}", github.call_args.args[1])
 
+    def test_unavailable_pull_request_archive_emits_nonqualification(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "proof"
+            github_output = Path(directory) / "github-output"
+            summary = Path(directory) / "summary"
+            arguments = ["prepare", "--output", str(output), "--source-sha", "b" * 40,
+                         "--github-output", str(github_output)]
+            with patch.object(proof.sys, "argv", arguments), \
+                    patch.dict("os.environ", {"GITHUB_STEP_SUMMARY": str(summary)}), \
+                    patch.object(prepare, "github", return_value=json.dumps({"workflow_runs": []})):
+                prepare.main()
+            self.assertEqual("available=false\n", github_output.read_text())
+            self.assertIn("not qualified", summary.read_text())
+            self.assertFalse(output.exists())
+
+    def test_document_and_archive_bind_to_official_source(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "proof"
+            arguments = ["prepare", "--output", str(output)]
+
+            def github(*args):
+                if args[0] == "run":
+                    target = output / "published"
+                    target.mkdir()
+                    archive = target / "honua-compose-quickstart.tar.gz"
+                    archive.write_bytes(b"fixture")
+                    archive.with_name(archive.name + ".sha256").write_text("fixture checksum")
+                    return ""
+                self.assertIn("ref=" + "a" * 40, args[1])
+                return json.dumps({"content": base64.b64encode(b"source-bound document").decode()})
+
+            with patch.object(proof.sys, "argv", arguments), \
+                    patch.object(prepare, "select_candidate", return_value=(official_run(), "artifact")), \
+                    patch.object(prepare, "github", side_effect=github), \
+                    patch.object(prepare, "unpack", return_value={}):
+                prepare.main()
+            self.assertEqual(b"source-bound document", (output / "quickstart.md").read_bytes())
+            metadata = json.loads((output / "input.json").read_text())
+            self.assertEqual("candidate", metadata["packageKind"])
+            self.assertEqual(metadata["packageSourceSha"], metadata["serverSourceSha"])
+            self.assertEqual(metadata["archiveSha256"], metadata["publishedArchiveSha256"])
 
 
 if __name__ == "__main__":

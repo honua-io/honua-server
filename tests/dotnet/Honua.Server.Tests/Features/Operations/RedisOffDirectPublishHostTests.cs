@@ -74,6 +74,7 @@ public sealed class RedisOffDirectPublishHostTests : IAsyncLifetime
 
         _fixture
             .UseEnvironment(Environments.Production)
+            .UseInProcessTestKeyCustody()
             .ConfigureWebHost(builder =>
             {
                 // Deliberately no ConnectionStrings:redis.

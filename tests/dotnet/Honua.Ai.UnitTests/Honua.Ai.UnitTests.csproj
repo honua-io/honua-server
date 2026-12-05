@@ -23,6 +23,7 @@
     <PackageReference Include="System.IdentityModel.Tokens.Jwt" />
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="../Shared/ProtocolUnits/Ai/LocalMlDsaSigningKey.cs" Link="Shared/LocalMlDsaSigningKey.cs" />
     <ProjectReference Include="../../../src/Honua.Ai/Honua.Ai.csproj" />
     <ProjectReference Include="../../../src/Honua.Io/Honua.Io.csproj" />
     <ProjectReference Include="../Honua.TestKit.Abstractions/Honua.TestKit.Abstractions.csproj" />

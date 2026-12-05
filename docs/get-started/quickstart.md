@@ -26,7 +26,7 @@ Use `honua-compose-quickstart.tar.gz` from your release's install assets. The ni
 candidate build emits the same archive as `honua-compose-quickstart-<candidate-sha7>`.
 Release promotion must copy that archive and its checksum into the customer install
 assets without replacing its image lock with channel tags. Check the archive checksum,
-extract it into a dedicated local directory, and run `python3 quickstart.py` there.
+extract it into a dedicated local directory, configure the managed keys below, then run `python3 quickstart.py` there.
 Docker Compose, Python 3.11+, and OpenSSL 3 are required; use WSL on Windows.
 No compiler or host Docker CLI bind mounts are needed.
 
@@ -39,23 +39,13 @@ distinct `ghcr.io/honua-io/honua-server@sha256:...` references in `server` and
 the install uses its digest, not that tag. Both images use the existing public
 GHCR package, so installing does not depend on changing a new package's visibility.
 The executor is built from
-that exact serving candidate. Initialization validates those pins, creates private
-per-install secrets and a local key-ring certificate, and saves each secret in its
-own file under `secrets/` (for example `secrets/honua_admin_password`). `.env` holds
-only non-secret settings. Compose mounts the files at `/run/secrets`, so no secret
-is a Compose variable and `docker compose config` never prints one. Restart with
-`python3 quickstart.py`; it preserves the credentials and any approved
-serving-image override. An install from an earlier package kept its secrets in
-`.env`: extract the new package's files over it and run `python3 quickstart.py`
-once. It moves each secret into its file unchanged and removes it from `.env`.
-Keep `secrets/`, `.env` and the manager's durable Postgres volume.
-Packages before rc.2 also ran a cache service. After upgrading such an install, run
-`python3 quickstart.py` and then `docker compose up -d --remove-orphans` once to remove
-its container. Retain its named volumes while rc.1 rollback remains available;
-rc.1 needs their durable state. Delete them only after retiring that rollback path
-or preserving a verified recovery copy. A manual rollback to rc.1 starts the
-service again from the retained file; see
-[upgrade and rollback](../guides/deploy/upgrade-and-rollback.md).
+that exact serving candidate. On the first installation, configure two managed keys for
+the PostgreSQL key ring and saved connection credentials. Follow [Set the managed keys](#set-the-managed-keys).
+Initialization writes the selected references into `managed-keys.json` and creates the
+database passwords, admin credentials and audit keys under `secrets/`. Back up those files,
+`.env` and both PostgreSQL databases. On a replacement host, restore these files and grant
+the new workload identity access to the same managed keys. The provider retains the wrapping
+keys and their older versions. Restart with `python3 quickstart.py`.
 
 The serving API is at `http://localhost:18080`; the stable management API and MCP
 are at `http://localhost:18082`. Its bootstrap credential is the private
@@ -75,6 +65,8 @@ service, and immutable release images. Docker socket access itself grants host
 control, so use a dedicated local Docker host. This is an application scope boundary,
 not a Docker daemon authorization boundary.
 
+This package requires a fresh managed-key installation. An upgrade or rollback
+needs releases that use the same managed-key format and a qualified image pair.
 For convergence to a later release, set the release image, worker image, and version
 in `.env` from that release's lock and pull the serving image before approval.
 Rollback across an incompatible migration requires the verified pre-migration
@@ -216,10 +208,8 @@ Any coding agent you run in the install directory should follow
 [Work with AI coding agents](../guides/connect/working-with-ai-agents.md).
 
 **You need** Docker with Compose 2.23.1 or later, Python 3.11+ with working venv and pip support for the last
-step, and OpenSSL 3 with a POSIX shell (`grep`, `cut`, `chmod`) for the key-ring
-certificate. On Windows, run that certificate block in WSL or Git Bash. Nothing
-else: no repository checkout, no compiler, and **no registry credentials** —
-the server image and both Python clients are public. The 2026.1 release runs
+step, OpenSSL 3 for local secrets, and an AWS KMS or Vault Transit workload identity.
+The server and both Python clients are public. The 2026.1 release runs
 with licensing disabled, so there is no licence or edition-selection step.
 
 The server image is the 2026.1 release channel
@@ -228,6 +218,7 @@ Only release promotion moves that tag. The exact digest for a release is
 `server.image` in that release's `customer-install-manifest.json`.
 Step 2 sets `HONUA_IMAGE` to the channel tag. The public image and the pinned
 clients below can be used without registry credentials.
+The published preview has a separate replay tied to its original procedure and image digest.
 
 The clients are pinned:
 [honua-admin 0.3.3](https://pypi.org/project/honua-admin/0.3.3/) and
@@ -254,14 +245,14 @@ the installed grids offline:
 # HONUA_SECRET_FILE__<setting> variable into <setting>, then starts the server.
 x-load-secrets: &load-secrets ["/app/honua-entrypoint"]
 services:
-  keyring-init:
+  secrets-init:
     image: alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
     user: "0:0"
     entrypoint: ["sh", "-c"]
     # The servers run as gid 1001. Secret files stay yours; only their group changes.
-    command: ["chown 0:1001 /keyring/keyring.pfx && chmod 0640 /keyring/keyring.pfx && for f in /keyring/*; do [ \"$$f\" = /keyring/keyring.pfx ] || chgrp 1001 \"$$f\"; done"]
+    command: ["for f in /secrets/postgres_password /secrets/honua_*; do [ ! -f \"$$f\" ] || chgrp 1001 \"$$f\" || exit 1; done"]
     volumes:
-      - ./secrets:/keyring
+      - ./secrets:/secrets
     restart: "no"
   honua:
     image: ${HONUA_IMAGE:?Set the server image}
@@ -281,16 +272,25 @@ services:
       HONUA_DATABASE_PASSWORD_FILE: /run/secrets/postgres_password
       HONUA_SECRET_FILE__HONUA_ADMIN_PASSWORD: /run/secrets/honua_admin_password
       HONUA_SECRET_FILE__AuditLog__ChainVerification__Key: /run/secrets/honua_audit_chain_key
-      HONUA_SECRET_FILE__Security__ConnectionEncryption__MasterKey: /run/secrets/honua_master_key
-      Operations__SecretChannel__KeyRingCertificatePath: /var/lib/honua/keyring.pfx
-      HONUA_SECRET_FILE__Operations__SecretChannel__KeyRingCertificatePassword: /run/secrets/honua_keyring_password
+      Operations__SecretChannel__KeyRingProvider: "${Operations__SecretChannel__KeyRingProvider:?Set AwsKms or VaultTransit}"
+      Operations__SecretChannel__AwsKmsKeyArn: "${Operations__SecretChannel__AwsKmsKeyArn:-}"
+      Operations__SecretChannel__AwsKmsConnectionKeyArn: "${Operations__SecretChannel__AwsKmsConnectionKeyArn:-}"
+      Operations__SecretChannel__VaultAddress: "${Operations__SecretChannel__VaultAddress:-}"
+      Operations__SecretChannel__VaultTransitKey: "${Operations__SecretChannel__VaultTransitKey:-}"
+      Operations__SecretChannel__VaultTransitConnectionKey: "${Operations__SecretChannel__VaultTransitConnectionKey:-}"
+      Operations__SecretChannel__VaultRole: "${Operations__SecretChannel__VaultRole:-}"
+      Operations__SecretChannel__VaultTransitMount: "${Operations__SecretChannel__VaultTransitMount:-transit}"
+      Operations__SecretChannel__VaultAuthMount: "${Operations__SecretChannel__VaultAuthMount:-jwt}"
+      Operations__SecretChannel__VaultJwtFile: "${Operations__SecretChannel__VaultJwtFile:-/run/honua/identity/token}"
+      AWS_ROLE_ARN: "${AWS_ROLE_ARN:-}"
+      AWS_WEB_IDENTITY_TOKEN_FILE: "${AWS_WEB_IDENTITY_TOKEN_FILE:-}"
       Cors__AllowedOrigins__0: "http://localhost:${HONUA_HTTP_PORT}"
       Database__MigrationSafety__ContractApplyPolicy: Gate
       FileStorage__Provider: Local
       FileStorage__LocalStorage__BasePath: /var/lib/honua/storage
       SceneGeneration__OutputRoot: /var/lib/honua/storage/scenes-generated
     depends_on:
-      keyring-init:
+      secrets-init:
         condition: service_completed_successfully
       postgres:
         condition: service_healthy
@@ -302,8 +302,8 @@ services:
       - /tmp:noexec,nosuid,size=512m
     volumes:
       - storage:/var/lib/honua/storage
-      - ./secrets/keyring.pfx:/var/lib/honua/keyring.pfx:ro
-    secrets: [postgres_password, honua_admin_password, honua_audit_chain_key, honua_master_key, honua_keyring_password]
+      - ${HONUA_IDENTITY_DIRECTORY:-./identity}:/run/honua/identity:ro
+    secrets: [postgres_password, honua_admin_password, honua_audit_chain_key]
   postgres:
     image: honua-postgis-proj-grids:17-honua-1b5a7fbe
     build:
@@ -339,10 +339,6 @@ secrets:
     file: ./secrets/honua_admin_password
   honua_audit_chain_key:
     file: ./secrets/honua_audit_chain_key
-  honua_master_key:
-    file: ./secrets/honua_master_key
-  honua_keyring_password:
-    file: ./secrets/honua_keyring_password
 configs:
   postgis_init:
     content: |
@@ -354,13 +350,15 @@ configs:
 
 ## 2. Set the secrets
 
-Settings go in a `.env` file beside `compose.yaml`; each of the five secrets goes
+Settings go in a `.env` file beside `compose.yaml`; each of the three serving credentials goes
 in its own file under `secrets/`. Generate the secrets rather than inventing them.
 Keep them out of `.env`: Compose would treat them as variables, and
 `docker compose config` would print them.
 
 <!-- docs-validation:install.secrets mode=run -->
 ```bash
+(
+set -eC
 umask 027
 cat > .env <<EOF
 COMPOSE_PROJECT_NAME=honua-quickstart
@@ -370,9 +368,8 @@ EOF
 mkdir -p secrets
 openssl rand -hex 32 > secrets/postgres_password
 printf 'Aa1!%s' "$(openssl rand -hex 32)" > secrets/honua_admin_password
-openssl rand -hex 32 > secrets/honua_master_key
-openssl rand -hex 16 > secrets/honua_keyring_password
 openssl rand -base64 32 > secrets/honua_audit_chain_key
+)
 ```
 
 <details>
@@ -380,6 +377,7 @@ openssl rand -base64 32 > secrets/honua_audit_chain_key
 
 <!-- docs-validation:install.windows-secrets mode=skip reason="Native Windows alternative" -->
 ```powershell
+if ((Test-Path .env) -or (Test-Path secrets)) { throw "Use a fresh install directory" }
 function New-Secret { -join ((1..64) | ForEach-Object { '{0:x}' -f (Get-Random -Max 16) }) }
 function New-AuditKey {
     $bytes = New-Object byte[] 32
@@ -394,8 +392,6 @@ HONUA_HTTP_PORT=18080
 New-Item -ItemType Directory -Force secrets | Out-Null
 New-Secret | Set-Content secrets/postgres_password -Encoding Ascii -NoNewline
 "Aa1!$(New-Secret)" | Set-Content secrets/honua_admin_password -Encoding Ascii -NoNewline
-New-Secret | Set-Content secrets/honua_master_key -Encoding Ascii -NoNewline
-New-Secret | Set-Content secrets/honua_keyring_password -Encoding Ascii -NoNewline
 New-AuditKey | Set-Content secrets/honua_audit_chain_key -Encoding Ascii -NoNewline
 ```
 
@@ -407,33 +403,48 @@ project's own network. Change `HONUA_HTTP_PORT` if `18080` is taken, and set
 
 Keep `secrets/`. Losing it means losing the database and audit-chain verification keys. The serving server and the package's manager use distinct audit keys; preserve both across restarts and upgrades. Before the server starts, the one-shot Compose step sets each secret file's group to 1001, the image's gid, so the server can read it; the files stay yours with mode `0640`.
 
-Production stores operation secrets and their key ring in PostgreSQL. The server will not
-start until a certificate encrypts that key ring, so a copy of the database does not hold
-both the secrets and the keys. This
-file is not a license. Generate a local RSA PKCS#12 and keep it private on the host. The
-published image runs as uid 1001 and gid 1001. Before the server starts, Compose runs a
-one-shot root step that sets the mount to owner root, group 1001, mode `0640`. That mode
-has no other-read, and `openssl` cannot replace a root-owned `0640` file. The directory
-stays yours, so the block removes `secrets/keyring.pfx` before the export. The export
-password still encrypts the PKCS#12.
+### Set the managed keys
+
+For AWS KMS, create two symmetric encrypt/decrypt keys and enable automatic rotation.
+Grant the serving and management workload roles KMS encrypt/decrypt on those two keys.
+Use full key ARNs. On EC2 the SDK can use an instance role. For web identity, mount the
+rotating token directory read-only with `HONUA_IDENTITY_DIRECTORY` set to its absolute
+host path, and set
+`AWS_ROLE_ARN` and `AWS_WEB_IDENTITY_TOKEN_FILE=/run/honua/identity/token`.
+Add these non-secret settings to the installation's `.env`, replacing both example ARNs.
+
+```dotenv
+Operations__SecretChannel__KeyRingProvider=AwsKms
+Operations__SecretChannel__AwsKmsKeyArn=arn:aws:kms:us-west-2:123456789012:key/11111111-1111-4111-8111-111111111111
+Operations__SecretChannel__AwsKmsConnectionKeyArn=arn:aws:kms:us-west-2:123456789012:key/22222222-2222-4222-8222-222222222222
+```
+
+For Vault Transit, provision two non-derived `aes256-gcm96` keys and a JWT auth role.
+Give the role encrypt/decrypt access to those named keys. The host supplies a
+regularly renewed workload JWT at `token` in the identity directory. In `.env` set
+
+```dotenv
+Operations__SecretChannel__KeyRingProvider=VaultTransit
+Operations__SecretChannel__VaultAddress=https://vault.example.com
+Operations__SecretChannel__VaultTransitMount=transit
+Operations__SecretChannel__VaultTransitKey=honua-ring
+Operations__SecretChannel__VaultTransitConnectionKey=honua-connections
+Operations__SecretChannel__VaultAuthMount=jwt
+Operations__SecretChannel__VaultRole=honua-server
+Operations__SecretChannel__VaultJwtFile=/run/honua/identity/token
+HONUA_IDENTITY_DIRECTORY=/var/run/honua-workload
+```
+
+The packaged initializer saves the absolute directory path in `.env` so restarts and
+executor-driven recreations mount the same directory. The host keeps renewing `token` there.
 
 <!-- docs-validation:install.keyring mode=run -->
 ```bash
-mkdir -p secrets
-openssl req -x509 -newkey rsa:2048 \
-  -keyout secrets/keyring.pem -out secrets/keyring.crt \
-  -days 3650 -nodes -subj "/CN=honua-quickstart"
-rm -f secrets/keyring.pfx
-openssl pkcs12 -export \
-  -inkey secrets/keyring.pem -in secrets/keyring.crt \
-  -out secrets/keyring.pfx -passout file:secrets/honua_keyring_password
-rm -f secrets/keyring.pem secrets/keyring.crt
-chmod 600 secrets/keyring.pfx
+docker compose config --quiet
 ```
 
-On Windows, run that block in WSL or Git Bash. `New-SelfSignedCertificate` plus
-`Export-PfxCertificate` produces the same PKCS#12 if you would rather stay in PowerShell;
-use the contents of `secrets/honua_keyring_password` as the export password.
+Back up the databases and the configured key references. Protect retained key versions
+from deletion for the lifetime of the backups. [Restore a deployment](../guides/deploy/backup-and-restore.md).
 
 ## 3. Start it
 
@@ -608,13 +619,7 @@ a backup.
 - **Readiness times out** — `docker compose logs honua postgres`. Do not
   switch to the Development environment or disable preflight to get past a
   startup failure; it is telling you something.
-- **`KeyRingCertificatePath` is required** — the key-ring PKCS#12 from step 2 is
-  missing or not readable. Re-run that `openssl` block. It removes
-  `secrets/keyring.pfx` before the export, which is what makes a second run work
-  after Compose has set the file to root, group 1001, mode `0640`. If `rm` is
-  denied, run `sudo chown "$USER" secrets secrets/keyring.pfx` and then the block
-  again. Then `docker compose up` so the root-owned mode `0640` mount is applied
-  before the server starts. Do not grant other-read on the file.
+- **Managed key verification fails** — check the two configured key identifiers, provider endpoint and the permissions of the running workload identity. During recovery, grant access to the original keys and their retained versions before retrying startup. [Set the managed keys](#set-the-managed-keys)
 - **A pull fails** — distinguish an unpublished tag (`not found`), registry
   authorization failure, unsupported image platform, and network/proxy failure.
   These are intended public artifacts; registry credentials do not fix an

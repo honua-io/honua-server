@@ -344,10 +344,10 @@ public sealed class SecureConnectionResolverSslModeTests
     {
         private readonly string _decryptedConnectionString = decryptedConnectionString;
 
-        public Task<byte[]> EncryptConnectionStringAsync(string connectionString)
+        public Task<byte[]> EncryptConnectionStringAsync(Guid connectionId, string connectionString)
             => Task.FromException<byte[]>(new NotSupportedException());
 
-        public Task<string> DecryptConnectionStringAsync(byte[] encryptedData, int keyVersion)
+        public Task<string> DecryptConnectionStringAsync(Guid connectionId, byte[] encryptedData, int keyVersion)
             => Task.FromResult(_decryptedConnectionString);
 
         public Task<int> GetCurrentKeyVersionAsync() => Task.FromResult(1);

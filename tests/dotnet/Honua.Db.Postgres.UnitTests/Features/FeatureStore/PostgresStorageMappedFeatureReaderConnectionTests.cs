@@ -62,7 +62,7 @@ public sealed class PostgresStorageMappedFeatureReaderConnectionTests
         // Encryption service present but unable to unlock the stale bytes (wrong master key).
         var encryptionService = Substitute.For<IConnectionEncryptionService>();
         encryptionService
-            .DecryptConnectionStringAsync(Arg.Any<byte[]>(), Arg.Any<int>())
+            .DecryptConnectionStringAsync(Arg.Any<Guid>(), Arg.Any<byte[]>(), Arg.Any<int>())
             .Returns(Task.FromResult(string.Empty));
 
         var resolved = await ResolveBoundConnectionStringAsync(connection, encryptionService);
@@ -106,7 +106,7 @@ public sealed class PostgresStorageMappedFeatureReaderConnectionTests
 
         var encryptionService = Substitute.For<IConnectionEncryptionService>();
         encryptionService
-            .DecryptConnectionStringAsync(encryptedBytes, 3)
+            .DecryptConnectionStringAsync(Arg.Any<Guid>(), encryptedBytes, 3)
             .Returns(Task.FromResult(decryptedConnectionString));
 
         var resolved = await ResolveBoundConnectionStringAsync(connection, encryptionService);
