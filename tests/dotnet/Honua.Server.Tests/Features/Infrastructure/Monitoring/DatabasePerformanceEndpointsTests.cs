@@ -184,8 +184,8 @@ public class DatabasePerformanceEndpointsTests : IClassFixture<WebAppFixture>
         // from CalculateWindowedErrorRate(), which sums RequestCount/ErrorCount across all protocols in
         // HonuaTelemetry's rolling serving-latency window. RecordHttpRequest (below) only updates the
         // IHttpRequestMetricsSnapshotProvider counters, not that window, so the windowed rate must be
-        // driven directly via HonuaTelemetry.RecordServingRequest -- the same call the real request
-        // pipeline makes -- and the expectation derived from a before/after snapshot of that window.
+        // driven directly via HonuaTelemetry.RecordServingLatencySample -- the same call the real request
+        // pipeline makes after warm-up -- and the expectation derived from a before/after snapshot of that window.
         long windowBaselineRequests = 0;
         long windowBaselineErrors = 0;
         foreach (var protocol in HonuaTelemetry.GetServingLatencySnapshot().Protocols)
@@ -198,9 +198,9 @@ public class DatabasePerformanceEndpointsTests : IClassFixture<WebAppFixture>
         performanceMonitor.RecordHttpRequest("GET", "/collections/places/items", StatusCodes.Status500InternalServerError, TimeSpan.FromMilliseconds(37));
         performanceMonitor.RecordHttpRequest("GET", "/collections/places/items", StatusCodes.Status404NotFound, TimeSpan.FromMilliseconds(19));
 
-        HonuaTelemetry.RecordServingRequest("ogc-api", "items", StatusCodes.Status200OK, 12);
-        HonuaTelemetry.RecordServingRequest("ogc-api", "items", StatusCodes.Status500InternalServerError, 37);
-        HonuaTelemetry.RecordServingRequest("ogc-api", "items", StatusCodes.Status404NotFound, 19);
+        HonuaTelemetry.RecordServingLatencySample("ogc-api", StatusCodes.Status200OK, 12);
+        HonuaTelemetry.RecordServingLatencySample("ogc-api", StatusCodes.Status500InternalServerError, 37);
+        HonuaTelemetry.RecordServingLatencySample("ogc-api", StatusCodes.Status404NotFound, 19);
 
         var expectedTotalRequests = baseline.TotalRequests + 3;
         var expectedServerErrors = baseline.TotalServerErrors + 1;

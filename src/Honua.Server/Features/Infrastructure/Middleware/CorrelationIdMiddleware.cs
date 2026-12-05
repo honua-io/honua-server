@@ -159,12 +159,11 @@ internal sealed class CorrelationIdMiddleware(
         // gRPC answers HTTP 200 for failed calls; the classifier maps grpc-status to the HTTP
         // equivalent so gRPC errors count as errors in the histogram and the ops-health reservoir.
         var statusCode = RequestTelemetryClassifier.ResolveServingStatusCode(context, protocol);
-        HonuaTelemetry.RecordServingRequest(
-            protocol,
-            operation,
-            statusCode,
-            elapsedMs,
-            isLatencySample: ServingLatencySampling.Counts(context, findingsOptions.CurrentValue));
+        HonuaTelemetry.RecordServingRequest(protocol, operation, statusCode, elapsedMs);
+        if (ServingLatencySampling.Counts(context, findingsOptions.CurrentValue))
+        {
+            HonuaTelemetry.RecordServingLatencySample(protocol, statusCode, elapsedMs);
+        }
     }
 
     private static bool TryGetRouteValue(
