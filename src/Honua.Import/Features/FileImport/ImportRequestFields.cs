@@ -87,7 +87,7 @@ internal static class ImportRequestFields
         }
     }
 
-    private static string UnknownFieldMessage(string name) => $"Unknown import field '{Truncate(name)}'.";
+    public static string UnknownFieldMessage(string name) => $"Unknown import field '{Truncate(name)}'.";
 
     private static string Truncate(string name) => name.Length <= MaxEchoedNameLength ? name : name[..MaxEchoedNameLength];
 }

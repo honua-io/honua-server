@@ -125,4 +125,29 @@ public sealed class UploadRequestHandlingTests : IAsyncLifetime
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest, body);
         ProblemDetail(body).Should().Contain($"'{namedField}'");
     }
+
+    [IntegrationTheory]
+    [InlineData("format", "CloudOptimizedGeoTiff")]
+    [InlineData("srid", "EPSG:4326")]
+    [InlineData("name", "second_name")]
+    [Endpoint("POST /api/v1/admin/import/raster")]
+    public async Task Raster_OptionNotUnderstood_IsRefusedNamingTheField(string field, string value)
+    {
+        using var form = new MultipartFormDataContent();
+        using var file = new ByteArrayContent(RasterImportEndpointTests.CreateMinimalGeoTiffBytes());
+        file.Headers.ContentDisposition = new ContentDispositionHeaderValue("form-data") { Name = "file", FileName = "options.tif" };
+        using var layerId = new StringContent("1");
+        using var name = new StringContent("raster_options");
+        using var option = new StringContent(value);
+        form.Add(file);
+        form.Add(layerId, "layerId");
+        form.Add(name, "name");
+        form.Add(option, field);
+
+        using var response = await new ImportClient(_fixture.Client).PostAsync(Raster, form);
+
+        var body = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest, body);
+        ProblemDetail(body).Should().Contain($"'{field}'");
+    }
 }
