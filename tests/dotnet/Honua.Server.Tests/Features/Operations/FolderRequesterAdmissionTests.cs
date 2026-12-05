@@ -21,6 +21,46 @@ namespace Honua.Server.Tests.Features.OperationsToolset;
 
 public sealed partial class FolderOperationIntegrationTests
 {
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/operations/{id}/submit")]
+    public async Task ServiceMove_MembershipChangesAfterAuthentication_DoesNotAcceptStaleAuthority()
+    {
+        var initial = await SnapshotAsync();
+        await ApplyAsync("folder.create", new() { ["name"] = "Destination", ["If-Match"] = initial.Etag });
+        var current = await SnapshotAsync();
+        var payload = new AdminApiOperationApprovalPayload
+        {
+            OperationId = "service.move",
+            ServiceName = "test",
+            TenantId = "public",
+            SchemaName = _fixture.CurrentSchema,
+            Parameters = new() { ["folderId"] = current.Graph.Folders.Single().Metadata.Id, ["If-Match"] = current.Etag }
+        };
+        _memberships.Current = new PrincipalMembership(true, ["admin", "service-owner"]);
+        await WithRequesterContextAsync(payload, async context =>
+        {
+            context.User.IsInRole("service-owner").Should().BeTrue();
+            var facet = current.Graph.Services.Last(service => service.Metadata.Name == "test");
+            (await FolderEndpoints.RequireServiceAccessAsync(context, facet)).Should().BeNull();
+            _memberships.Current = new PrincipalMembership(true, ["admin"]);
+            var result = await _fixture.Services.GetRequiredService<IOperationGateway>().CreateApprovalProposalAsync("stale-" + Guid.NewGuid().ToString("N"), new()
+            {
+                OperationId = payload.OperationId,
+                Kind = OperationClass.AdminConfigChange,
+                TenantId = payload.TenantId,
+                RequestedBy = CanonicalSecurityActor.Resolve(context.User)!.ActorId,
+                Plan = new OperationProposalPlan
+                {
+                    ExecutionPayload = JsonSerializer.Serialize(payload, AdminApiOperationApprovalJsonContext.Default.AdminApiOperationApprovalPayload)
+                }
+            });
+            result.Outcome.Should().Be(OperationGatewayOutcome.Blocked);
+            result.Message.Should().Be(FolderApprovalAuthorization.FreshProposalRequired);
+            result.ProposalId.Should().BeNull();
+        }, "folder-requester");
+        (await SnapshotAsync()).Etag.Should().Be(current.Etag);
+    }
+
     [IntegrationTheory]
     [Endpoint("POST /api/v1/operations/{id}/submit")]
     [InlineData("dry-run")]
