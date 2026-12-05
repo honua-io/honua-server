@@ -48,7 +48,7 @@ public sealed class GeoPackageExportJsonAttributeTests
             var count = await GeoPackageExportWriter.WriteAsync(path, Enumerate(feature),
                 [new ExportField("value", type, true)], ExportGeometryType.None,
                 4326, "EPSG:4326", null, CancellationToken.None);
-            count.Should().Be(1);
+            count.WrittenCount.Should().Be(1);
 
             await using var connection = new SqliteConnection(new SqliteConnectionStringBuilder
             {

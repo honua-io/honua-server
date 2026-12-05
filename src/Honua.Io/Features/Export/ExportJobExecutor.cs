@@ -276,9 +276,10 @@ internal sealed class ExportJobExecutor(
                 }
             case BuiltInExportFormat.GeoPackage:
                 {
-                    var writtenCount = await GeoPackageExportWriter.WriteAsync(
+                    var written = await GeoPackageExportWriter.WriteAsync(
                         $"{basePath}.gpkg", features, job.Fields, job.GeometryType, job.OutputSrid, srsName, srsWkt, cancellationToken).ConfigureAwait(false);
-                    return new ExportFileResult($"{basePath}.gpkg", writtenCount, []);
+                    written.OutOfRange.LogIfAny(logger, "GeoPackage");
+                    return new ExportFileResult($"{basePath}.gpkg", written.WrittenCount, []);
                 }
             case BuiltInExportFormat.GeoParquet:
                 {

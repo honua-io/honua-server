@@ -38,6 +38,21 @@ public sealed class FeatureQueryBuilderFlatGeobufTests
         result.WhereParameters.Should().Equal("name", "population", "active");
     }
 
+    [Theory]
+    [InlineData(false, false, "'GEOMETRYCOLLECTION EMPTY'::geometry")]
+    [InlineData(true, false, "'GEOMETRYCOLLECTION Z EMPTY'::geometry")]
+    [InlineData(true, true, "'GEOMETRYCOLLECTION ZM EMPTY'::geometry")]
+    public void BuildSelectGeobufQuery_RowWithoutGeometry_IsEncodedWithTheLayerDimensions(bool hasZ, bool hasM, string empty)
+    {
+        var queryBuilder = new FeatureQueryBuilder(
+            new DefaultObjectPoolProvider().Create(new FeatureStoreStringBuilderPooledObjectPolicy()), new GeometryProcessor());
+        var resource = CreateResource() with { Display = new MetadataV2ObjectDisplay { HasZ = hasZ, HasM = hasM } };
+
+        var result = queryBuilder.BuildSelectGeobufQuery(resource, layerId: 1, query: new FeatureQuery());
+
+        result.Sql.Should().Contain("SELECT ST_AsGeobuf(q, 'geometry') FROM (").And.Contain($", {empty}) AS geometry");
+    }
+
     [Fact]
     public void BuildSelectFlatGeobufQuery_WithOutFields_ProjectsRequestedAttributes()
     {
@@ -136,6 +151,47 @@ public sealed class FeatureQueryBuilderFlatGeobufTests
         var header = WriteHeader(Point(1, 2), line);
 
         header.GeometryType.Should().Be(FlatGeobuf.GeometryType.Unknown);
+    }
+
+    [Fact]
+    public void WriteFlatGeobuf_DatesOutsideTheFormatRange_LogsOneLineNamingEachFieldAndCount()
+    {
+        var resource = CreateResource(Field("opened", MetadataV2FieldType.DateTime), Field("closed", MetadataV2FieldType.Date));
+        var logger = new RecordingLogger();
+        Feature Row(long id, object opened, object closed)
+            => Feature.Create(id, null, ImmutableDictionary<string, object?>.Empty.Add("opened", opened).Add("closed", closed));
+
+        var payload = FlatGeobufFeatureWriter.Write(
+            [Row(1, "infinity", "-infinity"), Row(2, "10000-01-01 00:00:00+00", "2024-05-01"), Row(3, "2024-05-01T00:00:00Z", "2024-05-02")],
+            new FlatGeobufFeatureWriter.ExportOptions
+            {
+                Resource = resource,
+                Query = new FeatureQuery(),
+                ProjectedFields = resource.SchemaFields,
+                OutputSrid = 4326,
+                Logger = logger
+            },
+            CancellationToken.None);
+
+        FlatGeobuf.NTS.FeatureCollectionConversions.Deserialize(payload).Should().HaveCount(3);
+        logger.Messages.Should().ContainSingle().Which.Should().Contain("FlatGeobuf").And.EndWith("closed (1), opened (2)");
+    }
+
+    private sealed class RecordingLogger : Microsoft.Extensions.Logging.ILogger
+    {
+        public List<string> Messages { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(Microsoft.Extensions.Logging.LogLevel logLevel) => true;
+
+        public void Log<TState>(
+            Microsoft.Extensions.Logging.LogLevel logLevel,
+            Microsoft.Extensions.Logging.EventId eventId,
+            TState state,
+            Exception? exception,
+            Func<TState, Exception?, string> formatter)
+            => Messages.Add(formatter(state, exception));
     }
 
     private static FlatGeobuf.Header WriteHeader(params byte[]?[] geometries)

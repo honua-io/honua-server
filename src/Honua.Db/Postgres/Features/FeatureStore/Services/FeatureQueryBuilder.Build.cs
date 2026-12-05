@@ -429,7 +429,7 @@ internal sealed partial class FeatureQueryBuilder : IFeatureQueryBuilder
         FeatureQuery query,
         CoreGeometryStorageType geometryStorageType = CoreGeometryStorageType.Geometry)
     {
-        return BuildEncodedBinaryQuery("ST_AsGeobuf", includeIndex: false, resource, query, geometryStorageType);
+        return BuildEncodedBinaryQuery(GeobufGeometrySql.Encoder, includeIndex: false, resource, query, geometryStorageType);
     }
 
     public CoreParameterizedQuery BuildOptimizedSelectQuery(

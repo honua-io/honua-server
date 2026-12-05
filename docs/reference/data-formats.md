@@ -164,7 +164,7 @@ FeatureServer `outStatistics` (with or without `groupByFieldsForStatistics`), OG
 
 Every output serves a row whose geometry is NULL or empty (for example `POINT EMPTY`); the row is never dropped and never fails the response. An empty geometry is written the way the format writes a missing one: no geometry element in GML and KML, a null geometry in JSON, GeoJSON and gRPC, and a Null Shape record in Shapefile.
 
-The one exception is `f=geobuf`: the PostGIS encoder leaves out a row whose geometry is NULL, so a geobuf response carries only the rows that have a geometry (an empty geometry is kept).
+In `f=geobuf` a row whose geometry is NULL carries an empty geometry collection with the Layer's declared dimensions, so a 3D Layer keeps Z on every row and a 2D Layer stays 2D.
 
 ## Values a format has no type for
 
