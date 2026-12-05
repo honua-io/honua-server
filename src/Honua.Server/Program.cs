@@ -1927,6 +1927,7 @@ app.MapUserManagementEndpoints();
 app.MapRoleEndpoints();
 app.MapRlsPolicyEndpoints();
 app.MapFieldMaskPolicyEndpoints();
+app.MapRuntimeCorsEndpoints();
 
 // Enterprise identity provisioning + SSO (SCIM 2.0, SAML 2.0)
 app.MapScimEndpoints();

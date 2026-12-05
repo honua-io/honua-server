@@ -12,7 +12,8 @@ namespace Honua.Server.Features.Admin;
 
 internal static partial class AdminLayerAuthoringEndpoints
 {
-    private sealed class LayerConfigurationValidationException(string detail) : Exception
+    // An ArgumentException, so the service layer metadata endpoint answers it with 400 as well.
+    private sealed class LayerConfigurationValidationException(string detail) : ArgumentException(detail)
     {
         public string Detail { get; } = detail;
     }
@@ -84,13 +85,13 @@ internal static partial class AdminLayerAuthoringEndpoints
         return null;
     }
 
-    private static MetadataV2Object ApplyDisplay(MetadataV2Object resource, LayerDisplayUpdateRequest request)
+    internal static MetadataV2Object ApplyDisplay(MetadataV2Object resource, LayerDisplayUpdateRequest request)
     {
         var current = resource.Display ?? new();
         var display = current with
         {
-            MinScale = request.MinScale ?? current.MinScale,
-            MaxScale = request.MaxScale ?? current.MaxScale,
+            MinScale = request.ClearMinScale ? null : request.MinScale ?? current.MinScale,
+            MaxScale = request.ClearMaxScale ? null : request.MaxScale ?? current.MaxScale,
             DisplayField = request.DisplayField is null ? current.DisplayField : request.DisplayField.Trim(),
             DefaultVisibility = request.DefaultVisibility ?? current.DefaultVisibility,
             Queryable = request.Queryable ?? current.Queryable,
@@ -102,20 +103,45 @@ internal static partial class AdminLayerAuthoringEndpoints
             throw new LayerConfigurationValidationException("Scale denominators must be finite and nonnegative.");
         if (display.MinScale is > 0 && display.MaxScale is > 0 && display.MinScale < display.MaxScale)
             throw new LayerConfigurationValidationException("The minimum visible scale denominator must be at least the maximum visible denominator.");
-        if (!string.IsNullOrWhiteSpace(display.DisplayField))
+        display = display with
         {
-            var field = resource.SchemaFields.FirstOrDefault(candidate =>
-                string.Equals(candidate.Name, display.DisplayField, StringComparison.OrdinalIgnoreCase));
-            if (field is null)
-                throw new LayerConfigurationValidationException("The display field must name a declared field.");
-            display = display with { DisplayField = field.Name };
-        }
-        else if (request.DisplayField is not null)
-        {
-            display = display with { DisplayField = null };
-        }
-        return resource with { Display = display };
+            DisplayField = string.IsNullOrWhiteSpace(display.DisplayField)
+                ? null
+                : DeclaredFieldName(resource, display.DisplayField, "displayField")
+        };
+        var updated = resource with { Display = display };
+        return request.TimeInfo is { } timeInfo ? ApplyTimeInfo(updated, timeInfo) : updated;
     }
+
+    // An empty string clears a time field and an omitted one keeps it; clearing all three makes the layer non-temporal.
+    internal static MetadataV2Object ApplyTimeInfo(MetadataV2Object resource, UpdateTimeInfoRequest request)
+    {
+        string? Resolve(string role, string? requested, string? current) => requested switch
+        {
+            null => current,
+            "" => null,
+            _ => DeclaredFieldName(resource, requested.Trim(), role)
+        };
+        var current = resource.Temporal;
+        var start = Resolve("startTimeField", request.StartTimeField, current?.StartTimeField);
+        var end = Resolve("endTimeField", request.EndTimeField, current?.EndTimeField);
+        var trackId = Resolve("trackIdField", request.TrackIdField, current?.TrackIdField);
+        var temporal = start is null && end is null && trackId is null
+            ? null
+            : new MetadataV2ObjectTemporal
+            {
+                StartTimeField = start,
+                EndTimeField = end,
+                TrackIdField = trackId,
+                Extent = current?.Extent
+            };
+        return resource with { Temporal = temporal };
+    }
+
+    private static string DeclaredFieldName(MetadataV2Object resource, string name, string role)
+        => resource.SchemaFields.FirstOrDefault(candidate =>
+                string.Equals(candidate.Name, name, StringComparison.OrdinalIgnoreCase))?.Name
+            ?? throw new LayerConfigurationValidationException($"{role} '{name}' is not declared on the layer.");
 
     private static MetadataV2Object ApplySpatial(MetadataV2Object resource, LayerSpatialUpdateRequest request)
     {
@@ -156,6 +182,7 @@ internal static partial class AdminLayerAuthoringEndpoints
     private static IResult DisplayResponse(int storageLayerId, MetadataV2Object resource)
     {
         var display = resource.Display ?? new();
+        var temporal = resource.Temporal;
         return Results.Json(ApiResponse<LayerDisplayResponse>.CreateSuccess(new()
         {
             StorageLayerId = storageLayerId,
@@ -165,7 +192,13 @@ internal static partial class AdminLayerAuthoringEndpoints
             DisplayField = display.DisplayField,
             Queryable = display.Queryable,
             HasZ = display.HasZ,
-            HasM = display.HasM
+            HasM = display.HasM,
+            TimeInfo = temporal is not null ? new TimeInfoResponse
+            {
+                StartTimeField = temporal.StartTimeField,
+                EndTimeField = temporal.EndTimeField,
+                TrackIdField = temporal.TrackIdField,
+            } : null
         }), LayerDisplaySpatialJsonContext.Default.ApiResponseLayerDisplayResponse);
     }
 

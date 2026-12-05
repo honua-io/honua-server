@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.ControlPlane;
+using Honua.Core.Features.Admin.Abstractions;
 using Honua.Core.Features.Identity.Abstractions;
 using Honua.Core.Features.Operations.Abstractions;
 using Honua.Core.Features.Metadata.Abstractions;
@@ -48,6 +49,10 @@ internal static class PostgresConfigurationStoreRegistration
         services.RemoveAll<IRateLimitPolicyStore>();
         services.AddSingleton<IRateLimitPolicyStore>(provider => HasDatabase(provider)
             ? provider.GetRequiredService<PostgresRateLimitPolicyStore>() : new InMemoryRateLimitPolicyStore());
+        services.TryAddSingleton<PostgresRuntimeCorsSettingsStore>();
+        services.RemoveAll<IRuntimeCorsSettingsStore>();
+        services.AddSingleton<IRuntimeCorsSettingsStore>(provider => HasDatabase(provider)
+            ? provider.GetRequiredService<PostgresRuntimeCorsSettingsStore>() : new InMemoryRuntimeCorsSettingsStore());
         services.RemoveAll<IClientCertificateTrustStore>();
         services.AddSingleton<IClientCertificateTrustStore>(provider => HasDatabase(provider)
             ? provider.GetRequiredService<PostgresClientCertificateTrustStore>()

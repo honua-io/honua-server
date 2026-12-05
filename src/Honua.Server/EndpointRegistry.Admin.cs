@@ -243,6 +243,9 @@ public static partial class EndpointRegistry
         new("DELETE", "/api/v1/admin/users/{id}"),
         new("GET", "/api/v1/admin/users/{id}/effective-permissions"),
 
+        new("GET", "/api/v1/admin/security/cors"),
+        new("PUT", "/api/v1/admin/security/cors"),
+
         // v1 admin role management endpoints
         new("GET", "/api/v1/admin/roles"),
         new("POST", "/api/v1/admin/roles"),
