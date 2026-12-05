@@ -40,10 +40,14 @@ internal sealed class AdminAuthSessionAuthenticationHandler(
             return AuthenticateResult.NoResult();
         }
 
+        if (!await IsLocalSessionValidAsync(session, sessionId).ConfigureAwait(false))
+        {
+            return AuthenticateResult.Fail("The local user session is no longer valid.");
+        }
+
         try
         {
-            var principal = AdminAuthClaimsProjector.CreatePrincipal(session.Claims, Scheme.Name,
-                session.Origin == AdminAuthSessionOrigin.Builtin ? "admin" : "oidc");
+            var principal = AdminAuthClaimsProjector.CreatePrincipal(session.Claims, Scheme.Name, ResolveAuthType(session.Origin));
             Context.Features.Set(LiveStreamCredentialFeature.ForSecret("AdminSession", sessionId, session.ExpiresAt));
             return AuthenticateResult.Success(new AuthenticationTicket(principal, Scheme.Name));
         }
@@ -77,6 +81,33 @@ internal sealed class AdminAuthSessionAuthenticationHandler(
         Response.StatusCode = StatusCodes.Status401Unauthorized;
         return Task.CompletedTask;
     }
+
+    private async Task<bool> IsLocalSessionValidAsync(AdminAuthAuthenticatedSession session, string sessionId)
+    {
+        if (session.Origin != AdminAuthSessionOrigin.Local || session.LocalCredential is not { } localBinding)
+        {
+            return true;
+        }
+
+        var localUser = await LocalCredentialRevalidator
+            .ValidateAsync(Context.RequestServices, localBinding, Context.RequestAborted)
+            .ConfigureAwait(false);
+        if (localUser is not null)
+        {
+            return true;
+        }
+
+        await _sessionStore.RemoveAuthenticatedSessionAsync(sessionId, Context.RequestAborted).ConfigureAwait(false);
+        DeleteSessionCookie();
+        return false;
+    }
+
+    private static string ResolveAuthType(AdminAuthSessionOrigin origin) => origin switch
+    {
+        AdminAuthSessionOrigin.Builtin => "admin",
+        AdminAuthSessionOrigin.Local => "local",
+        _ => "oidc"
+    };
 
     private void DeleteSessionCookie()
     {

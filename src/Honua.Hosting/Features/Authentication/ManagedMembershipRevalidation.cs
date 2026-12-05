@@ -36,8 +36,11 @@ internal static class ManagedMembershipRevalidation
             return principal;
         }
 
-        var issuer = CanonicalSecurityActor.FindStampedValue(principal, OwnerIdentityScope.SubjectIssuerClaim)
-            ?? identity.FindFirst("iss")?.Value;
+        var isLocal = string.Equals(authType, "local", StringComparison.Ordinal);
+        var issuer = isLocal
+            ? null
+            : CanonicalSecurityActor.FindStampedValue(principal, OwnerIdentityScope.SubjectIssuerClaim)
+                ?? identity.FindFirst("iss")?.Value;
 
         PrincipalMembership? membership;
         try
@@ -53,7 +56,7 @@ internal static class ManagedMembershipRevalidation
 
         if (membership is null)
         {
-            return principal;
+            return isLocal ? Unauthenticated(identity) : principal;
         }
 
         if (!membership.IsActive)

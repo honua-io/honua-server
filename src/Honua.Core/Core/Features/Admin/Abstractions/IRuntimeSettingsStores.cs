@@ -3,12 +3,29 @@
 
 namespace Honua.Core.Features.Admin.Abstractions;
 
-public sealed record RuntimeCorsSettingsRecord(
-    IReadOnlyList<string> AllowedOrigins,
-    bool AllowCredentials,
-    int PreflightMaxAgeMinutes,
-    DateTimeOffset? UpdatedAt,
-    string? UpdatedBy);
+public sealed record RuntimeCorsSettingsRecord
+{
+    public required IReadOnlyList<string> AllowedOrigins { get; init; }
+
+    public required bool AllowCredentials { get; init; }
+
+    public required int PreflightMaxAgeMinutes { get; init; }
+
+    public DateTimeOffset? UpdatedAt { get; init; }
+
+    public string? UpdatedBy { get; init; }
+}
+
+public sealed record RuntimeCorsSettingsUpdate
+{
+    public required IReadOnlyList<string> AllowedOrigins { get; init; }
+
+    public required bool AllowCredentials { get; init; }
+
+    public required int PreflightMaxAgeMinutes { get; init; }
+
+    public string? UpdatedBy { get; init; }
+}
 
 public interface IRuntimeCorsSettingsStore
 {
@@ -17,31 +34,44 @@ public interface IRuntimeCorsSettingsStore
     Task<RuntimeCorsSettingsRecord?> GetAsync(CancellationToken cancellationToken = default);
 
     Task<RuntimeCorsSettingsRecord> SaveAsync(
-        IReadOnlyList<string> allowedOrigins,
-        bool allowCredentials,
-        int preflightMaxAgeMinutes,
-        string? updatedBy,
+        RuntimeCorsSettingsUpdate update,
         CancellationToken cancellationToken = default);
 }
 
-public sealed record RuntimeServerSettingsRecord(
-    bool PublicCatalogEnabled,
-    int DefaultMaxRecordCount,
-    string? DefaultBasemapUrl,
-    string? MapboxToken,
-    DateTimeOffset? UpdatedAt,
-    string? UpdatedBy);
+public sealed record RuntimeServerSettingsRecord
+{
+    public required bool PublicCatalogEnabled { get; init; }
+
+    public required int DefaultMaxRecordCount { get; init; }
+
+    public string? DefaultBasemapUrl { get; init; }
+
+    public string? MapboxToken { get; init; }
+
+    public DateTimeOffset? UpdatedAt { get; init; }
+
+    public string? UpdatedBy { get; init; }
+}
+
+public sealed record RuntimeServerSettingsUpdate
+{
+    public required bool PublicCatalogEnabled { get; init; }
+
+    public required int DefaultMaxRecordCount { get; init; }
+
+    public string? DefaultBasemapUrl { get; init; }
+
+    public string? MapboxToken { get; init; }
+
+    public string? UpdatedBy { get; init; }
+}
 
 public interface IRuntimeServerSettingsStore
 {
     Task<RuntimeServerSettingsRecord?> GetAsync(CancellationToken cancellationToken = default);
 
     Task<RuntimeServerSettingsRecord> SaveAsync(
-        bool publicCatalogEnabled,
-        int defaultMaxRecordCount,
-        string? defaultBasemapUrl,
-        string? mapboxToken,
-        string? updatedBy,
+        RuntimeServerSettingsUpdate update,
         CancellationToken cancellationToken = default);
 }
 

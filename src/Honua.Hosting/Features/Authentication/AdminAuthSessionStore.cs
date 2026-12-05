@@ -237,7 +237,8 @@ internal enum AdminAuthSessionOrigin
 {
     Unknown,
     InteractiveOidc,
-    Builtin
+    Builtin,
+    Local
 }
 
 internal abstract class AdminAuthSessionState
@@ -267,6 +268,8 @@ internal sealed class AdminAuthAuthenticatedSession : AdminAuthSessionState
     public required string AccessToken { get; init; }
 
     public string? IdToken { get; init; }
+
+    public LocalCredentialBinding? LocalCredential { get; init; }
 
     public required AdminAuthSessionClaim[] Claims { get; init; }
 }

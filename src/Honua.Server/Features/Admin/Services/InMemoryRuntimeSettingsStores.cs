@@ -15,19 +15,18 @@ internal sealed class InMemoryRuntimeCorsSettingsStore : IRuntimeCorsSettingsSto
         => Task.FromResult(_current);
 
     public Task<RuntimeCorsSettingsRecord> SaveAsync(
-        IReadOnlyList<string> allowedOrigins,
-        bool allowCredentials,
-        int preflightMaxAgeMinutes,
-        string? updatedBy,
+        RuntimeCorsSettingsUpdate update,
         CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(allowedOrigins);
-        var record = new RuntimeCorsSettingsRecord(
-            allowedOrigins.ToArray(),
-            allowCredentials,
-            preflightMaxAgeMinutes,
-            DateTimeOffset.UtcNow,
-            updatedBy);
+        ArgumentNullException.ThrowIfNull(update);
+        var record = new RuntimeCorsSettingsRecord
+        {
+            AllowedOrigins = update.AllowedOrigins.ToArray(),
+            AllowCredentials = update.AllowCredentials,
+            PreflightMaxAgeMinutes = update.PreflightMaxAgeMinutes,
+            UpdatedAt = DateTimeOffset.UtcNow,
+            UpdatedBy = update.UpdatedBy,
+        };
         _current = record;
         return Task.FromResult(record);
     }
@@ -41,20 +40,19 @@ internal sealed class InMemoryRuntimeServerSettingsStore : IRuntimeServerSetting
         => Task.FromResult(_current);
 
     public Task<RuntimeServerSettingsRecord> SaveAsync(
-        bool publicCatalogEnabled,
-        int defaultMaxRecordCount,
-        string? defaultBasemapUrl,
-        string? mapboxToken,
-        string? updatedBy,
+        RuntimeServerSettingsUpdate update,
         CancellationToken cancellationToken = default)
     {
-        var record = new RuntimeServerSettingsRecord(
-            publicCatalogEnabled,
-            defaultMaxRecordCount,
-            defaultBasemapUrl,
-            mapboxToken,
-            DateTimeOffset.UtcNow,
-            updatedBy);
+        ArgumentNullException.ThrowIfNull(update);
+        var record = new RuntimeServerSettingsRecord
+        {
+            PublicCatalogEnabled = update.PublicCatalogEnabled,
+            DefaultMaxRecordCount = update.DefaultMaxRecordCount,
+            DefaultBasemapUrl = update.DefaultBasemapUrl,
+            MapboxToken = update.MapboxToken,
+            UpdatedAt = DateTimeOffset.UtcNow,
+            UpdatedBy = update.UpdatedBy,
+        };
         _current = record;
         return Task.FromResult(record);
     }

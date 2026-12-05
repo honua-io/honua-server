@@ -47,6 +47,7 @@ internal static class ControlPlaneIamDefaults
         services.TryAddSingleton<IRoleStore, InMemoryRoleStore>();
         services.TryAddSingleton<Honua.Core.Features.Admin.Abstractions.IRuntimeCorsSettingsStore, InMemoryRuntimeCorsSettingsStore>();
         services.TryAddSingleton<Honua.Core.Features.Admin.Abstractions.IRuntimeServerSettingsStore, InMemoryRuntimeServerSettingsStore>();
+        services.AddHostedService<Honua.Server.Features.Admin.RuntimeServerSettingsStartupHydrator>();
 
         return services;
     }
