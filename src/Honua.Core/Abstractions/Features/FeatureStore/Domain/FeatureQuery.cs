@@ -37,6 +37,9 @@ public readonly record struct FeatureQuery
 
     public bool ExcludeAttributes { get; init; }
 
+    // A JSON field's top-level number reads back as its stored JSON value, not a rounded long or double.
+    public ImmutableArray<string>? JsonFields { get; init; }
+
     public SpatialFilter? SpatialFilter { get; init; }
 
     public MetadataV2GeometryType? GeometryType { get; init; }
@@ -97,6 +100,15 @@ public readonly record struct FeatureQuery
 
     // A null version must run the non-versioned base query.
     public VersionContext? VersionContext { get; init; }
+
+    public static ImmutableArray<string>? JsonFieldsOf(IReadOnlyList<MetadataV2Field> fields)
+    {
+        ArgumentNullException.ThrowIfNull(fields);
+        var jsonFields = fields.Where(static field => field.Type == MetadataV2FieldType.Json)
+            .Select(static field => field.Name)
+            .ToImmutableArray();
+        return jsonFields.IsEmpty ? null : jsonFields;
+    }
 
     public static FeatureQuery WithWhere(string where)
         => new() { Where = where };

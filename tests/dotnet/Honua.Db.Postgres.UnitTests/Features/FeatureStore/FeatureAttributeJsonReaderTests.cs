@@ -116,6 +116,23 @@ public sealed class FeatureAttributeJsonReaderTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public void ReadInto_JsonFieldNumbers_KeepTheirStoredJsonValue()
+    {
+        var attributes = new Dictionary<string, object?>();
+        var jsonFields = FeatureAttributeJsonReader.ToFieldSet(["doc", "ratio"]);
+
+        FeatureAttributeJsonReader.ReadInto(
+            """{"doc":12345678901234567890.5,"ratio":1.10,"amount":1.10,"label":"x"}""",
+            attributes,
+            new FeatureAttributeReadOptions(null, jsonFields));
+
+        attributes["doc"].Should().BeOfType<JsonElement>().Which.GetRawText().Should().Be("12345678901234567890.5");
+        attributes["ratio"].Should().BeOfType<JsonElement>().Which.GetRawText().Should().Be("1.10");
+        attributes["amount"].Should().Be(1.1d);
+        attributes["label"].Should().Be("x");
+    }
+
+    [Fact]
     public void ReadInto_NestedValues_RemainUsableAfterDocumentIsDisposed()
     {
         var attributes = new Dictionary<string, object?>();
@@ -176,8 +193,8 @@ public sealed class FeatureAttributeJsonReaderTests(ITestOutputHelper output)
         var first = new Dictionary<string, object?>();
         var second = new Dictionary<string, object?>();
 
-        FeatureAttributeJsonReader.ReadInto("""{"name":"a","category":"x","population":1}""", first, names);
-        FeatureAttributeJsonReader.ReadInto("""{"name":"b","category":"y","population":2}""", second, names);
+        FeatureAttributeJsonReader.ReadInto("""{"name":"a","category":"x","population":1}""", first, new FeatureAttributeReadOptions(names, null));
+        FeatureAttributeJsonReader.ReadInto("""{"name":"b","category":"y","population":2}""", second, new FeatureAttributeReadOptions(names, null));
 
         second.Should().Equal(new Dictionary<string, object?> { ["name"] = "b", ["category"] = "y", ["population"] = 2L });
         foreach (var key in second.Keys)
@@ -196,11 +213,11 @@ public sealed class FeatureAttributeJsonReaderTests(ITestOutputHelper output)
     {
         var names = new FeatureAttributeNameCache();
         var warmup = new Dictionary<string, object?>();
-        FeatureAttributeJsonReader.ReadInto(firstRow, warmup, names);
+        FeatureAttributeJsonReader.ReadInto(firstRow, warmup, new FeatureAttributeReadOptions(names, null));
 
         var cached = new Dictionary<string, object?>();
         var uncached = new Dictionary<string, object?>();
-        FeatureAttributeJsonReader.ReadInto(secondRow, cached, names);
+        FeatureAttributeJsonReader.ReadInto(secondRow, cached, new FeatureAttributeReadOptions(names, null));
         FeatureAttributeJsonReader.ReadInto(secondRow, uncached);
 
         cached.Should().Equal(uncached);
@@ -214,8 +231,8 @@ public sealed class FeatureAttributeJsonReaderTests(ITestOutputHelper output)
         var cached = new Dictionary<string, object?>();
         var uncached = new Dictionary<string, object?>();
 
-        FeatureAttributeJsonReader.ReadInto(json, new Dictionary<string, object?>(), names);
-        FeatureAttributeJsonReader.ReadInto(json, cached, names);
+        FeatureAttributeJsonReader.ReadInto(json, new Dictionary<string, object?>(), new FeatureAttributeReadOptions(names, null));
+        FeatureAttributeJsonReader.ReadInto(json, cached, new FeatureAttributeReadOptions(names, null));
         FeatureAttributeJsonReader.ReadInto(json, uncached);
 
         cached.Should().HaveCount(40).And.Equal(uncached);
@@ -233,7 +250,7 @@ public sealed class FeatureAttributeJsonReaderTests(ITestOutputHelper output)
             var before = GC.GetAllocatedBytesForCurrentThread();
             for (var iteration = 0; iteration < 1000; iteration++)
             {
-                FeatureAttributeJsonReader.ReadInto(document.RootElement, destination, names);
+                FeatureAttributeJsonReader.ReadInto(document.RootElement, destination, new FeatureAttributeReadOptions(names, null));
                 destination.Clear();
             }
 
