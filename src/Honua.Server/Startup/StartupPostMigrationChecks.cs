@@ -95,28 +95,15 @@ internal static class StartupPostMigrationChecks
             return true;
         }
 
-        await using var startupScope = app.Services.CreateAsyncScope();
-        if (startupScope.ServiceProvider.GetService<ISecureConnectionRegistry>() is not { } registry)
-        {
-            return true;
-        }
-
         try
         {
-            var refusal = await StoredConnectionKeyCheck.FindRefusalAsync(
-                registry, startupScope.ServiceProvider.GetService<IConnectionEncryptionService>).ConfigureAwait(false);
-            if (refusal is null)
+            if (await FindStoredConnectionRefusalAsync(app.Services).ConfigureAwait(false) is not { } refusal)
             {
                 return true;
             }
 
             await GatedBootShutdown.StopRefusedHostAsync(app, refusal).ConfigureAwait(false);
             return false;
-        }
-        catch (PostgresException ex) when (string.Equals(ex.SqlState, "42P01", StringComparison.Ordinal))
-        {
-            // The connection table is created by a migration this host does not own yet: nothing is stored.
-            return true;
         }
         catch (Exception ex) when (ex is not OutOfMemoryException and not InvalidOperationException)
         {
@@ -127,6 +114,26 @@ internal static class StartupPostMigrationChecks
             }
 
             throw;
+        }
+    }
+
+    private static async Task<string?> FindStoredConnectionRefusalAsync(IServiceProvider services)
+    {
+        await using var startupScope = services.CreateAsyncScope();
+        if (startupScope.ServiceProvider.GetService<ISecureConnectionRegistry>() is not { } registry)
+        {
+            return null;
+        }
+
+        try
+        {
+            return await StoredConnectionKeyCheck.FindRefusalAsync(
+                registry, startupScope.ServiceProvider.GetService<IConnectionEncryptionService>).ConfigureAwait(false);
+        }
+        catch (PostgresException ex) when (string.Equals(ex.SqlState, "42P01", StringComparison.Ordinal))
+        {
+            // The connection table is created by a migration this host does not own yet: nothing is stored.
+            return null;
         }
     }
 
