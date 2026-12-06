@@ -77,6 +77,39 @@ public sealed class PostgresOpsNotificationStoreTests(DatabaseFixtureAdapter dat
     }
 
     [IntegrationTest]
+    public async Task Acknowledge_SilencesTheEpisodeUntilItEscalatesOrReopens()
+    {
+        await using var harness = await CreateHarnessAsync();
+        var store = harness.CreateNotificationStore();
+        var now = DateTimeOffset.UtcNow;
+        await store.ObserveAsync(new("finding", "subject", OpsFindingSeverity.Warning), now);
+
+        (await store.AcknowledgeFindingAsync(new("subject", "admin", now))).Should().BeTrue();
+
+        (await store.ListDueAsync(now.AddDays(2), 100)).Should().BeEmpty();
+        var episode = (await store.ReadOpenFindingEpisodesAsync(["subject", "other"]))["subject"];
+        episode.FirstSeenAt.Should().BeCloseTo(now, TimeSpan.FromMilliseconds(1));
+        episode.AcknowledgedBy.Should().Be("admin");
+        await store.ObserveAsync(new("finding", "subject", OpsFindingSeverity.Warning), now.AddMinutes(5));
+        (await store.ListDueAsync(now.AddDays(2), 100)).Should().BeEmpty();
+
+        await store.ObserveAsync(new("finding", "subject", OpsFindingSeverity.Critical), now.AddMinutes(10));
+
+        (await store.ListDueAsync(now.AddMinutes(10), 100)).Should().ContainSingle();
+        (await store.ReadOpenFindingEpisodesAsync(["subject"]))["subject"].AcknowledgedAt.Should().BeNull();
+    }
+
+    [IntegrationTest]
+    public async Task Acknowledge_WithoutAnOpenEpisode_ChangesNothing()
+    {
+        await using var harness = await CreateHarnessAsync();
+        var store = harness.CreateNotificationStore();
+
+        (await store.AcknowledgeFindingAsync(new("missing", "admin", DateTimeOffset.UtcNow))).Should().BeFalse();
+        (await store.ReadOpenFindingEpisodesAsync(["missing"])).Should().BeEmpty();
+    }
+
+    [IntegrationTest]
     public async Task Observe_ReopenBeforeAnyNoticeAdvanced_KeepsTheSameNoticeIdentity()
     {
         await using var harness = await CreateHarnessAsync();

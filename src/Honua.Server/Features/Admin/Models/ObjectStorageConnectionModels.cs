@@ -11,11 +11,14 @@ public sealed class ObjectStorageSetupResponse
 
     public required string RoleNamePrefix { get; init; }
 
-    // The identity the role's trust policy must name; absent when the operator has not configured it.
+    // The principal the honua-connection-* role must trust; null when this server does not know it.
     public string? TrustedPrincipalArn { get; init; }
 
-    // Value of the role's honua-installation tag; absent when the operator has not configured it.
+    // The value of the role's required honua-installation tag; null when this server does not know it.
     public string? InstallationId { get; init; }
+
+    // One sentence per value above that this server does not know, saying where to find it.
+    public IReadOnlyList<string> UnknownValueNotes { get; init; } = [];
 }
 
 public sealed class ObjectStorageConnectionCreatedResponse

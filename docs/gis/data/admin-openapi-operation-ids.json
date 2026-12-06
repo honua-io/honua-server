@@ -57,6 +57,12 @@
       "path": "/observability/alerts/{eventId}/acknowledge"
     },
     {
+      "operationId": "acknowledgeOpsFinding",
+      "catalogOperationId": null,
+      "method": "POST",
+      "path": "/observability/findings/{findingId}/acknowledge"
+    },
+    {
       "operationId": "activateGpProcessRelease",
       "catalogOperationId": null,
       "method": "POST",

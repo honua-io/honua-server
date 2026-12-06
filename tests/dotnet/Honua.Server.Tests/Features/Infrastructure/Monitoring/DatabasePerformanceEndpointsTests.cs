@@ -213,7 +213,8 @@ public class DatabasePerformanceEndpointsTests : IClassFixture<WebAppFixture>
             windowAfterErrors += protocol.ErrorCount;
         }
 
-        var expectedErrorRate = windowAfterRequests > 0
+        var minSamples = scope.ServiceProvider.GetRequiredService<IOptionsMonitor<OpsFindingsOptions>>().CurrentValue.ServingLatencyMinSampleCount;
+        var expectedErrorRate = windowAfterRequests >= minSamples
             ? (double)windowAfterErrors / windowAfterRequests
             : 0.0;
 

@@ -208,7 +208,7 @@ public sealed class AgentToolCallReplayAuthorityTests
             };
 
             await new AgentToolCallReplayAuthority(services, proposer).EnsurePermittedAsync(
-                new ApprovedToolCall(new ImportTool(sourceJobId), "{}", "proposal-1"), CancellationToken.None);
+                new ApprovedToolCall(new ImportTool(sourceJobId), "{}", new OperationApprovalCoverage("proposal-1", "opinst-1", "plan-hash")), CancellationToken.None);
         }
     }
 

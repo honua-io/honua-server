@@ -110,6 +110,30 @@ public sealed class ProductionHealthMetricsTests
             .And.NotContain(alert => alert.StartsWith("Low cache hit ratio", StringComparison.Ordinal));
     }
 
+    [UnitTheory]
+    [InlineData(10, 1, 0.0)]
+    [InlineData(19, 19, 0.0)]
+    [InlineData(20, 2, 0.1)]
+    [InlineData(0, 0, 0.0)]
+    public void WindowedErrorRate_JudgesOnlyAfterTheMinimumSample(long requests, long errors, double expected)
+    {
+        ProductionMetricsCollector.WindowedErrorRate(requests, errors, new OpsFindingsOptions().ServingLatencyMinSampleCount)
+            .Should().BeApproximately(expected, 0.000001);
+    }
+
+    [UnitTheory]
+    [InlineData(1_500, 8_000, "low")]
+    [InlineData(1_500, 2_000, "high")]
+    [InlineData(1_900, 2_000, "critical")]
+    [InlineData(3_000, 16_000, "low")]
+    [InlineData(500, 0, "low")]
+    public void MemoryPressureLevel_IsRelativeToTheMemoryLimit(long usedMb, long limitMb, string expected)
+    {
+        const long Mb = 1024 * 1024;
+
+        ProductionMetricsCollector.ClassifyMemoryPressure(usedMb * Mb, limitMb * Mb).Should().Be(expected);
+    }
+
     private static ProductionHealthMetrics CreateHealthyMetrics()
     {
         return new ProductionHealthMetrics

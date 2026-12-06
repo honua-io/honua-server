@@ -6,6 +6,7 @@ using System.Data.Common;
 using Honua.Core.Configuration;
 using Honua.Core.Features.Capabilities;
 using Honua.Core.Features.Infrastructure.Domain;
+using Honua.FileStorage;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.RateLimiting;
@@ -37,6 +38,10 @@ internal static class ConfigurationValidationService
 
         var deploymentMode = ResolveDeploymentMode(configuration, errors);
         ValidateDeploymentDependencies(configuration, deploymentMode, errors);
+        if (!isRelaxedEnvironment)
+        {
+            ValidateLocalStorageDurability(configuration, errors);
+        }
 
         // Check feature flags and log their status
         LogFeatureStatus(configuration, logger, "HONUA_SKIP_MIGRATIONS", "Skip migrations");
@@ -207,6 +212,23 @@ internal static class ConfigurationValidationService
         }
 
         ValidateFileStorageConfiguration(configuration, provider, errors);
+    }
+
+    private static void ValidateLocalStorageDurability(IConfiguration configuration, List<string> errors)
+    {
+        var providerName = configuration.GetValue<string>(CloudStorageProviderSetting.ConfigurationKey)
+            ?? Environment.GetEnvironmentVariable(CloudStorageProviderSetting.EnvironmentVariable);
+        if (ResolveStorageProvider(providerName, []) != CloudStorageProvider.Local)
+        {
+            return;
+        }
+
+        var basePath = configuration.GetValue<string>("FileStorage:LocalStorage:BasePath");
+        basePath = string.IsNullOrWhiteSpace(basePath) ? Directory.GetCurrentDirectory() : basePath;
+        if (LocalStorageDurability.IsTemporary(basePath))
+        {
+            errors.Add(LocalStorageDurability.TemporaryPathRefusal(basePath));
+        }
     }
 
     private static CloudStorageProvider ResolveStorageProvider(string? providerName, List<string> errors)

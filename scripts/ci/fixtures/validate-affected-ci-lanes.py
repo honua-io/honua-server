@@ -193,7 +193,6 @@ class AffectedLaneTests(unittest.TestCase):
             'scripts/ci/fixtures/import-export-fidelity-baseline.json',
             'scripts/ci/run-import-export-fidelity-proof.py',
             'scripts/ci/decode-vector-export-proof.py',
-            'scripts/ci/prepull-pr-gate-proof-images.sh',
         ]:
             with self.subTest(runtime_input=path):
                 self.assertTrue(MODULE.select([path])['runtime'])

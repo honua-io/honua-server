@@ -241,7 +241,10 @@ internal sealed class PublishResultTool : IMcpApprovedReplayTool, IMcpInputRequi
                 new InvalidOperationException("The operations toolset is unavailable (no IOperationInvoker is registered in this composition)."));
         }
 
-        var context = PublishServiceTool.PolicyContext(httpContext, submission.AuthorizationOutcome);
+        var context = PublishServiceTool.PolicyContext(httpContext, submission.AuthorizationOutcome) with
+        {
+            CoveringApproval = McpApprovedToolCall.ReplayedApproval(httpContext),
+        };
         var handle = await invoker.SubmitAsync(submission.Request, context, cancellationToken).ConfigureAwait(false);
         return ApprovalContinuation.TryRequest(httpContext, handle)
             ?? PublishResponse(handle, submission.Result.SourceJobId, submission.Result.ArtifactId);

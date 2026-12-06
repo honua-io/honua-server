@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.ControlPlane;
 using Honua.Core.Features.Observability.Domain;
 
 namespace Honua.Infrastructure.Monitoring;
@@ -9,7 +10,10 @@ internal static class OpsFindingResponseMapper
 {
     public static OpsFindingView Map(OpsFinding finding) => Map(finding, posture: null);
 
-    public static OpsFindingView Map(OpsFinding finding, EvidencePosture? posture)
+    public static OpsFindingView Map(OpsFinding finding, EvidencePosture? posture) => Map(finding, posture, episode: null);
+
+    // An open reminder episode carries when the problem was first seen and whether an administrator acknowledged it.
+    public static OpsFindingView Map(OpsFinding finding, EvidencePosture? posture, OpsFindingEpisode? episode)
     {
         ArgumentNullException.ThrowIfNull(finding);
 
@@ -23,7 +27,9 @@ internal static class OpsFindingResponseMapper
             Severity = finding.Severity.ToString(),
             Title = finding.Title,
             Explanation = finding.Explanation,
-            DetectedAt = finding.DetectedAt,
+            DetectedAt = episode is not null && episode.FirstSeenAt < finding.DetectedAt ? episode.FirstSeenAt : finding.DetectedAt,
+            AcknowledgedAt = episode?.AcknowledgedAt,
+            AcknowledgedBy = episode?.AcknowledgedBy,
             Subject = new OpsFindingSubjectView
             {
                 TargetId = finding.Subject.TargetId,
