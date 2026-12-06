@@ -389,14 +389,14 @@ internal sealed partial class StreamingGeoJsonReader
             }
             else if (reader.CurrentDepth == 1)
             {
-                ReadRootMember(ref reader, validation);
+                ReadRootMember(reader, validation);
             }
         }
         state = reader.CurrentState;
         return checked((int)reader.BytesConsumed);
     }
 
-    private static void ReadRootMember(ref Utf8JsonReader reader, ValidationState validation)
+    private static void ReadRootMember(Utf8JsonReader reader, ValidationState validation)
     {
         if (reader.TokenType == JsonTokenType.PropertyName)
         {
