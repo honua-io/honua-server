@@ -86,14 +86,17 @@ public sealed partial class JobExecutionServiceTests
     }
 
     [UnitTheory]
-    [InlineData(2, ExecutionJobStatus.Failed)]
-    [InlineData(0, ExecutionJobStatus.Queued)]
+    [InlineData(2, 1, ExecutionJobStatus.Failed)]
+    [InlineData(0, 1, ExecutionJobStatus.Queued)]
+    [InlineData(2, 0, ExecutionJobStatus.Queued)]
     public async Task StopAsync_ProviderStoppedWorker_FailsAJobOlderThanItsMaxDurationInsteadOfHandingItBack(
-        int ageHours, ExecutionJobStatus expected)
+        int ageHours, int earlierAttempts, ExecutionJobStatus expected)
     {
         var store = new InMemoryExecutionJobStore();
         var queue = new KindAwareJobQueue(store);
         await queue.AddQueuedAsync("import-1", ExecutionJobKind.FileImport, TimeSpan.FromHours(ageHours));
+        var queued = (await store.GetAsync("import-1"))!;
+        await store.SetAsync(queued with { AttemptCount = earlierAttempts });
         var import = new SignallingExecutor(ExecutionJobKind.FileImport, holdUntilReleased: true);
         var service = CreateClaimLoopService(queue, [import]);
         service.RequeueOnShutdown = true;

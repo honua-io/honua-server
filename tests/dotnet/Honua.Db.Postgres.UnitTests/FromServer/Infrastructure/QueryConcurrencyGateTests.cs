@@ -497,6 +497,27 @@ public sealed class QueryConcurrencyGateTests
 
     [UnitTest]
     [Operation(Operations.TestInfrastructure)]
+    public void TrySetLimit_AdaptiveGateAfterTheTuneDuration_RestoresThePreTuneTarget()
+    {
+        var clock = new ManualTimeProvider();
+        using var gate = new QueryConcurrencyGate(new ConnectionLimits
+        {
+            MaxConcurrentQueries = 20,
+            AdaptiveConcurrencyEnabled = true,
+            AdaptiveConcurrencyMinQueries = 5,
+            AdaptiveConcurrencyMaxQueries = 20,
+            AdaptiveConcurrencyInitialQueries = 15,
+        }, clock);
+
+        gate.TrySetLimit(8, out _).Should().BeTrue();
+        gate.TrySetLimit(7, out _).Should().BeTrue();
+        clock.Advance(gate.TuneDuration);
+
+        gate.CurrentLimit.Should().Be(15, "the adaptive target the gate had before the first tune comes back");
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
     public async Task TrySetLimit_WhenTheTuneLapses_AdmitsQueuedWaiters()
     {
         var clock = new ManualTimeProvider();

@@ -36,6 +36,7 @@ internal sealed class QueryConcurrencyGate : IDisposable, IRuntimeTunableAdmissi
     private readonly long _tunedLimitDurationTicks;
     private int _targetLimit;
     private long _tunedLimitExpiresAt;
+    private int _untunedTargetLimit;
     private int _inFlight;
     private long _lastAdjustmentTimestamp;
     private double _durationEwmaMs;
@@ -352,6 +353,11 @@ internal sealed class QueryConcurrencyGate : IDisposable, IRuntimeTunableAdmissi
     // later re-adjust within its own bounds.
     private void SetTunedLimitLocked(int limit)
     {
+        if (_tunedLimitExpiresAt == 0)
+        {
+            _untunedTargetLimit = _targetLimit;
+        }
+
         _tunedLimitExpiresAt = _timeProvider.GetTimestamp() + _tunedLimitDurationTicks;
         var next = Clamp(limit, TunableFloor, _maxLimit);
         if (next == _targetLimit)
@@ -364,7 +370,7 @@ internal sealed class QueryConcurrencyGate : IDisposable, IRuntimeTunableAdmissi
         _adjustmentCount++;
     }
 
-    // Without adaptive control the configured range is one value, so clamping restores the configured limit.
+    // Restores the target the gate had before the first tune, so an adaptive gate resumes where it was.
     private void RestoreExpiredTuneLocked()
     {
         if (_tunedLimitExpiresAt == 0 || _timeProvider.GetTimestamp() < _tunedLimitExpiresAt)
@@ -373,7 +379,7 @@ internal sealed class QueryConcurrencyGate : IDisposable, IRuntimeTunableAdmissi
         }
 
         _tunedLimitExpiresAt = 0;
-        SetTargetLimitLocked(_targetLimit);
+        SetTargetLimitLocked(_untunedTargetLimit);
         DrainWaitersLocked();
     }
 

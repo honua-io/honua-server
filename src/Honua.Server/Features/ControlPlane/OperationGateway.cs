@@ -763,22 +763,7 @@ internal sealed partial class OperationGateway : IOperationGateway, IOpsRemediat
 
         if (string.IsNullOrWhiteSpace(request.OperationInstanceId))
         {
-            await using var scope = _scopeFactory.CreateAsyncScope();
-            var envelope = await scope.ServiceProvider.GetRequiredService<IOperationEnvelopeFactory>()
-                .CreateAcceptedAsync(
-                    LegacyOperationIds.For(request.Kind),
-                    new OperationPolicyContext
-                    {
-                        CorrelationId = request.CorrelationId,
-                        IdempotencyKey = request.IdempotencyKey,
-                        TenantId = request.TenantId,
-                        PrincipalId = request.RequestedBy ?? request.RequestedByAgent,
-                        Roles = request.RequestedByAgent is null ? [] : ["agent"],
-                        AuthorizationOutcome = "gateway-authorized",
-                        RootProvisioningOperationId = request.RootProvisioningOperationId,
-                    },
-                    cancellationToken)
-                .ConfigureAwait(false);
+            var envelope = await CreateCanonicalEnvelopeAsync(request, cancellationToken).ConfigureAwait(false);
             if (envelope.Status == OperationHandleStatus.Failed)
             {
                 return new OperationGatewayResult
@@ -979,6 +964,45 @@ internal sealed partial class OperationGateway : IOperationGateway, IOpsRemediat
     // An expired approval asks again under a renewed id and hands its open batch on. A proposal for an
     // ops finding also renews after any other ending, closing its batch, because the finding id is the
     // key and the condition can need a fix again; a caller's own key stays sealed once decided.
+    private const int MaxEnvelopeRenewals = 64;
+
+    // A finding proposal asks for fresh approval after any ending, so a finished invocation under the
+    // finding's stable key is followed by a new one keyed on it; concurrent callers derive the same key.
+    private async Task<OperationHandle> CreateCanonicalEnvelopeAsync(
+        OperationGatewayRequest request, CancellationToken cancellationToken)
+    {
+        await using var scope = _scopeFactory.CreateAsyncScope();
+        var factory = scope.ServiceProvider.GetRequiredService<IOperationEnvelopeFactory>();
+        var context = new OperationPolicyContext
+        {
+            CorrelationId = request.CorrelationId,
+            IdempotencyKey = request.IdempotencyKey,
+            TenantId = request.TenantId,
+            PrincipalId = request.RequestedBy ?? request.RequestedByAgent,
+            Roles = request.RequestedByAgent is null ? [] : ["agent"],
+            AuthorizationOutcome = "gateway-authorized",
+            RootProvisioningOperationId = request.RootProvisioningOperationId,
+        };
+        var renewable = !string.IsNullOrWhiteSpace(request.IdempotencyKey)
+            && !string.IsNullOrWhiteSpace(request.AutonomyContext?.FindingId);
+        for (var renewal = 0; ; renewal++)
+        {
+            var envelope = await factory.CreateAcceptedAsync(LegacyOperationIds.For(request.Kind), context, cancellationToken)
+                .ConfigureAwait(false);
+            if (!renewable || !IsFinishedInvocation(envelope.Status) || renewal >= MaxEnvelopeRenewals)
+            {
+                return envelope;
+            }
+
+            context = context with { IdempotencyKey = $"{request.IdempotencyKey}:after:{envelope.OperationInstanceId}" };
+        }
+    }
+
+    private static bool IsFinishedInvocation(OperationHandleStatus status) => status is OperationHandleStatus.Completed
+        or OperationHandleStatus.Rejected
+        or OperationHandleStatus.Cancelled
+        or OperationHandleStatus.Failed;
+
     private async Task<bool> TryRenewFinishedProposalAsync(
         OperationProposal winner, string renewedId, CancellationToken cancellationToken)
     {

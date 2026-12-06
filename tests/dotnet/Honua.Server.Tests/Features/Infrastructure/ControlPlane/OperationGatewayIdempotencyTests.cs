@@ -14,6 +14,10 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using Xunit;
+using IOperationEnvelopeFactory = Honua.Core.Features.Operations.Abstractions.IOperationEnvelopeFactory;
+using OperationHandle = Honua.Core.Features.Operations.Domain.OperationHandle;
+using OperationHandleStatus = Honua.Core.Features.Operations.Domain.OperationHandleStatus;
+using OperationPolicyContext = Honua.Core.Features.Operations.Domain.OperationPolicyContext;
 
 namespace Honua.Server.Tests.Features.Infrastructure.ControlPlane;
 
@@ -175,6 +179,65 @@ public sealed class OperationGatewayIdempotencyTests
         third.Outcome.Should().Be(OperationGatewayOutcome.ProposalCreated, third.Message);
         new[] { first.ProposalId, second.ProposalId, third.ProposalId }.Should().OnlyHaveUniqueItems();
         store.ActiveCount.Should().Be(1);
+    }
+
+    [Fact]
+    [Trait("Tier", "Fast")]
+    public async Task RouteAsync_ApprovalTier_FindingWhoseInvocationFailed_StartsAFreshInvocation()
+    {
+        var store = new MultiProposalStore();
+        var envelopes = new FailingFirstEnvelopeFactory();
+        var sut = CanonicalOperationGatewayTestComposition.Build(
+            store,
+            ApprovalLadder(),
+            [CanonicalOperationGatewayTestComposition.PlanningOnly(OperationClass.Deploy)],
+            services => services.AddSingleton<IOperationEnvelopeFactory>(envelopes));
+        var request = new OperationGatewayRequest
+        {
+            Kind = OperationClass.Deploy,
+            RequestedBy = "agent",
+            IdempotencyKey = "finding-5",
+            AutonomyContext = new OperationGatewayAutonomyContext
+            {
+                FindingId = "finding-5",
+                Rule = "pause-channel",
+                ActionMarkedAutoSafe = false,
+            },
+        };
+
+        var result = await sut.RouteAsync(request);
+
+        result.Outcome.Should().Be(OperationGatewayOutcome.ProposalCreated, result.Message);
+        envelopes.Keys.Should().Equal("finding-5", "finding-5:after:instance-1");
+    }
+
+    private sealed class FailingFirstEnvelopeFactory : IOperationEnvelopeFactory
+    {
+        public List<string?> Keys { get; } = [];
+
+        public Task<OperationHandle> CreateAcceptedAsync(
+            string operationId, OperationPolicyContext context, CancellationToken cancellationToken = default)
+        {
+            Keys.Add(context.IdempotencyKey);
+            var now = DateTimeOffset.UtcNow;
+            return Task.FromResult(new OperationHandle
+            {
+                OperationInstanceId = "instance-" + Keys.Count.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                OperationId = operationId,
+                Status = Keys.Count == 1 ? OperationHandleStatus.Failed : OperationHandleStatus.Accepted,
+                CorrelationId = "correlation",
+                CreatedAt = now,
+                UpdatedAt = now,
+            });
+        }
+
+        public Task<OperationHandle> CompleteCacheHitAsync(
+            string operationId,
+            OperationPolicyContext context,
+            string sourceOperationInstanceId,
+            string? sourceAuditId,
+            CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
     }
 
     [Fact]

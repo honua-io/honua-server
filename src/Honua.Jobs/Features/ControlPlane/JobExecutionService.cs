@@ -1180,10 +1180,12 @@ internal sealed partial class JobExecutionService(
 
         var retryPolicy = current.RetryPolicy ?? JobRetryPolicy.Default;
 
-        // A provider-stopped execution worker hands its attempt back without counting it, so without
-        // this bound a job the provider keeps stopping (an attempt limit shorter than the job) would
-        // be resubmitted forever.
-        var outlivedMaxDuration = forceRequeue && RequeueOnShutdown
+        // A provider-stopped execution worker hands its attempt back without counting it against the
+        // retry policy, so without this bound a job the provider keeps stopping (an attempt limit shorter
+        // than the job) would be resubmitted forever. A first attempt is always handed back: the job may
+        // have spent its whole budget waiting in the queue.
+        var outlivedMaxDuration = forceRequeue && RequeueOnShutdown && !restoreClaimAttempt
+            && current.AttemptCount > 1
             && (current.TimeoutPolicy ?? JobTimeoutPolicy.Default).IsExpired(current.CreatedAt, DateTimeOffset.UtcNow);
         var failureReason = outlivedMaxDuration ? MaxDurationExceededFailureMessage : reason;
 
