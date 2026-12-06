@@ -93,6 +93,45 @@ public sealed class PostgresRasterStoreQueryTests(PostgresFixture fixture)
         }
     }
 
+    [IntegrationTest]
+    public async Task IdentifyAsync_RenderedAndMissingWindows_ReportTheExpectedBands()
+    {
+        var schemaName = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresRasterStoreQueryTests));
+        try
+        {
+            await CreateRasterTableAsync(schemaName);
+            var rasterId = await InsertMultiBandRasterAsync(schemaName);
+            var store = CreateStore(schemaName);
+            var colormap = new RasterColormap
+            {
+                Entries = [new(10, 40, 60, 80, 255), new(20, 80, 90, 100, 255)]
+            };
+            var rendering = new RasterIdentifyRendering(null, colormap, null);
+
+            var raw = await store.IdentifyAsync(LayerId, rasterId, 0.5, 1.5, 4326);
+            raw.BandValues.Should().BeEquivalentTo(new Dictionary<int, object?> { [1] = 10d, [2] = 20d });
+
+            var rendered = await store.IdentifyAsync(LayerId, rasterId, 0.5, 1.5, 4326, rendering);
+            rendered.BandValues.Should().BeEquivalentTo(
+                new Dictionary<int, object?> { [1] = 40d, [2] = 60d, [3] = 80d, [4] = 255d });
+
+            // The right edge meets the block footprint but lies outside its last pixel.
+            var edge = await store.IdentifyAsync(LayerId, rasterId, 2, 1.5, 4326, rendering);
+            edge.HasData.Should().BeFalse();
+            edge.BandValues.Should().BeEquivalentTo(
+                new Dictionary<int, object?> { [1] = null, [2] = null, [3] = null, [4] = null });
+
+            // With no intersecting block, the source metadata supplies the original two bands.
+            var outside = await store.IdentifyAsync(LayerId, rasterId, 9, 9, 4326, rendering);
+            outside.HasData.Should().BeFalse();
+            outside.BandValues.Should().BeEquivalentTo(new Dictionary<int, object?> { [1] = null, [2] = null });
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schemaName);
+        }
+    }
+
     [Fact]
     public void TransformIfNeeded_BindsRasterExpressionOnce()
     {

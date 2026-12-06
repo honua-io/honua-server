@@ -2151,15 +2151,15 @@ internal sealed partial class PostgresRasterStore : IRasterStore
 
         await using var command = connection.CreateCommand();
         command.CommandText = $"""
-            WITH rendered AS (
-                SELECT {rasterExpr} AS rast, rd.raster AS src
+            WITH rendered AS MATERIALIZED (
+                SELECT {rasterExpr} AS rast, rd.band_count AS source_band_count
                 FROM {_rasterDataTable} rd,
                      LATERAL (SELECT {_blocks.NativeWindow("rd", samplePoint)} AS pixels) AS identify_source
                 WHERE rd.layer_id = @layerId AND rd.id = @rasterId
             )
             SELECT band, val
             FROM rendered,
-                 LATERAL generate_series(1, COALESCE(ST_NumBands(rast), ST_NumBands(src))) AS band,
+                 LATERAL generate_series(1, COALESCE(ST_NumBands(rast), source_band_count)) AS band,
                  LATERAL ST_Value(rast, band,
                     {samplePoint}
                  ) AS val
