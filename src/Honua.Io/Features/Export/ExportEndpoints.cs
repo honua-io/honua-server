@@ -447,9 +447,11 @@ internal static partial class ExportEndpoints
 
         try
         {
-            var featureCount = await GeoPackageExportWriter.WriteAsync(
+            var written = await GeoPackageExportWriter.WriteAsync(
                 gpkgPath, features, fields, geometryType,
                 outputSrid, srsName, srsWkt, cancellationToken);
+            var featureCount = written.WrittenCount;
+            written.OutOfRange.LogIfAny(logger, "GeoPackage");
 
             var response = httpContext.Response;
             response.ContentType = "application/geopackage+sqlite3";

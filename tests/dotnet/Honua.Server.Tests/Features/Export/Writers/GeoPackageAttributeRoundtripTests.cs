@@ -181,8 +181,8 @@ public sealed class GeoPackageAttributeRoundtripTests
             // Edits may store accepted date fields as epoch milliseconds or date strings.
             if (storedValue is not null)
                 imported[0].Attributes[fields[0].Name] = storedValue;
-            Assert.Equal(2, await GeoPackageExportWriter.WriteAsync(output, Rows(imported, fields), fields,
-                ExportGeometryType.Point, 4326, "EPSG:4326", null, CancellationToken.None));
+            Assert.Equal(2, (await GeoPackageExportWriter.WriteAsync(output, Rows(imported, fields), fields,
+                ExportGeometryType.Point, 4326, "EPSG:4326", null, CancellationToken.None)).WrittenCount);
             var roundtrip = await ReadAsync(output);
             Assert.Equal(2, roundtrip.Count);
             AssertAttributes(roundtrip[0], fields, values);

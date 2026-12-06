@@ -31,6 +31,8 @@ public sealed partial class ExportJobTests
         var uploaded = NewSignal();
         using var worker = harness.CreateWorker(PauseCompletedExport(nodes, uploaded), nodes.Terminal);
         worker.RequeueOnShutdown = interruptedStatus == ExecutionJobStatus.Queued;
+        // A worker that cannot name its deployment revision fails the drained attempt instead of handing it back.
+        worker.DeploymentRevision = interruptedStatus == ExecutionJobStatus.Queued ? worker.DeploymentRevision : null;
         await worker.StartAsync(CancellationToken.None);
         try
         {
