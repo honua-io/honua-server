@@ -44,6 +44,26 @@ public sealed class QueryFailureResultTests
     }
 
     [UnitTheory]
+    [InlineData("/ogc/features/collections/c1/items")]
+    [InlineData("/wfs")]
+    [InlineData("/odata/Features")]
+    public async Task InactiveDataConnection_IsServiceUnavailable_NamingTheConnectionState(string path)
+    {
+        var queryContext = CreateContext(path);
+        var readContext = CreateContext(path);
+        var refusal = new DataConnectionInactiveException("Connection 'warehouse' is inactive");
+
+        await StandardErrorHelpers.CreateQueryFailure(queryContext, refusal, "failed").ExecuteAsync(queryContext);
+        await StandardErrorHelpers.CreateReadFailure(readContext, refusal, "failed").ExecuteAsync(readContext);
+
+        foreach (var context in new[] { queryContext, readContext })
+        {
+            context.Response.StatusCode.Should().Be(StatusCodes.Status503ServiceUnavailable);
+            ReadBody(context).Should().Contain("data connection").And.Contain("reactivate").And.NotContain("warehouse");
+        }
+    }
+
+    [UnitTheory]
     [InlineData(typeof(InvalidOperationException))]
     [InlineData(typeof(ArgumentException))]
     public async Task UnexpectedFailure_StaysGenericServerError(Type exceptionType)

@@ -519,6 +519,13 @@ internal sealed partial class PostgreSqlLayerPublishingService(
                         "Source schema changed while preparing publication; retry against the current source.");
                 }
 
+                if (!isManagedStore)
+                {
+                    await RequireUniqueSourceKeyInTransactionAsync(
+                            transaction, new SourceKeyCandidate(schema, effectiveTable, primaryKeyColumn!.Name), cancellationToken)
+                        .ConfigureAwait(false);
+                }
+
                 // One type from a mixed table publishes through its own view, so each type is its own layer.
                 if (!isManagedStore && GeometryFamilyViewFor(validation, request.GeometryType) is { } familyView)
                 {

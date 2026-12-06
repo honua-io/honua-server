@@ -32323,6 +32323,15 @@
             "description": "Deprecated alias of serviceLayerIndex. Published clients still read this name.",
             "deprecated": true
           },
+          "serviceName": {
+            "type": "string",
+            "description": "Name of the service the layer index belongs to"
+          },
+          "storageLayerId": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Storage layer id: the layer id tile operations use when no service is given"
+          },
           "layerName": {
             "type": "string"
           },
