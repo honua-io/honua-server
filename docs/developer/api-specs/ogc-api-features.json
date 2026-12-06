@@ -648,7 +648,7 @@
                           },
                           "otherCount": {
                             "type": "integer",
-                            "description": "grouped-count: matching features in the groups past limit; the groups plus otherCount equal the count figure."
+                            "description": "grouped-count: matching features in the groups past limit; with the groups it accounts for every matching feature, barring concurrent edits."
                           },
                           "bins": {
                             "type": "array",

@@ -2,11 +2,11 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using FluentAssertions;
-using Honua.Core.Configuration;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Extensions;
-using Microsoft.Extensions.DependencyInjection;
+using Honua.TestKit.Infrastructure;
 
 namespace Honua.Server.Tests.Features.Protocols.GeoServices.MapServer;
 
@@ -16,11 +16,13 @@ public sealed class MapServerGenerateKmlLimitTests : IAsyncLifetime
 {
     private const int LayerFeatureLimit = 2;
 
-    private readonly WebAppFixture _fixture = new WebAppFixture()
-        .ConfigureServices(services => services.PostConfigure<LimitsOptions>(options =>
-            options.Query.MaxRecordCount = LayerFeatureLimit));
+    private readonly WebAppFixture _fixture = new();
 
-    public Task InitializeAsync() => _fixture.InitializeAsync();
+    public async Task InitializeAsync()
+    {
+        await _fixture.InitializeAsync();
+        LimitTestServiceFeaturesPerLayer(LayerFeatureLimit);
+    }
 
     public Task DisposeAsync() => _fixture.DisposeAsync();
 
@@ -38,6 +40,23 @@ public sealed class MapServerGenerateKmlLimitTests : IAsyncLifetime
         await response.AssertGeoServicesErrorAsync(400);
         content.Should().Contain($"more than {LayerFeatureLimit} features");
     }
+
+    private void LimitTestServiceFeaturesPerLayer(int maxFeaturesPerLayer)
+    {
+        var provider = _fixture.GetService<TestMetadataV2GraphProvider>();
+        var graph = _fixture.GetCurrentV2GraphSnapshot().Graph;
+        provider.SetGraph(graph with
+        {
+            Revision = graph.Revision + 1,
+            Services = [.. graph.Services.Select(service => IsTestService(service)
+                ? service with { Settings = (service.Settings ?? new MetadataV2ServiceSettings()) with { MaxFeaturesPerLayer = maxFeaturesPerLayer } }
+                : service)],
+        }, schema: _fixture.CurrentSchema);
+    }
+
+    private static bool IsTestService(MetadataV2Service service)
+        => string.Equals(service.Metadata.Id, WebAppFixture.TestServiceId, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(service.Metadata.Name, WebAppFixture.TestServiceId, StringComparison.OrdinalIgnoreCase);
 
     private async Task InsertFeaturesAsync(int count)
     {

@@ -56,6 +56,35 @@ public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsInte
         rows.Select(static row => Convert.ToInt64(row["row_count"], CultureInfo.InvariantCulture)).Should().Equal(1L, 2L);
     }
 
+    [IntegrationTest]
+    [Operation(Operations.Query)]
+    public async Task QueryStatisticsAsync_GroupedByJsonbIntegerWithIrregularText_MergesNumbersAndNullsTheRest()
+    {
+        await _fixture.ExecuteAsync($"""
+            TRUNCATE {_schema}.cities;
+            INSERT INTO {_schema}.cities (objectid, attributes) VALUES
+                (10, jsonb_build_object('population', 2)),
+                (11, jsonb_build_object('population', '2.0')),
+                (12, jsonb_build_object('population', 'unknown')),
+                (13, jsonb_build_object('population', ''));
+            """);
+        var reader = CreateReader(attributesColumn: "attributes");
+        var query = new FeatureQuery
+        {
+            GroupByFields = ["population"],
+            OrderBy = [new OrderByClause("population")],
+            OutStatistics =
+            [
+                new StatisticDefinition { StatisticType = StatisticType.Count, OnStatisticField = "objectid", OutStatisticFieldName = "row_count" }
+            ],
+        };
+
+        var rows = await reader.QueryStatisticsAsync(1, query, CancellationToken.None);
+
+        rows.Select(static row => row["population"]).Should().Equal(2L, null);
+        rows.Select(static row => Convert.ToInt64(row["row_count"], CultureInfo.InvariantCulture)).Should().Equal(2L, 2L);
+    }
+
     private static FeatureQuery DistinctPopulationQuery(bool ascending) => new()
     {
         Distinct = true,

@@ -209,8 +209,9 @@ public sealed class FeatureFigureBatch(FeatureFigureSource source, MetadataV2Obj
         return new GroupedFigureOutcome(figure.Name, groups)
         {
             Truncated = truncated,
+            // The total is a second read, so a concurrent edit can leave it below the groups' sum.
             OtherCount = truncated
-                ? await CountMatchingFeaturesAsync(cancellationToken).ConfigureAwait(false) - groups.Sum(group => group.Count)
+                ? Math.Max(0, await CountMatchingFeaturesAsync(cancellationToken).ConfigureAwait(false) - groups.Sum(group => group.Count))
                 : 0,
         };
     }

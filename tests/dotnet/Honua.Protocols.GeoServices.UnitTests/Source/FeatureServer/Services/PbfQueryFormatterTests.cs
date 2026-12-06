@@ -489,7 +489,7 @@ public sealed partial class PbfQueryFormatterTests
             maxAllowableOffset: null, outFields: null);
 
         var coords = ExtractGeometryCoords(response);
-        coords.Should().Equal(1_230_000L, 2_350_000L);
+        coords.Should().Equal(1_230_000_000L, 2_350_000_000L);
     }
 
     [Fact]

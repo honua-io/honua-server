@@ -77,7 +77,7 @@ public sealed record GroupedFigureOutcome(string Name, IReadOnlyList<FeatureFigu
     // More groups matched than the limit returned.
     public bool Truncated { get; init; }
 
-    // Matching features in the groups past the limit; the groups plus this equal the count figure.
+    // Matching features in the groups past the limit, read just after the groups.
     public long OtherCount { get; init; }
 }
 

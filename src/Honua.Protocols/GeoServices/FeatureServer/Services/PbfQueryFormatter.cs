@@ -911,7 +911,9 @@ internal sealed partial class PbfQueryFormatter
     private static double ComputeScale(int srid, QuantizationTransform? quantizationTransform)
         => quantizationTransform is not null
             ? 1.0 / quantizationTransform.ScaleX
-            : DistanceConversions.IsGeographicSrid(srid) ? DefaultGeographicQuantizationScale : DefaultQuantizationScale;
+            : GeographicSridClassifier.IsGeographicOrUnlistedGeographicRangeSrid(srid)
+                ? DefaultGeographicQuantizationScale
+                : DefaultQuantizationScale;
 
     // ── Enum mapping ──────────────────────────────────────────
 

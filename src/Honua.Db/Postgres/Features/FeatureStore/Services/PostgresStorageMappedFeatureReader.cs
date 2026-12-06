@@ -1040,6 +1040,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
 
     // A JSONB accessor yields text: group and return numeric keys by their declared type so
     // 2 sorts before 10, 1 and 1.0 share a group, and the value matches the advertised field type.
+    // A stored value that is not a number groups with NULL.
     private string ResolveGroupKeyExpression(string fieldName, SqlBuilder sql)
     {
         var column = ResolveColumnExpression(fieldName, sql);
@@ -1048,13 +1049,21 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             return column;
         }
 
-        var numericText = BuildNullableNumericExpression(column);
+        var numeric = BuildLenientNumericExpression(column);
         return TryResolveFieldType(fieldName) switch
         {
-            MetadataV2FieldType.Integer or MetadataV2FieldType.BigInteger => $"({numericText})::bigint",
-            MetadataV2FieldType.Double or MetadataV2FieldType.Float => $"({numericText})::double precision",
-            _ => numericText,
+            MetadataV2FieldType.Integer or MetadataV2FieldType.BigInteger => $"({numeric})::bigint",
+            MetadataV2FieldType.Double or MetadataV2FieldType.Float => $"({numeric})::double precision",
+            _ => numeric,
         };
+    }
+
+    // Stored JSONB values of a numeric field can be "1.0", "" or text that is not a number at
+    // all. Read the numeric ones as numbers and the rest as NULL rather than failing the query.
+    private static string BuildLenientNumericExpression(string valueExpression)
+    {
+        var text = $"btrim(({valueExpression})::text)";
+        return $"(CASE WHEN {text} ~ '^[-+]?([0-9]+[.]?[0-9]*|[.][0-9]+)([eE][-+]?[0-9]+)?$' THEN {text}::numeric END)";
     }
 
     private void AddOutStatistics(List<string> selectParts, ImmutableArray<StatisticDefinition> statistics, SqlBuilder sql)
@@ -1532,8 +1541,8 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         {
             var key = sql.AddParameter(clause.Field);
             var valueText = $"(attributes::jsonb ->> {key}::text)";
-            var expression = TryResolveFieldType(clause.Field) is { } fieldType
-                ? BuildTypedSortExpression(valueText, fieldType)
+            var expression = TryResolveFieldType(clause.Field) is { } fieldType && IsNumericFieldType(fieldType)
+                ? BuildLenientNumericExpression(valueText)
                 : $"NULLIF({valueText}, '')";
             clauses.Add($"{expression} {(clause.Ascending ? "ASC" : "DESC")}{FeatureQueryBuilder.GetNullOrderingSuffix(clause.NullOrdering)}");
         }
@@ -1719,12 +1728,12 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
 
         var field = _resource.SchemaFields.FirstOrDefault(candidate =>
             candidate.Name.Equals(fieldName, StringComparison.OrdinalIgnoreCase));
-        return field is null ? column : BuildTypedSortExpression(column, field.Type);
-    }
+        if (field is null)
+        {
+            return column;
+        }
 
-    private static string BuildTypedSortExpression(string jsonTextExpression, MetadataV2FieldType fieldType)
-    {
-        var sortCast = fieldType switch
+        var sortCast = field.Type switch
         {
             MetadataV2FieldType.Integer or MetadataV2FieldType.BigInteger => "::bigint",
             MetadataV2FieldType.Double or MetadataV2FieldType.Float => "::double precision",
@@ -1738,9 +1747,9 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             _ => null,
         };
 
-        return IsTemporalFieldType(fieldType)
-            ? FeatureQueryBuilder.BuildEpochAwareTemporalExpression(jsonTextExpression, fieldType)
-            : sortCast is null ? jsonTextExpression : $"NULLIF(({jsonTextExpression})::text, ''){sortCast}";
+        return IsTemporalFieldType(field.Type)
+            ? FeatureQueryBuilder.BuildEpochAwareTemporalExpression(column, field.Type)
+            : sortCast is null ? column : $"NULLIF(({column})::text, ''){sortCast}";
     }
 
     private MetadataV2Field ResolveFieldDefinition(string fieldName)
