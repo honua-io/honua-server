@@ -119,17 +119,22 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 sharedMetadataTransaction,
                 cancellationToken)
             .ConfigureAwait(false);
+        return (SummarizeRefresh(refresh.ServiceName, layers, serviceExtentUpdated), snapshot);
+    }
+
+    private static LayerExtentRefreshResult SummarizeRefresh(
+        string serviceName, List<LayerExtentRefreshLayerResult> layers, bool serviceExtentUpdated)
+    {
         var layersWithExtent = layers.Count(layer => layer.HasExtent);
-        var result = new LayerExtentRefreshResult
+        return new LayerExtentRefreshResult
         {
-            ServiceName = refresh.ServiceName,
+            ServiceName = serviceName,
             RefreshedLayerCount = layers.Count,
             LayersWithExtent = layersWithExtent,
             LayersWithoutExtent = layers.Count - layersWithExtent,
             ServiceExtentUpdated = serviceExtentUpdated,
             Layers = layers
         };
-        return (result, snapshot);
     }
 
     // A layer with no legacy service link still serves its own extent; there is no service extent to update.

@@ -89,12 +89,13 @@ internal sealed partial class PostgreSqlLayerPublishingService
     private static string? StartTimeFieldOf(MetadataV2Object resource, MetadataV2StorageBinding binding)
         => Declared(resource.ReadTemporalFields().StartTimeField) ?? Declared(binding.ReadStringOption(TemporalColumnOption));
 
-    // A span read from a field callers can no longer see is withdrawn with the field.
+    // A span read from a hidden field is withdrawn with the field.
     private static bool TimeFieldHidden(MetadataV2Object resource, MetadataV2StorageBinding binding)
         => resource.IsHiddenSchemaField(StartTimeFieldOf(resource, binding)) ||
            resource.IsHiddenSchemaField(Declared(resource.ReadTemporalFields().EndTimeField));
 
-    // A value that cannot be read as a time leaves the period unknown rather than failing the publish or refresh.
+    // A value that cannot be read as a time, or a declared time field the table lacks or does not store as a time,
+    // leaves the period unknown rather than failing the publish or refresh.
     private async Task<MetadataV2TimeRange?> ReadLayerTimeSpanAsync(
         NpgsqlTransaction transaction,
         LayerTimeScan scan,
@@ -120,7 +121,9 @@ internal sealed partial class PostgreSqlLayerPublishingService
     // A server-side data exception, or a value outside the range .NET dates can hold.
     private static bool IsUnreadableTime(Exception exception)
         => exception is InvalidCastException or ArgumentOutOfRangeException or OverflowException ||
-           (exception is PostgresException postgres && postgres.SqlState.StartsWith(DataExceptionSqlStateClass, StringComparison.Ordinal));
+           (exception is PostgresException postgres &&
+            (postgres.SqlState.StartsWith(DataExceptionSqlStateClass, StringComparison.Ordinal) ||
+             postgres.SqlState is PostgresErrorCodes.UndefinedColumn or PostgresErrorCodes.UndefinedFunction or PostgresErrorCodes.DatatypeMismatch));
 
     private static async Task<MetadataV2TimeRange?> QueryLayerTimeSpanAsync(
         NpgsqlTransaction transaction,
