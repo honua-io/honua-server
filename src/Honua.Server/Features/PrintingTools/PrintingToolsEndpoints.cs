@@ -377,7 +377,7 @@ internal static partial class PrintingToolsEndpoints
         var featureReader = context.RequestServices.GetRequiredService<IFeatureReader>();
         var styleCatalog = context.RequestServices.GetRequiredService<ILayerStyleCatalog>();
 
-        (byte[] OutputBytes, string ContentType, string FileName)? result;
+        PrintExecution? result;
         try
         {
             result = await PrintingToolsRequestHandlers.ExecuteAsync(
@@ -410,7 +410,7 @@ internal static partial class PrintingToolsEndpoints
                 "Print composition failed. Check template, format, and edition compatibility.");
         }
 
-        var (outputBytes, contentType, fileName) = result.Value;
+        var (outputBytes, contentType, fileName) = result;
         sw.Stop();
         PrintingToolsLog.ExecuteCompleted(req.Logger, req.TemplateName, req.Format, outputBytes.LongLength, sw.Elapsed.TotalMilliseconds);
 
@@ -444,7 +444,7 @@ internal static partial class PrintingToolsEndpoints
                     ex.RetryAfterSeconds);
             }
 
-            var warnings = await CollectPrintWarningsAsync(context, req.WebMap, req.Logger, cancellationToken);
+            PrintJobMessage[] warnings = [.. PrintingToolsRequestHandlers.CollectWarnings(req.WebMap, req.Logger), .. result.Warnings];
             var jsonResponse = new PrintExecuteResponse
             {
                 Results =
@@ -497,7 +497,7 @@ internal static partial class PrintingToolsEndpoints
         // cannot finish and have its Completed state overwritten by a late Queued write.
         // Collect warnings eagerly so they're visible in job status from the start
         // (parity with the sync execute path).
-        var submitWarnings = await CollectPrintWarningsAsync(context, webMap, logger, cancellationToken);
+        var submitWarnings = PrintingToolsRequestHandlers.CollectWarnings(webMap, logger);
         var warningDescriptions = submitWarnings.Length > 0
             ? submitWarnings.Select(w => w.Description ?? "").Where(d => d.Length > 0).ToList()
             : (IReadOnlyList<string>)[];
@@ -677,18 +677,6 @@ internal static partial class PrintingToolsEndpoints
         }
 
         return (webMapJson, format, templateName);
-    }
-
-    private static async Task<PrintJobMessage[]> CollectPrintWarningsAsync(
-        HttpContext context, WebMapDefinition webMap, ILogger logger, CancellationToken cancellationToken)
-    {
-        var snapshot = await context.RequestServices.GetRequiredService<IMetadataV2GraphProvider>()
-            .GetCurrentAsync(cancellationToken).ConfigureAwait(false);
-        return
-        [
-            .. PrintingToolsRequestHandlers.CollectWarnings(webMap, logger),
-            .. PrintingToolsRequestHandlers.CollectUnresolvedLayerWarnings(webMap, snapshot, CaptureSubmitter(context).TenantId)
-        ];
     }
 
     private static Honua.Core.Features.Authorization.Domain.JobSecurityContext CaptureSubmitter(HttpContext context)

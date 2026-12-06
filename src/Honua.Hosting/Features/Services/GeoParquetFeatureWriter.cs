@@ -735,9 +735,9 @@ public static partial class GeoParquetFeatureWriter
         var builder = new StringArray.Builder();
         foreach (var feature in features)
         {
-            builder.Append(feature.Attributes.TryGetValue(objectIdFieldName, out var value) && value is string text
-                ? text
-                : ResolveObjectIdValue(feature, objectIdFieldName).ToString(CultureInfo.InvariantCulture));
+            builder.Append(feature.Attributes.TryGetValue(objectIdFieldName, out var value) && value is not null
+                ? Convert.ToString(value, CultureInfo.InvariantCulture)
+                : feature.Id.ToString(CultureInfo.InvariantCulture));
         }
         return builder.Build();
     }

@@ -868,7 +868,7 @@ internal sealed partial class TileOperationExecutionCore
         var coverage = BuildTileCoverage(writtenCoordinates);
         var layerName = resource?.Metadata.Title ?? resource?.Metadata.Name ?? $"Layer {layerId}";
         var vectorFields = BuildVectorFields(resource);
-        if (inputs?.TextProperty is { } textField && vectorFields.TryGetValue(textField, out var declaredType) && declaredType == "integer")
+        if (inputs?.TextProperty is { } textField && vectorFields.TryGetValue(textField, out var declaredType) && declaredType is "integer" or "number")
         {
             vectorFields[textField] = "string";
         }

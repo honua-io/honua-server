@@ -43,7 +43,7 @@ internal static class PrintingToolsRequestHandlers
 
     internal static readonly TimeSpan ResultTtl = TimeSpan.FromHours(24);
 
-    internal static async Task<(byte[] OutputBytes, string ContentType, string FileName)?> ExecuteAsync(
+    internal static async Task<PrintExecution?> ExecuteAsync(
         WebMapDefinition webMap,
         string format,
         string templateName,
@@ -164,7 +164,10 @@ internal static class PrintingToolsRequestHandlers
             stopwatch.Stop();
             HonuaTelemetry.SetSuccess(activity);
             HonuaTelemetry.CategorizeLatency(activity, stopwatch.Elapsed.TotalMilliseconds);
-            return (outputBytes, contentType, fileName);
+            return new PrintExecution(outputBytes, contentType, fileName)
+            {
+                Warnings = CollectUnplacedLayerWarnings(webMap, resolvedLayers.Select(resolved => resolved.OperationalLayer))
+            };
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -576,6 +579,9 @@ internal static class PrintingToolsRequestHandlers
             segment.Equals("FeatureServer", StringComparison.OrdinalIgnoreCase));
         if (typeIndex is not (1 or 2)) return;
 
+        layer.ResolvedServiceType = segments[typeIndex].Equals(ServiceProtocols.MapServer, StringComparison.OrdinalIgnoreCase)
+            ? ServiceProtocols.MapServer
+            : ServiceProtocols.FeatureServer;
         layer.ResolvedFolderName = typeIndex == 2 ? segments[0] : null;
         layer.ResolvedServiceId = segments[typeIndex - 1];
         // A service-level URL leaves ResolvedLayerId null: "all default-visible layers" per ExportWebMap spec.
@@ -584,7 +590,8 @@ internal static class PrintingToolsRequestHandlers
             : null;
     }
 
-    // Folder and renamed services resolve through their public path, as GeoServices routes do.
+    // Folder and renamed services resolve through their public path, as GeoServices routes do. Facets
+    // sharing a path are told apart by the service type in the URL; the result is the facet's id.
     internal static string? ResolveServiceName(MetadataV2GraphSnapshot snapshot, WebMapOperationalLayer layer, string? tenantId)
     {
         if (layer.ResolvedServiceId is null)
@@ -592,46 +599,35 @@ internal static class PrintingToolsRequestHandlers
             return null;
         }
 
-        var names = MetadataV2ServicePaths.Resolve(snapshot.Graph, new MetadataV2ServicePathAlias
+        var matches = MetadataV2ServicePaths.Resolve(snapshot.Graph, new MetadataV2ServicePathAlias
             {
                 Tenant = tenantId,
                 FolderName = layer.ResolvedFolderName,
                 PublicName = layer.ResolvedServiceId
-            })
-            .Select(service => service.Metadata.Name)
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToArray();
-        return names.Length switch
+            });
+        var forType = matches.Where(service => ServiceProtocols.IsProtocolEnabled(service, layer.ResolvedServiceType ?? string.Empty)).ToArray();
+        var candidates = forType.Length > 0 ? forType : matches;
+        return candidates.Count switch
         {
-            1 => names[0],
+            1 => candidates[0].Metadata.Id,
             0 when layer.ResolvedFolderName is null => layer.ResolvedServiceId,
             _ => null
         };
     }
 
-    // A visible layer the print cannot place must not vanish from the output without a word.
-    internal static PrintJobMessage[] CollectUnresolvedLayerWarnings(WebMapDefinition webMap, MetadataV2GraphSnapshot snapshot, string? tenantId)
+    // A visible layer that draws nothing is reported. Absent and withheld layers share one message,
+    // so the warning does not reveal which services exist.
+    internal static PrintJobMessage[] CollectUnplacedLayerWarnings(WebMapDefinition webMap, IEnumerable<WebMapOperationalLayer> placedLayers)
     {
-        var warnings = new List<PrintJobMessage>();
-        foreach (var layer in (webMap.OperationalLayers ?? []).Where(layer => layer.Visibility != false))
-        {
-            ResolveLayerFromUrl(layer);
-            var serviceName = ResolveServiceName(snapshot, layer, tenantId);
-            if (serviceName is not null && snapshot.Graph.Services.Any(service =>
-                    string.Equals(service.Metadata.Name, serviceName, StringComparison.OrdinalIgnoreCase)
-                    && MetadataV2TenantVisibility.IsVisibleToTenant(service.Metadata.Tenant, tenantId)))
-            {
-                continue;
-            }
-
-            warnings.Add(new PrintJobMessage
+        var placed = placedLayers.ToHashSet(ReferenceEqualityComparer.Instance);
+        return (webMap.OperationalLayers ?? [])
+            .Where(layer => layer.Visibility != false && !placed.Contains(layer))
+            .Select(layer => new PrintJobMessage
             {
                 Type = "esriJobMessageTypeWarning",
-                Description = $"Operational layer '{layer.Title ?? layer.Id ?? layer.Url}' does not resolve to a service on this server and was omitted from the output."
-            });
-        }
-
-        return [.. warnings];
+                Description = $"Operational layer '{layer.Title ?? layer.Id ?? layer.Url}' was not found or is not available, and was omitted from the output."
+            })
+            .ToArray();
     }
 
     internal static WebMapDefinition? ParseWebMapJson(string? webMapJson)
@@ -824,4 +820,9 @@ internal static class PrintingToolsRequestHandlers
         return [.. warnings];
     }
 
+}
+
+internal sealed record PrintExecution(byte[] OutputBytes, string ContentType, string FileName)
+{
+    public PrintJobMessage[] Warnings { get; init; } = [];
 }

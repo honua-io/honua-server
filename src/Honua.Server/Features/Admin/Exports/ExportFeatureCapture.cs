@@ -82,7 +82,7 @@ internal sealed class ExportFeatureCapture
         foreach (var feature in features)
         {
             var value = feature.Attributes.TryGetValue(fields.IdentityField, out var raw)
-                ? raw?.ToString()
+                ? Convert.ToString(raw, System.Globalization.CultureInfo.InvariantCulture)
                 : isObjectId && feature.Id > 0
                     ? feature.Id.ToString(System.Globalization.CultureInfo.InvariantCulture)
                     : null;
@@ -98,6 +98,7 @@ internal sealed class ExportFeatureCapture
     {
         var fields = encoding.Fields;
         var identityIsObjectId = fields.IdentityIsObjectId;
+        var parquetLimits = GeoParquetLimits.ForArtifact(encoding.Limits.GeoParquet);
         var (payload, _) = GeoParquetFeatureWriter.FormatAsGeoParquetStream(Features, encoding.Resource, new GeoParquetStreamEncodingOptions
         {
             ObjectIdFieldName = fields.ObjectIdField,
@@ -107,7 +108,7 @@ internal sealed class ExportFeatureCapture
             ReturnM = false,
             GeometryLimits = encoding.Limits.Geometry,
             OutFields = [.. fields.ParquetFields],
-            EncodingLimits = GeoParquetLimits.ForArtifact(encoding.Limits.GeoParquet),
+            EncodingLimits = parquetLimits,
             FileMetadata = encoding.FileMetadata,
             ObjectIdAsText = identityIsObjectId
         });
@@ -120,7 +121,14 @@ internal sealed class ExportFeatureCapture
         }
 
         var identityColumn = identityIsObjectId ? fields.ObjectIdField : fields.IdentityField;
-        return await ParquetBloomFilter.AddToTextColumnAsync(parquet, identityColumn, cancellationToken).ConfigureAwait(false);
+        var filtered = await ParquetBloomFilter.AddToTextColumnAsync(parquet, identityColumn, cancellationToken).ConfigureAwait(false);
+        if (parquetLimits.MaxArtifactBytes is { } maxBytes && filtered.LongLength > maxBytes)
+        {
+            throw new ExportException(
+                $"The GeoParquet file with its identity Bloom filters is {filtered.LongLength} bytes, over the {maxBytes}-byte artifact limit (Limits:GeoParquet:MaxArtifactBytes).");
+        }
+
+        return filtered;
     }
 
     private static FeatureQuery PageQuery(ExportFields fields, int offset) => new()

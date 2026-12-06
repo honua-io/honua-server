@@ -107,30 +107,42 @@ internal static class MvtTextProperty
         return output.ToArray();
     }
 
+    // Repeated tags may arrive packed, unpacked or split across segments; they are read as one
+    // sequence of key/value pairs and written back as a single packed field.
     private static ByteString RewriteFeature(ByteString feature, uint keyIndex, List<ByteString> values, Dictionary<int, int> textValueIndex)
     {
         using var output = new MemoryStream(feature.Length + 8);
         using var writer = new CodedOutputStream(output, leaveOpen: true);
         using var reader = new CodedInputStream(feature.ToByteArray());
+        var tags = new List<uint>();
         uint tag;
         while ((tag = reader.ReadTag()) != 0)
         {
-            if (WireFormat.GetTagFieldNumber(tag) != FeatureTags || WireFormat.GetTagWireType(tag) != WireFormat.WireType.LengthDelimited)
+            if (WireFormat.GetTagFieldNumber(tag) != FeatureTags)
             {
                 CopyField(reader, writer, tag);
-                continue;
             }
-
-            var tags = ReadPacked(reader.ReadBytes());
-            for (var i = 0; i + 1 < tags.Count; i += 2)
+            else if (WireFormat.GetTagWireType(tag) == WireFormat.WireType.LengthDelimited)
             {
-                if (tags[i] == keyIndex)
-                {
-                    tags[i + 1] = (uint)TextValueIndex((int)tags[i + 1], values, textValueIndex);
-                }
+                tags.AddRange(ReadPacked(reader.ReadBytes()));
             }
+            else
+            {
+                tags.Add(reader.ReadUInt32());
+            }
+        }
 
-            writer.WriteTag(tag);
+        for (var i = 0; i + 1 < tags.Count; i += 2)
+        {
+            if (tags[i] == keyIndex)
+            {
+                tags[i + 1] = (uint)TextValueIndex((int)tags[i + 1], values, textValueIndex);
+            }
+        }
+
+        if (tags.Count > 0)
+        {
+            writer.WriteTag(FeatureTags, WireFormat.WireType.LengthDelimited);
             writer.WriteBytes(WritePacked(tags));
         }
 

@@ -79,27 +79,38 @@ public sealed class PrintMapFidelityTests
         PrintingToolsRequestHandlers.ResolveLayerFromUrl(layer);
 
         PrintingToolsRequestHandlers.ResolveServiceName(FolderSnapshot(), layer, tenantId: null)
-            .Should().Be("parcels-internal");
+            .Should().Be("parcels-id");
         layer.ResolvedLayerId.Should().Be(0);
     }
 
     [UnitTest]
     [Protocol(TestProtocols.PrintingTools)]
-    public void CollectUnresolvedLayerWarnings_UnknownAndFolderMismatch_WarnsForEachVisibleLayer()
+    public void ResolveServiceName_UnknownFolderPath_DoesNotResolve()
     {
+        var layer = new WebMapOperationalLayer { Url = "/rest/services/Other/Roads/MapServer/0" };
+        PrintingToolsRequestHandlers.ResolveLayerFromUrl(layer);
+
+        PrintingToolsRequestHandlers.ResolveServiceName(FolderSnapshot(), layer, tenantId: null).Should().BeNull();
+    }
+
+    [UnitTest]
+    [Protocol(TestProtocols.PrintingTools)]
+    public void CollectUnplacedLayerWarnings_VisibleLayerThatDrewNothing_WarnsOncePerLayer()
+    {
+        var parcels = new WebMapOperationalLayer { Title = "Parcels", Url = "/rest/services/Public/Parcels/MapServer/0" };
         var webMap = new WebMapDefinition
         {
             OperationalLayers =
             [
-                new WebMapOperationalLayer { Title = "Parcels", Url = "/rest/services/Public/Parcels/MapServer/0" },
+                parcels,
                 new WebMapOperationalLayer { Title = "Roads", Url = "/rest/services/Other/Roads/MapServer/0" },
                 new WebMapOperationalLayer { Title = "Hidden", Url = "/rest/services/Gone/MapServer/0", Visibility = false }
             ]
         };
 
-        var warnings = PrintingToolsRequestHandlers.CollectUnresolvedLayerWarnings(webMap, FolderSnapshot(), tenantId: null);
+        var warnings = PrintingToolsRequestHandlers.CollectUnplacedLayerWarnings(webMap, [parcels]);
 
-        warnings.Should().ContainSingle().Which.Description.Should().Contain("'Roads'");
+        warnings.Should().ContainSingle().Which.Description.Should().Contain("'Roads'").And.Contain("not found or is not available");
     }
 
     [UnitTest]
