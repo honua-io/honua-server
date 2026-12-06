@@ -130,6 +130,7 @@ services:
     volumes:
       - gp_honua_logs:/tmp/honua-logs
       - gp_honua_cache:/tmp/honua-cache
+      - gp_storage:/var/lib/honua/storage
       - ./src/Honua.Server/appsettings.Development.json:/app/appsettings.Development.json:ro
 
   # OPTIONAL: serving-image replica that claims managed jobs. No host ports —
@@ -168,6 +169,7 @@ services:
     volumes:
       - gp_managed_worker_logs:/tmp/honua-logs
       - gp_managed_worker_cache:/tmp/honua-cache
+      - gp_storage:/var/lib/honua/storage
       - gp_artifacts:/var/lib/honua/gp-artifacts
       - ${HONUA_GP_PROCESS_SOURCE:-.}:/workspace/process-source:ro
       - ./src/Honua.Server/appsettings.Development.json:/app/appsettings.Development.json:ro
@@ -223,6 +225,7 @@ volumes:
   gp_postgres_data:
   gp_honua_logs:
   gp_honua_cache:
+  gp_storage:
   gp_managed_worker_logs:
   gp_managed_worker_cache:
   gp_artifacts:
