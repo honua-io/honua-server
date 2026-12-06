@@ -35,9 +35,17 @@ internal static partial class FeatureServerEndpoints
                 [$"A delete on a named version is limited to {DeleteBatchSize(call.EditLimits)} features. Narrow the filter and retry."]);
         }
 
+        // A retry re-resolves the filter, so batch receipts could not tell it which rows the first attempt deleted.
         if (!ApplyEditsIdempotency.TryResolveKey(context, out var idempotencyKey, out var idempotencyError))
         {
             return StandardErrorHelpers.CreateBadRequest(context, idempotencyError!);
+        }
+
+        if (idempotencyKey is not null)
+        {
+            return StandardErrorHelpers.CreateBadRequest(context,
+                "Idempotency-Key is not supported for this deleteFeatures",
+                [$"The filter matches more than {DeleteBatchSize(call.EditLimits)} features. Retry without Idempotency-Key, or delete by explicit objectIds."]);
         }
 
         var editsHandler = ResolveEditsHandler(context);
@@ -53,7 +61,7 @@ internal static partial class FeatureServerEndpoints
                 [$"This data store cannot delete more than {DeleteBatchSize(call.EditLimits)} features in one transaction. Narrow the filter and retry."]);
         }
 
-        var batches = new DeleteBatches(editsHandler, call, idempotencyKey);
+        var batches = new DeleteBatches(editsHandler, call);
         return await RunInSharedEditTransactionAsync(
             new SharedEditTransactionWork
             {
@@ -83,7 +91,7 @@ internal static partial class FeatureServerEndpoints
 
     private sealed record DeleteFeaturesCall(string ServiceId, int LayerId, ApplyEditsRequest Request, EditLimits EditLimits);
 
-    private sealed class DeleteBatches(FeatureServerEditsHandler editsHandler, DeleteFeaturesCall call, string? idempotencyKey)
+    private sealed class DeleteBatches(FeatureServerEditsHandler editsHandler, DeleteFeaturesCall call)
     {
         public async Task<SharedEditStage> StageAsync(AmbientFeatureEditTransaction ambient, CancellationToken cancellationToken)
         {
@@ -91,7 +99,7 @@ internal static partial class FeatureServerEndpoints
             var batchSize = DeleteBatchSize(call.EditLimits);
             var results = new List<EditResult>(deletes.Length);
             long? editMoment = null;
-            for (int offset = 0, batchIndex = 0; offset < deletes.Length; offset += batchSize, batchIndex++)
+            for (var offset = 0; offset < deletes.Length; offset += batchSize)
             {
                 var batch = deletes[offset..Math.Min(offset + batchSize, deletes.Length)];
                 var batchResult = await editsHandler.HandleApplyEditsAsync(
@@ -99,7 +107,7 @@ internal static partial class FeatureServerEndpoints
                     call.LayerId,
                     BatchRequest(batch),
                     call.EditLimits,
-                    new ApplyEditsIdempotencyChoice(idempotencyKey is null ? null : DeriveBatchIdempotencyKey(idempotencyKey, batchIndex)),
+                    new ApplyEditsIdempotencyChoice(null),
                     ambient,
                     cancellationToken).ConfigureAwait(false);
 
@@ -132,12 +140,20 @@ internal static partial class FeatureServerEndpoints
                 GdbVersion = call.Request.GdbVersion,
             };
 
-        // The failing batch keeps its own per-feature errors; every other delete reports that it was rolled back.
+        // The failing batch keeps its own per-feature errors; every other delete, including any the failing
+        // batch had staged, reports that it was rolled back.
         private EditResult[] RolledBackResults(int failedOffset, ApplyEditsResponse failedBatch)
         {
             var results = FailEveryDelete(call.Request.Deletes!, DeleteBatchRolledBackDescription, GeoServicesEditErrorCodes.OperationRolledBack);
             var failedResults = failedBatch.DeleteResults ?? [];
-            Array.Copy(failedResults, 0, results, failedOffset, Math.Min(failedResults.Length, results.Length - failedOffset));
+            for (var i = 0; i < failedResults.Length && failedOffset + i < results.Length; i++)
+            {
+                if (!failedResults[i].Success)
+                {
+                    results[failedOffset + i] = failedResults[i];
+                }
+            }
+
             return results;
         }
     }

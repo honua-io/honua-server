@@ -76,8 +76,8 @@ public sealed class FeatureServerDeleteFeaturesBatchTests : IAsyncLifetime
 
         var body = await response.Content.ReadAsStringAsync();
         using var document = JsonDocument.Parse(body);
-        document.RootElement.TryGetProperty("success", out var success).Should().BeTrue(body);
-        success.ValueKind.Should().Be(JsonValueKind.False, body);
+        var reportedSuccess = document.RootElement.TryGetProperty("success", out var success) && success.ValueKind == JsonValueKind.True;
+        reportedSuccess.Should().BeFalse(body);
         (await CountFeaturesAsync(ids)).Should().Be(MatchingFeatures);
     }
 

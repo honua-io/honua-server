@@ -185,15 +185,30 @@ internal static class FeatureQuantizer
         return geometry;
     }
 
-    private const int MinimumClosedRingVertices = 4;
+    private const int MinimumDistinctRingVertices = 3;
 
     // A ring smaller than the tolerance collapses onto repeated grid points. Repeated vertices are
     // dropped, and a ring left with fewer than three distinct vertices plus its closing one is removed.
     private static double[][][] QuantizePolygonRings(double[][][] rings, QuantizationTransform transform)
         => rings
             .Select(ring => QuantizeRing(ring, transform, dropRepeatedVertices: true))
-            .Where(ring => ring.Length >= MinimumClosedRingVertices)
+            .Where(ring => DistinctVertexCount(ring) >= MinimumDistinctRingVertices)
             .ToArray();
+
+    private static int DistinctVertexCount(double[][] deltaEncodedRing)
+    {
+        var vertices = new HashSet<(double X, double Y)>();
+        double x = 0;
+        double y = 0;
+        foreach (var delta in deltaEncodedRing.Where(point => point.Length >= 2))
+        {
+            x += delta[0];
+            y += delta[1];
+            vertices.Add((x, y));
+        }
+
+        return vertices.Count;
+    }
 
     private static double[][][] QuantizeRingSet(double[][][] ringSet, QuantizationTransform transform)
     {
