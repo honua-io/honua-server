@@ -548,10 +548,11 @@ internal static partial class FeatureServerEndpoints
 
         // Build optional WHERE filter
         var whereClause = GetValueString(values, "where");
+        var versioned = versionContext is { IsDefault: false };
         var baseQuery = new FeatureQuery
         {
-            SpatialReferenceSrid = resource.ReadSrid(),
-            VersionContext = versionContext is { IsDefault: false } ? versionContext : null
+            VersionContext = versioned ? versionContext : null,
+            IncludeReadStateToken = !versioned
         };
         var (query, whereError) = ApplyCalculateWhereFilter(
             context, resource.WithSchemaFieldsHidden(unavailableFields), (whereClause, baseQuery));
@@ -570,82 +571,76 @@ internal static partial class FeatureServerEndpoints
         // read security policies apply consistently with FeatureServer query/analytics paths.
         var featureReader = await ResolveAnalyticsFeatureReaderAsync(
             context, snapshot, service, resource, publication, storageLayerId.Value, cancellationToken).ConfigureAwait(false);
-        QueryResult<Feature> queryResult;
-        try
-        {
-            queryResult = await featureReader.QueryAsync(storageLayerId.Value, query, cancellationToken).ConfigureAwait(false);
-        }
-        catch (MaskedFieldReferenceException ex)
-        {
-            return StandardErrorHelpers.CreateQueryFailure(context, ex, "Failed to query calculate candidates.");
-        }
-
-        if (queryResult.Items.Length == 0)
-        {
-            var emptyCalcResponse = new CalculateResponse { Success = true, UpdatedFeatureCount = 0 };
-            return Results.Json(emptyCalcResponse, FeatureServerJsonContext.Default.CalculateResponse, contentType: "application/json");
-        }
-
-        if (queryResult.Items.Length > maxRecordCount || queryResult.HasMoreResults)
-        {
-            return StandardErrorHelpers.CreateBadRequest(context,
-                "Too many features match the calculate filter",
-                [$"The where clause matches more than {maxRecordCount} features; narrow the filter and retry."]);
-        }
-
-        // Apply the expressions per feature and route the writes through the shared
-        // FeatureServer edit pipeline (attribute validation, attribute rules, plugin
-        // hooks, mutation events, and output-cache invalidation) instead of writing
-        // directly through IFeatureWriter.
         var objectIdFieldName = GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(resource);
-        var updates = new GeoServicesFeature[queryResult.Items.Length];
-        for (var i = 0; i < queryResult.Items.Length; i++)
-        {
-            var feature = queryResult.Items[i];
-            var attributes = new Dictionary<string, object?>(parsedExpressions.Count + 1, StringComparer.OrdinalIgnoreCase)
-            {
-                [objectIdFieldName] = feature.Attributes.TryGetValue(objectIdFieldName, out var objectIdValue) && objectIdValue is not null
-                    ? objectIdValue
-                    : feature.Id
-            };
-
-            foreach (var (field, value, hasValue, sqlExpression) in parsedExpressions)
-            {
-                if (hasValue)
-                {
-                    attributes[field] = value;
-                }
-                else
-                {
-                    if (!TryEvaluateCalcExpression(sqlExpression!, feature.Attributes, out var calculatedValue, out var expressionError))
-                    {
-                        return StandardErrorHelpers.CreateBadRequest(context,
-                            $"Unsupported expression for field '{field}'",
-                            [expressionError ?? "Expression is not supported."]);
-                    }
-
-                    attributes[field] = calculatedValue;
-                }
-            }
-
-            updates[i] = new GeoServicesFeature { Attributes = attributes };
-        }
-
         var editsHandler = context.RequestServices.GetRequiredService<FeatureServerEditsHandler>();
         var editLimits = limitsOptions.Value.Edits;
         var batchSize = Math.Max(1, Math.Min(editLimits.MaxFeaturesPerEdit, editLimits.MaxEditsPerTransaction));
-        return await ApplyCalculateBatchesAsync(
-            context,
-            editsHandler,
-            serviceId,
-            layerId,
-            updates,
-            gdbVersion,
-            calculateIdempotencyKey,
-            editLimits,
-            batchSize,
-            versionContext is { IsDefault: false },
-            cancellationToken).ConfigureAwait(false);
+
+        // Each update carries the state token of the row its expressions were evaluated on, so a
+        // row that another writer changed, or that stopped matching the where clause, fails the
+        // write. The candidates are then re-read and re-evaluated, a bounded number of times.
+        for (var attempt = 1; ; attempt++)
+        {
+            QueryResult<Feature> queryResult;
+            try
+            {
+                queryResult = await featureReader.QueryAsync(storageLayerId.Value, query, cancellationToken).ConfigureAwait(false);
+            }
+            catch (MaskedFieldReferenceException ex)
+            {
+                return StandardErrorHelpers.CreateQueryFailure(context, ex, "Failed to query calculate candidates.");
+            }
+
+            if (queryResult.Items.Length == 0)
+            {
+                var emptyCalcResponse = new CalculateResponse { Success = true, UpdatedFeatureCount = 0 };
+                return Results.Json(emptyCalcResponse, FeatureServerJsonContext.Default.CalculateResponse, contentType: "application/json");
+            }
+
+            if (queryResult.Items.Length > maxRecordCount || queryResult.HasMoreResults)
+            {
+                return StandardErrorHelpers.CreateBadRequest(context,
+                    "Too many features match the calculate filter",
+                    [$"The where clause matches more than {maxRecordCount} features; narrow the filter and retry."]);
+            }
+
+            var built = BuildCalculateUpdates(queryResult.Items, new CalculateExpressionPlan(parsedExpressions, objectIdFieldName, versioned ? CalculateRowGuard.VersionManaged : CalculateRowGuard.StateToken));
+            if (built.Error is { } expressionError)
+            {
+                return StandardErrorHelpers.CreateBadRequest(context,
+                    $"Unsupported expression for field '{expressionError.Field}'",
+                    [expressionError.Message]);
+            }
+
+            // Apply the expressions per feature and route the writes through the shared
+            // FeatureServer edit pipeline (attribute validation, attribute rules, plugin
+            // hooks, mutation events, and output-cache invalidation) instead of writing
+            // directly through IFeatureWriter.
+            var outcome = await ApplyCalculateBatchesAsync(
+                context,
+                editsHandler,
+                serviceId,
+                layerId,
+                built.Updates!,
+                gdbVersion,
+                calculateIdempotencyKey,
+                editLimits,
+                batchSize,
+                versioned,
+                cancellationToken).ConfigureAwait(false);
+            if (!outcome.Conflicted)
+            {
+                return outcome.Result;
+            }
+
+            // A keyed calculate is not re-planned: its per-batch receipts belong to the candidate set
+            // read first, so the caller retries the whole request under the same key instead.
+            if (attempt >= CalculateMaxAttempts || calculateIdempotencyKey is not null)
+            {
+                return StandardErrorHelpers.CreateConflict(context,
+                    "Features matching the calculate filter kept changing during the calculate. Retry the request.");
+            }
+        }
     }
 
     private static (FeatureQuery Query, IResult? Error) ApplyCalculateWhereFilter(
@@ -687,12 +682,12 @@ internal static partial class FeatureServerEndpoints
     }
 
     // One calculate batch uses the pipeline transaction; further batches share a writer transaction so a later failure rolls back earlier batches, and a provider that cannot share a transaction refuses the split.
-    private static async Task<IResult> ApplyCalculateBatchesAsync(
+    private static async Task<CalculateOutcome> ApplyCalculateBatchesAsync(
         HttpContext httpContext,
         FeatureServerEditsHandler editsHandler,
         string serviceId,
         int layerId,
-        GeoServicesFeature[] updates,
+        CalculateUpdates updates,
         string? gdbVersion,
         string? calculateIdempotencyKey,
         EditLimits editLimits,
@@ -713,15 +708,15 @@ internal static partial class FeatureServerEndpoints
                 batchSize,
                 ambient: null,
                 cancellationToken).ConfigureAwait(false);
-            return single.Result!;
+            return single.Conflicted ? CalculateOutcome.Conflict(single.Result!) : CalculateOutcome.Final(single.Result!);
         }
 
         if (versioned)
         {
-            return StandardErrorHelpers.CreateBadRequest(
+            return CalculateOutcome.Final(StandardErrorHelpers.CreateBadRequest(
                 httpContext,
                 "Too many features for one versioned calculate",
-                ["A versioned calculate that exceeds one edit batch cannot be applied atomically. Narrow the where clause and retry."]);
+                ["A versioned calculate that exceeds one edit batch cannot be applied atomically. Narrow the where clause and retry."]));
         }
 
         IFeatureWriterTransaction transaction;
@@ -731,13 +726,14 @@ internal static partial class FeatureServerEndpoints
         }
         catch (NotSupportedException)
         {
-            return StandardErrorHelpers.CreateBadRequest(
+            return CalculateOutcome.Final(StandardErrorHelpers.CreateBadRequest(
                 httpContext,
                 "Too many features for one calculate",
-                ["This provider cannot apply a calculate across multiple edit batches in one transaction. Narrow the where clause and retry."]);
+                ["This provider cannot apply a calculate across multiple edit batches in one transaction. Narrow the where clause and retry."]));
         }
 
-        return await RunInSharedEditTransactionAsync(
+        var conflicted = false;
+        var result = await RunInSharedEditTransactionAsync(
             new SharedEditTransactionWork
             {
                 EditsHandler = editsHandler,
@@ -755,6 +751,7 @@ internal static partial class FeatureServerEndpoints
                         batchSize,
                         ambient,
                         ct).ConfigureAwait(false);
+                    conflicted = batchResult.Conflicted;
                     return batchResult.Succeeded
                         ? SharedEditStage.CommitThenReturn(CalculateSucceeded(batchResult.UpdatedCount))
                         : SharedEditStage.ReturnWithoutCommit(batchResult.Result!);
@@ -762,25 +759,14 @@ internal static partial class FeatureServerEndpoints
                 CommitOutcomeUnknown = CalculateUpdatedNothing,
             },
             cancellationToken).ConfigureAwait(false);
+        return conflicted ? CalculateOutcome.Conflict(result) : CalculateOutcome.Final(result);
     }
 
-    private static IResult CalculateSucceeded(int updatedCount)
-        => Results.Json(
-            new CalculateResponse { Success = true, UpdatedFeatureCount = updatedCount },
-            FeatureServerJsonContext.Default.CalculateResponse,
-            contentType: "application/json");
-
-    private static IResult CalculateUpdatedNothing()
-        => Results.Json(
-            new CalculateResponse { Success = false, UpdatedFeatureCount = 0 },
-            FeatureServerJsonContext.Default.CalculateResponse,
-            contentType: "application/json");
-
-    private static async Task<(IResult? Result, int UpdatedCount, bool Succeeded)> ApplyCalculateBatchLoopAsync(
+    private static async Task<(IResult? Result, int UpdatedCount, bool Succeeded, bool Conflicted)> ApplyCalculateBatchLoopAsync(
         FeatureServerEditsHandler editsHandler,
         string serviceId,
         int layerId,
-        GeoServicesFeature[] updates,
+        CalculateUpdates updates,
         string? gdbVersion,
         string? calculateIdempotencyKey,
         EditLimits editLimits,
@@ -791,12 +777,13 @@ internal static partial class FeatureServerEndpoints
         var updatedCount = 0;
         for (int offset = 0, batchIndex = 0; offset < updates.Length; offset += batchSize, batchIndex++)
         {
-            var batch = updates[offset..Math.Min(offset + batchSize, updates.Length)];
+            var batch = updates.Slice(offset..Math.Min(offset + batchSize, updates.Length));
             var applyRequest = new ApplyEditsRequest
             {
-                Updates = batch,
+                Updates = batch.Features,
                 RollbackOnFailure = true,
-                GdbVersion = gdbVersion
+                GdbVersion = gdbVersion,
+                Preconditions = batch.Preconditions is { } preconditions ? [.. preconditions] : default
             };
             // A shared Idempotency-Key would make later batches replay batch 1 and skip the write.
             // Derive a stable per-batch key so a retry replays each batch instead of the first one.
@@ -821,22 +808,24 @@ internal static partial class FeatureServerEndpoints
                 // partial calculate once an earlier batch has committed.
                 if (ambient is not null || updatedCount == 0)
                 {
-                    return (batchResult, 0, false);
+                    return (batchResult, 0, false, false);
                 }
 
-                return (CalculateFailure(), updatedCount, false);
+                return (CalculateFailure(), updatedCount, false, false);
             }
 
             var batchResponse = jsonResult.Value;
             if (!batchResponse.Success)
             {
+                var conflicted = batchResponse.UpdateResults?.Any(static r => IsCandidateChanged(r.Error?.Code)) == true;
                 if (ambient is not null)
                 {
-                    return (CalculateFailure(), 0, false);
+                    return (CalculateFailure(), 0, false, conflicted);
                 }
 
+                var committedBeforeFailure = updatedCount;
                 updatedCount += batchResponse.UpdateResults?.Count(static r => r.Success) ?? 0;
-                return (CalculateFailure(updatedCount), updatedCount, false);
+                return (CalculateFailure(updatedCount), updatedCount, false, conflicted && committedBeforeFailure == 0 && updatedCount == 0);
             }
 
             updatedCount += batchResponse.UpdateResults?.Count(static r => r.Success) ?? 0;
@@ -844,13 +833,13 @@ internal static partial class FeatureServerEndpoints
 
         if (ambient is not null)
         {
-            return (null, updatedCount, true);
+            return (null, updatedCount, true, false);
         }
 
         return (Results.Json(
             new CalculateResponse { Success = true, UpdatedFeatureCount = updatedCount },
             FeatureServerJsonContext.Default.CalculateResponse,
-            contentType: "application/json"), updatedCount, true);
+            contentType: "application/json"), updatedCount, true, false);
 
         static IResult CalculateFailure(int updatedCount = 0)
             => Results.Json(

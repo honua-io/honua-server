@@ -1,6 +1,8 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Globalization;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Honua.Core.Features.Operations.Abstractions;
@@ -31,9 +33,11 @@ internal static class McpApprovedToolCall
 
     public const string ArgumentsParameter = "arguments";
 
-    // The arguments are stored three times (parameters, approval payload, plan diff), so a proposal
+    // The full arguments live only in the request parameters and the replay payload, so a proposal
     // carries a call, not a dataset.
     public const int MaxProposedArgumentsBytes = 256 * 1024;
+
+    public const int ArgumentsPreviewChars = 1024;
 
     private const string ApprovedReplayItemKey = "honua.mcp.approved-tool-call";
 
@@ -138,7 +142,25 @@ internal static class McpApprovedToolCall
     }
 
     public static string Describe(string toolName, string canonicalArguments)
-        => $"Run {toolName} with arguments {canonicalArguments}.";
+        => $"Run {toolName} with arguments {PreviewArguments(canonicalArguments)}.";
+
+    // Status reads and receipts show a bounded preview; the digest names the exact arguments that replay.
+    public static string PreviewArguments(string canonicalArguments)
+    {
+        if (canonicalArguments.Length <= ArgumentsPreviewChars)
+        {
+            return canonicalArguments;
+        }
+
+        var bytes = Encoding.UTF8.GetBytes(canonicalArguments);
+        var digest = Convert.ToHexStringLower(SHA256.HashData(bytes));
+        var previewLength = char.IsHighSurrogate(canonicalArguments[ArgumentsPreviewChars - 1])
+            ? ArgumentsPreviewChars - 1
+            : ArgumentsPreviewChars;
+        return string.Create(
+            CultureInfo.InvariantCulture,
+            $"{canonicalArguments[..previewLength]}... ({bytes.Length:N0} bytes in all, sha256 {digest})");
+    }
 
     private sealed class ItemScope(HttpContext httpContext, string key) : IDisposable
     {

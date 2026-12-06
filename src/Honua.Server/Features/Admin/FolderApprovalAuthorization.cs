@@ -59,7 +59,7 @@ internal static class FolderApprovalAuthorization
             SubjectId = actor.SubjectId,
             SubjectIssuer = actor.SubjectIssuer,
             OperationId = operation.OperationId!,
-            SnapshotEtag = snapshot.Etag,
+            SnapshotEtag = FolderCatalogPrecondition.Compute(snapshot.Graph),
             PolicyRevision = string.Empty,
             ServiceIds = mutation.AffectedServices(snapshot.Graph).Select(service => service.Metadata.Id).Order(StringComparer.Ordinal).ToArray(),
             ExpiresAt = await EvidenceExpiryAsync(authenticatedContext).ConfigureAwait(false)
@@ -123,7 +123,7 @@ internal static class FolderApprovalAuthorization
         var snapshot = await store.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
         if (!request.Parameters.TryGetValue("If-Match", out var etag) || string.IsNullOrWhiteSpace(etag))
             throw new FolderProposalRefusal(FolderMutationFailure.MissingPrecondition.Detail, OperationGatewayOutcome.Failed);
-        if (etag != snapshot.Etag)
+        if (!FolderCatalogPrecondition.Matches(snapshot.Graph, etag))
             throw new FolderProposalRefusal(FolderMutationFailure.SnapshotChanged.Detail, OperationGatewayOutcome.Failed);
         if (await context.RequestServices.GetRequiredService<OperatorApprovalGate>().EvaluateAuthorizationAsync(context,
             OperatorResourceType.Catalog, OperatorOperation.Publish).ConfigureAwait(false) is not null)
@@ -165,8 +165,9 @@ internal static class FolderApprovalAuthorization
             if (authorization.PolicyRevision != policy.Revision) return changed;
             var snapshot = await services.GetRequiredService<IMetadataV2GraphStore>()
                 .GetCurrentAsync(cancellationToken).ConfigureAwait(false);
-            if (snapshot.Etag != authorization.SnapshotEtag ||
-                replay.Request.Parameters.GetValueOrDefault("If-Match") != snapshot.Etag)
+            var precondition = FolderCatalogPrecondition.Compute(snapshot.Graph);
+            if (precondition != authorization.SnapshotEtag ||
+                replay.Request.Parameters.GetValueOrDefault("If-Match") != precondition)
                 return new(null, FolderMutationFailure.ApprovalSnapshotChanged);
             var affected = BuildMutation(snapshot.Graph, replay.Request, proposal.TenantId)
                 .AffectedServices(snapshot.Graph).Select(service => service.Metadata.Id).Order(StringComparer.Ordinal);

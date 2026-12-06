@@ -148,6 +148,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 cancellationToken)
             .ConfigureAwait(false);
 
+        await SkipChangeLogForSnapshotLoadAsync(transaction, cancellationToken).ConfigureAwait(false);
         await DeleteLayerFeaturesAsync(connection, transaction, metadata.LayerId, cancellationToken)
             .ConfigureAwait(false);
 

@@ -107,8 +107,16 @@ Run `GET /api/v1/admin/connections/primary-db/tables` in the explorer. Table dis
 | PUT | `/api/v1/admin/connections/{id}/layers/{layerId}/enabled` | Enable or disable one published layer |
 | PUT | `/api/v1/admin/connections/{id}/layers/enabled` | Enable or disable all layers on a connection (bulk) |
 | POST | `/api/v1/admin/connections/{id}/layers/extents/refresh` | Recompute published layer extents from current data |
+| DELETE | `/api/v1/admin/connections/{id}/layers/{layerId}` | Delete a published layer |
+| DELETE | `/api/v1/admin/connections/{id}/services/{serviceName}` | Delete a service and the layers only it publishes |
 
 Run `POST /api/v1/admin/connections/primary-db/layers` with `{"schema":"public","table":"parcels","layerName":"city-parcels","geometryColumn":"geom","srid":4326}`.
+
+### Delete a layer or a service
+
+Deleting a layer removes it from every service that publishes it. Honua removes its catalog entries, the feature rows it serves, its replicas and scheduled exports, and its cached responses. Its Exports are unpublished: their files stop being served and their Versions are kept. Deleting a service does the same for each layer only that service publishes. A layer it shares with another service is unlinked and keeps serving there. The service name becomes free to reuse, unless a Folder path reservation still holds it. Honua never drops the source table or changes the connection. Once no published layer is bound to the connection, the connection can be deleted.
+
+A delete is refused with `409` while a map, an app or another Studio item, or a relationship from a remaining layer, still references what would be deleted. `data.references` lists each one by `kind`, `id` and `name`. Remove those references first. Agents cannot delete layers or services; a person deletes them through the Admin API. Each delete is audit-logged.
 
 The publish request accepts these optional source-governance fields:
 

@@ -250,13 +250,12 @@ internal static partial class AdminLayerFieldConfigurationEndpoints
             return AdminLayerFieldApplyResult.Ambiguous(preview.ConflictDetail!);
         }
 
-        var existing = await fieldConfigurationStore.GetFieldConfigurationsAsync(storageLayerId, cancellationToken)
+        var legacyConfigurations = await fieldConfigurationStore.GetFieldConfigurationsAsync(storageLayerId, cancellationToken)
             .ConfigureAwait(false);
-        var configurations = MergeFieldConfigurations(existing, updates);
         var written = await AdminLayerConfigurationTargets.WriteAsync(
             graphStore,
             storageLayerId,
-            resource => ApplyFieldConfigurations(resource, configurations),
+            resource => ApplyFieldConfigurationUpdates(CarryLegacyConfigurations(resource, legacyConfigurations), updates),
             cancellationToken).ConfigureAwait(false);
         if (written.IsAmbiguous)
         {
@@ -271,8 +270,31 @@ internal static partial class AdminLayerFieldConfigurationEndpoints
         return new AdminLayerFieldApplyResult(false, null, stored);
     }
 
-    private static List<LayerFieldConfiguration> MergeFieldConfigurations(
-        IReadOnlyList<LayerFieldConfiguration> existing,
+    // A graph projected from the V1 catalog carries no alias, domain or visibility settings, so a save copies the
+    // field store's settings into the fields the graph has not configured. Configured graph fields are never overwritten.
+    private static MetadataV2Object CarryLegacyConfigurations(
+        MetadataV2Object resource,
+        IReadOnlyList<LayerFieldConfiguration> legacyConfigurations)
+    {
+        if (legacyConfigurations.Count == 0)
+        {
+            return resource;
+        }
+
+        var legacyMap = legacyConfigurations.ToDictionary(field => field.Name, StringComparer.OrdinalIgnoreCase);
+        var fields = resource.SchemaFields
+            .Select(field => IsUnconfigured(field) && legacyMap.TryGetValue(field.Name, out var legacy)
+                ? field with { Alias = legacy.Alias, Domain = legacy.Domain, Hidden = legacy.Hidden }
+                : field)
+            .ToArray();
+        return resource with { SchemaFields = fields };
+    }
+
+    private static bool IsUnconfigured(MetadataV2Field field)
+        => field.Alias is null && field.Domain is null && !field.Hidden;
+
+    private static MetadataV2Object ApplyFieldConfigurationUpdates(
+        MetadataV2Object resource,
         IReadOnlyList<LayerFieldConfigurationUpdate> updates)
     {
         var updateMap = new Dictionary<string, LayerFieldConfigurationUpdate>(StringComparer.OrdinalIgnoreCase);
@@ -281,38 +303,13 @@ internal static partial class AdminLayerFieldConfigurationEndpoints
             updateMap[update.Name] = update;
         }
 
-        var merged = new List<LayerFieldConfiguration>(existing.Count);
-        foreach (var field in existing)
-        {
-            if (!updateMap.TryGetValue(field.Name, out var update))
-            {
-                merged.Add(field);
-                continue;
-            }
-
-            merged.Add(field with
-            {
-                Alias = update.KeepsAlias ? field.Alias : update.Alias,
-                Domain = update.KeepsDomain ? field.Domain : update.Domain,
-                Hidden = update.Hidden ?? field.Hidden,
-            });
-        }
-
-        return merged;
-    }
-
-    private static MetadataV2Object ApplyFieldConfigurations(
-        MetadataV2Object resource,
-        IReadOnlyList<LayerFieldConfiguration> configurations)
-    {
-        var configurationMap = configurations.ToDictionary(field => field.Name, StringComparer.OrdinalIgnoreCase);
         var fields = resource.SchemaFields
-            .Select(field => configurationMap.TryGetValue(field.Name, out var configuration)
+            .Select(field => updateMap.TryGetValue(field.Name, out var update)
                 ? field with
                 {
-                    Alias = configuration.Alias,
-                    Domain = configuration.Domain,
-                    Hidden = configuration.Hidden
+                    Alias = update.KeepsAlias ? field.Alias : update.Alias,
+                    Domain = update.KeepsDomain ? field.Domain : update.Domain,
+                    Hidden = update.Hidden ?? field.Hidden
                 }
                 : field)
             .ToArray();

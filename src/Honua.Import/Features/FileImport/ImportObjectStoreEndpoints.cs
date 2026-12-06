@@ -182,8 +182,11 @@ internal static partial class ImportEndpoints
                 var snapshotTable = string.IsNullOrWhiteSpace(importResult.PhysicalTableName)
                     ? ResolvePhysicalImportedTableName(importRequest.TableName)
                     : importResult.PhysicalTableName;
-                await TryRefreshPublishedSnapshotAsync(context, snapshotSchema, snapshotTable, cancellationToken)
-                    .ConfigureAwait(false);
+                if (!await RefreshPublishedSnapshotAsync(context, snapshotSchema, snapshotTable, cancellationToken)
+                        .ConfigureAwait(false))
+                {
+                    importResult = ImportFailureCodes.WithPublishedLayerNotRefreshed(importResult);
+                }
             }
 
             await ImportObjectStoreAudit.TryRecordAsync(

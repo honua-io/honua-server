@@ -156,6 +156,11 @@ internal sealed partial class StreamingFileImportService
         return validation.FeatureCount;
     }
 
+    // A feature the import cannot store fails only its own row when rows may fail; the reader reports it then.
+    private ImportValidationIssue? FileRefusingGeoJsonIssue(GeoJsonValidationResult validation)
+        => validation.Issues.FirstOrDefault(issue => issue.Severity == ImportValidationSeverity.Error
+            && (issue.FeatureIndex is null || !_limits.ContinueOnError));
+
     private const string CreateOnlyFormatMessage = "Create-only imports accept GeoJSON or CSV with complete input validation.";
 
     private static bool SupportsCreateOnly(SupportedFileFormat? format)

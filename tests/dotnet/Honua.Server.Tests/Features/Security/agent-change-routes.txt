@@ -16,6 +16,8 @@ DELETE /api/v{version:apiVersion}/admin/alerts/zones/{zoneId:long}
 DELETE /api/v{version:apiVersion}/admin/cloud-rasters/{id:long}
 DELETE /api/v{version:apiVersion}/admin/config
 DELETE /api/v{version:apiVersion}/admin/connections/{id:guid}
+DELETE /api/v{version:apiVersion}/admin/connections/{id}/layers/{storageLayerId:int}
+DELETE /api/v{version:apiVersion}/admin/connections/{id}/services/{serviceName}
 DELETE /api/v{version:apiVersion}/admin/connections/{id}/tables
 DELETE /api/v{version:apiVersion}/admin/exports/{exportId}
 DELETE /api/v{version:apiVersion}/admin/field-mask-policies/{id:guid}

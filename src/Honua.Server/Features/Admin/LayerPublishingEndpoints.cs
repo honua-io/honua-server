@@ -6,6 +6,7 @@ using Honua.Server.Features.Infrastructure.Validation;
 using Honua.Core.Exceptions;
 using Honua.Core.Features.Admin.Abstractions;
 using Honua.Core.Features.Admin.Domain;
+using Honua.Core.Features.FileImport.Services;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.Infrastructure.Abstractions;
@@ -635,9 +636,14 @@ internal static class LayerPublishingEndpoints
         var result = await context.RequestServices.GetRequiredService<ILayerPublishingService>()
             .RefreshMaterializedFeaturesAsync(connectionString, target.StorageLayerId, connectionId, context.RequestAborted)
             .ConfigureAwait(false);
-        return result == null
-            ? new(Problem: TypedResults.NotFound(ApiResponse<object>.Failure("Published layer not found.")))
-            : new(Refreshed: result);
+        if (result == null)
+        {
+            return new(Problem: TypedResults.NotFound(ApiResponse<object>.Failure("Published layer not found.")));
+        }
+
+        await ImportedSnapshotRefresher.InvalidateRefreshedLayersAsync(context.RequestServices, [result], context.RequestAborted)
+            .ConfigureAwait(false);
+        return new(Refreshed: result);
     }
 
     private static IResult? MapRefreshFailure(Exception exception, ILogger<LayerPublishingEndpointsLog> logger)
@@ -872,7 +878,7 @@ internal static class LayerPublishingEndpoints
         return TypedResults.Conflict(ApiResponse<object>.Failure(LayerPublishingConcurrencyMessage));
     }
 
-    private static async Task<Guid> ResolveConnectionIdAsync(string id, HttpContext context)
+    internal static async Task<Guid> ResolveConnectionIdAsync(string id, HttpContext context)
     {
         if (Guid.TryParse(id, out var parsedId))
         {
