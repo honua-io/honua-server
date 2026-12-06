@@ -1,14 +1,10 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using FluentAssertions;
 using Honua.Cloud.Aws.Features.Licensing;
-using Honua.Core.Features.Licensing.Domain;
-using Honua.Infrastructure.Licensing;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Microsoft.Extensions.Logging.Abstractions;
-using Microsoft.Extensions.Options;
 
 namespace Honua.Server.Tests.Features.Licensing;
 
@@ -31,29 +27,6 @@ public sealed class AwsSecretsManagerLicenseContentResolverLiveTests
         var resolver = new AwsSecretsManagerLicenseContentResolver(
             NullLogger<AwsSecretsManagerLicenseContentResolver>.Instance);
 
-        resolver.CanResolve(secretRef).Should().BeTrue();
-
-        // Feed the resolver into the real license service exactly as production does, so the
-        // test proves end-to-end that a Secrets-Manager-sourced envelope activates Pro.
-        var service = new FileBackedLicenseService(
-            Options.Create(new LicenseOptions
-            {
-                LicenseContentSecretRef = secretRef,
-                TrustedKeys = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
-                {
-                    [keyId] = publicKey
-                }
-            }),
-            new BouncyCastleEd25519Verifier(),
-            NullLogger<FileBackedLicenseService>.Instance,
-            [resolver]);
-
-        await service.StartAsync(CancellationToken.None);
-
-        var snapshot = service.GetSnapshot();
-        snapshot.ValidationState.Should().Be(LicenseValidationState.Valid);
-        snapshot.Edition.Should().Be(HonuaEdition.Pro);
-        snapshot.KeyId.Should().Be(keyId);
-        snapshot.HasEntitlement("editing.featureserver-edits").Should().BeTrue();
+        await LicenseSecretLiveAssertions.AssertActivatesProAsync(resolver, secretRef, new(keyId, publicKey));
     }
 }

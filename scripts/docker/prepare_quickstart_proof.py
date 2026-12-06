@@ -4,12 +4,12 @@ import argparse
 import base64
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
 
-from package_quickstart import ROOT
-from validate_shipped_quickstart import unpack, unpack_image_source
+from validate_shipped_quickstart import unpack
 
 REPOSITORY = "honua-io/honua-server"
 
@@ -22,15 +22,20 @@ def github(*arguments: str) -> str:
     return result.stdout
 
 
-def select_candidate() -> tuple[dict, str]:
+class CandidateArchiveUnavailable(ValueError):
+    """An official archive has not been published for the requested revision."""
+
+
+def select_candidate(expected_source: str | None = None) -> tuple[dict, str]:
+    source_filter = f"&head_sha={expected_source}" if expected_source else ""
     runs = json.loads(github("api", f"repos/{REPOSITORY}/actions/workflows/nightly-container-build.yml/runs"
-                            "?status=success&per_page=30"))["workflow_runs"]
+                            f"?status=success&per_page=30{source_filter}"))["workflow_runs"]
     for run in runs:
         if run.get("conclusion") != "success" or run.get("event") not in ("schedule", "workflow_dispatch") or (
                 run.get("head_repository") or {}).get("full_name") != REPOSITORY:
             continue
         sha = run["head_sha"]
-        if not re.fullmatch(r"[a-f0-9]{40}", sha):
+        if not re.fullmatch(r"[a-f0-9]{40}", sha) or (expected_source and sha != expected_source):
             continue
         if run["head_branch"] not in ("trunk", "nightly-candidate-" + sha[:7]):
             continue
@@ -38,65 +43,56 @@ def select_candidate() -> tuple[dict, str]:
         artifacts = json.loads(github("api", f"repos/{REPOSITORY}/actions/runs/{int(run['id'])}/artifacts"))["artifacts"]
         if any(artifact["name"] == name and not artifact["expired"] for artifact in artifacts):
             return run, name
-    raise ValueError("No successful official candidate run has an available quickstart archive")
+    scope = f" for source {expected_source}" if expected_source else ""
+    raise CandidateArchiveUnavailable(f"No successful official candidate run has an available quickstart archive{scope}")
 
 
-def build_prospective(args: argparse.Namespace, lock: dict) -> Path:
-    actual_source = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
-    if actual_source != args.prospective_source_sha:
-        raise ValueError("Prospective package source must match the checked-out commit")
-    command = ["python3", str(ROOT / "scripts/docker/package_quickstart.py")]
-    for component in ("server", "executor", "worker"):
-        command.extend([f"--{component}-image", lock[component]])
-    console = args.prospective_console_bundle
-    command.extend(["--console-bundle", str(console), "--console-bundle-sha256",
-                    console.with_suffix('.sha256').read_text().strip()])
-    command.extend(["--version", lock["version"], "--output", str(args.output / "honua-compose-quickstart")])
-    subprocess.run(command, stdin=subprocess.DEVNULL, check=True, timeout=60)
-    archive = args.output / "honua-compose-quickstart.tar.gz"
-    digest = hashlib.sha256(archive.read_bytes()).hexdigest()
-    archive.with_name(archive.name + ".sha256").write_text(f"{digest}  {archive.name}\n")
-    return archive
+def prepare_candidate(output: Path, run: dict, name: str) -> None:
+    output.mkdir(parents=True)
+    print(f"Selected official candidate run {run['id']} at {run['head_sha']}: {name}", flush=True)
+    download = output / "published"
+    github("run", "download", str(run["id"]), "--repo", REPOSITORY, "--name", name, "--dir", str(download))
+    archive = download / "honua-compose-quickstart.tar.gz"
+    unpack(archive, download / "contents")
+    published_digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+    source = run["head_sha"]
+    for path in (archive, archive.with_name(archive.name + ".sha256")):
+        path.rename(output / path.name)
+    payload = json.loads(github("api", f"repos/{REPOSITORY}/contents/docs/get-started/quickstart.md?ref={source}"))
+    document = base64.b64decode(payload["content"], validate=False)
+    (output / "quickstart.md").write_bytes(document)
+    metadata = {"packageKind": "candidate", "packageSourceSha": source, "serverSourceSha": source,
+                "publishedRunId": run["id"], "publishedArchiveSha256": published_digest, "archiveSha256": published_digest}
+    (output / "input.json").write_text(json.dumps(metadata, indent=2) + "\n")
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--prospective-source-sha")
-    parser.add_argument("--prospective-console-bundle", type=Path)
+    parser.add_argument("--source-sha", help="Require an official archive for this exact source revision")
+    parser.add_argument("--github-output", type=Path)
     args = parser.parse_args()
     if args.output.exists():
         raise ValueError("Proof output must be a new directory")
-    if args.prospective_source_sha and not re.fullmatch(r"[a-f0-9]{40}", args.prospective_source_sha):
-        raise ValueError("Prospective source revision must be a full commit identifier")
-    if bool(args.prospective_source_sha) != bool(args.prospective_console_bundle):
-        raise ValueError("Prospective source and official Console bundle must be supplied together")
-    args.output.mkdir(parents=True)
-    run, name = select_candidate()
-    print(f"Selected official candidate run {run['id']} at {run['head_sha']}: {name}", flush=True)
-    download = args.output / "published"
-    github("run", "download", str(run["id"]), "--repo", REPOSITORY, "--name", name, "--dir", str(download))
-    archive = download / "honua-compose-quickstart.tar.gz"
-    extract = unpack_image_source if args.prospective_source_sha else unpack
-    lock = extract(archive, download / "contents")
-    published_digest = hashlib.sha256(archive.read_bytes()).hexdigest()
-    kind = "candidate"
-    source = run["head_sha"]
-    if args.prospective_source_sha:
-        kind = "prospective-pr"
-        source = args.prospective_source_sha
-        build_prospective(args, lock)
-        document = (ROOT / "docs/get-started/quickstart.md").read_bytes()
-    else:
-        for path in (archive, archive.with_name(archive.name + ".sha256")):
-            path.rename(args.output / path.name)
-        payload = json.loads(github("api", f"repos/{REPOSITORY}/contents/docs/get-started/quickstart.md?ref={source}"))
-        document = base64.b64decode(payload["content"], validate=False)
-    (args.output / "quickstart.md").write_bytes(document)
-    metadata = {"packageKind": kind, "packageSourceSha": source, "serverSourceSha": run["head_sha"],
-                "publishedRunId": run["id"], "publishedArchiveSha256": published_digest, "archiveSha256": hashlib.sha256(
-                    (args.output / "honua-compose-quickstart.tar.gz").read_bytes()).hexdigest()}
-    (args.output / "input.json").write_text(json.dumps(metadata, indent=2) + "\n")
+    if args.source_sha and not re.fullmatch(r"[a-f0-9]{40}", args.source_sha):
+        raise ValueError("Source revision must be a full commit identifier")
+    try:
+        run, name = select_candidate(args.source_sha)
+    except CandidateArchiveUnavailable as error:
+        if not (args.source_sha and args.github_output):
+            raise
+        message = f"Archive installation not qualified. {error}."
+        print(message, flush=True)
+        if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
+            with Path(summary).open("a") as stream:
+                stream.write(f"{message}\n")
+        with args.github_output.open("a") as stream:
+            stream.write("available=false\n")
+        return
+    prepare_candidate(args.output, run, name)
+    if args.github_output:
+        with args.github_output.open("a") as stream:
+            stream.write("available=true\n")
 
 
 if __name__ == "__main__":

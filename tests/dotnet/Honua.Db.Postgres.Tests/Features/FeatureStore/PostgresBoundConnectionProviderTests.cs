@@ -206,7 +206,7 @@ public sealed class PostgresBoundConnectionProviderTests(PostgresFixture fixture
     {
         using var harness = new Harness(fixture.DataSource);
         var encryption = Substitute.For<IConnectionEncryptionService>();
-        encryption.DecryptConnectionStringAsync(Arg.Any<byte[]>(), Arg.Any<int>())
+        encryption.DecryptConnectionStringAsync(Arg.Any<Guid>(), Arg.Any<byte[]>(), Arg.Any<int>())
             .Returns(_ => ResolveUsingMetadataAsync());
         var binding = new DataConnection
         {
@@ -218,7 +218,7 @@ public sealed class PostgresBoundConnectionProviderTests(PostgresFixture fixture
         var reader = CreateReader(harness, binding, encryption);
         (await reader.QueryPageAsync(1, new FeatureQuery { Limit = 1 })).Items.Should().ContainSingle();
         (await reader.QueryPageAsync(1, new FeatureQuery { Limit = 1 })).Items.Should().ContainSingle();
-        await encryption.Received(1).DecryptConnectionStringAsync(Arg.Any<byte[]>(), Arg.Any<int>());
+        await encryption.Received(1).DecryptConnectionStringAsync(Arg.Any<Guid>(), Arg.Any<byte[]>(), Arg.Any<int>());
         harness.Gate.AvailableSlots.Should().Be(1);
         harness.Tracker.GetActiveCount().Should().Be(0);
 

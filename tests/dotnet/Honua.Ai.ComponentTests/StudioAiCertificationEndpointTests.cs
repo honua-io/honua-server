@@ -7,6 +7,8 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text;
 using FluentAssertions;
+using Honua.Tests.Signing;
+using Honua.Ai.Signing;
 using Honua.Ai.StudioAiProxy.Adapters.Bedrock;
 using Honua.Ai.StudioAiProxy.Domain;
 using Honua.Ai.StudioAiProxy;
@@ -29,8 +31,6 @@ using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
-using Org.BouncyCastle.Crypto.Parameters;
-using Org.BouncyCastle.Crypto.Signers;
 
 namespace Honua.Server.Tests.Features.StudioAiProxy;
 
@@ -39,10 +39,7 @@ namespace Honua.Server.Tests.Features.StudioAiProxy;
 [Operation(Operations.Configuration)]
 public sealed class StudioAiCertificationEndpointTests
 {
-    // RFC 8032 test-only key material. The production signer resolves it through
-    // the secret-provider seam; no private material is placed in configuration.
-    private const string TestSeed = "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60";
-    private const string TestPublicKey = "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a";
+    private static readonly LocalMlDsaSigningKey SigningKey = new();
     private const string RequestJson = """
         {"messages":[{"role":"user","content":"Read the fixture"}],"certification":{"runNonce":"fixture-run","releaseId":"fixture-release","endpointIdentity":"fixture-proxy","candidateId":"fixture-candidate","actionId":"fixture-action"},"tools":[{"name":"lookup","inputSchema":{"type":"object","properties":{"region":{"type":"string"}}}}]}
         """;
@@ -73,9 +70,6 @@ public sealed class StudioAiCertificationEndpointTests
     private static async Task AssertCertificationAsync(string kind, bool enabled = true)
     {
         var secrets = Substitute.For<ISecretProvider>();
-        secrets.IsSecretReference("secret://fixture-signing-key").Returns(true);
-        secrets.GetSecretOrDefaultAsync("secret://fixture-signing-key", null, Arg.Any<CancellationToken>())
-            .Returns(Convert.ToBase64String(Convert.FromHexString(TestSeed)));
         secrets.IsSecretReference("secret://fixture-provider-key").Returns(true);
         secrets.GetSecretOrDefaultAsync("secret://fixture-provider-key", null, Arg.Any<CancellationToken>())
             .Returns("fixture-provider-key");
@@ -104,11 +98,12 @@ public sealed class StudioAiCertificationEndpointTests
                 ["StudioAiProxy:Providers:fixture:Model"] = "fixture-model",
                 ["StudioAiProxy:Providers:fixture:ApiKey"] = "secret://fixture-provider-key",
                 ["StudioAiProxy:TranscriptSigning:KeyId"] = "fixture-signer",
-                ["StudioAiProxy:TranscriptSigning:PrivateKeyReference"] = "secret://fixture-signing-key",
+                ["StudioAiProxy:TranscriptSigning:KeyArn"] = LocalMlDsaSigningKey.KeyArn,
                 ["StudioAiProxy:TranscriptSigning:LifetimeSeconds"] = "900"
             });
             builder.Services.AddSingleton<IAiExecutionAdmission, RecordingAiAdmission>();
             builder.Services.AddSingleton(secrets);
+            builder.Services.AddSingleton<IManagedMlDsaSigningKey>(SigningKey);
             builder.Services.AddSingleton(factory);
             builder.Services.AddStudioAiProxy(builder.Configuration);
             builder.Services.AddHttpClient("studio-ai-proxy").ConfigurePrimaryHttpMessageHandler(() => upstream);
@@ -175,7 +170,7 @@ public sealed class StudioAiCertificationEndpointTests
         signed.TranscriptDigest.Should().Be(Convert.ToHexStringLower(SHA256.HashData(bytes)));
         using var envelope = JsonDocument.Parse(bytes);
         var root = envelope.RootElement;
-        root.GetProperty("schemaVersion").GetString().Should().Be("honua.studio-ai.transcript.v1");
+        root.GetProperty("schemaVersion").GetString().Should().Be("honua.studio-ai.transcript.v2");
         root.GetProperty("canonicalization").GetString().Should().Be("honua-canonical-json-v1");
         root.GetProperty("digestAlgorithm").GetString().Should().Be("sha-256");
         root.GetProperty("candidateId").GetString().Should().Be("fixture-candidate");
@@ -229,12 +224,7 @@ public sealed class StudioAiCertificationEndpointTests
                 : property.Value.GetRawText()))) + "}");
 
     private static bool Verify(byte[] bytes, byte[] signature)
-    {
-        var verifier = new Ed25519Signer();
-        verifier.Init(false, new Ed25519PublicKeyParameters(Convert.FromHexString(TestPublicKey), 0));
-        verifier.BlockUpdate(bytes, 0, bytes.Length);
-        return verifier.VerifySignature(signature);
-    }
+        => LocalMlDsaSigningKey.Verify(SigningKey.PublicKey, bytes, signature);
 
     private sealed class FixtureHttpHandler(string kind) : HttpMessageHandler
     {

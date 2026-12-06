@@ -2,6 +2,8 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Data.Common;
+using System.Security.Cryptography;
+using System.Text.Json;
 using Honua.Core.Features.Admin.Abstractions;
 
 namespace Honua.Server.Features.Infrastructure.Configuration;
@@ -40,7 +42,8 @@ internal sealed class PostgresRuntimeCorsSettingsStore(
                 return current.Settings;
             }
 
-            var settings = ReadSettings(await _store.ReadAsync(cancellationToken).ConfigureAwait(false));
+            var snapshot = await _store.ReadAsync(cancellationToken).ConfigureAwait(false);
+            var settings = snapshot.Documents.FirstOrDefault(document => document.Key == DocumentKey)?.Value;
             Volatile.Write(ref _current, new Cached(generation, localWrites, settings));
             return settings;
         }
@@ -48,12 +51,11 @@ internal sealed class PostgresRuntimeCorsSettingsStore(
         {
             return current is null ? RefuseAll : current.Settings;
         }
+        catch (Exception exception) when (exception is CryptographicException or JsonException)
+        {
+            return RefuseAll;
+        }
     }
-
-    private static RuntimeCorsSettings? ReadSettings(ConfigurationSnapshot<RuntimeCorsSettings> snapshot)
-        => snapshot.UnreadableKeys.Contains(DocumentKey, StringComparer.Ordinal)
-            ? RefuseAll
-            : snapshot.Documents.FirstOrDefault(document => document.Key == DocumentKey)?.Value;
 
     public async Task SaveAsync(RuntimeCorsSettings settings, CancellationToken cancellationToken = default)
     {

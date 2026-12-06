@@ -20,6 +20,7 @@ using Honua.Core.Features.Security.Abstractions;
 using Honua.Core.Features.Security.Domain;
 using Honua.Core.Queries.Filters;
 using Honua.TestKit.Infrastructure;
+using Honua.TestKit.Mixins;
 using Honua.TestKit.Seeding;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
@@ -47,6 +48,7 @@ public sealed class WebAppFixture : IAsyncLifetime
     private readonly Dictionary<Type, object> _scopedServiceOverrides = [];
     private Action<IWebHostBuilder>? _configureWebHost;
     private readonly Dictionary<string, string?> _configurationOverrides = new(StringComparer.OrdinalIgnoreCase);
+    private IReadOnlyDictionary<string, string?>? _bootstrapSettings;
     private WebApplicationFactory<Program>? _factory;
     private string? _currentSchema;
     private string _environmentName = "Test";
@@ -66,10 +68,6 @@ public sealed class WebAppFixture : IAsyncLifetime
     public const string TestServiceId = "test";
 
     public const int TestLayerId = 0;
-
-    // WebAppFixturePostgresWiringMixin owns the geocoding URL and encryption material
-    // next to the configuration helpers that consume them.
-
 
     public const string SharedAdminPassword = "test-admin-password";
 
@@ -101,6 +99,7 @@ public sealed class WebAppFixture : IAsyncLifetime
         || _serviceConfigurations.Count > 0
         || _configureWebHost != null
         || _configurationOverrides.Count > 0
+        || _bootstrapSettings is not null
         || !string.Equals(_environmentName, "Test", StringComparison.OrdinalIgnoreCase);
 
     private WebApplicationFactory<Program> ActiveFactory => _useSharedServer
@@ -196,7 +195,8 @@ public sealed class WebAppFixture : IAsyncLifetime
                     }
                 });
             },
-            _environmentName);
+            _environmentName,
+            GetBootstrapSettings(postgres.ConnectionString));
 
         if (_useKestrel)
         {
@@ -484,6 +484,31 @@ public sealed class WebAppFixture : IAsyncLifetime
         }
 
         return this;
+    }
+
+    internal WebAppFixture WithBootstrapConfiguration(IReadOnlyDictionary<string, string?> settings)
+    {
+        _bootstrapSettings = settings;
+        return this;
+    }
+
+    private Dictionary<string, string?>? GetBootstrapSettings(string connectionString)
+    {
+        if (_bootstrapSettings is null)
+        {
+            return null;
+        }
+
+        var settings = new Dictionary<string, string?>(
+            WebAppFixturePostgresWiringMixin.BuildAppConfigurationDictionary(
+                connectionString, WebAppFixturePostgresWiringMixin.BuildFixtureOperationalSchemaSettings(_currentSchema)),
+            StringComparer.OrdinalIgnoreCase);
+        foreach (var setting in _configurationOverrides.Concat(_bootstrapSettings))
+        {
+            settings[setting.Key] = setting.Value;
+        }
+
+        return settings;
     }
 
     public WebAppFixture ConfigureWebHost(Action<IWebHostBuilder> configure)

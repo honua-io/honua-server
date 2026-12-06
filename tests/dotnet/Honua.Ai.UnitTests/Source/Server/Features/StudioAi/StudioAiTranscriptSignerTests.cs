@@ -3,15 +3,17 @@
 
 using System.Security.Cryptography;
 using System.Text.Json;
+using Amazon.KeyManagementService;
+using Amazon.KeyManagementService.Model;
 using FluentAssertions;
+using Honua.Ai.Signing;
 using Honua.Ai.StudioAiProxy;
 using Honua.Ai.StudioAiProxy.Domain;
-using Honua.Core.Features.Security.Abstractions;
+using Honua.Tests.Signing;
 using Microsoft.Extensions.Options;
 using NSubstitute;
-using Org.BouncyCastle.Crypto.Parameters;
-using Org.BouncyCastle.Crypto.Signers;
-using Org.BouncyCastle.Security;
+using Org.BouncyCastle.Asn1.Nist;
+using Org.BouncyCastle.Asn1.X509;
 
 namespace Honua.Server.Tests.Features.StudioAi;
 
@@ -56,15 +58,11 @@ public sealed class StudioAiTranscriptSignerTests
     [Fact]
     public async Task Sign_UsesResolvedThrowawayKey_AndBindsEveryCertificationIdentity()
     {
-        var seed = new byte[Ed25519PrivateKeyParameters.KeySize];
-        new SecureRandom().NextBytes(seed);
-        var provider = SecretProvider(Convert.ToBase64String(seed));
-        CryptographicOperations.ZeroMemory(seed);
-        var signer = CreateSigner(provider);
+        var signer = CreateSigner(new LocalMlDsaSigningKey());
         var key = await signer.ResolveKeyAsync(CancellationToken.None);
 
         key.Should().NotBeNull();
-        var signed = signer.Sign(key!, Request(), "provider-a", "model-v1", Events());
+        var signed = (await signer.SignAsync(key!, Transcript(Request(), Events()), CancellationToken.None))!;
         var canonical = Convert.FromBase64String(signed.CanonicalTranscript);
         using var envelope = JsonDocument.Parse(canonical);
         var root = envelope.RootElement;
@@ -79,23 +77,89 @@ public sealed class StudioAiTranscriptSignerTests
         root.GetProperty("model").GetString().Should().Be("model-v1");
         signed.TranscriptDigest.Should().Be(Convert.ToHexStringLower(SHA256.HashData(canonical)));
 
-        Verify(key!.PublicKey, canonical, Convert.FromBase64String(signed.Signature)).Should().BeTrue();
+        LocalMlDsaSigningKey.Verify(key!.PublicKey, canonical, Convert.FromBase64String(signed.Signature)).Should().BeTrue();
         canonical[^2] ^= 1;
-        Verify(key.PublicKey, canonical, Convert.FromBase64String(signed.Signature)).Should().BeFalse(
+        LocalMlDsaSigningKey.Verify(key.PublicKey, canonical, Convert.FromBase64String(signed.Signature)).Should().BeFalse(
             "post-signature mutation must invalidate the detached signature");
+    }
+
+    [Fact]
+    public async Task ManagedSigning_LargeTranscriptUsesExternalMuAndVerifiesWithPublicKey()
+    {
+        var local = new LocalMlDsaSigningKey();
+        var publicKey = local.PublicKey;
+        var message = RandomNumberGenerator.GetBytes(8192);
+        var expectedSignature = await local.SignAsync(publicKey, message, CancellationToken.None);
+        var expectedMuInput = new byte[66 + message.Length];
+        Shake256.HashData(publicKey, expectedMuInput.AsSpan(0, 64));
+        message.CopyTo(expectedMuInput.AsSpan(66));
+        var expectedMu = Shake256.HashData(expectedMuInput, 64);
+        var keyInfo = new SubjectPublicKeyInfo(new AlgorithmIdentifier(NistObjectIdentifiers.id_ml_dsa_65), publicKey);
+        using var keyData = new MemoryStream(keyInfo.GetDerEncoded());
+        using var signatureData = new MemoryStream(expectedSignature);
+
+        var client = Substitute.For<IAmazonKeyManagementService>();
+        ConfigureKmsPublicKey(client, keyData);
+        ConfigureKmsSignature(client, expectedMu, signatureData);
+
+        using var managed = new AwsKmsMlDsaSigningKey(LocalMlDsaSigningKey.KeyArn, client);
+        var managedPublicKey = await managed.GetPublicKeyAsync(CancellationToken.None);
+        managedPublicKey.Should().Equal(publicKey);
+        var result = await managed.SignAsync(managedPublicKey, message, CancellationToken.None);
+        result.Should().Equal(expectedSignature);
+
+        client.SignAsync(Arg.Any<SignRequest>(), Arg.Any<CancellationToken>()).Returns(new SignResponse
+        {
+            KeyId = LocalMlDsaSigningKey.KeyArn,
+            SigningAlgorithm = SigningAlgorithmSpec.ML_DSA_SHAKE_256,
+            Signature = null
+        });
+        var signWithoutSignature = () => managed.SignAsync(managedPublicKey, message, CancellationToken.None);
+        await signWithoutSignature.Should().ThrowAsync<InvalidOperationException>();
+    }
+
+    private static void ConfigureKmsPublicKey(IAmazonKeyManagementService client, MemoryStream keyData)
+    {
+        client.GetPublicKeyAsync(Arg.Is<GetPublicKeyRequest>(request => request.KeyId == LocalMlDsaSigningKey.KeyArn),
+            Arg.Any<CancellationToken>()).Returns(new GetPublicKeyResponse
+            {
+                KeyId = LocalMlDsaSigningKey.KeyArn,
+                KeySpec = KeySpec.ML_DSA_65,
+                KeyUsage = KeyUsageType.SIGN_VERIFY,
+                SigningAlgorithms = [SigningAlgorithmSpec.ML_DSA_SHAKE_256],
+                PublicKey = keyData
+            });
+    }
+
+    private static void ConfigureKmsSignature(
+        IAmazonKeyManagementService client, byte[] expectedMu, MemoryStream signatureData)
+    {
+        client.SignAsync(Arg.Any<SignRequest>(), Arg.Any<CancellationToken>()).Returns(call =>
+        {
+            var request = call.Arg<SignRequest>();
+            request.KeyId.Should().Be(LocalMlDsaSigningKey.KeyArn);
+            request.SigningAlgorithm.Should().Be(SigningAlgorithmSpec.ML_DSA_SHAKE_256);
+            request.MessageType.Should().Be(MessageType.EXTERNAL_MU);
+            request.Message.ToArray().Should().Equal(expectedMu);
+            return new SignResponse
+            {
+                KeyId = LocalMlDsaSigningKey.KeyArn,
+                SigningAlgorithm = SigningAlgorithmSpec.ML_DSA_SHAKE_256,
+                Signature = signatureData
+            };
+        });
     }
 
     [Theory]
     [InlineData("honua_propose_deploy_operation", "targetId")]
     [InlineData("honua_propose_rollback", "targetId")]
     [InlineData("honua_propose_metadata_release", "targetEnvironment")]
-    public void Sign_GovernedToolTargetDiffersFromCertifiedCandidate_RejectsBeforeSigning(
+    public async Task Sign_GovernedToolTargetDiffersFromCertifiedCandidate_RejectsBeforeSigning(
         string toolName,
         string targetProperty)
     {
-        var privateKey = new Ed25519PrivateKeyParameters(new byte[Ed25519PrivateKeyParameters.KeySize], 0);
-        var key = new StudioAiTranscriptSigner.SigningKey(
-            "test-key", privateKey, privateKey.GeneratePublicKey().GetEncoded());
+        var provider = new LocalMlDsaSigningKey();
+        var key = new StudioAiTranscriptSigner.SigningKey("test-key", provider.PublicKey);
         using var arguments = JsonDocument.Parse($$"""{"{{targetProperty}}":"candidate-other"}""");
         var events = new StudioAiChatEvent[]
         {
@@ -110,19 +174,18 @@ public sealed class StudioAiTranscriptSignerTests
             new() { Type = StudioAiChatEventType.MessageStop, StopReason = StudioAiStopReason.ToolCall }
         };
 
-        var sign = () => CreateSigner(Substitute.For<ISecretProvider>())
-            .Sign(key, Request(), "provider-a", "model-v1", events);
+        var sign = () => CreateSigner(provider)
+            .SignAsync(key, Transcript(Request(), events), CancellationToken.None);
 
-        sign.Should().Throw<InvalidOperationException>()
+        (await sign.Should().ThrowAsync<InvalidOperationException>())
             .WithMessage("*does not match the certified candidate*");
     }
 
     [Fact]
-    public void Sign_WithoutServerResolvedRequester_RejectsBeforeSigning()
+    public async Task Sign_WithoutServerResolvedRequester_RejectsBeforeSigning()
     {
-        var privateKey = new Ed25519PrivateKeyParameters(new byte[Ed25519PrivateKeyParameters.KeySize], 0);
-        var key = new StudioAiTranscriptSigner.SigningKey(
-            "test-key", privateKey, privateKey.GeneratePublicKey().GetEncoded());
+        var provider = new LocalMlDsaSigningKey();
+        var key = new StudioAiTranscriptSigner.SigningKey("test-key", provider.PublicKey);
         var certification = Request().Certification!;
         var request = new StudioAiChatRequest
         {
@@ -138,24 +201,21 @@ public sealed class StudioAiTranscriptSignerTests
             Messages = Request().Messages,
         };
 
-        var sign = () => CreateSigner(Substitute.For<ISecretProvider>())
-            .Sign(key, request, "provider-a", "model-v1", Events());
+        var sign = () => CreateSigner(provider)
+            .SignAsync(key, Transcript(request, Events()), CancellationToken.None);
 
-        sign.Should().Throw<InvalidOperationException>().WithMessage("*requesting actor*");
+        (await sign.Should().ThrowAsync<InvalidOperationException>()).WithMessage("*requesting actor*");
     }
 
     [Fact]
     public async Task Sign_AcceptedRawRequest_UsesItsCanonicalBytesInsteadOfReserializedDomainShape()
     {
-        var seed = new byte[Ed25519PrivateKeyParameters.KeySize];
-        new SecureRandom().NextBytes(seed);
-        var signer = CreateSigner(SecretProvider(Convert.ToBase64String(seed)));
-        CryptographicOperations.ZeroMemory(seed);
+        var signer = CreateSigner(new LocalMlDsaSigningKey());
         var key = await signer.ResolveKeyAsync(CancellationToken.None);
         var raw = "{ \"messages\" : [ { \"content\" : \"caf\\u00e9\", \"role\" : \"user\" } ], \"certification\" : { \"runNonce\" : \"run-nonce-unique\", \"releaseId\" : \"release-9\", \"endpointIdentity\" : \"honua.example/api/v1/studio/ai/chat\", \"candidateId\" : \"candidate-7\", \"actionId\" : \"compose-map\" } }";
         var request = WithAcceptedJson(System.Text.Encoding.UTF8.GetBytes(raw));
 
-        var signed = signer.Sign(key!, request, "provider-a", "model-v1", Events());
+        var signed = (await signer.SignAsync(key!, Transcript(request, Events()), CancellationToken.None))!;
         using var envelope = JsonDocument.Parse(Convert.FromBase64String(signed.CanonicalTranscript));
         var signedRequest = envelope.RootElement.GetProperty("request").GetBytesFromBase64();
 
@@ -163,26 +223,19 @@ public sealed class StudioAiTranscriptSignerTests
     }
 
     [Fact]
-    public async Task ResolveKey_MissingOrInlineMaterial_ReturnsNull()
+    public async Task ResolveKey_MissingManagedKey_ReturnsNull()
     {
-        var provider = Substitute.For<ISecretProvider>();
-        provider.IsSecretReference(Arg.Any<string?>()).Returns(false);
-        var signer = CreateSigner(provider);
+        var signer = CreateSigner(null);
 
         (await signer.ResolveKeyAsync(CancellationToken.None)).Should().BeNull();
-        await provider.DidNotReceiveWithAnyArgs().GetSecretAsync(default!, default);
     }
 
     [Fact]
-    public async Task ResolveKey_SecretProviderFailure_ReturnsNullWithoutFallback()
+    public async Task ResolveKey_ManagedKeyFailure_ReturnsNull()
     {
-        var provider = Substitute.For<ISecretProvider>();
-        provider.IsSecretReference("secret://studio/transcript-signing-key").Returns(true);
-        provider.GetSecretOrDefaultAsync(
-                "secret://studio/transcript-signing-key",
-                null,
-                Arg.Any<CancellationToken>())
-            .Returns<Task<string?>>(_ => throw new InvalidOperationException("reference resolution failed"));
+        var provider = Substitute.For<IManagedMlDsaSigningKey>();
+        provider.GetPublicKeyAsync(Arg.Any<CancellationToken>())
+            .Returns<Task<byte[]>>(_ => throw new InvalidOperationException("KMS unavailable"));
         var signer = CreateSigner(provider);
 
         var key = await signer.ResolveKeyAsync(CancellationToken.None);
@@ -193,12 +246,8 @@ public sealed class StudioAiTranscriptSignerTests
     [Fact]
     public async Task GetManifest_PublishesActiveAndOverlapFingerprints_WithoutPrivateMaterial()
     {
-        var activeSeed = new byte[Ed25519PrivateKeyParameters.KeySize];
-        var overlapSeed = new byte[Ed25519PrivateKeyParameters.KeySize];
-        new SecureRandom().NextBytes(activeSeed);
-        new SecureRandom().NextBytes(overlapSeed);
-        var overlapPublic = new Ed25519PrivateKeyParameters(overlapSeed, 0).GeneratePublicKey().GetEncoded();
-        var provider = SecretProvider(Convert.ToBase64String(activeSeed));
+        var provider = new LocalMlDsaSigningKey();
+        var overlapPublic = new LocalMlDsaSigningKey().PublicKey;
         var options = Options.Create(Configuration());
         options.Value.TranscriptSigning.OverlapKeys.Add(new StudioAiTranscriptVerificationKeyOptions
         {
@@ -207,8 +256,6 @@ public sealed class StudioAiTranscriptSignerTests
             NotBefore = DateTimeOffset.Parse("2026-08-15T00:00:00Z", null, System.Globalization.DateTimeStyles.RoundtripKind),
             NotAfter = DateTimeOffset.Parse("2026-09-15T00:00:00Z", null, System.Globalization.DateTimeStyles.RoundtripKind)
         });
-        CryptographicOperations.ZeroMemory(activeSeed);
-        CryptographicOperations.ZeroMemory(overlapSeed);
         var signer = new StudioAiTranscriptSigner(options, TimeProvider.System, provider);
 
         var manifest = await signer.GetManifestAsync(CancellationToken.None);
@@ -218,29 +265,27 @@ public sealed class StudioAiTranscriptSignerTests
         JsonSerializer.Serialize(manifest).ToLowerInvariant().Should().NotContain("privatekey");
     }
 
-    private static StudioAiTranscriptSigner CreateSigner(ISecretProvider provider)
+    private static StudioAiTranscriptSigner CreateSigner(IManagedMlDsaSigningKey? provider)
         => new(Options.Create(Configuration()), TimeProvider.System, provider);
+
+    private static StudioAiTranscriptSigner.TranscriptInput Transcript(
+        StudioAiChatRequest request, IReadOnlyList<StudioAiChatEvent> events)
+        => new()
+        {
+            Request = request,
+            Provider = "provider-a",
+            Model = "model-v1",
+            Events = events
+        };
 
     private static StudioAiProxyConfiguration Configuration() => new()
     {
         TranscriptSigning = new StudioAiTranscriptSigningOptions
         {
             KeyId = "active-2026-08",
-            PrivateKeyReference = "secret://studio/transcript-signing-key"
+            KeyArn = LocalMlDsaSigningKey.KeyArn
         }
     };
-
-    private static ISecretProvider SecretProvider(string encodedSeed)
-    {
-        var provider = Substitute.For<ISecretProvider>();
-        provider.IsSecretReference("secret://studio/transcript-signing-key").Returns(true);
-        provider.GetSecretOrDefaultAsync(
-                "secret://studio/transcript-signing-key",
-                null,
-                Arg.Any<CancellationToken>())
-            .Returns(encodedSeed);
-        return provider;
-    }
 
     private static StudioAiChatRequest Request() => new()
     {
@@ -273,11 +318,4 @@ public sealed class StudioAiTranscriptSignerTests
         new() { Type = StudioAiChatEventType.MessageStop, StopReason = StudioAiStopReason.EndTurn }
     ];
 
-    private static bool Verify(byte[] publicKey, byte[] message, byte[] signature)
-    {
-        var verifier = new Ed25519Signer();
-        verifier.Init(false, new Ed25519PublicKeyParameters(publicKey, 0));
-        verifier.BlockUpdate(message, 0, message.Length);
-        return verifier.VerifySignature(signature);
-    }
 }

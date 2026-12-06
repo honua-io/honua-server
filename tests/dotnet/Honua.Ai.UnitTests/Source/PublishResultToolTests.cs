@@ -408,6 +408,22 @@ public sealed class PublishResultToolTests
     [UnitTest]
     [Operation(Operations.StudioLifecycle)]
     [Endpoint("POST /mcp tools/call honua_publish_result")]
+    public async Task PublishResult_WhenPublicVisibilityRequested_IsRefusedBeforeAnyProposal()
+    {
+        var jobService = JobServiceReturning(CompletedPackage(FeatureLayerArtifact()));
+        var tool = CreateTool(jobService);
+        var arguments = Arguments(new McpPublishResultArgument { SourceId = JobId, Visibility = "public" });
+
+        var invoke = () => tool.InvokeAsync(AuthenticatedContext(null), arguments, CancellationToken.None);
+        var propose = () => tool.ProposeAsync(AuthenticatedContext(null), arguments, CancellationToken.None);
+
+        await invoke.Should().ThrowAsync<GeoprocessingValidationException>().WithMessage("*visibility 'public' is not applied*");
+        await propose.Should().ThrowAsync<GeoprocessingValidationException>();
+    }
+
+    [UnitTest]
+    [Operation(Operations.StudioLifecycle)]
+    [Endpoint("POST /mcp tools/call honua_publish_result")]
     public async Task PublishResult_WhenUnauthenticated_SurfacesAuthorizationError()
     {
         var jobService = Substitute.For<IGeoprocessingJobService>();

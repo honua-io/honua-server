@@ -17,6 +17,8 @@ internal sealed class GeoJsonArtifactReader
         _factory = NtsGeometryServices.Instance.CreateGeometryFactory(srid);
     }
 
+    public int Srid => _factory.SRID;
+
     public T? Read<T>(string json) where T : class
     {
         ArgumentNullException.ThrowIfNull(json);

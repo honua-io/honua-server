@@ -13,20 +13,14 @@ namespace Honua.Architecture.Tests;
 public sealed class TranscriptProvenanceSigningBoundaryTests
 {
     [Fact]
-    public void ProductionSigningKeyHandling_IsConfinedToSecretBackedSigner()
+    public void ProductionTranscriptSigning_DelegatesToManagedKeyWithoutImportingPrivateKeys()
     {
         var root = ArchitectureTestHelpers.ResolveRepositoryRoot();
         var sourceRoot = ArchitectureTestHelpers.CombinePath(root, "src", "Honua.Ai");
-        var signerPath = ArchitectureTestHelpers.CombinePath(
-            sourceRoot,
-            "Features",
-            "StudioAiProxy",
-            "StudioAiTranscriptSigner.cs");
-        var signerSource = File.ReadAllText(signerPath);
-
-        signerSource.Should().Contain("ISecretProvider? secretProvider");
-        signerSource.Should().Contain("secretProvider.IsSecretReference(_options.PrivateKeyReference)");
-        signerSource.Should().Contain("secretProvider.GetSecretOrDefaultAsync(");
+        var signerSource = File.ReadAllText(ArchitectureTestHelpers.CombinePath(
+            sourceRoot, "Features", "StudioAiProxy", "StudioAiTranscriptSigner.cs"));
+        signerSource.Should().Contain("IManagedMlDsaSigningKey? signingKeyProvider");
+        signerSource.Should().Contain("signingKeyProvider.SignAsync(");
 
         var sourceFiles = Directory
             .EnumerateFiles(sourceRoot, "*.cs", SearchOption.AllDirectories)
@@ -39,7 +33,7 @@ public sealed class TranscriptProvenanceSigningBoundaryTests
             syntaxTrees,
             [
                 MetadataReference.CreateFromFile(typeof(object).Assembly.Location),
-                MetadataReference.CreateFromFile(typeof(Ed25519PrivateKeyParameters).Assembly.Location),
+                MetadataReference.CreateFromFile(typeof(MLDsaPrivateKeyParameters).Assembly.Location),
             ]);
 
         var privateKeyConstructionFiles = syntaxTrees
@@ -48,15 +42,13 @@ public sealed class TranscriptProvenanceSigningBoundaryTests
             .Select(Path.GetFullPath)
             .ToArray();
 
-        privateKeyConstructionFiles.Should().ContainSingle(
-            "production Ed25519 private keys may only be constructed after secret-reference resolution");
-        privateKeyConstructionFiles.Single().Should().Be(Path.GetFullPath(signerPath));
+        privateKeyConstructionFiles.Should().BeEmpty(
+            "the production transcript signer must never import ML-DSA private keys");
     }
 
     [Theory]
-    [InlineData("var key = new Ed25519PrivateKeyParameters(seed, 0);")]
-    [InlineData("var key = new Org.BouncyCastle.Crypto.Parameters.Ed25519PrivateKeyParameters (seed, 0);")]
-    [InlineData("Ed25519PrivateKeyParameters key = new(seed, 0);")]
+    [InlineData("var key = MLDsaPrivateKeyParameters.FromSeed(MLDsaParameters.ml_dsa_65, seed);")]
+    [InlineData("var key = Org.BouncyCastle.Crypto.Parameters.MLDsaPrivateKeyParameters.FromSeed(MLDsaParameters.ml_dsa_65, seed);")]
     public void PrivateKeyConstructionDetection_IsIndependentOfSourceSpelling(string construction)
     {
         var syntaxTree = CSharpSyntaxTree.ParseText(
@@ -75,7 +67,7 @@ public sealed class TranscriptProvenanceSigningBoundaryTests
             [syntaxTree],
             [
                 MetadataReference.CreateFromFile(typeof(object).Assembly.Location),
-                MetadataReference.CreateFromFile(typeof(Ed25519PrivateKeyParameters).Assembly.Location),
+                MetadataReference.CreateFromFile(typeof(MLDsaPrivateKeyParameters).Assembly.Location),
             ]);
 
         ContainsPrivateKeyConstruction(compilation.GetSemanticModel(syntaxTree), syntaxTree).Should().BeTrue();
@@ -98,14 +90,15 @@ public sealed class TranscriptProvenanceSigningBoundaryTests
         signerSource.Should().NotContain("SecureRandom");
         signerSource.Should().NotContain("GenerateSeed");
         signerSource.Should().Contain("return null;",
-            "missing or invalid referenced key material must fail closed instead of creating a key");
+            "missing or invalid managed signing configuration must fail closed");
     }
 
     private static bool ContainsPrivateKeyConstruction(SemanticModel semanticModel, SyntaxTree syntaxTree) =>
         syntaxTree.GetRoot()
             .DescendantNodes()
-            .OfType<BaseObjectCreationExpressionSyntax>()
+            .OfType<ExpressionSyntax>()
+            .Where(node => node is BaseObjectCreationExpressionSyntax or InvocationExpressionSyntax)
             .Select(node => semanticModel.GetSymbolInfo(node).Symbol as IMethodSymbol)
-            .Any(constructor => constructor?.ContainingType.ToDisplayString() ==
-                "Org.BouncyCastle.Crypto.Parameters.Ed25519PrivateKeyParameters");
+            .Any(method => method?.ContainingType.ToDisplayString() ==
+                "Org.BouncyCastle.Crypto.Parameters.MLDsaPrivateKeyParameters");
 }

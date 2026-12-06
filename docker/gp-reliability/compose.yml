@@ -21,6 +21,9 @@ services:
 
   server:
     image: ${HONUA_SERVER_IMAGE:?set HONUA_SERVER_IMAGE to a digest-addressed image}
+    env_file:
+      - ${HONUA_GP_KMS_ENV_FILE:?set HONUA_GP_KMS_ENV_FILE}
+    networks: [default, kms]
     ports:
       - "127.0.0.1:${HONUA_GP_PORT:-18080}:8080"
     environment: &honua-environment
@@ -29,8 +32,6 @@ services:
       Licensing__DevGrantEdition: Pro
       Jobs__Store__RetentionSweepInterval: "00:00:02"
       HONUA_ADMIN_PASSWORD: gp-reliability-admin
-      Security__ConnectionEncryption__MasterKey: honua-gp-reliability-master-key-0123456789
-      Security__ConnectionEncryption__Salt: aG9udWEtZ3AtcmVsaWFiaWxpdHktc2FsdA==
       Kestrel__Endpoints__Http__Url: http://+:8080
       Kestrel__Endpoints__Http__Protocols: Http1
       Oidc__Enabled: ${HONUA_GP_OIDC_ENABLED:-false}
@@ -62,10 +63,6 @@ services:
       Geoprocessing__OutputStaging__OrphanRetention: 00:00:02
     volumes:
       - ${HONUA_GP_OBJECT_ROOT:-/tmp/honua-gp-reliability-objects}:/var/lib/honua/gp-outputs
-      # Development hosts keep the data-protection key ring in this directory instead of the
-      # PostgreSQL ring. Job submitter snapshots are sealed with it, so every server of the
-      # replica set, and every replacement, must read one ring, as a production cluster does.
-      - dataprotection-keys:/tmp/honua/.aspnet/DataProtection-Keys
       - ../../src/Honua.Server/appsettings.Development.json:/app/appsettings.Development.json:ro
     depends_on:
       postgres:
@@ -77,12 +74,14 @@ services:
 
   server-peer:
     image: ${HONUA_SERVER_IMAGE:?set HONUA_SERVER_IMAGE to a digest-addressed image}
+    env_file:
+      - ${HONUA_GP_KMS_ENV_FILE:?set HONUA_GP_KMS_ENV_FILE}
+    networks: [default, kms]
     ports:
       - "127.0.0.1:${HONUA_GP_PEER_PORT:-18081}:8080"
     environment: *honua-environment
     volumes:
       - ${HONUA_GP_OBJECT_ROOT:-/tmp/honua-gp-reliability-objects}:/var/lib/honua/gp-outputs
-      - dataprotection-keys:/tmp/honua/.aspnet/DataProtection-Keys
       - ../../src/Honua.Server/appsettings.Development.json:/app/appsettings.Development.json:ro
     depends_on:
       postgres:
@@ -98,8 +97,12 @@ services:
 
   worker:
     image: ${HONUA_WORKER_IMAGE:?set HONUA_WORKER_IMAGE to a digest-addressed image}
+    env_file:
+      - ${HONUA_GP_WORKER_KMS_ENV_FILE:?set HONUA_GP_WORKER_KMS_ENV_FILE}
+    networks: [default, kms]
     environment:
       DOTNET_ENVIRONMENT: Development
+      Licensing__DevGrantEdition: Pro
       # Since the PostgreSQL job substrate (#7250) a worker claims from the system database's job queue.
       ConnectionStrings__DefaultConnection: Host=postgres;Database=honua;Username=honua;Password=honua
       GdalWorker__ScratchRoot: /tmp/honua-gdal-worker
@@ -123,6 +126,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      server:
+        condition: service_healthy
     volumes:
       - ${HONUA_GP_OBJECT_ROOT:-/tmp/honua-gp-reliability-objects}:/var/lib/honua/gp-outputs
       # /var/run is a link to /run in the image, and the native entry hold refuses a linked barrier root.
@@ -132,4 +137,8 @@ services:
 
 volumes:
   postgres-data:
-  dataprotection-keys:
+
+networks:
+  kms:
+    external: true
+    name: ${HONUA_GP_KMS_NETWORK:?set HONUA_GP_KMS_NETWORK}

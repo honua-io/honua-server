@@ -244,7 +244,7 @@ public class LicenseUploadPersistenceTests
     };
 
     private static FileBackedLicenseService CreateService(LicenseOptions options, SecretResolver? resolver = null) =>
-        new(Options.Create(options), new BouncyCastleEd25519Verifier(),
+        new(Options.Create(options), new MlDsaLicenseSignatureVerifier(),
             NullLogger<FileBackedLicenseService>.Instance, resolver is null ? null : [resolver]);
 
     private sealed class SecretResolver(string content) : ILicenseContentSecretResolver

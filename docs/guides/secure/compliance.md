@@ -47,7 +47,7 @@ The policy lives under `Compliance__DataResidency__*` (`Enforced`, `PrimaryRegio
 
 Run `POST /api/v1/admin/compliance/encryption/rotate-key`.
 
-This advances an auditor-facing key-version counter and writes an `encryption.key.rotate` audit event. **It does not re-encrypt data or rotate cipher material** — the connection registry's real key is `Security__ConnectionEncryption__MasterKey` and requires a redeploy. The version timeline is in-memory and resets on restart; the audit log keeps the durable history.
+This advances an auditor-facing key-version counter and writes an `encryption.key.rotate` audit event. To rotate the keys that wrap the Data Protection ring and saved connections, use your [managed wrapping provider](../deploy/configuration.md#managed-wrapping-keys) to rotate key material in place. The compliance counter resets on restart and the audit log keeps its durable history.
 
 ## Verify
 

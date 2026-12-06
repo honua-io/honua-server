@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Net;
+using Honua.Ai.Signing;
 using Honua.Ai.StudioAiProxy.Abstractions;
 using Honua.Ai.StudioAiProxy.Adapters.Bedrock;
 using Honua.Ai.StudioAiProxy.Adapters;
@@ -60,6 +61,11 @@ internal static class StudioAiProxyServiceCollectionExtensions
                 : PinnedDnsConnector.CreateDirectHandler());
         services.TryAddSingleton<StudioAiProxyApiKeyResolver>();
         services.TryAddSingleton(TimeProvider.System);
+        if (section.GetValue<string>("TranscriptSigning:KeyArn") is { Length: > 0 } keyArn
+            && AwsKmsMlDsaSigningKey.IsKeyArn(keyArn))
+        {
+            services.TryAddSingleton<IManagedMlDsaSigningKey>(_ => AwsKmsMlDsaSigningKey.Create(keyArn));
+        }
         services.TryAddSingleton<StudioAiTranscriptSigner>();
 
         // Bedrock bridge: the Converse-API chat-client factory lives in this slice
