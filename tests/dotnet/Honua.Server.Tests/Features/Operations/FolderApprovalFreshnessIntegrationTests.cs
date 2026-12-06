@@ -27,27 +27,23 @@ public sealed partial class FolderOperationIntegrationTests
     [Endpoint("POST /mcp tools/call")]
     [Endpoint("POST /api/v1/admin/proposals/{id}/approve")]
     [Endpoint("GET /api/v1/operations/handles/{handleId}")]
-    [InlineData("honua_create_folder", "folder")]
-    [InlineData("honua_create_folder", "publish")]
-    [InlineData("honua_update_folder", "folder")]
-    [InlineData("honua_update_folder", "publish")]
-    [InlineData("honua_delete_folder", "folder")]
-    [InlineData("honua_delete_folder", "publish")]
-    [InlineData("honua_move_service", "folder")]
-    [InlineData("honua_move_service", "publish")]
-    public async Task ApproveFolderProposal_UnrelatedCatalogChange_ReportsConflictToRequester(string tool, string change)
+    [InlineData("honua_create_folder")]
+    [InlineData("honua_update_folder")]
+    [InlineData("honua_delete_folder")]
+    [InlineData("honua_move_service")]
+    public async Task ApproveFolderProposal_ConcurrentFolderChange_ReportsConflictToRequester(string tool)
     {
         var initial = await SnapshotAsync();
-        await ApplyAsync("folder.create", new() { ["name"] = "Target", ["If-Match"] = initial.Etag });
+        await ApplyAsync("folder.create", new() { ["name"] = "Target", ["If-Match"] = FolderCatalogPrecondition.Compute(initial.Graph) });
         var before = await SnapshotAsync();
-        var arguments = PendingFolderArguments(tool, before.Graph.Folders.Single().Metadata.Id, before.Etag);
+        var arguments = PendingFolderArguments(tool, before.Graph.Folders.Single().Metadata.Id, FolderCatalogPrecondition.Compute(before.Graph));
         var accepted = await CallMcpToolAsync(tool, arguments);
         accepted.GetProperty("status").GetString().Should().Be("RequiresApproval");
         var proposalId = accepted.GetProperty("proposalId").GetString()!;
         var operationId = accepted.GetProperty("operationInstanceId").GetString()!;
         var pending = (await _proposals.GetAsync(proposalId))!;
 
-        await ChangeUnrelatedCatalogAsync(change, before.Etag);
+        await ApplyAsync("folder.create", new() { ["name"] = "Unrelated", ["If-Match"] = FolderCatalogPrecondition.Compute(before.Graph) });
         var changed = await SnapshotAsync();
         changed.Etag.Should().NotBe(before.Etag);
 
@@ -55,7 +51,7 @@ public sealed partial class FolderOperationIntegrationTests
         await AssertCatalogUnchangedAsync(changed);
         await AssertRequesterCatalogConflictAsync(operationId, proposalId);
 
-        arguments["If-Match"] = changed.Etag;
+        arguments["If-Match"] = FolderCatalogPrecondition.Compute(changed.Graph);
         var refreshed = await CallMcpToolAsync(tool, arguments);
         var refreshedId = refreshed.GetProperty("proposalId").GetString()!;
         refreshedId.Should().NotBe(proposalId);
@@ -72,12 +68,40 @@ public sealed partial class FolderOperationIntegrationTests
     [InlineData("honua_update_folder")]
     [InlineData("honua_delete_folder")]
     [InlineData("honua_move_service")]
+    public async Task ApproveFolderProposal_UnrelatedPublishAfterSubmission_AppliesReviewedMutation(string tool)
+    {
+        var initial = await SnapshotAsync();
+        await ApplyAsync("folder.create", new() { ["name"] = "Target", ["If-Match"] = FolderCatalogPrecondition.Compute(initial.Graph) });
+        var before = await SnapshotAsync();
+        var arguments = PendingFolderArguments(tool, before.Graph.Folders.Single().Metadata.Id, FolderCatalogPrecondition.Compute(before.Graph));
+        var accepted = await CallMcpToolAsync(tool, arguments);
+        accepted.GetProperty("status").GetString().Should().Be("RequiresApproval");
+        var proposalId = accepted.GetProperty("proposalId").GetString()!;
+
+        await ApprovePublishToolAsync(await PublishArgumentsAsync(null));
+        (await SnapshotAsync()).Etag.Should().NotBe(before.Etag);
+
+        await ApproveAsync(proposalId);
+
+        var completed = (await _proposals.GetAsync(proposalId))!;
+        completed.Status.Should().Be(OperationProposalStatus.Succeeded, completed.ResolutionReason);
+        completed.ResolutionReason.Should().BeNull();
+    }
+
+    [IntegrationTheory]
+    [Protocol(TestProtocols.Mcp)]
+    [Endpoint("POST /mcp tools/call")]
+    [Endpoint("POST /api/v1/admin/proposals/{id}/approve")]
+    [InlineData("honua_create_folder")]
+    [InlineData("honua_update_folder")]
+    [InlineData("honua_delete_folder")]
+    [InlineData("honua_move_service")]
     public async Task ApproveFolderProposal_CatalogUnchanged_AppliesReviewedMutation(string tool)
     {
         var initial = await SnapshotAsync();
-        await ApplyAsync("folder.create", new() { ["name"] = "Target", ["If-Match"] = initial.Etag });
+        await ApplyAsync("folder.create", new() { ["name"] = "Target", ["If-Match"] = FolderCatalogPrecondition.Compute(initial.Graph) });
         var before = await SnapshotAsync();
-        var arguments = PendingFolderArguments(tool, before.Graph.Folders.Single().Metadata.Id, before.Etag);
+        var arguments = PendingFolderArguments(tool, before.Graph.Folders.Single().Metadata.Id, FolderCatalogPrecondition.Compute(before.Graph));
         var accepted = await CallMcpToolAsync(tool, arguments);
         accepted.GetProperty("status").GetString().Should().Be("RequiresApproval");
         var proposalId = accepted.GetProperty("proposalId").GetString()!;
@@ -117,12 +141,12 @@ public sealed partial class FolderOperationIntegrationTests
     public async Task ApproveFolderProposal_CatalogChangesDuringServiceAuthorization_ReportsSaveConflict()
     {
         var initial = await SnapshotAsync();
-        await ApplyAsync("folder.create", new() { ["name"] = "Target", ["If-Match"] = initial.Etag });
+        await ApplyAsync("folder.create", new() { ["name"] = "Target", ["If-Match"] = FolderCatalogPrecondition.Compute(initial.Graph) });
         var before = await SnapshotAsync();
         var proposalId = await ProposeAsync("service.move", new()
         {
             ["folderId"] = before.Graph.Folders.Single().Metadata.Id,
-            ["If-Match"] = before.Etag
+            ["If-Match"] = FolderCatalogPrecondition.Compute(before.Graph)
         });
         var proposal = (await _proposals.GetAsync(proposalId))!;
         _authorization.BeforeServiceAuthorization = AdvanceCatalogAsync;
@@ -162,14 +186,6 @@ public sealed partial class FolderOperationIntegrationTests
             JsonSerializer.Serialize(expected.Graph, MetadataV2JsonContext.Default.MetadataV2Graph));
     }
 
-    private async Task ChangeUnrelatedCatalogAsync(string change, string etag)
-    {
-        if (change == "publish")
-            await ApprovePublishToolAsync(await PublishArgumentsAsync(null));
-        else
-            await ApplyAsync("folder.create", new() { ["name"] = "Unrelated", ["If-Match"] = etag });
-    }
-
     private async Task AdvanceCatalogAsync()
     {
         using var scope = _fixture.Services.CreateScope();
@@ -187,7 +203,7 @@ public sealed partial class FolderOperationIntegrationTests
             OperationId = "folder.create",
             TenantId = "public",
             SchemaName = _fixture.CurrentSchema,
-            Parameters = new() { ["name"] = "Pending", ["If-Match"] = before.Etag }
+            Parameters = new() { ["name"] = "Pending", ["If-Match"] = FolderCatalogPrecondition.Compute(before.Graph) }
         };
         OperationProposal? proposal = null;
         await WithRequesterContextAsync(payload, async context =>

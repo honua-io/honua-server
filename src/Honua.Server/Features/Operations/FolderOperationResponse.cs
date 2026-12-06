@@ -36,12 +36,13 @@ internal sealed record FolderOperationResponse(int Status, string Payload, strin
         if (execution.Failure is { } failure) return Failure(failure);
         var saved = execution.Saved ?? throw new InvalidOperationException("Folder mutation did not return a saved snapshot.");
         var mutation = execution.Mutation ?? throw new InvalidOperationException("Folder mutation did not return its result.");
+        var precondition = FolderCatalogPrecondition.Compute(saved.Graph);
         if (mutation.Status == 204)
         {
-            return new(204, string.Empty, saved.Etag)
+            return new(204, string.Empty, precondition)
             {
                 MoveEvidence = mutation.MovedServiceName is null ? null : new ServiceMoveEvidenceRecord(
-                    mutation.MovedServiceName, saved.Etag, mutation.PriorAssignments)
+                    mutation.MovedServiceName, precondition, mutation.PriorAssignments)
                 {
                     Namespace = execution.Namespace
                 }
@@ -50,7 +51,7 @@ internal sealed record FolderOperationResponse(int Status, string Payload, strin
         var folder = saved.Graph.Folders.Single(item => item.Metadata.Id == mutation.Folder!.Metadata.Id);
         var payload = JsonSerializer.Serialize(ApiResponse<MetadataV2Folder>.CreateSuccess(folder),
             FolderJsonContext.Default.ApiResponseMetadataV2Folder);
-        return new(mutation.Status, payload, saved.Etag)
+        return new(mutation.Status, payload, precondition)
         {
             Location = mutation.Status == 201 ? $"{pathBase}/api/v1/admin/folders/{folder.Metadata.Id}" : null
         };

@@ -9,6 +9,7 @@ using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Security.Domain;
+using Honua.Server.Features.Admin;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
@@ -162,6 +163,45 @@ public sealed class FolderEndpointsTests : IAsyncLifetime
     }
 
     [IntegrationTest]
+    [Endpoint("GET /api/v1/admin/folders")]
+    [Endpoint("PATCH /api/v1/admin/folders/{id}")]
+    [Endpoint("PUT /api/v1/admin/services/{serviceName}/folder")]
+    public async Task FolderEdits_AfterUnrelatedCatalogWrite_AcceptTheListedEtag()
+    {
+        var listing = await _client.GetAsync("/api/v1/admin/folders");
+        _client.DefaultRequestHeaders.TryAddWithoutValidation("If-Match", listing.Headers.ETag!.ToString());
+        var created = await _client.PostAsJsonAsync("/api/v1/admin/folders", new { name = "Survey" });
+        created.StatusCode.Should().Be(HttpStatusCode.Created);
+        var id = JsonElement.Parse(await created.Content.ReadAsStringAsync())
+            .GetProperty("data").GetProperty("metadata").GetProperty("id").GetString();
+        var listedEtag = (await _client.GetAsync("/api/v1/admin/folders")).Headers.ETag!.ToString();
+        await SaveUnrelatedServiceSettingAsync();
+        _client.DefaultRequestHeaders.Remove("If-Match");
+        _client.DefaultRequestHeaders.TryAddWithoutValidation("If-Match", listedEtag);
+
+        var renamed = await _client.PatchAsJsonAsync($"/api/v1/admin/folders/{id}", new { name = "Survey2" });
+        renamed.StatusCode.Should().Be(HttpStatusCode.OK, await renamed.Content.ReadAsStringAsync());
+        SetEtag(renamed);
+        await SaveUnrelatedServiceSettingAsync();
+        var moved = await _client.PutAsJsonAsync("/api/v1/admin/services/test/folder", new { folderId = id });
+        moved.StatusCode.Should().Be(HttpStatusCode.NoContent, await moved.Content.ReadAsStringAsync());
+    }
+
+    private async Task SaveUnrelatedServiceSettingAsync()
+    {
+        using var scope = _fixture.Services.CreateScope();
+        var store = scope.ServiceProvider.GetRequiredService<IMetadataV2GraphStore>();
+        var current = await store.GetCurrentAsync();
+        await store.SaveAsync(current.Graph with
+        {
+            Services = current.Graph.Services
+                .Select(service => service with { Metadata = service.Metadata with { Title = Guid.NewGuid().ToString("N") } })
+                .ToArray(),
+            Revision = current.Graph.Revision + 1
+        }, current.Etag);
+    }
+
+    [IntegrationTest]
     [Endpoint("PUT /api/v1/admin/services/{serviceName}/folder")]
     public async Task MoveService_WhenLogicalServiceDenied_DoesNotSaveEvenForCurrentMembership()
     {
@@ -171,7 +211,7 @@ public sealed class FolderEndpointsTests : IAsyncLifetime
         var facets = original.Graph.Services.Where(s => s.Metadata.Name == "test").ToArray();
         facets.Length.Should().BeGreaterThan(1);
         _authorization.DeniedService = facets[^1].Metadata.Name;
-        _client.DefaultRequestHeaders.TryAddWithoutValidation("If-Match", original.Etag);
+        _client.DefaultRequestHeaders.TryAddWithoutValidation("If-Match", FolderCatalogPrecondition.Compute(original.Graph));
         var response = await _client.PutAsJsonAsync("/api/v1/admin/services/test/folder", new { folderId = (string?)null });
         response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
         (await store.GetCurrentAsync()).Etag.Should().Be(original.Etag);
