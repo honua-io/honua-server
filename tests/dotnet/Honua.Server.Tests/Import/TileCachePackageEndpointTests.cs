@@ -47,6 +47,21 @@ public sealed class TileCachePackageEndpointTests : IAsyncLifetime
         using var content = new ByteArrayContent([1, 2, 3]);
         var response = await _client.PostAsync("/api/v1/admin/import/tile-package?fileName=x.tpkx", content);
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await response.Content.ReadAsStringAsync()).Should().Contain("'tilesetId' is required");
+    }
+
+    [IntegrationTheory]
+    [InlineData("minZoom=abc", "'minZoom' must be an integer")]
+    [InlineData("maxZoom=1.5", "'maxZoom' must be an integer")]
+    [InlineData("dryRun=maybe", "'dryRun' must be true or false")]
+    [Endpoint("POST /api/v1/admin/import/tile-package")]
+    public async Task ImportTilePackage_WithMalformedQueryValue_NamesTheParameter(string query, string expected)
+    {
+        using var content = new ByteArrayContent([1, 2, 3]);
+        var response = await _client.PostAsync(
+            $"/api/v1/admin/import/tile-package?tilesetId=demo&fileName=x.tpkx&{query}", content);
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await response.Content.ReadAsStringAsync()).Should().Contain(expected);
     }
 
     [IntegrationTest]

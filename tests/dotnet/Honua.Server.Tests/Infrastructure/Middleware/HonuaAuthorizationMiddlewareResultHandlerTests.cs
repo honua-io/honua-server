@@ -7,6 +7,7 @@ using FluentAssertions;
 using Honua.Core.Features.AuditLog.Abstractions;
 using Honua.Core.Features.Studio.Abstractions;
 using Honua.Infrastructure.Authentication;
+using Honua.Infrastructure.Authentication.ClientCertificates;
 using Honua.Infrastructure.Middleware;
 using Honua.Infrastructure.Security;
 using Honua.TestKit.Attributes;
@@ -266,6 +267,53 @@ public sealed class HonuaAuthorizationMiddlewareResultHandlerTests
             [new Claim("api_key_id", apiKeyId), new Claim(ClaimTypes.Name, "carol")],
             authenticationType: AuthenticationExtensions.ApiKeyScheme));
 
+    [UnitTest]
+    public async Task Forbid_ReadOnlyAdminKeyOnAWrite_NamesTheMissingPermission()
+    {
+        var context = BuildContext(authenticated: false);
+        context.User = ReadOnlyAdminKeyPrincipal();
+        context.Response.Body = new MemoryStream();
+
+        await HandleAsync(context, AdminPermissionForbid());
+
+        context.Response.StatusCode.Should().Be(StatusCodes.Status403Forbidden);
+        var body = ReadBody(context);
+        body.Should().Contain("admin:write").And.NotContain("certificate");
+        await context.RequestServices.GetRequiredService<IAuthenticationService>().DidNotReceive()
+            .ForbidAsync(context, Arg.Any<string>(), Arg.Any<AuthenticationProperties>());
+    }
+
+    [UnitTest]
+    public async Task Forbid_AdminPermissionWithAValidatedClientCertificate_KeepsTheSchemeResponse()
+    {
+        var context = BuildContext(authenticated: false);
+        context.User = ReadOnlyAdminKeyPrincipal();
+        context.Items[ClientCertificateHttpContextItems.ValidationResult] = new object();
+
+        await HandleAsync(context, AdminPermissionForbid());
+
+        await context.RequestServices.GetRequiredService<IAuthenticationService>().Received()
+            .ForbidAsync(context, Arg.Any<string>(), Arg.Any<AuthenticationProperties>());
+    }
+
+    private static PolicyAuthorizationResult AdminPermissionForbid()
+        => PolicyAuthorizationResult.Forbid(AuthorizationFailure.Failed([new AdminPermissionRequirement()]));
+
+    private static ClaimsPrincipal ReadOnlyAdminKeyPrincipal()
+        => new(new ClaimsIdentity(
+            [
+                new Claim("api_key_id", KnownApiKeyId.ToString("D")),
+                new Claim(ClaimTypes.Role, "admin"),
+                new Claim(AdminApiKeyPermission.PermissionClaimType, "admin:read"),
+            ],
+            authenticationType: AuthenticationExtensions.ApiKeyScheme));
+
+    private static string ReadBody(HttpContext context)
+    {
+        context.Response.Body.Position = 0;
+        return new StreamReader(context.Response.Body).ReadToEnd();
+    }
+
     [Fact]
     public async Task Forbid_WhenAuditSinkThrows_StillForbids()
     {
@@ -312,6 +360,7 @@ public sealed class HonuaAuthorizationMiddlewareResultHandlerTests
             .Returns(Task.CompletedTask);
 
         var services = new ServiceCollection();
+        services.AddLogging();
         services.AddSingleton(auditLog ?? _audit);
         services.AddSingleton(authentication);
 

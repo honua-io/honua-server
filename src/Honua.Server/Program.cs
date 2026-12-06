@@ -175,7 +175,15 @@ if (Honua.Server.Startup.LicensingRegistration.DevGrantRefusal(builder.Configura
 }
 
 // Validate the declared paid deployment before registering or starting any data workers.
-await StartupConfigurationHelpers.LoadBootstrapLicenseSnapshotAsync(builder.Configuration, builder.Environment);
+try
+{
+    await StartupConfigurationHelpers.LoadBootstrapLicenseSnapshotAsync(builder.Configuration, builder.Environment);
+}
+catch (InvalidOperationException licenseRefusal)
+{
+    Honua.Server.Hosting.StartupRefusal.Exit(licenseRefusal.Message);
+    return;
+}
 // Start the license hosted service before any workload execution or reconciliation service.
 builder.Services.AddHonuaLicensing(builder.Configuration, builder.Environment);
 // Per-instance identity (Honua-Instance response header, admin status) lets the release harness

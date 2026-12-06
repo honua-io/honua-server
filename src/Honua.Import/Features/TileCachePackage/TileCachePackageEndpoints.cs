@@ -62,14 +62,13 @@ internal static class TileCachePackageEndpoints
             .WithSummary("Get a single tile served from an imported tile-cache package");
     }
 
-    private static async Task<IResult> HandleImport(
-        HttpContext context,
-        string tilesetId,
-        string? fileName = null,
-        int? minZoom = null,
-        int? maxZoom = null,
-        bool dryRun = false)
+    private static async Task<IResult> HandleImport(HttpContext context, [AsParameters] TileCachePackageImportQuery query)
     {
+        if (query.Parse(out var queryError) is not { } parameters)
+        {
+            return Results.BadRequest(queryError);
+        }
+
         var cancellationToken = TimeoutTokenHelper.GetTimeoutAwareCancellationToken(context);
         var maxPackageBytes = context.RequestServices.GetService<IOptions<LimitsOptions>>()?.Value.Imports.MaxTilePackageSize
             ?? DefaultMaxPackageBytes;
@@ -82,14 +81,9 @@ internal static class TileCachePackageEndpoints
         // produce metadata for the service type.
         var importService = context.RequestServices.GetRequiredService<TileCachePackageImportService>();
 
-        if (string.IsNullOrWhiteSpace(tilesetId))
-        {
-            return Results.BadRequest("Query parameter 'tilesetId' is required.");
-        }
-
-        var resolvedFileName = string.IsNullOrWhiteSpace(fileName)
+        var resolvedFileName = string.IsNullOrWhiteSpace(parameters.FileName)
             ? DeriveFileNameFromContentType(context.Request.ContentType)
-            : fileName;
+            : parameters.FileName;
 
         if (resolvedFileName is null)
         {
@@ -120,17 +114,17 @@ internal static class TileCachePackageEndpoints
                 return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
             }
 
-            var queueInBackground = !dryRun && written > BackgroundJobThresholdBytes(context);
+            var queueInBackground = !parameters.DryRun && written > BackgroundJobThresholdBytes(context);
             await using var package = new FileStream(tempPath, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, FileOptions.SequentialScan);
 
             var importRequest = new TileCachePackageImportRequest
             {
                 Package = package,
                 FileName = resolvedFileName,
-                TilesetId = tilesetId,
-                MinZoom = minZoom,
-                MaxZoom = maxZoom,
-                DryRun = dryRun
+                TilesetId = parameters.TilesetId,
+                MinZoom = parameters.MinZoom,
+                MaxZoom = parameters.MaxZoom,
+                DryRun = parameters.DryRun
             };
 
             await ImportIdempotency.RunAsync(context, new ImportIdempotentCall
