@@ -35,6 +35,14 @@ internal sealed record ImageTileCommand(string TileCtes, RasterFormat Format, IR
 
 internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRasterGridReader
 {
+    private const string BandNoDataProjection = """
+        ST_BandNoDataValue(raster, 1) AS nodata_value,
+        CASE WHEN ST_NumBands(raster) = 1 THEN TRUE
+             ELSE (SELECT bool_and(ST_BandNoDataValue(raster, band) IS NOT DISTINCT FROM ST_BandNoDataValue(raster, 1))
+                   FROM generate_series(1, ST_NumBands(raster)) band)
+        END AS uniform_nodata
+        """;
+
     private static string BuildExportDataExpression(RasterFormat format, string driver, string options)
         => format == RasterFormat.Raw
             ? "ST_AsBinary(rast, TRUE)"
@@ -106,9 +114,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         await using var command = connection.CreateCommand();
         command.CommandText = $"""
             SELECT id, layer_id, name, width, height, band_count, pixel_type, srid,
-                   ST_BandNoDataValue(raster, 1) AS nodata_value,
-                   (SELECT bool_and(ST_BandNoDataValue(raster, band) IS NOT DISTINCT FROM ST_BandNoDataValue(raster, 1))
-                    FROM generate_series(1, ST_NumBands(raster)) band) AS uniform_nodata,
+                   {BandNoDataProjection},
                    ST_UpperLeftX(raster) AS upper_left_x,
                    ST_ScaleX(raster) AS scale_x,
                    ST_SkewX(raster) AS skew_x,
@@ -182,9 +188,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         command.CommandText = $"""
             WITH candidate AS (
                 SELECT id, layer_id, name, width, height, band_count, pixel_type, srid,
-                       ST_BandNoDataValue(raster, 1) AS nodata_value,
-                   (SELECT bool_and(ST_BandNoDataValue(raster, band) IS NOT DISTINCT FROM ST_BandNoDataValue(raster, 1))
-                    FROM generate_series(1, ST_NumBands(raster)) band) AS uniform_nodata,
+                       {BandNoDataProjection},
                        ST_UpperLeftX(raster) AS upper_left_x,
                        ST_ScaleX(raster) AS scale_x,
                        ST_SkewX(raster) AS skew_x,
@@ -389,9 +393,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         var filteredCte = $"""
             filtered AS (
                 SELECT id, layer_id, name, width, height, band_count, pixel_type, srid,
-                       ST_BandNoDataValue(raster, 1) AS nodata_value,
-                   (SELECT bool_and(ST_BandNoDataValue(raster, band) IS NOT DISTINCT FROM ST_BandNoDataValue(raster, 1))
-                    FROM generate_series(1, ST_NumBands(raster)) band) AS uniform_nodata,
+                       {BandNoDataProjection},
                        ST_UpperLeftX(raster) AS upper_left_x,
                        ST_ScaleX(raster) AS scale_x,
                        ST_SkewX(raster) AS skew_x,
@@ -3309,13 +3311,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
     }
 
     public Task<RasterInfo?> GetPrimaryRasterInfoAsync(int layerId, CancellationToken cancellationToken = default)
-        => ReadPrimaryRasterAsync(layerId, """
-            ST_BandNoDataValue(raster, 1) AS nodata_value,
-            CASE WHEN ST_NumBands(raster) = 1 THEN TRUE
-                 ELSE (SELECT bool_and(ST_BandNoDataValue(raster, band) IS NOT DISTINCT FROM ST_BandNoDataValue(raster, 1))
-                       FROM generate_series(1, ST_NumBands(raster)) band)
-            END AS uniform_nodata
-            """, cancellationToken);
+        => ReadPrimaryRasterAsync(layerId, BandNoDataProjection, cancellationToken);
 
     public Task<RasterInfo?> GetPrimaryRasterGridAsync(int layerId, CancellationToken cancellationToken = default)
         => ReadPrimaryRasterAsync(layerId, "NULL::double precision AS nodata_value, FALSE AS uniform_nodata", cancellationToken);
@@ -4533,9 +4529,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         await using var command = connection.CreateCommand();
         command.CommandText = $"""
             SELECT id, layer_id, name, width, height, band_count, pixel_type, srid,
-                   ST_BandNoDataValue(raster, 1) AS nodata_value,
-                   (SELECT bool_and(ST_BandNoDataValue(raster, band) IS NOT DISTINCT FROM ST_BandNoDataValue(raster, 1))
-                    FROM generate_series(1, ST_NumBands(raster)) band) AS uniform_nodata,
+                   {BandNoDataProjection},
                    ST_UpperLeftX(raster) AS upper_left_x,
                    ST_ScaleX(raster) AS scale_x,
                    ST_SkewX(raster) AS skew_x,

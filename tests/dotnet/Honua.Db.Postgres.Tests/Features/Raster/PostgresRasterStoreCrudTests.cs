@@ -59,6 +59,47 @@ public sealed class PostgresRasterStoreCrudTests(PostgresFixture fixture)
     }
 
     [IntegrationTest]
+    public async Task QueryRastersAsync_WithStaleBandCount_ReadsNoDataFromRasterBands()
+    {
+        var schema = await fixture.CreateIsolatedSchemaAsync("rasterselection");
+        try
+        {
+            await CreateRasterSchemaAsync(schema);
+            var store = CreateStore(schema);
+            var id = await InsertRasterAsync(schema, "selection");
+            await VerifyNoDataAsync(true);
+
+            await using var connection = await fixture.GetConnectionAsync(schema);
+            await using var command = connection.CreateCommand();
+            command.CommandText = "UPDATE raster_data SET raster = ST_AddBand(raster, '8BUI'::text, 7, 255) WHERE id = @id";
+            command.Parameters.AddWithValue("id", id);
+            await command.ExecuteNonQueryAsync();
+            await VerifyNoDataAsync(false);
+
+            async Task VerifyNoDataAsync(bool uniform)
+            {
+                RasterInfo[] rows =
+                [
+                    (await store.GetRasterInfoAsync(LayerId, id))!.Value,
+                    (await store.QueryRastersAsync(LayerId, new RasterSelectionQuery())).Single(),
+                    (await store.ListRastersAsync(LayerId)).Single(),
+                    (await store.QueryCatalogAsync(LayerId, new RasterCatalogQuery())).Rasters.Single(),
+                ];
+                rows.Should().AllSatisfy(row =>
+                {
+                    row.Id.Should().Be(id);
+                    row.NoDataValue.Should().BeNull();
+                    row.HasUniformNoDataValue.Should().Be(uniform);
+                });
+            }
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schema);
+        }
+    }
+
+    [IntegrationTest]
     public async Task GetPrimaryRasterGridAsync_WithMultipleRasters_ReturnsLatestGridWithoutNoData()
     {
         var schemaName = await fixture.CreateIsolatedSchemaAsync("rastergrid");
