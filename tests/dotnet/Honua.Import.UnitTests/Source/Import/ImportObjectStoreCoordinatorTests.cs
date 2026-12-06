@@ -188,6 +188,26 @@ public sealed class ImportObjectStoreCoordinatorTests
     }
 
     [UnitTest]
+    public async Task Admission_CarriesTheChosenSourceLayerOntoTheImport()
+    {
+        var reader = new FakeReader { Head = Head(size: 11, etag: "\"pin\"") };
+        var admission = await ImportObjectStoreCoordinator.EvaluateAsync(
+            new ImportObjectStoreCoordinator.Command
+            {
+                Location = new ImportObjectLocation { Connection = Connection, Key = "county.zip" },
+                TableName = "parcels",
+                SourceLayer = "parcels_2024",
+            },
+            HostFor(reader, new ImportLimits { BackgroundJobThresholdBytes = 10, MaxObjectStoreImportBytes = 1000 }),
+            CancellationToken.None);
+
+        admission.Request!.SourceLayer.Should().Be("parcels_2024");
+        var parameters = FileImportJobParameters.Build(admission.Request, 11);
+        FileImportJobParameters.TryParse(parameters, out var parsed, out _, out var error).Should().BeTrue(error);
+        parsed.SourceLayer.Should().Be("parcels_2024");
+    }
+
+    [UnitTest]
     public void AuditPayload_OmitsCredentialsAndUsesEtag()
     {
         var json = JsonSerializer.Serialize(

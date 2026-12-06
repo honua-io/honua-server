@@ -661,6 +661,39 @@ public sealed class GeoParquetActiveCoverageTests
         return stream;
     }
 
+    [UnitTest]
+    public async Task ReadStreamingAsync_GeoParquetDateColumn_YieldsCalendarDays()
+    {
+        var geometry = new DataField<byte[]>("geometry");
+        var surveyed = new DataField<DateOnly>("surveyed");
+        var metadata = JsonSerializer.Serialize(new Dictionary<string, object?>
+        {
+            ["version"] = "1.1.0",
+            ["primary_column"] = "geometry",
+            ["columns"] = new Dictionary<string, object?>
+            {
+                ["geometry"] = new Dictionary<string, object?> { ["encoding"] = "WKB", ["geometry_types"] = Array.Empty<string>() }
+            }
+        });
+        await using var stream = new MemoryStream();
+        using (var writer = await ParquetWriter.CreateAsync(new ParquetSchema(geometry, surveyed), stream))
+        {
+            writer.CustomMetadata = new Dictionary<string, string> { ["geo"] = metadata };
+            using var rowGroup = writer.CreateRowGroup();
+            await rowGroup.WriteColumnAsync(new ParquetDataColumn(geometry, new[] { new WKBWriter().Write(new WKTReader().Read("POINT (-157.8 21.3)")) }));
+            await rowGroup.WriteColumnAsync(new ParquetDataColumn(surveyed, new[] { new DateOnly(2026, 1, 15) }));
+        }
+        stream.Position = 0;
+
+        var features = new List<NetTopologySuite.Features.IFeature>();
+        await foreach (var feature in GeoParquetReader.ReadStreamingAsync(stream, new ImportLimits(), CancellationToken.None))
+        {
+            features.Add(feature);
+        }
+
+        features.Should().ContainSingle().Which.Attributes["surveyed"].Should().Be(new DateOnly(2026, 1, 15));
+    }
+
     private static async Task<MemoryStream> CreateEdgesStreamAsync(
         object? edges,
         bool omitEdges = false,

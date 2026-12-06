@@ -164,14 +164,52 @@ public sealed class FileImportJobExecutorCleanupTests
         storage.DeletedWhileScopeAlive.Should().BeTrue();
     }
 
+    [UnitTest]
+    public async Task StagedUpload_IsDeletedAfterTheImportFinishes()
+    {
+        var storage = new RecordingStorage();
+        var importer = new ScriptedImporter((_, _) =>
+            Task.FromResult(ImportResult.CreateFailure("roads", SupportedFileFormat.GeoPackage, "bad file")));
+
+        await ExecuteAsync(storage, importer, fileSize: 1, cancellationToken: default, request: StagedUpload);
+
+        storage.Deletes.Should().ContainSingle().Which.Should().Be(("upload-copy", CancellationToken.None));
+    }
+
+    [UnitTest]
+    public async Task StagedUpload_IsKeptWhenTheJobIsCancelledSoARetryCanReadIt()
+    {
+        var storage = new RecordingStorage();
+        using var cancelled = new CancellationTokenSource();
+        var importer = new ScriptedImporter((_, token) =>
+        {
+            cancelled.Cancel();
+            throw new OperationCanceledException(token);
+        });
+
+        var act = () => ExecuteAsync(storage, importer, fileSize: 1, cancellationToken: cancelled.Token, request: StagedUpload);
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
+        storage.Deletes.Should().BeEmpty();
+    }
+
+    private static readonly ImportRequest StagedUpload = new()
+    {
+        CloudFileId = "upload-copy",
+        FileName = "roads.gpkg",
+        TableName = "roads",
+        SourceKind = "cloud-file",
+    };
+
     private static Task<JobExecutionResult> ExecuteAsync(
         RecordingStorage storage,
         ScriptedImporter importer,
         long fileSize,
         MemoryProgress? progress = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        ImportRequest? request = null)
     {
-        var request = new ImportRequest
+        request ??= new ImportRequest
         {
             ObjectStoreUri = "s3://bucket/layers/roads.gpkg",
             ObjectStoreETag = "\"pin\"",

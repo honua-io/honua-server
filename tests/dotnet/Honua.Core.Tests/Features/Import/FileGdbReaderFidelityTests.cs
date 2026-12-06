@@ -91,6 +91,15 @@ public sealed class FileGdbReaderFidelityTests
     }
 
     [UnitTest]
+    public void ConvertFileGdbDate_DateOnlyField_KeepsTheCalendarDay()
+    {
+        var days = new DateTime(2026, 1, 15).ToOADate();
+
+        GdbTableReader.ConvertFileGdbDate(days).Should().Be(new DateOnly(2026, 1, 15));
+        GdbTableReader.ConvertFileGdbDate(double.NaN).Should().BeNull();
+    }
+
+    [UnitTest]
     public void ReadGeometry_GeneralPoint_ReadsPoint()
     {
         var reader = new GdbGeometryReader(new GeometryFactory(), UnitScale);
