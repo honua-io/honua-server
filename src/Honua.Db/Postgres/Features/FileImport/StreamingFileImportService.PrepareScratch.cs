@@ -338,9 +338,9 @@ internal sealed partial class StreamingFileImportService
             {
                 cancellationToken.ThrowIfCancellationRequested();
 
-                if (string.IsNullOrEmpty(entry.Name))
+                if (string.IsNullOrEmpty(entry.Name) || OperatingSystemArchiveEntries.IsOperatingSystemMetadata(entry))
                 {
-                    continue; // directory entry
+                    continue;
                 }
 
                 // Security: prevent path traversal with multiple layers of protection
@@ -433,7 +433,7 @@ internal sealed partial class StreamingFileImportService
 
         foreach (var entry in archive.Entries)
         {
-            if (string.IsNullOrWhiteSpace(entry.Name))
+            if (string.IsNullOrWhiteSpace(entry.Name) || OperatingSystemArchiveEntries.IsOperatingSystemMetadata(entry))
             {
                 continue;
             }
