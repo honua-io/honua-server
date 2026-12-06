@@ -15,6 +15,7 @@ internal sealed class PostgresSurfaceAnalysisService : ISurfaceAnalysisService
     private readonly IAdoNetDatabaseConnectionProvider _connectionProvider;
     private readonly ILogger<PostgresSurfaceAnalysisService> _logger;
     private readonly string _rasterDataTable;
+    private readonly RasterBlockSql _blocks;
 
     public PostgresSurfaceAnalysisService(
         IAdoNetDatabaseConnectionProvider connectionProvider,
@@ -24,6 +25,7 @@ internal sealed class PostgresSurfaceAnalysisService : ISurfaceAnalysisService
         _connectionProvider = connectionProvider ?? throw new ArgumentNullException(nameof(connectionProvider));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _rasterDataTable = SchemaSearchPath.QualifyTable("raster_data", schemaName);
+        _blocks = new RasterBlockSql(schemaName);
     }
 
     public Task<SurfaceAnalysisResult> ComputeSlopeAsync(
@@ -136,10 +138,10 @@ internal sealed class PostgresSurfaceAnalysisService : ISurfaceAnalysisService
 
         await using var command = connection.CreateCommand();
         command.CommandText = $"""
-            WITH src AS (
-                SELECT raster
-                FROM {_rasterDataTable}
-                WHERE layer_id = @sourceLayerId AND id = @sourceRasterId
+            WITH src AS MATERIALIZED (
+                SELECT {_blocks.All("rd")} AS raster
+                FROM {_rasterDataTable} rd
+                WHERE rd.layer_id = @sourceLayerId AND rd.id = @sourceRasterId
             )
             INSERT INTO {_rasterDataTable} (layer_id, name, description, raster)
             SELECT @outputLayerId,

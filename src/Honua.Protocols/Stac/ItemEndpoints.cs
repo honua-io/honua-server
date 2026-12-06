@@ -258,8 +258,8 @@ internal static class ItemEndpoints
         {
             StacTelemetry.RecordException(activity, ex);
             StacLog.OperationFailed(logger, ex);
-            return StandardErrorHelpers.CreateInternalServerError(
-                context, "An error occurred while retrieving STAC items.");
+            return StandardErrorHelpers.CreateReadFailure(
+                context, ex, "An error occurred while retrieving STAC items.");
         }
     }
 
@@ -418,8 +418,8 @@ internal static class ItemEndpoints
         {
             StacTelemetry.RecordException(activity, ex);
             StacLog.OperationFailed(logger, ex);
-            return StandardErrorHelpers.CreateInternalServerError(
-                context, "An error occurred while retrieving the STAC item.");
+            return StandardErrorHelpers.CreateReadFailure(
+                context, ex, "An error occurred while retrieving the STAC item.");
         }
     }
 

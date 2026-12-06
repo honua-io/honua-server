@@ -583,6 +583,9 @@ internal static partial class ServiceCollectionExtensions
                 static options => LayerPublishingOptions.IsValidAsyncPublishRowThreshold(options.AsyncPublishRowThreshold),
                 $"{LayerPublishingOptions.SectionName}:AsyncPublishRowThreshold must be zero or greater.")
             .Validate(
+                static options => options.HasValidAsyncMaterializationTimeoutCeiling(),
+                $"{LayerPublishingOptions.SectionName}:AsyncMaterializationTimeoutCeilingSeconds must be at least MaterializationTimeoutSeconds and at most {LayerPublishingOptions.MaximumAsyncMaterializationTimeoutCeilingSeconds}.")
+            .Validate(
                 static options => LayerPublishingOptions.IsValidMaterializationBatchSize(options.MaterializationBatchSize),
                 $"{LayerPublishingOptions.SectionName}:MaterializationBatchSize must be at least 1.")
             .Validate(
