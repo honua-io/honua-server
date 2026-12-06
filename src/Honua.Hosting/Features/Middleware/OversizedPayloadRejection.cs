@@ -55,9 +55,12 @@ internal static class OversizedPayloadRejection
         var buffer = new byte[81920];
         try
         {
-            while (await context.Request.Body.ReadAsync(buffer, timeout.Token).ConfigureAwait(false) > 0)
+            int read;
+            do
             {
+                read = await context.Request.Body.ReadAsync(buffer, timeout.Token).ConfigureAwait(false);
             }
+            while (read > 0);
         }
         catch (Exception error) when (error is IOException or OperationCanceledException or BadHttpRequestException)
         {
