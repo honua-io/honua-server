@@ -871,7 +871,14 @@
             "description": "Authentication required"
           },
           "403": {
-            "description": "Authenticated caller is not authorized to modify this collection"
+            "description": "Authenticated caller is not authorized to modify this collection",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchOperationResponse"
+                }
+              }
+            }
           },
           "404": {
             "description": "Collection not found"
@@ -888,6 +895,16 @@
           },
           "422": {
             "description": "Nothing was saved: an operation failed validation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchOperationResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Nothing was saved: an operation failed on the server",
             "content": {
               "application/json": {
                 "schema": {

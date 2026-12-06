@@ -817,7 +817,7 @@ internal static partial class TilesEndpoints
         var sourceSrid = usesRoutedReader
             ? readerResolution.StorageSrid ?? layer.SpatialReferenceSrid
             : filterSrid;
-        var tileCanvas = new TileRenderer.TileCanvas(bounds, filterSrid);
+        var tileCanvas = await TileRenderer.CreateCanvasAsync(context, (bounds, filterSrid), cancellationToken).ConfigureAwait(false);
         var stylePlan = await ResolveTileStylePlanAsync(context, layer, cancellationToken).ConfigureAwait(false);
         if (!StyleTranslator.IsAnyLayerInZoomRange(stylePlan.StyleLayers, tileCanvas.Zoom))
         {
@@ -897,7 +897,7 @@ internal static partial class TilesEndpoints
         }
 
         var fallbackFeatureReader = context.RequestServices.GetRequiredService<IFeatureReader>();
-        var tileCanvas = new TileRenderer.TileCanvas(bounds, filterSrid);
+        var tileCanvas = await TileRenderer.CreateCanvasAsync(context, (bounds, filterSrid), cancellationToken).ConfigureAwait(false);
         var renderedLayers = new List<TileRenderer.TileRenderLayer>(layers.Length);
         var remainingBudget = tileLimits.MaxFeaturesPerTile > 0 ? tileLimits.MaxFeaturesPerTile : 10_000;
         var totalFeatureCount = 0;

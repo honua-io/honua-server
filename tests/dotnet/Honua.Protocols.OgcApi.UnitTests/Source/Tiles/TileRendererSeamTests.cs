@@ -6,6 +6,7 @@ using FluentAssertions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Tiles;
+using Honua.Infrastructure.Rendering;
 using Honua.Protocols.Ogc.Api.Tiles;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.IO;
@@ -38,7 +39,7 @@ public sealed class TileRendererSeamTests
 
         var png = TileRenderer.RenderTilePng(
             [new TileRenderer.TileRenderLayer([pointOnePixelPastRightEdge], MetadataV2GeometryType.Point, [])],
-            new TileRenderer.TileCanvas(Tile, 3857));
+            new TileRenderer.TileCanvas(Tile, RenderZoom.FromExtent(new SkiaMapRenderer.RenderExtent(Tile.XMin, Tile.YMin, Tile.XMax, Tile.YMax), TileRenderer.TileSize, TileRenderer.TileSize, 3857)));
 
         using var bitmap = SKBitmap.Decode(png);
         bitmap.GetPixel(255, 128).Alpha.Should().BeGreaterThan(0);

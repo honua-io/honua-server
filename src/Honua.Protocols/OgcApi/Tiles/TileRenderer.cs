@@ -6,6 +6,7 @@ using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Tiles;
 using Honua.Infrastructure.Rendering;
+using Microsoft.AspNetCore.Http;
 using SkiaSharp;
 
 namespace Honua.Protocols.Ogc.Api.Tiles;
@@ -28,13 +29,22 @@ internal static class TileRenderer
         public int? TargetSrid { get; init; }
     }
 
-    internal readonly record struct TileCanvas(TileBounds Bounds, int Srid)
+    internal readonly record struct TileCanvas(TileBounds Bounds, RenderZoom Zoom);
+
+    internal static async Task<TileCanvas> CreateCanvasAsync(
+        HttpContext context,
+        (TileBounds Bounds, int Srid) tile,
+        CancellationToken cancellationToken)
     {
-        public RenderZoom Zoom => RenderZoom.FromExtent(
-            new SkiaMapRenderer.RenderExtent(Bounds.XMin, Bounds.YMin, Bounds.XMax, Bounds.YMax),
+        var bounds = tile.Bounds;
+        var zoom = await RasterMapRenderingPipeline.DeriveRenderZoomAsync(
+            context,
+            new SkiaMapRenderer.RenderExtent(bounds.XMin, bounds.YMin, bounds.XMax, bounds.YMax),
+            tile.Srid,
             TileSize,
             TileSize,
-            Srid);
+            cancellationToken).ConfigureAwait(false);
+        return new TileCanvas(bounds, zoom);
     }
 
     internal static TileBounds BufferForQuery(TileBounds bounds)

@@ -57,6 +57,50 @@ public sealed class Wfs20NorthingFirstAxisOrderTests : IAsyncLifetime
         bboxBody.Should().Contain(name);
     }
 
+    [IntegrationTest]
+    [Operation(Operations.Create, Operations.Query)]
+    [Endpoint("GET /wfs")]
+    [InterfaceOperation(TestProtocols.Wfs20, "GetFeature")]
+    [InterfaceOperation(TestProtocols.Wfs10, "GetFeature")]
+    public async Task GetFeature_FilterInNorthingFirstCrs_MatchesInEachVersionsAxisOrder()
+    {
+        const string name = "laea-axis-filter";
+        await InsertLaeaPointAsync("2.0.0", name);
+        var north = (Min: LaeaNorthing - 1000, Max: LaeaNorthing + 1000);
+        var east = (Min: LaeaEasting - 1000, Max: LaeaEasting + 1000);
+
+        var fesFilter = string.Create(
+            CultureInfo.InvariantCulture,
+            $"""
+            <fes:Filter xmlns:fes="http://www.opengis.net/fes/2.0" xmlns:gml="http://www.opengis.net/gml/3.2">
+              <fes:BBOX><fes:ValueReference>shape</fes:ValueReference>
+                <gml:Envelope srsName="{LaeaEuropeUrn}">
+                  <gml:lowerCorner>{north.Min} {east.Min}</gml:lowerCorner>
+                  <gml:upperCorner>{north.Max} {east.Max}</gml:upperCorner>
+                </gml:Envelope>
+              </fes:BBOX>
+            </fes:Filter>
+            """);
+        (await GetAsync(
+            $"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES={TypeName}&FILTER={Uri.EscapeDataString(fesFilter)}"))
+            .Should().Contain(name);
+
+        var legacyXyFilter = string.Create(
+            CultureInfo.InvariantCulture,
+            $"""
+            <ogc:Filter xmlns:ogc="http://www.opengis.net/ogc" xmlns:gml="http://www.opengis.net/gml">
+              <ogc:BBOX><ogc:PropertyName>shape</ogc:PropertyName>
+                <gml:Box srsName="EPSG:3035">
+                  <gml:coordinates>{east.Min},{north.Min} {east.Max},{north.Max}</gml:coordinates>
+                </gml:Box>
+              </ogc:BBOX>
+            </ogc:Filter>
+            """);
+        (await GetAsync(
+            $"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=1.0.0&TYPENAME={TypeName}&FILTER={Uri.EscapeDataString(legacyXyFilter)}"))
+            .Should().Contain(name);
+    }
+
     private async Task<string> InsertLaeaPointAsync(string version, string name)
     {
         var (wfsNamespace, gmlNamespace) = version == "2.0.0"

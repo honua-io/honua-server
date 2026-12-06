@@ -317,7 +317,7 @@ internal sealed partial class Wfs20Handler
             : ImmutableArray.Create(valueReference.CanonicalName);
 
         var (normalizedFilter, normalizedResourceId) = NormalizeFilterInputs(filter, resourceId);
-        var sqlFilter = await TranslateFesFilterAsync(descriptor.Resource, normalizedFilter, cancellationToken).ConfigureAwait(false);
+        var sqlFilter = await TranslateFesFilterAsync(descriptor.Resource, new FesFilterInput(normalizedFilter), cancellationToken).ConfigureAwait(false);
         var orderBy = ParseSortBy(descriptor.Resource, sortBy);
         var spatialFilter = await ParseBboxFilterForResourceAsync(bbox, descriptor.Resource, wfsVersion: null, cancellationToken).ConfigureAwait(false);
         await EnsureServableBboxCrsAsync(spatialFilter, descriptor.Resource, cancellationToken).ConfigureAwait(false);

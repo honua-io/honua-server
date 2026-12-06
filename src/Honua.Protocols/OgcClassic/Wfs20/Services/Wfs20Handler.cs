@@ -239,7 +239,10 @@ internal sealed partial class Wfs20Handler
         var cqlFilter = WfsCqlFilterHelper.Current;
         var sqlFilter = !string.IsNullOrWhiteSpace(cqlFilter)
             ? WfsCqlFilterHelper.Translate((_filterExpressionService, _logger), resource, (cqlFilter, normalizedFilter))
-            : await TranslateFesFilterAsync(resource, normalizedFilter, cancellationToken).ConfigureAwait(false);
+            : await TranslateFesFilterAsync(
+                resource,
+                new FesFilterInput(normalizedFilter) { LegacyXyOrdinates = IsWfs10(wfsVersion) },
+                cancellationToken).ConfigureAwait(false);
         var spatialFilter = await ParseBboxFilterForResourceAsync(bbox, resource, wfsVersion, cancellationToken).ConfigureAwait(false);
         await EnsureServableBboxCrsAsync(spatialFilter, resource, cancellationToken).ConfigureAwait(false);
         var resourceIds = ParseResourceIds(
@@ -293,12 +296,19 @@ internal sealed partial class Wfs20Handler
             _ => GeneralizedValidationErrorMessage,
         };
 
+    // WFS 1.0 filters carry GML 2 x,y ordinates, which the parser already reads as east,north for
+    // projected CRSs, so they skip the official-axis-order alignment.
+    private readonly record struct FesFilterInput(string? Xml)
+    {
+        public bool LegacyXyOrdinates { get; init; }
+    }
+
     private async ValueTask<SqlFragment?> TranslateFesFilterAsync(
         MetadataV2Object resource,
-        string? filter,
+        FesFilterInput filter,
         CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(filter))
+        if (string.IsNullOrWhiteSpace(filter.Xml))
         {
             return null;
         }
@@ -310,10 +320,10 @@ internal sealed partial class Wfs20Handler
             SchemaFields = resource.SchemaFields.Where(field => !field.Hidden).ToArray()
         };
         var defaultSrid = resource.ReadSrid() ?? SpatialReference.WGS84.Wkid;
-        var filterElement = await ToggleOfficialAxisOrderAsync(
-            Fes20Parser.ParseFilterDocument(filter),
-            defaultSrid,
-            cancellationToken).ConfigureAwait(false);
+        var parsedFilter = Fes20Parser.ParseFilterDocument(filter.Xml);
+        var filterElement = filter.LegacyXyOrdinates
+            ? parsedFilter
+            : await ToggleOfficialAxisOrderAsync(parsedFilter, defaultSrid, cancellationToken).ConfigureAwait(false);
         var expression = Fes20Parser.ParseFilter(filterElement, defaultSrid);
         expression = FilterExpressionHelpers.NormalizeFilterPropertyReferences(
             expression,
@@ -562,8 +572,8 @@ internal sealed partial class Wfs20Handler
 
     internal static string[] SplitBbox(string bbox)
     {
-        var parts = bbox.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        return parts.Length is 4 or 5
+        var parts = bbox.Split(',', StringSplitOptions.TrimEntries);
+        return parts.Length is 4 or 5 && !parts.Any(string.IsNullOrEmpty)
             ? parts
             : throw InvalidBbox("BBOX must contain 4 coordinates and an optional CRS identifier.");
     }

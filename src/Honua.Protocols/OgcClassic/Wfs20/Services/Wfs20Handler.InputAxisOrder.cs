@@ -24,7 +24,9 @@ internal sealed partial class Wfs20Handler
         }
 
         var registered = await _crsRegistry.ResolveBySridAsync(crs.Srid, cancellationToken).ConfigureAwait(false);
-        return registered is { } official ? crs with { AxisOrder = official.AxisOrder } : crs;
+        return registered is { } official
+            ? crs with { AxisOrder = official.AxisOrder, IsGeographic = official.IsGeographic }
+            : crs;
     }
 
     // Swapping is its own inverse, so this converts official-order ordinates to the parser's

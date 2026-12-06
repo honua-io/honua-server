@@ -13,17 +13,33 @@ internal static class GmlOrdinateAxes
 
     public static IEnumerable<XElement> TopLevelGeometries(XElement root)
         => root.Descendants().Where(element =>
-            element.Name.NamespaceName == Wfs20Utilities.GmlNamespace &&
-            element.Parent?.Name.NamespaceName != Wfs20Utilities.GmlNamespace);
+            (element.Name.NamespaceName == Wfs20Utilities.GmlNamespace &&
+             element.Parent?.Name.NamespaceName != Wfs20Utilities.GmlNamespace) ||
+            (element.Name.NamespaceName == Wfs20Utilities.FesNamespace && element.Name.LocalName == "Envelope"));
 
     public static void SwapHorizontalAxes(XElement geometry)
     {
         foreach (var coordinates in geometry.Descendants().Where(element =>
-                     element.Name.NamespaceName == Wfs20Utilities.GmlNamespace &&
                      element.Name.LocalName is "pos" or "posList" or "lowerCorner" or "upperCorner"))
         {
-            coordinates.Value = SwapFirstTwoOrdinates(coordinates.Value, ResolveDimension(coordinates));
+            coordinates.Value = coordinates.Name.LocalName == "posList"
+                ? SwapFirstTwoOrdinates(coordinates.Value, ResolveDimension(coordinates))
+                : SwapFirstTwoOrdinatesOfPosition(coordinates.Value);
         }
+    }
+
+    // A single position keeps any trailing ordinates, as the parser reads only the first two.
+    private static string SwapFirstTwoOrdinatesOfPosition(string coordinateText)
+    {
+        Fes20Parser.EnsureGeometryTextWithinLimits(coordinateText);
+        var ordinates = coordinateText.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        if (ordinates.Length < PlanarDimension)
+        {
+            return coordinateText;
+        }
+
+        (ordinates[0], ordinates[1]) = (ordinates[1], ordinates[0]);
+        return string.Join(' ', ordinates);
     }
 
     private static string SwapFirstTwoOrdinates(string coordinateText, int dimension)
