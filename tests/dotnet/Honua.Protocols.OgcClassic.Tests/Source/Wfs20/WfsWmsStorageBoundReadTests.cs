@@ -3,6 +3,8 @@
 
 using System.Net;
 using System.Text.Json;
+using System.Xml;
+using System.Xml.Linq;
 using FluentAssertions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.TestKit;
@@ -24,7 +26,29 @@ public sealed class WfsWmsStorageBoundReadTests : IAsyncLifetime
 
     private readonly WebAppFixture _fixture = new();
 
-    public async Task InitializeAsync() => await _fixture.InitializeAsync();
+    public async Task InitializeAsync()
+    {
+        await _fixture.InitializeAsync();
+        var schema = _fixture.CurrentSchema;
+        schema.Should().NotBeNullOrWhiteSpace();
+
+        await using var connection = await _fixture.Postgres.GetConnectionAsync(schema);
+        await using var create = connection.CreateCommand();
+        create.CommandText = $"""
+            CREATE TABLE {SourceTable} (
+                objectid bigint PRIMARY KEY,
+                name text NOT NULL,
+                geom geometry(Point, 4326) NOT NULL
+            );
+            INSERT INTO {SourceTable} (objectid, name, geom)
+            VALUES (1, '{Marker}', ST_SetSRID(ST_MakePoint(10, 20), 4326)),
+                   (2, 'outside', ST_SetSRID(ST_MakePoint(-10, -20), 4326));
+            """;
+        await create.ExecuteNonQueryAsync();
+
+        _fixture.Services.GetRequiredService<TestMetadataV2GraphProvider>()
+            .SetGraph(BuildSourceTableGraph(schema!), schema: schema);
+    }
 
     public Task DisposeAsync() => _fixture.DisposeAsync();
 
@@ -44,22 +68,8 @@ public sealed class WfsWmsStorageBoundReadTests : IAsyncLifetime
     public async Task Wfs_GetFeature_And_Wms_GetFeatureInfo_ReadRowsFromPublishedSourceTable()
     {
         var schema = _fixture.CurrentSchema;
-        schema.Should().NotBeNullOrWhiteSpace();
-
         await using (var connection = await _fixture.Postgres.GetConnectionAsync(schema))
         {
-            await using var create = connection.CreateCommand();
-            create.CommandText = $"""
-                CREATE TABLE {SourceTable} (
-                    objectid bigint PRIMARY KEY,
-                    name text NOT NULL,
-                    geom geometry(Point, 4326) NOT NULL
-                );
-                INSERT INTO {SourceTable} (objectid, name, geom)
-                VALUES (1, '{Marker}', ST_SetSRID(ST_MakePoint(10, 20), 4326));
-                """;
-            await create.ExecuteNonQueryAsync();
-
             await using var copied = connection.CreateCommand();
             copied.CommandText = $"""
                 SELECT COUNT(*)
@@ -69,9 +79,6 @@ public sealed class WfsWmsStorageBoundReadTests : IAsyncLifetime
             var copiedCount = (long)(await copied.ExecuteScalarAsync())!;
             copiedCount.Should().Be(0, "the source row must not be copied into the managed features table");
         }
-
-        _fixture.Services.GetRequiredService<TestMetadataV2GraphProvider>()
-            .SetGraph(BuildSourceTableGraph(schema!), schema: schema);
 
         var wfs20 = await ReadAsync(
             $"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES={TypeName}&OUTPUTFORMAT=application/json");
@@ -102,6 +109,38 @@ public sealed class WfsWmsStorageBoundReadTests : IAsyncLifetime
         var mapBody = await mapResponse.Content.ReadAsStringAsync();
         mapResponse.StatusCode.Should().Be(HttpStatusCode.OK, mapBody);
         mapResponse.Content.Headers.ContentType?.MediaType.Should().Be("image/png");
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /wfs")]
+    [Operation(Operations.Query)]
+    [InterfaceOperation(TestProtocols.Wfs20, "GetFeature")]
+    public async Task Wfs_GetFeature_AttributeOnlyGmlWithProjectedBbox_SelectsSameSourceFeature()
+    {
+        XNamespace honua = "http://honua.io/wfs";
+        XNamespace gml = "http://www.opengis.net/gml/3.2";
+        const string query = $"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES={TypeName}" +
+            "&BBOX=1100000,2200000,1200000,2300000,EPSG:3857&SRSNAME=EPSG:3857&PROPERTYNAME=name";
+
+        var control = XDocument.Parse(await ReadAsync(query + ",geom"))
+            .Descendants(honua + TypeName).Should().ContainSingle().Which;
+        var projected = XDocument.Parse(await ReadAsync(query))
+            .Descendants(honua + TypeName).Should().ContainSingle().Which;
+
+        var id = (string?)control.Attribute(gml + "id");
+        var name = (string?)control.Element(honua + "name");
+        id.Should().Be($"{TypeName}.1");
+        name.Should().Be(Marker);
+        var point = control.Descendants(gml + "Point").Should().ContainSingle().Which;
+        var position = point.Elements(gml + "pos").Should().ContainSingle().Which.Value
+            .Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(XmlConvert.ToDouble).ToArray();
+        position.Should().HaveCount(2);
+        position[0].Should().BeApproximately(1113194.91, 0.01);
+        position[1].Should().BeApproximately(2273030.93, 0.01);
+
+        ((string?)projected.Attribute(gml + "id")).Should().Be(id);
+        projected.Elements().Select(element => element.Name).Should().Equal(honua + "name");
+        projected.Element(honua + "name")!.Value.Should().Be(name);
     }
 
     private async Task<string> ReadAsync(string url)
