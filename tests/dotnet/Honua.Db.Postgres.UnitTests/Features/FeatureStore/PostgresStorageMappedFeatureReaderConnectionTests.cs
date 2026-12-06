@@ -3,6 +3,7 @@
 
 using System.Reflection;
 using System.Text;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
@@ -87,6 +88,37 @@ public sealed class PostgresStorageMappedFeatureReaderConnectionTests
         PostgresStorageMappedFeatureReader
             .ShouldFailInsteadOfDefaultFallback(connection, connectionEncryptionService: null)
             .Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task ResolveBoundConnectionString_InactiveSource_RefusesBeforeResolvingCredentials()
+    {
+        var connection = new DataConnection
+        {
+            Id = "disabled",
+            IsActive = false,
+            EncryptedConnectionString = [1],
+        };
+        var encryption = Substitute.For<IConnectionEncryptionService>();
+
+        var act = () => ResolveBoundConnectionStringAsync(connection, encryption);
+
+        await act.Should().ThrowAsync<DataConnectionInactiveException>();
+        encryption.ReceivedCalls().Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ResolveBoundConnectionString_ManagedRead_PassesTheCurrentBindingToItsDecryptor()
+    {
+        var connection = new DataConnection { Id = "saved", EncryptedConnectionString = [1] };
+        var encryption = Substitute.For<IConnectionEncryptionService, IBoundReadConnectionDecryptor>();
+        var managed = (IBoundReadConnectionDecryptor)encryption;
+        managed.DecryptForBoundReadAsync(connection).Returns(Task.FromResult("Host=source"));
+
+        var resolved = await ResolveBoundConnectionStringAsync(connection, encryption);
+
+        resolved.Should().Be("Host=source");
+        await encryption.DidNotReceiveWithAnyArgs().DecryptConnectionStringAsync(default, null!, default);
     }
 
     [Fact]
