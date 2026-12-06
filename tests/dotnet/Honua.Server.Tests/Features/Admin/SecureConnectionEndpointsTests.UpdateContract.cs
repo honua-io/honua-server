@@ -95,6 +95,7 @@ public partial class SecureConnectionEndpointsTests
     public async Task CreateConnection_ConcurrentSameName_OneCreatedOthersBadRequest()
     {
         await InitializeDefaultApplicationAsync();
+        UseResolvableTestSecret();
         var request = new CreateSecureConnectionRequest
         {
             Name = $"concurrent-{Guid.NewGuid():N}",

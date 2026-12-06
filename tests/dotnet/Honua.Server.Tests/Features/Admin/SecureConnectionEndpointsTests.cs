@@ -180,6 +180,7 @@ public partial class SecureConnectionEndpointsTests : IClassFixture<SecureConnec
     public async Task CreateConnection_ValidSecretRefConnection_ReturnsCreated()
     {
         await InitializeDefaultApplicationAsync();
+        UseResolvableTestSecret();
 
         // Arrange
         var request = new CreateSecureConnectionRequest
@@ -1245,6 +1246,12 @@ public partial class SecureConnectionEndpointsTests : IClassFixture<SecureConnec
         }
     }
 
+    // Create resolves a secret reference before storing it, so the shared test variable holds a usable string.
+    private static void UseResolvableTestSecret()
+        => Environment.SetEnvironmentVariable(
+            "HONUA_TEST_DB_CONNECTION",
+            "Host=localhost;Port=5432;Database=testdb;Username=testuser;Password=unused;SSL Mode=Require");
+
     internal sealed class CapturingConnectionDriver : IConnectionDriver
     {
         public SslMode LastSslMode { get; private set; } = SslMode.Require;
@@ -1254,6 +1261,8 @@ public partial class SecureConnectionEndpointsTests : IClassFixture<SecureConnec
         public int LastPort { get; private set; }
 
         public int LastProbedPort { get; private set; }
+
+        public Npgsql.SslMode? LastProbedSslMode { get; private set; }
 
         public string Provider => DataProviderNames.Postgis;
 
@@ -1269,7 +1278,9 @@ public partial class SecureConnectionEndpointsTests : IClassFixture<SecureConnec
             CancellationToken cancellationToken = default)
         {
             ProbeCount++;
-            LastProbedPort = new Npgsql.NpgsqlConnectionStringBuilder(connectionString).Port;
+            var probed = new Npgsql.NpgsqlConnectionStringBuilder(connectionString);
+            LastProbedPort = probed.Port;
+            LastProbedSslMode = probed.SslMode;
             return Task.FromResult(ConnectionHealthStatus.Healthy);
         }
 
@@ -1280,6 +1291,7 @@ public partial class SecureConnectionEndpointsTests : IClassFixture<SecureConnec
             ProbeCount = 0;
             LastPort = 0;
             LastProbedPort = 0;
+            LastProbedSslMode = null;
         }
     }
 
