@@ -32622,6 +32622,15 @@
           },
           "clientCertificates": {
             "$ref": "#/components/schemas/AdminAuthClientCertificateInfo"
+          },
+          "builtinCredentialUsable": {
+            "type": "boolean",
+            "description": "Whether a built-in administrator password sign-in from this caller can succeed. Nothing else about the credential is returned."
+          },
+          "builtinCredentialUnavailableReason": {
+            "type": "string",
+            "nullable": true,
+            "description": "Why the built-in credential is not usable: loopbackOnly when this server accepts it only from the host itself, notConfigured when no built-in password is set. Null when usable."
           }
         }
       },
