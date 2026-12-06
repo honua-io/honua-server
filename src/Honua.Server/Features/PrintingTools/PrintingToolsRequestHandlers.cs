@@ -264,7 +264,7 @@ internal static class PrintingToolsRequestHandlers
             };
             await foreach (var features in RasterMapRenderingPipeline.ReadDrawBatchesAsync(source, styleLayers, cancellationToken))
             {
-                if (features.Count > 0)
+                if (features.Length > 0)
                 {
                     RasterMapRenderingPipeline.RenderLayerToCanvas(canvas, features, styleLayers, transform, renderGeometryType, renderZoom);
                 }
