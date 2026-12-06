@@ -1,11 +1,13 @@
-# Client Certification Roster
+# Client Compatibility Roster
 
 <!-- Generated projection. Paired with `docs/gis/data/client-certification-roster.v1.json`;
      `ClientCertificationRosterTests` fails if the two document different id sets. -->
 
 This document is the human-readable projection of [`docs/gis/data/client-certification-roster.v1.json`](data/client-certification-roster.v1.json), which is **the authoritative client-certification roster for honua-server**.
 
-The external Claude artifact that seeded this roster ([`https://claude.ai/code/artifact/0122304a-cbf1-46a0-bc33-61826665bc94`](https://claude.ai/code/artifact/0122304a-cbf1-46a0-bc33-61826665bc94)) is **historical and non-authoritative**. It must not be cited as the roster. Any divergence resolves in favour of this document and [`client-certification-matrix.v1.json`](data/client-certification-matrix.v1.json).
+> These pages record tested compatibility with third-party clients. Honua makes no certification claim for any client; "certification" in identifiers and file names names the test program, not a claim.
+
+The draft that seeded this roster is **historical and non-authoritative**. It must not be cited as the roster. Any divergence resolves in favour of this document and [`client-certification-matrix.v1.json`](data/client-certification-matrix.v1.json).
 
 Owning issue: [#3395](https://github.com/honua-io/honua-server/issues/3395) - parent [#3389](https://github.com/honua-io/honua-server/issues/3389).
 
@@ -102,8 +104,7 @@ linked requirements JSON; version sets here do not imply interchangeable version
 
 At qualification, use one immutable local Docker target for the full matrix;
 cloud lanes consume the slim deployment-parity subset. Join licensed desktop-client
-receipts from [honua-client-compat #74](https://github.com/honua-io/honua-client-compat/issues/74)
-and [#75](https://github.com/honua-io/honua-client-compat/issues/75) by evidence reference.
+receipts from the internal desktop client harness by evidence reference.
 Do not substitute the GeoServices REST stub for a licensed client. Reaggregate fresh receipts
 in honua-evidence, then atomically bind the reviewed ledger commit, requirements
 revision and byte digest in honua-release. #3434 stays open until this handoff is
@@ -138,14 +139,14 @@ A customer cannot leave Esri without these. Regression in an activated Tier 0 la
 | Client | Status | Activation | Target | Required tier | Runtime | Protocol surfaces | Owning issue |
 |---|---|---|---|---|---|---|---|
 | `desktop-qgis` QGIS Desktop LTR (PyQGIS) | active | activated | 2026.1 | nightly | linux-container | `ogc-features`, `wfs` | [honua-server#3434](https://github.com/honua-io/honua-server/issues/3434) |
-| `desktop-arcgis` ArcGIS Pro (arcpy + honua_gp shim parity) | planned | awaiting-runtime | 2026.2 | none | windows-license | `featureserver`, `mapserver`, `imageserver`, `geometryserver`, `version-management-server`, `portal`, `ogc-features`, `wfs`, `wms`, `wmts` | [honua-server#3389](https://github.com/honua-io/honua-server/issues/3389) |
+| `desktop-arcgis` ArcGIS Pro (arcpy + honua_gp shim parity) | planned | awaiting-runtime | 2027.1 | none | windows-license | `featureserver`, `mapserver`, `imageserver`, `geometryserver`, `version-management-server`, `portal`, `ogc-features`, `wfs`, `wms`, `wmts` | [honua-server#3389](https://github.com/honua-io/honua-server/issues/3389) |
 | `js` OpenLayers | active | activated | 2026.1 | nightly | browser-playwright | `ogc-features`, `ogc-maps`, `mvt`, `wfs`, `wms`, `wmts` | [honua-server#3434](https://github.com/honua-io/honua-server/issues/3434) |
 | `js-maplibre` MapLibre GL JS | active | activated | 2026.1 | nightly | browser-playwright | `mvt`, `ogc-maps`, `ogc-tiles` | [honua-server#3434](https://github.com/honua-io/honua-server/issues/3434) |
 | `js-cesium` CesiumJS | active | activated | 2026.1 | nightly | browser-playwright | `wms`, `wmts`, `ogc-tiles`, `ogc-maps`, `elevation`, `quantized-mesh` | [honua-server#3434](https://github.com/honua-io/honua-server/issues/3434) |
-| `esri-js-maps-sdk` ArcGIS Maps SDK for JavaScript | active | awaiting-federation | 2026.2 | none | browser-playwright | `featureserver`, `mapserver`, `portal` | [honua-server#3389](https://github.com/honua-io/honua-server/issues/3389) |
+| `esri-js-maps-sdk` ArcGIS Maps SDK for JavaScript | active | awaiting-federation | 2027.1 | none | browser-playwright | `featureserver`, `mapserver`, `portal` | [honua-server#3389](https://github.com/honua-io/honua-server/issues/3389) |
 | `cli` GDAL / OGR (ogr2ogr) | active | activated | 2026.1 | nightly | linux-container | `ogc-features`, `wfs`, `admin-api` | [honua-server#3434](https://github.com/honua-io/honua-server/issues/3434) |
-| `esri-arcgis-python` ArcGIS API for Python | active | awaiting-federation | 2026.2 | none | linux-container | `featureserver`, `portal` | [honua-server#3389](https://github.com/honua-io/honua-server/issues/3389) |
-| `esri-dotnet` ArcGIS Maps SDK for .NET | planned | awaiting-runtime | 2026.2 | none | windows-license | `featureserver`, `mapserver` | [honua-server#3389](https://github.com/honua-io/honua-server/issues/3389) |
+| `esri-arcgis-python` ArcGIS API for Python | active | awaiting-federation | 2027.1 | none | linux-container | `featureserver`, `portal` | [honua-server#3389](https://github.com/honua-io/honua-server/issues/3389) |
+| `esri-dotnet` ArcGIS Maps SDK for .NET | planned | awaiting-runtime | 2027.1 | none | windows-license | `featureserver`, `mapserver` | [honua-server#3389](https://github.com/honua-io/honua-server/issues/3389) |
 | `honua-sdks` Honua SDKs (JavaScript, Python, .NET) | active | activated | 2026.1 | nightly | linux-container | `featureserver`, `mapserver`, `ogc-features`, `ogc-maps`, `ogc-tiles`, `odata`, `mvt`, `wfs`, `wms`, `wmts`, `admin-api`, `stac` | [honua-server#3434](https://github.com/honua-io/honua-server/issues/3434) |
 | `ogc-cite` OGC CITE / TEAM Engine (14 suites) | active | activated | 2026.1 | release | linux-container | `wfs`, `wms`, `wmts`, `wcs`, `gml`, `kml`, `gpkg`, `ogc-tiles` | [honua-server#3434](https://github.com/honua-io/honua-server/issues/3434) |
 | `geoservices-rest-stub` GeoServices REST + Portal facade stub | active | activated | 2026.1 | nightly | linux-container | `featureserver`, `mapserver`, `portal` | [honua-server#3434](https://github.com/honua-io/honua-server/issues/3434) |
@@ -156,23 +157,23 @@ Where the roster grows next. The notebook block is headless Linux and nearly fre
 
 | Client | Status | Activation | Target | Required tier | Runtime | Protocol surfaces | Owning issue |
 |---|---|---|---|---|---|---|---|
-| `py-geopandas` GeoPandas (via pyogrio / Fiona) | planned | awaiting-evidence | 2026.2 | none | linux-container | `ogc-features`, `wfs` | [honua-server#3392](https://github.com/honua-io/honua-server/issues/3392) |
+| `py-geopandas` GeoPandas (via pyogrio / Fiona) | planned | awaiting-evidence | 2027.1 | none | linux-container | `ogc-features`, `wfs` | [honua-server#3392](https://github.com/honua-io/honua-server/issues/3392) |
 | `py-owslib` OWSLib | active | activated | 2026.1 | nightly | linux-container | `ogc-api-records`, `ogc-features`, `wfs`, `wms`, `wmts` | [honua-server#3392](https://github.com/honua-io/honua-server/issues/3392) |
-| `duckdb` DuckDB Spatial | planned | awaiting-evidence | 2026.2 | none | linux-container | `ogc-features` | [honua-server#3392](https://github.com/honua-io/honua-server/issues/3392) |
-| `r-sf` R sf + ows4R | planned | awaiting-evidence | 2026.2 | none | linux-container | `ogc-features`, `wfs` | [honua-server#3392](https://github.com/honua-io/honua-server/issues/3392) |
+| `duckdb` DuckDB Spatial | planned | awaiting-evidence | 2027.1 | none | linux-container | `ogc-features` | [honua-server#3392](https://github.com/honua-io/honua-server/issues/3392) |
+| `r-sf` R sf + ows4R | planned | awaiting-evidence | 2027.1 | none | linux-container | `ogc-features`, `wfs` | [honua-server#3392](https://github.com/honua-io/honua-server/issues/3392) |
 | `jupyter-papermill` Jupyter end-to-end notebook (papermill) | planned | not-activated | later | none | linux-container | `ogc-features`, `mvt` | [honua-server#3389](https://github.com/honua-io/honua-server/issues/3389) (needs its own issue) |
 | `py-pystac` pystac-client | planned | awaiting-evidence | 2026.1 | none | linux-container | `stac` | [honua-server#3392](https://github.com/honua-io/honua-server/issues/3392) |
 | `apache-sedona` Apache Sedona (Databricks / Spark) | planned | not-activated | later | none | linux-container | `ogc-features`, `geoparquet` | [honua-server#3389](https://github.com/honua-io/honua-server/issues/3389) (needs its own issue) |
-| `bi-powerbi` Power BI (Desktop + Service) | planned | awaiting-license | 2026.2 | none | windows-license | `odata`, `wms`, `packaged-visual-integration` | [honua-server#3390](https://github.com/honua-io/honua-server/issues/3390) |
-| `bi-excel` Microsoft Excel (Power Query + ArcGIS for Excel) | planned | awaiting-license | 2026.2 | none | windows-license | `odata`, `featureserver` | [honua-server#3390](https://github.com/honua-io/honua-server/issues/3390) |
-| `bi-tableau` Tableau (Desktop + Server) | planned | awaiting-license | 2026.2 | none | windows-license | `odata`, `ogc-features`, `wms` | [honua-server#3390](https://github.com/honua-io/honua-server/issues/3390) |
+| `bi-powerbi` Power BI (Desktop + Service) | planned | awaiting-license | 2027.1 | none | windows-license | `odata`, `wms`, `packaged-visual-integration` | [honua-server#3390](https://github.com/honua-io/honua-server/issues/3390) |
+| `bi-excel` Microsoft Excel (Power Query + ArcGIS for Excel) | planned | awaiting-license | 2027.1 | none | windows-license | `odata`, `featureserver` | [honua-server#3390](https://github.com/honua-io/honua-server/issues/3390) |
+| `bi-tableau` Tableau (Desktop + Server) | planned | awaiting-license | 2027.1 | none | windows-license | `odata`, `ogc-features`, `wms` | [honua-server#3390](https://github.com/honua-io/honua-server/issues/3390) |
 | `grafana` Grafana (geomap panel) | planned | not-activated | later | none | browser-playwright | `ogc-features`, `mvt` | [honua-server#3389](https://github.com/honua-io/honua-server/issues/3389) (needs its own issue) |
 | `fme` Safe Software FME | planned | awaiting-license | later | none | linux-license | `wfs`, `ogc-features`, `featureserver` | [honua-server#3389](https://github.com/honua-io/honua-server/issues/3389) (needs its own issue) |
 | `geoserver-cascade` GeoServer cascade (Honua as upstream) | active | activated | 2026.1 | nightly | linux-container | `wms`, `wfs` | [honua-server#3391](https://github.com/honua-io/honua-server/issues/3391) |
 | `mapserver-pygeoapi-cascade` MapServer / pygeoapi cascade | planned | not-activated | later | none | linux-container | `wms`, `wfs`, `ogc-features` | [honua-server#3389](https://github.com/honua-io/honua-server/issues/3389) (needs its own issue) |
 | `leaflet` Leaflet | planned | not-activated | later | none | browser-playwright | `wms`, `wmts`, `geojson` | [honua-server#3389](https://github.com/honua-io/honua-server/issues/3389) (needs its own issue) |
 | `deckgl` deck.gl | planned | not-activated | later | none | browser-playwright | `mvt`, `geojson` | [honua-server#3389](https://github.com/honua-io/honua-server/issues/3389) (needs its own issue) |
-| `js-esri-leaflet` Esri Leaflet | active | awaiting-evidence | 2026.2 | none | browser-playwright | `featureserver`, `mapserver` | [honua-server#3391](https://github.com/honua-io/honua-server/issues/3391) (needs its own issue) |
+| `js-esri-leaflet` Esri Leaflet | active | awaiting-evidence | 2027.1 | none | browser-playwright | `featureserver`, `mapserver` | [honua-server#3391](https://github.com/honua-io/honua-server/issues/3391) (needs its own issue) |
 | `arcgis-field-maps` ArcGIS Field Maps | planned | not-activated | later | none | linux-container | `featureserver`, `featureserver-sync`, `portal` | [honua-server#3389](https://github.com/honua-io/honua-server/issues/3389) (needs its own issue) |
 | `qfield-mergin` QField / Mergin Maps | planned | not-activated | later | none | linux-container | `ogc-features`, `wfs`, `gpkg` | [honua-server#3389](https://github.com/honua-io/honua-server/issues/3389) (needs its own issue) |
 
@@ -227,7 +228,7 @@ Named so nobody re-litigates them, and so an absent lane never reads as an overs
 ### `desktop-arcgis` - ArcGIS Pro (arcpy + honua_gp shim parity)
 
 - **Family / tier**: esri-desktop / 0
-- **Status**: planned (awaiting-runtime), target release 2026.2
+- **Status**: planned (awaiting-runtime), target release 2027.1
 - **Required tier**: none (intended on activation: release)
 - **Roster origin**: artifact; artifact status Built, unrun
 - **Lane binding**: desktop-arcgis (planned-lane)
@@ -314,7 +315,7 @@ Named so nobody re-litigates them, and so an absent lane never reads as an overs
 ### `esri-js-maps-sdk` - ArcGIS Maps SDK for JavaScript
 
 - **Family / tier**: esri-web / 0
-- **Status**: active (awaiting-federation), target release 2026.2
+- **Status**: active (awaiting-federation), target release 2027.1
 - **Required tier**: none (intended on activation: release)
 - **Roster origin**: artifact; artifact status Partial
 - **Lane binding**: (none) (external-producer)
@@ -355,7 +356,7 @@ Named so nobody re-litigates them, and so an absent lane never reads as an overs
 ### `esri-arcgis-python` - ArcGIS API for Python
 
 - **Family / tier**: esri-libraries / 0
-- **Status**: active (awaiting-federation), target release 2026.2
+- **Status**: active (awaiting-federation), target release 2027.1
 - **Required tier**: none (intended on activation: nightly)
 - **Roster origin**: artifact; artifact status Live
 - **Lane binding**: (none) (external-producer)
@@ -374,7 +375,7 @@ Named so nobody re-litigates them, and so an absent lane never reads as an overs
 ### `esri-dotnet` - ArcGIS Maps SDK for .NET
 
 - **Family / tier**: esri-libraries / 0
-- **Status**: planned (awaiting-runtime), target release 2026.2
+- **Status**: planned (awaiting-runtime), target release 2027.1
 - **Required tier**: none (intended on activation: release)
 - **Roster origin**: artifact; artifact status Built, unrun
 - **Lane binding**: (none) (unregistered)
@@ -454,7 +455,7 @@ Named so nobody re-litigates them, and so an absent lane never reads as an overs
 ### `py-geopandas` - GeoPandas (via pyogrio / Fiona)
 
 - **Family / tier**: notebooks-datascience / 1
-- **Status**: planned (awaiting-evidence), target release 2026.2
+- **Status**: planned (awaiting-evidence), target release 2027.1
 - **Required tier**: none (intended on activation: nightly)
 - **Roster origin**: artifact; artifact status Proposed
 - **Lane binding**: py-geopandas (planned-lane)
@@ -496,7 +497,7 @@ Named so nobody re-litigates them, and so an absent lane never reads as an overs
 ### `duckdb` - DuckDB Spatial
 
 - **Family / tier**: notebooks-datascience / 1
-- **Status**: planned (awaiting-evidence), target release 2026.2
+- **Status**: planned (awaiting-evidence), target release 2027.1
 - **Required tier**: none (intended on activation: nightly)
 - **Roster origin**: artifact; artifact status Proposed
 - **Lane binding**: duckdb (planned-lane)
@@ -517,7 +518,7 @@ Named so nobody re-litigates them, and so an absent lane never reads as an overs
 ### `r-sf` - R sf + ows4R
 
 - **Family / tier**: notebooks-datascience / 1
-- **Status**: planned (awaiting-evidence), target release 2026.2
+- **Status**: planned (awaiting-evidence), target release 2027.1
 - **Required tier**: none (intended on activation: nightly)
 - **Roster origin**: artifact; artifact status Proposed
 - **Lane binding**: r-sf (planned-lane)
@@ -601,7 +602,7 @@ Named so nobody re-litigates them, and so an absent lane never reads as an overs
 ### `bi-powerbi` - Power BI (Desktop + Service)
 
 - **Family / tier**: bi-office / 1
-- **Status**: planned (awaiting-license), target release 2026.2
+- **Status**: planned (awaiting-license), target release 2027.1
 - **Required tier**: none (intended on activation: release)
 - **Roster origin**: artifact; artifact status Proposed
 - **Lane binding**: bi-powerbi (planned-lane)
@@ -622,7 +623,7 @@ Named so nobody re-litigates them, and so an absent lane never reads as an overs
 ### `bi-excel` - Microsoft Excel (Power Query + ArcGIS for Excel)
 
 - **Family / tier**: bi-office / 1
-- **Status**: planned (awaiting-license), target release 2026.2
+- **Status**: planned (awaiting-license), target release 2027.1
 - **Required tier**: none (intended on activation: release)
 - **Roster origin**: artifact; artifact status Proposed
 - **Lane binding**: bi-excel (planned-lane)
@@ -642,7 +643,7 @@ Named so nobody re-litigates them, and so an absent lane never reads as an overs
 ### `bi-tableau` - Tableau (Desktop + Server)
 
 - **Family / tier**: bi-office / 1
-- **Status**: planned (awaiting-license), target release 2026.2
+- **Status**: planned (awaiting-license), target release 2027.1
 - **Required tier**: none (intended on activation: release)
 - **Roster origin**: artifact; artifact status Proposed
 - **Lane binding**: bi-tableau (planned-lane)
@@ -795,7 +796,7 @@ Named so nobody re-litigates them, and so an absent lane never reads as an overs
 ### `js-esri-leaflet` - Esri Leaflet
 
 - **Family / tier**: esri-web / 1
-- **Status**: active (awaiting-evidence), target release 2026.2
+- **Status**: active (awaiting-evidence), target release 2027.1
 - **Required tier**: none (intended on activation: nightly)
 - **Roster origin**: repository-registry; artifact status not-in-artifact
 - **Lane binding**: js (sub-lane)

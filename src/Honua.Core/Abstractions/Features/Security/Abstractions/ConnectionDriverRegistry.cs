@@ -16,9 +16,15 @@ public sealed class ConnectionDriverRegistry : IConnectionDriverRegistry
         var map = new Dictionary<string, IConnectionDriver>(StringComparer.OrdinalIgnoreCase);
         foreach (var driver in drivers)
         {
-            // Last registration wins, mirroring DI override semantics; normalize so e.g. "postgis"/"postgresql"
-            // map onto the same canonical key the driver advertises.
+            // Last registration wins, mirroring DI override semantics; normalize so aliases such as "postgres"
+            // map onto the canonical key the driver advertises.
             map[DataProviderNames.Normalize(driver.Provider)] = driver;
+        }
+
+        // Plain PostgreSQL connections speak the same protocol as PostGIS ones and are tested and discovered the same way.
+        if (map.TryGetValue(DataProviderNames.Postgis, out var postgisDriver))
+        {
+            map.TryAdd(DataProviderNames.PostgreSql, postgisDriver);
         }
 
         _byProvider = map;

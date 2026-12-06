@@ -1,9 +1,12 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Collections.ObjectModel;
+using System.Security.Cryptography;
 using Honua.Core.Features.AuditLog.Abstractions;
 using Honua.Core.Features.Compliance.Abstractions;
 using Honua.Core.Features.Compliance.Domain;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -13,6 +16,10 @@ namespace Honua.Core.Features.Compliance.Services;
 // This provider stores key-version metadata only and does not re-encrypt data.
 public sealed partial class InMemoryEncryptionPostureProvider
 {
+    private const int AwsArnSegmentCount = 6;
+    private const string StudioAiTranscriptsSurface = "studio-ai-transcripts";
+    private const string KmsKeyResourcePrefix = "key/";
+
     // Bounded timeout for the post-commit audit write. Kept short — the rotation has
     // already mutated in-memory state, and we never want a slow audit sink to look
     // like a hung rotation. Long enough to absorb a typical Postgres insert latency.
@@ -69,8 +76,92 @@ public sealed partial class InMemoryEncryptionPostureProvider
                 RetainedKeyVersions = _versions.Count,
                 ActiveKeyIssuedAt = activeEntry.IssuedAt,
                 LastRotationAt = lastRotation,
+                PostQuantum = BuildPostQuantumPosture(
+                    opts.Encryption,
+                    new PostQuantumRuntimeCapabilities
+                    {
+                        NativeMlDsaSupported = MLDsa.IsSupported,
+                        NativeMlKemSupported = MLKem.IsSupported,
+                        StudioAiTranscriptSigningConfigured = ResolveStudioAiTranscriptSigningConfigured(),
+                    }),
             };
         }
+    }
+
+    internal static PostQuantumPosture BuildPostQuantumPosture(
+        ComplianceEncryptionOptions encryption,
+        PostQuantumRuntimeCapabilities capabilities) => new()
+        {
+            SigningAlgorithms = encryption.PostQuantumSigningAlgorithms.AsReadOnly(),
+            SigningSurfaces = ResolveSigningSurfaces(encryption, capabilities),
+            NativeMlDsaSupported = capabilities.NativeMlDsaSupported,
+            NativeMlKemSupported = capabilities.NativeMlKemSupported,
+            HybridTlsPosture = ResolveHybridTlsPosture(encryption, capabilities),
+        };
+
+    private static ReadOnlyCollection<string> ResolveSigningSurfaces(
+        ComplianceEncryptionOptions encryption,
+        PostQuantumRuntimeCapabilities capabilities)
+    {
+        var surfaces = new List<string>(encryption.PostQuantumSigningSurfaces);
+        if (capabilities.StudioAiTranscriptSigningConfigured
+            && !surfaces.Contains(StudioAiTranscriptsSurface, StringComparer.OrdinalIgnoreCase))
+        {
+            surfaces.Add(StudioAiTranscriptsSurface);
+        }
+
+        return surfaces.AsReadOnly();
+    }
+
+    private bool ResolveStudioAiTranscriptSigningConfigured()
+    {
+        using var scope = _scopeFactory.CreateScope();
+        var configuration = scope.ServiceProvider.GetService<IConfiguration>();
+        return IsStudioAiTranscriptSigningConfigured(configuration);
+    }
+
+    internal static bool IsStudioAiTranscriptSigningConfigured(IConfiguration? configuration)
+    {
+        if (configuration is null
+            || !bool.TryParse(configuration["StudioAiProxy:Enabled"], out var enabled)
+            || !enabled)
+        {
+            return false;
+        }
+
+        var keyId = configuration["StudioAiProxy:TranscriptSigning:KeyId"];
+        var keyArn = configuration["StudioAiProxy:TranscriptSigning:KeyArn"];
+        return !string.IsNullOrWhiteSpace(keyId) && IsImmutableAwsKmsKeyArn(keyArn);
+    }
+
+    private static bool IsImmutableAwsKmsKeyArn(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return false;
+        }
+
+        var parts = value.Trim().Split(':');
+        return parts.Length == AwsArnSegmentCount
+            && string.Equals(parts[0], "arn", StringComparison.Ordinal)
+            && parts[1].StartsWith("aws", StringComparison.Ordinal)
+            && string.Equals(parts[2], "kms", StringComparison.Ordinal)
+            && !string.IsNullOrWhiteSpace(parts[3])
+            && !string.IsNullOrWhiteSpace(parts[4])
+            && parts[5].StartsWith(KmsKeyResourcePrefix, StringComparison.Ordinal)
+            && parts[5].Length > KmsKeyResourcePrefix.Length;
+    }
+
+    private static string ResolveHybridTlsPosture(
+        ComplianceEncryptionOptions encryption,
+        PostQuantumRuntimeCapabilities capabilities)
+    {
+        if (encryption.HybridTlsAttested)
+        {
+            return "operator-attested";
+        }
+
+        return capabilities.NativeMlKemSupported ? "runtime-capable" : "unverified";
     }
 
     public async Task<KeyRotationOutcome> RotateAsync(string requestedBy, CancellationToken cancellationToken = default)
@@ -190,4 +281,13 @@ public sealed partial class InMemoryEncryptionPostureProvider
     }
 
     private readonly record struct KeyVersionEntry(int Version, DateTimeOffset IssuedAt, DateTimeOffset? RetiredAt);
+
+    internal readonly record struct PostQuantumRuntimeCapabilities
+    {
+        public bool NativeMlDsaSupported { get; init; }
+
+        public bool NativeMlKemSupported { get; init; }
+
+        public bool StudioAiTranscriptSigningConfigured { get; init; }
+    }
 }

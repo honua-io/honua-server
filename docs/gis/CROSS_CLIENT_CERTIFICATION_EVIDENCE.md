@@ -1,4 +1,6 @@
-# Cross-Client Certification Evidence Specification
+# Cross-Client Compatibility Evidence Specification
+
+> These pages record tested compatibility with third-party clients. Honua makes no certification claim for any client; "certification" in identifiers and file names names the test program, not a claim.
 
 Maintained-client protocol-version and advertised-profile witnesses are tracked
 in [Maintained-client OGC version coverage](MAINTAINED_CLIENT_OGC_VERSION_COVERAGE.md).

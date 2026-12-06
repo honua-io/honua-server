@@ -30,6 +30,15 @@ public interface ILayerPublishingService
         LayerPublishRequest request,
         CancellationToken cancellationToken = default);
 
+    // Removes a layer, or a service with its layers, from the catalog and the served store. The
+    // source table and the connection stay. Null when the target does not exist; LayerInUseException
+    // when a map, app or relationship still references it.
+    Task<LayerDeletionResult?> DeleteAsync(
+        string connectionString,
+        LayerDeletionRequest request,
+        CancellationToken cancellationToken = default)
+        => throw new NotSupportedException();
+
     Task<long> CountSourceRowsAsync(
         string connectionString,
         string schema,

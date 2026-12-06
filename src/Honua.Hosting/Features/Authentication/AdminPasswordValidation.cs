@@ -5,12 +5,20 @@ namespace Honua.Infrastructure.Authentication;
 
 internal static class AdminPasswordValidation
 {
-    private static void ValidatePasswordComplexity(string adminPassword)
+    internal const string TooShortMessage =
+        "Admin password must be at least 16 characters outside Development and Test environments";
+
+    internal const string MissingCharacterClassMessage =
+        "Admin password must contain uppercase, lowercase, digit, and special characters outside Development and Test environments";
+
+    private const int MinimumLength = 16;
+
+    // The one rule every startup path applies to a literal admin password outside Development and Test.
+    public static string? ComplexityViolation(string adminPassword)
     {
-        if (adminPassword.Length < 16)
+        if (adminPassword.Length < MinimumLength)
         {
-            throw new InvalidOperationException(
-                "Admin password must be at least 16 characters outside Development and Test environments");
+            return TooShortMessage;
         }
 
         var hasUpper = adminPassword.Any(char.IsUpper);
@@ -18,10 +26,14 @@ internal static class AdminPasswordValidation
         var hasDigit = adminPassword.Any(char.IsDigit);
         var hasSpecial = adminPassword.Any(static character => !char.IsLetterOrDigit(character));
 
-        if (!(hasUpper && hasLower && hasDigit && hasSpecial))
+        return hasUpper && hasLower && hasDigit && hasSpecial ? null : MissingCharacterClassMessage;
+    }
+
+    private static void ValidatePasswordComplexity(string adminPassword)
+    {
+        if (ComplexityViolation(adminPassword) is { } violation)
         {
-            throw new InvalidOperationException(
-                "Admin password must contain uppercase, lowercase, digit, and special characters outside Development and Test environments");
+            throw new InvalidOperationException(violation);
         }
     }
 

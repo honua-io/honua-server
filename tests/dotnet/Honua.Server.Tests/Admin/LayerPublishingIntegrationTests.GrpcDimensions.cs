@@ -143,8 +143,14 @@ public sealed partial class LayerPublishingIntegrationTests
         => geometry.ShapeCase == Proto.Geometry.ShapeOneofCase.Point
             ? [Vertex(new CoordinateZM(
                 geometry.Point.X, geometry.Point.Y, geometry.Point.HasZ ? geometry.Point.Z : double.NaN, geometry.Point.HasM ? geometry.Point.M : double.NaN))]
-            : [.. geometry.Polygon.Rings.SelectMany(static ring => ring.Coords).Select(static vertex => Vertex(new CoordinateZM(
+            : [.. PolygonRings(geometry).SelectMany(static ring => ring.Coords).Select(static vertex => Vertex(new CoordinateZM(
                 vertex.X, vertex.Y, vertex.HasZ ? vertex.Z : double.NaN, vertex.HasM ? vertex.M : double.NaN)))];
+
+    // A managed copy stores polygons as MultiPolygon.
+    private static IEnumerable<Proto.CoordinateSequence> PolygonRings(Proto.Geometry geometry)
+        => geometry.ShapeCase == Proto.Geometry.ShapeOneofCase.MultiPolygon
+            ? geometry.MultiPolygon.Polygons.SelectMany(static polygon => polygon.Rings)
+            : geometry.Polygon.Rings;
 
     private static string Vertex(Coordinate vertex)
         => string.Create(CultureInfo.InvariantCulture, $"{vertex.X} {vertex.Y} {vertex.Z} {vertex.M}");

@@ -202,7 +202,9 @@ internal static partial class ServiceCollectionExtensions
             Features.Geoprocessing.PostgresFeatureLayerCopyService>();
         services.TryAddSingleton<Honua.Core.Features.Geoprocessing.Abstractions.IHonuaLayerSink>(
             serviceProvider => new Features.Geoprocessing.PostgresHonuaLayerSink(
-                serviceProvider.GetRequiredService<NpgsqlDataSource>()));
+                serviceProvider.GetRequiredService<NpgsqlDataSource>(),
+                serviceProvider.GetRequiredService<IServiceScopeFactory>(),
+                serviceProvider.GetRequiredService<PostgresSchemaConfiguration>()));
 
         services.TryAddScoped(serviceProvider => new PostgresWorkspaceStore(
             serviceProvider.GetRequiredService<IAdoNetDatabaseConnectionProvider>(), defaultSchema,
@@ -437,6 +439,10 @@ internal static partial class ServiceCollectionExtensions
                 configuration["Database:Schema"]));
         services.AddScoped<Honua.Core.Features.Styling.Abstractions.ISharedStyleConsumerIndex>(serviceProvider =>
             new Features.Studio.PostgresSharedStyleConsumerIndex(
+                serviceProvider.GetRequiredService<IAdoNetDatabaseConnectionProvider>(),
+                configuration["Database:Schema"]));
+        services.AddScoped<Honua.Core.Features.Studio.Abstractions.IStudioSourceReferenceIndex>(serviceProvider =>
+            new Features.Studio.PostgresStudioSourceReferenceIndex(
                 serviceProvider.GetRequiredService<IAdoNetDatabaseConnectionProvider>(),
                 configuration["Database:Schema"]));
         // Durable Studio map collaboration store. Overrides the in-memory

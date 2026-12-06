@@ -54,6 +54,7 @@ public sealed class TileOperationsEndpointsTests(TileOperationsEndpointsTests.Ti
         response.StatusCode.Should().Be(HttpStatusCode.Accepted);
         using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         GetPropertyCaseInsensitive(json.RootElement, "jobId").GetString().Should().NotBeNullOrWhiteSpace();
+        response.Headers.Location!.OriginalString.Should().Be(GetPropertyCaseInsensitive(json.RootElement, "statusUrl").GetString());
     }
 
     [IntegrationTest]
@@ -101,6 +102,7 @@ public sealed class TileOperationsEndpointsTests(TileOperationsEndpointsTests.Ti
         var retryJobId = GetPropertyCaseInsensitive(json.RootElement, "retryJobId").GetString();
         retryJobId.Should().NotBeNullOrWhiteSpace();
         retryJobId.Should().NotBe(failedJobId);
+        retryResponse.Headers.Location!.OriginalString.Should().Be($"/api/v1/admin/tile-operations/jobs/{retryJobId}");
     }
 
     [IntegrationTest]

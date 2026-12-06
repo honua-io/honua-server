@@ -10,6 +10,49 @@ namespace Honua.Db.Postgres.Features.Admin;
 
 internal sealed partial class PostgreSqlLayerPublishingService
 {
+    private sealed record ManagedLayerRows(string FeaturesSchema, int LayerId, string GeometryType);
+
+    // A managed copy stores invalid rows repaired, and a repair can split one polygon or line into several parts,
+    // so a copy of a single-part polygon or line source publishes the multi type, as an imported table does.
+    internal static string ManagedCopyGeometryType(string geometryType) => geometryType switch
+    {
+        "Polygon" => "MultiPolygon",
+        "LineString" => "MultiLineString",
+        _ => geometryType
+    };
+
+    // Every row of a multi-type copy is stored as that type, so strict readers of any export see one type. A repair
+    // that left another family, such as a line collapsed to a point, keeps only the parts of the published family.
+    private static async Task NormalizeManagedRowsToMultiAsync(
+        NpgsqlTransaction transaction, ManagedLayerRows rows, CancellationToken cancellationToken)
+    {
+        var (multiType, family) = rows.GeometryType switch
+        {
+            "MultiPolygon" => ("ST_MultiPolygon", 3),
+            "MultiLineString" => ("ST_MultiLineString", 2),
+            "MultiPoint" => ("ST_MultiPoint", 1),
+            _ => (null, 0)
+        };
+        if (multiType is null)
+        {
+            return;
+        }
+
+        await using var command = new NpgsqlCommand(
+            $"""
+            UPDATE {SqlIdentifier.QuoteIdentifier(rows.FeaturesSchema)}.{SqlIdentifier.QuoteIdentifier(ManagedFeaturesTableName)}
+            SET geometry = ST_Multi(ST_CollectionExtract(geometry, @family))
+            WHERE layer_id = @layerId AND ST_GeometryType(geometry) <> @multiType
+            """,
+            transaction.Connection,
+            transaction);
+        command.Parameters.AddWithValue("layerId", rows.LayerId);
+        command.Parameters.AddWithValue("family", family);
+        command.Parameters.AddWithValue("multiType", multiType);
+        command.CommandTimeout = 0;
+        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
     private sealed record ManagedCopyTargetIdentity(string? Host, int Port, string Database, string Schema, long ObjectId);
 
     private async Task<ManagedCopyTargetIdentity> ReadManagedCopyTargetAsync(CancellationToken cancellationToken)

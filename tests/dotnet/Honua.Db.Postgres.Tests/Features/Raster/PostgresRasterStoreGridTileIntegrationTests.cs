@@ -1062,6 +1062,7 @@ public sealed partial class PostgresRasterStoreGridTileIntegrationTests(Postgres
                 CONSTRAINT raster_statistics_unique_band UNIQUE (raster_data_id, band_number)
             );
             """, schemaName);
+        await fixture.InstallRasterBlocksAsync(schemaName);
     }
 
     private async Task<long> SeedConstant3857RasterAsync(

@@ -45,7 +45,7 @@ using Newtonsoft.Json.Schema;
 namespace Honua.Server.Tests.Features.Protocols.Mcp;
 
 [Protocol(TestProtocols.Mcp)]
-public sealed class McpMapToolTests
+public sealed partial class McpMapToolTests
 {
     private const string ServiceId = "svc-parcels";
     private const string ServiceName = "Parcels";

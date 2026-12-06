@@ -11,6 +11,20 @@ public static class ImportFailureCodes
 
     public const string TargetIdsExhausted = "import.target_ids_exhausted";
 
+    public const string PublishedLayerNotRefreshed = "import.published_layer_not_refreshed";
+
+    public static ImportResult WithPublishedLayerNotRefreshed(ImportResult result)
+    {
+        ArgumentNullException.ThrowIfNull(result);
+        return result with
+        {
+            Success = false,
+            ErrorCode = PublishedLayerNotRefreshed,
+            ErrorMessage = "The rows were imported, but a layer published from this table could not be refreshed "
+                + "and still serves the previous data. Refresh the layer to retry.",
+        };
+    }
+
     public static ImportFailureKind KindOf(ImportResult result)
     {
         ArgumentNullException.ThrowIfNull(result);
@@ -18,7 +32,7 @@ public static class ImportFailureCodes
         {
             ImportTableOwnershipException.Code or ImportValidationErrorCodes.TargetExists or TargetHasDependencies
                 or TargetIdsExhausted => ImportFailureKind.Conflict,
-            ServerFault => ImportFailureKind.ServerFault,
+            ServerFault or PublishedLayerNotRefreshed => ImportFailureKind.ServerFault,
             _ => ImportFailureKind.Unimportable,
         };
     }

@@ -7,6 +7,7 @@ using Honua.Core.Exceptions;
 using Honua.Core.Features.Admin.Abstractions;
 using Honua.Core.Features.Admin.Domain;
 using Honua.Core.Features.Security.Abstractions;
+using Honua.Core.Features.Security.Domain;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
@@ -88,6 +89,16 @@ public sealed class ConnectionDiscoveryExceptionMappingTests
 
         response.StatusCode.Should().Be(HttpStatusCode.InternalServerError);
         (await response.Content.ReadAsStringAsync()).Should().NotContain("sensitive provider failure");
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /api/v1/admin/connections/{id}/tables")]
+    public async Task GetConnectionTables_WhenPostGisIsMissing_ReturnsUnprocessableWithTheReason()
+    {
+        var response = await GetDiscoveryFailureAsync(new DataConnectionUnusableException(ConnectionFailureReason.PostGisMissing));
+
+        response.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
+        (await response.Content.ReadAsStringAsync()).Should().Contain("PostGIS is not installed in this database.");
     }
 
     private static async Task<HttpResponseMessage> GetDiscoveryFailureAsync(Exception exception)

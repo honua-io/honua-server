@@ -57,6 +57,12 @@
       "path": "/observability/alerts/{eventId}/acknowledge"
     },
     {
+      "operationId": "acknowledgeOpsFinding",
+      "catalogOperationId": null,
+      "method": "POST",
+      "path": "/observability/findings/{findingId}/acknowledge"
+    },
+    {
       "operationId": "activateGpProcessRelease",
       "catalogOperationId": null,
       "method": "POST",
@@ -423,6 +429,12 @@
       "path": "/import/raster/{rasterId}"
     },
     {
+      "operationId": "deleteLayer",
+      "catalogOperationId": null,
+      "method": "DELETE",
+      "path": "/connections/{id}/layers/{storageLayerId}"
+    },
+    {
       "operationId": "deleteNetworkDataset",
       "catalogOperationId": null,
       "method": "DELETE",
@@ -463,6 +475,12 @@
       "catalogOperationId": "admin.role.delete",
       "method": "DELETE",
       "path": "/roles/{id}"
+    },
+    {
+      "operationId": "deleteService",
+      "catalogOperationId": null,
+      "method": "DELETE",
+      "path": "/connections/{id}/services/{serviceName}"
     },
     {
       "operationId": "deleteShareExport",

@@ -26,7 +26,7 @@ public sealed partial class FolderOperationIntegrationTests
     public async Task ServiceMove_MembershipChangesAfterAuthentication_DoesNotAcceptStaleAuthority()
     {
         var initial = await SnapshotAsync();
-        await ApplyAsync("folder.create", new() { ["name"] = "Destination", ["If-Match"] = initial.Etag });
+        await ApplyAsync("folder.create", new() { ["name"] = "Destination", ["If-Match"] = FolderCatalogPrecondition.Compute(initial.Graph) });
         var current = await SnapshotAsync();
         var payload = new AdminApiOperationApprovalPayload
         {
@@ -34,7 +34,7 @@ public sealed partial class FolderOperationIntegrationTests
             ServiceName = "test",
             TenantId = "public",
             SchemaName = _fixture.CurrentSchema,
-            Parameters = new() { ["folderId"] = current.Graph.Folders.Single().Metadata.Id, ["If-Match"] = current.Etag }
+            Parameters = new() { ["folderId"] = current.Graph.Folders.Single().Metadata.Id, ["If-Match"] = FolderCatalogPrecondition.Compute(current.Graph) }
         };
         _memberships.Current = new PrincipalMembership(true, ["admin", "service-owner"]);
         await WithRequesterContextAsync(payload, async context =>
@@ -74,7 +74,7 @@ public sealed partial class FolderOperationIntegrationTests
             OperationId = "folder.create",
             TenantId = "public",
             SchemaName = _fixture.CurrentSchema,
-            Parameters = new() { ["name"] = "InvalidPlan", ["If-Match"] = before.Etag }
+            Parameters = new() { ["name"] = "InvalidPlan", ["If-Match"] = FolderCatalogPrecondition.Compute(before.Graph) }
         };
         await WithRequesterContextAsync(payload, async context =>
         {
@@ -112,7 +112,7 @@ public sealed partial class FolderOperationIntegrationTests
             OperationId = "folder.create",
             TenantId = "public",
             SchemaName = _fixture.CurrentSchema,
-            Parameters = new() { ["name"] = "Revoked", ["If-Match"] = before.Etag }
+            Parameters = new() { ["name"] = "Revoked", ["If-Match"] = FolderCatalogPrecondition.Compute(before.Graph) }
         };
         await WithRequesterContextAsync(payload, async context =>
         {
@@ -147,7 +147,7 @@ public sealed partial class FolderOperationIntegrationTests
             OperationId = "folder.create",
             TenantId = "public",
             SchemaName = _fixture.CurrentSchema,
-            Parameters = new() { ["name"] = "ReadOnly", ["If-Match"] = before.Etag }
+            Parameters = new() { ["name"] = "ReadOnly", ["If-Match"] = FolderCatalogPrecondition.Compute(before.Graph) }
         };
         await WithRequesterContextAsync(payload, async context =>
         {

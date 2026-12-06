@@ -67,4 +67,21 @@ public sealed class FileStorageServiceExtensionsTests
     {
         CloudStorageProviderSetting.Parse(configured).Should().Be(expected);
     }
+
+    [UnitTheory]
+    [InlineData("/tmp/honua/storage")]
+    [InlineData("/var/tmp/honua")]
+    [InlineData("/tmp")]
+    public void IsTemporary_TemporaryDirectory_IsRecognised(string basePath)
+    {
+        LocalStorageDurability.IsTemporary(basePath).Should().BeTrue();
+    }
+
+    [UnitTheory]
+    [InlineData("/var/lib/honua/storage")]
+    [InlineData("/tmpdata/honua")]
+    public void IsTemporary_LastingDirectory_IsNotTemporary(string basePath)
+    {
+        LocalStorageDurability.IsTemporary(basePath).Should().BeFalse();
+    }
 }

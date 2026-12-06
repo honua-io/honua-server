@@ -199,7 +199,9 @@ internal static partial class TemporalHistorySlicesEndpoints
                 Reason: body!.Reason);
 
             var handle = await service.ExecuteRollbackAsync(serviceId, layerId, request, context.RequestAborted).ConfigureAwait(false);
-            return Results.Json(ToResponse(handle), TemporalHistorySlicesJsonContext.Default.TemporalRollbackJobResponse, statusCode: StatusCodes.Status202Accepted);
+            var accepted = ToResponse(handle);
+            context.Response.Headers.Location = accepted.StatusUrl;
+            return Results.Json(accepted, TemporalHistorySlicesJsonContext.Default.TemporalRollbackJobResponse, statusCode: StatusCodes.Status202Accepted);
         }
         catch (Exception ex) when (TemporalProblemMapping.TryMap(ex, context, out var problem))
         {

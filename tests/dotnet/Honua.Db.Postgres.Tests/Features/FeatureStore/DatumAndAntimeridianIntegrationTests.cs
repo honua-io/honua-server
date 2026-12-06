@@ -126,6 +126,7 @@ public sealed class DatumAndAntimeridianIntegrationTests(PostgresFixture fixture
                     layer_id integer NOT NULL,
                     raster raster NOT NULL
                 );
+                {RasterBlockStorage.Ddl(schema)}
                 INSERT INTO {schema}.raster_data (layer_id, raster)
                 SELECT 1, ST_AddBand(
                     ST_MakeEmptyRaster(1, 1, -100.0001, 40.0001, 0.0002, -0.0002, 0, 0, 4267),

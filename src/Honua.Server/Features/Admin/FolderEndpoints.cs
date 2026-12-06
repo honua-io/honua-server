@@ -41,7 +41,7 @@ internal static class FolderEndpoints
         if (denial is not null) return denial;
         var provider = context.RequestServices.GetRequiredService<IMetadataV2GraphProvider>();
         var snapshot = await provider.GetCurrentAsync(context.RequestAborted).ConfigureAwait(false);
-        context.Response.Headers.ETag = snapshot.Etag;
+        context.Response.Headers.ETag = FolderCatalogPrecondition.Compute(snapshot.Graph);
         var folders = snapshot.Graph.Folders.Where(f => !f.Deleted &&
             MetadataV2ServicePaths.SameTenant(f.Metadata.Tenant, Tenant(context))).ToArray();
         return Results.Ok(ApiResponse<MetadataV2Folder[]>.CreateSuccess(folders));
@@ -84,7 +84,7 @@ internal static class FolderEndpoints
         var saved = execution.Saved ?? throw new InvalidOperationException("Folder mutation did not return a saved snapshot.");
         var changed = execution.Mutation ?? throw new InvalidOperationException("Folder mutation did not return its result.");
         if (execution.Authorization is not null) MapServiceAuthorization(context, execution.Authorization);
-        context.Response.Headers.ETag = saved.Etag;
+        context.Response.Headers.ETag = FolderCatalogPrecondition.Compute(saved.Graph);
         if (command is FolderMutationCommand.Move move)
             await ServiceMoveEvidence.PersistHttpMoveAsync(context, move, execution).ConfigureAwait(false);
         if (changed.Status == 204) return Results.NoContent();

@@ -13,6 +13,7 @@ using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Security.Domain;
 using Honua.Infrastructure.Security;
+using Honua.Server.Features.Admin;
 using Honua.Server.Features.Operations;
 using Honua.TestKit.Attributes;
 using Microsoft.AspNetCore.Http;
@@ -45,16 +46,16 @@ public sealed partial class FolderOperationIntegrationTests
         string operationId, PublisherServiceAccess access)
     {
         var initial = await SnapshotAsync();
-        await ApplyAsync("folder.create", new() { ["name"] = "Destination", ["If-Match"] = initial.Etag });
+        await ApplyAsync("folder.create", new() { ["name"] = "Destination", ["If-Match"] = FolderCatalogPrecondition.Compute(initial.Graph) });
         var created = await SnapshotAsync();
         var folderId = created.Graph.Folders.Single().Metadata.Id;
         if (operationId == "folder.update")
-            await ApplyAsync("service.move", new() { ["folderId"] = folderId, ["If-Match"] = created.Etag });
+            await ApplyAsync("service.move", new() { ["folderId"] = folderId, ["If-Match"] = FolderCatalogPrecondition.Compute(created.Graph) });
 
         var restricted = await RestrictServiceAsync(access == PublisherServiceAccess.ReadOnly
             ? new AccessPolicy { AllowedRoles = [_catalogPublisherRole, ServiceOwnerRole], AllowedWriteRoles = [ServiceOwnerRole] }
             : new AccessPolicy { AllowedRoles = [ServiceOwnerRole], AllowedWriteRoles = [ServiceOwnerRole] });
-        var parameters = new Dictionary<string, string?> { ["If-Match"] = restricted.Etag };
+        var parameters = new Dictionary<string, string?> { ["If-Match"] = FolderCatalogPrecondition.Compute(restricted.Graph) };
         if (operationId == "service.move") parameters["folderId"] = folderId;
         else
         {
@@ -81,14 +82,14 @@ public sealed partial class FolderOperationIntegrationTests
     public async Task SubmitFolderOperation_PublisherWithServiceWriteAccess_AcceptsProposal()
     {
         var initial = await SnapshotAsync();
-        await ApplyAsync("folder.create", new() { ["name"] = "Destination", ["If-Match"] = initial.Etag });
+        await ApplyAsync("folder.create", new() { ["name"] = "Destination", ["If-Match"] = FolderCatalogPrecondition.Compute(initial.Graph) });
         var created = await SnapshotAsync();
         var restricted = await RestrictServiceAsync(
             new AccessPolicy { AllowedRoles = [_catalogPublisherRole], AllowedWriteRoles = [_catalogPublisherRole] });
         var payload = FolderPayload("service.move", new()
         {
             ["folderId"] = created.Graph.Folders.Single().Metadata.Id,
-            ["If-Match"] = restricted.Etag
+            ["If-Match"] = FolderCatalogPrecondition.Compute(restricted.Graph)
         });
         await WithCatalogPublisherAsync(payload, async context =>
         {
@@ -102,19 +103,19 @@ public sealed partial class FolderOperationIntegrationTests
     public async Task ServiceMove_PublisherSuppliedPlanCannotBorrowAdministratorAuthorization()
     {
         var initial = await SnapshotAsync();
-        await ApplyAsync("folder.create", new() { ["name"] = "Destination", ["If-Match"] = initial.Etag });
+        await ApplyAsync("folder.create", new() { ["name"] = "Destination", ["If-Match"] = FolderCatalogPrecondition.Compute(initial.Graph) });
         var before = await SnapshotAsync();
         var pending = await ProposeAsync("service.move", new()
         {
             ["folderId"] = before.Graph.Folders.Single().Metadata.Id,
-            ["If-Match"] = before.Etag
+            ["If-Match"] = FolderCatalogPrecondition.Compute(before.Graph)
         });
         var original = (await _proposals.GetAsync(pending))!;
         var restricted = await RestrictServiceAsync(
             new AccessPolicy { AllowedRoles = [ServiceOwnerRole], AllowedWriteRoles = [ServiceOwnerRole] });
         var payload = JsonSerializer.Deserialize(original.Plan.ExecutionPayload!,
             AdminApiOperationApprovalJsonContext.Default.AdminApiOperationApprovalPayload)!;
-        payload.Parameters["If-Match"] = restricted.Etag;
+        payload.Parameters["If-Match"] = FolderCatalogPrecondition.Compute(restricted.Graph);
         await WithCatalogPublisherAsync(payload, async context =>
         {
             var result = await _fixture.Services.GetRequiredService<IOperationGateway>().CreateApprovalProposalAsync(original.Audit.OperationInstanceId!, new()

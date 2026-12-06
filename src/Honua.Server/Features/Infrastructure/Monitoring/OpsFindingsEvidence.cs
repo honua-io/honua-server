@@ -66,6 +66,7 @@ internal static class OpsFindingEvidenceMap
         OpsFindingsService.RulePlatformReleaseSkew => ControlPlaneSources,
         OpsFindingsService.RulePendingContractMigrations => DeployPreflightSources,
         OpsFindingsService.RuleGpQueueDepth => GpQueueSources,
+        OpsFindingsService.RuleBackgroundJobFailed => GpQueueSources,
         OpsFindingsService.RuleDeployManualIntervention => WorkflowSources,
         OpsFindingsService.RuleLocalBackendSubstrate => BatchBackendSources,
         OpsFindingsService.RuleDbBoundedAdmissionPressure => DatabasePressureSources,

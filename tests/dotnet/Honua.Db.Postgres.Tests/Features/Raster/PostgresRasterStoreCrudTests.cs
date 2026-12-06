@@ -290,6 +290,7 @@ public sealed class PostgresRasterStoreCrudTests(PostgresFixture fixture)
             );
             """;
         await command.ExecuteNonQueryAsync();
+        await fixture.InstallRasterBlocksAsync(schemaName);
     }
 
     private async Task<long> InsertRasterAsync(string schemaName, string name)

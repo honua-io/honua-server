@@ -26,7 +26,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         var layer = refresh.Layers[0];
         var current = await ResolveMaterializeRefreshMetadataByIdAsync(refresh.ConnectionString, layer.LayerId, cancellationToken)
             .ConfigureAwait(false) ?? layer;
-        return await RebuildLayerSnapshotAsync(refresh.ConnectionString, current, refresh.ConnectionId, cancellationToken)
+        return await RebuildLayerSnapshotAsync(refresh, current, cancellationToken)
             .ConfigureAwait(false);
     }
 

@@ -1,3 +1,6 @@
+# Client Compatibility Test Checklist
+
+> These pages record tested compatibility with third-party clients. Honua makes no certification claim for any client; "certification" in identifiers and file names names the test program, not a claim.
 
 This is the current scope and completion contract for the four native clients.
 Its [JSON projection](data/client-certification-checklist.v1.json) contains the
@@ -14,7 +17,7 @@ adding inventory rows does not establish a complete executable test suite.
 | Input | Role |
 |---|---|
 | This checklist and its JSON | Four-client scope, open coverage work and completion criteria |
-| [honua-client-compat inventory](https://github.com/honua-io/honua-client-compat/blob/main/desktop/certification-matrix.json) | QGIS capabilities, providers, algorithms, authentication and workflow review obligations; QGIS/PyQGIS execution belongs there |
+| Desktop client harness inventory (internal) | QGIS capabilities, providers, algorithms, authentication and workflow review obligations; QGIS/PyQGIS execution belongs there |
 | [Shared CERT vocabulary](CROSS_CLIENT_CERTIFICATION_MATRIX.md) | Common evidence IDs across desktop, SDK and other clients |
 | [Platform roster](data/client-certification-roster.v1.json) | Governed platform identities and release projection; platform release policy remains owned by honua-release |
 | Dated plans and receipts | Historical observations and provenance, not competing current completion rules |
@@ -83,7 +86,7 @@ about OAPIF IDs and CRS. The diagnostic server fix was recorded at
 `6e00acfb86e452106ac572a6522ae95cf1b0c2d1`; the native probe is client-compat
 `c34d384184699faf46adf2f7f09111eb61c521e6`. The server changes are now merged in
 [server PR #5335](https://github.com/honua-io/honua-server/pull/5335), and the
-probe in [client-compat PR #2](https://github.com/honua-io/honua-client-compat/pull/2).
+probe in the internal desktop client harness.
 The original runtime receipts remain local under `artifacts/windows-cert-20260928/`: the
 `pyqgis-native-vectors-final-featureserver` and
 `pyqgis-native-vectors-final-oapif` receipts contain 44 passing diagnostic cases,
@@ -98,7 +101,7 @@ shipping candidate before changing readiness.
 The authentication follow-up uses client-compat commit
 `b401cc96edbeef45e978f12f357238de488de2b9` and its
 `docs/reports/pyqgis-native-auth-recovery-2026-09-29.json` diagnostic index.
-The [published index](https://github.com/honua-io/honua-client-compat/blob/c4caed8e49505785f9b359e58fd704731309be44/docs/reports/pyqgis-native-auth-recovery-2026-09-29.json)
+The harness's diagnostic index
 maps each native child to an independent expectation and
 hashed evidence under `artifacts/windows-cert-20260928/pyqgis-native-auth-d`.
 The fixture has distinct public/protected WFS names and a protected sentinel
@@ -138,8 +141,8 @@ the original live WFS fidelity failures remain open. Other installed entrypoints
 retained-layer reload, UI recovery and shipping replay still require work.
 Twenty-two denial/discovery evidence regressions pass; that checkpoint's full
 client check stopped at missing pytest. The later full check below passed, and
-the [WFS index](https://github.com/honua-io/honua-client-compat/blob/c4caed8e49505785f9b359e58fd704731309be44/docs/reports/pyqgis-wfs-cache-and-gml-2026-09-29.json)
-is merged in client-compat PR #2. These diagnostics grant no client/protocol
+the WFS diagnostic index
+is merged in the internal desktop client harness. These diagnostics grant no client/protocol
 exclusion, shipping pass or UI pass.
 
 The editing follow-up uses server code

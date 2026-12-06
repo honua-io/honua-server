@@ -1628,6 +1628,26 @@
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
+          },
+          "422": {
+            "description": "The connection cannot be used: PostGIS is not installed in the database, or the resolved connection does not meet the connection's security settings",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The database could not be reached, the connection is inactive, or its stored credentials or secret reference could not be read",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
           }
         }
       }
@@ -1927,6 +1947,141 @@
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        }
+      }
+    },
+    "/connections/{id}/layers/{storageLayerId}": {
+      "delete": {
+        "tags": [
+          "Layers"
+        ],
+        "summary": "Delete Layer",
+        "description": "Deletes a published layer from every service that publishes it: its catalog entries, its served feature rows, replicas and scheduled exports tied to it, and its cached responses. The source table and the connection are never changed. Refused with 409 while a map, app or relationship still references the layer.",
+        "operationId": "deleteLayer",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Connection identifier or name",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "storageLayerId",
+            "in": "path",
+            "required": true,
+            "description": "Internal storage layer identifier.",
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Deleted. data lists what was removed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponseLayerDeletionResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "A map, app or relationship still references what would be deleted. data.references names each one; remove those references first. Also returned when the catalog changed concurrently.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponseLayerDeletionConflict"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        }
+      }
+    },
+    "/connections/{id}/services/{serviceName}": {
+      "delete": {
+        "tags": [
+          "Layers"
+        ],
+        "summary": "Delete Service",
+        "description": "Deletes a service and the layers only it publishes, as Delete Layer does; a layer the service shares with another service is unlinked and keeps serving there. The service name is released. Refused with 409 while a map, app or relationship still references one of its layers.",
+        "operationId": "deleteService",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Connection identifier or name",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "serviceName",
+            "in": "path",
+            "required": true,
+            "description": "Service name.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Deleted. data lists what was removed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponseLayerDeletionResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "A map, app or relationship still references what would be deleted. data.references names each one; remove those references first. Also returned when the catalog changed concurrently.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponseLayerDeletionConflict"
+                }
+              }
+            }
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
@@ -10119,6 +10274,61 @@
         }
       }
     },
+    "/observability/findings/{findingId}/acknowledge": {
+      "post": {
+        "tags": [
+          "Observability"
+        ],
+        "summary": "Acknowledge Ops Finding",
+        "description": "Stop the reminders for an open Warning or Critical finding's current episode on every node. A new episode or a higher severity reminds again. The acknowledgement is recorded in the admin audit trail. Requires admin write access.",
+        "operationId": "acknowledgeOpsFinding",
+        "parameters": [
+          {
+            "name": "findingId",
+            "in": "path",
+            "required": true,
+            "description": "Deterministic finding identifier taken from the findings list.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The finding's current episode is acknowledged.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ObservabilityOpsFindingAcknowledge"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "description": "The server is not using the PostgreSQL control-plane store that keeps acknowledgements.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ObservabilityProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        }
+      }
+    },
     "/observability/findings/{findingId}/propose": {
       "post": {
         "tags": [
@@ -12193,6 +12403,14 @@
         "responses": {
           "202": {
             "description": "The rebuild was accepted and a durable execution job was created.",
+            "headers": {
+              "Location": {
+                "description": "Relative URL for polling the rebuild attempt.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -29260,7 +29478,27 @@
           },
           "message": {
             "type": "string",
-            "description": "Human-readable result message"
+            "description": "Human-readable result; for a failed test, a client-safe reason the operator can act on"
+          },
+          "failureCode": {
+            "type": "string",
+            "nullable": true,
+            "description": "Stable reason code for a failed test",
+            "enum": [
+              "host-not-found",
+              "connection-refused",
+              "timeout",
+              "authentication-failed",
+              "tls-required",
+              "tls-failed",
+              "database-not-found",
+              "postgis-missing",
+              "insufficient-privilege",
+              "inactive",
+              "credentials-unreadable",
+              "security-policy",
+              "unknown"
+            ]
           }
         }
       },
@@ -29407,6 +29645,15 @@
             },
             "nullable": true,
             "description": "Changes the publication made that the caller should know about, such as a source column published under another name. Set on publish responses; null on listings."
+          },
+          "invalidGeometryCheck": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/LayerTablePublishValidationCheck"
+              }
+            ],
+            "nullable": true,
+            "description": "The invalid-geometry check for the storage mode the publish used, naming invalid rows and whether they are served as stored or stored repaired. When validation sampled the source, the message names the rows checked. Set on publish responses; omitted on listings."
           }
         }
       },
@@ -31060,6 +31307,142 @@
           },
           "data": {
             "$ref": "#/components/schemas/KeyRotationResult"
+          },
+          "message": {
+            "type": "string"
+          },
+          "timestamp": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "LayerDeletionResult": {
+        "type": "object",
+        "required": [
+          "deletedStorageLayerIds",
+          "unlinkedStorageLayerIds",
+          "serviceNames",
+          "deletedFeatureRows",
+          "deletedReplicaIds",
+          "deletedExportIds"
+        ],
+        "properties": {
+          "deletedStorageLayerIds": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32"
+            },
+            "description": "Layers removed from the catalog and the served store."
+          },
+          "unlinkedStorageLayerIds": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32"
+            },
+            "description": "Layers a deleted service shared with another service; they keep serving there."
+          },
+          "serviceNames": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Services the deleted layers were published in."
+          },
+          "deletedServiceName": {
+            "type": "string",
+            "description": "The deleted service, for a service delete."
+          },
+          "deletedFeatureRows": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Served feature rows removed."
+          },
+          "deletedReplicaIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Replicas removed with the layers."
+          },
+          "deletedExportIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Scheduled export definitions removed with the layers."
+          },
+          "unpublishedExportIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Exports of the deleted layers that are no longer served. Their Versions are kept."
+          }
+        }
+      },
+      "ApiResponseLayerDeletionResult": {
+        "type": "object",
+        "properties": {
+          "success": {
+            "type": "boolean"
+          },
+          "data": {
+            "$ref": "#/components/schemas/LayerDeletionResult"
+          },
+          "message": {
+            "type": "string"
+          },
+          "timestamp": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "LayerReference": {
+        "type": "object",
+        "required": [
+          "kind",
+          "id",
+          "name"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "relationship, or the Studio item family (map, app, dashboard, ...)."
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "LayerDeletionConflict": {
+        "type": "object",
+        "required": [
+          "references"
+        ],
+        "properties": {
+          "references": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LayerReference"
+            }
+          }
+        }
+      },
+      "ApiResponseLayerDeletionConflict": {
+        "type": "object",
+        "properties": {
+          "success": {
+            "type": "boolean"
+          },
+          "data": {
+            "$ref": "#/components/schemas/LayerDeletionConflict"
           },
           "message": {
             "type": "string"
@@ -35474,6 +35857,44 @@
             "type": "string",
             "format": "date-time",
             "nullable": true
+          },
+          "postQuantum": {
+            "$ref": "#/components/schemas/CompliancePostQuantumView",
+            "nullable": true
+          }
+        }
+      },
+      "CompliancePostQuantumView": {
+        "type": "object",
+        "required": [
+          "signingAlgorithms",
+          "signingSurfaces",
+          "nativeMlDsaSupported",
+          "nativeMlKemSupported",
+          "hybridTlsPosture"
+        ],
+        "properties": {
+          "signingAlgorithms": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "signingSurfaces": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "nativeMlDsaSupported": {
+            "type": "boolean"
+          },
+          "nativeMlKemSupported": {
+            "type": "boolean"
+          },
+          "hybridTlsPosture": {
+            "type": "string",
+            "description": "operator-attested | runtime-capable | unverified"
           }
         }
       },
@@ -41290,7 +41711,18 @@
           "detectedAt": {
             "type": "string",
             "format": "date-time",
-            "description": "Detection (evaluation) time."
+            "description": "When the problem was first seen in its current episode (UTC); the evaluation time for Info findings."
+          },
+          "acknowledgedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true,
+            "description": "When an administrator acknowledged the current episode; reminders stop until a new episode or a higher severity."
+          },
+          "acknowledgedBy": {
+            "type": "string",
+            "nullable": true,
+            "description": "Administrator who acknowledged the current episode."
           },
           "subject": {
             "$ref": "#/components/schemas/ObservabilityOpsFindingSubject"
@@ -41326,6 +41758,30 @@
             "items": {
               "$ref": "#/components/schemas/ObservabilityOpsFinding"
             }
+          }
+        }
+      },
+      "ObservabilityOpsFindingAcknowledge": {
+        "type": "object",
+        "description": "Outcome of acknowledging a finding.",
+        "required": [
+          "findingId",
+          "acknowledgedAt",
+          "acknowledgedBy"
+        ],
+        "properties": {
+          "findingId": {
+            "type": "string",
+            "description": "Finding identifier that was acknowledged."
+          },
+          "acknowledgedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "UTC time of the acknowledgement."
+          },
+          "acknowledgedBy": {
+            "type": "string",
+            "description": "Administrator who acknowledged the finding."
           }
         }
       },
@@ -44145,6 +44601,10 @@
             "type": "integer",
             "format": "int64",
             "description": "Newly created rebuild attempt number."
+          },
+          "statusUrl": {
+            "type": "string",
+            "description": "Relative URL for polling the rebuild attempt; also sent as the Location header."
           }
         }
       },
@@ -46400,6 +46860,10 @@
           "lastError": {
             "type": "string",
             "nullable": true
+          },
+          "statusUrl": {
+            "type": "string",
+            "description": "Status resource for this run; it reaches a terminal status with lastError when the run fails."
           }
         }
       },
@@ -53475,6 +53939,16 @@
             "type": "boolean",
             "default": false,
             "description": "Preview the exact decimal and offset-timestamp field types."
+          },
+          "storageMode": {
+            "type": "string",
+            "enum": [
+              "source",
+              "managed"
+            ],
+            "default": "source",
+            "maxLength": 16,
+            "description": "Storage the layer will be published with. The checks describe the outcome for that storage, for example whether invalid geometry is served as stored or stored repaired."
           }
         }
       },
@@ -57219,12 +57693,29 @@
           "quickCreateUrl": {
             "type": "string",
             "nullable": true,
-            "description": "CloudFormation quick-create link for the read-only role, when a template URL is configured."
+            "description": "CloudFormation quick-create link for the read-only role, offered when the template URL, trusted principal and installation id are all configured."
           },
           "roleNamePrefix": {
             "type": "string",
             "description": "Required name prefix of the customer role.",
             "example": "honua-connection-"
+          },
+          "trustedPrincipalArn": {
+            "type": "string",
+            "nullable": true,
+            "description": "The only principal the customer role may trust: the AWS identity this server runs as. Null when the server does not know it."
+          },
+          "installationId": {
+            "type": "string",
+            "nullable": true,
+            "description": "Value of the honua-installation tag the customer role must carry. Null when the server does not know it."
+          },
+          "unknownValueNotes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "One note for each of trustedPrincipalArn and installationId that the server does not know, saying where to find it."
           }
         }
       },

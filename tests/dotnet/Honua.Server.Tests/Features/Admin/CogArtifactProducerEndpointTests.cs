@@ -68,6 +68,7 @@ public sealed class CogArtifactProducerEndpointTests
                     """;
                 await command.ExecuteNonQueryAsync();
             }
+            await database.InstallRasterBlocksAsync(schema);
             var dataSource = database.DataSource;
             if (missingDriver)
             {

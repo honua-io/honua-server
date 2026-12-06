@@ -97,6 +97,15 @@ class QuickstartTests(unittest.TestCase):
             key = self.render(env_file)["honua"]["environment"]["AuditLog__ChainVerification__Key"]
             self.assertGreaterEqual(len(base64.b64decode(key, validate=True)), 32)
 
+    def test_copied_annotated_reference_initializes(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {}, clear=True):
+            env_file = Path(directory) / ".env"
+            env_file.write_text((ROOT / ".env.example").read_text())
+            initialize(env_file)
+            admin = re.findall(r"^HONUA_ADMIN_PASSWORD=(.+)$", env_file.read_text(), re.MULTILINE)
+            self.assertEqual(1, len(admin))
+            self.assertGreaterEqual(len(admin[0]), 24)
+
     def test_admin_key_is_generated_and_the_published_sample_is_refused(self):
         with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {}, clear=True):
             env_file = Path(directory) / ".env"

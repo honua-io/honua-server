@@ -9,6 +9,7 @@ using Npgsql;
 using Honua.Server.Tests.Admin;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
+using Honua.Server.Features.Admin;
 
 namespace Honua.Server.Tests.Features.OperationsToolset;
 
@@ -24,7 +25,7 @@ public sealed partial class FolderOperationIntegrationTests
     public async Task McpPublishService_ApprovedFolderAndNamespace_PersistAndOmissionPreservesMembership(string? publicationNamespace)
     {
         var initial = await SnapshotAsync();
-        var folderParameters = new Dictionary<string, string?> { ["name"] = "Publish", ["If-Match"] = initial.Etag };
+        var folderParameters = new Dictionary<string, string?> { ["name"] = "Publish", ["If-Match"] = FolderCatalogPrecondition.Compute(initial.Graph) };
         if (publicationNamespace is not null) folderParameters["namespace"] = publicationNamespace;
         await ApplyFolderToolAsync("honua_create_folder", folderParameters);
         var folder = (await SnapshotAsync()).Graph.Folders.Single();

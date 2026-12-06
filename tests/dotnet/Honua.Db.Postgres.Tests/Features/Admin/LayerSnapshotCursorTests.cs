@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Text.Json;
 using Honua.Db.Postgres.Features.Admin;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
@@ -67,6 +68,134 @@ public sealed class LayerSnapshotCursorTests(PostgresFixture fixture)
         result.GetInt32(2).Should().Be(1);
         result.GetInt32(3).Should().Be(rowCount);
     }
+
+    [IntegrationTest]
+    public async Task CopySnapshotBlockRanges_HeapAcrossManyBlocks_CopiesEverySourceRowExactlyOnceByTidRangeScans()
+    {
+        const int rowCount = 500;
+        const int batchSize = 37;
+        await using var connection = await fixture.GetConnectionAsync();
+        await using var transaction = await connection.BeginTransactionAsync();
+        await CreateCursorSourceAsync(connection, transaction, SourceLayout.Heap);
+        await using (var holes = new NpgsqlCommand("DELETE FROM cursor_source WHERE id % 7 = 0", connection, transaction))
+        {
+            await holes.ExecuteNonQueryAsync();
+        }
+
+        var projection = new PostgreSqlLayerPublishingService.SnapshotProjection("pg_temp.cursor_target", "pg_temp.cursor_source")
+        {
+            CanonicalGeometry = "NULL::integer",
+            AttributesExpression = "jsonb_build_object('id', src.id)"
+        };
+        var size = await ReadSourceSizeAsync(transaction, projection.SourceTable);
+
+        var planNodes = new List<string>();
+        var copied = await PostgreSqlLayerPublishingService.CopySnapshotBlockRangesAsync(
+            new PostgreSqlLayerPublishingService.SnapshotBlockCopy(size, batchSize, async (range, token) =>
+            {
+                var nodes = await ExplainBlockRangeAsync(transaction, projection, range);
+                planNodes.AddRange(nodes.Select(node => node.GetProperty("Node Type").GetString()!));
+                return (int)nodes.Single(node => node.GetProperty("Node Type").GetString() == "Tid Range Scan")
+                    .GetProperty("Actual Rows").GetDouble();
+            }),
+            CancellationToken.None);
+
+        size.Rows.Should().Be(rowCount - rowCount / 7);
+        copied.Should().Be(size.Rows);
+        planNodes.Should().NotContain(["Seq Scan", "Sort"], "each page reads only its own block range");
+        (await ReadCopiedRowsAsync(transaction)).Should().Be((size.Rows, size.Rows), "every source row is copied exactly once");
+    }
+
+    private static async Task<PostgreSqlLayerPublishingService.SnapshotSourceSize> ReadSourceSizeAsync(
+        NpgsqlTransaction transaction, string sourceTable)
+    {
+        await using var command = new NpgsqlCommand(
+            PostgreSqlLayerPublishingService.BuildSourceSizeSql(sourceTable), transaction.Connection, transaction);
+        command.Parameters.AddWithValue("sourceTable", sourceTable);
+        await using var reader = await command.ExecuteReaderAsync();
+        (await reader.ReadAsync()).Should().BeTrue();
+        return new(reader.GetInt64(0), reader.GetInt64(1));
+    }
+
+    private static async Task<List<JsonElement>> ExplainBlockRangeAsync(
+        NpgsqlTransaction transaction,
+        PostgreSqlLayerPublishingService.SnapshotProjection projection,
+        PostgreSqlLayerPublishingService.SnapshotBlockRange range)
+    {
+        var sql = range.EndBlock is null
+            ? PostgreSqlLayerPublishingService.BuildSnapshotTailRangeSql(projection)
+            : PostgreSqlLayerPublishingService.BuildSnapshotBlockRangeSql(projection);
+        await using var command = new NpgsqlCommand("EXPLAIN (ANALYZE, FORMAT JSON) " + sql, transaction.Connection, transaction);
+        command.Parameters.AddWithValue("layerId", 1);
+        command.Parameters.AddWithValue("firstTid", NpgsqlDbType.Text, $"({range.FirstBlock},0)");
+        if (range.EndBlock is { } endBlock)
+        {
+            command.Parameters.AddWithValue("endTid", NpgsqlDbType.Text, $"({endBlock},0)");
+        }
+
+        using var plan = JsonDocument.Parse((string)(await command.ExecuteScalarAsync())!);
+        return PlanNodes(plan.RootElement[0].GetProperty("Plan")).Select(node => node.Clone()).ToList();
+    }
+
+    private static async Task<(long Rows, long DistinctIds)> ReadCopiedRowsAsync(NpgsqlTransaction transaction)
+    {
+        await using var command = new NpgsqlCommand(
+            "SELECT count(*), count(DISTINCT attributes->>'id') FROM cursor_target", transaction.Connection, transaction);
+        await using var reader = await command.ExecuteReaderAsync();
+        (await reader.ReadAsync()).Should().BeTrue();
+        return (reader.GetInt64(0), reader.GetInt64(1));
+    }
+
+    [IntegrationTest]
+    public async Task SnapshotLoad_WritesNoChangeLogEntriesWhileOtherWritesAreStillLogged()
+    {
+        await using var connection = await fixture.GetConnectionAsync();
+        await using var transaction = await connection.BeginTransactionAsync();
+        var migration = await File.ReadAllTextAsync(
+            RepositoryPaths.Resolve("src", "Honua.Server", "Migrations", "251_SkipChangeLogForSnapshotLoads.sql"));
+        await ExecuteAsync(connection, transaction, """
+            CREATE SCHEMA IF NOT EXISTS honua;
+            CREATE TEMP TABLE snapshot_load_changes (operation TEXT NOT NULL) ON COMMIT DROP;
+            CREATE OR REPLACE FUNCTION honua.track_feature_changes() RETURNS TRIGGER AS $$
+            BEGIN
+                INSERT INTO snapshot_load_changes VALUES (TG_OP);
+                RETURN NULL;
+            END;
+            $$ LANGUAGE plpgsql;
+            CREATE TEMP TABLE snapshot_load_features (
+                objectid BIGSERIAL PRIMARY KEY,
+                attributes JSONB) ON COMMIT DROP;
+            CREATE TRIGGER trigger_track_feature_changes
+                AFTER INSERT OR UPDATE OR DELETE ON snapshot_load_features
+                FOR EACH ROW EXECUTE FUNCTION honua.track_feature_changes();
+            """ + migration);
+
+        await ExecuteAsync(connection, transaction, $$"""
+            SELECT set_config('{{PostgreSqlLayerPublishingService.SnapshotLoadSetting}}', 'on', true);
+            INSERT INTO snapshot_load_features (attributes) SELECT '{}' FROM generate_series(1, 3);
+            DELETE FROM snapshot_load_features WHERE objectid = (SELECT min(objectid) FROM snapshot_load_features);
+            SELECT set_config('{{PostgreSqlLayerPublishingService.SnapshotLoadSetting}}', '', true);
+            UPDATE snapshot_load_features SET attributes = '{"edited": true}'
+            WHERE objectid = (SELECT max(objectid) FROM snapshot_load_features);
+            """);
+
+        await using var changes = new NpgsqlCommand(
+            "SELECT array_agg(operation) FROM snapshot_load_changes", connection, transaction);
+        ((string[])(await changes.ExecuteScalarAsync())!).Should().Equal(["UPDATE"],
+            "only the edit made after the snapshot load is logged");
+        await transaction.RollbackAsync();
+    }
+
+    private static async Task ExecuteAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string sql)
+    {
+        await using var command = new NpgsqlCommand(sql, connection, transaction);
+        await command.ExecuteNonQueryAsync();
+    }
+
+    private static IEnumerable<JsonElement> PlanNodes(JsonElement node)
+        => node.TryGetProperty("Plans", out var children)
+            ? children.EnumerateArray().SelectMany(PlanNodes).Prepend(node)
+            : [node];
 
     public enum SourceLayout
     {

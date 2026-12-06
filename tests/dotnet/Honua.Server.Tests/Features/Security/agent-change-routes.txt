@@ -16,6 +16,8 @@ DELETE /api/v{version:apiVersion}/admin/alerts/zones/{zoneId:long}
 DELETE /api/v{version:apiVersion}/admin/cloud-rasters/{id:long}
 DELETE /api/v{version:apiVersion}/admin/config
 DELETE /api/v{version:apiVersion}/admin/connections/{id:guid}
+DELETE /api/v{version:apiVersion}/admin/connections/{id}/layers/{storageLayerId:int}
+DELETE /api/v{version:apiVersion}/admin/connections/{id}/services/{serviceName}
 DELETE /api/v{version:apiVersion}/admin/connections/{id}/tables
 DELETE /api/v{version:apiVersion}/admin/exports/{exportId}
 DELETE /api/v{version:apiVersion}/admin/field-mask-policies/{id:guid}
@@ -232,6 +234,7 @@ POST /api/v{version:apiVersion}/admin/observability/alerts/{eventId:long}/acknow
 POST /api/v{version:apiVersion}/admin/observability/alerts/{eventId:long}/resolve
 POST /api/v{version:apiVersion}/admin/observability/alerts/{eventId:long}/suppress
 POST /api/v{version:apiVersion}/admin/observability/audit/gap-attestations
+POST /api/v{version:apiVersion}/admin/observability/findings/{findingId}/acknowledge
 POST /api/v{version:apiVersion}/admin/observability/findings/{findingId}/propose
 POST /api/v{version:apiVersion}/admin/oidc/providers/
 POST /api/v{version:apiVersion}/admin/oidc/providers/{id:guid}/test

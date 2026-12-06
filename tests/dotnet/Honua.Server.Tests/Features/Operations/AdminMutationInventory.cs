@@ -20,6 +20,7 @@ internal static class AdminMutationInventory
     [
         new("acknowledgeImportReport", Classification.MigrationBacklog, "Pending ADR 0089 migration (Import family)."),
         new("acknowledgeObservabilityAlert", Classification.MigrationBacklog, "Pending ADR 0089 migration (Observability family)."),
+        new("acknowledgeOpsFinding", Classification.MigrationBacklog, "Pending ADR 0089 migration (Observability family)."),
         new("activateGpProcessRelease", Classification.MigrationBacklog, "Pending ADR 0089 migration (Geoprocessing family)."),
         new("addClientCertificateRevocation", Classification.MigrationBacklog, "Pending ADR 0089 migration (Security family)."),
         new("addInvestigationLink", Classification.MigrationBacklog, "Pending ADR 0089 migration (Investigations family)."),
@@ -63,7 +64,9 @@ internal static class AdminMutationInventory
         new("deleteAlertRule", Classification.MigrationBacklog, "Pending ADR 0089 migration (Alerts family)."),
         new("deleteAlertZone", Classification.MigrationBacklog, "Pending ADR 0089 migration (Alerts family)."),
         new("deleteImportedRaster", Classification.MigrationBacklog, "Pending ADR 0089 migration (Import family)."),
+        new("deleteLayer", Classification.MigrationBacklog, "Pending ADR 0089 migration (Layers family)."),
         new("deleteNetworkDataset", Classification.MigrationBacklog, "Pending ADR 0089 migration (Network Datasets family)."),
+        new("deleteService", Classification.MigrationBacklog, "Pending ADR 0089 migration (Layers family)."),
         new("deleteShareExport", Classification.MigrationBacklog, "Pending ADR 0089 migration (Share family)."),
         new("disableClientCertificatePrincipalMapping", Classification.MigrationBacklog, "Pending ADR 0089 migration (Security family)."),
         new("disableClientCertificateTrustProfile", Classification.MigrationBacklog, "Pending ADR 0089 migration (Security family)."),

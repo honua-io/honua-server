@@ -21,7 +21,7 @@ internal static class OperationProgressTenantReader
     {
         var progressStore = context.RequestServices.GetRequiredService<IUniversalProgressStore>();
         var reader = new ExecutionJobProgressReader(progressStore, context.RequestServices.GetService<IExecutionJobStore>());
-        var signer = context.RequestServices.GetService<ICloudFileStorage>();
+        var signer = ProgressLinkSigner.From(context.RequestServices);
         var operationIds = await progressStore.GetActiveOperationIdsAsync(operationType, cancellationToken).ConfigureAwait(false);
         var visible = new List<IOperationProgress>(operationIds.Count);
         await foreach (var stored in ProgressStoreReader.ReadAvailableAsync(progressStore, operationIds, cancellationToken))
