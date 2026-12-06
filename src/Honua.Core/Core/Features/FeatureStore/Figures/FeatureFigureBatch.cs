@@ -181,6 +181,7 @@ public sealed class FeatureFigureBatch(FeatureFigureSource source, MetadataV2Obj
         CancellationToken cancellationToken)
     {
         var columns = GroupColumns.For(field);
+        var limit = FeatureFigureRules.GroupLimit(figure);
         var query = _source.Query with
         {
             OutStatistics = columns.Order == field.Name
@@ -188,18 +189,38 @@ public sealed class FeatureFigureBatch(FeatureFigureSource source, MetadataV2Obj
                 : [columns.CountStatistic, Statistic(StatisticType.Min, field.Name, columns.Order) with { FieldType = field.Type }],
             GroupByFields = [field.Name],
             OrderBy = GroupOrdering(FeatureFigureRules.GroupOrder(figure), columns),
-            Limit = FeatureFigureRules.GroupLimit(figure),
+            // One probe group past the limit tells a complete list from a cut one.
+            Limit = limit + 1,
         };
         var rows = await _source.Reader.QueryStatisticsAsync(_source.LayerId, query, cancellationToken).ConfigureAwait(false);
+        var truncated = rows.Length > limit;
         var groups = rows
+            .Take(limit)
             .Select(row => new FeatureFigureGroup(
                 GroupValue(row.GetValueOrDefault(columns.Read), field),
                 Convert.ToInt64(row.GetValueOrDefault(columns.Count) ?? 0L, CultureInfo.InvariantCulture)))
             .ToArray();
 
-        return figure.Kind == FeatureFigureKind.Distinct
-            ? new DistinctFigureOutcome(figure.Name, groups.Select(group => group.Value).ToArray())
-            : new GroupedFigureOutcome(figure.Name, groups);
+        if (figure.Kind == FeatureFigureKind.Distinct)
+        {
+            return new DistinctFigureOutcome(figure.Name, groups.Select(group => group.Value).ToArray()) { Truncated = truncated };
+        }
+
+        return new GroupedFigureOutcome(figure.Name, groups)
+        {
+            Truncated = truncated,
+            OtherCount = truncated
+                ? await CountMatchingFeaturesAsync(cancellationToken).ConfigureAwait(false) - groups.Sum(group => group.Count)
+                : 0,
+        };
+    }
+
+    private async Task<long> CountMatchingFeaturesAsync(CancellationToken cancellationToken)
+    {
+        var row = await ReadSingleRowAsync(
+            _source.Query with { OutStatistics = [Statistic(StatisticType.Count, FieldNames.ObjectId, GroupCountAlias)] },
+            cancellationToken).ConfigureAwait(false);
+        return Convert.ToInt64(row?.GetValueOrDefault(GroupCountAlias) ?? 0L, CultureInfo.InvariantCulture);
     }
 
     // Numeric and temporal groups order through MIN over their own group, because the stored
