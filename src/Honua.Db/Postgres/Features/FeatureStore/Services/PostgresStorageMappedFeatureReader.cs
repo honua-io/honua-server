@@ -1015,7 +1015,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         {
             foreach (var groupByField in query.GroupByFields.Value)
             {
-                var groupByExpression = ResolveColumnExpression(groupByField, sql);
+                var groupByExpression = ResolveGroupKeyExpression(groupByField, sql);
                 selectParts.Add($"{groupByExpression} AS {ValidateAndQuoteIdentifier(groupByField)}");
                 groupByExpressions.Add(groupByExpression);
             }
@@ -1036,6 +1036,25 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         AppendPagination(sql, query);
 
         return await ReadStatisticsRowsAsync(sql, cancellationToken).ConfigureAwait(false);
+    }
+
+    // A JSONB accessor yields text: group and return numeric keys by their declared type so
+    // 2 sorts before 10, 1 and 1.0 share a group, and the value matches the advertised field type.
+    private string ResolveGroupKeyExpression(string fieldName, SqlBuilder sql)
+    {
+        var column = ResolveColumnExpression(fieldName, sql);
+        if (!IsJsonNumericField(fieldName))
+        {
+            return column;
+        }
+
+        var numericText = BuildNullableNumericExpression(column);
+        return TryResolveFieldType(fieldName) switch
+        {
+            MetadataV2FieldType.Integer or MetadataV2FieldType.BigInteger => $"({numericText})::bigint",
+            MetadataV2FieldType.Double or MetadataV2FieldType.Float => $"({numericText})::double precision",
+            _ => numericText,
+        };
     }
 
     private void AddOutStatistics(List<string> selectParts, ImmutableArray<StatisticDefinition> statistics, SqlBuilder sql)
@@ -1500,7 +1519,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         yield return (_primaryKeyColumn, string.Empty);
     }
 
-    private static void AppendDistinctOrderBy(SqlBuilder sql, FeatureQuery query)
+    private void AppendDistinctOrderBy(SqlBuilder sql, FeatureQuery query)
     {
         if (!query.OrderBy.HasValue || query.OrderBy.Value.IsDefaultOrEmpty)
         {
@@ -1512,7 +1531,10 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         foreach (var clause in query.OrderBy.Value)
         {
             var key = sql.AddParameter(clause.Field);
-            var expression = $"NULLIF(attributes::jsonb ->> {key}::text, '')";
+            var valueText = $"(attributes::jsonb ->> {key}::text)";
+            var expression = TryResolveFieldType(clause.Field) is { } fieldType
+                ? BuildTypedSortExpression(valueText, fieldType)
+                : $"NULLIF({valueText}, '')";
             clauses.Add($"{expression} {(clause.Ascending ? "ASC" : "DESC")}{FeatureQueryBuilder.GetNullOrderingSuffix(clause.NullOrdering)}");
         }
 
@@ -1697,12 +1719,12 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
 
         var field = _resource.SchemaFields.FirstOrDefault(candidate =>
             candidate.Name.Equals(fieldName, StringComparison.OrdinalIgnoreCase));
-        if (field is null)
-        {
-            return column;
-        }
+        return field is null ? column : BuildTypedSortExpression(column, field.Type);
+    }
 
-        var sortCast = field.Type switch
+    private static string BuildTypedSortExpression(string jsonTextExpression, MetadataV2FieldType fieldType)
+    {
+        var sortCast = fieldType switch
         {
             MetadataV2FieldType.Integer or MetadataV2FieldType.BigInteger => "::bigint",
             MetadataV2FieldType.Double or MetadataV2FieldType.Float => "::double precision",
@@ -1716,9 +1738,9 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             _ => null,
         };
 
-        return IsTemporalFieldType(field.Type)
-            ? FeatureQueryBuilder.BuildEpochAwareTemporalExpression(column, field.Type)
-            : sortCast is null ? column : $"NULLIF(({column})::text, ''){sortCast}";
+        return IsTemporalFieldType(fieldType)
+            ? FeatureQueryBuilder.BuildEpochAwareTemporalExpression(jsonTextExpression, fieldType)
+            : sortCast is null ? jsonTextExpression : $"NULLIF(({jsonTextExpression})::text, ''){sortCast}";
     }
 
     private MetadataV2Field ResolveFieldDefinition(string fieldName)
