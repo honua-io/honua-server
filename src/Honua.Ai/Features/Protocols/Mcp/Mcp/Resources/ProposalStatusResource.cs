@@ -136,12 +136,12 @@ internal sealed class ProposalStatusResource : IMcpResource
         return McpResourceHelpers.SingleJsonContent(uri, resource, McpJsonContext.Default.McpProposalResource);
     }
 
-    // The proposer reads back what its approved call created: a Studio item, or the result of an
-    // approved agent tool call (the published layer, the ingested table or the cancelled job).
+    // The proposer reads back what its approved call created: a Studio item, a published service
+    // layer, or the result of an approved agent tool call (the ingested table or the cancelled job).
     private static bool ReportsResourceIds(OperationProposal proposal, OperationHandle? operation)
         => proposal.Status == OperationProposalStatus.Succeeded
             && proposal.OperationId is "studio.draft.create" or "studio.draft.save-version" or "studio.content.reopen-version"
-                or McpApprovedToolCall.OperationId
+                or McpApprovedToolCall.OperationId or PublishServiceTool.PublishOperationId
             && operation?.Status == OperationHandleStatus.Completed
             && operation.OperationId == proposal.OperationId
             && string.Equals(operation.TenantId, proposal.TenantId, StringComparison.Ordinal);

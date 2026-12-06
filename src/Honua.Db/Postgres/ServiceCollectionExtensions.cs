@@ -441,6 +441,10 @@ internal static partial class ServiceCollectionExtensions
             new Features.Studio.PostgresSharedStyleConsumerIndex(
                 serviceProvider.GetRequiredService<IAdoNetDatabaseConnectionProvider>(),
                 configuration["Database:Schema"]));
+        services.AddScoped<Honua.Core.Features.Studio.Abstractions.IStudioSourceReferenceIndex>(serviceProvider =>
+            new Features.Studio.PostgresStudioSourceReferenceIndex(
+                serviceProvider.GetRequiredService<IAdoNetDatabaseConnectionProvider>(),
+                configuration["Database:Schema"]));
         // Durable Studio map collaboration store. Overrides the in-memory
         // default registered by AddStudioMapCollaboration when Postgres is active.
         services.AddScoped<Honua.Core.Features.Console.Collaboration.Abstractions.IStudioMapCollaborationStore>(serviceProvider =>

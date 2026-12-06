@@ -46,15 +46,24 @@ public sealed class ServiceMoveRecoveryTests
     {
         var graph = Graph();
         var moved = new FolderMutationCommand.Move("survey", new MetadataV2FolderSelection("archive")).Apply(graph, null);
-        var evidence = new ServiceMoveEvidenceRecord("survey", "after", moved.PriorAssignments);
+        var evidence = new ServiceMoveEvidenceRecord("survey", FolderCatalogPrecondition.Compute(moved.Graph), moved.PriorAssignments);
         var details = new Dictionary<string, string>(StringComparer.Ordinal);
         ServiceMoveEvidence.Write(details, evidence);
+        var unrelatedPublish = moved.Graph with
+        {
+            Services = [.. moved.Graph.Services, new MetadataV2Service { Metadata = new MetadataV2ObjectMetadata { Id = "roads", Name = "roads" } }]
+        };
+        var folderAdded = moved.Graph with
+        {
+            Folders = [.. moved.Graph.Folders, new MetadataV2Folder { Metadata = new MetadataV2ObjectMetadata { Id = "new", Name = "new" } }]
+        };
 
         var read = ServiceMoveEvidence.Read(details);
         read.Should().NotBeNull();
-        ServiceMoveEvidence.Decide(moved.Graph, "after", read!).Should().Be(ServiceMoveRecoveryKind.Ready);
-        ServiceMoveEvidence.Decide(moved.Graph, "published", read).Should().Be(ServiceMoveRecoveryKind.CatalogChanged);
-        ServiceMoveEvidence.Decide(graph, "published", read).Should().Be(ServiceMoveRecoveryKind.AlreadyRestored);
+        ServiceMoveEvidence.Decide(moved.Graph, read!).Should().Be(ServiceMoveRecoveryKind.Ready);
+        ServiceMoveEvidence.Decide(unrelatedPublish, read).Should().Be(ServiceMoveRecoveryKind.Ready);
+        ServiceMoveEvidence.Decide(folderAdded, read).Should().Be(ServiceMoveRecoveryKind.CatalogChanged);
+        ServiceMoveEvidence.Decide(graph, read).Should().Be(ServiceMoveRecoveryKind.AlreadyRestored);
     }
 
     [UnitTest]

@@ -9,6 +9,7 @@ using Honua.Ai.Protocols.Mcp.Tools;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
+using Honua.Server.Features.Admin;
 
 namespace Honua.Server.Tests.Features.OperationsToolset;
 
@@ -22,15 +23,15 @@ public sealed partial class FolderOperationIntegrationTests
         var initial = await SnapshotAsync();
         var listed = await CallMcpToolAsync("honua_list_folders", []);
         listed.GetProperty("status").GetString().Should().Be("Completed");
-        listed.GetProperty("details").GetProperty("etag").GetString().Should().Be(initial.Etag);
-        await ApplyFolderToolAsync("honua_create_folder", new() { ["name"] = "Survey", ["If-Match"] = initial.Etag });
+        listed.GetProperty("details").GetProperty("etag").GetString().Should().Be(FolderCatalogPrecondition.Compute(initial.Graph));
+        await ApplyFolderToolAsync("honua_create_folder", new() { ["name"] = "Survey", ["If-Match"] = FolderCatalogPrecondition.Compute(initial.Graph) });
         var created = await SnapshotAsync();
         var folder = created.Graph.Folders.Should().ContainSingle().Subject;
         await ApplyFolderToolAsync("honua_move_service", new()
         {
             ["serviceName"] = "test",
             ["folderId"] = folder.Metadata.Id,
-            ["If-Match"] = created.Etag
+            ["If-Match"] = FolderCatalogPrecondition.Compute(created.Graph)
         });
         var moved = await SnapshotAsync();
         moved.Graph.Services.Where(service => service.Metadata.Name == "test").Should()
@@ -50,7 +51,7 @@ public sealed partial class FolderOperationIntegrationTests
         {
             ["id"] = folder.Metadata.Id,
             ["name"] = "Survey2",
-            ["If-Match"] = moved.Etag
+            ["If-Match"] = FolderCatalogPrecondition.Compute(moved.Graph)
         });
         var renamed = await SnapshotAsync();
         renamed.Graph.Folders.Single().PreviousNames.Should().Contain("Survey");
@@ -58,7 +59,7 @@ public sealed partial class FolderOperationIntegrationTests
         {
             ["serviceName"] = "test",
             ["folderId"] = null,
-            ["If-Match"] = renamed.Etag
+            ["If-Match"] = FolderCatalogPrecondition.Compute(renamed.Graph)
         });
         var returned = await SnapshotAsync();
         returned.Graph.Services.Where(service => service.Metadata.Name == "test").Should()
@@ -66,7 +67,7 @@ public sealed partial class FolderOperationIntegrationTests
         await ApplyFolderToolAsync("honua_delete_folder", new()
         {
             ["id"] = folder.Metadata.Id,
-            ["If-Match"] = returned.Etag
+            ["If-Match"] = FolderCatalogPrecondition.Compute(returned.Graph)
         });
         (await SnapshotAsync()).Graph.Folders.Single().Deleted.Should().BeTrue();
     }
@@ -77,14 +78,14 @@ public sealed partial class FolderOperationIntegrationTests
     public async Task FolderMcpTools_DeniedService_DoesNotAcceptMoveProposal()
     {
         var initial = await SnapshotAsync();
-        await ApplyAsync("folder.create", new() { ["name"] = "Destination", ["If-Match"] = initial.Etag });
+        await ApplyAsync("folder.create", new() { ["name"] = "Destination", ["If-Match"] = FolderCatalogPrecondition.Compute(initial.Graph) });
         var before = await SnapshotAsync();
         _authorization.DeniedService = "test";
         var result = await CallMcpToolExpectingErrorAsync("honua_move_service", new()
         {
             ["serviceName"] = "test",
             ["folderId"] = before.Graph.Folders.Single().Metadata.Id,
-            ["If-Match"] = before.Etag
+            ["If-Match"] = FolderCatalogPrecondition.Compute(before.Graph)
         });
         result.GetProperty("status").GetString().Should().Be("Denied");
         result.TryGetProperty("proposalId", out var proposal).Should().BeFalse();

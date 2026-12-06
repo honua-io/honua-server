@@ -20,4 +20,19 @@ public sealed record EncryptionPosture
     public DateTimeOffset? ActiveKeyIssuedAt { get; init; }
 
     public DateTimeOffset? LastRotationAt { get; init; }
+
+    public PostQuantumPosture? PostQuantum { get; init; }
+}
+
+public sealed record PostQuantumPosture
+{
+    public required IReadOnlyList<string> SigningAlgorithms { get; init; }
+
+    public required IReadOnlyList<string> SigningSurfaces { get; init; }
+
+    public required bool NativeMlDsaSupported { get; init; }
+
+    public required bool NativeMlKemSupported { get; init; }
+
+    public required string HybridTlsPosture { get; init; }
 }
