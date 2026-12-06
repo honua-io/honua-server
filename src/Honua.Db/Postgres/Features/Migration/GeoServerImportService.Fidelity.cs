@@ -35,7 +35,13 @@ internal sealed partial class GeoServerImportService
     private sealed record ApplyFlowOutcome(
         string MigrationRunId,
         MigrationApplyPlanArtifact ApplyPlan,
-        MigrationApplyExecutionArtifact ApplyExecution);
+        MigrationApplyExecutionArtifact ApplyExecution)
+    {
+        // Ready layer steps an apply-mode run was asked to publish but left unpublished.
+        public int UnpublishedLayerCount { get; init; }
+
+        public bool Failed => ApplyExecution.Summary.FailedStepCount > 0 || UnpublishedLayerCount > 0;
+    }
 
     private sealed record ApplyCompletionContext(
         ImportFlowContext Flow,
@@ -110,8 +116,24 @@ internal sealed partial class GeoServerImportService
             flow.MetricsRecorder.SampleResources();
         }
 
-        return await FinalizeApplyFlowAsync(flow, new ApplyFlowOutcome(migrationRunId, applyPlan, applyExecution), cancellationToken)
-            .ConfigureAwait(false);
+        var outcome = new ApplyFlowOutcome(migrationRunId, applyPlan, applyExecution)
+        {
+            UnpublishedLayerCount = CountUnpublishedReadyLayers(flow.Request, applyExecution)
+        };
+        return await FinalizeApplyFlowAsync(flow, outcome, cancellationToken).ConfigureAwait(false);
+    }
+
+    private int CountUnpublishedReadyLayers(GeoServerImportRequest request, MigrationApplyExecutionArtifact applyExecution)
+    {
+        if (!request.ApplyMode || _layerPublishingService is null)
+        {
+            return 0;
+        }
+
+        return applyExecution.StepResults.Count(static step =>
+            step.Kind == "layer" &&
+            step.Disposition == "ready" &&
+            step.Outcome is not ("applied" or "already-applied" or "failed"));
     }
 
     private async Task<GeoServerImportResult> FinalizeApplyFlowAsync(
@@ -136,7 +158,7 @@ internal sealed partial class GeoServerImportService
                 ApplyExecution = outcome.ApplyExecution
             });
         var completion = new ApplyCompletionContext(flow, outcome, new ApplyFinalArtifacts(warnings, runMetrics, bundle));
-        return outcome.ApplyExecution.Summary.FailedStepCount > 0
+        return outcome.Failed
             ? await CompleteFailedApplyAsync(completion, cancellationToken).ConfigureAwait(false)
             : await CompleteSucceededApplyAsync(completion, cancellationToken).ConfigureAwait(false);
     }
@@ -145,7 +167,7 @@ internal sealed partial class GeoServerImportService
         ApplyCompletionContext ctx,
         CancellationToken cancellationToken)
     {
-        var failureMessage = BuildApplyFailureMessage(ctx.Outcome.ApplyExecution);
+        var failureMessage = BuildApplyFailureMessage(ctx.Outcome);
         var record = new RunCompletionRecord
         {
             RunId = ctx.Outcome.MigrationRunId,
@@ -159,6 +181,7 @@ internal sealed partial class GeoServerImportService
                 ctx.Flow.ServiceInfo, ctx.Outcome.ApplyPlan, ctx.Outcome.ApplyExecution,
                 ctx.Flow.Request, ctx.Flow.Stopwatch.Elapsed, ctx.Artifacts.Warnings, failureMessage) with
         {
+            FailedResources = ctx.Outcome.ApplyExecution.Summary.FailedStepCount + ctx.Outcome.UnpublishedLayerCount,
             RunMetrics = ctx.Artifacts.RunMetrics,
             MigrationRunId = ctx.Outcome.MigrationRunId,
             ReconciliationBundle = ctx.Artifacts.Bundle
