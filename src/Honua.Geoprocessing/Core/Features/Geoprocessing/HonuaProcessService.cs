@@ -5,6 +5,7 @@ using System.Diagnostics;
 using Grpc.Core;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.ControlPlane.Domain;
+using Honua.Core.Features.Geoprocessing.Abstractions;
 using Honua.Core.Features.Infrastructure.Backpressure;
 using Honua.ServiceDefaults;
 using Proto = Geospatial.V1;
@@ -188,9 +189,13 @@ internal sealed partial class HonuaProcessService : Proto.ProcessService.Process
 
         try
         {
+            var httpContext = context.GetHttpContext();
             var results = await _jobService.GetJobResultsAsync(
-                request.JobId, context.GetHttpContext().User, context.CancellationToken).ConfigureAwait(false);
-            return GeoprocessingConversionHelpers.ToProtoGetJobResultResponse(request.JobId, results);
+                request.JobId, httpContext.User, context.CancellationToken).ConfigureAwait(false);
+            var routes = new FeatureStreamRouteContext(
+                request.JobId, httpContext.RequestServices.GetService<IGeoprocessingOutputObjectStore>());
+            return GeoprocessingConversionHelpers.ToProtoGetJobResultResponse(
+                request.JobId, GeoprocessingFeatureStreamResults.WithContentRoutes(results, routes));
         }
         catch (Exception ex) when (ex is not RpcException)
         {

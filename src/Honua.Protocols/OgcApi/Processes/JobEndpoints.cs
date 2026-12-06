@@ -798,6 +798,18 @@ internal static class JobEndpoints
                 }
             }
 
+            var contentType = artifact.ContentType;
+            if (GeoprocessingFeatureStreamResults.IsFeatureStream(artifact))
+            {
+                href = GeoprocessingFeatureStreamResults.ResolveContentRoute(
+                    artifact, index, new FeatureStreamRouteContext(jobId, outputStore, baseUrl));
+                contentType = GeoprocessingFeatureStreamResults.MediaType;
+                if (href is null)
+                {
+                    OgcProcessesLog.ArtifactStoreUnavailable(logger, jobId, index);
+                }
+            }
+
             var outputName = ResolveUniqueOutputName(resolvedOutputName, outputs);
             outputs[outputName] = JsonSerializer.SerializeToElement(
                 new OgcArtifactResult
@@ -806,7 +818,7 @@ internal static class JobEndpoints
                     Kind = artifact.Kind.ToString(),
                     Title = artifact.Label,
                     Href = href,
-                    Type = artifact.ContentType
+                    Type = contentType
                 },
                 OgcProcessesJsonContext.Default.OgcArtifactResult);
         }

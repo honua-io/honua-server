@@ -8,6 +8,7 @@ using Honua.Core.Features.Geoprocessing.Abstractions;
 using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Core.Features.Geoprocessing.Raster;
 using Honua.Core.Features.Security;
+using Honua.Geoprocessing.Execution;
 using Honua.Infrastructure.Authentication;
 using Honua.ServiceDefaults;
 using Microsoft.Extensions.Options;
@@ -139,6 +140,13 @@ internal static class GeoprocessingOutputArtifactEndpoints
             return GeoprocessingProblemDetailsHelpers.StoreUnavailable(context, exception);
         }
 
+        if (artifactIndex >= 0
+            && artifactIndex < job.ArtifactReferences.Count
+            && FeatureStreamArtifact.IsStreamReference(job.ArtifactReferences[artifactIndex]))
+        {
+            return await ServeFeatureStreamAsync(context, job, artifactIndex).ConfigureAwait(false);
+        }
+
         if (artifactIndex < 0
             || artifactIndex >= job.ArtifactReferences.Count
             || !RasterOutputJson.TryDeserialize(job.ArtifactReferences[artifactIndex], out var descriptor)
@@ -175,6 +183,50 @@ internal static class GeoprocessingOutputArtifactEndpoints
         return stream is null
             ? ArtifactNotAvailable(jobId, artifactIndex)
             : await ServeVerifiedArtifactAsync(context, staged, stream).ConfigureAwait(false);
+    }
+
+    private static async Task<IResult> ServeFeatureStreamAsync(
+        HttpContext context,
+        ExecutionJobRecord job,
+        int artifactIndex)
+    {
+        var reference = job.ArtifactReferences[artifactIndex];
+        var store = context.RequestServices.GetService<IGeoprocessingOutputObjectStore>();
+        if (!GeoprocessingFeatureStreamResults.CanServe(reference, store))
+        {
+            return Results.Problem(
+                statusCode: StatusCodes.Status503ServiceUnavailable,
+                title: "Artifact store unavailable",
+                detail: "The staged output store for this artifact is not configured on this host.");
+        }
+
+        var spool = CreateDeleteOnCloseSpool();
+        try
+        {
+            await GeoprocessingImportArtifactWriter.WriteAsync(
+                reference,
+                job,
+                spool,
+                context.RequestServices.GetService<IGeoprocessingFeatureStreamReader>(),
+                DurableFeatureStream.MaximumBytes,
+                DurableFeatureStream.MaximumBytes,
+                context.RequestAborted).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is InvalidDataException or InvalidOperationException)
+        {
+            await spool.DisposeAsync().ConfigureAwait(false);
+            return ArtifactNotAvailable(job.OperationId, artifactIndex);
+        }
+        catch
+        {
+            await spool.DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
+
+        spool.Position = 0;
+        context.Response.Headers.CacheControl = "no-store";
+        context.Response.Headers.XContentTypeOptions = "nosniff";
+        return Results.Stream(spool, GeoprocessingFeatureStreamResults.MediaType, enableRangeProcessing: true);
     }
 
     private static async Task<IResult> ServeVerifiedArtifactAsync(
