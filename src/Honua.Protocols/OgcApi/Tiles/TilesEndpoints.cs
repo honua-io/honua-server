@@ -778,7 +778,7 @@ internal static partial class TilesEndpoints
                     tileRow,
                     ex);
             }
-            return StandardErrorHelpers.CreateInternalServerError(context, "An error occurred while generating the requested tile.");
+            return StandardErrorHelpers.CreateReadFailure(context, ex, "An error occurred while generating the requested tile.");
         }
     }
 
