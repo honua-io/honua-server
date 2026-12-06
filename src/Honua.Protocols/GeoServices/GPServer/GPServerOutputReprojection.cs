@@ -74,12 +74,35 @@ internal static class GPServerOutputReprojection
 
     public static ReprojectionOutcome TryReprojectGeoJsonValue(GeoJsonReprojectionRequest request)
     {
+        request = request with { FromSrid = ReadVerifiedSourceSrid(request.Value) ?? request.FromSrid };
         if (ValidateReprojectionRequest(request) is { } earlyOutcome)
         {
             return earlyOutcome;
         }
 
         return DecodeAndReprojectGeoJson(request);
+    }
+
+    // The coordinates are in the CRS the producer verified; the job's working spatial reference only
+    // stands in when the output carries no verified frame.
+    private static int? ReadVerifiedSourceSrid(string? value)
+    {
+        if (string.IsNullOrEmpty(value) || !value.StartsWith(GeoJsonDataUriPrefix, StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        try
+        {
+            using var document = JsonDocument.Parse(Convert.FromBase64String(value[GeoJsonDataUriPrefix.Length..]));
+            return FeatureArtifactSpatialReference.ReadOrUnknown(document.RootElement) is { State: "known", Srid: { } srid }
+                ? srid
+                : null;
+        }
+        catch (Exception ex) when (ex is FormatException or JsonException)
+        {
+            return null;
+        }
     }
 
     private static ReprojectionOutcome? ValidateReprojectionRequest(GeoJsonReprojectionRequest request)
