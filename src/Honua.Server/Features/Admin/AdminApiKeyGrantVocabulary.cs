@@ -93,6 +93,7 @@ internal static class AdminApiKeyGrantVocabulary
 
     private static bool ServiceHasLayer(MetadataV2GraphSnapshot snapshot, MetadataV2Service service, string layerName)
         => snapshot.PublicationsForService(service.Metadata.Id)
+            .Where(publication => snapshot.IsRoutable(publication))
             .Select(snapshot.ResolveResource)
             .Any(resource => string.Equals(resource?.Metadata.Name, layerName, StringComparison.OrdinalIgnoreCase));
 }

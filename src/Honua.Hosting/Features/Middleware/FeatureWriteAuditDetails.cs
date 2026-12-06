@@ -37,7 +37,7 @@ internal static class FeatureWriteAuditDetails
         var ids = new JsonArray();
         foreach (var id in OrEmpty(createdIds).Concat(requested).Where(static id => id > 0).Distinct().Take(MaxObjectIds))
         {
-            ids.Add(id);
+            ids.Add(JsonValue.Create(id));
         }
 
         return ids;
@@ -51,13 +51,13 @@ internal static class FeatureWriteAuditDetails
         {
             StorageLayerId = storageLayerId,
         };
-        if (context?.RequestServices?.GetService<IMetadataV2GraphProvider>() is not { } graphProvider)
-        {
-            return fallback;
-        }
-
         try
         {
+            if (context?.RequestServices?.GetService<IMetadataV2GraphProvider>() is not { } graphProvider)
+            {
+                return fallback;
+            }
+
             var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
             return Resolve(snapshot, storageLayerId) ?? fallback;
         }
