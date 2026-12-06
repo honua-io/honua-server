@@ -78,8 +78,8 @@ internal sealed partial class PostgreSqlLayerPublishingService
 
     // Transforming every row's geometry costs time in proportion to its vertices, under the default
     // command timeout. The extent is taken in each stored SRID from the geometry bounding boxes, and
-    // only that box's densified outline is transformed. A projection maps the outline
-    // to the boundary of the box's image, so the result contains every geometry, extrema included.
+    // only that box's densified outline is transformed. A projection maps the outline to the boundary
+    // of the box's image, so the image's extent is the outline's extent.
     // A box around a pole, such as one in a polar stereographic SRID, transforms to an outline that winds
     // once around it in longitude; that box reaches the pole and covers every longitude.
     internal static string BuildLayerExtentSql(LayerExtentScan scan)
@@ -92,27 +92,42 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 WHERE {scan.QuotedGeometryColumn} IS NOT NULL{scan.LayerPredicate}
                 GROUP BY 1
             ),
+            target AS (
+                SELECT EXISTS (
+                    SELECT 1 FROM spatial_ref_sys
+                    WHERE srid = @targetSrid AND proj4text LIKE '%+proj=longlat%') AS geographic
+            ),
             {TransformedOutlinesSql},
             {CatalogBoxesSql}
-            SELECT ST_XMin(extent), ST_YMin(extent), ST_XMax(extent), ST_YMax(extent)
-            FROM (
-                SELECT ST_Extent(geom) AS extent
-                FROM catalog_boxes
-            ) AS extent_query;
+            {ClampedExtentSql}
             """;
 
-    // Each box side is split into 256 segments before it is transformed.
+    // An extremum can fall between two outline samples. The outline is sampled at 256 and 512 segments
+    // per side; the error shrinks with the square of the segment length, so the difference between the
+    // two extents bounds the finer sampling's error and widens its extent.
     private const string TransformedOutlinesSql = """
+        outline_samples AS (
+            SELECT
+                ST_Transform(ST_Segmentize(box_geom, side / 512.0), @targetSrid) AS fine,
+                ST_Transform(ST_Segmentize(box_geom, side / 256.0), @targetSrid) AS coarse
+            FROM (
+                SELECT
+                    ST_SetSRID(box::geometry, srid) AS box_geom,
+                    GREATEST(ST_XMax(box) - ST_XMin(box), ST_YMax(box) - ST_YMin(box)) AS side
+                FROM source_boxes
+                WHERE box IS NOT NULL
+                  AND srid <> @targetSrid
+                  AND (ST_XMax(box) > ST_XMin(box) OR ST_YMax(box) > ST_YMin(box))
+            ) AS boxes
+        ),
         outlines AS (
-            SELECT ST_Transform(
-                ST_Segmentize(
-                    ST_SetSRID(box::geometry, srid),
-                    GREATEST(ST_XMax(box) - ST_XMin(box), ST_YMax(box) - ST_YMin(box)) / 256.0),
-                @targetSrid) AS geom
-            FROM source_boxes
-            WHERE box IS NOT NULL
-              AND srid <> @targetSrid
-              AND (ST_XMax(box) > ST_XMin(box) OR ST_YMax(box) > ST_YMin(box))
+            SELECT
+                fine AS geom,
+                ST_Expand(
+                    ST_Envelope(fine),
+                    GREATEST(abs(ST_XMin(fine) - ST_XMin(coarse)), abs(ST_XMax(fine) - ST_XMax(coarse))),
+                    GREATEST(abs(ST_YMin(fine) - ST_YMin(coarse)), abs(ST_YMax(fine) - ST_YMax(coarse)))) AS bounds
+            FROM outline_samples
         ),
         outline_windings AS (
             SELECT
@@ -124,10 +139,8 @@ internal sealed partial class PostgreSqlLayerPublishingService
                         FROM ST_DumpPoints(ST_ExteriorRing(outline.geom)) AS point
                     ) AS steps
                 ), 0) AS longitude_turn
-            FROM outlines AS outline
-            WHERE EXISTS (
-                SELECT 1 FROM spatial_ref_sys
-                WHERE srid = @targetSrid AND proj4text LIKE '%+proj=longlat%')
+            FROM outlines AS outline, target
+            WHERE target.geographic
         )
         """;
 
@@ -143,7 +156,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
               AND srid <> @targetSrid
               AND ST_XMax(box) = ST_XMin(box) AND ST_YMax(box) = ST_YMin(box)
             UNION ALL
-            SELECT geom FROM outlines
+            SELECT bounds FROM outlines
             UNION ALL
             SELECT CASE
                 WHEN ST_YMax(geom) + ST_YMin(geom) > 0
@@ -153,6 +166,15 @@ internal sealed partial class PostgreSqlLayerPublishingService
             FROM outline_windings
             WHERE abs(longitude_turn) > 180
         )
+        """;
+
+    private const string ClampedExtentSql = """
+        SELECT
+            CASE WHEN target.geographic AND extent IS NOT NULL THEN GREATEST(ST_XMin(extent), -180) ELSE ST_XMin(extent) END,
+            CASE WHEN target.geographic AND extent IS NOT NULL THEN GREATEST(ST_YMin(extent), -90) ELSE ST_YMin(extent) END,
+            CASE WHEN target.geographic AND extent IS NOT NULL THEN LEAST(ST_XMax(extent), 180) ELSE ST_XMax(extent) END,
+            CASE WHEN target.geographic AND extent IS NOT NULL THEN LEAST(ST_YMax(extent), 90) ELSE ST_YMax(extent) END
+        FROM (SELECT ST_Extent(geom) AS extent FROM catalog_boxes) AS extent_query, target;
         """;
 
     // The extent scan reads every row of the layer, so it is bounded like the snapshot copy rather than

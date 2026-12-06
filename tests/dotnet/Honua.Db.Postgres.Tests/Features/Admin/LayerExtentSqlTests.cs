@@ -93,6 +93,34 @@ public sealed class LayerExtentSqlTests(PostgresFixture fixture)
         (pole > 0 ? extent.MaxY : extent.MinY).Should().Be(90d * pole);
     }
 
+    [IntegrationTest]
+    public async Task LayerExtent_ExtremumBetweenOutlineSamples_StillContainsTheFeature()
+    {
+        await using var connection = await fixture.GetConnectionAsync();
+        await using var transaction = await connection.BeginTransactionAsync();
+        await using (var setup = new NpgsqlCommand("""
+            CREATE TEMP TABLE extent_arc (geom geometry) ON COMMIT DROP;
+            INSERT INTO extent_arc VALUES
+                (ST_SetSRID(ST_Point(-1000000, 1000000), 3413)),
+                (ST_SetSRID(ST_Point(2000000, 2000000), 3413)),
+                (ST_SetSRID(ST_Point(0, 1000000), 3413));
+            """, connection, transaction))
+        {
+            await setup.ExecuteNonQueryAsync();
+        }
+
+        var extent = await ReadExtentAsync(
+            transaction,
+            PostgreSqlLayerPublishingService.BuildLayerExtentSql(new PostgreSqlLayerPublishingService.LayerExtentScan("pg_temp.extent_arc", "geom")),
+            targetSrid: 4326);
+        var exact = await ReadExtentAsync(
+            transaction,
+            "SELECT ST_XMin(e), ST_YMin(e), ST_XMax(e), ST_YMax(e) FROM (SELECT ST_Extent(ST_Transform(geom, 4326)) AS e FROM extent_arc) s",
+            targetSrid: 4326);
+
+        extent.MaxY.Should().BeGreaterThanOrEqualTo(exact.MaxY).And.BeApproximately(exact.MaxY, 0.001);
+    }
+
     private static async Task<(double MinX, double MinY, double MaxX, double MaxY)> ReadExtentAsync(
         NpgsqlTransaction transaction, string sql, int targetSrid)
     {
