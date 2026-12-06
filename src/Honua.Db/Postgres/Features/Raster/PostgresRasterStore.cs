@@ -3731,7 +3731,8 @@ internal sealed partial class PostgresRasterStore : IRasterStore
     {
         await using var connection = await _connectionProvider.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         var (rastCte, renderExtraParams) = await BuildSingleRasterAoiCteAsync(
-            new SingleRasterAoiCteRequest(layerId, rasterId, clipSrid, rendering), cancellationToken).ConfigureAwait(false);
+            new SingleRasterAoiCteRequest { LayerId = layerId, RasterId = rasterId, ClipSrid = clipSrid, Rendering = rendering },
+            cancellationToken).ConfigureAwait(false);
         return await ComputeClippedStatisticsAsync(
             connection,
             rastCte,
@@ -3746,7 +3747,16 @@ internal sealed partial class PostgresRasterStore : IRasterStore
             cancellationToken).ConfigureAwait(false);
     }
 
-    private sealed record SingleRasterAoiCteRequest(int LayerId, long RasterId, int? ClipSrid, RasterIdentifyRendering? Rendering);
+    private sealed class SingleRasterAoiCteRequest
+    {
+        public required int LayerId { get; init; }
+
+        public required long RasterId { get; init; }
+
+        public required int? ClipSrid { get; init; }
+
+        public required RasterIdentifyRendering? Rendering { get; init; }
+    }
 
     // The source raster clipped to the AOI, with any renderingRule (stretch/colormap) layered on top
     // so statistics describe the rendered pixels inside the AOI.
@@ -3828,7 +3838,8 @@ internal sealed partial class PostgresRasterStore : IRasterStore
     {
         await using var connection = await _connectionProvider.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         var (rastCte, renderExtraParams) = await BuildSingleRasterAoiCteAsync(
-            new SingleRasterAoiCteRequest(layerId, rasterId, clipSrid, rendering), cancellationToken).ConfigureAwait(false);
+            new SingleRasterAoiCteRequest { LayerId = layerId, RasterId = rasterId, ClipSrid = clipSrid, Rendering = rendering },
+            cancellationToken).ConfigureAwait(false);
         return await ComputeClippedHistogramsAsync(
             connection,
             rastCte,

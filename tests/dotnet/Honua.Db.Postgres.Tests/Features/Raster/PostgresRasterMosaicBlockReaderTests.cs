@@ -21,7 +21,8 @@ public sealed class PostgresRasterMosaicBlockReaderTests(PostgresFixture fixture
 
     private sealed record MosaicCase(RasterMergeStrategy MergeStrategy, RasterMosaicOrdering Ordering);
 
-    private sealed record MosaicExportCase(Aoi Aoi, MosaicCase Mosaic, bool CoverClipExtent);
+    // A ClipExtentFrame covers the clip extent at that output size; without one the export keeps the clipped pixels.
+    private sealed record MosaicExportCase(Aoi Aoi, MosaicCase Mosaic, (int Width, int Height)? ClipExtentFrame);
 
     [IntegrationTest]
     public Task ClippedMosaicExport_MatchesWholeRasters()
@@ -31,7 +32,7 @@ public sealed class PostgresRasterMosaicBlockReaderTests(PostgresFixture fixture
             foreach (var exportCase in ExportCases())
             {
                 var query = ExportQuery(exportCase);
-                var because = $"{exportCase.Aoi.Name} {exportCase.Mosaic} cover={exportCase.CoverClipExtent}";
+                var because = $"{exportCase.Aoi.Name} {exportCase.Mosaic} frame={exportCase.ClipExtentFrame}";
                 var mosaic = exportCase.Mosaic;
 
                 var whole = await store.ExportMosaicAsync(WholeLayer, copies.Whole, mosaic.MergeStrategy, query, mosaic.Ordering);
@@ -91,16 +92,16 @@ public sealed class PostgresRasterMosaicBlockReaderTests(PostgresFixture fixture
     private static IEnumerable<MosaicExportCase> ExportCases()
         => from aoi in Aois().Where(MeetsMosaic)
            from mosaic in MosaicCases()
-           from coverClipExtent in new[] { false, true }
-           select new MosaicExportCase(aoi, mosaic, coverClipExtent);
+           from clipExtentFrame in new (int Width, int Height)?[] { null, (96, 80) }
+           select new MosaicExportCase(aoi, mosaic, clipExtentFrame);
 
     private static RasterQuery ExportQuery(MosaicExportCase exportCase)
         => new()
         {
             OutputFormat = RasterFormat.TIFF,
             ClipRegion = new RasterClipRegion { Geometry = exportCase.Aoi.Wkb, Srid = exportCase.Aoi.Srid },
-            CoverClipExtent = exportCase.CoverClipExtent,
-            OutputWidth = exportCase.CoverClipExtent ? 96 : null,
-            OutputHeight = exportCase.CoverClipExtent ? 80 : null
+            CoverClipExtent = exportCase.ClipExtentFrame.HasValue,
+            OutputWidth = exportCase.ClipExtentFrame?.Width,
+            OutputHeight = exportCase.ClipExtentFrame?.Height
         };
 }

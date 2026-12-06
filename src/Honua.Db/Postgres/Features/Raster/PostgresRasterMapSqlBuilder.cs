@@ -9,7 +9,7 @@ namespace Honua.Db.Postgres.Features.Raster;
 
 internal readonly record struct MapRenderTables(string RasterData, RasterBlockSql Blocks);
 
-internal readonly record struct MapClipPlan(RasterBlockSql Blocks, bool HasBbox, int? BboxSrid, int? EffectiveOutputSrid);
+internal readonly record struct MapClipPlan(RasterBlockSql Blocks, int? BboxSrid, int? EffectiveOutputSrid);
 
 internal readonly record struct MapRenderSql(
     string CommandText,
@@ -40,7 +40,7 @@ internal static class PostgresRasterMapSqlBuilder
         };
 
         var filter = BuildClipAndProjectionExpressions(
-            new MapClipPlan(tables.Blocks, hasBbox, bboxSrid, effectiveOutputSrid), request, parameters);
+            new MapClipPlan(tables.Blocks, bboxSrid, effectiveOutputSrid), request, parameters);
         var timeAndWindowCtes = BuildTimeAndWindowCtes(request, filter, parameters);
         var outputCtes = hasBbox
             ? BuildFramedOutputCtes(bboxSrid, effectiveOutputSrid)
@@ -92,8 +92,9 @@ internal static class PostgresRasterMapSqlBuilder
     {
         var rasterExpr = spatial.Blocks.All("filtered");
         var selectionPredicate = string.Empty;
+        var hasBbox = request.BoundingBox is { Length: 4 };
 
-        if (spatial.HasBbox)
+        if (hasBbox)
         {
             var expandedBboxExpr = ExpandedByOneCell(BboxGeometry(spatial.BboxSrid, "filtered.raster"), "filtered.raster");
             rasterExpr = $"ST_Clip({spatial.Blocks.NativeWindow("filtered", expandedBboxExpr)}, {expandedBboxExpr})";
@@ -103,7 +104,7 @@ internal static class PostgresRasterMapSqlBuilder
 
         if (spatial.EffectiveOutputSrid is > 0)
         {
-            if (!spatial.HasBbox)
+            if (!hasBbox)
             {
                 rasterExpr = RasterProjectionSql.TransformIfNeeded(rasterExpr, "@outputSrid");
             }
