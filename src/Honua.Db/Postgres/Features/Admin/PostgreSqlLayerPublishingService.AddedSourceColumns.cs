@@ -41,7 +41,8 @@ internal sealed partial class PostgreSqlLayerPublishingService
         return marked.Unpublished.Count > 0 || marked.Marks.Count > 0;
     }
 
-    // The named columns are checked against the source table before any is published, so a refused request changes nothing.
+    // The named columns are checked against the source table before any is published, so a refused request changes
+    // nothing. A column already published is skipped, so retrying a sync that failed after publishing it succeeds.
     private async Task PublishRequestedSourceColumnsAsync(
         SourceRefresh refresh, IReadOnlyList<string> columnsToPublish, CancellationToken cancellationToken)
     {
@@ -53,19 +54,26 @@ internal sealed partial class PostgreSqlLayerPublishingService
         var layer = refresh.Layers[0];
         var table = await RequireSourceTableAsync(refresh, cancellationToken).ConfigureAwait(false);
         var sourceColumns = await ReadSourceColumnsAsync(refresh.Source, cancellationToken).ConfigureAwait(false);
-        var unpublished = FindUnpublishedSourceColumns(
-            table, [.. layer.FieldNames.Select(name => sourceColumns.GetValueOrDefault(name) ?? name)], layer.GeometryColumn);
+        var publishedSourceColumns = new HashSet<string>(
+            layer.FieldNames.Select(name => sourceColumns.GetValueOrDefault(name) ?? name), StringComparer.OrdinalIgnoreCase);
+        var publicFieldNames = new HashSet<string>(layer.FieldNames, StringComparer.OrdinalIgnoreCase);
+        var unpublished = FindUnpublishedSourceColumns(table, publishedSourceColumns, layer.GeometryColumn);
         var requested = columnsToPublish
             .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Where(name => !(publishedSourceColumns.Contains(name) &&
+                             table.Columns.Any(column => string.Equals(column.Name, name, StringComparison.OrdinalIgnoreCase))))
             .Select(name => (Name: name, Column: unpublished.FirstOrDefault(column => string.Equals(column.Name, name, StringComparison.OrdinalIgnoreCase))))
             .ToList();
-        var refused = requested.Where(static request => request.Column is null).Select(static request => $"'{request.Name}'").ToList();
+        var refused = requested
+            .Where(request => request.Column is null || publicFieldNames.Contains(request.Name))
+            .Select(static request => $"'{request.Name}'")
+            .ToList();
         if (refused.Count > 0)
         {
             throw new LayerPublishingException(
                 LayerPublishingErrorKind.Validation,
                 $"Layer '{layer.LayerName}' cannot add {string.Join(", ", refused)}: only columns of its source table that it does not "
-                    + "publish yet can be added.",
+                    + "publish yet, and whose name no published field already uses, can be added.",
                 layer.LayerId);
         }
 
