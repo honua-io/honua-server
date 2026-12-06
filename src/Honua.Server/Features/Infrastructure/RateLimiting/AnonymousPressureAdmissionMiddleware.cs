@@ -101,13 +101,19 @@ internal sealed class AnonymousPressureAdmissionMiddleware(RequestDelegate next)
     private static bool IsTileJsonDocument(HttpContext context)
         => context.Request.Path.Value?.EndsWith(".json", StringComparison.OrdinalIgnoreCase) == true;
 
-    // OGC API Tiles serves tilesets and matrix sets under the same prefix; only a request ending in
-    // a tile column computes a tile.
+    // OGC API Tiles serves tilesets, matrix sets and collections under the same prefix; only
+    // .../tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol} computes a tile.
     private static bool IsOgcTileCoordinateRead(HttpContext context)
     {
-        var lastSegment = context.Request.Path.Value?.TrimEnd('/').Split('/')[^1];
-        return int.TryParse(lastSegment, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out _);
+        var segments = context.Request.Path.Value?.Split('/', StringSplitOptions.RemoveEmptyEntries) ?? [];
+        return segments.Length >= 5
+            && string.Equals(segments[^5], "tiles", StringComparison.OrdinalIgnoreCase)
+            && IsTileIndex(segments[^2])
+            && IsTileIndex(segments[^1]);
     }
+
+    private static bool IsTileIndex(string segment)
+        => int.TryParse(segment, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out _);
 
     private static bool IsVectorTileServerTileRead(HttpContext context)
         => context.Request.Path.Value?.Contains("/VectorTileServer/tile/", StringComparison.OrdinalIgnoreCase) == true;

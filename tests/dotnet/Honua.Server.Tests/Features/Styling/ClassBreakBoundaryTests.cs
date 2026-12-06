@@ -137,6 +137,26 @@ public class ClassBreakBoundaryTests
         EvaluateFillColor(styleJson, value).Alpha.Should().Be(0);
     }
 
+    [UnitTheory]
+    [InlineData(3d, true)]
+    [InlineData(0d, false)]
+    [InlineData(11d, false)]
+    [InlineData(null, false)]
+    public void GeoServicesToMapLibre_ClassBreaksWithoutDefaultSymbol_DrawsNoOutlineForUnclassifiedValues(double? value, bool drawn)
+    {
+        using var drawingInfo = JsonDocument.Parse(ClassBreaksDrawingInfo.Replace(
+            "\"color\": [255, 0, 0, 255] }",
+            "\"color\": [255, 0, 0, 255], \"outline\": { \"type\": \"esriSLS\", \"color\": [0, 0, 0, 255], \"width\": 1 } }",
+            StringComparison.Ordinal));
+        string styleJson = GeoServicesToMapLibreConverter.Convert(drawingInfo.RootElement, Polygons);
+
+        var layers = StyleTranslator.ParseStyleLayers(styleJson);
+        layers.Should().HaveCount(2);
+        layers.Should().AllSatisfy(layer => ExpressionEvaluator.Evaluate(
+                layer.Filter!.Value, Properties(value), RenderZoom.NotDerivable("class breaks do not depend on zoom"))
+            .Should().Be(drawn));
+    }
+
     [UnitTest]
     public void GeoServicesRoundTrip_ClassBreaks_KeepsTheRendererRange()
     {
@@ -156,11 +176,14 @@ public class ClassBreakBoundaryTests
         var fill = StyleTranslator.ParseStyleLayers(styleJson).Single(layer => layer.Type == "fill");
         return ExpressionEvaluator.EvaluateColor(
             fill.Paint!["fill-color"],
-            value is null
-                ? ImmutableDictionary<string, object?>.Empty
-                : ImmutableDictionary<string, object?>.Empty.Add("pop", value.Value),
+            Properties(value),
             RenderZoom.NotDerivable("class breaks do not depend on zoom"));
     }
+
+    private static ImmutableDictionary<string, object?> Properties(double? value)
+        => value is null
+            ? ImmutableDictionary<string, object?>.Empty
+            : ImmutableDictionary<string, object?>.Empty.Add("pop", value.Value);
 
     private static double[] ReadClassMaxima(string drawingInfoJson)
     {

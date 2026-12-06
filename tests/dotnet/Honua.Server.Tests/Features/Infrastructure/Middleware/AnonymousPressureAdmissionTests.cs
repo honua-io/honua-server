@@ -83,6 +83,7 @@ public sealed class AnonymousPressureAdmissionTests
     [InlineData("/ogc/maps/collections/test/map/tiles")]
     [InlineData("/ogc/tiles/collections/test/tiles/WebMercatorQuad")]
     [InlineData("/ogc/tiles/tileMatrixSets/WebMercatorQuad")]
+    [InlineData("/ogc/tiles/collections/123")]
     [InlineData("/tiles/1/tile.json")]
     [InlineData("/rest/services/test/VectorTileServer")]
     [InlineData("/ogc/services/test/wmts?SERVICE=WMTS&REQUEST=GetCapabilities")]

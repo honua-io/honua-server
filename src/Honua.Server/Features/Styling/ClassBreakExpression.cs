@@ -22,9 +22,34 @@ internal sealed record ClassBreakLayout
 // (below, above, or in a gap between two classes) takes the default symbol.
 internal static class ClassBreakExpression
 {
+    // True for a feature some class draws: a native number in the renderer range and outside every gap.
+    public static List<object?> BuildMembership(ClassBreakLayout layout)
+    {
+        var membership = BuildRangeGuard(layout);
+        var fieldValue = new object?[] { "get", layout.Field };
+        var classes = layout.Classes;
+        for (var i = 1; i < classes.Count; i++)
+        {
+            if (classes[i].ExclusiveLowerBound is { } lowerBound && lowerBound > classes[i - 1].MaxValue)
+            {
+                membership.Add(new object?[]
+                {
+                    "!", new object?[] { "all", new object?[] { ">", fieldValue, classes[i - 1].MaxValue }, new object?[] { "<=", fieldValue, lowerBound } }
+                });
+            }
+        }
+
+        return membership;
+    }
+
     public static List<object?> Build(ClassBreakLayout layout)
     {
         var classes = layout.Classes;
+        if (classes.Count == 1)
+        {
+            return ["case", BuildRangeGuard(layout), classes[0].Color, layout.FallbackColor];
+        }
+
         var fieldValue = new object?[] { "get", layout.Field };
 
         // to-number keeps parity with StyleSuggestionGenerator for tiles that encode numbers as text.
@@ -42,13 +67,19 @@ internal static class ClassBreakExpression
             step.Add(classes[i].Color);
         }
 
+        return ["case", BuildRangeGuard(layout), step, layout.FallbackColor];
+    }
+
+    private static List<object?> BuildRangeGuard(ClassBreakLayout layout)
+    {
+        var fieldValue = new object?[] { "get", layout.Field };
         var guard = new List<object?>(StyleDefaults.BuildNumericFieldGuard(layout.Field));
         if (layout.MinValue is { } minValue)
         {
             guard.Add(new object?[] { ">=", fieldValue, minValue });
         }
 
-        guard.Add(new object?[] { "<=", fieldValue, classes[^1].MaxValue });
-        return ["case", guard, step, layout.FallbackColor];
+        guard.Add(new object?[] { "<=", fieldValue, layout.Classes[^1].MaxValue });
+        return guard;
     }
 }

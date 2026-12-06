@@ -40,16 +40,23 @@ internal static partial class MapLibreToGeoServicesConverter
             downgrades.Add(Downgrade("Scale-dependent rules draw at every scale in GeoServices clients; drawingInfo carries no scale range."));
         }
 
-        if (layers.Count == 1 && !layers[0].TryGetProperty("filter", out _))
+        var colorProperty = PrimaryColorProperty(scan.Descriptor.GeometryType);
+        var rules = ReadFilteredRules(layers, colorProperty);
+        if (layers.Count == 1 && (rules is null || rules[0].Filter is null))
         {
             return scan.PrimaryLayer;
         }
 
-        var colorProperty = PrimaryColorProperty(scan.Descriptor.GeometryType);
-        if (ReadFilteredRules(layers, colorProperty) is { } rules
+        if (rules is not null
             && SplitDefaultRule(rules) is { } split
             && (FoldUniqueValues(split) ?? FoldClassRanges(split)) is { } foldedColor)
         {
+            if (HasPerClassPaint(layers, colorProperty))
+            {
+                downgrades.Add(Downgrade(
+                    "Classes differ in width, size, opacity or outline; the GeoServices renderer draws every class with the first class's values."));
+            }
+
             return WithColor(scan.PrimaryLayer, colorProperty, foldedColor);
         }
 
@@ -78,11 +85,11 @@ internal static partial class MapLibreToGeoServicesConverter
         }
     }
 
-    private static string? OperatorOf(JsonElement expression)
-        => expression.ValueKind == JsonValueKind.Array
-            && expression.GetArrayLength() > 0
-            && expression[0].ValueKind == JsonValueKind.String
-                ? expression[0].GetString()
+    private static string? OperatorOf(JsonElement? expression)
+        => expression is { ValueKind: JsonValueKind.Array } array
+            && array.GetArrayLength() > 0
+            && array[0].ValueKind == JsonValueKind.String
+                ? array[0].GetString()
                 : null;
 
     private static UnsupportedSymbolizerInfo Downgrade(string guidance)
@@ -112,6 +119,16 @@ internal static partial class MapLibreToGeoServicesConverter
         ];
     }
 
+    private static bool HasPerClassPaint(List<JsonElement> layers, string colorProperty)
+        => layers.Select(layer => TryGetPaintProperty(layer, out var paint)
+                ? string.Join('|', paint.EnumerateObject()
+                    .Where(property => property.Name != colorProperty)
+                    .OrderBy(property => property.Name, StringComparer.Ordinal)
+                    .Select(property => property.Name + "=" + property.Value.GetRawText()))
+                : string.Empty)
+            .Distinct(StringComparer.Ordinal)
+            .Count() > 1;
+
     private static List<FilteredRule>? ReadFilteredRules(List<JsonElement> layers, string colorProperty)
     {
         var rules = new List<FilteredRule>();
@@ -130,12 +147,16 @@ internal static partial class MapLibreToGeoServicesConverter
         return rules;
     }
 
-    // An unfiltered rule, or an SLD ElseFilter (a negation of its siblings), draws the features no class matches.
+    // An SLD ElseFilter (the negation of its sibling filters) draws the features no class matches.
+    // Any other unfiltered or negated rule overlaps the classes, which one renderer cannot express.
     private static RuleSplit? SplitDefaultRule(List<FilteredRule> rules)
     {
-        var defaults = rules.Where(IsDefaultRule).ToList();
-        var classes = rules.Where(rule => !IsDefaultRule(rule)).ToList();
-        if (defaults.Count > 1 || classes.Count == 0)
+        var defaults = rules.Where(rule => OperatorOf(rule.Filter) == "!").ToList();
+        var classes = rules.Where(rule => rule.Filter is not null && OperatorOf(rule.Filter) != "!").ToList();
+        if (defaults.Count + classes.Count != rules.Count
+            || defaults.Count > 1
+            || classes.Count == 0
+            || (defaults.Count == 1 && !NegatesEvery(defaults[0].Filter!.Value, classes)))
         {
             return null;
         }
@@ -143,8 +164,15 @@ internal static partial class MapLibreToGeoServicesConverter
         return new RuleSplit(classes, defaults.Count == 1 ? defaults[0].Color.ToRgbaString() : StyleDefaults.NoSymbolColor);
     }
 
-    private static bool IsDefaultRule(FilteredRule rule)
-        => rule.Filter is not { } filter || (OperatorOf(filter) == "!" && filter.GetArrayLength() == 2);
+    private static bool NegatesEvery(JsonElement negation, List<FilteredRule> classes)
+    {
+        var negated = negation[1];
+        List<string> negatedFilters = classes.Count == 1
+            ? [negated.GetRawText()]
+            : OperatorOf(negated) == "any" ? negated.EnumerateArray().Skip(1).Select(filter => filter.GetRawText()).ToList() : [];
+        return negatedFilters.Order(StringComparer.Ordinal)
+            .SequenceEqual(classes.Select(rule => rule.Filter!.Value.GetRawText()).Order(StringComparer.Ordinal));
+    }
 
     private static List<object?>? FoldUniqueValues(RuleSplit split)
     {
@@ -195,7 +223,11 @@ internal static partial class MapLibreToGeoServicesConverter
         }
 
         ranges.Sort((left, right) => (left.Lower?.Value ?? double.MinValue).CompareTo(right.Lower?.Value ?? double.MinValue));
-        if (BuildClassRanges(ranges) is not { } classes)
+        var minValue = ranges[0].Lower is { } lower ? (lower.Inclusive ? lower.Value : Math.BitIncrement(lower.Value)) : (double?)null;
+        if (ranges.Count < 2
+            || BuildClassRanges(ranges) is not { } classes
+            || !double.IsFinite(minValue ?? 0d)
+            || classes.Any(range => !double.IsFinite(range.MaxValue) || !double.IsFinite(range.ExclusiveLowerBound ?? 0d)))
         {
             return null;
         }
@@ -204,7 +236,7 @@ internal static partial class MapLibreToGeoServicesConverter
         {
             Field = ranges[0].Field,
             Classes = classes,
-            MinValue = ranges[0].Lower is { } lower ? (lower.Inclusive ? lower.Value : Math.BitIncrement(lower.Value)) : null,
+            MinValue = minValue,
             FallbackColor = split.FallbackColor,
         });
     }

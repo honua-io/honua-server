@@ -72,6 +72,52 @@ public sealed class CategorisedStyleDrawingInfoTests
     }
 
     [UnitTest]
+    public void ConvertWithDowngrades_ElseFilterRule_BecomesTheDefaultSymbol()
+    {
+        var conversion = ConvertSld(Rules(
+            EqualityRule("R1", "#ff0000"),
+            EqualityRule("C1", "#00ff00"),
+            """<Rule><ElseFilter/><PolygonSymbolizer><Fill><CssParameter name="fill">#808080</CssParameter></Fill></PolygonSymbolizer></Rule>"""));
+
+        var renderer = Renderer(conversion);
+        renderer.GetProperty("type").GetString().Should().Be("uniqueValue");
+        renderer.GetProperty("uniqueValueInfos").GetArrayLength().Should().Be(2);
+        renderer.GetProperty("defaultSymbol").GetProperty("color")[0].GetInt32().Should().Be(128);
+    }
+
+    [UnitTest]
+    public void ConvertWithDowngrades_UnconditionalRuleBesideClasses_ReportsTheDowngrade()
+    {
+        var conversion = ConvertSld(Rules(
+            EqualityRule("R1", "#ff0000"),
+            """<Rule><PolygonSymbolizer><Fill><CssParameter name="fill">#808080</CssParameter></Fill></PolygonSymbolizer></Rule>"""));
+
+        conversion.Downgrades.Should().ContainSingle().Which.Code.Should().Be(StyleErrorCodes.DrawingInfoDowngraded);
+    }
+
+    [UnitTest]
+    public void ConvertWithDowngrades_SingleRangeRule_ReportsTheDowngrade()
+    {
+        var conversion = ConvertSld(Rules(BetweenRule(0, 100, "#ff0000")));
+
+        conversion.Downgrades.Should().ContainSingle().Which.Code.Should().Be(StyleErrorCodes.DrawingInfoDowngraded);
+    }
+
+    [UnitTest]
+    public void ConvertWithDowngrades_ClassesWithDifferentOpacity_FoldAndReportTheUniformPaint()
+    {
+        var conversion = ConvertSld(Rules(
+            EqualityRule("R1", "#ff0000"),
+            EqualityRule("C1", "#00ff00").Replace(
+                "<CssParameter name=\"fill\">#00ff00</CssParameter>",
+                "<CssParameter name=\"fill\">#00ff00</CssParameter><CssParameter name=\"fill-opacity\">0.5</CssParameter>",
+                StringComparison.Ordinal)));
+
+        Renderer(conversion).GetProperty("type").GetString().Should().Be("uniqueValue");
+        conversion.Downgrades.Should().ContainSingle().Which.Guidance.Should().Contain("first class");
+    }
+
+    [UnitTest]
     public void ConvertWithDowngrades_InterpolatedColour_ReportsTheDowngrade()
     {
         const string mapLibreJson = """

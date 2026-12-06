@@ -1606,6 +1606,7 @@ internal static partial class MapLibreToGeoServicesConverter
                     break;
                 case { } upper:
                     classBreakInfos[^1]["classMaxValue"] = upper.Value;
+                    classBreakInfos[^1]["label"] = FormatClassLabel(upper.Value);
                     break;
             }
         }

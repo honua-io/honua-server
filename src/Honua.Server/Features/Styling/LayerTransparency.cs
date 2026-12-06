@@ -22,7 +22,7 @@ internal static class LayerTransparency
 
     public static string Apply(string mapLibreStyleJson, JsonElement drawingInfo)
     {
-        if (!TryGetLayerOpacity(drawingInfo, out var layerOpacity)
+        if (LayerOpacity(drawingInfo) is not { } layerOpacity
             || JsonNode.Parse(mapLibreStyleJson) is not JsonObject style
             || style["layers"] is not JsonArray layers)
         {
@@ -53,19 +53,17 @@ internal static class LayerTransparency
         return style.ToJsonString();
     }
 
-    private static bool TryGetLayerOpacity(JsonElement drawingInfo, out double layerOpacity)
+    private static double? LayerOpacity(JsonElement drawingInfo)
     {
-        layerOpacity = 1d;
         if (drawingInfo.ValueKind != JsonValueKind.Object
             || !drawingInfo.TryGetProperty("transparency", out var transparencyElement)
             || !StyleParsingHelpers.TryGetDouble(transparencyElement, out var transparency)
             || !(transparency > 0d))
         {
-            return false;
+            return null;
         }
 
-        layerOpacity = 1d - (Math.Min(transparency, MaxTransparency) / MaxTransparency);
-        return true;
+        return 1d - (Math.Min(transparency, MaxTransparency) / MaxTransparency);
     }
 
     private static JsonNode Scale(JsonNode? opacity, double layerOpacity)

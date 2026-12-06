@@ -259,8 +259,8 @@ public sealed class MvtTileDecodeTests : IAsyncLifetime
             return ((mercatorX - originX) / tileSize * extent, (originY - mercatorY) / tileSize * extent);
         }
 
-        // Alternating offsets of 60-300 m: wider than one z=8 tile unit (~38 m), narrower than the
-        // old fixed 500 m low-zoom tolerance, so per-feature simplification would remove some of them.
+        // Alternating offsets of 60-300 m: wider than one z=8 tile unit (~38 m), so grid snapping keeps
+        // every vertex, yet narrow enough that coarser per-feature simplification would drop some.
         public static (double Lon, double Lat)[] ZigZagEdge(double lon, double startLat, int vertices)
         {
             const double metresPerDegreeLongitude = 88_000d;

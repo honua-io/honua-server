@@ -308,8 +308,37 @@ internal static class GeoServicesToMapLibreConverter
             : null;
 
         var layers = BuildExpressionLayers(layer, sourceId, expression, size, lineWidth, outlinePaint, lineDashArray);
+        if (fallbackStr == StyleDefaults.NoSymbolColor)
+        {
+            DrawOnlyClassifiedFeatures(layers, BuildUniqueValueMembership(fieldName, matchExpr));
+        }
+
         var style = StyleDefaults.BuildStyleDocument(layer, layers);
         return StyleJsonUtilities.Serialize(style);
+    }
+
+    // True for a feature some category draws: the colour match with every category mapped to true.
+    private static List<object?> BuildUniqueValueMembership(string fieldName, List<object?> colorMatch)
+    {
+        var membership = new List<object?> { "match", colorMatch[1] };
+        for (var i = 2; i < colorMatch.Count - 1; i += 2)
+        {
+            membership.Add(colorMatch[i]);
+            membership.Add(true);
+        }
+
+        membership.Add(false);
+        return ["all", StyleDefaults.BuildNonNullFieldGuard(fieldName), membership];
+    }
+
+    // Without a defaultSymbol a GeoServices client draws nothing for an unclassified feature, outline
+    // and marker stroke included, so every produced layer skips it.
+    private static void DrawOnlyClassifiedFeatures(List<Dictionary<string, object?>> layers, List<object?> membership)
+    {
+        foreach (var styleLayer in layers)
+        {
+            styleLayer["filter"] = membership;
+        }
     }
 
     private static string ConvertClassBreaksRenderer(
@@ -378,16 +407,15 @@ internal static class GeoServicesToMapLibreConverter
             return StyleJsonUtilities.Serialize(StyleDefaults.BuildDefaultMapLibreStyle(layer));
         }
 
-        var expression = ClassBreakExpression.Build(new ClassBreakLayout
+        var classLayout = new ClassBreakLayout
         {
             Field = fieldName,
             Classes = [.. breaks.Select((classBreak, index) => new ClassRange(
                 index == 0 ? null : classBreak.MinValue, classBreak.MaxValue, classBreak.Color.ToRgbaString()))],
             MinValue = TryGetNumber(renderer, "minValue") ?? breaks[0].MinValue,
-            FallbackColor = TryGetDefaultSymbolColor(renderer, out var defaultColor)
-                ? defaultColor.ToRgbaString()
-                : StyleDefaults.NoSymbolColor,
-        });
+            FallbackColor = DefaultSymbolColor(renderer)?.ToRgbaString() ?? StyleDefaults.NoSymbolColor,
+        };
+        var expression = ClassBreakExpression.Build(classLayout);
 
         var size = TryGetNumber(breaks[0].Symbol, "size");
         var lineWidth = TryGetNumber(breaks[0].Symbol, "width");
@@ -399,17 +427,21 @@ internal static class GeoServicesToMapLibreConverter
             : null;
 
         var layers = BuildExpressionLayers(layer, sourceId, expression, size, lineWidth, outlinePaint, lineDashArray);
+        if (classLayout.FallbackColor == StyleDefaults.NoSymbolColor)
+        {
+            DrawOnlyClassifiedFeatures(layers, ClassBreakExpression.BuildMembership(classLayout));
+        }
+
         var style = StyleDefaults.BuildStyleDocument(layer, layers);
         return StyleJsonUtilities.Serialize(style);
     }
 
-    private static bool TryGetDefaultSymbolColor(JsonElement renderer, out StyleColor color)
-    {
-        color = default;
-        return renderer.TryGetProperty("defaultSymbol", out var defaultSymbol)
+    private static StyleColor? DefaultSymbolColor(JsonElement renderer)
+        => renderer.TryGetProperty("defaultSymbol", out var defaultSymbol)
             && defaultSymbol.ValueKind == JsonValueKind.Object
-            && TryGetSymbolColor(defaultSymbol, out color);
-    }
+            && TryGetSymbolColor(defaultSymbol, out var color)
+                ? color
+                : null;
 
     private readonly record struct ClassBreak(double? MinValue, double MaxValue, StyleColor Color, JsonElement Symbol);
 
