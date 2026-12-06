@@ -3067,7 +3067,17 @@ internal sealed partial class FeatureServerQueryHandler(
             }
 
             var field = match.Groups["field"].Value;
-            if (!fieldTypes.ContainsKey(field) &&
+            if (field == "*")
+            {
+                if (statisticType != StatisticType.Count)
+                {
+                    error = $"having condition '{term}' may use * only with count.";
+                    return false;
+                }
+
+                field = StatisticsObjectIdField(resource);
+            }
+            else if (!fieldTypes.ContainsKey(field) &&
                 !string.Equals(field, AggregatableObjectIdField(resource), StringComparison.OrdinalIgnoreCase))
             {
                 error = $"Field '{field}' referenced in having does not exist on the layer.";
@@ -3681,11 +3691,11 @@ internal sealed partial class FeatureServerQueryHandler(
             && char.IsWhiteSpace(text[index + 3]);
     }
 
-    // Matches one 'AGG(field) <op> value' term. The value is a number, a quoted
+    // Matches one 'AGG(field) <op> value' term; the field may be * for a row count. The value is a number, a quoted
     // string, or a date/time literal. It is validated against the statistic type
     // and bound as a parameter; none of the token is concatenated into SQL.
     [GeneratedRegex(
-        @"^(?<agg>count|sum|min|max|avg|stddev|var)\s*\(\s*(?<field>(?:[\p{L}_]|[\uD800-\uDBFF][\uDC00-\uDFFF])(?:[\p{L}\p{Mn}\p{Mc}\p{Nd}_]|[\uD800-\uDBFF][\uDC00-\uDFFF])*)\s*\)\s*(?<op>!=|<>|<=|>=|=|<|>)\s*(?<value>-?\d+(?:\.\d+)?|'(?:''|[^'])*'|(?:timestamp|date|time)\s+'(?:''|[^'])*')$",
+        @"^(?<agg>count|sum|min|max|avg|stddev|var)\s*\(\s*(?<field>\*|(?:[\p{L}_]|[\uD800-\uDBFF][\uDC00-\uDFFF])(?:[\p{L}\p{Mn}\p{Mc}\p{Nd}_]|[\uD800-\uDBFF][\uDC00-\uDFFF])*)\s*\)\s*(?<op>!=|<>|<=|>=|=|<|>)\s*(?<value>-?\d+(?:\.\d+)?|'(?:''|[^'])*'|(?:timestamp|date|time)\s+'(?:''|[^'])*')$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex HavingTermRegex();
 
