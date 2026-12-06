@@ -7,6 +7,7 @@ using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.RegularExpressions;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
@@ -1877,6 +1878,11 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             return null;
         }
 
+        if (!_connection.IsActive)
+        {
+            throw new DataConnectionInactiveException($"Connection '{_connection.Name}' is inactive.");
+        }
+
         // Memoized: a KMS/Data-Protection-backed decrypt would otherwise run twice per
         // read (count + select) on the hot path. Benign race — duplicate resolution is
         // idempotent and the binding is immutable for the reader instance lifetime.
@@ -1892,9 +1898,11 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
 
         if (_connection.EncryptedConnectionString.Length > 0 && _connectionEncryptionService != null)
         {
-            var decrypted = await _connectionEncryptionService
-                .DecryptConnectionStringAsync(_connection.ConnectionId, _connection.EncryptedConnectionString, _connection.EncryptionKeyVersion)
-                .ConfigureAwait(false);
+            var resolution = _connectionEncryptionService is IBoundReadConnectionDecryptor managed && !string.IsNullOrWhiteSpace(_connection.Id)
+                ? managed.DecryptForBoundReadAsync(_connection)
+                : _connectionEncryptionService.DecryptConnectionStringAsync(
+                    _connection.ConnectionId, _connection.EncryptedConnectionString, _connection.EncryptionKeyVersion);
+            var decrypted = await resolution.ConfigureAwait(false);
             if (!string.IsNullOrWhiteSpace(decrypted))
             {
                 return _resolvedBoundConnectionString = decrypted;
