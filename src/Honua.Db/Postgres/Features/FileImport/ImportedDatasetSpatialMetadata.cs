@@ -178,6 +178,18 @@ internal static class ImportedDatasetSpatialMetadata
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
+    internal static async Task DeleteAsync(
+        NpgsqlTransaction transaction, (string MetadataSchema, string Schema, string Table) target,
+        CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand(
+            $"DELETE FROM {RegistryTable(target.MetadataSchema)} WHERE schema_name = @schema AND table_name = @table",
+            transaction.Connection, transaction);
+        command.Parameters.AddWithValue("schema", target.Schema);
+        command.Parameters.AddWithValue("table", target.Table);
+        await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
     internal static void ValidateAppend(Facts? facts, int storageSrid, double? coordinateEpoch)
     {
         if (facts is null)

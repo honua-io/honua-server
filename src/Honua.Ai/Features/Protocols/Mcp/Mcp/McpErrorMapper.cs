@@ -197,6 +197,13 @@ internal static class McpErrorMapper
 
         RasterRenderingUnavailableException or SourceSchemaDriftException => MapFailedPrecondition(ex),
 
+        DataConnectionInactiveException => new McpJsonRpcError
+        {
+            Code = JsonRpcServerError,
+            Message = DataConnectionInactiveException.ClientMessage,
+            Data = new McpErrorData { Code = Codes.FailedPrecondition }
+        },
+
         // Must run before InvalidOperationException because transient database failures
         // can arrive wrapped in an InvalidOperationException from data/pool layers.
         _ when ExceptionMapper.IsRetryableServiceUnavailable(ex) => MapRetryableServiceUnavailable(ex),

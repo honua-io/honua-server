@@ -5,6 +5,7 @@ using System.Runtime.CompilerServices;
 using Honua.Core.Features.FileImport.Domain;
 using Honua.Core.Features.FileImport.Services;
 using Honua.Core.Features.Import.Domain;
+using Honua.Core.Queries.Filters;
 using Honua.Db.Postgres.Features.Infrastructure;
 using Microsoft.Extensions.Logging;
 using NetTopologySuite.Features;
@@ -65,6 +66,36 @@ internal sealed partial class StreamingFileImportService
         await using var drop = new NpgsqlCommand(sql, connection, transaction);
         await drop.ExecuteNonQueryAsync(cancellationToken);
         // Callers clean up with CancellationToken.None; never abandon a half-finished discard.
+        await transaction.CommitAsync(CancellationToken.None);
+    }
+
+    private sealed record CreatedTarget(string Schema, string Table, ImportedDatasetSpatialMetadata.Identity Identity);
+
+    // An append or upsert that created its target and then failed leaves nothing behind: the table and its
+    // spatial facts are dropped together, but only while the name still holds the relation this import created.
+    private async Task DiscardCreatedTargetAsync(
+        NpgsqlConnection connection, CreatedTarget target, CancellationToken cancellationToken)
+    {
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        if (!await ImportTableOwnership.AssertOwnedAsync(connection, target.Schema, target.Table, cancellationToken))
+        {
+            return;
+        }
+
+        var qualifiedTable = $"{SqlIdentifier.QuoteIdentifier(target.Schema)}.{SqlIdentifier.QuoteIdentifier(target.Table)}";
+        await using (var relation = new NpgsqlCommand("SELECT to_regclass(@relation)::oid", connection, transaction))
+        {
+            relation.Parameters.AddWithValue("relation", qualifiedTable);
+            if (await relation.ExecuteScalarAsync(cancellationToken) is not uint oid || oid != target.Identity.RelationOid)
+            {
+                return;
+            }
+        }
+
+        await using var drop = new NpgsqlCommand($"DROP TABLE {qualifiedTable}", connection, transaction);
+        await drop.ExecuteNonQueryAsync(cancellationToken);
+        await ImportedDatasetSpatialMetadata.DeleteAsync(
+            transaction, (_schemaConfiguration.MetadataSchema, target.Schema, target.Table), cancellationToken);
         await transaction.CommitAsync(CancellationToken.None);
     }
 

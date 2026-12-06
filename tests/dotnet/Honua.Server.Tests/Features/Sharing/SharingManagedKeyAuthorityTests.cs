@@ -41,7 +41,7 @@ public sealed class SharingManagedKeyAuthorityTests : IAsyncLifetime
         string[][] grants =
         [
             ["read:allowed-service"],
-            ["write:allowed-service/1"],
+            ["write:allowed-service/1", "agent"],
             ["admin:read"],
             ["admin:read", "admin:approve"],
             ["ops:read"],
@@ -84,10 +84,42 @@ public sealed class SharingManagedKeyAuthorityTests : IAsyncLifetime
                 var validation = await issuer.ValidateAsync(token!, new PortalTokenBinding(Referer, null), CancellationToken.None);
                 Assert.NotNull(validation);
                 Assert.True(validation.Principal.IsInRole("admin"));
+                Assert.Equal("full-admin-control", validation.Principal.Identity?.Name);
                 await issuer.RevokeAsync(token!, CancellationToken.None);
             }
             await store.RevokeAsync(key.Record.Id, CancellationToken.None);
         }
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /sharing/rest/generateToken")]
+    public async Task GenerateToken_LayerWriteKey_ExchangesForTokenScopedToItsLayers()
+    {
+        var store = _fixture.Services.GetRequiredService<IAdminApiKeyStore>();
+        var issuer = _fixture.Services.GetRequiredService<IPortalTokenIssuer>();
+        using var client = _fixture.CreateClient();
+        var key = await store.CreateAsync("parcel-editor", ["write:allowed-service/1"],
+            DateTimeOffset.UtcNow.AddMinutes(5), "test", CancellationToken.None);
+
+        using var response = await ExchangeAsync(client, "desktop-user", key.Key);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var token = body.RootElement.GetProperty("token").GetString()!;
+        var validation = await issuer.ValidateAsync(token, new PortalTokenBinding(Referer, null), CancellationToken.None);
+        Assert.NotNull(validation);
+        var principal = validation.Principal;
+        Assert.Equal("parcel-editor", principal.Identity?.Name);
+        Assert.Equal(key.Record.Id.ToString("D"), ServiceDataEditorAuthorization.ResolveBareOwnerSubject(principal));
+        Assert.False(principal.IsInRole("admin"));
+        Assert.True(LayerScopedWriteKey.IsScopedWritePrincipal(principal));
+        Assert.True(LayerScopedWriteKey.AllowsWrite(principal, "allowed-service", "1"));
+        Assert.False(LayerScopedWriteKey.AllowsWrite(principal, "allowed-service", "2"));
+        Assert.False(LayerScopedWriteKey.AllowsWrite(principal, "other-service", "1"));
+        Assert.Equal(key.Record.Id, validation.SourceApiKeyId);
+
+        await store.RevokeAsync(key.Record.Id, CancellationToken.None);
+        Assert.Null(await issuer.ValidateAsync(token, new PortalTokenBinding(Referer, null), CancellationToken.None));
     }
 
     [IntegrationTest]

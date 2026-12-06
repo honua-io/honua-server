@@ -108,6 +108,11 @@ internal sealed class LayerMetadataResponse
     // Deprecated wire alias of ServiceLayerIndex; published clients still read layerId.
     public int LayerId => ServiceLayerIndex;
 
+    public string? ServiceName { get; init; }
+
+    // The storage layer id names this layer where no service is given, as in tile operations.
+    public int? StorageLayerId { get; init; }
+
     public required string LayerName { get; init; }
 
     public string? License { get; init; }

@@ -256,6 +256,24 @@ public sealed class ApiKeyRequestRestrictionsTests
             .Should().BeNull("a portal token would not carry the key's restrictions");
     }
 
+    [UnitTest]
+    public async Task ManagedKeyExchange_LayerWriteKey_KeepsItsGrantsUnlessRestricted()
+    {
+        var store = new InMemoryAdminApiKeyStore();
+        var open = await store.CreateAsync("open", ["write:parcels/0", "read:parcels"], null, "test", CancellationToken.None);
+        var restricted = await store.CreateAsync("restricted", ["write:parcels/0"], null, "test",
+            new AdminApiKeyRestrictions(["https://app.example.com"], null), CancellationToken.None);
+
+        var authority = ManagedKeyExchangeAuthority.ResolveTokenAuthority(open.Record);
+        authority.Should().NotBeNull();
+        authority!.Roles.Should().Equal(LayerScopedWriteKey.Role);
+        authority.Permissions.Should().Equal("write:parcels/0", "read:parcels");
+        ManagedKeyExchangeAuthority.ResolveTokenAuthority(restricted.Record)
+            .Should().BeNull("a portal token would not carry the key's restrictions");
+        ManagedKeyExchangeAuthority.ResolveTokenRoles(open.Record)
+            .Should().BeNull("client-credentials tokens still carry roles only");
+    }
+
     [UnitTheory]
     [InlineData("agent")]
     [InlineData("Agent")]
