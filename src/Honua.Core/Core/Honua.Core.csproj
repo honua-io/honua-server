@@ -59,6 +59,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="Honua.Core.Tests" />
+    <InternalsVisibleTo Include="Honua.Hosting.UnitTests" />
     <InternalsVisibleTo Include="Honua.ServiceDefaults" />
     <InternalsVisibleTo Include="Honua.Geometry" />
     <InternalsVisibleTo Include="Honua.Io" />
