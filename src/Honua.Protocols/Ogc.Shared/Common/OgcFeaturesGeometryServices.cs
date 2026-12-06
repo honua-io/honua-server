@@ -328,31 +328,34 @@ internal sealed partial class OgcFeaturesGeometryServices
         AxisOrder axisOrder,
         int precision)
     {
-        var ordinates = new List<double>(4);
-        foreach (var ordinate in positionElement.EnumerateArray())
+        var ordinates = positionElement.EnumerateArray();
+        writer.WriteStartArray();
+        if (axisOrder == AxisOrder.NorthEast && ReadNextOrdinate(ref ordinates, precision) is double first)
         {
-            if (ordinate.ValueKind != JsonValueKind.Number)
+            if (ReadNextOrdinate(ref ordinates, precision) is double second)
             {
-                continue;
+                writer.WriteNumberValue(second);
             }
-
-            ordinates.Add(Math.Round(ordinate.GetDouble(), precision, MidpointRounding.AwayFromZero));
+            writer.WriteNumberValue(first);
         }
 
-        writer.WriteStartArray();
-        for (var i = 0; i < ordinates.Count; i++)
+        while (ReadNextOrdinate(ref ordinates, precision) is double value)
         {
-            var sourceIndex = axisOrder == AxisOrder.NorthEast && ordinates.Count >= 2
-                ? i switch
-                {
-                    0 => 1,
-                    1 => 0,
-                    _ => i
-                }
-                : i;
-            writer.WriteNumberValue(ordinates[sourceIndex]);
+            writer.WriteNumberValue(value);
         }
         writer.WriteEndArray();
+    }
+
+    private static double? ReadNextOrdinate(ref JsonElement.ArrayEnumerator ordinates, int precision)
+    {
+        while (ordinates.MoveNext())
+        {
+            if (ordinates.Current.ValueKind == JsonValueKind.Number)
+            {
+                return Math.Round(ordinates.Current.GetDouble(), precision, MidpointRounding.AwayFromZero);
+            }
+        }
+        return null;
     }
 
     private SimpleGeoJsonGeometry ConvertGeometryToSimpleGeometry(Geometry geometry, AxisOrder axisOrder)

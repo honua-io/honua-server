@@ -15,11 +15,50 @@ using Honua.TestKit.Attributes;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using NetTopologySuite.IO;
+using Xunit.Abstractions;
 
 namespace Honua.Server.Tests.Features.Protocols.Ogc.Api.Features;
 
-public sealed class OgcFeaturesGeometryServicesTests
+public sealed class OgcFeaturesGeometryServicesTests(ITestOutputHelper output)
 {
+    [UnitTheory]
+    [InlineData(AxisOrder.EastNorth, "[[1.13,-3.38,3,4,5],[6,7,8,9,10]]")]
+    [InlineData(AxisOrder.NorthEast, "[[-3.38,1.13,3,4,5],[7,6,8,9,10]]")]
+    public void ConvertGeoJsonToSimpleGeometry_RoundsAndPreservesAdditionalOrdinates(AxisOrder axisOrder, string expected)
+    {
+        var sut = CreateSut(new LimitsOptions { Geometry = new GeometryLimits { MaxCoordinatePrecision = 2 } });
+        var geometry = sut.ConvertGeoJsonToSimpleGeometry(
+            """{"type":"LineString","coordinates":[[1.125,-3.375,3,4,5],[6,7,8,9,10]]}""", axisOrder);
+
+        geometry.Should().NotBeNull();
+        geometry!.CoordinatesJson.Should().Be(expected);
+    }
+
+    [UnitTest]
+    public void ConvertGeoJsonToSimpleGeometry_LargeLineStaysWithinAllocationBudget()
+    {
+        const int vertices = 10_000;
+        const int iterations = 10;
+        var line = """{"type":"LineString","coordinates":[""" +
+            string.Join(",", Enumerable.Range(0, vertices).Select(i => i % 2 == 0 ? "[12.125,34.375]" : "[12.5,34.5]")) + "]}";
+        var sut = CreateSut();
+        for (var warmup = 0; warmup < 3; warmup++)
+        {
+            sut.ConvertGeoJsonToSimpleGeometry(line, AxisOrder.NorthEast).Should().NotBeNull();
+        }
+
+        var start = GC.GetAllocatedBytesForCurrentThread();
+        for (var iteration = 0; iteration < iterations; iteration++)
+        {
+            GC.KeepAlive(sut.ConvertGeoJsonToSimpleGeometry(line, AxisOrder.NorthEast));
+        }
+
+        var allocated = (GC.GetAllocatedBytesForCurrentThread() - start) / iterations;
+        output.WriteLine($"Encoded line of {vertices} vertices: {allocated} bytes/conversion");
+        // Allocating an ordinate list for each vertex used 1.71 MB for this line.
+        allocated.Should().BeLessThan(1_300_000, "writing a position should avoid allocating an ordinate list");
+    }
+
     [global::Xunit.Trait("Tier", "Fast")]
     [Fact]
     public void ConvertGeoJsonToSimpleGeometry_WithNorthEastAxis_SwapsCoordinates()
