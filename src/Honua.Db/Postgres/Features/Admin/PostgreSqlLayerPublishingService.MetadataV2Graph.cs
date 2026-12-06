@@ -355,7 +355,26 @@ internal sealed partial class PostgreSqlLayerPublishingService
         };
     }
 
-    internal sealed record LayerLifecycleChange(HashSet<int> LayerIds, bool Enabled, LayerStorageScope StorageScope);
+    internal sealed record LayerLifecycleChange(HashSet<int> LayerIds, bool Enabled, LayerStorageScope? StorageScope)
+    {
+        public string? ServiceName { get; init; }
+    }
+
+    private async Task<MetadataV2GraphMutation?> ApplyLayerLifecycleAsync(
+        NpgsqlTransaction transaction,
+        LayerLifecycleChange change,
+        CancellationToken cancellationToken)
+    {
+        var sharedMetadataTransaction = await TryResolveSharedMetadataTransactionAsync(transaction, cancellationToken)
+            .ConfigureAwait(false);
+        var metadataMutation = await UpdateLayerLifecycleMetadataV2Async(change, sharedMetadataTransaction, cancellationToken)
+            .ConfigureAwait(false);
+        var graph = metadataMutation?.PersistedGraph
+                    ?? (await LoadCurrentOrEmptyGraphAsync(sharedMetadataTransaction, cancellationToken).ConfigureAwait(false)).Graph;
+        await WriteLayersEnabledFromGraphAsync(new LayerEnabledWrite(transaction, change, graph), cancellationToken)
+            .ConfigureAwait(false);
+        return metadataMutation;
+    }
 
     private Task<MetadataV2GraphMutation?> UpdateLayerLifecycleMetadataV2Async(
         LayerLifecycleChange change,
@@ -371,20 +390,15 @@ internal sealed partial class PostgreSqlLayerPublishingService
         NpgsqlTransaction? sharedMetadataTransaction,
         CancellationToken cancellationToken)
     {
-        var (layerIds, enabled, storageScope) = change;
-        if (layerIds.Count == 0)
+        if (change.LayerIds.Count == 0)
         {
             return null;
         }
 
         var (graph, expectedEtag) = await LoadCurrentOrEmptyGraphAsync(sharedMetadataTransaction, cancellationToken)
             .ConfigureAwait(false);
-        ValidateTenantAccess(graph, serviceName: null, layerIds, _tenantContext?.TenantId, storageScope);
-        var updatedGraph = BuildLayerEnabledMetadataV2Graph(
-            graph,
-            layerIds,
-            enabled,
-            DateTimeOffset.UtcNow, storageScope);
+        ValidateTenantAccess(graph, serviceName: null, change.LayerIds, _tenantContext?.TenantId, change.StorageScope);
+        var updatedGraph = BuildLayerEnabledMetadataV2Graph(graph, change, DateTimeOffset.UtcNow);
         if (ReferenceEquals(updatedGraph, graph))
         {
             return null;
@@ -539,19 +553,6 @@ internal sealed partial class PostgreSqlLayerPublishingService
         }
 
         var readyStatus = LayerReadyStatus(enabled, now);
-        binding = binding with { Status = WithReadyStatus(binding.Status, readyStatus) };
-        var storageBindings = UpsertById(
-            graph.StorageBindings,
-            binding,
-            static item => item.Metadata.Id);
-        resource = resource with
-        {
-            Status = WithReadyStatus(resource.Status, readyStatus with
-            {
-                Lifecycle = DeriveResourceLifecycleFromBindings(storageBindings, resource.Metadata.Id)
-            }),
-        };
-
         var service = ResolveUniquePublishedFeatureService(graph, serviceName, layerId);
         service ??= BuildPublishedService(graph, serviceName, srid, now);
         var existingFeaturePublication = graph.Publications.FirstOrDefault(publication =>
@@ -596,21 +597,37 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 .Distinct(StringComparer.Ordinal)
                 .ToArray()
         };
-        var synchronizedPublications = graph.Publications
-            .Select(publication =>
+        var resourcesById = graph.Resources.ToDictionary(item => item.Metadata.Id, StringComparer.Ordinal);
+        var targetServiceId = service.Metadata.Id;
+        var bindingId = binding.Metadata.Id;
+        var publications = UpsertPublication(
+            graph.Publications
+                .Select(publication =>
+                    string.Equals(publication.ServiceId, targetServiceId, StringComparison.Ordinal) &&
+                    string.Equals(ResolvePublicationBindingId(publication, resourcesById), bindingId, StringComparison.Ordinal)
+                        ? publication with { Status = WithReadyStatus(publication.Status, readyStatus) }
+                        : publication)
+                .ToArray(),
+            featurePublication);
+        binding = binding with
+        {
+            Status = WithReadyStatus(binding.Status, readyStatus with
             {
-                var publicationBindingId = publication.StorageBindingId;
-                if (publicationBindingId is null &&
-                    string.Equals(publication.ResourceId, resource.Metadata.Id, StringComparison.Ordinal))
-                {
-                    publicationBindingId = resource.PrimaryStorageBindingId;
-                }
-
-                return string.Equals(publicationBindingId, binding.Metadata.Id, StringComparison.Ordinal)
-                    ? publication with { Status = WithReadyStatus(publication.Status, readyStatus) }
-                    : publication;
+                Lifecycle = DeriveBindingLifecycleFromPublications(publications, bindingId, resourcesById)
+                            ?? readyStatus.Lifecycle
             })
-            .ToArray();
+        };
+        var storageBindings = UpsertById(
+            graph.StorageBindings,
+            binding,
+            static item => item.Metadata.Id);
+        resource = resource with
+        {
+            Status = WithReadyStatus(resource.Status, readyStatus with
+            {
+                Lifecycle = DeriveResourceLifecycleFromBindings(storageBindings, resource.Metadata.Id)
+            }),
+        };
 
         return graph with
         {
@@ -619,7 +636,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
             Services = UpsertById(graph.Services, service, static item => item.Metadata.Id),
             Resources = UpsertById(graph.Resources, resource, static item => item.Metadata.Id),
             StorageBindings = storageBindings,
-            Publications = UpsertPublication(synchronizedPublications, featurePublication)
+            Publications = publications
         };
     }
 
@@ -628,9 +645,19 @@ internal sealed partial class PostgreSqlLayerPublishingService
         HashSet<int> layerIds,
         bool enabled,
         DateTimeOffset now, LayerStorageScope? storageScope = null)
+        => BuildLayerEnabledMetadataV2Graph(graph, new LayerLifecycleChange(layerIds, enabled, storageScope), now);
+
+    // A service-scoped change retires or restores only that service's publications; the binding
+    // and resource stay live while any other service still publishes them.
+    internal static MetadataV2Graph BuildLayerEnabledMetadataV2Graph(
+        MetadataV2Graph graph,
+        LayerLifecycleChange change,
+        DateTimeOffset now)
     {
         var affectedBindingIds = graph.StorageBindings
-            .Where(binding => binding.StorageLayerId is { } storageLayerId && layerIds.Contains(storageLayerId) && BindingMatchesStorageScope(binding, storageScope))
+            .Where(binding => binding.StorageLayerId is { } storageLayerId &&
+                              change.LayerIds.Contains(storageLayerId) &&
+                              BindingMatchesStorageScope(binding, change.StorageScope))
             .Select(binding => binding.Metadata.Id)
             .ToHashSet(StringComparer.Ordinal);
         if (affectedBindingIds.Count == 0)
@@ -638,63 +665,58 @@ internal sealed partial class PostgreSqlLayerPublishingService
             return graph;
         }
 
-        var readyStatus = LayerReadyStatus(enabled, now);
-        var changed = false;
-        var storageBindings = graph.StorageBindings
-            .Select(binding =>
+        var targetServiceIds = change.ServiceName is null
+            ? null
+            : ResolveServiceIdsByName(graph, change.ServiceName);
+        var readyStatus = LayerReadyStatus(change.Enabled, now);
+        var resourcesById = graph.Resources.ToDictionary(resource => resource.Metadata.Id, StringComparer.Ordinal);
+        var publicationChanged = false;
+        var publications = graph.Publications
+            .Select(publication =>
             {
-                if (!affectedBindingIds.Contains(binding.Metadata.Id))
+                var storageBindingId = ResolvePublicationBindingId(publication, resourcesById);
+                if (storageBindingId is null || !affectedBindingIds.Contains(storageBindingId) ||
+                    targetServiceIds?.Contains(publication.ServiceId) == false)
                 {
-                    return binding;
+                    return publication;
                 }
 
-                changed = true;
-                return binding with { Status = WithReadyStatus(binding.Status, readyStatus) };
+                publicationChanged = true;
+                return publication with { Status = WithReadyStatus(publication.Status, readyStatus) };
             })
+            .ToArray();
+        if (targetServiceIds is not null && !publicationChanged)
+        {
+            return graph;
+        }
+
+        var storageBindings = graph.StorageBindings
+            .Select(binding => affectedBindingIds.Contains(binding.Metadata.Id)
+                ? binding with
+                {
+                    Status = WithReadyStatus(binding.Status, readyStatus with
+                    {
+                        Lifecycle = DeriveBindingLifecycleFromPublications(
+                            publications, binding.Metadata.Id, resourcesById) ?? readyStatus.Lifecycle
+                    })
+                }
+                : binding)
             .ToArray();
         var affectedResourceIds = storageBindings
             .Where(binding => affectedBindingIds.Contains(binding.Metadata.Id))
             .Select(binding => binding.ResourceId)
             .ToHashSet(StringComparer.Ordinal);
         var resources = graph.Resources
-            .Select(resource =>
-            {
-                if (!affectedResourceIds.Contains(resource.Metadata.Id))
+            .Select(resource => affectedResourceIds.Contains(resource.Metadata.Id)
+                ? resource with
                 {
-                    return resource;
+                    Status = WithReadyStatus(resource.Status, readyStatus with
+                    {
+                        Lifecycle = DeriveResourceLifecycleFromBindings(storageBindings, resource.Metadata.Id)
+                    })
                 }
-
-                changed = true;
-                var resourceLifecycle = DeriveResourceLifecycleFromBindings(
-                    storageBindings,
-                    resource.Metadata.Id);
-                return resource with { Status = WithReadyStatus(resource.Status, readyStatus with { Lifecycle = resourceLifecycle }) };
-            })
+                : resource)
             .ToArray();
-        var resourcesById = graph.Resources.ToDictionary(resource => resource.Metadata.Id, StringComparer.Ordinal);
-        var publications = graph.Publications
-            .Select(publication =>
-            {
-                var storageBindingId = publication.StorageBindingId;
-                if (storageBindingId is null &&
-                    resourcesById.TryGetValue(publication.ResourceId, out var resource))
-                {
-                    storageBindingId = resource.PrimaryStorageBindingId;
-                }
-
-                if (storageBindingId is null || !affectedBindingIds.Contains(storageBindingId))
-                {
-                    return publication;
-                }
-
-                changed = true;
-                return publication with { Status = WithReadyStatus(publication.Status, readyStatus) };
-            })
-            .ToArray();
-        if (!changed)
-        {
-            return graph;
-        }
 
         return graph with
         {
@@ -704,6 +726,35 @@ internal sealed partial class PostgreSqlLayerPublishingService
             Resources = resources,
             Publications = publications,
         };
+    }
+
+    private static HashSet<string> ResolveServiceIdsByName(MetadataV2Graph graph, string serviceName)
+        => graph.Services
+            .Where(service =>
+                string.Equals(service.Metadata.Name, serviceName, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(service.Metadata.Id, serviceName, StringComparison.Ordinal))
+            .Select(service => service.Metadata.Id)
+            .ToHashSet(StringComparer.Ordinal);
+
+    private static string? ResolvePublicationBindingId(
+        MetadataV2Layer publication,
+        IReadOnlyDictionary<string, MetadataV2Object> resourcesById)
+        => publication.StorageBindingId ??
+           (resourcesById.TryGetValue(publication.ResourceId, out var resource)
+               ? resource.PrimaryStorageBindingId
+               : null);
+
+    private static MetadataV2LifecycleStatus? DeriveBindingLifecycleFromPublications(
+        IEnumerable<MetadataV2Layer> publications,
+        string bindingId,
+        IReadOnlyDictionary<string, MetadataV2Object> resourcesById)
+    {
+        var lifecycles = publications
+            .Where(publication => string.Equals(
+                ResolvePublicationBindingId(publication, resourcesById), bindingId, StringComparison.Ordinal))
+            .Select(publication => publication.Status.Lifecycle)
+            .ToHashSet();
+        return lifecycles.Count == 0 ? null : MostLiveLifecycle(lifecycles);
     }
 
     private static MetadataV2Service? ResolveUniquePublishedFeatureService(
@@ -1573,6 +1624,11 @@ internal sealed partial class PostgreSqlLayerPublishingService
             .Where(binding => string.Equals(binding.ResourceId, resourceId, StringComparison.Ordinal))
             .Select(binding => binding.Status.Lifecycle)
             .ToHashSet();
+        return MostLiveLifecycle(lifecycles);
+    }
+
+    private static MetadataV2LifecycleStatus MostLiveLifecycle(IReadOnlySet<MetadataV2LifecycleStatus> lifecycles)
+    {
         if (lifecycles.Contains(MetadataV2LifecycleStatus.Active))
         {
             return MetadataV2LifecycleStatus.Active;

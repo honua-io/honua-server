@@ -7,13 +7,14 @@
 // inserting honua.layer_fields, ensuring honua.services + honua.service_layers wiring,
 // resolving persisted data_connections, advancing the layer_id sequence, materializing
 // features into the canonical features table, and the small read paths that hydrate
-// PublishedLayerSummary (single-layer and by-id). Also hosts SetLayerEnabledCoreAsync and
+// PublishedLayerSummary (single-layer and by-id). Also hosts WriteLayersEnabledFromGraphAsync and
 // the CloneWithEnabled DTO helper used by the enable/disable surface. Grouped here so the
 // catalog-mutating SQL stays together and is easy to review for transactional consistency.
 
 using System.Globalization;
 using Honua.Core.Queries.Filters;
 using Honua.Core.Features.Admin.Domain;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Db.Postgres.Features.Geometry;
 using Npgsql;
 using NpgsqlTypes;
@@ -967,23 +968,39 @@ internal sealed partial class PostgreSqlLayerPublishingService
         return ReadPublishedLayer(reader, DefaultServiceName);
     }
 
-    private async Task SetLayerEnabledCoreAsync(
-        NpgsqlConnection connection,
-        NpgsqlTransaction transaction,
-        int layerId,
-        bool enabled,
+    internal sealed record LayerEnabledWrite(
+        NpgsqlTransaction Transaction, LayerLifecycleChange Change, MetadataV2Graph Graph);
+
+    // honua.layers.enabled is storage-wide: a layer stays enabled while any service still
+    // publishes it, so a per-service disable never takes the layer down elsewhere.
+    private static async Task WriteLayersEnabledFromGraphAsync(
+        LayerEnabledWrite write,
         CancellationToken cancellationToken)
     {
+        var enabledLayerIds = write.Change.LayerIds
+            .Where(layerId => IsStorageLayerLive(write.Graph, layerId, write.Change))
+            .ToArray();
+        var disabledLayerIds = write.Change.LayerIds.Except(enabledLayerIds).ToArray();
         var sql = $"""
             UPDATE {LayersTable}
-            SET enabled = @enabled
-            WHERE layer_id = @layerId;
+            SET enabled = layer_id = ANY(@enabledLayerIds)
+            WHERE layer_id = ANY(@enabledLayerIds) OR layer_id = ANY(@disabledLayerIds);
             """;
 
-        await using var command = new NpgsqlCommand(sql, connection, transaction);
-        command.Parameters.AddWithValue("@enabled", enabled);
-        command.Parameters.AddWithValue("@layerId", layerId);
-        await command.ExecuteNonQueryAsync(cancellationToken);
+        await using var command = new NpgsqlCommand(sql, write.Transaction.Connection, write.Transaction);
+        command.Parameters.AddWithValue("@enabledLayerIds", enabledLayerIds);
+        command.Parameters.AddWithValue("@disabledLayerIds", disabledLayerIds);
+        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    internal static bool IsStorageLayerLive(MetadataV2Graph graph, int layerId, LayerLifecycleChange change)
+    {
+        var bindings = graph.StorageBindings
+            .Where(binding => binding.StorageLayerId == layerId && BindingMatchesStorageScope(binding, change.StorageScope))
+            .ToArray();
+        return bindings.Length == 0
+            ? change.Enabled
+            : bindings.Any(binding => binding.Status.Lifecycle is MetadataV2LifecycleStatus.Active or MetadataV2LifecycleStatus.Deprecated);
     }
 
     private static PublishedLayerSummary CloneWithEnabled(PublishedLayerSummary layer, bool enabled)
@@ -991,6 +1008,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         return new PublishedLayerSummary
         {
             StorageLayerId = layer.StorageLayerId,
+            ServiceLayerIndex = layer.ServiceLayerIndex,
             LayerName = layer.LayerName,
             Description = layer.Description,
             Schema = layer.Schema,
@@ -1005,7 +1023,12 @@ internal sealed partial class PostgreSqlLayerPublishingService
             Attribution = layer.Attribution,
             Publisher = layer.Publisher,
             LicenseUrl = layer.LicenseUrl,
-            SourceUrl = layer.SourceUrl
+            SourceUrl = layer.SourceUrl,
+            MetadataRevision = layer.MetadataRevision,
+            StorageMode = layer.StorageMode,
+            Capabilities = layer.Capabilities,
+            Warnings = layer.Warnings,
+            InvalidGeometryCheck = layer.InvalidGeometryCheck
         };
     }
 }

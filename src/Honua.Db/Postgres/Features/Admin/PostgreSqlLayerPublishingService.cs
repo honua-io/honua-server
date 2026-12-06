@@ -747,10 +747,6 @@ internal sealed partial class PostgreSqlLayerPublishingService(
             .ConfigureAwait(false);
         await EnsureServiceLayerAsync(connection, transaction, normalizedService, layerId, cancellationToken)
             .ConfigureAwait(false);
-        await SetLayerEnabledCoreAsync(connection, transaction, layerId, enabled, cancellationToken)
-            .ConfigureAwait(false);
-        await UpdateServiceExtentAsync(connection, transaction, normalizedService, cancellationToken)
-            .ConfigureAwait(false);
 
         var linkedLayer = await GetLayerSummaryAsync(connection, transaction, layerId, normalizedService, cancellationToken)
             .ConfigureAwait(false);
@@ -758,9 +754,17 @@ internal sealed partial class PostgreSqlLayerPublishingService(
         MetadataV2GraphMutation? metadataMutation = null;
         if (linkedLayer is not null)
         {
+            linkedLayer = CloneWithEnabled(linkedLayer, enabled);
             metadataMutation = await UpsertLinkedLayerMetadataV2Async(
                     new LinkedLayerChange(normalizedService, linkedLayer, storageScope),
                     sharedMetadataTransaction,
+                    cancellationToken)
+                .ConfigureAwait(false);
+            await WriteLayersEnabledFromGraphAsync(
+                    new LayerEnabledWrite(
+                        transaction,
+                        new LayerLifecycleChange([layerId], enabled, storageScope),
+                        metadataMutation.PersistedGraph),
                     cancellationToken)
                 .ConfigureAwait(false);
             linkedLayer = HydrateSourceGovernance(
@@ -768,6 +772,9 @@ internal sealed partial class PostgreSqlLayerPublishingService(
                 metadataMutation.PersistedGraph,
                 normalizedService, storageScope);
         }
+
+        await UpdateServiceExtentAsync(connection, transaction, normalizedService, cancellationToken)
+            .ConfigureAwait(false);
 
         await FeatureDataAccess.CommitEditTransactionAsync(transaction, cancellationToken).ConfigureAwait(false);
         await NotifyMetadataTransactionCommittedAsync(metadataMutation, cancellationToken).ConfigureAwait(false);
@@ -988,18 +995,14 @@ internal sealed partial class PostgreSqlLayerPublishingService(
         layer = hydratedLayers[0];
 
         await ValidateTenantAccessAsync(normalizedService, new HashSet<int> { layerId }, storageScope, cancellationToken).ConfigureAwait(false);
-        await SetLayerEnabledCoreAsync(connection, transaction, layerId, enabled, cancellationToken)
+        var metadataMutation = await ApplyLayerLifecycleAsync(
+                transaction,
+                new LayerLifecycleChange([layerId], enabled, storageScope) { ServiceName = normalizedService },
+                cancellationToken)
             .ConfigureAwait(false);
         layer = CloneWithEnabled(layer, enabled);
 
         await UpdateServiceExtentAsync(connection, transaction, normalizedService, cancellationToken);
-        var sharedMetadataTransaction = await TryResolveSharedMetadataTransactionAsync(transaction, cancellationToken)
-            .ConfigureAwait(false);
-        var metadataMutation = await UpdateLayerLifecycleMetadataV2Async(
-                new LayerLifecycleChange([layerId], enabled, storageScope),
-                sharedMetadataTransaction,
-                cancellationToken)
-            .ConfigureAwait(false);
         await FeatureDataAccess.CommitEditTransactionAsync(transaction, cancellationToken).ConfigureAwait(false);
         await NotifyMetadataTransactionCommittedAsync(metadataMutation, cancellationToken).ConfigureAwait(false);
         return layer;
@@ -1039,20 +1042,11 @@ internal sealed partial class PostgreSqlLayerPublishingService(
 
         await ValidateTenantAccessAsync(normalizedService, layerIds.ToHashSet(), storageScope, cancellationToken).ConfigureAwait(false);
 
-        var updateSql = $"""
-            UPDATE {LayersTable}
-            SET enabled = @enabled
-            WHERE layer_id IN (
-                SELECT layer_id
-                FROM {ServiceLayersTable}
-                WHERE service_name = @serviceName
-            );
-            """;
-
-        await using var updateCommand = new NpgsqlCommand(updateSql, connection, transaction);
-        updateCommand.Parameters.AddWithValue("@enabled", enabled);
-        updateCommand.Parameters.AddWithValue("@serviceName", normalizedService);
-        await updateCommand.ExecuteNonQueryAsync(cancellationToken);
+        var metadataMutation = await ApplyLayerLifecycleAsync(
+                transaction,
+                new LayerLifecycleChange(layerIds.ToHashSet(), enabled, storageScope) { ServiceName = normalizedService },
+                cancellationToken)
+            .ConfigureAwait(false);
 
         await UpdateServiceExtentAsync(connection, transaction, normalizedService, cancellationToken);
         var layers = await ReadPublishedLayersAsync(
@@ -1060,15 +1054,10 @@ internal sealed partial class PostgreSqlLayerPublishingService(
                     new ConnectionLayerScope(normalizedService, null, ManagedDataConnection.Id)),
                 cancellationToken)
             .ConfigureAwait(false);
-        var hydratedLayers = await HydrateSourceGovernanceAsync(layers, normalizedService, storageScope, cancellationToken)
-            .ConfigureAwait(false);
-        var sharedMetadataTransaction = await TryResolveSharedMetadataTransactionAsync(transaction, cancellationToken)
-            .ConfigureAwait(false);
-        var metadataMutation = await UpdateLayerLifecycleMetadataV2Async(
-                new LayerLifecycleChange(layerIds.ToHashSet(), enabled, storageScope),
-                sharedMetadataTransaction,
-                cancellationToken)
-            .ConfigureAwait(false);
+        var hydratedLayers = (await HydrateSourceGovernanceAsync(layers, normalizedService, storageScope, cancellationToken)
+                .ConfigureAwait(false))
+            .Select(layer => CloneWithEnabled(layer, enabled))
+            .ToArray();
         await FeatureDataAccess.CommitEditTransactionAsync(transaction, cancellationToken).ConfigureAwait(false);
         await NotifyMetadataTransactionCommittedAsync(metadataMutation, cancellationToken).ConfigureAwait(false);
         return hydratedLayers;

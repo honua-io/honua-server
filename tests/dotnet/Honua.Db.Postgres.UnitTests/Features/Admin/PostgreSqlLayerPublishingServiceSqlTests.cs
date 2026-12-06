@@ -1614,7 +1614,7 @@ public sealed partial class PostgreSqlLayerPublishingServiceSqlTests
 
     [global::Xunit.Trait("Tier", "Fast")]
     [Fact]
-    public void BuildLinkedLayerMetadataV2Graph_ReactivatesPublicationsAcrossServices()
+    public void BuildLinkedLayerMetadataV2Graph_ReactivatesOnlyTheTargetServicePublication()
     {
         var retiredStatus = new MetadataV2Status
         {
@@ -1681,12 +1681,14 @@ public sealed partial class PostgreSqlLayerPublishingServiceSqlTests
 
         updated.Resources.Should().ContainSingle().Which.Status.Lifecycle
             .Should().Be(MetadataV2LifecycleStatus.Active);
+        updated.StorageBindings.Should().ContainSingle().Which.Status.Lifecycle
+            .Should().Be(MetadataV2LifecycleStatus.Active);
         updated.Publications.Should().HaveCount(2);
-        updated.Publications.Should().AllSatisfy(publication =>
-        {
-            publication.Status.Lifecycle.Should().Be(MetadataV2LifecycleStatus.Active);
-            publication.Status.ObservedAt.Should().Be(enabledAt);
-        });
+        var beta = updated.Publications.Single(publication => publication.Metadata.Id == "pub-beta");
+        beta.Status.Lifecycle.Should().Be(MetadataV2LifecycleStatus.Active);
+        beta.Status.ObservedAt.Should().Be(enabledAt);
+        updated.Publications.Single(publication => publication.Metadata.Id == "pub-alpha")
+            .Status.Lifecycle.Should().Be(MetadataV2LifecycleStatus.Retired);
     }
 
     [global::Xunit.Trait("Tier", "Fast")]
