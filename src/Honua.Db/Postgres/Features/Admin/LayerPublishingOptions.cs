@@ -13,6 +13,15 @@ internal sealed class LayerPublishingOptions
 
     public int MaterializationTimeoutSeconds { get; set; } = DefaultMaterializationTimeoutSeconds;
 
+    // Background publishes measured about 100 µs per row on a 2 vCPU PostGIS; the budget allows twice that.
+    public const int AsyncMaterializationMicrosecondsPerRow = 200;
+
+    public const int DefaultAsyncMaterializationTimeoutCeilingSeconds = 14_400;
+
+    public const int MaximumAsyncMaterializationTimeoutCeilingSeconds = 43_200;
+
+    public int AsyncMaterializationTimeoutCeilingSeconds { get; set; } = DefaultAsyncMaterializationTimeoutCeilingSeconds;
+
     public const int DefaultAsyncPublishRowThreshold = 10_000;
 
     public const int DefaultMaterializationBatchSize = 5_000;
@@ -31,6 +40,20 @@ internal sealed class LayerPublishingOptions
 
     internal static bool IsValidMaterializationTimeout(int seconds)
         => seconds is >= 1 and <= MaximumMaterializationTimeoutSeconds;
+
+    internal static bool IsValidAsyncMaterializationTimeoutCeiling(int seconds)
+        => seconds is >= 1 and <= MaximumAsyncMaterializationTimeoutCeilingSeconds;
+
+    // Never below the fixed budget, never above the ceiling unless the fixed budget is higher.
+    internal int GetAsyncMaterializationTimeoutSeconds(long rowCount)
+    {
+        var fixedBudget = GetValidatedMaterializationTimeoutSeconds();
+        ArgumentOutOfRangeException.ThrowIfLessThan(AsyncMaterializationTimeoutCeilingSeconds, 1);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(
+            AsyncMaterializationTimeoutCeilingSeconds, MaximumAsyncMaterializationTimeoutCeilingSeconds);
+        var scaled = Math.Ceiling(Math.Max(rowCount, 0) * (AsyncMaterializationMicrosecondsPerRow / 1_000_000d));
+        return (int)Math.Max(fixedBudget, Math.Min(scaled, AsyncMaterializationTimeoutCeilingSeconds));
+    }
 
     internal static bool IsValidAsyncPublishRowThreshold(int threshold) => threshold >= 0;
 

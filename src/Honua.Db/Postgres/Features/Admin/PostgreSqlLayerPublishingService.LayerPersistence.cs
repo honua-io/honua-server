@@ -589,9 +589,9 @@ internal sealed partial class PostgreSqlLayerPublishingService
         Func<CancellationToken, int, Task<T>> action,
         CancellationToken cancellationToken)
     {
-        var commandTimeout = _materializationTimeoutSeconds + SnapshotCommandTimeoutGraceSeconds;
+        var commandTimeout = MaterializationTimeoutSeconds + SnapshotCommandTimeoutGraceSeconds;
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        budget.CancelAfter(TimeSpan.FromSeconds(_materializationTimeoutSeconds));
+        budget.CancelAfter(TimeSpan.FromSeconds(MaterializationTimeoutSeconds));
         try
         {
             await using var serverTimeout = new NpgsqlCommand(
@@ -607,13 +607,15 @@ internal sealed partial class PostgreSqlLayerPublishingService
         catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested && budget.IsCancellationRequested)
         {
             throw new TimeoutException(
-                $"Layer snapshot materialization exceeded its {_materializationTimeoutSeconds}-second budget "
+                $"Layer snapshot materialization exceeded its {MaterializationTimeoutSeconds}-second budget "
                 + $"({LayerPublishingOptions.SectionName}:MaterializationTimeoutSeconds). The publication transaction "
                 + "rolls back; the source table is retained.", exception);
         }
     }
 
     internal const int SnapshotCommandTimeoutGraceSeconds = 30;
+
+    private int MaterializationTimeoutSeconds => LayerMaterializationBudget.CurrentSeconds ?? _materializationTimeoutSeconds;
 
     internal async Task<object?> ExecuteSnapshotCommandAsync(NpgsqlCommand command, CancellationToken cancellationToken)
     {
@@ -625,9 +627,9 @@ internal sealed partial class PostgreSqlLayerPublishingService
         // The wall-clock budget below is the bound. The driver's read timeout is only a backstop,
         // set past the budget so expiry surfaces as a cooperative cancellation (connection stays
         // usable for the rollback) rather than a driver timeout that may break the connection.
-        command.CommandTimeout = _materializationTimeoutSeconds + SnapshotCommandTimeoutGraceSeconds;
+        command.CommandTimeout = MaterializationTimeoutSeconds + SnapshotCommandTimeoutGraceSeconds;
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        budget.CancelAfter(TimeSpan.FromSeconds(_materializationTimeoutSeconds));
+        budget.CancelAfter(TimeSpan.FromSeconds(MaterializationTimeoutSeconds));
 
         try
         {
@@ -646,7 +648,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested && budget.IsCancellationRequested)
         {
             throw new TimeoutException(
-                $"Layer snapshot materialization exceeded its {_materializationTimeoutSeconds}-second budget "
+                $"Layer snapshot materialization exceeded its {MaterializationTimeoutSeconds}-second budget "
                 + $"({LayerPublishingOptions.SectionName}:MaterializationTimeoutSeconds). The publication transaction "
                 + "rolls back; the source table is retained.", exception);
         }

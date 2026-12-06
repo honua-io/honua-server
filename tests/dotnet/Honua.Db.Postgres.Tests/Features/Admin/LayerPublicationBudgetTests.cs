@@ -41,6 +41,22 @@ public sealed class LayerPublicationBudgetTests(PostgresFixture fixture)
     }
 
     [Fact]
+    public async Task SnapshotCommand_InsideAJobBudget_UsesTheJobBudgetOverTheFixedOne()
+    {
+        await using var connection = await fixture.GetConnectionAsync();
+        await using var transaction = await connection.BeginTransactionAsync();
+        await using var command = new NpgsqlCommand("SELECT 7 FROM pg_sleep(1.2)", connection, transaction);
+
+        using (Honua.Core.Features.Admin.Domain.LayerMaterializationBudget.Begin(5))
+        {
+            var result = await CreateService(1).ExecuteSnapshotCommandAsync(command, CancellationToken.None);
+            result.Should().Be(7);
+        }
+
+        command.CommandTimeout.Should().Be(5 + PostgreSqlLayerPublishingService.SnapshotCommandTimeoutGraceSeconds);
+    }
+
+    [Fact]
     public async Task SnapshotCommand_OverridesServerTimeoutOnlyWithinPublicationTransaction()
     {
         await using var connection = await fixture.GetConnectionAsync();
