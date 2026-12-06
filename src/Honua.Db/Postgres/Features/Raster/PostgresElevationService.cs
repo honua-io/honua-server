@@ -108,6 +108,13 @@ internal sealed partial class PostgresElevationService : IElevationService
         };
     }
 
+    // One raster reads only the blocks around its reprojected sample points (sample_extent). A
+    // mosaic assembles whole rasters: its union takes pixel type and alignment from every raster.
+    private string ProfilePixels(long[] rasterIds)
+        => rasterIds.Length == 1
+            ? _blocks.NativeWindow("rd", "(SELECT geom FROM sample_extent)")
+            : _blocks.All("rd");
+
     public async Task<ElevationProfileResult> QueryProfileAsync(
         int layerId,
         byte[] lineWkb,
@@ -266,13 +273,15 @@ internal sealed partial class PostgresElevationService : IElevationService
             requested AS (
                 SELECT unnest(@rasterIds) AS raster_id
             ),
-            -- Every raster the line meets reads the blocks around the line and its samples.
-            sample_bounds AS (
-                SELECT ST_SetSRID(ST_Collect(parts.geom), {Wgs84Srid}) AS geom
-                FROM (SELECT geom_4326 AS geom FROM pts UNION ALL SELECT geom FROM line_4326) AS parts
+            sample_extent AS MATERIALIZED (
+                SELECT ST_Envelope(ST_Collect(ST_Transform(ST_SetSRID(pts.geom_4326, {Wgs84Srid}), ST_SRID(rd.raster)))) AS geom
+                FROM {_rasterDataTable} rd
+                CROSS JOIN pts
+                WHERE rd.layer_id = @layerId
+                  AND rd.id IN (SELECT raster_id FROM requested)
             ),
             source AS (
-                SELECT {_blocks.NativeWindow("rd", "(SELECT geom FROM sample_bounds)")} AS rast,
+                SELECT {ProfilePixels(rasterIds)} AS rast,
                        rd.id,
                        rd.created_at,
                        COALESCE(rd.acquisition_date, rd.created_at) AS effective_acquisition

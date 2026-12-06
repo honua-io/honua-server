@@ -949,15 +949,9 @@ internal sealed partial class PostgresRasterStore : IRasterStore
     // An inverted clip keeps everything outside its geometry, so it needs every block.
     private string BuildExportPixels(RasterQuery query)
     {
-        if (query.ClipRegion is not { Inverted: false } clip)
-        {
-            return _blocks.All("rd");
-        }
-
-        var clipGeometry = clip.Srid is > 0
-            ? "ST_GeomFromWKB(@clipGeom, @clipSrid)"
-            : "ST_GeomFromWKB(@clipGeom, ST_SRID(rd.raster))";
-        return _blocks.NativeWindow("rd", clipGeometry);
+        return query.ClipRegion is { Inverted: false } clip
+            ? AoiPixels(clip.Srid)
+            : _blocks.All("rd");
     }
 
     internal static string[] BuildExportCreationOptions(RasterQuery query, string formatName)

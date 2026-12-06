@@ -187,28 +187,34 @@ public sealed class PostgresRasterBlockReaderTests(PostgresFixture fixture)
     }
 
     [IntegrationTest]
-    public async Task ElevationProfile_MatchesTheWholeMosaic()
+    public async Task ElevationProfiles_MatchTheWholeRasters()
+    {
+        await AssertProfilesMatchAsync([Single], new LineString([new Coordinate(0.05, -0.05), new Coordinate(0.6, -0.4)]));
+        await AssertProfilesMatchAsync([West, East], new LineString([new Coordinate(-0.15, -0.02), new Coordinate(0.35, -0.33)]));
+    }
+
+    private async Task AssertProfilesMatchAsync(RasterSpec[] rasters, LineString line)
     {
         var schemaName = await CreateSchemaAsync();
         try
         {
-            await StoreAsync(schemaName, [West, East]);
+            await StoreAsync(schemaName, rasters);
             var elevation = new PostgresElevationService(
                 new PostgresRasterMapRendererTests.FixtureConnectionProvider(fixture.DataSource),
                 SupportedCrsRegistry(),
                 CreateStore(schemaName),
                 NullLogger<PostgresElevationService>.Instance,
                 schemaName);
-            var line = new WKBWriter().Write(new LineString([new Coordinate(-0.15, -0.02), new Coordinate(0.35, -0.33)]));
+            var lineWkb = new WKBWriter().Write(line);
             var options = new ProfileSamplingOptions { SampleCount = 300, DefaultSampleCount = 100, MaxSampleCount = 1000 };
 
             foreach (var mergeStrategy in new[] { RasterMergeStrategy.Newest, RasterMergeStrategy.Max })
             {
-                var tiled = await elevation.QueryProfileAsync(TiledLayer, line, 4326, options, mergeStrategy);
-                var whole = await elevation.QueryProfileAsync(WholeLayer, line, 4326, options, mergeStrategy);
+                var tiled = await elevation.QueryProfileAsync(TiledLayer, lineWkb, 4326, options, mergeStrategy);
+                var whole = await elevation.QueryProfileAsync(WholeLayer, lineWkb, 4326, options, mergeStrategy);
 
                 tiled.IsAllNoData.Should().BeFalse();
-                tiled.Samples.Should().Equal(whole.Samples, mergeStrategy.ToString());
+                tiled.Samples.Should().Equal(whole.Samples, $"{mergeStrategy} over {rasters.Length} rasters");
             }
         }
         finally
