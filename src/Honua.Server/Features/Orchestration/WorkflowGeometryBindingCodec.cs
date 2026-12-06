@@ -44,7 +44,7 @@ internal static class WorkflowGeometryBindingCodec
                 $"GeoJSON payload contains {geometries.Count} geometries; expected a single geometry.");
         }
 
-        return WkbExtractionResult.Success(EncodeStandardWkbBase64(geometries[0]));
+        return WkbExtractionResult.Success(EncodeWkbBase64(geometries[0]));
     }
 
     public static WkbExtractionResult ExtractWkbArray(string dataUri)
@@ -61,7 +61,7 @@ internal static class WorkflowGeometryBindingCodec
             writer.WriteStartArray();
             foreach (var geometry in geometries!)
             {
-                writer.WriteStringValue(EncodeStandardWkbBase64(geometry));
+                writer.WriteStringValue(EncodeWkbBase64(geometry));
             }
 
             writer.WriteEndArray();
@@ -109,7 +109,8 @@ internal static class WorkflowGeometryBindingCodec
             or InvalidOperationException
             or IndexOutOfRangeException
             or NotSupportedException
-            or OverflowException)
+            or OverflowException
+            or InvalidDataException)
         {
             return (null, $"GeoJSON geometry could not be decoded: {ex.Message}");
         }
@@ -208,11 +209,17 @@ internal static class WorkflowGeometryBindingCodec
             return (null, "GeoJSON payload must be an object with a string 'type' property.");
         }
 
-        var reader = GeoJsonArtifactCodec.CreateReader();
+        // Only a producer-verified frame travels into the WKB, so the downstream step's 'srid' is checked
+        // against the CRS the coordinates are really in; plain GeoJSON stays unlabelled as before.
+        var frame = FeatureArtifactSpatialReference.Read(root);
+        var reader = frame is { State: "known", Srid: { } verifiedSrid }
+            ? GeoJsonArtifactCodec.CreateReader(verifiedSrid)
+            : GeoJsonArtifactCodec.CreateProducerRowReader();
+        var featureSrids = frame?.State == "mixed" ? FeatureArtifactFeatureSrids.Read(root) : null;
         return typeElement.GetString() switch
         {
             "Feature" => WrapSingle(ReadFeatureGeometry(root, reader)),
-            "FeatureCollection" => ExtractFeatureCollection(root, reader),
+            "FeatureCollection" => ExtractFeatureCollection(root, reader, featureSrids),
             "Point" or "MultiPoint" or "LineString" or "MultiLineString"
                 or "Polygon" or "MultiPolygon" or "GeometryCollection"
                 => WrapSingle(ReadGeometryElement(root, reader)),
@@ -222,12 +229,18 @@ internal static class WorkflowGeometryBindingCodec
 
     private static (List<Geometry>? Geometries, string? Error) ExtractFeatureCollection(
         JsonElement root,
-        GeoJsonArtifactReader reader)
+        GeoJsonArtifactReader reader,
+        int[]? featureSrids)
     {
         if (!root.TryGetProperty("features", out var featuresElement)
             || featuresElement.ValueKind != JsonValueKind.Array)
         {
             return (null, "GeoJSON FeatureCollection is missing a 'features' array.");
+        }
+
+        if (featureSrids is not null && featureSrids.Length != featuresElement.GetArrayLength())
+        {
+            return (null, "GeoJSON FeatureCollection per-feature coordinate frames do not match its features.");
         }
 
         var geometries = new List<Geometry>();
@@ -237,6 +250,11 @@ internal static class WorkflowGeometryBindingCodec
             if (error is not null)
             {
                 return (null, error);
+            }
+
+            if (featureSrids is not null)
+            {
+                geometry!.SRID = featureSrids[geometries.Count];
             }
 
             geometries.Add(geometry!);
@@ -274,7 +292,7 @@ internal static class WorkflowGeometryBindingCodec
             : (geometry, null);
     }
 
-    private static string EncodeStandardWkbBase64(Geometry geometry)
+    private static string EncodeWkbBase64(Geometry geometry)
     {
         var hasZ = false;
         var hasM = false;
@@ -296,7 +314,7 @@ internal static class WorkflowGeometryBindingCodec
             }
         }
 
-        var writer = new WKBWriter(ByteOrder.LittleEndian, handleSRID: false, emitZ: hasZ, emitM: hasM);
+        var writer = new WKBWriter(ByteOrder.LittleEndian, handleSRID: geometry.SRID > 0, emitZ: hasZ, emitM: hasM);
         return Convert.ToBase64String(writer.Write(geometry));
     }
 }

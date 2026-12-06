@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Text.Json;
+using NetTopologySuite.Features;
 using NetTopologySuite.Geometries;
 
 namespace Honua.Geoprocessing.Execution;
@@ -30,6 +31,24 @@ internal sealed record FeatureArtifactSpatialReference(string State, int? Srid)
         }
 
         writer.WriteEndObject();
+    }
+
+    // For consumers that must not fail on a damaged frame: an unreadable frame is treated as unverified.
+    internal static FeatureArtifactSpatialReference? ReadOrUnknown(JsonElement root)
+    {
+        if (root.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+
+        try
+        {
+            return Read(root);
+        }
+        catch (InvalidDataException)
+        {
+            return new FeatureArtifactSpatialReference("unknown", null);
+        }
     }
 
     internal static FeatureArtifactSpatialReference? Read(JsonElement root)
@@ -76,6 +95,62 @@ internal sealed record FeatureArtifactSpatialReference(string State, int? Srid)
 
         var result = new FeatureArtifactSpatialReference(state.GetString()!, srid);
         return result.IsValid ? result : throw new InvalidDataException("The output coordinate frame is invalid.");
+    }
+}
+
+// A mixed inline artifact keeps each feature's own SRID, in feature order, the way spilled stream rows do,
+// so a consumer reads the same per-feature frames whether the artifact stayed inline or spilled.
+internal static class FeatureArtifactFeatureSrids
+{
+    internal const string MemberName = "honua:featureSrids";
+
+    internal static void Write(Utf8JsonWriter writer, IEnumerable<IFeature> features)
+    {
+        writer.WriteStartArray(MemberName);
+        foreach (var feature in features)
+        {
+            writer.WriteNumberValue(Math.Max(feature.Geometry?.SRID ?? 0, 0));
+        }
+
+        writer.WriteEndArray();
+    }
+
+    internal static int[]? Read(JsonElement root)
+    {
+        if (!root.TryGetProperty(MemberName, out var member) || member.ValueKind != JsonValueKind.Array)
+        {
+            return null;
+        }
+
+        var srids = new int[member.GetArrayLength()];
+        var index = 0;
+        foreach (var item in member.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Number || !item.TryGetInt32(out var srid) || srid < 0)
+            {
+                throw new InvalidDataException("The per-feature coordinate frames are invalid.");
+            }
+
+            srids[index++] = srid;
+        }
+
+        return srids;
+    }
+
+    internal static void Apply(FeatureCollection features, int[] featureSrids)
+    {
+        if (featureSrids.Length != features.Count)
+        {
+            throw new InvalidDataException("The per-feature coordinate frames do not match the feature count.");
+        }
+
+        for (var index = 0; index < featureSrids.Length; index++)
+        {
+            if (features[index].Geometry is { } geometry)
+            {
+                geometry.SRID = featureSrids[index];
+            }
+        }
     }
 }
 

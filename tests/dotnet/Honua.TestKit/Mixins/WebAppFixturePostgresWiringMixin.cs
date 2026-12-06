@@ -13,6 +13,7 @@ using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Queries.Filters;
 using Honua.Db.Postgres.Features.Attachments;
 using Honua.TestKit.Infrastructure;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -264,6 +265,7 @@ internal static class WebAppFixturePostgresWiringMixin
         // same accessor the connection provider uses.
         services.RemoveAll<ISchemaContext>();
         services.AddScoped<ISchemaContext>(_ => new FixtureCurrentSchemaContext(currentSchemaAccessor));
+        ShareEphemeralDataProtectionRing(services);
 
         foreach (var configure in userConfigurations)
         {
@@ -304,6 +306,7 @@ internal static class WebAppFixturePostgresWiringMixin
         // endpoints read the seeded snapshot without a migrated snapshot row being
         // present in the test database.
         WebAppFixtureMetadataV2Mixin.RegisterDefaultMetadataV2Graph(services);
+        ShareEphemeralDataProtectionRing(services);
 
         // Incremental shared-host seam: request-local service overrides are
         // selected by a per-fixture opaque header. General ConfigureServices actions
@@ -311,6 +314,21 @@ internal static class WebAppFixturePostgresWiringMixin
         // reach this registry, so unsupported registration shapes fail closed.
         services.AddSingleton<ScopedServiceOverrideRegistry>();
         services.AddSingleton<IStartupFilter, ScopedServiceOverrideStartupFilter>();
+    }
+
+    // Test hosts in one database share the configuration-document and job tables, and protected state
+    // fails closed when it cannot be read. Each host's own ephemeral ring would make the rows an earlier
+    // host wrote unreadable, so every ephemeral host in the process uses one ring. A host with managed
+    // keys or its own provider keeps it.
+    private static readonly EphemeralDataProtectionProvider SharedEphemeralRing = new();
+
+    private static void ShareEphemeralDataProtectionRing(IServiceCollection services)
+    {
+        var registered = services.LastOrDefault(descriptor => descriptor.ServiceType == typeof(IDataProtectionProvider));
+        if (registered?.ImplementationType == typeof(EphemeralDataProtectionProvider))
+        {
+            services.Replace(ServiceDescriptor.Singleton<IDataProtectionProvider>(SharedEphemeralRing));
+        }
     }
 
     private static void BindFixtureAttachmentStore(IServiceCollection services)
