@@ -75,13 +75,13 @@ internal static class StandardErrorHelpers
     // schema mismatch keeps its own status; anything else is a generic 500 with the given detail.
     internal static IResult CreateQueryFailure(HttpContext context, Exception exception, string internalErrorDetail)
         => exception is ServiceUnavailableException or MaskedFieldReferenceException or ResourceAccessDeniedException
-            or SourceSchemaDriftException
+            || ExceptionMapper.IsLayerSourceRefusal(exception)
             ? CreateFromException(context, exception)
             : CreateInternalServerError(context, internalErrorDetail);
 
-    // A retryable outage or a source schema mismatch keeps its own status and message; anything else is a generic 500.
+    // A retryable outage or a layer source refusal keeps its own status and message; anything else is a generic 500.
     internal static IResult CreateReadFailure(HttpContext context, Exception exception, string internalErrorDetail)
-        => ExceptionMapper.IsRetryableServiceUnavailable(exception) || exception is SourceSchemaDriftException
+        => ExceptionMapper.IsRetryableServiceUnavailable(exception) || ExceptionMapper.IsLayerSourceRefusal(exception)
             ? CreateFromException(context, exception)
             : CreateInternalServerError(context, internalErrorDetail);
 
