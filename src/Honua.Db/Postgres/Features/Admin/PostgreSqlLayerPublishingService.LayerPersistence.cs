@@ -973,7 +973,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
 
     // honua.layers.enabled is storage-wide: a layer stays enabled while any service still
     // publishes it, so a per-service disable never takes the layer down elsewhere.
-    private static async Task WriteLayersEnabledFromGraphAsync(
+    private async Task WriteLayersEnabledFromGraphAsync(
         LayerEnabledWrite write,
         CancellationToken cancellationToken)
     {
