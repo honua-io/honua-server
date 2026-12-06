@@ -7,6 +7,7 @@ using Honua.Core.Features.Admin.Abstractions;
 using Honua.Core.Features.Admin.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Db.Postgres.Features.Metadata;
 using Honua.Server.Features.Admin;
 using Honua.TestKit.Attributes;
 
@@ -108,6 +109,28 @@ public sealed class AdminLayerLegacyFieldConfigurationTests
         var saved = store.LastSaved!.Resources.Single().SchemaFields;
         saved.Single(field => field.Name == "name").Alias.Should().Be("Display name");
         saved.Single(field => field.Name == "notes").Alias.Should().Be("Field notes");
+    }
+
+    [UnitTest]
+    public async Task ApplyFields_FirstSaveOfV1ProjectedGraph_CarriesStoredFieldSettings()
+    {
+        var store = new RecordingGraphStore(LegacySnapshot(layerIndex: 4)) { HasPersistedGraph = false };
+        var hiddenNotes = new LayerFieldConfiguration("notes", Alias: "Notes", Domain: null, Hidden: true);
+        var fields = new RecordingFieldStore(store)
+        {
+            Existing = [new LayerFieldConfiguration("name", Alias: null, Domain: null, Hidden: false), hiddenNotes],
+        };
+
+        await AdminLayerFieldConfigurationEndpoints.ApplyUpdatedFieldConfigurationsAsync(
+            store,
+            fields,
+            4,
+            [new LayerFieldConfigurationUpdate("name", "Display name", null, null)],
+            CancellationToken.None);
+
+        var saved = store.LastSaved!.Resources.Single().SchemaFields;
+        saved.Single(field => field.Name == "name").Alias.Should().Be("Display name");
+        saved.Single(field => field.Name == "notes").Hidden.Should().BeTrue();
     }
 
     [UnitTest]
@@ -234,9 +257,14 @@ public sealed class AdminLayerLegacyFieldConfigurationTests
             LayerIndex = layerIndex,
         };
 
-    private sealed class RecordingGraphStore(MetadataV2GraphSnapshot initial) : IMetadataV2GraphStore
+    private sealed class RecordingGraphStore(MetadataV2GraphSnapshot initial) : IMetadataV2GraphStore, IMetadataV2GraphWriteBaseReader
     {
         private MetadataV2GraphSnapshot _current = initial;
+
+        public bool HasPersistedGraph { get; set; } = true;
+
+        public Task<MetadataV2GraphSnapshot?> TryGetPersistedCurrentAsync(CancellationToken cancellationToken = default)
+            => Task.FromResult(HasPersistedGraph ? _current : null);
 
         public int SaveCount { get; private set; }
 
@@ -277,6 +305,7 @@ public sealed class AdminLayerLegacyFieldConfigurationTests
             }
 
             SaveCount++;
+            HasPersistedGraph = true;
             LastSaved = graph;
             _current = new MetadataV2GraphSnapshot(graph, "etag-2", DateTimeOffset.UnixEpoch);
             return Task.FromResult(_current);

@@ -895,7 +895,7 @@ internal static partial class FeatureServerEndpoints
             var batchResponse = jsonResult.Value;
             if (!batchResponse.Success)
             {
-                var conflicted = batchResponse.UpdateResults?.Any(static r => r.Error?.Code == GeoServicesEditErrorCodes.UpdateConflict) == true;
+                var conflicted = batchResponse.UpdateResults?.Any(static r => IsCandidateChanged(r.Error?.Code)) == true;
                 if (ambient is not null)
                 {
                     return (CalculateFailure(), 0, false, conflicted);
@@ -925,6 +925,10 @@ internal static partial class FeatureServerEndpoints
                 FeatureServerJsonContext.Default.CalculateResponse,
                 contentType: "application/json");
     }
+
+    // Every calculate update targets a candidate it just read, so a missing row was deleted since that read.
+    private static bool IsCandidateChanged(int? editErrorCode)
+        => editErrorCode is GeoServicesEditErrorCodes.UpdateConflict or GeoServicesEditErrorCodes.NotFound;
 
     private static string DeriveCalculateBatchKey(string header, int batchIndex)
     {

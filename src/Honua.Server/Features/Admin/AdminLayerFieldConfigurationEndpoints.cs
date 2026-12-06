@@ -7,6 +7,7 @@ using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
 using Honua.Core.Features.Validation.Abstractions;
+using Honua.Db.Postgres.Features.Metadata;
 using Honua.Server.Features.Admin.Models;
 using Honua.Server.Features.Operations;
 using Honua.Infrastructure.Authentication;
@@ -250,10 +251,15 @@ internal static partial class AdminLayerFieldConfigurationEndpoints
             return AdminLayerFieldApplyResult.Ambiguous(preview.ConflictDetail!);
         }
 
+        var legacyConfigurations = await ReadLegacyConfigurationsForFirstGraphSaveAsync(
+            graphStore,
+            fieldConfigurationStore,
+            storageLayerId,
+            cancellationToken).ConfigureAwait(false);
         var written = await AdminLayerConfigurationTargets.WriteAsync(
             graphStore,
             storageLayerId,
-            resource => ApplyFieldConfigurationUpdates(resource, updates),
+            resource => ApplyFieldConfigurationUpdates(CarryLegacyConfigurations(resource, legacyConfigurations), updates),
             cancellationToken).ConfigureAwait(false);
         if (written.IsAmbiguous)
         {
@@ -267,6 +273,45 @@ internal static partial class AdminLayerFieldConfigurationEndpoints
             .ConfigureAwait(false);
         return new AdminLayerFieldApplyResult(false, null, stored);
     }
+
+    // A graph projected from the V1 catalog carries no alias, domain or visibility settings, so the save that first
+    // persists it copies them from the field store. Once a graph is persisted it is the only base the save reads.
+    private static async Task<IReadOnlyList<LayerFieldConfiguration>> ReadLegacyConfigurationsForFirstGraphSaveAsync(
+        IMetadataV2GraphStore graphStore,
+        ILayerFieldConfigurationStore fieldConfigurationStore,
+        int storageLayerId,
+        CancellationToken cancellationToken)
+    {
+        if (graphStore is not IMetadataV2GraphWriteBaseReader writeBaseReader ||
+            await writeBaseReader.TryGetPersistedCurrentAsync(cancellationToken).ConfigureAwait(false) is not null)
+        {
+            return [];
+        }
+
+        return await fieldConfigurationStore.GetFieldConfigurationsAsync(storageLayerId, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    private static MetadataV2Object CarryLegacyConfigurations(
+        MetadataV2Object resource,
+        IReadOnlyList<LayerFieldConfiguration> legacyConfigurations)
+    {
+        if (legacyConfigurations.Count == 0)
+        {
+            return resource;
+        }
+
+        var legacyMap = legacyConfigurations.ToDictionary(field => field.Name, StringComparer.OrdinalIgnoreCase);
+        var fields = resource.SchemaFields
+            .Select(field => IsUnconfigured(field) && legacyMap.TryGetValue(field.Name, out var legacy)
+                ? field with { Alias = legacy.Alias, Domain = legacy.Domain, Hidden = legacy.Hidden }
+                : field)
+            .ToArray();
+        return resource with { SchemaFields = fields };
+    }
+
+    private static bool IsUnconfigured(MetadataV2Field field)
+        => field.Alias is null && field.Domain is null && !field.Hidden;
 
     private static MetadataV2Object ApplyFieldConfigurationUpdates(
         MetadataV2Object resource,
