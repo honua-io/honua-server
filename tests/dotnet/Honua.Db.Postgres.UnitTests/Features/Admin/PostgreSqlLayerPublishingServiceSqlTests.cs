@@ -348,7 +348,7 @@ public sealed partial class PostgreSqlLayerPublishingServiceSqlTests
             "UpdateLayerLifecycleMetadataV2Async",
             BindingFlags.Instance | BindingFlags.NonPublic)!;
 
-        await (Task)method.Invoke(service, [new PostgreSqlLayerPublishingService.LayerLifecycleChange([1], false, scope), null, CancellationToken.None])!;
+        await (Task)method.Invoke(service, [new PostgreSqlLayerPublishingService.LayerLifecycleChange { LayerIds = [1], Enabled = false, StorageScope = scope }, null, CancellationToken.None])!;
 
         saved.Value.Should().NotBeNull();
         saved.Value!.Resources.Should().Contain(resource => resource.Metadata.Id == "other-resource");
