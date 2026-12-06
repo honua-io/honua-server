@@ -280,6 +280,23 @@ public sealed class StreamingGeoJsonReaderTests
         features[3].Attributes["n"].Should().Be(3L);
     }
 
+    [Theory]
+    [InlineData("""[null,{"type":"Feature","geometry":{"type":"Point","coordinates":[1,2]},"properties":{}}]""")]
+    [InlineData("""{"type":"FeatureCollection","features":[7,{"type":"Feature","geometry":{"type":"Point","coordinates":[1,2]},"properties":{}}]}""")]
+    [InlineData("""{"features":[{"type":"Feature","geometry":{"type":"Point","coordinates":[1,2]},"properties":{}}],"type":"Feature","geometry":{"type":"Point","coordinates":[3,4]}}""")]
+    [Trait("Category", "Unit")]
+    [Trait("Tier", "Fast")]
+    public async Task ValidateAsync_EntryTheReaderCannotPlaceAsARow_RefusesTheWholeFile(string json)
+    {
+        await using var stream = new MemoryStream(Encoding.UTF8.GetBytes(json));
+
+        var result = await new StreamingGeoJsonReader().ValidateAsync(stream);
+
+        result.IsValid.Should().BeFalse();
+        result.Issues.Should().Contain(issue =>
+            issue.Severity == ImportValidationSeverity.Error && issue.FeatureIndex == null);
+    }
+
     [Fact]
     [Trait("Category", "Unit")]
     [Trait("Tier", "Fast")]

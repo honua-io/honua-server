@@ -9,12 +9,21 @@ namespace Honua.Core.Features.FileImport.Services;
 
 internal sealed partial class StreamingGeoJsonReader
 {
+    private const int MaxQuotedTypeLength = 40;
+
     // The geometry the feature stores, or the error that keeps the feature out of the import.
     // NullGeometry is set for an RFC 7946 unlocated feature, which is imported without geometry.
     private readonly record struct FeatureCheck(NtsGeometry? Geometry, ImportValidationIssue? Error)
     {
         public ImportValidationIssue? NullGeometry { get; init; }
     }
+
+    // The streaming reader reads only objects as features, so any other entry refuses the file rather than one row.
+    private List<ImportValidationIssue> ValidateEntry(JsonElement entry, int featureIndex)
+        => entry.ValueKind == JsonValueKind.Object
+            ? ValidateFeature(entry, featureIndex)
+            : [ImportValidationIssue.Create(ImportValidationErrorCodes.InvalidGeoJson,
+                "Every entry of the GeoJSON features array must be a Feature object.", field: "features")];
 
     private List<ImportValidationIssue> ValidateFeature(JsonElement root, int featureIndex)
     {
@@ -39,12 +48,12 @@ internal sealed partial class StreamingGeoJsonReader
             typeElement.ValueKind != JsonValueKind.String ||
             !typeElement.ValueEquals("Feature"))
         {
-            return Rejected(ImportValidationErrorCodes.InvalidGeoJson, "GeoJSON features must have type \"Feature\".", featureIndex, "type");
+            return Rejected(ImportValidationIssue.Create(ImportValidationErrorCodes.InvalidGeoJson, "GeoJSON features must have type \"Feature\".", featureIndex, "type"));
         }
 
         if (!root.TryGetProperty("geometry", out var geometryElement))
         {
-            return Rejected(ImportValidationErrorCodes.GeometryMissing, "GeoJSON feature is missing geometry.", featureIndex, "geometry");
+            return Rejected(ImportValidationIssue.Create(ImportValidationErrorCodes.GeometryMissing, "GeoJSON feature is missing geometry.", featureIndex, "geometry"));
         }
 
         if (geometryElement.ValueKind == JsonValueKind.Null)
@@ -67,36 +76,35 @@ internal sealed partial class StreamingGeoJsonReader
     {
         if (geometryElement.ValueKind != JsonValueKind.Object)
         {
-            return Rejected(ImportValidationErrorCodes.GeometryInvalid, "GeoJSON feature geometry must be an object.", featureIndex, "geometry");
+            return Rejected(ImportValidationIssue.Create(ImportValidationErrorCodes.GeometryInvalid, "GeoJSON feature geometry must be an object.", featureIndex, "geometry"));
         }
 
         if (!geometryElement.TryGetProperty("type", out var geometryTypeElement) ||
             geometryTypeElement.ValueKind != JsonValueKind.String ||
             string.IsNullOrWhiteSpace(geometryTypeElement.GetString()))
         {
-            return Rejected(ImportValidationErrorCodes.GeometryMissing, "GeoJSON feature geometry is missing a type.", featureIndex, "geometry.type");
+            return Rejected(ImportValidationIssue.Create(ImportValidationErrorCodes.GeometryMissing, "GeoJSON feature geometry is missing a type.", featureIndex, "geometry.type"));
         }
 
         var geometryType = geometryTypeElement.GetString()!;
         if (!_knownGeometryTypes.Contains(geometryType))
         {
-            return Rejected(ImportValidationErrorCodes.GeometryUnknownType,
-                $"GeoJSON geometry type \"{ImportMessageText.Excerpt(geometryType, 40)}\" is not supported.", featureIndex, "geometry.type");
+            return Rejected(ImportValidationIssue.Create(ImportValidationErrorCodes.GeometryUnknownType,
+                $"GeoJSON geometry type \"{ImportMessageText.Excerpt(geometryType, MaxQuotedTypeLength)}\" is not supported.", featureIndex, "geometry.type"));
         }
 
         var geometry = HasCompleteGeometryComponents(geometryElement) ? ParseGeometry(geometryElement) : null;
         if (geometry is null)
         {
-            return Rejected(ImportValidationErrorCodes.GeometryInvalid, "GeoJSON geometry coordinates are invalid or incomplete.", featureIndex, "geometry");
+            return Rejected(ImportValidationIssue.Create(ImportValidationErrorCodes.GeometryInvalid, "GeoJSON geometry coordinates are invalid or incomplete.", featureIndex, "geometry"));
         }
 
         return ValidateParsedGeometry(geometry) is { } validationError
-            ? Rejected(ImportValidationErrorCodes.GeometryInvalid, validationError, featureIndex, "geometry")
+            ? Rejected(ImportValidationIssue.Create(ImportValidationErrorCodes.GeometryInvalid, validationError, featureIndex, "geometry"))
             : new FeatureCheck(geometry, null);
     }
 
-    private static FeatureCheck Rejected(string code, string message, int? featureIndex, string field)
-        => new(null, ImportValidationIssue.Create(code, message, featureIndex, field));
+    private static FeatureCheck Rejected(ImportValidationIssue error) => new(null, error);
 
     // Topology validity (self-intersection, ring orientation, hole placement) is a row-level warning, not a file
     // failure: the per-row validity gate at insertion repairs (default) or rejects invalid geometry per

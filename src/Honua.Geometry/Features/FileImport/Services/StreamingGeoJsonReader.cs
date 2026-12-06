@@ -292,7 +292,13 @@ internal sealed partial class StreamingGeoJsonReader
                 if (read == 0) break;
             }
 
-            if (IsSingleObject(validation.RootShape) && stream.CanSeek)
+            if (IsSingleObject(validation.RootShape) && validation.HasFeaturesArray)
+            {
+                validation.Issues.Add(ImportValidationIssue.Create(
+                    ImportValidationErrorCodes.InvalidGeoJson,
+                    "A GeoJSON Feature or geometry cannot also hold a features array.", field: "features"));
+            }
+            else if (IsSingleObject(validation.RootShape) && stream.CanSeek)
             {
                 stream.Position = 0;
                 using var document = await ParseSingleObjectAsync(stream, cancellationToken);
@@ -393,7 +399,7 @@ internal sealed partial class StreamingGeoJsonReader
                     {
                         validation.FeatureCount++;
                         if (validation.ErrorCount < MaxValidationIssues)
-                            validation.Add(ValidateFeature(feature.RootElement, validation.FeatureCount), MaxValidationIssues);
+                            validation.Add(ValidateEntry(feature.RootElement, validation.FeatureCount), MaxValidationIssues);
                     }
                 }
             }
