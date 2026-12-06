@@ -265,8 +265,9 @@ internal sealed partial class GeoservicesLayerPublicationService
         }
         catch (SnapshotRefreshIncompleteException partial)
         {
-            await ImportedSnapshotRefresher.InvalidateRefreshedLayersAsync(_cacheInvalidator, partial.Committed, cancellationToken)
+            await ImportedSnapshotRefresher.InvalidateRefreshedLayersAsync(_cacheInvalidator, partial.Committed, CancellationToken.None)
                 .ConfigureAwait(false);
+            partial.ThrowIfCanceled();
             throw;
         }
 

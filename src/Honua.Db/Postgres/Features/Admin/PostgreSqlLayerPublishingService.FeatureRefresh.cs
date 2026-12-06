@@ -100,6 +100,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
 
     // Each Layer commits on its own, so one failure leaves the others refreshed. The failure names those
     // committed Layers so their caches are dropped; a Layer whose source is gone counts as not refreshed.
+    // Cancellation and access denial stop the loop, still naming the Layers committed before them.
     private async Task<IReadOnlyList<MaterializedFeatureRefreshResult>> RebuildEachLayerSnapshotAsync(
         SourceRefresh refresh, IReadOnlyList<MaterializeRefreshMetadata> layers, CancellationToken cancellationToken)
     {
@@ -117,14 +118,22 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 committed.AddRange(partial.Committed);
                 failures.Add(partial.InnerException ?? partial);
             }
-            catch (Exception exception) when (exception is not OperationCanceledException)
+            catch (Exception exception) when (!StopsSourceRefresh(exception))
             {
                 failures.Add(exception);
+            }
+            catch (Exception stop) when (committed.Count > 0)
+            {
+                throw SnapshotRefreshIncompleteException.ForFailures(committed, [.. failures, stop]);
             }
         }
 
         return failures.Count == 0 ? committed : throw SnapshotRefreshIncompleteException.ForFailures(committed, failures);
     }
+
+    private static bool StopsSourceRefresh(Exception exception)
+        => exception is OperationCanceledException or UnauthorizedAccessException
+            or LayerPublishingException { ErrorKind: LayerPublishingErrorKind.NotFound };
 
     private static LayerPublishingException SourceNoLongerExists(MaterializeRefreshMetadata metadata)
         => new(
@@ -143,7 +152,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
             await RefreshDataExtentsAsync(connection, snapshot.Target, cancellationToken).ConfigureAwait(false);
             return snapshot.Refreshed;
         }
-        catch (Exception exception) when (exception is not OperationCanceledException)
+        catch (Exception exception)
         {
             throw new SnapshotRefreshIncompleteException(
                 $"Layer '{snapshot.Refreshed.LayerName}' serves its refreshed rows, but its extent was not updated.",

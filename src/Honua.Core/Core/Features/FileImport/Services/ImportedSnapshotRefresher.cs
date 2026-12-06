@@ -55,8 +55,9 @@ internal static class ImportedSnapshotRefresher
         }
         catch (SnapshotRefreshIncompleteException partial)
         {
+            await TryInvalidateRefreshedLayersAsync(refresh, partial.Committed, CancellationToken.None).ConfigureAwait(false);
+            partial.ThrowIfCanceled();
             onError(partial);
-            await TryInvalidateRefreshedLayersAsync(refresh, partial.Committed, cancellationToken).ConfigureAwait(false);
             return false;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)

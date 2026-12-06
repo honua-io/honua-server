@@ -1,6 +1,8 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Runtime.ExceptionServices;
+
 namespace Honua.Core.Features.Admin.Domain;
 
 // A refresh that failed partway: Committed names the Layers that already serve the new rows,
@@ -16,6 +18,18 @@ public sealed class SnapshotRefreshIncompleteException : Exception
     }
 
     public IReadOnlyList<MaterializedFeatureRefreshResult> Committed { get; }
+
+    // Callers purge the committed Layers first, then let a cancellation propagate as one.
+    public void ThrowIfCanceled()
+    {
+        var canceled = InnerException is AggregateException causes
+            ? causes.InnerExceptions.OfType<OperationCanceledException>().FirstOrDefault()
+            : InnerException as OperationCanceledException;
+        if (canceled is not null)
+        {
+            ExceptionDispatchInfo.Throw(canceled);
+        }
+    }
 
     public static SnapshotRefreshIncompleteException ForFailures(
         IReadOnlyList<MaterializedFeatureRefreshResult> committed, IReadOnlyList<Exception> failures)

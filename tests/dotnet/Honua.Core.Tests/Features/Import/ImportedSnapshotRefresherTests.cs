@@ -91,6 +91,21 @@ public sealed class ImportedSnapshotRefresherTests
     }
 
     [UnitTest]
+    public async Task RefreshAsync_CanceledAfterALayerCommitted_PurgesItAndThrowsTheCancellation()
+    {
+        var publishing = Substitute.For<ILayerPublishingService>();
+        publishing.RefreshMaterializedFeaturesForSourceTableAsync("Host=db", "public", "imported_parcels", Arg.Any<CancellationToken>())
+            .ThrowsAsync(SnapshotRefreshIncompleteException.ForFailures([Refreshed(41)], [new OperationCanceledException()]));
+        var caches = Substitute.For<IEditedLayerCacheInvalidator>();
+        await using var services = ServicesWith(publishing, caches);
+
+        var refresh = () => ImportedSnapshotRefresher.RefreshAsync(new(services, error => throw error), Replaced, CancellationToken.None);
+
+        await Assert.ThrowsAsync<OperationCanceledException>(refresh);
+        await caches.Received(1).InvalidateEditedStorageLayerAsync(41, CancellationToken.None);
+    }
+
+    [UnitTest]
     public async Task RefreshAsync_CacheInvalidationFails_ReportsTheImportAsFailed()
     {
         var publishing = Substitute.For<ILayerPublishingService>();

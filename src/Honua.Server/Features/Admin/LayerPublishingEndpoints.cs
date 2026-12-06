@@ -642,8 +642,9 @@ internal static class LayerPublishingEndpoints
         }
         catch (SnapshotRefreshIncompleteException partial)
         {
-            await ImportedSnapshotRefresher.InvalidateRefreshedLayersAsync(context.RequestServices, partial.Committed, context.RequestAborted)
+            await ImportedSnapshotRefresher.InvalidateRefreshedLayersAsync(context.RequestServices, partial.Committed, CancellationToken.None)
                 .ConfigureAwait(false);
+            partial.ThrowIfCanceled();
             throw;
         }
 
