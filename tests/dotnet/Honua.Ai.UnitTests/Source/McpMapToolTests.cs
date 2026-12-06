@@ -1147,6 +1147,77 @@ public sealed class McpMapToolTests
             Arg.Any<CancellationToken>());
     }
 
+    [UnitTheory]
+    [InlineData(900, 1000)]
+    [InlineData(MapToolSchemas.MaxInlineBytesCeiling, 1048576)]
+    [Operation(Operations.Query)]
+    [Endpoint("POST /mcp tools/call honua_render_map")]
+    [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
+    public async Task ToolsCall_RenderMap_Base64OverInlineLimit_ReturnsArtifactReference(int pngByteCount, int maxInlineBytes)
+    {
+        var renderer = Substitute.For<IRasterMapRenderer>();
+        renderer.RenderDatasetMapAsync(Arg.Any<int[]>(), Arg.Any<MapRenderRequest>(), Arg.Any<CancellationToken>())
+            .Returns(new RasterResult
+            {
+                Data = new byte[pngByteCount],
+                ContentType = "image/png",
+                Width = 256,
+                Height = 256
+            });
+        var temporaryFileService = BuildTemporaryFileService("/temp/0123456789abcdef0123456789abcdef.png");
+
+        var response = await BuildSurface().DispatchAsync(
+            AuthenticatedContext(BuildServices(renderer: renderer, temporaryFileService: temporaryFileService)),
+            ToolCall("render-over-inline", RenderMapTool.ToolName, $$"""
+                {
+                  "layers":[{"serviceId":"{{ServiceId}}","serviceLayerIndex":{{LayerIndex}}}],
+                  "bbox":[-10,-10,10,10],
+                  "maxInlineBytes":{{maxInlineBytes}}
+                }
+                """),
+            CancellationToken.None);
+
+        var result = response!.Result!.Value;
+        result.GetProperty("structuredContent").GetProperty("image").GetProperty("inlined").GetBoolean().Should().BeFalse();
+        result.GetProperty("content").EnumerateArray()
+            .Should().NotContain(block => block.GetProperty("type").GetString() == "image");
+    }
+
+    [UnitTest]
+    [Operation(Operations.Query)]
+    [Endpoint("POST /mcp tools/call honua_render_map")]
+    [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
+    public async Task ToolsCall_RenderMap_LargestInlineImage_StaysUnderViewLimit()
+    {
+        const int McpViewLimitBytes = 131072;
+        var rawBytesAtCeiling = MapToolSchemas.MaxInlineBytesCeiling / 4 * 3;
+        var renderer = Substitute.For<IRasterMapRenderer>();
+        renderer.RenderDatasetMapAsync(Arg.Any<int[]>(), Arg.Any<MapRenderRequest>(), Arg.Any<CancellationToken>())
+            .Returns(new RasterResult
+            {
+                Data = new byte[rawBytesAtCeiling],
+                ContentType = "image/png",
+                Width = 1024,
+                Height = 1024
+            });
+
+        var response = await BuildSurface().DispatchAsync(
+            AuthenticatedContext(BuildServices(renderer: renderer, temporaryFileService: BuildTemporaryFileService())),
+            ToolCall("render-at-ceiling", RenderMapTool.ToolName, $$"""
+                {
+                  "layers":[{"serviceId":"{{ServiceId}}","serviceLayerIndex":{{LayerIndex}}}],
+                  "bbox":[-10,-10,10,10],
+                  "maxInlineBytes":1048576
+                }
+                """),
+            CancellationToken.None);
+
+        var result = response!.Result!.Value;
+        result.GetProperty("structuredContent").GetProperty("image").GetProperty("inlined").GetBoolean().Should().BeTrue();
+        Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(response, McpJsonContext.Default.McpJsonRpcResponse))
+            .Should().BeLessThan(McpViewLimitBytes);
+    }
+
     [UnitTest]
     [Operation(Operations.Query)]
     [Endpoint("POST /mcp tools/call honua_render_map")]

@@ -215,7 +215,8 @@ internal sealed class RenderMapTool : IMcpTool
         // caller opts in via maxInlineBytes (clamped to the server ceiling) AND
         // the encoded image fits under it.
         var maxInlineBytes = Math.Clamp(argument.MaxInlineBytes ?? 0, 0, MapToolSchemas.MaxInlineBytesCeiling);
-        if (maxInlineBytes > 0 && result.Data.Length <= maxInlineBytes)
+        var encodedBytes = Base64EncodedLength(result.Data.Length);
+        if (maxInlineBytes > 0 && encodedBytes <= maxInlineBytes)
         {
             var base64 = Convert.ToBase64String(result.Data);
             // Carry the base64 payload once in the MCP image content block rather than duplicating it
@@ -298,14 +299,15 @@ internal sealed class RenderMapTool : IMcpTool
 
         var caption = string.Format(
             CultureInfo.InvariantCulture,
-            "Rendered {0} at {1}x{2} px {3} ({4}, {5:N0} bytes). Fetch the image at {6} (expires in 1h); returned as an artifact reference to conserve context. Pass maxInlineBytes >= {5} to inline it instead.",
+            "Rendered {0} at {1}x{2} px {3} ({4}, {5:N0} bytes). Fetch the image at {6} (expires in 1h); returned as an artifact reference to conserve context. {7}",
             layerCountDescription,
             result.Width,
             result.Height,
             extentDescription,
             result.ContentType,
             result.Data.Length,
-            href);
+            href,
+            InlineHint(encodedBytes));
         if (styleNote is not null)
         {
             caption = caption + " " + styleNote;
@@ -491,4 +493,11 @@ internal sealed class RenderMapTool : IMcpTool
 
         return Math.Min(size, MapToolSchemas.MaxRenderSize);
     }
+
+    private static long Base64EncodedLength(int rawBytes) => 4L * ((rawBytes + 2L) / 3);
+
+    private static string InlineHint(long encodedBytes)
+        => encodedBytes <= MapToolSchemas.MaxInlineBytesCeiling
+            ? string.Format(CultureInfo.InvariantCulture, "Pass maxInlineBytes >= {0} to inline it instead.", encodedBytes)
+            : "It is too large to inline; fetch it from the href.";
 }

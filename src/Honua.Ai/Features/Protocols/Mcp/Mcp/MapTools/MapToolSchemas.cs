@@ -21,8 +21,8 @@ internal static class MapToolSchemas
 
     public const int MaxRenderLayers = 16;
 
-    // Server-side ceiling on inline PNG bytes so a caller cannot flood model context with multi-megabyte base64 payloads.
-    public const int MaxInlineBytesCeiling = 262_144;
+    // Server-side ceiling on the inline base64 image, so the whole tool result stays inside the MCP view budget.
+    public const int MaxInlineBytesCeiling = 96 * 1024;
 
     public const int DefaultGeometryPrecision = 6;
 
@@ -206,7 +206,7 @@ internal static class MapToolSchemas
               "type": "integer",
               "minimum": 0,
               "default": 0,
-              "description": "x-honua extension: largest encoded PNG (bytes) returned inline as a base64 image block. Larger images, and every image by default (0), come back as a resource_link href with dimensions and size."
+              "description": "x-honua extension: largest base64-encoded PNG (bytes, at most 98304) returned inline as an image block. Larger images, and every image by default (0), come back as a resource_link href with dimensions and size."
             }
           }
         }
