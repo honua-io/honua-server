@@ -813,13 +813,6 @@ internal sealed partial class PostgreSqlLayerPublishingService(
             connectionString, request.ConnectionEndpointFingerprint,
             request.CommittedSinkPublication, request.Schema, request.Table);
 
-        var (graph, _) = await LoadCurrentOrEmptyGraphAsync(cancellationToken).ConfigureAwait(false);
-        var serviceName = NormalizeServiceName(request.ServiceName);
-        if (PublishedServiceOrganization.NewServiceNameProblem(graph, serviceName, request.PublicName) is { } serviceNameProblem)
-        {
-            return BuildValidationResult(request, serviceName, null, null, null, [Error("service-name", serviceNameProblem, null, serviceName)]);
-        }
-
         return await ValidateTableForPublishCoreAsync(connectionString, request, cancellationToken).ConfigureAwait(false);
     }
 
@@ -850,6 +843,17 @@ internal sealed partial class PostgreSqlLayerPublishingService(
         {
             checks.Add(Error("source-table", CommittedSinkSchemaGate.RefusalMessage(_schemaConfiguration, schema, table), $"{schema}.{table}", null));
             return BuildValidationResult(request, serviceName, null, null, null, checks);
+        }
+
+        // The publish path checks the name itself, with the target folder this request lacks.
+        if (existingConnection is null)
+        {
+            var (graph, _) = await LoadCurrentOrEmptyGraphAsync(cancellationToken).ConfigureAwait(false);
+            if (PublishedServiceOrganization.NewServiceNameProblem(graph, serviceName, request.PublicName) is { } serviceNameProblem)
+            {
+                checks.Add(Error("service-name", serviceNameProblem, null, request.PublicName ?? serviceName));
+                return BuildValidationResult(request, serviceName, null, null, null, checks);
+            }
         }
 
         await using var ownedConnection = existingConnection is null ? new NpgsqlConnection(connectionString) : null;

@@ -403,16 +403,14 @@ internal sealed partial class GeoServerImportService
         }
         catch (LayerPublishingException ex) when (ex.ErrorKind == LayerPublishingErrorKind.NotFound)
         {
-            return CreateExecutionStepResult(
+            return CreateUnpublishedLayerResult(
                 step,
-                "manual-review",
                 "The source table was not found in the target Honua database; data-copy apply is not implemented by this slice.");
         }
         catch (LayerPublishingException ex) when (ex.ErrorKind == LayerPublishingErrorKind.Validation)
         {
-            return CreateExecutionStepResult(
+            return CreateUnpublishedLayerResult(
                 step,
-                "manual-review",
                 "The target table failed catalog publication validation and requires operator review.");
         }
         catch (LayerPublishingException)
@@ -1265,6 +1263,13 @@ internal sealed partial class GeoServerImportService
             TargetResourceName = step.TargetResourceName,
             HonuaLayerId = honuaLayerId,
             ReviewCodes = step.ReviewCodes
+        };
+
+    // A ready layer the publisher was asked to publish and refused: the run cannot report success.
+    private static MigrationApplyExecutionStepResult CreateUnpublishedLayerResult(MigrationApplyPlanStep step, string message)
+        => CreateExecutionStepResult(step, "manual-review", message) with
+        {
+            ReviewCodes = [.. step.ReviewCodes, LayerNotPublishedReviewCode]
         };
 
     private static bool IsPostGisDataStore(GeoServerDataStoreInfo dataStore)

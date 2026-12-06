@@ -32,6 +32,8 @@ internal sealed partial class GeoServerImportService
         public required string StatusNote { get; init; }
     }
 
+    private const string LayerNotPublishedReviewCode = "GEOSERVER_LAYER_NOT_PUBLISHED";
+
     private sealed record ApplyFlowOutcome(
         string MigrationRunId,
         MigrationApplyPlanArtifact ApplyPlan,
@@ -118,23 +120,14 @@ internal sealed partial class GeoServerImportService
 
         var outcome = new ApplyFlowOutcome(migrationRunId, applyPlan, applyExecution)
         {
-            UnpublishedLayerCount = CountUnpublishedReadyLayers(flow.Request, applyExecution)
+            UnpublishedLayerCount = CountUnpublishedReadyLayers(applyExecution)
         };
         return await FinalizeApplyFlowAsync(flow, outcome, cancellationToken).ConfigureAwait(false);
     }
 
-    private int CountUnpublishedReadyLayers(GeoServerImportRequest request, MigrationApplyExecutionArtifact applyExecution)
-    {
-        if (!request.ApplyMode || _layerPublishingService is null)
-        {
-            return 0;
-        }
-
-        return applyExecution.StepResults.Count(static step =>
-            step.Kind == "layer" &&
-            step.Disposition == "ready" &&
-            step.Outcome is not ("applied" or "already-applied" or "failed"));
-    }
+    private static int CountUnpublishedReadyLayers(MigrationApplyExecutionArtifact applyExecution)
+        => applyExecution.StepResults.Count(static step =>
+            step.Disposition == "ready" && step.ReviewCodes.Contains(LayerNotPublishedReviewCode));
 
     private async Task<GeoServerImportResult> FinalizeApplyFlowAsync(
         ImportFlowContext flow,
