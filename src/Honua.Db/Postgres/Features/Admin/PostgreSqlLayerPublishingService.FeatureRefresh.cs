@@ -27,12 +27,13 @@ internal sealed partial class PostgreSqlLayerPublishingService
         CancellationToken cancellationToken = default)
         => RefreshMaterializedFeaturesAsync(connectionString, layerId, null, cancellationToken);
 
-    public Task<MaterializedFeatureRefreshResult?> RefreshMaterializedFeaturesAsync(
+    public async Task<MaterializedFeatureRefreshResult?> RefreshMaterializedFeaturesAsync(
         string connectionString,
         int layerId,
         Guid? connectionId,
         CancellationToken cancellationToken = default)
-        => RefreshMaterializedFeaturesAsync(new SourceLayerRefreshRequest(connectionString, layerId, connectionId), cancellationToken);
+        => await RefreshMaterializedFeaturesAsync(new SourceLayerRefreshRequest(connectionString, layerId, connectionId), cancellationToken)
+            .ConfigureAwait(false);
 
     public async Task<MaterializedFeatureRefreshResult?> RefreshMaterializedFeaturesAsync(
         SourceLayerRefreshRequest request,
