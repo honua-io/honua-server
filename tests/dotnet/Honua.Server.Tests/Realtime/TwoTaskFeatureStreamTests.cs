@@ -19,7 +19,9 @@ namespace Honua.Server.Tests.Realtime;
 // Specification realtime-cross-node-rc3 section 12, tests 1 and 3, for feature streams. Each task
 // is what a serving process runs: its listener, its tail, its dispatcher, its relay and its stream
 // sessions, over the one shared database. Edits are plain SQL, so no task knows about them except
-// through the change log.
+// through the change log. The latency targets are wall-clock, so the class runs alone rather
+// than beside other test classes competing for the same CPU and database.
+[Collection("Performance")]
 [Protocol(TestProtocols.TestQuality)]
 [Operation(Operations.TestInfrastructure)]
 public sealed class TwoTaskFeatureStreamTests(FeatureChangeDatabaseFixture database) : IClassFixture<FeatureChangeDatabaseFixture>
