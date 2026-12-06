@@ -116,6 +116,46 @@ public sealed class TemporalExtentHelpersTests
         range!.Value.Max.Should().Be(endMax);
     }
 
+    [UnitTest]
+    public async Task TryResolveTemporalRangeV2Async_OpenEndedFeatureStartsAfterLatestEnd_MaxIsThatStart()
+    {
+        var resource = BuildResourceWithIntervalTemporal();
+        var closedStart = new DateTimeOffset(2026, 11, 1, 0, 0, 0, TimeSpan.Zero);
+        var closedEnd = new DateTimeOffset(2026, 11, 5, 0, 0, 0, TimeSpan.Zero);
+        var openStart = new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero);
+
+        var reader = Substitute.For<IFeatureReader>();
+        reader.GetTemporalExtentAsync(LayerIndex, "start_time", TemporalPropertyType.DateTime, Arg.Any<CancellationToken>())
+            .Returns(TemporalExtentResult.Create(closedStart, openStart));
+        reader.GetTemporalExtentAsync(LayerIndex, "end_time", TemporalPropertyType.DateTime, Arg.Any<CancellationToken>())
+            .Returns(TemporalExtentResult.Create(closedEnd, closedEnd));
+
+        var range = await TemporalExtentHelpers.TryResolveTemporalRangeV2Async(
+            resource, LayerIndex, reader, CancellationToken.None);
+
+        range!.Value.Min.Should().Be(closedStart);
+        range!.Value.Max.Should().Be(openStart);
+    }
+
+    [UnitTest]
+    public void CeilingToMillisecond_SubMillisecondTicks_RoundsUp()
+    {
+        var value = new DateTimeOffset(new DateTime(2026, 12, 6, 12, 0, 0, DateTimeKind.Utc).AddTicks(1234560));
+
+        var ceiling = TemporalExtentResult.CeilingToMillisecond(value);
+
+        ceiling.Should().Be(new DateTimeOffset(2026, 12, 6, 12, 0, 0, 124, TimeSpan.Zero));
+        (ceiling.ToUnixTimeMilliseconds() % 1000).Should().Be(124);
+    }
+
+    [UnitTest]
+    public void CeilingToMillisecond_WholeMillisecond_IsUnchanged()
+    {
+        var value = new DateTimeOffset(2026, 12, 6, 12, 0, 0, 123, TimeSpan.Zero);
+
+        TemporalExtentResult.CeilingToMillisecond(value).Should().Be(value);
+    }
+
     [Fact]
     public async Task TryResolveTemporalRangeV2Async_ProviderThrowsNotSupported_ReturnsNull()
     {
