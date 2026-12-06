@@ -1148,18 +1148,19 @@ public sealed class McpMapToolTests
     }
 
     [UnitTheory]
-    [InlineData(900, 1000)]
-    [InlineData(MapToolSchemas.MaxInlineBytesCeiling, 1048576)]
+    [InlineData(900, 1000, false)]
+    [InlineData(MapToolSchemas.MaxInlineBytesCeiling, 1048576, false)]
+    [InlineData(30000, 1048576, true)]
     [Operation(Operations.Query)]
     [Endpoint("POST /mcp tools/call honua_render_map")]
     [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
-    public async Task ToolsCall_RenderMap_Base64OverInlineLimit_ReturnsArtifactReference(int pngByteCount, int maxInlineBytes)
+    public async Task ToolsCall_RenderMap_Base64OverInlineLimit_ReturnsArtifactReference(int pngByteCount, int maxInlineBytes, bool encodesToEscapedPlusSigns)
     {
         var renderer = Substitute.For<IRasterMapRenderer>();
         renderer.RenderDatasetMapAsync(Arg.Any<int[]>(), Arg.Any<MapRenderRequest>(), Arg.Any<CancellationToken>())
             .Returns(new RasterResult
             {
-                Data = new byte[pngByteCount],
+                Data = encodesToEscapedPlusSigns ? PlusSignBase64Bytes(pngByteCount) : new byte[pngByteCount],
                 ContentType = "image/png",
                 Width = 256,
                 Height = 256
@@ -1181,6 +1182,12 @@ public sealed class McpMapToolTests
         result.GetProperty("structuredContent").GetProperty("image").GetProperty("inlined").GetBoolean().Should().BeFalse();
         result.GetProperty("content").EnumerateArray()
             .Should().NotContain(block => block.GetProperty("type").GetString() == "image");
+    }
+
+    private static byte[] PlusSignBase64Bytes(int length)
+    {
+        byte[] encodesToFourPlusSigns = [0xFB, 0xEF, 0xBE];
+        return Enumerable.Range(0, length).Select(index => encodesToFourPlusSigns[index % 3]).ToArray();
     }
 
     [UnitTest]

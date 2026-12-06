@@ -472,7 +472,7 @@ public sealed class QueryFeaturesToolTests
         var structured = SuccessfulContent(response);
         structured.GetProperty("truncated").GetBoolean().Should().BeFalse();
         structured.GetProperty("returnedCount").GetInt32().Should().Be(20);
-        structured.GetProperty("nextOffset").ValueKind.Should().Be(JsonValueKind.Null);
+        structured.TryGetProperty("nextOffset", out _).Should().BeFalse();
     }
 
     private static QueryResult<Feature> BuildPolygonFeaturesResult(int count) => new()

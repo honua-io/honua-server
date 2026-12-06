@@ -212,10 +212,11 @@ internal sealed class RenderMapTool : IMcpTool
 
         // Default: hand back a fetchable artifact href instead of inlining a
         // multi-megabyte base64 PNG into the model context. Inline only when the
-        // caller opts in via maxInlineBytes (clamped to the server ceiling) AND
-        // the encoded image fits under it.
+        // caller opts in via maxInlineBytes (clamped to the server ceiling), the
+        // encoded image fits under it, and the serialized result fits the view budget.
         var maxInlineBytes = Math.Clamp(argument.MaxInlineBytes ?? 0, 0, MapToolSchemas.MaxInlineBytesCeiling);
         var encodedBytes = Base64EncodedLength(result.Data.Length);
+        var inlinable = encodedBytes <= MapToolSchemas.MaxInlineBytesCeiling;
         if (maxInlineBytes > 0 && encodedBytes <= maxInlineBytes)
         {
             var base64 = Convert.ToBase64String(result.Data);
@@ -251,7 +252,7 @@ internal sealed class RenderMapTool : IMcpTool
                 inlineCaption = inlineCaption + " " + styleNote;
             }
 
-            return new McpToolsCallResult
+            var inlineResult = new McpToolsCallResult
             {
                 IsError = false,
                 StructuredContent = structuredContent,
@@ -267,6 +268,12 @@ internal sealed class RenderMapTool : IMcpTool
                     }
                 ]
             };
+            if (McpToolHelpers.SerializedResultBytes(inlineResult) <= McpToolHelpers.MaxToolResultBytes)
+            {
+                return inlineResult;
+            }
+
+            inlinable = false;
         }
 
         var temporaryFileService = httpContext.RequestServices.GetRequiredService<ITemporaryFileService>();
@@ -307,7 +314,7 @@ internal sealed class RenderMapTool : IMcpTool
             result.ContentType,
             result.Data.Length,
             href,
-            InlineHint(encodedBytes));
+            InlineHint(encodedBytes, inlinable));
         if (styleNote is not null)
         {
             caption = caption + " " + styleNote;
@@ -496,8 +503,8 @@ internal sealed class RenderMapTool : IMcpTool
 
     private static long Base64EncodedLength(int rawBytes) => 4L * ((rawBytes + 2L) / 3);
 
-    private static string InlineHint(long encodedBytes)
-        => encodedBytes <= MapToolSchemas.MaxInlineBytesCeiling
+    private static string InlineHint(long encodedBytes, bool inlinable)
+        => inlinable
             ? string.Format(CultureInfo.InvariantCulture, "Pass maxInlineBytes >= {0} to inline it instead.", encodedBytes)
             : "It is too large to inline; fetch it from the href.";
 }

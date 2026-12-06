@@ -24,7 +24,7 @@ internal sealed class QueryFeaturesTool : IMcpTool, IChecksOwnArgumentNames
 {
     public const string ToolName = "honua_query_features";
 
-    public const int DefaultMaxPayloadBytes = 112 * 1024;
+    public const int DefaultMaxPayloadBytes = McpToolHelpers.MaxToolResultBytes;
 
     internal const string PayloadBudgetTruncationReason = "payload_byte_budget_exceeded";
 
@@ -174,12 +174,12 @@ internal sealed class QueryFeaturesTool : IMcpTool, IChecksOwnArgumentNames
             BboxWarnings = bboxWarnings,
         };
         var callResult = BuildPageResult(pageContext, page);
-        var resultBytes = MeasureResultBytes(callResult);
+        var resultBytes = McpToolHelpers.SerializedResultBytes(callResult);
         while (resultBytes > MaxPayloadBytes && page.Features.Count > 0)
         {
             page = page.DropTrailingFeatures(resultBytes - MaxPayloadBytes);
             callResult = BuildPageResult(pageContext, page);
-            resultBytes = MeasureResultBytes(callResult);
+            resultBytes = McpToolHelpers.SerializedResultBytes(callResult);
         }
 
         return callResult;
@@ -225,9 +225,6 @@ internal sealed class QueryFeaturesTool : IMcpTool, IChecksOwnArgumentNames
             MapToolJsonContext.Default.McpQueryFeaturesOutput,
             SummarizeQueryResult);
     }
-
-    private static int MeasureResultBytes(McpToolsCallResult result)
-        => JsonSerializer.SerializeToUtf8Bytes(result, McpJsonContext.Default.McpToolsCallResult).Length;
 
     // Refuse names the schema does not list before deserialization, so the
     // caller sees the argument name and not the internal argument type.
