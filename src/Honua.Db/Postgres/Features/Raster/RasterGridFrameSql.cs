@@ -66,9 +66,9 @@ internal static class RasterGridFrameSql
             WITH frame_canvas AS (
                 SELECT ST_AddBand(i.grid, ARRAY(
                            SELECT ROW(NULL, m.pixeltype, COALESCE(m.nodatavalue, 0), COALESCE(m.nodatavalue, 0))::addbandarg
-                           FROM generate_series(1, ST_NumBands(i.rast)) AS n,
-                                LATERAL ST_BandMetaData(i.rast, n) AS m
-                           ORDER BY n)) AS rast
+                           FROM ST_BandMetaData(i.rast, ARRAY[]::integer[]) AS m
+                           WHERE m.bandnum IS NOT NULL
+                           ORDER BY m.bandnum)) AS rast
             ),
             frame_union AS (
                 SELECT ST_Union(layers.rast, 'LAST' ORDER BY layers.layer_order) AS rast
