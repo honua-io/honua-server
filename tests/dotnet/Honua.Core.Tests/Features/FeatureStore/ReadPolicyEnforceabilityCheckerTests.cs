@@ -109,20 +109,24 @@ public sealed class ReadPolicyEnforceabilityCheckerTests
         refusal.Should().BeNull();
     }
 
+    public static TheoryData<FieldMaskTarget, string> UnknownTargets() => new()
+    {
+        { new FieldMaskTarget("nope", "parcels", "parcels_owner"), "No service named 'nope'." },
+        { new FieldMaskTarget("*", "nope", "parcels_owner"), "No layer named 'nope'." },
+        { new FieldMaskTarget("Maps", "nope", "parcels_owner"), "No layer named 'nope' in service 'Maps'." },
+        { new FieldMaskTarget("*", "parcels", "ssn_typo"), "No field named 'ssn_typo' on the targeted layers." },
+        { new FieldMaskTarget("*", "parcels", "roads_owner"), "No field named 'roads_owner' on the targeted layers." },
+        { new FieldMaskTarget("*", "*", "ssn_typo"), "No field named 'ssn_typo' on the targeted layers." },
+    };
+
     [Trait("Tier", "Fast")]
     [Theory]
-    [InlineData("nope", "parcels", "parcels_owner", "No service named 'nope'.")]
-    [InlineData("*", "nope", "parcels_owner", "No layer named 'nope'.")]
-    [InlineData("Maps", "nope", "parcels_owner", "No layer named 'nope' in service 'Maps'.")]
-    [InlineData("*", "parcels", "ssn_typo", "No field named 'ssn_typo' on the targeted layers.")]
-    [InlineData("*", "parcels", "roads_owner", "No field named 'roads_owner' on the targeted layers.")]
-    [InlineData("*", "*", "ssn_typo", "No field named 'ssn_typo' on the targeted layers.")]
-    public async Task FindUnknownTargetAsync_UnknownServiceLayerOrField_ReturnsTheReason(
-        string service, string layer, string attribute, string expected)
+    [MemberData(nameof(UnknownTargets))]
+    public async Task FindUnknownTargetAsync_UnknownServiceLayerOrField_ReturnsTheReason(FieldMaskTarget target, string expected)
     {
         var checker = CreateChecker();
 
-        var refusal = await checker.FindUnknownTargetAsync(new FieldMaskTarget(service, layer, attribute));
+        var refusal = await checker.FindUnknownTargetAsync(target);
 
         refusal.Should().Be(expected);
     }

@@ -114,7 +114,7 @@ public sealed partial class PostgreSqlLayerPublishingServiceSqlTests
     {
         var (graph, scope, targetResourceId) = CreateCollidingStorageGraph(managed);
         var updated = PostgreSqlLayerPublishingService.BuildLayerEnabledMetadataV2Graph(
-            graph, [1], false, DateTimeOffset.UtcNow, scope);
+            graph, new([1], false, scope), DateTimeOffset.UtcNow);
 
         updated.StorageBindings.Single(binding => binding.ResourceId == targetResourceId).Status.Lifecycle
             .Should().Be(MetadataV2LifecycleStatus.Retired);
@@ -130,7 +130,7 @@ public sealed partial class PostgreSqlLayerPublishingServiceSqlTests
             .Should().BeEquivalentTo(graph.Publications.Where(publication => publication.ResourceId != targetResourceId));
 
         var reenabled = PostgreSqlLayerPublishingService.BuildLayerEnabledMetadataV2Graph(
-            updated, [1], true, DateTimeOffset.UtcNow, scope);
+            updated, new([1], true, scope), DateTimeOffset.UtcNow);
         reenabled.Resources.Single(resource => resource.Metadata.Id == targetResourceId).Status.Lifecycle
             .Should().Be(MetadataV2LifecycleStatus.Active);
         reenabled.Resources.Where(resource => resource.Metadata.Id != targetResourceId)
@@ -1320,8 +1320,7 @@ public sealed partial class PostgreSqlLayerPublishingServiceSqlTests
 
         var disabled = PostgreSqlLayerPublishingService.BuildLayerEnabledMetadataV2Graph(
             graph,
-            [7],
-            enabled: false,
+            new([7], false, null),
             disabledAt);
 
         disabled.Revision.Should().Be(8);
@@ -1340,8 +1339,7 @@ public sealed partial class PostgreSqlLayerPublishingServiceSqlTests
         var enabledAt = DateTimeOffset.Parse("2026-08-11T18:05:00Z", CultureInfo.InvariantCulture);
         var enabled = PostgreSqlLayerPublishingService.BuildLayerEnabledMetadataV2Graph(
             disabled,
-            [7, 8],
-            enabled: true,
+            new([7, 8], true, null),
             enabledAt);
 
         enabled.Revision.Should().Be(9);
@@ -1367,8 +1365,7 @@ public sealed partial class PostgreSqlLayerPublishingServiceSqlTests
 
         var firstDisabled = PostgreSqlLayerPublishingService.BuildLayerEnabledMetadataV2Graph(
             graph,
-            [7],
-            enabled: false,
+            new([7], false, null),
             disabledAt);
 
         firstDisabled.StorageBindings.Single(binding => binding.Metadata.Id == "binding-7")
@@ -1399,8 +1396,7 @@ public sealed partial class PostgreSqlLayerPublishingServiceSqlTests
         var targetDisabledWithDeprecatedSibling =
             PostgreSqlLayerPublishingService.BuildLayerEnabledMetadataV2Graph(
                 deprecatedSiblingGraph,
-                [7],
-                enabled: false,
+                new([7], false, null),
                 disabledAt);
         targetDisabledWithDeprecatedSibling.Resources.Should().ContainSingle().Which.Status.Lifecycle
             .Should().Be(MetadataV2LifecycleStatus.Deprecated);
@@ -1409,8 +1405,7 @@ public sealed partial class PostgreSqlLayerPublishingServiceSqlTests
 
         var allDisabled = PostgreSqlLayerPublishingService.BuildLayerEnabledMetadataV2Graph(
             firstDisabled,
-            [8],
-            enabled: false,
+            new([8], false, null),
             disabledAt.AddMinutes(1));
 
         allDisabled.StorageBindings.Should().AllSatisfy(binding =>
@@ -1616,58 +1611,7 @@ public sealed partial class PostgreSqlLayerPublishingServiceSqlTests
     [Fact]
     public void BuildLinkedLayerMetadataV2Graph_ReactivatesOnlyTheTargetServicePublication()
     {
-        var retiredStatus = new MetadataV2Status
-        {
-            Lifecycle = MetadataV2LifecycleStatus.Retired,
-            State = MetadataV2OperationalState.Ready,
-        };
-        var graph = new MetadataV2Graph
-        {
-            Revision = 7,
-            Services =
-            [
-                new MetadataV2Service
-                {
-                    Metadata = new MetadataV2ObjectMetadata { Id = "service-alpha", Name = "alpha" },
-                    ServiceType = MetadataV2ServiceType.EsriFeatureService,
-                    Protocols = [ServiceProtocols.FeatureServer],
-                    PublicationIds = ["pub-alpha"],
-                },
-                new MetadataV2Service
-                {
-                    Metadata = new MetadataV2ObjectMetadata { Id = "service-beta", Name = "beta" },
-                    ServiceType = MetadataV2ServiceType.EsriFeatureService,
-                    Protocols = [ServiceProtocols.FeatureServer],
-                    PublicationIds = ["pub-beta"],
-                },
-            ],
-            Resources =
-            [
-                new MetadataV2Object
-                {
-                    Metadata = new MetadataV2ObjectMetadata { Id = "resource-shared" },
-                    StorageBindingIds = ["binding-shared"],
-                    PrimaryStorageBindingId = "binding-shared",
-                    Status = retiredStatus,
-                },
-            ],
-            StorageBindings =
-            [
-                new MetadataV2StorageBinding
-                {
-                    Metadata = new MetadataV2ObjectMetadata { Id = "binding-shared" },
-                    ResourceId = "resource-shared",
-                    StorageLayerId = 101,
-                },
-            ],
-            Publications =
-            [
-                CreatePublication("pub-alpha", "service-alpha", "resource-shared", "binding-shared", 101,
-                    MetadataV2LayerType.EsriFeatureLayer) with { Status = retiredStatus },
-                CreatePublication("pub-beta", "service-beta", "resource-shared", "binding-shared", 101,
-                    MetadataV2LayerType.EsriFeatureLayer) with { Status = retiredStatus },
-            ],
-        };
+        var graph = RetireSharedLayerEverywhere(CreateSharedLayerGraph());
         var enabledAt = DateTimeOffset.Parse("2026-08-11T18:10:00Z", CultureInfo.InvariantCulture);
 
         var updated = PostgreSqlLayerPublishingService.BuildLinkedLayerMetadataV2Graph(

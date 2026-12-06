@@ -591,7 +591,6 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
         var collected = new CollectedFeatures();
         SceneGeometryKind? expectedKind = null;
         var nonDegenerateCount = 0;
-        var featuresWithHoles = 0;
         var maxFeatures = options.MaxFeatureCount;
 
         // Track raw vertex count to catch pathological high-vertex polygon layers
@@ -645,11 +644,6 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
                 nonDegenerateCount++;
             }
 
-            if (feature.Geometry.InteriorRingCount > 0)
-            {
-                featuresWithHoles++;
-            }
-
             totalVertexCount += feature.Geometry.Vertices.Count;
             if (totalVertexCount > MaxTotalVertices)
             {
@@ -658,21 +652,7 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
                     "reduce feature count or simplify geometry before publishing.");
             }
 
-            foreach (var vertex in feature.Geometry.Vertices)
-            {
-                if (vertex.Longitude < collected.MinLon) collected.MinLon = vertex.Longitude;
-                if (vertex.Latitude < collected.MinLat) collected.MinLat = vertex.Latitude;
-                if (vertex.Longitude > collected.MaxLon) collected.MaxLon = vertex.Longitude;
-                if (vertex.Latitude > collected.MaxLat) collected.MaxLat = vertex.Latitude;
-                if (vertex.Height is { } z)
-                {
-                    collected.SawAnyHeight = true;
-                    if (z < collected.MinHeight) collected.MinHeight = z;
-                    if (z > collected.MaxHeight) collected.MaxHeight = z;
-                }
-            }
-
-            collected.Features.Add(feature);
+            collected.Add(feature);
         }
 
         if (collected.Features.Count == 0)
@@ -693,14 +673,7 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
                 "no feature has enough vertices to produce geometry.");
         }
 
-        if (featuresWithHoles > 0)
-        {
-            collected.Warnings.Add(string.Format(
-                CultureInfo.InvariantCulture,
-                "{0} polygon feature(s) have interior rings (holes); holes are not cut, so those footprints render filled.",
-                featuresWithHoles));
-        }
-
+        collected.WarnAboutHoles();
         return collected;
     }
 
@@ -1172,6 +1145,37 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
         public double MaxHeight { get; set; } = double.NegativeInfinity;
         public bool SawAnyHeight { get; set; }
         public double[] Bounds => [MinLon, MinLat, MaxLon, MaxLat];
+
+        public void Add(SceneFeature feature)
+        {
+            foreach (var vertex in feature.Geometry.Vertices)
+            {
+                if (vertex.Longitude < MinLon) MinLon = vertex.Longitude;
+                if (vertex.Latitude < MinLat) MinLat = vertex.Latitude;
+                if (vertex.Longitude > MaxLon) MaxLon = vertex.Longitude;
+                if (vertex.Latitude > MaxLat) MaxLat = vertex.Latitude;
+                if (vertex.Height is { } z)
+                {
+                    SawAnyHeight = true;
+                    if (z < MinHeight) MinHeight = z;
+                    if (z > MaxHeight) MaxHeight = z;
+                }
+            }
+
+            Features.Add(feature);
+        }
+
+        public void WarnAboutHoles()
+        {
+            var featuresWithHoles = Features.Count(feature => feature.Geometry.InteriorRingCount > 0);
+            if (featuresWithHoles > 0)
+            {
+                Warnings.Add(string.Format(
+                    CultureInfo.InvariantCulture,
+                    "{0} polygon feature(s) have interior rings (holes); holes are not cut, so those footprints render filled.",
+                    featuresWithHoles));
+            }
+        }
     }
 
     internal sealed class SceneGenerationOutcome
