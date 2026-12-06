@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Security.Cryptography;
 using Honua.Core.Features.AuditLog.Abstractions;
 using Honua.Core.Features.Compliance.Abstractions;
 using Honua.Core.Features.Compliance.Domain;
@@ -69,8 +70,34 @@ public sealed partial class InMemoryEncryptionPostureProvider
                 RetainedKeyVersions = _versions.Count,
                 ActiveKeyIssuedAt = activeEntry.IssuedAt,
                 LastRotationAt = lastRotation,
+                PostQuantum = BuildPostQuantumPosture(
+                    opts.Encryption,
+                    new PostQuantumRuntimeCapabilities(MLDsa.IsSupported, MLKem.IsSupported)),
             };
         }
+    }
+
+    internal static PostQuantumPosture BuildPostQuantumPosture(
+        ComplianceEncryptionOptions encryption,
+        PostQuantumRuntimeCapabilities capabilities) => new()
+        {
+            SigningAlgorithms = encryption.PostQuantumSigningAlgorithms.AsReadOnly(),
+            SigningSurfaces = encryption.PostQuantumSigningSurfaces.AsReadOnly(),
+            NativeMlDsaSupported = capabilities.NativeMlDsaSupported,
+            NativeMlKemSupported = capabilities.NativeMlKemSupported,
+            HybridTlsPosture = ResolveHybridTlsPosture(encryption, capabilities),
+        };
+
+    private static string ResolveHybridTlsPosture(
+        ComplianceEncryptionOptions encryption,
+        PostQuantumRuntimeCapabilities capabilities)
+    {
+        if (encryption.HybridTlsAttested)
+        {
+            return "operator-attested";
+        }
+
+        return capabilities.NativeMlKemSupported ? "runtime-capable" : "unverified";
     }
 
     public async Task<KeyRotationOutcome> RotateAsync(string requestedBy, CancellationToken cancellationToken = default)
@@ -190,4 +217,6 @@ public sealed partial class InMemoryEncryptionPostureProvider
     }
 
     private readonly record struct KeyVersionEntry(int Version, DateTimeOffset IssuedAt, DateTimeOffset? RetiredAt);
+
+    internal readonly record struct PostQuantumRuntimeCapabilities(bool NativeMlDsaSupported, bool NativeMlKemSupported);
 }

@@ -180,6 +180,43 @@ public sealed class EncryptionPostureProviderTests
         posture.FipsSource.Should().Be("operator-attested");
     }
 
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void InitialPosture_ReportsPostQuantumSigningSurfaces()
+    {
+        var provider = CreateProvider();
+        var posture = provider.GetPosture();
+
+        posture.PostQuantum.Should().NotBeNull();
+        posture.PostQuantum!.SigningAlgorithms.Should().Contain("ml-dsa-65");
+        posture.PostQuantum.SigningSurfaces.Should().Contain(new[] { "licensing", "studio-ai-transcripts" });
+        posture.PostQuantum.HybridTlsPosture.Should().BeOneOf("runtime-capable", "unverified");
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void BuildPostQuantumPosture_ReflectsAttestationAndRuntimeCapabilities()
+    {
+        var attested = InMemoryEncryptionPostureProvider.BuildPostQuantumPosture(
+            new ComplianceEncryptionOptions { HybridTlsAttested = true },
+            new InMemoryEncryptionPostureProvider.PostQuantumRuntimeCapabilities(false, false));
+        attested.HybridTlsPosture.Should().Be("operator-attested");
+        attested.NativeMlDsaSupported.Should().BeFalse();
+        attested.NativeMlKemSupported.Should().BeFalse();
+
+        var runtimeCapable = InMemoryEncryptionPostureProvider.BuildPostQuantumPosture(
+            new ComplianceEncryptionOptions { HybridTlsAttested = false },
+            new InMemoryEncryptionPostureProvider.PostQuantumRuntimeCapabilities(true, true));
+        runtimeCapable.HybridTlsPosture.Should().Be("runtime-capable");
+        runtimeCapable.NativeMlDsaSupported.Should().BeTrue();
+        runtimeCapable.NativeMlKemSupported.Should().BeTrue();
+
+        var unverified = InMemoryEncryptionPostureProvider.BuildPostQuantumPosture(
+            new ComplianceEncryptionOptions { HybridTlsAttested = false },
+            new InMemoryEncryptionPostureProvider.PostQuantumRuntimeCapabilities(false, false));
+        unverified.HybridTlsPosture.Should().Be("unverified");
+    }
+
     private static InMemoryEncryptionPostureProvider CreateProvider(IAuditLog? audit = null) =>
         new(
             new TestOptionsMonitor<ComplianceOptions>(new ComplianceOptions()),
