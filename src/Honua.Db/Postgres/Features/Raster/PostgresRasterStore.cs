@@ -33,7 +33,7 @@ internal sealed record ImageTileCommand(string TileCtes, RasterFormat Format, IR
     public int Rows { get; init; } = 256;
 }
 
-internal sealed partial class PostgresRasterStore : IRasterStore
+internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRasterGridReader
 {
     private static string BuildExportDataExpression(RasterFormat format, string driver, string options)
         => format == RasterFormat.Raw
@@ -3308,18 +3308,26 @@ internal sealed partial class PostgresRasterStore : IRasterStore
         };
     }
 
-    public async Task<RasterInfo?> GetPrimaryRasterInfoAsync(int layerId, CancellationToken cancellationToken = default)
+    public Task<RasterInfo?> GetPrimaryRasterInfoAsync(int layerId, CancellationToken cancellationToken = default)
+        => ReadPrimaryRasterAsync(layerId, """
+            ST_BandNoDataValue(raster, 1) AS nodata_value,
+            CASE WHEN ST_NumBands(raster) = 1 THEN TRUE
+                 ELSE (SELECT bool_and(ST_BandNoDataValue(raster, band) IS NOT DISTINCT FROM ST_BandNoDataValue(raster, 1))
+                       FROM generate_series(1, ST_NumBands(raster)) band)
+            END AS uniform_nodata
+            """, cancellationToken);
+
+    public Task<RasterInfo?> GetPrimaryRasterGridAsync(int layerId, CancellationToken cancellationToken = default)
+        => ReadPrimaryRasterAsync(layerId, "NULL::double precision AS nodata_value, FALSE AS uniform_nodata", cancellationToken);
+
+    private async Task<RasterInfo?> ReadPrimaryRasterAsync(int layerId, string noDataProjection, CancellationToken cancellationToken)
     {
         await using var connection = await _connectionProvider.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
 
         await using var command = connection.CreateCommand();
         command.CommandText = $"""
             SELECT id, layer_id, name, width, height, band_count, pixel_type, srid,
-                   ST_BandNoDataValue(raster, 1) AS nodata_value,
-                   CASE WHEN ST_NumBands(raster) = 1 THEN TRUE
-                        ELSE (SELECT bool_and(ST_BandNoDataValue(raster, band) IS NOT DISTINCT FROM ST_BandNoDataValue(raster, 1))
-                              FROM generate_series(1, ST_NumBands(raster)) band)
-                   END AS uniform_nodata,
+                   {noDataProjection},
                    ST_UpperLeftX(raster) AS upper_left_x,
                    ST_ScaleX(raster) AS scale_x,
                    ST_SkewX(raster) AS skew_x,

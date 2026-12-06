@@ -47,8 +47,10 @@ internal sealed class Wcs20CoverageBackend
         _admissionPolicy = dependencies.AdmissionPolicy;
     }
 
-    internal Task<RasterInfo?> GetPrimaryRasterInfoAsync(int layerId, CancellationToken cancellationToken)
-        => _rasterStore.GetPrimaryRasterInfoAsync(layerId, cancellationToken);
+    internal Task<RasterInfo?> GetPrimaryRasterInfoAsync(int layerId, WcsRasterMetadata metadata, CancellationToken cancellationToken)
+        => metadata == WcsRasterMetadata.Grid && _rasterStore is IPrimaryRasterGridReader grid
+            ? grid.GetPrimaryRasterGridAsync(layerId, cancellationToken)
+            : _rasterStore.GetPrimaryRasterInfoAsync(layerId, cancellationToken);
 
     internal Task<RasterExtent?> GetExtentAsync(int layerId, long rasterId, CancellationToken cancellationToken)
         => _rasterStore.GetExtentAsync(layerId, rasterId, cancellationToken);

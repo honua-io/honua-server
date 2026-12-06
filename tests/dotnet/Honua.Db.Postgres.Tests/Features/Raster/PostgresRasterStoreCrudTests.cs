@@ -59,6 +59,39 @@ public sealed class PostgresRasterStoreCrudTests(PostgresFixture fixture)
     }
 
     [IntegrationTest]
+    public async Task GetPrimaryRasterGridAsync_WithMultipleRasters_ReturnsLatestGridWithoutNoData()
+    {
+        var schemaName = await fixture.CreateIsolatedSchemaAsync("rastergrid");
+        try
+        {
+            await CreateRasterSchemaAsync(schemaName);
+            var store = CreateStore(schemaName);
+            (await store.GetPrimaryRasterGridAsync(LayerId)).Should().BeNull();
+            var latest = await InsertRasterAsync(schemaName, "latest");
+            await InsertRasterAsync(schemaName, "other");
+            await using var connection = await fixture.GetConnectionAsync(schemaName);
+            await using var command = connection.CreateCommand();
+            command.CommandText = """
+                UPDATE raster_data SET acquisition_date = '2099-01-01',
+                    raster = ST_SetBandNoDataValue(raster, 1, 255) WHERE id = @id
+                """;
+            command.Parameters.AddWithValue("id", latest);
+            await command.ExecuteNonQueryAsync();
+
+            var full = (await store.GetPrimaryRasterInfoAsync(LayerId))!.Value;
+            full.Id.Should().Be(latest);
+            full.NoDataValue.Should().Be(255);
+            full.HasUniformNoDataValue.Should().BeTrue();
+            var grid = await store.GetPrimaryRasterGridAsync(LayerId);
+            grid.Should().BeEquivalentTo(full with { NoDataValue = null, HasUniformNoDataValue = false });
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schemaName);
+        }
+    }
+
+    [IntegrationTest]
     public async Task GetPrimaryRasterInfoAsync_WithRasterExtensionButMissingTable_Throws()
     {
         var schemaName = await fixture.CreateIsolatedSchemaAsync("rasterdiscovery");
@@ -70,6 +103,7 @@ public sealed class PostgresRasterStoreCrudTests(PostgresFixture fixture)
             Func<Task>[] lookups =
             [
                 () => store.GetPrimaryRasterInfoAsync(LayerId),
+                () => store.GetPrimaryRasterGridAsync(LayerId),
                 () => store.GetRasterInfoAsync(LayerId, 1),
                 () => store.ListRastersAsync(LayerId),
                 () => store.QueryRastersAsync(LayerId, new RasterSelectionQuery { TimeStart = DateTimeOffset.UnixEpoch }),
