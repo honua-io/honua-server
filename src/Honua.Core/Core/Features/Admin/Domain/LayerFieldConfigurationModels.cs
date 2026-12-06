@@ -15,4 +15,10 @@ public sealed record LayerFieldConfigurationUpdate(
     string Name,
     string? Alias,
     MetadataV2FieldDomain? Domain,
-    bool? Hidden);
+    bool? Hidden)
+{
+    // A kept value is left as stored at write time, so a concurrent change to it survives.
+    public bool KeepsAlias { get; init; }
+
+    public bool KeepsDomain { get; init; }
+}

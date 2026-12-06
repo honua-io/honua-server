@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Text.Json.Serialization;
 using Honua.Core.Features.Metadata.Domain.V2;
 using PermanentFilterLanguages = Honua.Core.Features.Metadata.Domain.V2.MetadataV2PermanentFilterLanguages;
 
@@ -11,15 +12,43 @@ public sealed class LayerFieldConfigurationUpdateRequest
     public IReadOnlyList<LayerFieldConfigurationUpdateItem> Fields { get; init; } = Array.Empty<LayerFieldConfigurationUpdateItem>();
 }
 
+// An omitted alias or domain keeps the stored value; an explicit null clears it.
 public sealed class LayerFieldConfigurationUpdateItem
 {
+    private readonly string? _alias;
+    private readonly bool _aliasSpecified;
+    private readonly MetadataV2FieldDomain? _domain;
+    private readonly bool _domainSpecified;
+
     public required string Name { get; init; }
 
-    public string? Alias { get; init; }
+    public string? Alias
+    {
+        get => _alias;
+        init
+        {
+            _alias = value;
+            _aliasSpecified = true;
+        }
+    }
 
-    public MetadataV2FieldDomain? Domain { get; init; }
+    public MetadataV2FieldDomain? Domain
+    {
+        get => _domain;
+        init
+        {
+            _domain = value;
+            _domainSpecified = true;
+        }
+    }
 
     public bool? Hidden { get; init; }
+
+    [JsonIgnore]
+    public bool AliasSpecified => _aliasSpecified;
+
+    [JsonIgnore]
+    public bool DomainSpecified => _domainSpecified;
 }
 
 public sealed class LayerFieldConfigurationResponse

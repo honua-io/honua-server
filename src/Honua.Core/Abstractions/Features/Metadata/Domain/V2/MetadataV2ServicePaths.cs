@@ -46,6 +46,17 @@ public static class MetadataV2ServicePaths
             : $"/rest/services/{publicName}";
     }
 
+    // The canonical path first, then every active alias that still reaches the service.
+    public static IReadOnlyList<string> GeoServicesPaths(MetadataV2Graph graph, MetadataV2Service service)
+        => graph.ServicePathAliases
+            .Where(alias => !alias.Retired && alias.TargetFacetIds.Contains(service.Metadata.Id, StringComparer.Ordinal))
+            .Select(alias => alias.FolderName is { } folder
+                ? $"/rest/services/{Uri.EscapeDataString(folder)}/{Uri.EscapeDataString(alias.PublicName)}"
+                : $"/rest/services/{Uri.EscapeDataString(alias.PublicName)}")
+            .Prepend(GeoServicesPath(graph, service))
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+
     public static bool SamePath(MetadataV2ServicePathAlias first, MetadataV2ServicePathAlias second)
         => ScopesOverlap(first.Tenant, second.Tenant) &&
            string.Equals(first.FolderName, second.FolderName, StringComparison.OrdinalIgnoreCase) &&

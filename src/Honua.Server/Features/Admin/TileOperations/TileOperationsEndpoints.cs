@@ -75,6 +75,7 @@ internal static class TileOperationsEndpoints
                 StatusUrl = $"/api/v1/admin/tile-operations/jobs/{jobId}",
                 CancelUrl = $"/api/v1/admin/tile-operations/jobs/{jobId}/cancel"
             };
+            context.Response.Headers.Location = response.StatusUrl;
 
             return TypedResults.Json(
                 response,
@@ -137,7 +138,7 @@ internal static class TileOperationsEndpoints
         }
 
         var signed = await ProgressDownloadLinks.SignAsync(
-            context.RequestServices.GetService<ICloudFileStorage>(), progress, cancellationToken).ConfigureAwait(false);
+            ProgressLinkSigner.From(context.RequestServices), progress, cancellationToken).ConfigureAwait(false);
         return Results.Json(signed, TileOperationsJsonContext.Default.TileOperationProgress);
     }
 
@@ -148,7 +149,7 @@ internal static class TileOperationsEndpoints
     {
         var jobService = context.RequestServices.GetRequiredService<ITileCacheJobService>();
         var listed = await jobService.ListAsync(activeOnly ? TileOperationListScope.Active : TileOperationListScope.All, cancellationToken).ConfigureAwait(false);
-        var signer = context.RequestServices.GetService<ICloudFileStorage>();
+        var signer = ProgressLinkSigner.From(context.RequestServices);
         var jobs = new List<TileOperationProgress>(listed.Count);
         foreach (var job in listed)
         {
@@ -225,6 +226,7 @@ internal static class TileOperationsEndpoints
             RetryJobId = retryJobId,
             StatusUrl = $"/api/v1/admin/tile-operations/jobs/{retryJobId}"
         };
+        context.Response.Headers.Location = response.StatusUrl;
         return Results.Json(
             response,
             TileOperationsJsonContext.Default.TileOperationRetryResponse,
