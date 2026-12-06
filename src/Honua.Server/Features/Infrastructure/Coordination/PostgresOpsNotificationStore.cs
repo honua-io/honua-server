@@ -27,6 +27,10 @@ internal sealed record OpsNotificationSchedule
     public required long Revision { get; init; }
 }
 
+internal sealed record OpsFindingEpisode(DateTimeOffset FirstSeenAt, DateTimeOffset? AcknowledgedAt, string? AcknowledgedBy);
+
+internal sealed record OpsFindingAcknowledgement(string FindingId, string Actor, DateTimeOffset At);
+
 internal sealed class PostgresOpsNotificationStore(
     JobStoreDatabase database, IOptions<ControlPlaneRetentionOptions> retention)
 {
@@ -43,6 +47,10 @@ internal sealed class PostgresOpsNotificationStore(
     // Each replica samples some sources on its own cadence (sign-in providers every five minutes), so one replica's
     // pass can miss a finding another still reports. An episode closes only after no replica has seen it for longer.
     internal static readonly TimeSpan FindingAbsenceGrace = TimeSpan.FromMinutes(10);
+
+    // A subject that reopens within this window continues its closed episode: same episode id, notice
+    // number and next notice time, so a flapping finding still sends at most one Warning a day.
+    internal static readonly TimeSpan EpisodeReopenCoolDown = TimeSpan.FromHours(24);
 
     internal static DateTimeOffset FirstNotice(OpsFindingSeverity severity, DateTimeOffset firstSeen)
         => severity >= OpsFindingSeverity.Critical ? firstSeen : firstSeen + WarningSettle;
@@ -148,19 +156,24 @@ internal sealed class PostgresOpsNotificationStore(
                     (source, subject_id, episode_id, first_seen_at, severity, next_notice_at, last_seen_at)
                 VALUES (@source, @subject, @episode, @now, @severity, @first_notice, @now)
                 ON CONFLICT (source, subject_id) DO UPDATE SET
-                    episode_id = CASE WHEN schedule.closed_at IS NOT NULL THEN EXCLUDED.episode_id ELSE schedule.episode_id END,
-                    first_seen_at = CASE WHEN schedule.closed_at IS NOT NULL THEN @now ELSE schedule.first_seen_at END,
-                    notice_number = CASE WHEN schedule.closed_at IS NOT NULL THEN 0 ELSE schedule.notice_number END,
+                    episode_id = CASE WHEN schedule.closed_at <= @reopen_before THEN EXCLUDED.episode_id ELSE schedule.episode_id END,
+                    first_seen_at = CASE WHEN schedule.closed_at <= @reopen_before THEN @now ELSE schedule.first_seen_at END,
+                    notice_number = CASE WHEN schedule.closed_at <= @reopen_before THEN 0 ELSE schedule.notice_number END,
                     next_notice_at = CASE
-                        -- A reopened Warning waits for the settle window and for any notice still pending from an
-                        -- earlier episode's daily cadence, so a flapping alarm sends at most one Warning a day.
-                        WHEN schedule.closed_at IS NOT NULL AND @first_notice > @now
+                        -- A new episode of a Warning waits for the settle window and for any notice still pending
+                        -- from the earlier episode's daily cadence.
+                        WHEN schedule.closed_at <= @reopen_before AND @first_notice > @now
                             THEN GREATEST(@first_notice, schedule.next_notice_at)
-                        WHEN schedule.closed_at IS NOT NULL THEN @first_notice
+                        WHEN schedule.closed_at <= @reopen_before THEN @first_notice
                         WHEN @severity > schedule.severity THEN @now
                         WHEN @severity < schedule.severity THEN @now + interval '24 hours'
                         ELSE schedule.next_notice_at END,
                     severity = @severity,
+                    -- An acknowledgement silences the episode it was given for; a new episode or an escalation is news again.
+                    acknowledged_at = CASE WHEN schedule.closed_at <= @reopen_before OR @severity > schedule.severity
+                        THEN NULL ELSE schedule.acknowledged_at END,
+                    acknowledged_by = CASE WHEN schedule.closed_at <= @reopen_before OR @severity > schedule.severity
+                        THEN NULL ELSE schedule.acknowledged_by END,
                     last_seen_at = @now, closed_at = NULL, revision = schedule.revision + 1
                 """, connection);
             command.Parameters.AddWithValue("source", subject.Source);
@@ -169,6 +182,7 @@ internal sealed class PostgresOpsNotificationStore(
             command.Parameters.AddWithValue("severity", (int)subject.Severity);
             command.Parameters.AddWithValue("now", now);
             command.Parameters.AddWithValue("first_notice", FirstNotice(subject.Severity, now));
+            command.Parameters.AddWithValue("reopen_before", now - EpisodeReopenCoolDown);
             return await command.ExecuteNonQueryAsync(token).ConfigureAwait(false);
         }, StatementRepeat.SafeToRepeat, cancellationToken);
 
@@ -197,7 +211,7 @@ internal sealed class PostgresOpsNotificationStore(
                 : " AND (source = 'proposal' OR (source = 'finding' AND subject_id = ANY(@active)))";
             await using var command = new NpgsqlCommand($"""
                 SELECT source, subject_id, episode_id, first_seen_at, severity, notice_number, revision
-                FROM {_schedules} WHERE closed_at IS NULL AND next_notice_at <= @now{subjectFilter}
+                FROM {_schedules} WHERE closed_at IS NULL AND acknowledged_at IS NULL AND next_notice_at <= @now{subjectFilter}
                 ORDER BY next_notice_at, source, subject_id LIMIT @limit
                 """, connection);
             command.Parameters.AddWithValue("now", query.Now);
@@ -223,6 +237,42 @@ internal sealed class PostgresOpsNotificationStore(
                 });
             }
             return schedules;
+        }, StatementRepeat.SafeToRepeat, cancellationToken);
+
+    public Task<bool> AcknowledgeFindingAsync(OpsFindingAcknowledgement acknowledgement,
+        CancellationToken cancellationToken = default)
+        => database.ExecuteAsync(async (connection, _, token) =>
+        {
+            await using var command = new NpgsqlCommand($"""
+                UPDATE {_schedules} SET acknowledged_at = @at, acknowledged_by = @actor, revision = revision + 1
+                WHERE source = 'finding' AND subject_id = @subject AND closed_at IS NULL
+                """, connection);
+            command.Parameters.AddWithValue("subject", acknowledgement.FindingId);
+            command.Parameters.AddWithValue("actor", acknowledgement.Actor);
+            command.Parameters.AddWithValue("at", acknowledgement.At);
+            return await command.ExecuteNonQueryAsync(token).ConfigureAwait(false) == 1;
+        }, StatementRepeat.SafeToRepeat, cancellationToken);
+
+    public Task<IReadOnlyDictionary<string, OpsFindingEpisode>> ReadOpenFindingEpisodesAsync(
+        IReadOnlyList<string> findingIds, CancellationToken cancellationToken = default)
+        => database.ExecuteAsync<IReadOnlyDictionary<string, OpsFindingEpisode>>(async (connection, _, token) =>
+        {
+            await using var command = new NpgsqlCommand($"""
+                SELECT subject_id, first_seen_at, acknowledged_at, acknowledged_by FROM {_schedules}
+                WHERE source = 'finding' AND closed_at IS NULL AND subject_id = ANY(@subjects)
+                """, connection);
+            command.Parameters.Add(new NpgsqlParameter("subjects", NpgsqlDbType.Array | NpgsqlDbType.Text)
+            { Value = findingIds.ToArray() });
+            var episodes = new Dictionary<string, OpsFindingEpisode>(StringComparer.Ordinal);
+            await using var reader = await command.ExecuteReaderAsync(token).ConfigureAwait(false);
+            while (await reader.ReadAsync(token).ConfigureAwait(false))
+            {
+                episodes[reader.GetString(0)] = new(
+                    reader.GetFieldValue<DateTimeOffset>(1),
+                    reader.IsDBNull(2) ? null : reader.GetFieldValue<DateTimeOffset>(2),
+                    reader.IsDBNull(3) ? null : reader.GetString(3));
+            }
+            return episodes;
         }, StatementRepeat.SafeToRepeat, cancellationToken);
 
     public Task<bool> TryDeferAsync(OpsNotificationSchedule schedule, DateTimeOffset retryAt,

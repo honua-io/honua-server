@@ -284,6 +284,7 @@ public sealed class McpOpsObservabilityReaderTests
                 ConnectionAcquisitionTimeouts = 0,
                 ConnectionAcquisitionFailures = 0,
                 CacheHitRatio = 1,
+                CacheLookups = 0,
                 ErrorRate = 0,
             },
         };

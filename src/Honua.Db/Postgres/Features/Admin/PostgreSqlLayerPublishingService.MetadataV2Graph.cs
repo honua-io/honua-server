@@ -90,7 +90,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         int srid,
         double? storageCoordinateEpoch,
         IReadOnlyList<LayerFieldInsert> fields,
-        LayerExtentInsert? extent,
+        LayerDataExtent extent,
         IReadOnlyList<string> capabilities,
         PublicationScope publicationScope,
         bool requireExistingScopedService,
@@ -140,7 +140,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         int srid,
         double? storageCoordinateEpoch,
         IReadOnlyList<LayerFieldInsert> fields,
-        LayerExtentInsert? extent,
+        LayerDataExtent extent,
         IReadOnlyList<string> capabilities,
         PublicationScope publicationScope,
         bool requireExistingScopedService,
@@ -837,6 +837,8 @@ internal sealed partial class PostgreSqlLayerPublishingService
     private sealed record ExtentRefreshChange(Dictionary<int, LayerExtentInsert?> Extents, LayerStorageScope StorageScope)
     {
         public Action<MetadataV2Graph>? VerifyAccess { get; init; }
+
+        public LayerTimeSource? TimeSource { get; init; }
     }
 
     private Task<MetadataV2GraphSnapshot?> SyncRefreshedExtentsIntoV2GraphAsync(
@@ -866,7 +868,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
 
         var graph = snapshot.Graph;
         change.VerifyAccess?.Invoke(graph);
-        var extentByResourceId = MapRefreshedExtentsToResources(graph, change);
+        var extentByResourceId = await MapRefreshedExtentsToResourcesAsync(graph, change, cancellationToken).ConfigureAwait(false);
         RemoveUnchangedExtents(graph, extentByResourceId);
         if (extentByResourceId.Count == 0)
         {
@@ -905,29 +907,37 @@ internal sealed partial class PostgreSqlLayerPublishingService
     }
 
     // Extents follow the physical storage handle, not a protocol's route index.
-    private static Dictionary<string, LayerExtentInsert?> MapRefreshedExtentsToResources(
+    private async Task<Dictionary<string, LayerDataExtent>> MapRefreshedExtentsToResourcesAsync(
         MetadataV2Graph graph,
-        ExtentRefreshChange change)
+        ExtentRefreshChange change,
+        CancellationToken cancellationToken)
     {
-        var extentByResourceId = new Dictionary<string, LayerExtentInsert?>(StringComparer.Ordinal);
+        var resourcesById = graph.Resources
+            .DistinctBy(resource => resource.Metadata.Id, StringComparer.Ordinal)
+            .ToDictionary(resource => resource.Metadata.Id, StringComparer.Ordinal);
+        var extentByResourceId = new Dictionary<string, LayerDataExtent>(StringComparer.Ordinal);
         // codeql[cs/linq/missed-where]: records each affected resource id with its refreshed extent
         foreach (var binding in graph.StorageBindings.Where(binding => BindingMatchesStorageScope(binding, change.StorageScope)))
         {
-            if (binding.StorageLayerId is { } layerId && change.Extents.TryGetValue(layerId, out var extent))
+            if (binding.StorageLayerId is { } layerId && change.Extents.TryGetValue(layerId, out var extent) &&
+                resourcesById.TryGetValue(binding.ResourceId, out var resource))
             {
-                extentByResourceId[binding.ResourceId] = extent;
+                var timeSpan = await RefreshedTimeSpanAsync(
+                    change.TimeSource, new RefreshedResourceBinding(resource, binding, layerId), cancellationToken).ConfigureAwait(false);
+                extentByResourceId[binding.ResourceId] = new LayerDataExtent(extent, timeSpan);
             }
         }
 
         return extentByResourceId;
     }
 
-    private static void RemoveUnchangedExtents(MetadataV2Graph graph, Dictionary<string, LayerExtentInsert?> extentByResourceId)
+    private static void RemoveUnchangedExtents(MetadataV2Graph graph, Dictionary<string, LayerDataExtent> extentByResourceId)
     {
         foreach (var resource in graph.Resources)
         {
             if (extentByResourceId.TryGetValue(resource.Metadata.Id, out var extent)
-                && SameBbox(resource.Spatial?.Bbox, ToBbox(extent)))
+                && SameBbox(resource.Spatial?.Bbox, ToBbox(extent.Spatial))
+                && SameTimeSpan(resource.Temporal?.Extent, extent.Temporal))
             {
                 extentByResourceId.Remove(resource.Metadata.Id);
             }
@@ -941,17 +951,24 @@ internal sealed partial class PostgreSqlLayerPublishingService
 
     private static MetadataV2Graph WithRefreshedExtents(
         MetadataV2Graph graph,
-        Dictionary<string, LayerExtentInsert?> extentByResourceId)
+        Dictionary<string, LayerDataExtent> extentByResourceId)
     {
+        // A changed extent changes the dataset's description, so its metadata date moves for harvesters.
+        var refreshedAt = DateTimeOffset.UtcNow;
         var updatedResources = graph.Resources
             .Select(resource => extentByResourceId.TryGetValue(resource.Metadata.Id, out var extent)
-                ? resource with { Spatial = (resource.Spatial ?? new MetadataV2ObjectSpatial()) with { Bbox = ToBbox(extent) } }
+                ? resource with
+                {
+                    Metadata = resource.Metadata with { UpdatedAt = refreshedAt },
+                    Spatial = (resource.Spatial ?? new MetadataV2ObjectSpatial()) with { Bbox = ToBbox(extent.Spatial) },
+                    Temporal = WithTimeSpan(resource.Temporal, extent.Temporal),
+                }
                 : resource)
             .ToArray();
         return graph with
         {
             Revision = Math.Max(graph.Revision + 1, 1),
-            GeneratedAt = DateTimeOffset.UtcNow,
+            GeneratedAt = refreshedAt,
             Resources = updatedResources,
         };
     }
@@ -1053,7 +1070,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         int storageSrid,
         double? storageCoordinateEpoch,
         IReadOnlyList<LayerFieldInsert> fields,
-        LayerExtentInsert? extent,
+        LayerDataExtent extent,
         DateTimeOffset now)
     {
         var bindingId = BuildStorageBindingId(layerId, connectionId);
@@ -1089,15 +1106,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
             {
                 SpatialReference = CreateSpatialReference(srid),
                 GeometryType = MapMetadataV2GeometryType(geometryType),
-                Bbox = extent is not null && extent.Srid == srid
-                    ? new MetadataV2Bbox
-                    {
-                        West = extent.MinX,
-                        South = extent.MinY,
-                        East = extent.MaxX,
-                        North = extent.MaxY
-                    }
-                    : null,
+                Bbox = extent.Spatial is { } spatial && spatial.Srid == srid ? ToBbox(spatial) : null,
                 PrimaryGeometryField = geometryColumn,
                 StorageCrs = CreateSpatialReference(storageSrid),
                 StorageCrsCoordinateEpoch = storageCoordinateEpoch
@@ -1123,7 +1132,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
             // fire on the shared edit path (FeatureServer applyEdits). Calculation rules
             // whose target column was not published are dropped.
             AttributeRules = ResolveAttributeRulesForPublish(request.AttributeRules, fields),
-            Temporal = ResolveTemporalForPublish(request.Temporal, fields),
+            Temporal = WithDataTimeSpan(ResolveTemporalForPublish(request.Temporal, fields), extent.Temporal),
             AccessPolicy = request.AccessPolicy,
             Extensions = request.Extensions is { Count: > 0 }
                 ? new Dictionary<string, JsonElement>(request.Extensions, StringComparer.Ordinal)
@@ -1163,15 +1172,19 @@ internal sealed partial class PostgreSqlLayerPublishingService
             return null;
         }
 
-        var field = fields.FirstOrDefault(candidate => candidate.Publishes(requested.Trim()));
-        if (field?.Type is not (MetadataV2FieldType.Date or MetadataV2FieldType.DateTime or MetadataV2FieldType.TimestampOffset))
-        {
-            throw new LayerPublishingException(LayerPublishingErrorKind.Validation,
+        return FindPublishedTemporalField(fields, requested.Trim())?.Name
+            ?? throw new LayerPublishingException(LayerPublishingErrorKind.Validation,
                 "TemporalColumn must reference a published date or date-time column.");
-        }
-
-        return field.Name;
     }
+
+    private static LayerFieldInsert? FindPublishedTemporalField(IReadOnlyList<LayerFieldInsert> fields, string? requested)
+        => requested is not null && fields.FirstOrDefault(candidate => candidate.Publishes(requested)) is { } field &&
+           IsPublishableTimeType(field.Type)
+            ? field
+            : null;
+
+    private static bool IsPublishableTimeType(MetadataV2FieldType type)
+        => type is MetadataV2FieldType.Date or MetadataV2FieldType.DateTime or MetadataV2FieldType.TimestampOffset;
 
     private static MetadataV2ObjectEditing? ResolveEditingForPublish(
         LayerPublishRequest request, IReadOnlyList<LayerFieldInsert> fields)

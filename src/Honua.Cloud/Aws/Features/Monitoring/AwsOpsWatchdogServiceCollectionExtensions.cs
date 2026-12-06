@@ -19,15 +19,16 @@ internal static class AwsOpsWatchdogServiceCollectionExtensions
             return services;
         }
 
-        var resumeMode = configuration["Observability:OpsFindings:Watchdog:ResumeMode"] ?? "Act";
-        if (resumeMode is not ("Act" or "NotifyOnly" or "Off"))
+        var resumeMode = configuration["Observability:OpsFindings:Watchdog:ResumeMode"] ?? AwsOpsWatchdogMode.Act;
+        if (resumeMode is not (AwsOpsWatchdogMode.Act or AwsOpsWatchdogMode.NotifyOnly or AwsOpsWatchdogMode.Off))
         {
             throw new InvalidOperationException("Observability:OpsFindings:Watchdog:ResumeMode must be Act, NotifyOnly or Off.");
         }
 
-        if (configuration.GetValue<bool>("Observability:OpsFindings:Autonomy:KillSwitchEnabled"))
+        if (resumeMode == AwsOpsWatchdogMode.Act
+            && configuration.GetValue<bool>("Observability:OpsFindings:Autonomy:KillSwitchEnabled"))
         {
-            resumeMode = "Off";
+            resumeMode = AwsOpsWatchdogMode.NotifyOnly;
         }
 
         var mode = new AwsOpsWatchdogMode(parameterName, resumeMode);

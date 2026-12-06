@@ -11,4 +11,6 @@ public sealed record OperationActuationGuards
     public IOperationApprovalReplayVerifier? ApprovalReplayVerifier { get; init; }
 
     public IAgentAuthorityStore? AgentAuthorityStore { get; init; }
+
+    public IOperationApprovalCoverageVerifier? ApprovalCoverageVerifier { get; init; }
 }

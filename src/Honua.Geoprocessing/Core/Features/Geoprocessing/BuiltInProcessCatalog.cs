@@ -65,7 +65,7 @@ internal sealed class BuiltInProcessCatalog : IProcessCatalog
                 Param("srid", "Spatial Reference", "SRID of the input geometry.", ProcessParameterValueType.Srid, required: true),
                 Param("distance", "Buffer Distance", "Buffer distance in the requested linear unit (default meters), converted to the CRS's own linear unit for planar buffering. A planar buffer on a geographic CRS uses degrees. Must be a finite number greater than zero.", ProcessParameterValueType.FloatingPoint, required: true),
                 Param("geodesic", "Geodesic", "Buffer on the WGS84 ellipsoid when true, for any input CRS; projected input is transformed to WGS84 for the buffer and the result is returned in the input CRS.", ProcessParameterValueType.Flag, defaultValue: "false"),
-                Param("unit", "Distance Unit", "Linear unit of the distance (meters, kilometers, feet, yards, miles, nautical-miles). Defaults to meters.", ProcessParameterValueType.Text),
+                Param("unit", "Distance Unit", "Linear unit of the distance (meters, kilometers, feet, yards, miles, nautical-miles). Defaults to meters.", ProcessParameterValueType.Text, defaultValue: "meters"),
             ],
             OutputArtifactKinds = [ArtifactKind.FeatureLayer]
         },
@@ -177,7 +177,7 @@ internal sealed class BuiltInProcessCatalog : IProcessCatalog
                 Param("wkb", "Input Geometry", "Polygon geometry as base64-encoded WKB.", ProcessParameterValueType.Wkb, required: true),
                 Param("srid", "Spatial Reference", "SRID of the input geometry.", ProcessParameterValueType.Srid, required: true),
                 Param("geodesic", "Geodesic", "Compute area on the WGS84 ellipsoid when true, for any input CRS. When false, area is planar in the input CRS.", ProcessParameterValueType.Flag, defaultValue: "false"),
-                Param("unit", "Area Unit", "Output area unit (square-meters, square-kilometers, hectares, acres, square-feet, square-miles). Defaults to square-meters. Planar area on a geographic CRS is reported in square degrees (input-crs-units-squared).", ProcessParameterValueType.Text),
+                Param("unit", "Area Unit", "Output area unit (square-meters, square-kilometers, hectares, acres, square-feet, square-miles). Defaults to square-meters. Planar area on a geographic CRS is reported in square degrees (input-crs-units-squared).", ProcessParameterValueType.Text, defaultValue: "square-meters"),
             ],
             OutputArtifactKinds = [ArtifactKind.Scalar]
         },
@@ -192,7 +192,7 @@ internal sealed class BuiltInProcessCatalog : IProcessCatalog
                 Param("wkb", "Input Geometry", "Line geometry as base64-encoded WKB.", ProcessParameterValueType.Wkb, required: true),
                 Param("srid", "Spatial Reference", "SRID of the input geometry.", ProcessParameterValueType.Srid, required: true),
                 Param("geodesic", "Geodesic", "Compute length on the WGS84 ellipsoid when true, for any input CRS. When false, length is planar in the input CRS.", ProcessParameterValueType.Flag, defaultValue: "false"),
-                Param("unit", "Length Unit", "Output linear unit (meters, kilometers, feet, yards, miles, nautical-miles). Defaults to meters. Planar length on a geographic CRS is reported in degrees (input-crs-units).", ProcessParameterValueType.Text),
+                Param("unit", "Length Unit", "Output linear unit (meters, kilometers, feet, yards, miles, nautical-miles). Defaults to meters. Planar length on a geographic CRS is reported in degrees (input-crs-units).", ProcessParameterValueType.Text, defaultValue: "meters"),
             ],
             OutputArtifactKinds = [ArtifactKind.Scalar]
         },
@@ -264,7 +264,7 @@ internal sealed class BuiltInProcessCatalog : IProcessCatalog
             Parameters =
             [
                 Param("layerId", "Layer", "Target layer identifier.", ProcessParameterValueType.LayerId, required: true),
-                Param("algorithm", "Algorithm", "Clustering algorithm. Allowed values: dbscan, kmeans. Defaults to dbscan.", ProcessParameterValueType.Text,
+                Param("algorithm", "Algorithm", "Clustering algorithm. Allowed values: dbscan, kmeans. Defaults to dbscan.", ProcessParameterValueType.Text, defaultValue: "dbscan",
                     allowedValues: ProcessValueDomains.ClusterAlgorithm),
                 Param("eps", "Epsilon", "Maximum distance between neighbors for DBSCAN, in meters. Must be > 0. Required when algorithm is dbscan. For geographic layers the geometry is transformed to EPSG:3857 (Web Mercator) so eps is evaluated in meters there; those distances overstate ground distance by 1/cos(latitude) (~2x at 60°N).", ProcessParameterValueType.FloatingPoint),
                 Param("minPoints", "Min Points", "Minimum cluster size for DBSCAN. Must be ≥ 1. Required when algorithm is dbscan.", ProcessParameterValueType.WholeNumber),
@@ -332,17 +332,17 @@ internal sealed class BuiltInProcessCatalog : IProcessCatalog
         {
             ProcessId = "analytics.buffer-aggregate-managed",
             Title = "Buffer Aggregate (Managed)",
-            Description = "Job-executable, managed (NetTopologySuite) buffer-and-dissolve over an inline FeatureCollection. Distinct from analytics.buffer-aggregate, which runs only synchronously through the layer-scoped PostGIS SpatialAnalytics protocol and is NOT job-dispatchable; this id is the workflow/codemod-reachable counterpart. Buffers every input feature by 'distance' in the supplied unit, then optionally dissolves the result into one feature per groupByFields group via CascadedPolygonUnion. Each emitted feature carries a COUNT attribute. Distance is converted to meters with the unit factor (meters/kilometers/feet/miles), then to the linear unit of 'sourceCrs' when it is a projected CRS; a geographic 'sourceCrs' (or geodesic=true) buffers on the WGS84 ellipsoid.",
+            Description = "Job-executable, managed (NetTopologySuite) buffer-and-dissolve over an inline FeatureCollection. Distinct from analytics.buffer-aggregate, which runs only synchronously through the layer-scoped PostGIS SpatialAnalytics protocol and is NOT job-dispatchable; this id is the workflow/codemod-reachable counterpart. Buffers every input feature by 'distance' in the supplied unit, then optionally dissolves the result into one feature per groupByFields group via CascadedPolygonUnion. Each emitted feature carries a COUNT attribute. Distance is converted to meters with the unit factor (meters/kilometers/feet/miles), then to the linear unit of the input CRS ('sourceCrs', otherwise the CRS the input artifact carries) when it is projected; a geographic input CRS (or geodesic=true) buffers on the WGS84 ellipsoid.",
             Category = "analytics",
             Parameters =
             [
                 Param("input", "Input Features", "Input FeatureCollection as a data:application/geo+json;base64 data URI.", ProcessParameterValueType.Text, required: true, acceptsGeoJsonDataUri: true),
-                Param("distance", "Distance", "Buffer distance in the supplied unit. Must be a finite non-negative number. Without 'sourceCrs' the value in meters is applied as planar CRS units, which is only meaningful for a metric projected CRS; declare 'sourceCrs' for feet or geographic input.", ProcessParameterValueType.FloatingPoint, required: true),
+                Param("distance", "Distance", "Buffer distance in the supplied unit. Must be a finite non-negative number. Without 'sourceCrs' the input's own CRS decides the units; an input with no known CRS accepts only meters, applied as planar CRS units.", ProcessParameterValueType.FloatingPoint, required: true),
                 Param("unit", "Unit", "Distance unit. Allowed values: meters (default), kilometers, feet, miles.", ProcessParameterValueType.Text, defaultValue: "meters",
                     allowedValues: ProcessValueDomains.BufferAggregateUnit),
                 Param("dissolve", "Dissolve", "Dissolve buffered geometries per group (true) or emit one buffered feature per input (false). Defaults to true.", ProcessParameterValueType.Flag, defaultValue: "true"),
                 Param("groupByFields", "Group By Fields", "Comma-separated attribute names used to group dissolved buffers; one feature is emitted per group. When empty, all inputs dissolve into a single feature.", ProcessParameterValueType.Text),
-                Param("sourceCrs", "Source CRS", "Optional EPSG code / identifier (e.g. EPSG:2227) declaring the CRS of the input geometries. A projected CRS converts the distance to its linear unit (feet for State Plane feet zones); a geographic CRS (e.g. 4326) buffers geodesically in meters. geodesic=true with a projected sourceCrs is rejected.", ProcessParameterValueType.Text),
+                Param("sourceCrs", "Source CRS", "Optional EPSG code / identifier (e.g. EPSG:2227) declaring the CRS of the input geometries; omitted, the CRS the input carries is used. A projected CRS converts the distance to its linear unit (feet for State Plane feet zones); a geographic CRS (e.g. 4326) buffers geodesically in meters. geodesic=true with a projected sourceCrs is rejected.", ProcessParameterValueType.Text),
             ],
             OutputArtifactKinds = [ArtifactKind.FeatureLayer]
         },
@@ -649,7 +649,7 @@ internal sealed class BuiltInProcessCatalog : IProcessCatalog
             Parameters =
             [
                 Param("layerId", "Layer", "Target layer identifier.", ProcessParameterValueType.LayerId, required: true),
-                Param("mode", "Bin Mode", "Binning mode. Allowed values: hex, square. Defaults to hex.", ProcessParameterValueType.Text,
+                Param("mode", "Bin Mode", "Binning mode. Allowed values: hex, square. Defaults to hex.", ProcessParameterValueType.Text, defaultValue: "hex",
                     allowedValues: ProcessValueDomains.DensityMode),
                 Param("cellSize", "Cell Size", "Grid cell size in meters. Must be > 0. For geographic layers the geometry is transformed to EPSG:3857 (Web Mercator) so the cell size is evaluated in meters there; those distances overstate ground distance by 1/cos(latitude) (~2x at 60°N).", ProcessParameterValueType.FloatingPoint, required: true),
                 Param("weightField", "Weight Field", "Optional field name for weighted sums instead of counts.", ProcessParameterValueType.Text),
@@ -928,8 +928,8 @@ internal sealed class BuiltInProcessCatalog : IProcessCatalog
                 Param("sill", "Sill", "TOTAL sill the semivariogram reaches at the range, including the nugget. Must be > 0 and >= 'nugget'. Defaults to the sample variance.", ProcessParameterValueType.FloatingPoint),
                 Param("range", "Range", "Separation at which the semivariogram reaches the sill, in the points' coordinate units. Must be > 0. Defaults to one third of the largest pairwise separation.", ProcessParameterValueType.FloatingPoint),
                 Param("srid", "Spatial Reference", "SRID assigned to the output raster. Defaults to 4326, the CRS GeoJSON coordinates are defined in.", ProcessParameterValueType.Srid, defaultValue: "4326"),
-                Param("width", "Width", "Optional output raster width in pixels. Must be > 0 and supplied together with 'height'. Defaults to 256.", ProcessParameterValueType.WholeNumber),
-                Param("height", "Height", "Optional output raster height in pixels. Must be > 0 and supplied together with 'width'. Defaults to 256.", ProcessParameterValueType.WholeNumber),
+                Param("width", "Width", "Optional output raster width in pixels. Must be > 0 and supplied together with 'height'. Defaults to 256.", ProcessParameterValueType.WholeNumber, defaultValue: "256"),
+                Param("height", "Height", "Optional output raster height in pixels. Must be > 0 and supplied together with 'width'. Defaults to 256.", ProcessParameterValueType.WholeNumber, defaultValue: "256"),
             ],
             OutputArtifactKinds = [ArtifactKind.Raster],
             RuntimeProfile = RuntimeProfiles.Native
@@ -1271,7 +1271,7 @@ internal sealed class BuiltInProcessCatalog : IProcessCatalog
                 Param("fileName", "File Name", "Original file name, used for format detection (e.g. parcels.geojson).", ProcessParameterValueType.Text, required: true),
                 Param("tableName", "Table Name", "Target table name for the generic imported table (imported_<table>).", ProcessParameterValueType.Text, required: true),
                 Param("layerName", "Layer Name", "Display name for the published layer.", ProcessParameterValueType.Text, required: true),
-                Param("serviceName", "Service Name", "Service to publish the layer into. Defaults to 'default'.", ProcessParameterValueType.Text),
+                Param("serviceName", "Service Name", "Service to publish the layer into. Defaults to 'default'.", ProcessParameterValueType.Text, defaultValue: "default"),
                 Param("description", "Description", "Optional layer description.", ProcessParameterValueType.Text),
                 Param("geometryColumn", "Geometry Column", "Optional geometry column name override for the published layer.", ProcessParameterValueType.Text),
                 Param("targetSchema", "Target Schema", "Optional schema for the imported/typed data. Defaults to the configured operational-data schema (honua_data).", ProcessParameterValueType.Text),
@@ -1514,7 +1514,7 @@ internal sealed class BuiltInProcessCatalog : IProcessCatalog
             Parameters =
             [
                 Param("inline", "Inline CSV", "CSV document supplied directly, including a header row.", ProcessParameterValueType.Text, required: true),
-                Param("delimiter", "Delimiter", "Single-character field delimiter override. Defaults to comma.", ProcessParameterValueType.Text),
+                Param("delimiter", "Delimiter", "Single-character field delimiter override. Defaults to comma.", ProcessParameterValueType.Text, defaultValue: ","),
             ],
             OutputArtifactKinds = [ArtifactKind.FeatureLayer]
         },
@@ -1562,7 +1562,7 @@ internal sealed class BuiltInProcessCatalog : IProcessCatalog
             Parameters =
             [
                 Param("serviceUrl", "Service URL", "ArcGIS FeatureServer/MapServer service root URL.", ProcessParameterValueType.Text, required: true),
-                Param("esriLayerId", "Layer Index", "Layer index within the FeatureServer. Defaults to 0.", ProcessParameterValueType.WholeNumber),
+                Param("esriLayerId", "Layer Index", "Layer index within the FeatureServer. Defaults to 0.", ProcessParameterValueType.WholeNumber, defaultValue: "0"),
                 Param("where", "Where", "Optional GeoServices SQL where clause. Defaults to 1=1.", ProcessParameterValueType.Text),
                 Param("outFields", "Output Fields", "Optional comma-separated output field allow-list. Defaults to all (*).", ProcessParameterValueType.Text),
                 Param("outSrid", "Output SRID", "Optional output spatial reference (outSR).", ProcessParameterValueType.Srid),
@@ -1628,7 +1628,7 @@ internal sealed class BuiltInProcessCatalog : IProcessCatalog
                 Param("geometryColumn", "Geometry Column", "Source geometry column. Defaults to geom. Must match ^[A-Za-z_][A-Za-z0-9_]*$.", ProcessParameterValueType.Text, defaultValue: "geom"),
                 Param("where", "Where", "Optional SQL predicate appended after WHERE.", ProcessParameterValueType.Text),
                 Param("bbox", "Bounding Box", "Optional 'minX,minY,maxX,maxY' envelope filter (&& ST_MakeEnvelope).", ProcessParameterValueType.Text),
-                Param("outSrid", "Bbox SRID", "SRID of the bbox envelope. Defaults to 4326.", ProcessParameterValueType.Srid),
+                Param("outSrid", "Bbox SRID", "SRID of the bbox envelope. Defaults to 4326.", ProcessParameterValueType.Srid, defaultValue: "4326"),
                 Param("since", "Since Watermark", "Optional incremental-extract watermark. Pairs with watermarkField.", ProcessParameterValueType.Text),
                 Param("watermarkField", "Watermark Field", "Column the since watermark filters on (e.g. updated_at).", ProcessParameterValueType.Text),
             ],

@@ -11,6 +11,8 @@
   },
   "schemaVersions": {
     "certification-evidence-receipt": "2.0",
+    "license-envelope": "2.0",
+    "studio-ai-transcript": "2.0",
     "inspector-pagination-observer": "v2",
     "metadata": "2.0.0-alpha.1",
     "operation-initiation": "v1",

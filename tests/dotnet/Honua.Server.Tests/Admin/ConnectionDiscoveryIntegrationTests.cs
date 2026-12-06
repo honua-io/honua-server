@@ -88,27 +88,25 @@ public sealed class ConnectionDiscoveryIntegrationTests : IAsyncLifetime
             throw new InvalidOperationException("Connection string is missing required connection details.");
         }
 
-        var host = builder.Host!;
-        var databaseName = builder.Database!;
-        var username = builder.Username!;
-
-        var encrypted = await encryptionService.EncryptConnectionStringAsync(connectionString);
+        var connectionId = Guid.NewGuid();
+        var encrypted = await encryptionService.EncryptConnectionStringAsync(connectionId, connectionString);
         var keyVersion = await encryptionService.GetCurrentKeyVersionAsync();
         var sslRequired = builder.SslMode is Npgsql.SslMode.Require or Npgsql.SslMode.VerifyCA or Npgsql.SslMode.VerifyFull;
         var sslMode = Enum.Parse<CoreSslMode>(builder.SslMode.ToString(), true);
 
         var connection = DataConnection.CreateWithEncryptedCredentials(
             name: $"separate-db-{Guid.NewGuid():N}",
-            host: host,
+            host: builder.Host!,
             port: builder.Port,
-            databaseName: databaseName,
-            username: username,
+            databaseName: builder.Database!,
+            username: builder.Username!,
             encryptedConnectionString: encrypted,
             encryptionKeyVersion: keyVersion,
             createdBy: "connection-discovery-test",
             description: "Separate PostGIS test connection",
             sslRequired: sslRequired,
             sslMode: sslMode);
+        connection.ConnectionId = connectionId;
 
         var created = await registry.CreateConnectionAsync(connection);
         _connectionId = created.ConnectionId;

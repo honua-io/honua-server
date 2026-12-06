@@ -562,6 +562,7 @@ public sealed class QueryProcessor : IQueryProcessor
             SqlFilter = sqlFilter,
             ObjectIds = query.ObjectIds,
             OutFields = CanonicalizeOutFields(query.OutFields, resource),
+            JsonFields = FeatureQuery.JsonFieldsOf(resource.SchemaFields),
             Offset = query.Offset,
             Limit = query.Limit,
             OrderBy = query.OrderBy,

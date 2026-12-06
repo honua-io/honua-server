@@ -121,9 +121,8 @@ internal sealed partial class CoordinatedReleaseControlService(
 
         var context = operation.CoordinatedRelease;
         var authority = approvalAuthority ?? throw new HumanApprovalRequiredException();
-        var actor = requestedBy ?? throw new HumanApprovalRequiredException();
         var evidence = await authority.VerifyGateAsync(operation, gate,
-            new OperationProposalApprovalContext { ApprovedBy = actor, TenantId = operation.Audit.TenantId ?? string.Empty },
+            new OperationProposalApprovalContext { ApprovedBy = requestedBy ?? string.Empty, TenantId = operation.Audit.TenantId ?? string.Empty },
             cancellationToken).ConfigureAwait(false);
         var updatedContext = gate switch
         {

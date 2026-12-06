@@ -605,6 +605,11 @@ internal sealed partial class PostgreSqlLayerPublishingService(
                 await BuildManagedGlobalIdIndexAsync(transaction, globalIdIndex, cancellationToken).ConfigureAwait(false);
 
                 var refreshedExtent = await RefreshLayerExtentAsync(connection, transaction, layerId, cancellationToken);
+                var timeColumns = TimeColumnsForPublish(request, fields);
+                var timeSpan = refreshedExtent is { Source: var refreshedLayer } && timeColumns is not null
+                    ? await ReadLayerTimeSpanAsync(transaction, new LayerTimeScan(refreshedLayer, timeColumns), cancellationToken)
+                        .ConfigureAwait(false)
+                    : null;
 
                 await EnsureServiceLayerAsync(connection, transaction, serviceName, layerId, cancellationToken);
                 await UpdateServiceExtentAsync(connection, transaction, serviceName, cancellationToken);
@@ -624,7 +629,7 @@ internal sealed partial class PostgreSqlLayerPublishingService(
                         srid,
                         storageCoordinateEpoch,
                         fields,
-                        refreshedExtent?.Extent,
+                        new LayerDataExtent(refreshedExtent?.Extent, timeSpan),
                         publicationCapabilities,
                         publicationScope,
                         requireExistingScopedService: !serviceCreated && publicationScope.Namespace is not null,

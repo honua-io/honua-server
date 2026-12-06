@@ -13,8 +13,9 @@ using Xunit.Abstractions;
 namespace Honua.CloudIntegration.Tests;
 
 // Drives the server paths that reach the packages the native image allows to carry trim and AOT
-// warnings (Parquet.Net, ParquetSharp, Newtonsoft.Json through the GeoJSON writer) and the planar
-// measures with exact expected values, so a defect that only the native binary shows fails here
+// warnings (Parquet.Net, ParquetSharp, Newtonsoft.Json through the GeoJSON writer), and the planar
+// measures, centroid and reprojection with exact expected values, so a defect that only the native
+// binary shows (such as a numeric result corrupted on its way through an async chain) fails here
 // rather than in a customer install.
 [Trait(CloudIntegrationTraits.Category, CloudIntegrationTraits.CandidateCertification)]
 public sealed class CandidatePackageCoverageAotCertificationTests(ITestOutputHelper output)
@@ -25,6 +26,12 @@ public sealed class CandidatePackageCoverageAotCertificationTests(ITestOutputHel
     private const string LineWkbBase64 = "AQIAAAACAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACRAAAAAAAAAAAA=";
     private const string SquareWkbBase64 =
         "AQMAAAABAAAABQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAkQAAAAAAAAAAAAAAAAAAAJEAAAAAAAAAkQAAAAAAAAAAAAAAAAAAAJEAAAAAAAAAAAAAAAAAAAAAA";
+    // Unequal sides and coordinates, so a swapped axis changes the expected result.
+    private const string TenByFourRectangleWkbBase64 = "AQMAAAABAAAABQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAkQAAAAAAAAAAAAAAAAAAAJEAAAAAAAAAQQAAAAAAAAAAAAAAAAAAAEEAAAAAAAAAAAAAAAAAAAAAA";
+    private const string PointTenEastTwentyNorthWkbBase64 = "AQEAAAAAAAAAAAAkQAAAAAAAADRA";
+    private const double WebMercatorXAtTenDegreesEast = 1113194.9079327357;
+    private const double WebMercatorYAtTwentyDegreesNorth = 2273030.926987689;
+    private const double ProjectedToleranceMeters = 1e-3;
     private const string ConsolePath = "/api/v1/console";
     private static readonly TimeSpan JobDeadline = TimeSpan.FromMinutes(4);
     private static readonly string FixturePath = Path.Join(AppContext.BaseDirectory, "TestData", "independent-v1.0.parquet");
@@ -46,6 +53,8 @@ public sealed class CandidatePackageCoverageAotCertificationTests(ITestOutputHel
         await RecordAsync(failures, "workflow-geometry-binding", () => RunWiredWorkflowAsync(api, server));
         await RecordAsync(failures, "planar-measures-projected", () => MeasurePlanarAsync(api, PlanarExpectation.ProjectedMeters));
         await RecordAsync(failures, "planar-measures-geographic", () => MeasurePlanarAsync(api, PlanarExpectation.GeographicDegrees));
+        await RecordAsync(failures, "centroid-exact", () => AssertRectangleCentroidAsync(api));
+        await RecordAsync(failures, "reprojection-exact", () => AssertWebMercatorProjectionAsync(api));
 
         var reflectionFailures = await server.CountLogOccurrencesAsync(ReflectionDisabledMessage);
         image.Compilation.Should().Be("native-aot", "only a native image proves the trimmed package paths");
@@ -183,6 +192,29 @@ public sealed class CandidatePackageCoverageAotCertificationTests(ITestOutputHel
         vertices[0].X.Should().Be(10d, "a buffer of 10 CRS units around the origin starts at x=10: {0}", buffered);
         vertices.Should().OnlyContain(vertex => Math.Abs(Math.Sqrt((vertex.X * vertex.X) + (vertex.Y * vertex.Y)) - 10d) < 1e-9,
             "every vertex lies 10 CRS units from the origin: {0}", buffered);
+    }
+
+    private static async Task AssertRectangleCentroidAsync(AdminApi api)
+    {
+        var centroid = await ExecuteProcessAsync(
+            api, "geometry.centroid", new JsonObject { ["wkb"] = TenByFourRectangleWkbBase64, ["srid"] = "3857" });
+        PointCoordinates(centroid).Should().Be((5d, 2d), "the 10 by 4 rectangle is centred on (5, 2): {0}", centroid);
+    }
+
+    private static async Task AssertWebMercatorProjectionAsync(AdminApi api)
+    {
+        var projected = await ExecuteProcessAsync(
+            api, "geometry.project", new JsonObject { ["wkb"] = PointTenEastTwentyNorthWkbBase64, ["fromSrid"] = "4326", ["toSrid"] = "3857" });
+        var (x, y) = PointCoordinates(projected);
+        x.Should().BeApproximately(WebMercatorXAtTenDegreesEast, ProjectedToleranceMeters, "10 degrees east in EPSG:3857: {0}", projected);
+        y.Should().BeApproximately(WebMercatorYAtTwentyDegreesNorth, ProjectedToleranceMeters, "20 degrees north in EPSG:3857: {0}", projected);
+    }
+
+    private static (double X, double Y) PointCoordinates(JsonNode results)
+    {
+        var coordinates = results["outputFeatureLayer"]?["value"]?["geometry"]?["coordinates"]?.AsArray()
+            ?? throw new InvalidOperationException($"No point coordinates in {results}");
+        return (coordinates[0]!.GetValue<double>(), coordinates[1]!.GetValue<double>());
     }
 
     private static double MeasuredValue(JsonNode results)

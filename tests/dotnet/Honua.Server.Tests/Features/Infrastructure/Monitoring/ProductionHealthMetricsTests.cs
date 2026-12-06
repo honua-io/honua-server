@@ -37,10 +37,11 @@ public sealed class ProductionHealthMetricsTests
 
     [UnitTheory]
     [InlineData(0, 0, true)]
-    [InlineData(0, 1, false)]
-    [InlineData(7, 3, false)]
-    [InlineData(8, 2, true)]
-    public async Task CheckHealthAsync_CacheSamples_DistinguishesUnobservedFromLowHitRatio(
+    [InlineData(0, 1, true)]
+    [InlineData(7, 3, true)]
+    [InlineData(180, 20, true)]
+    [InlineData(50, 450, false)]
+    public async Task CheckHealthAsync_CacheLookups_JudgesTheRatioOnlyAfterEnoughTraffic(
         long hits, long misses, bool expectedCacheHealthy)
     {
         var tracker = Substitute.For<IActiveDbConnectionTracker>();
@@ -49,7 +50,7 @@ public sealed class ProductionHealthMetricsTests
         cache.GetCacheMetricsSnapshot().Returns(new CacheMetricsSnapshot { TotalHits = hits, TotalMisses = misses });
         var requests = Substitute.For<IHttpRequestMetricsSnapshotProvider>();
         requests.GetHttpRequestMetricsSnapshot().Returns(new HttpRequestMetricsSnapshot());
-        using var services = new ServiceCollection().BuildServiceProvider();
+        using var services = new ServiceCollection().AddOptions<OpsFindingsOptions>().Services.BuildServiceProvider();
         using var collector = new ProductionMetricsCollector(pool, tracker, cache, requests,
             NullLogger<ProductionMetricsCollector>.Instance, services);
         var check = new ProductionMetricsHealthCheck(collector, NullLogger<ProductionMetricsHealthCheck>.Instance);
@@ -57,22 +58,24 @@ public sealed class ProductionHealthMetricsTests
         var result = await check.CheckHealthAsync(new HealthCheckContext());
 
         var metrics = collector.GetHealthMetrics();
+        var judged = hits + misses >= new OpsFindingsOptions().CacheHitRatioMinLookups;
         metrics.GetAlertConditions().Any(alert => alert.StartsWith("Low cache hit ratio", StringComparison.Ordinal))
             .Should().Be(!expectedCacheHealthy);
-        result.Data["hasCacheSamples"].Should().Be(hits + misses > 0);
-        if (hits + misses == 0)
-        {
-            result.Data["cacheSampleStatus"].Should().Be("no samples yet");
-            if (result.Status == HealthStatus.Healthy)
-            {
-                result.Description.Should().Contain("no samples yet");
-            }
-            result.Data.Should().NotContainKey("cacheHitRatio");
-        }
-        else
+        result.Data["cacheLookups"].Should().Be(hits + misses);
+        if (judged)
         {
             result.Data["cacheSampleStatus"].Should().Be("available");
             result.Data["cacheHitRatio"].Should().Be((double)hits / (hits + misses));
+        }
+        else
+        {
+            result.Data["cacheSampleStatus"].Should().Be("not enough traffic yet");
+            result.Data.Should().NotContainKey("cacheHitRatio");
+            // Process-wide memory pressure and the shared serving error window can degrade the status on their own.
+            if (result.Status == HealthStatus.Healthy)
+            {
+                result.Description.Should().Contain("not seen enough traffic");
+            }
         }
     }
 
@@ -81,11 +84,11 @@ public sealed class ProductionHealthMetricsTests
     [InlineData(true, 0.0, false)]
     [InlineData(true, 0.7, false)]
     [InlineData(true, 0.8, true)]
-    public void IsHealthy_CacheSamples_OnlyAppliesThresholdAfterObservations(
-        bool hasSamples, double hitRatio, bool expectedHealthy)
+    public void IsHealthy_CacheLookups_OnlyAppliesThresholdAfterEnoughTraffic(
+        bool hasEnoughLookups, double hitRatio, bool expectedHealthy)
     {
         var metrics = CreateHealthyMetrics();
-        metrics.HasCacheSamples = hasSamples;
+        metrics.HasEnoughCacheLookups = hasEnoughLookups;
         metrics.CacheHitRatio = hitRatio;
 
         metrics.IsHealthy().Should().Be(expectedHealthy);
@@ -93,10 +96,10 @@ public sealed class ProductionHealthMetricsTests
     }
 
     [UnitTest]
-    public void GetAlertConditions_NoCacheSamples_PreservesOtherAlerts()
+    public void GetAlertConditions_NotEnoughCacheLookups_PreservesOtherAlerts()
     {
         var metrics = CreateHealthyMetrics();
-        metrics.HasCacheSamples = false;
+        metrics.HasEnoughCacheLookups = false;
         metrics.CacheHitRatio = 0;
         metrics.DatabaseConnectionPoolUtilization = 0.9;
         metrics.ErrorRate = 0.1;
@@ -105,6 +108,30 @@ public sealed class ProductionHealthMetricsTests
         metrics.IsHealthy().Should().BeFalse();
         metrics.GetAlertConditions().Should().HaveCount(3)
             .And.NotContain(alert => alert.StartsWith("Low cache hit ratio", StringComparison.Ordinal));
+    }
+
+    [UnitTheory]
+    [InlineData(10, 1, 0.0)]
+    [InlineData(19, 19, 0.0)]
+    [InlineData(20, 2, 0.1)]
+    [InlineData(0, 0, 0.0)]
+    public void WindowedErrorRate_JudgesOnlyAfterTheMinimumSample(long requests, long errors, double expected)
+    {
+        ProductionMetricsCollector.WindowedErrorRate(requests, errors, new OpsFindingsOptions().ServingLatencyMinSampleCount)
+            .Should().BeApproximately(expected, 0.000001);
+    }
+
+    [UnitTheory]
+    [InlineData(1_500, 8_000, "low")]
+    [InlineData(1_500, 2_000, "high")]
+    [InlineData(1_900, 2_000, "critical")]
+    [InlineData(3_000, 16_000, "low")]
+    [InlineData(500, 0, "low")]
+    public void MemoryPressureLevel_IsRelativeToTheMemoryLimit(long usedMb, long limitMb, string expected)
+    {
+        const long Mb = 1024 * 1024;
+
+        ProductionMetricsCollector.ClassifyMemoryPressure(usedMb * Mb, limitMb * Mb).Should().Be(expected);
     }
 
     private static ProductionHealthMetrics CreateHealthyMetrics()
@@ -116,7 +143,8 @@ public sealed class ProductionHealthMetricsTests
             DatabaseConnectionPoolUtilization = 0.5,
             HasDatabaseConnectionPoolUtilization = true,
             CacheHitRatio = 0.95,
-            HasCacheSamples = true,
+            CacheLookups = 1_000,
+            HasEnoughCacheLookups = true,
             TotalQueries = 100,
             TotalErrors = 2,
             ErrorRate = 0.02,

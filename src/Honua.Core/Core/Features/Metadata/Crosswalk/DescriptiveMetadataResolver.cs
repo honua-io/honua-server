@@ -35,7 +35,7 @@ public static class DescriptiveMetadataResolver
             Title = DatasetTitle(resource, layer) ?? string.Empty,
             Publisher = Text(resource.Metadata.Publisher),
             Extent = resource.ReadSrid() is null or Wgs84Srid ? resource.ReadBbox() : null,
-            TemporalExtent = resource.Temporal?.Extent,
+            TemporalExtent = VisibleTemporalExtent(resource),
             Crs = SupportedCrs(resource),
         };
     }
@@ -146,9 +146,20 @@ public static class DescriptiveMetadataResolver
             TemporalResolution = First(own, metadata => metadata.TemporalResolution),
             Links = governance.Links,
             CustomFields = MergeCustomFields(own),
-            MetadataDate = item.UpdatedAt ?? item.CreatedAt ?? graph.GeneratedAt,
+            MetadataDate = LatestChange(own) ?? graph.GeneratedAt,
         };
     }
+
+    // A span read from a time field callers cannot see is not described.
+    public static MetadataV2TimeRange? VisibleTemporalExtent(MetadataV2Object resource)
+        => resource.Temporal is { } temporal &&
+           !resource.IsHiddenSchemaField(temporal.StartTimeField) && !resource.IsHiddenSchemaField(temporal.EndTimeField)
+            ? temporal.Extent
+            : null;
+
+    // A dataset record changes when its publication or its dataset does, so harvesters see either edit.
+    private static DateTimeOffset? LatestChange(MetadataV2ObjectMetadata[] own)
+        => own.Select(metadata => metadata.UpdatedAt ?? metadata.CreatedAt).Max();
 
     private static IReadOnlyDictionary<string, JsonElement> MergeCustomFields(MetadataV2ObjectMetadata[] own)
     {

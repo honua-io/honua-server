@@ -4,6 +4,8 @@
 using Honua.Core.Features.Alerts.Domain;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
+using Honua.Core.Features.Import.Domain;
+using Honua.Import.FileImport.Durable;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 
@@ -32,34 +34,14 @@ internal sealed partial class OpsJobTerminalCallback : IJobTerminalCallback
     {
         ArgumentNullException.ThrowIfNull(job);
 
-        // Only terminal failures raise an ops notification; success/cancel are not ops-worthy.
-        if (job.Status != ExecutionJobStatus.Failed || !_options.Ops.Enabled)
+        // A user's failed data import is the only job failure sent straight away; other failed jobs become
+        // findings, which remind on the findings cadence and show in the Console.
+        if (job.Status != ExecutionJobStatus.Failed || job.Spec.Kind != ExecutionJobKind.FileImport || !_options.Ops.Enabled)
         {
             return;
         }
 
-        var notification = new OpsNotification
-        {
-            Source = OpsSource,
-            Severity = AlertSeverity.Critical,
-            Title = $"Job failed: {job.Spec.WorkloadName}",
-            Body = job.ErrorMessage is { Length: > 0 } error
-                ? $"Execution job '{job.OperationId}' ({job.Spec.Kind}) failed: {error}"
-                : $"Execution job '{job.OperationId}' ({job.Spec.Kind}) failed.",
-            DedupeIdentifier = $"{job.OperationId}:{job.Status}",
-            JobId = job.OperationId,
-            OperationInstanceId = job.Audit.OperationInstanceId,
-            CorrelationId = job.Audit.CorrelationId,
-            AuditId = job.Audit.AuditId,
-            ProposalId = job.Audit.ProposalId,
-            Attributes = new Dictionary<string, string>(StringComparer.Ordinal)
-            {
-                ["operationId"] = job.OperationId,
-                ["workload"] = job.Spec.WorkloadName,
-                ["kind"] = job.Spec.Kind.ToString(),
-                ["status"] = job.Status.ToString(),
-            },
-        };
+        var notification = FailedImportNotice(job);
 
         try
         {
@@ -73,6 +55,35 @@ internal sealed partial class OpsJobTerminalCallback : IJobTerminalCallback
         {
             LogNotifyFailed(_logger, job.OperationId, ex);
         }
+    }
+
+    internal static OpsNotification FailedImportNotice(ExecutionJobRecord job)
+    {
+        var parameters = job.Spec.Parameters;
+        var table = parameters.TryGetValue(FileImportJobParameters.TableName, out var name)
+            && !string.IsNullOrWhiteSpace(name) ? name : null;
+        var file = parameters.TryGetValue(FileImportJobParameters.FileName, out var fileName)
+            && !string.IsNullOrWhiteSpace(fileName) ? $" from {fileName}" : "";
+        var dataset = table is null ? "a Dataset" : $"the Dataset '{table}'";
+        var attributes = new Dictionary<string, string>(StringComparer.Ordinal) { ["kind"] = "import" };
+        if (table is not null)
+        {
+            attributes["importReport"] = $"{ImportReportRoutes.Reports}?table={Uri.EscapeDataString(table)}";
+        }
+
+        return new OpsNotification
+        {
+            Source = OpsSource,
+            Severity = AlertSeverity.Warning,
+            Title = table is null ? "A data import failed" : $"The import into {table} failed",
+            Body = $"The import{file} into {dataset} did not finish, so the Dataset was not changed.",
+            WhatToDo = "Open the Dataset's import report to see why each row or the whole file was rejected, fix the file and import it again.",
+            DedupeIdentifier = $"{job.OperationId}:{job.Status}",
+            OperationInstanceId = job.Audit.OperationInstanceId,
+            CorrelationId = job.Audit.CorrelationId,
+            AuditId = job.Audit.AuditId,
+            Attributes = attributes,
+        };
     }
 
     [LoggerMessage(EventId = 9453, Level = LogLevel.Warning, Message = "Ops notification for failed job {OperationId} could not be enqueued.")]

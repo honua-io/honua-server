@@ -56,6 +56,7 @@ public sealed class GrpcJsonValueIntegrationTests : IAsyncLifetime
     [InlineData("\"plain\"")]
     [InlineData("\"[]\"")]
     [InlineData("1.10")]
+    [InlineData("12345678901234567890.5")]
     [InlineData("false")]
     [InlineData("null")]
     [Operation(Operations.ApplyEdits, Operations.Query)]
@@ -73,6 +74,7 @@ public sealed class GrpcJsonValueIntegrationTests : IAsyncLifetime
 
         (await ReadAsync(objectId)).Should().Be(read);
         (await StoredEqualsAsync(objectId, stored)).Should().BeTrue($"stored {stored}");
+        (await StoredTextAsync(objectId)).Should().Be(stored);
     }
 
     private static string JsonText(Proto.AttributeValue value)

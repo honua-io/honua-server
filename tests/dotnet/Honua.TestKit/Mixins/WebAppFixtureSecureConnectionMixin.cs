@@ -81,7 +81,8 @@ internal static class WebAppFixtureSecureConnectionMixin
                 return;
             }
 
-            var encrypted = await encryptionService.EncryptConnectionStringAsync(connectionString).ConfigureAwait(false);
+            var connectionId = Guid.NewGuid();
+            var encrypted = await encryptionService.EncryptConnectionStringAsync(connectionId, connectionString).ConfigureAwait(false);
             var keyVersion = await encryptionService.GetCurrentKeyVersionAsync().ConfigureAwait(false);
             var sslRequired = builder.SslMode is Npgsql.SslMode.Require or Npgsql.SslMode.VerifyCA or Npgsql.SslMode.VerifyFull;
             var sslMode = Enum.Parse<CoreSslMode>(builder.SslMode.ToString(), true);
@@ -98,6 +99,7 @@ internal static class WebAppFixtureSecureConnectionMixin
                 description: "Test secure connection",
                 sslRequired: sslRequired,
                 sslMode: sslMode);
+            connection.ConnectionId = connectionId;
 
             try
             {

@@ -132,7 +132,7 @@ public sealed class FileBackedLicenseServiceIssuanceTests
                     [LicenseTestSupport.KeyId] = publicKeySetting,
                 },
             }),
-            new BouncyCastleEd25519Verifier(),
+            new MlDsaLicenseSignatureVerifier(),
             NullLogger<FileBackedLicenseService>.Instance);
 
     private sealed class TemporaryLicenseDirectory : IDisposable

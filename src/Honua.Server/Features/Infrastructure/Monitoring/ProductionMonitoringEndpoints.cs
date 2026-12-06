@@ -138,8 +138,9 @@ internal static class ProductionMonitoringEndpoints
         {
             HitRatio = healthMetrics.CacheHitRatio,
             HitRatioPercentage = FormatPercentage(healthMetrics.CacheHitRatio),
-            IsHealthy = healthMetrics.CacheHitRatio >= 0.8,
-            Recommendations = GetCacheRecommendations(healthMetrics.CacheHitRatio),
+            Lookups = healthMetrics.CacheLookups,
+            IsHealthy = healthMetrics.IsCacheHealthy(),
+            Recommendations = healthMetrics.HasEnoughCacheLookups ? GetCacheRecommendations(healthMetrics.CacheHitRatio) : [],
             Timestamp = DateTimeOffset.UtcNow
         };
 
@@ -566,6 +567,9 @@ internal sealed class CacheMetricsResponse
 
     [JsonPropertyName("hitRatioPercentage")]
     public required string HitRatioPercentage { get; set; }
+
+    [JsonPropertyName("lookups")]
+    public required long Lookups { get; set; }
 
     [JsonPropertyName("isHealthy")]
     public required bool IsHealthy { get; set; }

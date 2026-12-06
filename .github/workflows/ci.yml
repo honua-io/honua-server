@@ -992,6 +992,8 @@ jobs:
           POSTGRES_USER: honua
           POSTGRES_PASSWORD: honua
           POSTGRES_DB: honua_test
+          # Test hosts in a shard share this server; match the PostgresFixture container limit.
+          POSTGRES_INITDB_ARGS: -c max_connections=200
           POSTGIS_GDAL_ENABLED_DRIVERS: ENABLE_ALL
         ports:
           - 5432
@@ -1313,6 +1315,8 @@ jobs:
           POSTGRES_USER: honua
           POSTGRES_PASSWORD: ci-${{ github.run_id }}-${{ github.run_attempt }}
           POSTGRES_DB: honua_test
+          # Test hosts in a shard share this server; match the PostgresFixture container limit.
+          POSTGRES_INITDB_ARGS: -c max_connections=200
           POSTGIS_GDAL_ENABLED_DRIVERS: ENABLE_ALL
         # An ephemeral host port: several self-hosted runners share one host.
         ports:
@@ -3418,7 +3422,6 @@ jobs:
             -e ConnectionStrings__DefaultConnection="Host=localhost;Port=${PGPORT};Database=honua_test;Username=honua;Password=honua" \
             -e ASPNETCORE_ENVIRONMENT=Development \
             -e HONUA_ADMIN_PASSWORD=ci-docker-admin-password \
-            -e Security__ConnectionEncryption__MasterKey="0123456789abcdef0123456789abcdef" \
             -e "ASPNETCORE_URLS=$SERVER_URL" \
             -e "Kestrel__Endpoints__Http__Url=$SERVER_URL" \
             -e "Kestrel__Endpoints__Grpc__Url=http://127.0.0.1:$GRPC_PORT" \
@@ -3613,10 +3616,6 @@ jobs:
       # Warm PostGIS for the remote-source, layer and fidelity proofs.
       - name: Pre-pull Testcontainers PostGIS image (background)
         run: scripts/ci/prepull-testcontainers-postgis.sh
-
-      - name: Prepare secondary Testcontainers proof images
-        timeout-minutes: 10
-        run: scripts/ci/prepull-pr-gate-proof-images.sh
 
       - name: Prove remote source execution with real HTTP and PostGIS
         timeout-minutes: 10

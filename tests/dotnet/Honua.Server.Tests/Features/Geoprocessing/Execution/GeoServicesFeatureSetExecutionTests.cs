@@ -4,15 +4,21 @@
 using System.Text;
 using System.Text.Json;
 using FluentAssertions;
+using Honua.ControlPlane;
+using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Geoprocessing;
 using Honua.Geoprocessing.Execution;
 using Honua.Protocols.GeoServices.GPServer;
+using Honua.Routing.Features.Routing.Abstractions;
+using Honua.Routing.Features.Routing.Domain;
 using Honua.TestKit.Attributes;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.IO;
+using NSubstitute;
 using static Honua.Server.Tests.Features.Geoprocessing.Execution.ManagedExecutorTestHarness;
 
 namespace Honua.Server.Tests.Features.Geoprocessing.Execution;
@@ -139,6 +145,152 @@ public sealed class GeoServicesFeatureSetExecutionTests
         point.X.Should().Be(-118.15);
         point.Y.Should().Be(33.8);
     }
+
+    [UnitTest]
+    public async Task BufferAggregate_StatePlaneFeatureSet_BuffersInFeetAndReturnsTheStatePlaneWkid()
+    {
+        const int NewYorkLongIslandFeet = 2263;
+        var definition = new BuiltInProcessCatalog().GetProcess(ManagedBufferAggregateExecutor.HandledProcessId)!;
+        var collectionParameters = definition.Parameters.Where(parameter => parameter.AcceptsGeoJsonDataUri)
+            .Select(parameter => parameter.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var translated = GPServerEsriInputTranslation.Translate(new Dictionary<string, string>
+        {
+            ["input"] = """
+                {"geometryType":"esriGeometryPoint","spatialReference":{"wkid":2263},"features":[
+                  {"attributes":{"name":"hydrant"},"geometry":{"x":980000,"y":200000}}
+                ]}
+                """
+        }, collectionParameters);
+        translated.CapabilityMessage.Should().BeNull();
+        translated.InputSpatialReference.Should().Be(NewYorkLongIslandFeet);
+
+        var (status, uri) = await RunAsync(new ManagedBufferAggregateExecutor(Options()), ManagedBufferAggregateExecutor.HandledProcessId,
+            ("input", translated.Inputs["input"]), ("distance", "100"), ("unit", "feet"), ("dissolve", "false"));
+
+        status.Should().Be(ExecutionJobStatus.Succeeded);
+        var buffered = ReadFeatures(uri!).Should().ContainSingle().Subject.Geometry.EnvelopeInternal;
+        var radiusInSurveyFeet = 100 * 0.3048 * 3937d / 1200d;
+        buffered.Width.Should().BeApproximately(2 * radiusInSurveyFeet, 1e-6);
+        buffered.Centre.X.Should().BeApproximately(980000, 1e-6);
+        buffered.Centre.Y.Should().BeApproximately(200000, 1e-6);
+
+        var value = GPServerEsriOutputTranslation.Translate(ArtifactKind.FeatureLayer, uri!, WorkingSpatialReferenceOf(translated));
+        value.GetProperty("spatialReference").GetProperty("wkid").GetInt32().Should().Be(NewYorkLongIslandFeet);
+    }
+
+    [UnitTheory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public void Input_NonPositiveFeatureSetWkid_TranslatesWithoutAVerifiedFrame(int wkid)
+    {
+        var translated = GPServerEsriInputTranslation.Translate(new Dictionary<string, string>
+        {
+            ["input"] = $$$"""{"spatialReference":{"wkid":{{{wkid}}}},"features":[{"attributes":{},"geometry":{"x":1,"y":2}}]}"""
+        }, new HashSet<string> { "input" });
+
+        translated.CapabilityMessage.Should().BeNull();
+        using var collection = JsonDocument.Parse(Convert.FromBase64String(translated.Inputs["input"][DataUriPrefix.Length..]));
+        collection.RootElement.TryGetProperty("honua:spatialReference", out _).Should().BeFalse();
+    }
+
+    [UnitTest]
+    public void Output_VerifiedArtifactFrame_OverridesADifferentWorkingSpatialReference()
+    {
+        var statePlanePoint = new GeometryFactory(new PrecisionModel(), 2263).CreatePoint(new Coordinate(980000, 200000));
+        var uri = FeatureCollectionArtifact.BuildDataUri(FeatureCollectionArtifact.WriteFeatureCollection(
+            [new NetTopologySuite.Features.Feature(statePlanePoint, new NetTopologySuite.Features.AttributesTable())], "source.test"));
+
+        var value = GPServerEsriOutputTranslation.Translate(ArtifactKind.FeatureLayer, uri, 4326);
+
+        value.GetProperty("spatialReference").GetProperty("wkid").GetInt32().Should().Be(2263);
+    }
+
+    [UnitTest]
+    public void Output_UnknownArtifactFrameWithoutWorkingSpatialReference_IsNotLabelledWgs84()
+    {
+        var unlabelledPoint = new GeometryFactory(new PrecisionModel(), 0).CreatePoint(new Coordinate(980000, 200000));
+        var uri = FeatureCollectionArtifact.BuildDataUri(FeatureCollectionArtifact.WriteFeatureCollection(
+            [new NetTopologySuite.Features.Feature(unlabelledPoint, new NetTopologySuite.Features.AttributesTable())], "source.test"));
+
+        var value = GPServerEsriOutputTranslation.Translate(ArtifactKind.FeatureLayer, uri, 0);
+
+        value.TryGetProperty("spatialReference", out _).Should().BeFalse();
+    }
+
+    [UnitTest]
+    public async Task OdCostMatrix_StraightLinesInOutputSrid_AreLabelledWithThatSrid()
+    {
+        const int WebMercator = 3857;
+        var provider = Substitute.For<IRoutingProvider>();
+        provider.GetCapabilitiesAsync(Arg.Any<CancellationToken>())
+            .Returns(new RoutingProviderCapabilities(SupportsOdCostMatrix: true) { SupportsOdStraightLines = true });
+        provider.SolveOdCostMatrixAsync(Arg.Any<OdCostMatrixSolveRequest>(), Arg.Any<CancellationToken>())
+            .Returns(new OdCostMatrixSolveResult([new OdLine(0, 0, 1, 2, 1000,
+                """{"type":"LineString","coordinates":[[-13580977.88,4579425.81],[-13469658.73,4579425.81]]}""")]));
+        var services = new ServiceCollection().AddSingleton(provider).BuildServiceProvider();
+        var executor = new RoutingJobExecutor(services.GetRequiredService<IServiceScopeFactory>(), Options(),
+            Microsoft.Extensions.Options.Options.Create(new RoutingConfiguration()));
+        var context = Substitute.For<IJobExecutionContext>();
+        var published = new List<string>();
+        context.TryPublishArtifactAsync(Arg.Do<string>(published.Add), Arg.Any<CancellationToken>()).Returns(true);
+
+        var result = await executor.ExecuteAsync(RoutingJob(RoutingProcessDefinitions.OdCostMatrix,
+            ("origins", Uri(Feature(Point(-122, 38)))), ("destinations", Uri(Feature(Point(-121, 38)))),
+            ("srid", "4326"), ("output_srid", "3857"), ("line_shape", "Straight Line")), context, CancellationToken.None);
+
+        result.Status.Should().Be(ExecutionJobStatus.Succeeded, result.ErrorMessage);
+        var value = GPServerEsriOutputTranslation.Translate(ArtifactKind.FeatureLayer, published[0], WebMercator);
+        value.GetProperty("spatialReference").GetProperty("wkid").GetInt32().Should().Be(WebMercator);
+        using var solution = JsonDocument.Parse(Convert.FromBase64String(published[0][DataUriPrefix.Length..]));
+        solution.RootElement.GetProperty("honua:spatialReference").GetProperty("srid").GetInt32().Should().Be(WebMercator);
+    }
+
+    [UnitTest]
+    public void OutSr_VerifiedMercatorOutputWithWgs84WorkingSr_ReprojectsFromTheVerifiedCrs()
+    {
+        var mercatorPoint = new GeometryFactory(new PrecisionModel(), 3857)
+            .CreatePoint(new Coordinate(MercatorX(-118.15), MercatorY(33.8)));
+        var uri = FeatureCollectionArtifact.BuildDataUri(FeatureCollectionArtifact.WriteFeatureCollection(
+            [new NetTopologySuite.Features.Feature(mercatorPoint, new NetTopologySuite.Features.AttributesTable())], "source.test"));
+
+        var outcome = GPServerOutputReprojection.TryReprojectGeoJsonValue(uri, fromSrid: 4326, outSrid: 4326);
+
+        outcome.Reprojected.Should().BeTrue();
+        var point = ReadFeatures(outcome.Value!).Single().Geometry.Coordinate;
+        point.X.Should().BeApproximately(-118.15, 1e-6);
+        point.Y.Should().BeApproximately(33.8, 1e-6);
+    }
+
+    private static ExecutionJobRecord RoutingJob(string processId, params (string Name, string Value)[] inputs)
+    {
+        var parameters = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            [ExecutionJobParameterKeys.GeoprocessingProcessDefinitions] = processId
+        };
+        foreach (var (name, value) in inputs)
+        {
+            parameters[$"{ExecutionJobParameterKeys.GeoprocessingStepInputPrefix}0.{name}"] = value;
+        }
+
+        return new ExecutionJobRecord
+        {
+            OperationId = "op-routing",
+            Status = ExecutionJobStatus.Running,
+            CreatedAt = DateTimeOffset.UtcNow,
+            UpdatedAt = DateTimeOffset.UtcNow,
+            Spec = new ExecutionJobSpec
+            {
+                Kind = ExecutionJobKind.Geoprocessing,
+                TargetKind = BatchComputeTargetKind.KubernetesJob,
+                Backend = "local",
+                WorkloadName = $"geoprocessing:{processId}",
+                Parameters = parameters
+            }
+        };
+    }
+
+    private static int WorkingSpatialReferenceOf(GPServerEsriInputTranslation.GeoServicesInputTranslationResult translated)
+        => GPServerEndpoints.ResolveWorkingSrid(new Dictionary<string, string>(), translated.InputSpatialReference);
 
     private static bool DeclaresSrid(string processId)
         => new BuiltInProcessCatalog().GetProcess(processId)!.Parameters

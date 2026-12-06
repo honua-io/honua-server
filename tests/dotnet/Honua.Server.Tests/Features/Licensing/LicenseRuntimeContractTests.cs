@@ -30,7 +30,7 @@ public sealed class LicenseRuntimeContractTests
             Edition = HonuaEdition.Pro,
             LicenseContent = Encoding.UTF8.GetString(license.LicenseData),
             TrustedKeys = new() { [LicenseTestSupport.KeyId] = license.PublicKeySetting }
-        }), new BouncyCastleEd25519Verifier(), logger, timeProvider: clock);
+        }), new MlDsaLicenseSignatureVerifier(), logger, timeProvider: clock);
         await service.StartAsync(CancellationToken.None);
         Assert.Empty(logger.Warnings);
         foreach (var (advance, days) in new[] { (1, 30), (16, 14), (7, 7), (6, 1) })
@@ -130,7 +130,7 @@ public sealed class LicenseRuntimeContractTests
                 LicensePath = path,
                 TrustedKeys = new() { [LicenseTestSupport.KeyId] = old.PublicKeySetting }
             };
-            using var service = new FileBackedLicenseService(Options.Create(options), new BouncyCastleEd25519Verifier(),
+            using var service = new FileBackedLicenseService(Options.Create(options), new MlDsaLicenseSignatureVerifier(),
                 NullLogger<FileBackedLicenseService>.Instance, timeProvider: clock);
             try
             {
@@ -152,7 +152,7 @@ public sealed class LicenseRuntimeContractTests
                 await service.StopAsync(CancellationToken.None);
             }
 
-            using var restarted = new FileBackedLicenseService(Options.Create(options), new BouncyCastleEd25519Verifier(),
+            using var restarted = new FileBackedLicenseService(Options.Create(options), new MlDsaLicenseSignatureVerifier(),
                 NullLogger<FileBackedLicenseService>.Instance, timeProvider: clock);
             try
             {
@@ -196,7 +196,7 @@ public sealed class LicenseRuntimeContractTests
             Edition = HonuaEdition.Pro,
             LicenseContent = Encoding.UTF8.GetString(license.LicenseData),
             TrustedKeys = new() { [LicenseTestSupport.KeyId] = license.PublicKeySetting }
-        }), new BouncyCastleEd25519Verifier(), NullLogger<FileBackedLicenseService>.Instance, timeProvider: clock);
+        }), new MlDsaLicenseSignatureVerifier(), NullLogger<FileBackedLicenseService>.Instance, timeProvider: clock);
 
     private static async Task WaitUntilAsync(Func<bool> condition)
     {

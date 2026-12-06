@@ -5,7 +5,9 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using FluentAssertions;
+using Honua.Ai.Signing;
 using Honua.Ai.StudioAiProxy;
+using Honua.Tests.Signing;
 using Honua.Ai.StudioAiProxy.Abstractions;
 using Honua.Ai.StudioAiProxy.Adapters;
 using Honua.Ai.StudioAiProxy.Domain;
@@ -175,16 +177,13 @@ public sealed class StudioAiHttpPreparationTests
         var factory = Substitute.For<IHttpClientFactory>();
         factory.CreateClient(Arg.Any<string>()).Returns(client);
         config.TranscriptSigning.KeyId = "fixture-signing-key";
-        config.TranscriptSigning.PrivateKeyReference = "secret://fixture-signing-key";
-        var secrets = Substitute.For<ISecretProvider>();
-        secrets.IsSecretReference("secret://fixture-signing-key").Returns(true);
-        secrets.GetSecretOrDefaultAsync("secret://fixture-signing-key", null, Arg.Any<CancellationToken>())
-            .Returns(Convert.ToBase64String(new byte[32]));
+        config.TranscriptSigning.KeyArn = LocalMlDsaSigningKey.KeyArn;
+        var signingKey = new LocalMlDsaSigningKey();
         var service = Service(config, Adapter("openai", factory), new MutatingAdmission(() =>
         {
             var offset = Encoding.UTF8.GetString(accepted).IndexOf("original input", StringComparison.Ordinal);
             Encoding.UTF8.GetBytes("modified input").CopyTo(accepted, offset);
-        }), secrets);
+        }), signingKey);
         await using var prepared = await service.PrepareChatAsync(request!, RecordingAiAdmission.Context(), default);
         var events = new List<StudioAiChatEvent>();
         await foreach (var evt in service.StreamPreparedChatAsync(prepared, new(), default)) events.Add(evt);
@@ -452,8 +451,8 @@ public sealed class StudioAiHttpPreparationTests
     }
 
     private static StudioAiProxyService Service(StudioAiProxyConfiguration config, IStudioAiProxyAdapter adapter, IAiExecutionAdmission admission,
-        ISecretProvider? secrets = null)
-        => new(Options.Create(config), [adapter], new StudioAiTranscriptSigner(Options.Create(config), TimeProvider.System, secrets),
+        IManagedMlDsaSigningKey? signingKey = null)
+        => new(Options.Create(config), [adapter], new StudioAiTranscriptSigner(Options.Create(config), TimeProvider.System, signingKey),
             NullLogger<StudioAiProxyService>.Instance, admission);
 
     private static IStudioAiProxyAdapter Adapter(string kind, IHttpClientFactory factory, ISecretProvider? secrets = null)

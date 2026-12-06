@@ -1,19 +1,26 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Features.Alerts.Abstractions;
 using Honua.Core.Features.Observability.Domain;
 
 namespace Honua.Infrastructure.Monitoring;
 
 internal interface IOpsSelfCheckSource
 {
-    DateTimeOffset? CertificateExpiresAt { get; }
+    bool HasManagedKey { get; }
+
+    Task<bool> ReadManagedKeyHealthAsync(CancellationToken cancellationToken);
 
     string CurrentVersion { get; }
 
     Task<IReadOnlyList<OpsIdentityProviderHealth>> ReadIdentityProvidersAsync(CancellationToken cancellationToken);
 
     Task<OpsPublishedRelease?> ReadLatestReleaseAsync(CancellationToken cancellationToken);
+
+    bool MonitorsAlertSubscription { get; }
+
+    Task<AlertSubscriptionHealth?> ReadAlertSubscriptionAsync(CancellationToken cancellationToken);
 }
 
 internal sealed record OpsIdentityProviderHealth(Guid ProviderId, bool IsReachable);
@@ -24,17 +31,21 @@ internal sealed record OpsSelfCheckEvaluation(IReadOnlyList<OpsFinding> Findings
 
 internal sealed partial class OpsSelfChecks(TimeProvider clock, IOpsSelfCheckSource source, ILogger<OpsSelfChecks>? logger = null) : IDisposable
 {
-    internal const string CertificateRule = "key-ring-certificate-expiry";
+    internal const string ManagedKeyRule = "key-ring-unavailable";
     internal const string IdentityProviderRule = "idp-unreachable";
     internal const string ReleaseRule = "honua-release-available";
+    internal const string AlertSubscriptionRule = "ops-alert-subscription-unconfirmed";
     internal const string CollectionRule = "self-check-unavailable";
+    private const string AlertSubscriptionComponent = "alert-subscription";
 
     private readonly SemaphoreSlim _gate = new(1, 1);
     // ADR-0086 exception: these sampled health observations never authorize requests.
     // Persisted providers refresh before every five-minute probe; the configuration-independent
-    // public release feed is sampled daily. Certificate lifetime is immutable and evaluated fresh.
+    // public release feed is sampled daily. Key-custody probes run once a minute.
+    private DateTimeOffset? _keyReadAt;
     private DateTimeOffset? _providersReadAt;
     private DateTimeOffset? _releaseReadAt;
+    private DateTimeOffset? _subscriptionReadAt;
     // A failed feed read retries after five minutes, doubling to hourly, instead of leaving its warning up for a day;
     // the cap keeps several replicas inside the feed's unauthenticated hourly quota.
     private TimeSpan _releaseInterval = ReleaseInterval;
@@ -43,8 +54,10 @@ internal sealed partial class OpsSelfChecks(TimeProvider clock, IOpsSelfCheckSou
     private static readonly TimeSpan MaximumReleaseRetry = TimeSpan.FromHours(1);
     private readonly ILogger _logger = logger ?? (ILogger)Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance;
     private readonly OpsFindingsCollectionLedger _ledger = new();
+    private OpsSelfCheckEvaluation _keySample = new([], []);
     private OpsSelfCheckEvaluation _providerSample = new([], []);
     private OpsSelfCheckEvaluation _releaseSample = new([], []);
+    private OpsSelfCheckEvaluation _subscriptionSample = new([], []);
 
     public async Task<IReadOnlyList<OpsFinding>> EvaluateAsync(CancellationToken cancellationToken = default)
         => (await EvaluateWithEvidenceAsync(cancellationToken).ConfigureAwait(false)).Findings;
@@ -66,9 +79,19 @@ internal sealed partial class OpsSelfChecks(TimeProvider clock, IOpsSelfCheckSou
                 _releaseReadAt = now;
                 _releaseInterval = succeeded ? ReleaseInterval : NextReleaseRetry(_releaseInterval);
             }
-            var findings = new List<OpsFinding>(_providerSample.Findings.Concat(_releaseSample.Findings));
-            AddCertificateFinding(now, findings);
-            return new(findings, [.. _providerSample.Sources, .. _releaseSample.Sources]);
+            if (source.HasManagedKey && (_keyReadAt is null || now - _keyReadAt >= TimeSpan.FromMinutes(1)))
+            {
+                (_keySample, _) = await CollectAsync(new(ReadManagedKeyAsync, "key-ring", TimeSpan.FromMinutes(1)), now, cancellationToken).ConfigureAwait(false);
+                _keyReadAt = now;
+            }
+            if (source.MonitorsAlertSubscription && (_subscriptionReadAt is null || now - _subscriptionReadAt >= TimeSpan.FromMinutes(5)))
+            {
+                _subscriptionSample = await SampleAlertSubscriptionAsync(now, cancellationToken).ConfigureAwait(false);
+                _subscriptionReadAt = now;
+            }
+            return new(
+                [.. _providerSample.Findings, .. _releaseSample.Findings, .. _keySample.Findings, .. _subscriptionSample.Findings],
+                [.. _providerSample.Sources, .. _releaseSample.Sources, .. _keySample.Sources, .. _subscriptionSample.Sources]);
         }
         finally
         {
@@ -120,20 +143,15 @@ internal sealed partial class OpsSelfChecks(TimeProvider clock, IOpsSelfCheckSou
     [LoggerMessage(9499, LogLevel.Warning, "Scheduled health check {Component} could not finish ({FailureClass})")]
     private static partial void SelfCheckFailed(ILogger logger, string component, string failureClass);
 
-    private void AddCertificateFinding(DateTimeOffset now, List<OpsFinding> findings)
+    private async Task<IReadOnlyList<OpsFinding>> ReadManagedKeyAsync(DateTimeOffset now, CancellationToken cancellationToken)
     {
-        if (source.CertificateExpiresAt is not { } expiry || expiry - now > TimeSpan.FromDays(60))
+        if (await source.ReadManagedKeyHealthAsync(cancellationToken).ConfigureAwait(false))
         {
-            return;
+            return [];
         }
-        var remaining = expiry - now;
-        var window = remaining <= TimeSpan.Zero ? "expired" : remaining <= TimeSpan.FromDays(7) ? "7"
-            : remaining <= TimeSpan.FromDays(30) ? "30" : "60";
-        var subject = new OpsFindingSubject { WorkloadId = $"key-ring-certificate:{expiry.UtcTicks}:{window}" };
-        findings.Add(CreateFinding(new(CertificateRule, subject, now), new(
-            remaining <= TimeSpan.FromDays(30) ? OpsFindingSeverity.Critical : OpsFindingSeverity.Warning,
-            remaining <= TimeSpan.Zero ? "The key-ring certificate has expired" : "The key-ring certificate needs renewal",
-            $"The certificate protecting stored secrets expires at {expiry:O}. Ask an administrator to rotate it before expiry; keep the old key available to read existing secrets.")));
+        return [CreateFinding(new(ManagedKeyRule, new() { WorkloadId = "data-protection-key-ring" }, now), new(
+            OpsFindingSeverity.Critical, "Honua cannot access the key-ring wrapping key",
+            "Check the managed key service and restore this deployment's access to its retained wrapping key."))];
     }
 
     private async Task<IReadOnlyList<OpsFinding>> ReadProvidersAsync(DateTimeOffset now, CancellationToken cancellationToken)
@@ -155,6 +173,39 @@ internal sealed partial class OpsSelfChecks(TimeProvider clock, IOpsSelfCheckSou
         return [CreateFinding(new(ReleaseRule, new() { ReleaseVersion = release.Version }, now),
             new(OpsFindingSeverity.Info, "A new Honua version is available",
             $"Honua {release.Version} is available. Read the release notes at {release.ReleaseNotes.AbsoluteUri}. An administrator must approve an upgrade; this notice does not install it."))];
+    }
+
+    // A topic the server may not read is unknown, not healthy: the source is unavailable and an earlier finding stays.
+    private async Task<OpsSelfCheckEvaluation> SampleAlertSubscriptionAsync(DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        var read = false;
+        var (sample, succeeded) = await CollectAsync(new(async (time, token) =>
+        {
+            var subscription = await source.ReadAlertSubscriptionAsync(token).ConfigureAwait(false);
+            read = subscription is not null;
+            return AlertSubscriptionFindings(subscription, time);
+        }, AlertSubscriptionComponent, TimeSpan.FromMinutes(5)), now, cancellationToken).ConfigureAwait(false);
+        if (!succeeded || read)
+        {
+            return sample;
+        }
+        return new(_subscriptionSample.Findings, [EvidencePostureFactory.Unavailable(
+            "honua_ops_findings.self-check." + AlertSubscriptionComponent, EvidencePostureVocabulary.BackendKinds.InProcess,
+            AlertSubscriptionComponent, EvidencePostureVocabulary.ReasonCodes.SourceUnavailable)]);
+    }
+
+    private static IReadOnlyList<OpsFinding> AlertSubscriptionFindings(AlertSubscriptionHealth? subscription, DateTimeOffset now)
+    {
+        if (subscription is null || subscription.Confirmed > 0)
+        {
+            return [];
+        }
+        var message = subscription.Pending > 0
+            ? new FindingMessage(OpsFindingSeverity.Critical, "Operations email not confirmed: alerts are going nowhere",
+                "The operations email address has not confirmed its subscription, so site-down, watchdog and server notices reach nobody. Open the confirmation email sent to that address and click its link, or ask an administrator to resend it.")
+            : new FindingMessage(OpsFindingSeverity.Critical, "No operations email: alerts are going nowhere",
+                "No email address is subscribed to operations alerts, so site-down, watchdog and server notices reach nobody. Ask an administrator to subscribe an operations email address and confirm it.");
+        return [CreateFinding(new(AlertSubscriptionRule, new() { WorkloadId = "ops-alert-topic" }, now), message)];
     }
 
     private sealed record CollectionRequest(

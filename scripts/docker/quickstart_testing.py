@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 import sys
 import zipfile
+from unittest.mock import patch
 
 from compose_quickstart import ALL_SECRET_KEYS, initialize
 from package_quickstart import add_console_bundle, package, read_console_bundle
@@ -19,6 +20,17 @@ PACKAGE_IMAGES = dict(server=SERVER, executor=EXECUTOR, worker=WORKER)
 
 class QuickstartFixture:
     """Mixed into unittest.TestCase classes."""
+
+    def setUp(self):
+        super().setUp()
+        key_prefix = 'arn:aws:kms:us-west-2:123456789012:key/'
+        environment = patch.dict(os.environ, {
+            'Operations__SecretChannel__KeyRingProvider': 'AwsKms',
+            'Operations__SecretChannel__AwsKmsKeyArn': key_prefix + '12345678-1234-1234-1234-123456789012',
+            'Operations__SecretChannel__AwsKmsConnectionKeyArn': key_prefix + '12345678-1234-1234-1234-123456789013',
+        })
+        environment.start()
+        self.addCleanup(environment.stop)
 
     def prepare(self, directory):
         path = Path(directory)

@@ -22,14 +22,11 @@ A single-node deployment whose feature-change events run in node-local in-memory
 | Symptom | Diagnosis | Fix |
 |---|---|---|
 | Exits at once on x64 with no Honua log line, or `honua-cpu-preflight` reports missing CPU features | The CPU or the VM's CPU model lacks x86-64-v2, which .NET 11 releases (2026.1 and later) require | See [CPU baseline (x86-64-v2)](#cpu-baseline-x86-64-v2) |
-| Exits with "Master key must be at least 32 characters long" | `Security__ConnectionEncryption__MasterKey` too short | Set a value of 32+ characters |
-| Exits with "Master key not configured" | Connection encryption used without a master key | Set `Security__ConnectionEncryption__MasterKey` |
-| Exits with "'Operations:SecretChannel:KeyRingCertificatePath' is required outside Development and Test" | A database is configured outside Development and Test, and the operation key ring has no certificate or secret | Mount a key-ring certificate, or set `Operations__SecretChannel__KeyRingSecret` to a random value of 43+ characters (`openssl rand -base64 48`) and reuse it on every start |
-| Exits with "The key ring holds keys wrapped with a different 'Operations:SecretChannel:KeyRingSecret'" | The key-ring secret changed since the ring was created | Restore the original secret; it cannot be rotated or regenerated |
+| Startup refuses managed key custody | Verify the [provider settings](configuration.md#managed-wrapping-keys), distinct key IDs, key access under the workload identity, and retention of the historical keys needed to read the database. |
 | Refuses to start, log mentions dev auth | `HONUA_DEV_AUTH=true` in a Production environment | Remove `HONUA_DEV_AUTH`; the bypass only works in `ASPNETCORE_ENVIRONMENT=Test` |
 | Exits with an options-validation error naming a `Limits` or `ControlPlane` setting | Out-of-range or malformed env value (validated at startup) | Correct the named variable; compare against [.env.example](../../../.env.example) |
 | Container restart loop, log shows migration failure | Database migration failed at startup | Fix DB connectivity/permissions; check `GET /api/v1/admin/observability/migrations` once up. `HONUA_SKIP_MIGRATIONS=true` defers (does not fix) the migration |
-| Starts but logs "connection string not configured" | `ConnectionStrings__DefaultConnection` missing | Set it; migrations and data access are skipped without it |
+| Exits with "ConnectionStrings__DefaultConnection is required" | `ConnectionStrings__DefaultConnection` missing outside Development and Test | Set it to the PostgreSQL connection string. Every setting startup requires is in [Production startup requirements](../../reference/configuration/environment-variables.md#production-startup-requirements) |
 | Exits with "Jobs:RequireDurableStore is enabled, but the durable job store is unavailable" | You required durable jobs and `ConnectionStrings__DefaultConnection` is not set | Set it to the PostgreSQL system database, or clear `Jobs__RequireDurableStore` |
 
 ## CPU baseline (x86-64-v2)

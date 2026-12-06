@@ -3,6 +3,7 @@
 
 using FluentAssertions;
 using Honua.Ai.StudioAiProxy;
+using Honua.Tests.Signing;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Security;
 using Microsoft.Extensions.Configuration;
@@ -281,7 +282,7 @@ public sealed class StudioAiProxyConfigurationTests
             Model = "claude-sonnet-4-5"
         });
         options.TranscriptSigning.KeyId = "active";
-        options.TranscriptSigning.PrivateKeyReference = "env://SIGNING_KEY";
+        options.TranscriptSigning.KeyArn = LocalMlDsaSigningKey.KeyArn;
         options.TranscriptSigning.OverlapKeys =
         [
             new() { KeyId = "", PublicKey = "not-base64" },
@@ -289,7 +290,7 @@ public sealed class StudioAiProxyConfigurationTests
             new()
             {
                 KeyId = "rotation",
-                PublicKey = Convert.ToBase64String(new byte[32]),
+                PublicKey = Convert.ToBase64String(new byte[1952]),
                 NotBefore = new DateTimeOffset(2026, 8, 30, 0, 0, 0, TimeSpan.Zero),
                 NotAfter = new DateTimeOffset(2026, 8, 29, 0, 0, 0, TimeSpan.Zero)
             }
@@ -301,7 +302,7 @@ public sealed class StudioAiProxyConfigurationTests
         result.FailureMessage.Should().Contain("KeyId is required and cannot be empty");
         result.FailureMessage.Should().Contain("valid Base64");
         result.FailureMessage.Should().Contain("duplicated");
-        result.FailureMessage.Should().Contain("decode to 32 bytes");
+        result.FailureMessage.Should().Contain("decode to 1952 bytes");
         result.FailureMessage.Should().Contain("NotBefore must be earlier than NotAfter");
     }
 
@@ -315,13 +316,13 @@ public sealed class StudioAiProxyConfigurationTests
             Model = "claude-sonnet-4-5"
         });
         options.TranscriptSigning.KeyId = "active";
-        options.TranscriptSigning.PrivateKeyReference = "secret://transcript-signing-key";
+        options.TranscriptSigning.KeyArn = LocalMlDsaSigningKey.KeyArn;
         options.TranscriptSigning.OverlapKeys =
         [
             new()
             {
                 KeyId = "previous",
-                PublicKey = Convert.ToBase64String(new byte[32]),
+                PublicKey = Convert.ToBase64String(new byte[1952]),
                 NotAfter = new DateTimeOffset(2026, 9, 15, 0, 0, 0, TimeSpan.Zero)
             }
         ];
@@ -333,13 +334,9 @@ public sealed class StudioAiProxyConfigurationTests
     }
 
     [UnitTheory]
-    [InlineData("aws:secretsmanager:honua/certification/transcript-signing")]
-    [InlineData("aws:secretsmanager:arn:aws:secretsmanager:us-east-1:123456789012:secret:signer-AbCdEf")]
-    [InlineData("aws:secretsmanager:honua/signer?versionId=12345678-1234-1234-1234-123456789012")]
-    [InlineData("AWS:SecretsManager:honua/signer?versionStage=AWSCURRENT")]
-    [InlineData("env://SIGNING_KEY")]
-    [InlineData("secret://transcript-signing-key")]
-    public void Validate_TranscriptSigningSecretReference_AcceptsSupportedReference(string reference)
+    [InlineData(LocalMlDsaSigningKey.KeyArn)]
+    [InlineData("arn:aws-us-gov:kms:us-gov-east-1:123456789012:key/00000000-0000-0000-0000-000000000001")]
+    public void Validate_TranscriptSigningKeyArn_AcceptsImmutableKeyArn(string reference)
     {
         var options = ConfigWith("bedrock", new StudioAiProxyProviderOptions
         {
@@ -347,7 +344,7 @@ public sealed class StudioAiProxyConfigurationTests
             Model = "configured-model"
         });
         options.TranscriptSigning.KeyId = "active";
-        options.TranscriptSigning.PrivateKeyReference = reference;
+        options.TranscriptSigning.KeyArn = reference;
 
         var result = new StudioAiProxyConfigurationValidator().Validate(name: null, options);
 
@@ -369,12 +366,12 @@ public sealed class StudioAiProxyConfigurationTests
             Model = "configured-model"
         });
         options.TranscriptSigning.KeyId = "active";
-        options.TranscriptSigning.PrivateKeyReference = reference;
+        options.TranscriptSigning.KeyArn = reference;
 
         var result = new StudioAiProxyConfigurationValidator().Validate(name: null, options);
 
         result.Failed.Should().BeTrue();
-        result.FailureMessage.Should().Contain("must be a secret reference, not inline key material");
+        result.FailureMessage.Should().Contain("must be an immutable AWS KMS key ARN");
     }
 
     [UnitTest]

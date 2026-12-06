@@ -974,6 +974,7 @@ public sealed partial class AdminAuthEndpointsTests : IClassFixture<AdminAuthEnd
     private static WebAppFixture CreateProductionGenericOidcFixture(IHttpClientFactory httpClientFactory) =>
         CreateGenericOidcFixture(httpClientFactory)
             .UseEnvironment("Production")
+            .UseInProcessTestKeyCustody()
             .ConfigureWebHost(builder =>
             {
                 builder.UseSetting("HONUA_ADMIN_PASSWORD", "Production-Test-Password1!");

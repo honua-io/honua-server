@@ -254,6 +254,47 @@ public sealed class ServerOwnedTableGuardTests : IAsyncLifetime
         };
     }
 
+    [IntegrationTest]
+    [Operation(Operations.TableDiscovery)]
+    [Endpoint("GET /api/v1/admin/connections/{id}/tables")]
+    public async Task DiscoverPostGisTablesAsync_RoutingTopologyTables_AreHiddenAndRefusedButCustomerWaysIsListed()
+    {
+        await _database.ExecuteAsync("""
+            CREATE TABLE IF NOT EXISTS public.ways (gid bigint PRIMARY KEY, the_geom geometry(LineString,4326));
+            CREATE TABLE IF NOT EXISTS public.ways_vertices_pgr (id bigint PRIMARY KEY, the_geom geometry(Point,4326));
+            CREATE TABLE honua_data.ways (id integer PRIMARY KEY, geom geometry(LineString,4326));
+            """);
+        var discovery = CreateDiscovery();
+
+        var listed = (await discovery.DiscoverPostGisTablesAsync(_database.ConnectionString))
+            .Select(table => $"{table.Schema}.{table.Table}").ToList();
+        var lookup = await discovery.DiscoverPostGisTableAsync(_database.ConnectionString, "public", "ways");
+        var count = () => CreatePublisher(discovery).CountSourceRowsAsync(_database.ConnectionString, "public", "ways_vertices_pgr");
+
+        listed.Should().NotContain(new[] { "public.ways", "public.ways_vertices_pgr" }).And.Contain("honua_data.ways");
+        lookup.Should().BeNull();
+        (await count.Should().ThrowAsync<LayerPublishingException>()).Which.Message
+            .Should().Be("'public.ways_vertices_pgr' is a server-owned table and cannot be published as a source.");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.TableDiscovery)]
+    [Endpoint("GET /api/v1/admin/connections/{id}/tables")]
+    public async Task DiscoverPostGisTablesAsync_ExtensionMemberTable_IsHiddenWhateverItsName()
+    {
+        await _database.ExecuteAsync("""
+            CREATE TABLE honua_data.parcels_cache (id integer PRIMARY KEY, geom geometry(Point,4326));
+            ALTER EXTENSION postgis ADD TABLE honua_data.parcels_cache;
+            """);
+        var discovery = CreateDiscovery();
+
+        var listed = await discovery.DiscoverPostGisTablesAsync(_database.ConnectionString);
+        var lookup = await discovery.DiscoverPostGisTableAsync(_database.ConnectionString, "honua_data", "parcels_cache");
+
+        listed.Select(table => $"{table.Schema}.{table.Table}").Should().NotContain("honua_data.parcels_cache");
+        lookup.Should().BeNull();
+    }
+
     private PostgreSqlTableDiscoveryService CreateDiscovery()
         => new(
             NullLogger<PostgreSqlTableDiscoveryService>.Instance,

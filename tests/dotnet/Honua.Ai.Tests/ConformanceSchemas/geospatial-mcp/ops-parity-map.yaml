@@ -35,6 +35,8 @@ routes:
     human-only: "Changing the global autonomy kill switch must remain a human operator safety decision."
   "GET /api/v1/admin/observability/findings":
     tool: honua_ops_findings
+  "POST /api/v1/admin/observability/findings/{findingId}/acknowledge":
+    human-only: "Acknowledging stops the reminders that reach people; an operator decides that a finding no longer needs their attention."
   "POST /api/v1/admin/observability/findings/{findingId}/propose":
     tool: honua_propose_finding
   "GET /api/v1/admin/deploy/preflight":

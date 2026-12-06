@@ -15,7 +15,8 @@ internal sealed record ServerFeatureTableIdentity(string? Value, string? Schema 
 
 // The shared features table is identified by where the server's own connection resolves it, not
 // by name: a customer table that is merely called `features`, in another schema or database,
-// stays an ordinary table.
+// stays an ordinary table. Reaching it also marks the server's own database, where the routing
+// topology tables are the server's too.
 internal sealed class ServerFeatureTable(IAdoNetDatabaseConnectionProvider serverConnections, string? metadataSchema)
     : IServerOwnedTableCheck
 {
@@ -89,9 +90,26 @@ internal sealed class ServerFeatureTable(IAdoNetDatabaseConnectionProvider serve
         return await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is true;
     }
 
+    // Every relation on this connection that is not customer data: the server's feature table and, in the server's
+    // own database, the routing topology it builds; in any database, relations an installed extension owns
+    // (topology, tiger geocoder and the like).
+    internal async Task<IReadOnlySet<DatabaseTableName>> FindAllOnAsync(
+        NpgsqlConnection connection, CancellationToken cancellationToken)
+    {
+        var owned = await ExtensionOwnedTables.ReadAsync(connection, cancellationToken).ConfigureAwait(false);
+        if (await FindOnAsync(connection, cancellationToken).ConfigureAwait(false) is { } featureTable)
+        {
+            owned.Add(featureTable);
+            owned.Add(new DatabaseTableName(RoutingTopologyTables.Schema, RoutingTopologyTables.Edges));
+            owned.Add(new DatabaseTableName(RoutingTopologyTables.Schema, RoutingTopologyTables.Vertices));
+        }
+
+        return owned;
+    }
+
     internal async Task<bool> IsServerTableAsync(
         NpgsqlConnection connection, DatabaseTableName table, CancellationToken cancellationToken)
-        => await FindOnAsync(connection, cancellationToken).ConfigureAwait(false) == table;
+        => (await FindAllOnAsync(connection, cancellationToken).ConfigureAwait(false)).Contains(table);
 
     public Task<bool> IsServerOwnedAsync(
         DbConnection connection, DatabaseTableName table, CancellationToken cancellationToken)

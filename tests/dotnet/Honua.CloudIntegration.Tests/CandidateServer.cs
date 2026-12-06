@@ -4,9 +4,10 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Net;
-using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using FluentAssertions;
+using Honua.TestKit;
 using Xunit.Abstractions;
 
 namespace Honua.CloudIntegration.Tests;
@@ -38,10 +39,6 @@ internal sealed class CandidateServer : IAsyncDisposable
     internal const string BootstrapPassword = "Managed-Key-4571!bootstrap";
     internal const string Environment = "Production";
 
-    // Production refuses to start without operation key-ring protection; a per-run random secret stands in for a
-    // mounted certificate. It is passed only as a container argument and never logged.
-    internal static readonly string KeyRingSecretSetting = "Operations__SecretChannel__KeyRingSecret=" + Convert.ToBase64String(RandomNumberGenerator.GetBytes(48));
-
     // The key lifecycle steps send revoked and rotated-out secrets on purpose, far past the default ten failures.
     private const string DeniedRequestsAllowedBeforeLockout = "Authentication__FailedAttempts__Threshold=10000";
 
@@ -50,6 +47,7 @@ internal sealed class CandidateServer : IAsyncDisposable
 
     private readonly CandidateContainerNames _names;
     private readonly int _port;
+    private TestAwsKmsContainer? _kms;
 
     private CandidateServer(CandidateContainerNames names, int port)
     {
@@ -70,14 +68,16 @@ internal sealed class CandidateServer : IAsyncDisposable
             await Docker.RunCheckedAsync(["network", "create", server._names.Network]);
             await Docker.RunCheckedAsync(server.PostgresRunArguments());
             await WaitForPostgresAsync(server._names.Postgres);
-            await Docker.RunCheckedAsync(server.ServerRunArguments(image));
+            server._kms = await TestAwsKmsContainer.StartAsync(server._names.Network);
+            await Docker.RunCheckedAsync(server.ServerRunArguments(image, server._kms));
             await server.WaitForReadyAsync();
             output.WriteLine($"Candidate {image.Reference} ({image.Id}, revision {image.Revision}) ready at {server.BaseUrl}.");
             return server;
         }
         catch
         {
-            output.WriteLine(await server.LogsAsync());
+            var (_, stdout, stderr) = await Docker.RunAsync(["logs", server._names.Server]);
+            output.WriteLine(stdout + stderr);
             await server.DisposeAsync();
             throw;
         }
@@ -104,16 +104,22 @@ internal sealed class CandidateServer : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         await Docker.RunAsync(["rm", "-f", _names.Server, _names.Postgres]);
+        if (_kms is not null)
+        {
+            await _kms.DisposeAsync();
+        }
+
         await Docker.RunAsync(["network", "rm", _names.Network]);
     }
 
     // The settings every Production candidate needs to start and answer on loopback.
-    internal static string[] ProductionSettings(string connectionString, string adminPassword) =>
+    internal static string[] ProductionSettings(string connectionString, string adminPassword, TestAwsKmsContainer kms) =>
     [
         "-e", $"ASPNETCORE_ENVIRONMENT={Environment}",
         "-e", $"ConnectionStrings__DefaultConnection={connectionString}",
         "-e", $"HONUA_ADMIN_PASSWORD={adminPassword}",
-        "-e", KeyRingSecretSetting,
+        "-e", "Licensing__Mode=Disabled",
+        .. kms.Environment.SelectMany(static pair => new[] { "-e", $"{pair.Key}={pair.Value}" }),
         "-e", "HostValidation__AllowedHosts__0=127.0.0.1",
         "-e", "HostValidation__AllowedHosts__1=localhost",
     ];
@@ -125,14 +131,12 @@ internal sealed class CandidateServer : IAsyncDisposable
         PostgresImage
     ];
 
-    private string[] ServerRunArguments(CandidateImageIdentity image) =>
+    private string[] ServerRunArguments(CandidateImageIdentity image, TestAwsKmsContainer kms) =>
     [
         "run", "-d", "--name", _names.Server, "--network", _names.Network,
         "-p", $"127.0.0.1:{_port.ToString(CultureInfo.InvariantCulture)}:8080",
-        .. ProductionSettings($"Host={_names.Postgres};Database=honua;Username=honua;Password={DatabasePassword}", BootstrapPassword),
+        .. ProductionSettings($"Host={_names.Postgres};Database=honua;Username=honua;Password={DatabasePassword}", BootstrapPassword, kms),
         "-e", DeniedRequestsAllowedBeforeLockout,
-        "-e", "Security__ConnectionEncryption__MasterKey=managed-key-4571-master-key-0123456789abcdef",
-        "-e", "Security__ConnectionEncryption__Salt=bWFuYWdlZC1rZXktNDU3MS1zYWx0",
         image.Reference
     ];
 
@@ -201,32 +205,44 @@ internal sealed class CandidateServer : IAsyncDisposable
 
 internal static class Docker
 {
-    private const string ImageFormat =
-        "{{.Id}}|{{join .RepoDigests \",\"}}|{{index .Config.Labels \"org.opencontainers.image.revision\"}}|{{index .Config.Labels \"honua.runtime.compilation\"}}";
-
     public static async Task<bool> IsAvailableAsync()
         => (await RunAsync(["version", "--format", "{{.Server.Version}}"])).ExitCode == 0;
 
     public static async Task<CandidateImageIdentity> ResolveImageAsync(string reference)
     {
-        var (exitCode, stdout, _) = await RunAsync(["image", "inspect", "-f", ImageFormat, reference]);
+        var (exitCode, stdout, stderr) = await RunAsync(["image", "inspect", reference]);
         if (exitCode != 0)
         {
             await RunCheckedAsync(["pull", "-q", reference]);
-            (exitCode, stdout, _) = await RunAsync(["image", "inspect", "-f", ImageFormat, reference]);
+            (exitCode, stdout, stderr) = await RunAsync(["image", "inspect", reference]);
         }
 
-        exitCode.Should().Be(0, $"image '{reference}' must resolve to an immutable id");
-        var parts = stdout.Trim().Split('|');
+        exitCode.Should().Be(0, $"image '{reference}' must resolve to an immutable id: {stderr.Trim()}");
+        using var inspection = JsonDocument.Parse(stdout);
+        var image = inspection.RootElement[0];
         return new CandidateImageIdentity
         {
             Reference = reference,
-            Id = parts[0],
-            RepoDigests = parts[1].Split(',', StringSplitOptions.RemoveEmptyEntries),
-            Revision = parts[2],
-            Compilation = parts[3],
+            Id = image.GetProperty("Id").GetString()!,
+            RepoDigests = StringArray(image, "RepoDigests"),
+            Revision = ImageLabel(image, "org.opencontainers.image.revision"),
+            Compilation = ImageLabel(image, "honua.runtime.compilation"),
         };
     }
+
+    private static string[] StringArray(JsonElement element, string propertyName)
+        => element.TryGetProperty(propertyName, out var values) && values.ValueKind == JsonValueKind.Array
+            ? [.. values.EnumerateArray().Select(value => value.GetString()!)]
+            : [];
+
+    private static string ImageLabel(JsonElement image, string labelName)
+        => image.TryGetProperty("Config", out var config)
+           && config.ValueKind == JsonValueKind.Object
+           && config.TryGetProperty("Labels", out var labels)
+           && labels.ValueKind == JsonValueKind.Object
+           && labels.TryGetProperty(labelName, out var label)
+            ? label.GetString() ?? string.Empty
+            : string.Empty;
 
     public static async Task<int> MappedHostPortAsync(string containerName, int containerPort)
     {

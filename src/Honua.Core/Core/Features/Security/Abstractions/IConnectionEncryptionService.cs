@@ -5,9 +5,9 @@ namespace Honua.Core.Features.Security.Abstractions;
 
 public interface IConnectionEncryptionService
 {
-    Task<byte[]> EncryptConnectionStringAsync(string connectionString);
+    Task<byte[]> EncryptConnectionStringAsync(Guid connectionId, string connectionString);
 
-    Task<string> DecryptConnectionStringAsync(byte[] encryptedData, int keyVersion);
+    Task<string> DecryptConnectionStringAsync(Guid connectionId, byte[] encryptedData, int keyVersion);
 
     Task<int> GetCurrentKeyVersionAsync();
 

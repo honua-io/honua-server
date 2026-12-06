@@ -29,30 +29,30 @@ internal sealed partial class OperationHumanApprovalAuthority
         };
     }
 
-    public async Task<CoordinatedReleaseHumanApproval> VerifyGateAsync(
+    public Task<CoordinatedReleaseHumanApproval> VerifyGateAsync(
         WorkflowOperationRecord operation, CoordinatedReleaseStep gate,
         OperationProposalApprovalContext approval, CancellationToken cancellationToken)
-    {
-        ValidateGateTarget(operation, gate);
-        var target = GateTarget(operation, gate);
-        var verified = await VerifyWorkflowCapabilityAsync(new(operation, target), approval, cancellationToken)
-            .ConfigureAwait(false);
-        return new CoordinatedReleaseHumanApproval
+        => AuditWorkflowRefusalAsync(new(operation, approval), async () =>
         {
-            Version = CoordinatedReleaseHumanApproval.CurrentVersion,
-            WorkflowId = operation.OperationId,
-            WorkflowVersion = operation.Version,
-            Gate = gate,
-            TenantId = target.TenantId,
-            ActorId = verified.ActorId,
-            Channel = verified.Channel,
-            SessionReference = verified.SessionReference,
-            CapabilityReference = verified.CapabilityReference,
-            ApproverIsRequester = verified.ApproverIsRequester,
-            PlanHash = target.BindingDigest,
-            ApprovedAt = verified.ApprovedAt,
-        };
-    }
+            ValidateGateTarget(operation, gate);
+            var target = GateTarget(operation, gate);
+            var verified = await VerifyCapabilityAsync(target, approval, cancellationToken).ConfigureAwait(false);
+            return new CoordinatedReleaseHumanApproval
+            {
+                Version = CoordinatedReleaseHumanApproval.CurrentVersion,
+                WorkflowId = operation.OperationId,
+                WorkflowVersion = operation.Version,
+                Gate = gate,
+                TenantId = target.TenantId,
+                ActorId = verified.ActorId,
+                Channel = verified.Channel,
+                SessionReference = verified.SessionReference,
+                CapabilityReference = verified.CapabilityReference,
+                ApproverIsRequester = verified.ApproverIsRequester,
+                PlanHash = target.BindingDigest,
+                ApprovedAt = verified.ApprovedAt,
+            };
+        }, cancellationToken);
 
     private HumanApprovalTarget GateTarget(WorkflowOperationRecord operation, CoordinatedReleaseStep gate)
     {
@@ -71,8 +71,9 @@ internal sealed partial class OperationHumanApprovalAuthority
         if (operation.Kind != WorkflowOperationKind.CoordinatedRelease
             || operation.CoordinatedRelease is not { } context
             || gate is not (CoordinatedReleaseStep.ContainerRollout or CoordinatedReleaseStep.MetadataAndSchema)
-            || context.CurrentStep != gate || operation.Status != WorkflowOperationStatus.AwaitingApproval
-            || operation.Audit.TenantId != context.RequesterTenantId)
-            throw new HumanApprovalRequiredException();
+            || context.CurrentStep != gate || operation.Status != WorkflowOperationStatus.AwaitingApproval)
+            throw new HumanApprovalRefusedException(OperationApprovalDenialReason.NotAwaitingApproval);
+        if (operation.Audit.TenantId != context.RequesterTenantId)
+            throw new HumanApprovalRefusedException(OperationApprovalDenialReason.TenantMismatch);
     }
 }
