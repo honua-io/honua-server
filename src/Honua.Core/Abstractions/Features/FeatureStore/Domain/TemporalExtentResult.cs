@@ -32,6 +32,9 @@ public readonly record struct TemporalExtentResult
     public static DateTimeOffset CeilingToMillisecond(DateTimeOffset value)
     {
         var remainder = value.UtcTicks % TimeSpan.TicksPerMillisecond;
-        return remainder == 0 ? value : value.AddTicks(TimeSpan.TicksPerMillisecond - remainder);
+        var ticksToNextMillisecond = TimeSpan.TicksPerMillisecond - remainder;
+        return remainder == 0 || DateTimeOffset.MaxValue.UtcTicks - value.UtcTicks < ticksToNextMillisecond
+            ? value
+            : value.AddTicks(ticksToNextMillisecond);
     }
 }

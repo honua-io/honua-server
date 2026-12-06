@@ -149,6 +149,12 @@ public sealed class TemporalExtentHelpersTests
     }
 
     [UnitTest]
+    public void CeilingToMillisecond_LastRepresentableInstant_IsUnchanged()
+    {
+        TemporalExtentResult.CeilingToMillisecond(DateTimeOffset.MaxValue).Should().Be(DateTimeOffset.MaxValue);
+    }
+
+    [UnitTest]
     public void CeilingToMillisecond_WholeMillisecond_IsUnchanged()
     {
         var value = new DateTimeOffset(2026, 12, 6, 12, 0, 0, 123, TimeSpan.Zero);
