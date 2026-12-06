@@ -53,24 +53,29 @@ public sealed partial class FeatureServerSpatialReferenceTests
     [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/query")]
     public async Task Query_AttributeOnlyPolygon_GeometryDependentComputedFieldHasSourceGeometry()
     {
-        _fixture.ReplaceService<IComputedFieldPipeline>(new GeometryLengthPipeline());
+        _fixture.ReplaceService<IComputedFieldPipeline>(new GeometryNamePipeline());
         await _fixture.RestartHostAsync();
         var uri = $"/rest/services/{SpatialReferenceTestLayerCatalog.ServiceId}/FeatureServer/{SpatialReferenceTestLayerCatalog.PolygonLayerId}/query" +
-            $"?where=objectid%20%3D%20{_polygonObjectId}&outFields=geometryBytes&returnGeometry=false&resultRecordCount=1&f=json";
+            $"?where=objectid%20%3D%20{_polygonObjectId}&outFields=name&returnGeometry=false&resultRecordCount=1&f=json";
 
         using var response = await _fixture.Client.GetAsync(uri);
         response.Be200Ok();
-        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-        var feature = document.RootElement.GetProperty("features").EnumerateArray().Single();
-        feature.GetProperty("attributes").GetProperty("geometryBytes").GetInt32().Should().BeGreaterThan(0);
+        var content = await response.Content.ReadAsStringAsync();
+        using var document = JsonDocument.Parse(content);
+        document.RootElement.TryGetProperty("features", out var features).Should().BeTrue("the server returned {0}", content);
+        var feature = features.EnumerateArray().Single();
+        feature.GetProperty("attributes").GetProperty("name").GetString().Should().Be("Polygon has geometry");
         feature.TryGetProperty("geometry", out _).Should().BeFalse();
     }
 
-    private sealed class GeometryLengthPipeline : IComputedFieldPipeline
+    private sealed class GeometryNamePipeline : IComputedFieldPipeline
     {
         public bool HasComputedFields => true;
 
         public ValueTask<Feature> ProjectAsync(Feature feature, ComputedFieldContext context, CancellationToken cancellationToken)
-            => ValueTask.FromResult(feature with { Attributes = feature.Attributes.SetItem("geometryBytes", feature.Geometry?.Length ?? 0) });
+            => ValueTask.FromResult(feature with
+            {
+                Attributes = feature.Attributes.SetItem("name", feature.Geometry is { Length: > 0 } ? "Polygon has geometry" : "Polygon has no geometry")
+            });
     }
 }
