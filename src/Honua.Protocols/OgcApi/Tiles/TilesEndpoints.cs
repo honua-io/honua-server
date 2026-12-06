@@ -14,6 +14,7 @@ using Honua.Core.Features.Metadata.Crosswalk;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.MultiTenancy.Abstractions;
 using Honua.Core.Features.Shared.Models;
+using Honua.Core.Features.Styling.Abstractions;
 using Honua.Core.Features.Tiles;
 using Honua.Core.Features.Tiles.Services;
 using Honua.Infrastructure.Authentication;
@@ -816,7 +817,17 @@ internal static partial class TilesEndpoints
         var sourceSrid = usesRoutedReader
             ? readerResolution.StorageSrid ?? layer.SpatialReferenceSrid
             : filterSrid;
-        var projection = CreateRasterQueryProjection(bounds, filterSrid, sourceSrid, usesRoutedReader);
+        var tileCanvas = new TileRenderer.TileCanvas(bounds, filterSrid);
+        var stylePlan = await ResolveTileStylePlanAsync(context, layer, cancellationToken).ConfigureAwait(false);
+        if (!StyleTranslator.IsAnyLayerInZoomRange(stylePlan.StyleLayers, tileCanvas.Zoom))
+        {
+            activity?.SetStatus(ActivityStatusCode.Ok);
+            activity?.SetTag(HonuaTelemetry.Tags.FeatureCount, 0);
+            return Results.NoContent();
+        }
+
+        var projection = CreateRasterQueryProjection(
+            TileRenderer.BufferForQuery(bounds), filterSrid, sourceSrid, usesRoutedReader);
         var spatialFilter = CreateBboxSpatialFilter(projection.QueryBounds, projection.QuerySrid);
 
         var featureQuery = new FeatureQuery
@@ -849,11 +860,14 @@ internal static partial class TilesEndpoints
         }
 
         var imageBytes = TileRenderer.RenderTilePng(
-            queryResult.Items,
-            bounds,
-            ToTileGeometryKind(layer.GeometryType),
-            sourceSrid: projection.RenderSourceSrid,
-            targetSrid: projection.RenderTargetSrid);
+            [
+                new TileRenderer.TileRenderLayer(queryResult.Items, layer.GeometryType, stylePlan.StyleLayers)
+                {
+                    SourceSrid = projection.RenderSourceSrid,
+                    TargetSrid = projection.RenderTargetSrid
+                }
+            ],
+            tileCanvas);
 
         activity?.SetStatus(ActivityStatusCode.Ok);
         activity?.SetTag(HonuaTelemetry.Tags.FeatureCount, queryResult.Items.Length);
@@ -883,6 +897,7 @@ internal static partial class TilesEndpoints
         }
 
         var fallbackFeatureReader = context.RequestServices.GetRequiredService<IFeatureReader>();
+        var tileCanvas = new TileRenderer.TileCanvas(bounds, filterSrid);
         var renderedLayers = new List<TileRenderer.TileRenderLayer>(layers.Length);
         var remainingBudget = tileLimits.MaxFeaturesPerTile > 0 ? tileLimits.MaxFeaturesPerTile : 10_000;
         var totalFeatureCount = 0;
@@ -897,6 +912,12 @@ internal static partial class TilesEndpoints
             // Routed per layer: a multi-collection dataset raster tile request can mix
             // primary- and secondary-provider-backed collections, so each layer's reader must be
             // resolved independently rather than sharing one DI-registered primary reader.
+            var stylePlan = await ResolveTileStylePlanAsync(context, layer, cancellationToken).ConfigureAwait(false);
+            if (!StyleTranslator.IsAnyLayerInZoomRange(stylePlan.StyleLayers, tileCanvas.Zoom))
+            {
+                continue;
+            }
+
             var usesRoutedReader = TileFeatureProviderResolver.RequiresRouting(layer.Snapshot, layer.Publication);
             var readerResolution = await ResolveFeatureReaderAsync(
                 layer,
@@ -906,7 +927,8 @@ internal static partial class TilesEndpoints
             var sourceSrid = usesRoutedReader
                 ? readerResolution.StorageSrid ?? layer.SpatialReferenceSrid
                 : filterSrid;
-            var projection = CreateRasterQueryProjection(bounds, filterSrid, sourceSrid, usesRoutedReader);
+            var projection = CreateRasterQueryProjection(
+                TileRenderer.BufferForQuery(bounds), filterSrid, sourceSrid, usesRoutedReader);
             var spatialFilter = CreateBboxSpatialFilter(projection.QueryBounds, projection.QuerySrid);
             var featureQuery = new FeatureQuery
             {
@@ -935,11 +957,11 @@ internal static partial class TilesEndpoints
                 continue;
             }
 
-            renderedLayers.Add(new TileRenderer.TileRenderLayer(
-                queryResult.Items,
-                ToTileGeometryKind(layer.GeometryType),
-                SourceSrid: projection.RenderSourceSrid,
-                TargetSrid: projection.RenderTargetSrid));
+            renderedLayers.Add(new TileRenderer.TileRenderLayer(queryResult.Items, layer.GeometryType, stylePlan.StyleLayers)
+            {
+                SourceSrid = projection.RenderSourceSrid,
+                TargetSrid = projection.RenderTargetSrid
+            });
             totalFeatureCount += queryResult.Items.Length;
             remainingBudget -= queryResult.Items.Length;
         }
@@ -951,7 +973,7 @@ internal static partial class TilesEndpoints
             return Results.NoContent();
         }
 
-        var imageBytes = TileRenderer.RenderTilePng(renderedLayers, bounds);
+        var imageBytes = TileRenderer.RenderTilePng(renderedLayers, tileCanvas);
 
         activity?.SetStatus(ActivityStatusCode.Ok);
         activity?.SetTag(HonuaTelemetry.Tags.FeatureCount, totalFeatureCount);
@@ -959,6 +981,22 @@ internal static partial class TilesEndpoints
         activity?.SetTag("honua.tile.format", "png");
 
         return Results.Bytes(imageBytes, MediaTypes.Png);
+    }
+
+    private static Task<RasterMapRenderingPipeline.RasterStylePlan> ResolveTileStylePlanAsync(
+        HttpContext context,
+        TileRequestLayer layer,
+        CancellationToken cancellationToken)
+    {
+        var services = context.RequestServices;
+        var styleSources = new RasterStyleSources(
+            services.GetRequiredService<ILayerStyleCatalog>(),
+            services.GetService<IGeoServicesStyleConverter>());
+        return RasterMapRenderingPipeline.GetRasterStylePlanAsync(
+            styleSources,
+            layer.Resource,
+            layer.StorageLayerId,
+            cancellationToken);
     }
 
     private static FeatureQuery CreateVectorTileQuery(
@@ -2066,18 +2104,6 @@ internal static partial class TilesEndpoints
 
         return StandardErrorHelpers.CreateBadRequest(context, detail);
     }
-
-    private static TileRenderer.GeometryKind ToTileGeometryKind(MetadataV2GeometryType geometryType)
-        => geometryType switch
-        {
-            MetadataV2GeometryType.Point => TileRenderer.GeometryKind.Point,
-            MetadataV2GeometryType.MultiPoint => TileRenderer.GeometryKind.MultiPoint,
-            MetadataV2GeometryType.LineString => TileRenderer.GeometryKind.LineString,
-            MetadataV2GeometryType.MultiLineString => TileRenderer.GeometryKind.MultiLineString,
-            MetadataV2GeometryType.Polygon => TileRenderer.GeometryKind.Polygon,
-            MetadataV2GeometryType.MultiPolygon => TileRenderer.GeometryKind.MultiPolygon,
-            _ => TileRenderer.GeometryKind.Unknown
-        };
 
     private static bool TryRequireTenantContext(HttpContext context, out IResult? error)
     {
