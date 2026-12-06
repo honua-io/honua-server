@@ -1751,6 +1751,7 @@ app.MapAdminLive();
 
 // Configure layer publishing endpoints
 app.MapLayerPublishingEndpoints();
+app.MapLayerDeletionEndpoints();
 
 // Configure service settings endpoints (protocol toggles + MapServer config)
 app.MapServiceSettingsEndpoints();

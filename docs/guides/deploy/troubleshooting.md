@@ -26,7 +26,7 @@ A single-node deployment whose feature-change events run in node-local in-memory
 | Refuses to start, log mentions dev auth | `HONUA_DEV_AUTH=true` in a Production environment | Remove `HONUA_DEV_AUTH`; the bypass only works in `ASPNETCORE_ENVIRONMENT=Test` |
 | Exits with an options-validation error naming a `Limits` or `ControlPlane` setting | Out-of-range or malformed env value (validated at startup) | Correct the named variable; compare against [.env.example](../../../.env.example) |
 | Container restart loop, log shows migration failure | Database migration failed at startup | Fix DB connectivity/permissions; check `GET /api/v1/admin/observability/migrations` once up. `HONUA_SKIP_MIGRATIONS=true` defers (does not fix) the migration |
-| Starts but logs "connection string not configured" | `ConnectionStrings__DefaultConnection` missing | Set it; migrations and data access are skipped without it |
+| Exits with "ConnectionStrings__DefaultConnection is required" | `ConnectionStrings__DefaultConnection` missing outside Development and Test | Set it to the PostgreSQL connection string. Every setting startup requires is in [Production startup requirements](../../reference/configuration/environment-variables.md#production-startup-requirements) |
 | Exits with "Jobs:RequireDurableStore is enabled, but the durable job store is unavailable" | You required durable jobs and `ConnectionStrings__DefaultConnection` is not set | Set it to the PostgreSQL system database, or clear `Jobs__RequireDurableStore` |
 
 ## CPU baseline (x86-64-v2)

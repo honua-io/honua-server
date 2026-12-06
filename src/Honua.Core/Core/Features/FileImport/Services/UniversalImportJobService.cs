@@ -302,7 +302,7 @@ internal sealed partial class UniversalImportJobService : IImportJobService, IDi
             // committed result as Cancelled.
             if (result.Success)
             {
-                await ImportedSnapshotRefresher.RefreshAsync(
+                result = await ImportedSnapshotRefresher.RefreshAsync(
                     new(scope.ServiceProvider, ex => UniversalImportJobLog.ProgressUpdateFailed(_logger, jobId, ex)),
                     result,
                     CancellationToken.None).ConfigureAwait(false);

@@ -201,10 +201,11 @@ internal static class AdminDiscoveryMetadataEndpoints
         if (CustomFieldsError(snapshot, target.Resource!, request) is { } customError)
             return Problem(context, 400, customError);
 
+        var editedAt = (context.RequestServices.GetService<TimeProvider>() ?? TimeProvider.System).GetUtcNow();
         MetadataV2GraphSnapshot saved;
         try
         {
-            saved = await store.SaveAsync(target.Resource!.Apply(snapshot.Graph, request),
+            saved = await store.SaveAsync(target.Resource!.Apply(snapshot.Graph, request, editedAt),
                 snapshot.Etag, context.RequestAborted).ConfigureAwait(false);
         }
         catch (MetadataV2GraphConcurrencyException)
@@ -259,8 +260,8 @@ internal static class AdminDiscoveryMetadataEndpoints
             return "An ETag from the discovery read is required.";
         if (!ValidText(request.Title, MaxTitleLength) || !ValidText(request.Description, MaxDescriptionLength))
             return "Title and description must be within their length limits and contain no invalid control characters.";
-        if (request.Keywords is null || request.Keywords.Length > MaxKeywords ||
-            request.Keywords.Any(keyword => string.IsNullOrWhiteSpace(keyword) || !ValidText(keyword, MaxKeywordLength)))
+        if (request.Keywords is { } keywords && (keywords.Length > MaxKeywords ||
+            keywords.Any(keyword => string.IsNullOrWhiteSpace(keyword) || !ValidText(keyword, MaxKeywordLength))))
             return "Supply at most 100 nonempty keywords of at most 256 characters each.";
         var governance = MetadataV2GraphValidator.ValidateDiscoveryGovernance(
             DiscoveryMetadataTarget.ToNormalizedGovernanceCandidate(request));

@@ -104,13 +104,16 @@ public sealed partial class LayerPublishingIntegrationTests
         items.RootElement.GetProperty("features").GetArrayLength().Should().Be(1, because);
     }
 
+    // A layer stored in another SRID reports the transformed outline of its stored bounding box: it
+    // contains the square and exceeds it by a small fraction of the square's side.
     private static void AssertExtent(JsonElement extent, ServedSquare square, string because)
     {
+        var slack = Math.Max(square.Tolerance, (square.East - square.West) * 0.02);
         extent.GetProperty("spatialReference").GetProperty("wkid").GetInt32().Should().Be(square.Srid, because);
-        extent.GetProperty("xmin").GetDouble().Should().BeApproximately(square.West, square.Tolerance, because);
-        extent.GetProperty("ymin").GetDouble().Should().BeApproximately(square.South, square.Tolerance, because);
-        extent.GetProperty("xmax").GetDouble().Should().BeApproximately(square.East, square.Tolerance, because);
-        extent.GetProperty("ymax").GetDouble().Should().BeApproximately(square.North, square.Tolerance, because);
+        extent.GetProperty("xmin").GetDouble().Should().BeInRange(square.West - slack, square.West + square.Tolerance, because);
+        extent.GetProperty("ymin").GetDouble().Should().BeInRange(square.South - slack, square.South + square.Tolerance, because);
+        extent.GetProperty("xmax").GetDouble().Should().BeInRange(square.East - square.Tolerance, square.East + slack, because);
+        extent.GetProperty("ymax").GetDouble().Should().BeInRange(square.North - square.Tolerance, square.North + slack, because);
     }
 
     // The test square's corners as a service of the given SRID serves them.

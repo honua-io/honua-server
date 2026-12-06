@@ -33,9 +33,9 @@ public sealed class ExportDownloadLinkTests
         var reader = new ExecutionJobProgressReader(progressStore, jobStore: null);
 
         var first = await ProgressDownloadLinks.SignAsync(
-            storage, (await reader.ReadAsync("job-1", CancellationToken.None))!, CancellationToken.None);
+            new ProgressLinkSigner(storage, TimeSpan.FromDays(7)), (await reader.ReadAsync("job-1", CancellationToken.None))!, CancellationToken.None);
         var second = await ProgressDownloadLinks.SignAsync(
-            storage, (await reader.ReadAsync("job-1", CancellationToken.None))!, CancellationToken.None);
+            new ProgressLinkSigner(storage, TimeSpan.FromDays(7)), (await reader.ReadAsync("job-1", CancellationToken.None))!, CancellationToken.None);
 
         ((ExportProgress)first).DownloadUrl.Should().Be("https://signed.example/first");
         ((ExportProgress)second).DownloadUrl.Should().Be("https://signed.example/second");
@@ -58,7 +58,7 @@ public sealed class ExportDownloadLinkTests
         };
         var storage = Substitute.For<ICloudFileStorage>();
 
-        var progress = await ProgressDownloadLinks.SignAsync(storage, running, CancellationToken.None);
+        var progress = await ProgressDownloadLinks.SignAsync(new ProgressLinkSigner(storage, TimeSpan.FromDays(7)), running, CancellationToken.None);
 
         progress.DownloadUrl.Should().BeNull();
         await storage.DidNotReceiveWithAnyArgs().GetPresignedUrlAsync(default!, default, default);

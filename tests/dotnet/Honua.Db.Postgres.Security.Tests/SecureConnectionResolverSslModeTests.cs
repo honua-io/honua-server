@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Net;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.Security;
 using Honua.Core.Features.Security.Abstractions;
 using Honua.Core.Features.Security.Domain;
@@ -39,12 +40,13 @@ public sealed class SecureConnectionResolverSslModeTests
             new ThrowingSecretResolver(),
             NullLogger<SecureConnectionResolver>.Instance);
 
-        var exception = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        var exception = await Assert.ThrowsAsync<DataConnectionUnusableException>(() =>
             resolver.ResolveConnectionStringAsync(connection.Name));
 
         Assert.Equal("Failed to resolve connection string for 'production-analytics'.", exception.Message);
         Assert.NotNull(exception.InnerException);
         Assert.Contains("allows plaintext fallback", exception.InnerException!.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(ConnectionFailureReason.SecurityPolicy, exception.Reason);
     }
 
     [Trait("Tier", "Fast")]
@@ -74,7 +76,7 @@ public sealed class SecureConnectionResolverSslModeTests
             new StubSecretResolver(resolvedConnectionString),
             NullLogger<SecureConnectionResolver>.Instance);
 
-        var exception = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        var exception = await Assert.ThrowsAsync<DataConnectionUnusableException>(() =>
             resolver.ResolveConnectionStringAsync(connection.Name));
 
         Assert.Equal("Failed to resolve connection string for 'production-analytics'.", exception.Message);
@@ -175,7 +177,7 @@ public sealed class SecureConnectionResolverSslModeTests
             connection,
             $"Host=db.example.com;Port=5432;Database=analytics;Username=app;Password=secret;SslMode=Require;{keyword}");
 
-        var exception = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        var exception = await Assert.ThrowsAsync<DataConnectionUnusableException>(() =>
             resolver.ResolveConnectionStringAsync(connection.Name));
 
         Assert.Equal("Failed to resolve connection string for 'production-analytics'.", exception.Message);
@@ -218,7 +220,7 @@ public sealed class SecureConnectionResolverSslModeTests
                 new ConnectionHostAllowlistOptions { AllowedHosts = ["db.example.com"] },
                 static (_, _) => Task.FromResult(new[] { IPAddress.Parse("93.184.216.34") })));
 
-        var exception = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        var exception = await Assert.ThrowsAsync<DataConnectionUnusableException>(() =>
             resolver.ResolveConnectionStringAsync(connection.Name));
 
         Assert.NotNull(exception.InnerException);
@@ -243,6 +245,33 @@ public sealed class SecureConnectionResolverSslModeTests
         var resolved = await resolver.ResolveConnectionStringAsync(connection.Name);
 
         Assert.Equal(resolvedConnectionString, resolved);
+    }
+
+    [Trait("Tier", "Fast")]
+    [SecurityTest]
+    [Fact]
+    public async Task ResolveConnectionStringAsync_SecretWithoutSslMode_AppliesTheConnectionSslMode()
+    {
+        var connection = CreateSecretReferenceConnection(host: DataConnection.SecretReferenceMetadataPlaceholder, port: 0);
+        var resolver = CreateResolver(connection, "Host=db.example.com;Port=5432;Database=postgres;Username=app;Password=secret");
+
+        var resolved = await resolver.ResolveConnectionStringAsync(connection.Name);
+
+        Assert.Equal(Npgsql.SslMode.Require, new Npgsql.NpgsqlConnectionStringBuilder(resolved).SslMode);
+    }
+
+    [Trait("Tier", "Fast")]
+    [SecurityTest]
+    [Fact]
+    public async Task ResolveConnectionStringAsync_SecretNamingWeakerSslMode_UsesTheStricterConnectionMode()
+    {
+        var connection = CreateSecretReferenceConnection(host: DataConnection.SecretReferenceMetadataPlaceholder, port: 0);
+        connection.SslMode = SslMode.VerifyFull;
+        var resolver = CreateResolver(connection, "Host=db.example.com;Port=5432;Database=postgres;Username=app;Password=secret;SSL Mode=Require");
+
+        var resolved = await resolver.ResolveConnectionStringAsync(connection.Name);
+
+        Assert.Equal(Npgsql.SslMode.VerifyFull, new Npgsql.NpgsqlConnectionStringBuilder(resolved).SslMode);
     }
 
     private static DataConnection CreateSecretReferenceConnection(string host, int port)
@@ -293,7 +322,7 @@ public sealed class SecureConnectionResolverSslModeTests
             SearchPath = searchPath
         };
         var resolver = CreateResolver(connection, builder.ConnectionString);
-        await Assert.ThrowsAsync<InvalidOperationException>(() => resolver.ResolveConnectionStringAsync(connection.Name));
+        await Assert.ThrowsAsync<DataConnectionUnusableException>(() => resolver.ResolveConnectionStringAsync(connection.Name));
     }
 
     private sealed class StubRegistry(DataConnection connection) : ISecureConnectionRegistry

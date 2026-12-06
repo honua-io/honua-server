@@ -390,6 +390,12 @@ public sealed class OpsFindingView
     [JsonPropertyName("detectedAt")]
     public required DateTimeOffset DetectedAt { get; init; }
 
+    [JsonPropertyName("acknowledgedAt")]
+    public DateTimeOffset? AcknowledgedAt { get; init; }
+
+    [JsonPropertyName("acknowledgedBy")]
+    public string? AcknowledgedBy { get; init; }
+
     [JsonPropertyName("subject")]
     public required OpsFindingSubjectView Subject { get; init; }
 
@@ -458,6 +464,18 @@ public sealed class OpsFindingProposeResponse
 
     [JsonPropertyName("rootProvisioningOperationId")]
     public string? RootProvisioningOperationId { get; init; }
+}
+
+public sealed class OpsFindingAcknowledgeResponse
+{
+    [JsonPropertyName("findingId")]
+    public required string FindingId { get; init; }
+
+    [JsonPropertyName("acknowledgedAt")]
+    public required DateTimeOffset AcknowledgedAt { get; init; }
+
+    [JsonPropertyName("acknowledgedBy")]
+    public required string AcknowledgedBy { get; init; }
 }
 
 public sealed class OpsFindingProposeRequest

@@ -7,13 +7,17 @@ description: "Honua is configured entirely through environment variables (or the
 
 Honua is configured entirely through environment variables (or the equivalent `appsettings.json` keys). Nested configuration sections use the double-underscore convention: `Cache__Enabled` binds to `Cache:Enabled`. Defaults below are the compiled/shipped defaults; `.env.example`, `.env.docker.example`, and `.env.production.example` in the repository root are ready-to-copy templates. Runtime configuration metadata is also served at `GET /api/v1/admin/config`.
 
-**Required variables**
+## Production startup requirements
 
-| Variable | Required when |
+Outside Development and Test the server checks these settings before it serves anything, and refuses to start when one is missing or invalid. The error names the setting.
+
+| Setting | Requirement |
 | --- | --- |
-| `ConnectionStrings__DefaultConnection` | Always (PostgreSQL provider, the default). |
-| `HONUA_ADMIN_PASSWORD` | Production — admin endpoints refuse to operate without it. |
-| [Managed wrapping keys](../../guides/deploy/configuration.md#managed-wrapping-keys) | System PostgreSQL is configured outside Development and Test. |
+| `ConnectionStrings__DefaultConnection` | Required with the PostgreSQL/PostGIS primary (the default). Without it startup is refused (`ConnectionStrings__DefaultConnection is required`); migrations are not skipped. |
+| [Managed wrapping keys](../../guides/deploy/configuration.md#managed-wrapping-keys) | Required whenever a system PostgreSQL database is configured: a managed wrapping provider with verified access to its two keys. |
+| `HONUA_ADMIN_PASSWORD` | Required unless OIDC sign-in is configured (`Oidc__Enabled=true` with a fully configured provider). When set, it must be at least 16 characters with uppercase, lowercase, a digit and a special character. An `aws:secretsmanager:` reference is resolved and the resolved value is checked. |
+| Example secrets | Any secret set to a value shipped in this repository's examples (admin password, connection-string passwords, OIDC signing key) is refused as a placeholder. |
+| `HONUA_DEV_AUTH` | Must be unset. |
 
 ## Settings document
 
@@ -97,6 +101,7 @@ Provider capabilities and versions: [data sources](data-sources/README.md).
 | `Compliance__Soc2ReadinessClaimed` / `Compliance__FedRampReadinessClaimed` | unset | Operator readiness claims for the compliance posture report. |
 | `Compliance__DataResidency__Enforced` | `false` | Flips the data-residency policy view and dry-run verdict (does not block egress by itself). |
 | `Compliance__Encryption__FipsModeAttested` | `false` | Operator attestation of FIPS 140-2 host mode. |
+| `Compliance__Encryption__HybridTlsAttested` | `false` | Operator attestation that edge/ingress TLS has been qualified for hybrid post-quantum key exchange (`X25519MLKEM768`). |
 | `Compliance__DependencyOverrides__*` | unset | Attestations for sidecar-provided capabilities (audit log, SSO, RBAC, transport encryption, data residency). |
 
 Configured trust reconciliation preserves restrictions already stored by an administrator. Issuer subjects, issuer thumbprints and custom anchors retain only common values; incompatible chain restrictions fail closed rather than falling back to broader chain trust. Mapping validity uses the later start and earlier end. A disable on either side wins for profiles and mappings; an enabled revocation on either side remains active. If a configured revocation changes its target, both active targets are retained with stable distinct IDs. Expanding trust or removing an active revocation requires an explicit administrator change to the stored profile after reconciliation.
@@ -216,8 +221,9 @@ With a system database, MCP session records are shared through the `mcp_sessions
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `Connections__ObjectStorage__QuickCreateTemplateUrl` | — | HTTPS CloudFormation template that creates the `honua-connection-*` role. The object storage setup endpoint returns a quick-create link only when this is set. |
-| `Connections__ObjectStorage__TrustedPrincipalArn` | — | Principal the role template trusts, passed to the template as `TrustedPrincipalArn`. |
+| `Connections__ObjectStorage__QuickCreateTemplateUrl` | — | HTTPS CloudFormation template that creates the `honua-connection-*` role (the Launch Stack's `connection-role.yaml`). The object storage setup endpoint returns a quick-create link only when this, `TrustedPrincipalArn` and `InstallationId` are all set. |
+| `Connections__ObjectStorage__TrustedPrincipalArn` | — | The AWS identity the server runs as (on a Launch Stack install, the server task role): the only principal a `honua-connection-*` role trusts. Returned by the setup endpoint and passed to the template as `InstallationRoleArn`. |
+| `Connections__ObjectStorage__InstallationId` | — | The installation's GUID, which a `honua-connection-*` role must carry as its `honua-installation` tag. Returned by the setup endpoint and passed to the template as `InstallationId`. |
 | `Connections__ObjectStorage__MaxOpenSetupsPerPrincipal` | `5` | Open (unused, unexpired) object storage setups one caller may hold. A new setup past this limit replaces the caller's oldest one. The installation-wide limit is 100. |
 | `Connections__ObjectStorage__BuiltIn__Enabled` | `false` | Shows listed folders of the installation's own bucket as read-only built-in connections. |
 | `Connections__ObjectStorage__BuiltIn__DataPrefixes__N` | — | One folder under `FileStorage__AwsS3__KeyPrefix` per entry. Folders the server writes are refused. No entry means no data connection. |

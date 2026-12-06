@@ -38,7 +38,6 @@ public sealed class AdminLayerLegacyFieldConfigurationTests
 
         applied.IsAmbiguous.Should().BeFalse();
         store.SaveCount.Should().Be(1);
-        fields.GetCount.Should().Be(1);
         fields.UpdateCount.Should().Be(1);
         fields.UpdateStartedAfterGraphSave.Should().BeTrue();
         var saved = store.LastSaved!.Resources.Single().SchemaFields.Single(field => field.Name == "name");
@@ -71,8 +70,71 @@ public sealed class AdminLayerLegacyFieldConfigurationTests
             CancellationToken.None);
 
         await apply.Should().ThrowAsync<InvalidOperationException>().WithMessage("graph failed");
-        fields.GetCount.Should().Be(1);
         fields.UpdateCount.Should().Be(0);
+    }
+
+    [UnitTest]
+    public async Task ApplyFields_GraphConflictWithConcurrentFieldSave_KeepsBothFieldChanges()
+    {
+        var store = new RecordingGraphStore(LegacySnapshot(layerIndex: 4));
+        store.BeforeFirstSave = () => store.CommitConcurrently(graph => graph with
+        {
+            Resources =
+            [
+                graph.Resources.Single() with
+                {
+                    SchemaFields = graph.Resources.Single().SchemaFields
+                        .Select(field => field.Name == "notes" ? field with { Alias = "Field notes" } : field)
+                        .ToArray(),
+                },
+            ],
+        });
+        var fields = new RecordingFieldStore(store)
+        {
+            Existing =
+            [
+                new LayerFieldConfiguration("name", Alias: null, Domain: null, Hidden: false),
+                new LayerFieldConfiguration("notes", Alias: "Notes", Domain: null, Hidden: false),
+            ],
+        };
+
+        await AdminLayerFieldConfigurationEndpoints.ApplyUpdatedFieldConfigurationsAsync(
+            store,
+            fields,
+            4,
+            [new LayerFieldConfigurationUpdate("name", "Display name", null, null)],
+            CancellationToken.None);
+
+        var saved = store.LastSaved!.Resources.Single().SchemaFields;
+        saved.Single(field => field.Name == "name").Alias.Should().Be("Display name");
+        saved.Single(field => field.Name == "notes").Alias.Should().Be("Field notes");
+    }
+
+    [UnitTest]
+    public async Task ApplyFields_V1ProjectedGraph_CarriesStoredSettingsOfUnconfiguredFields()
+    {
+        var store = new RecordingGraphStore(LegacySnapshot(layerIndex: 4));
+        var fields = new RecordingFieldStore(store)
+        {
+            Existing =
+            [
+                new LayerFieldConfiguration("name", Alias: "Parcel name", Domain: null, Hidden: true),
+                new LayerFieldConfiguration("notes", Alias: "Notes", Domain: null, Hidden: false),
+            ],
+        };
+
+        await AdminLayerFieldConfigurationEndpoints.ApplyUpdatedFieldConfigurationsAsync(
+            store,
+            fields,
+            4,
+            [new LayerFieldConfigurationUpdate("notes", "Field notes", null, null)],
+            CancellationToken.None);
+
+        var saved = store.LastSaved!.Resources.Single().SchemaFields;
+        saved.Single(field => field.Name == "notes").Alias.Should().Be("Field notes");
+        var name = saved.Single(field => field.Name == "name");
+        name.Alias.Should().Be("Parcel name");
+        name.Hidden.Should().BeTrue();
     }
 
     [UnitTest]
@@ -209,6 +271,11 @@ public sealed class AdminLayerLegacyFieldConfigurationTests
 
         public InvalidOperationException? SaveError { get; init; }
 
+        public Action? BeforeFirstSave { get; set; }
+
+        public void CommitConcurrently(Func<MetadataV2Graph, MetadataV2Graph> change)
+            => _current = new MetadataV2GraphSnapshot(change(_current.Graph), "etag-concurrent", DateTimeOffset.UnixEpoch);
+
         public ValueTask<MetadataV2GraphSnapshot> GetCurrentAsync(CancellationToken cancellationToken = default)
             => ValueTask.FromResult(_current);
 
@@ -223,6 +290,17 @@ public sealed class AdminLayerLegacyFieldConfigurationTests
             if (SaveError is not null)
             {
                 throw SaveError;
+            }
+
+            if (BeforeFirstSave is { } beforeFirstSave)
+            {
+                BeforeFirstSave = null;
+                beforeFirstSave();
+            }
+
+            if (!string.Equals(expectedEtag, _current.Etag, StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException("Metadata graph etag mismatch.");
             }
 
             SaveCount++;
@@ -271,8 +349,8 @@ public sealed class AdminLayerLegacyFieldConfigurationTests
                     ? field
                     : field with
                     {
-                        Alias = update.Alias,
-                        Domain = update.Domain,
+                        Alias = update.KeepsAlias ? field.Alias : update.Alias,
+                        Domain = update.KeepsDomain ? field.Domain : update.Domain,
                         Hidden = update.Hidden ?? field.Hidden,
                     };
             }).ToArray();

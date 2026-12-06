@@ -48,11 +48,14 @@ public sealed class TemporalRollbackRunner : ITemporalRollbackRunner
 
         var (jobId, status) = await _jobSink
             .SubmitAsync(
-                operationName: "temporal.rollback",
-                serviceId: serviceId,
-                layerId: layerId,
-                work: ct => ApplyCorrectiveEditsAsync(storageLayerId, correctiveDeletes, ct),
-                cancellationToken: cancellationToken)
+                new TemporalCorrectiveJob
+                {
+                    OperationName = "temporal.rollback",
+                    ServiceId = serviceId,
+                    LayerId = layerId,
+                    Work = ct => ApplyCorrectiveEditsAsync(storageLayerId, correctiveDeletes, ct)
+                },
+                cancellationToken)
             .ConfigureAwait(false);
 
         return new TemporalRollbackJobHandle(

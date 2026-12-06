@@ -2,9 +2,11 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using FluentAssertions;
+using Honua.Infrastructure.Authentication;
 using Honua.Server.Features.Admin.Services;
 using Honua.TestKit.Attributes;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
@@ -186,6 +188,38 @@ public sealed class ConfigurationValidationServiceTests
             error.Contains("placeholder", StringComparison.OrdinalIgnoreCase));
     }
 
+    [UnitTheory]
+    [InlineData("Twelve-Char1")]
+    [InlineData("Fifteen-Chars-1")]
+    [InlineData("sixteen-or-more-chars-no-upper-1")]
+    public void ValidateConfiguration_NonDevelopment_WithWeakAdminPassword_ReportsTheStartupRule(string password)
+    {
+        var configuration = BuildConfiguration(new Dictionary<string, string?>
+        {
+            ["HONUA_ADMIN_PASSWORD"] = password
+        });
+
+        var errors = ConfigurationValidationService.ValidateConfiguration(
+            configuration, NullLogger.Instance, isDevelopment: false);
+
+        errors.Should().ContainSingle(error => error.StartsWith("Admin password must", StringComparison.Ordinal))
+            .Which.Should().Be(AdminPasswordValidation.ComplexityViolation(password));
+    }
+
+    [UnitTest]
+    public void ValidateConfiguration_NonDevelopment_WithSecretsManagerAdminPasswordReference_IsNotCheckedAsALiteral()
+    {
+        var configuration = BuildConfiguration(new Dictionary<string, string?>
+        {
+            ["HONUA_ADMIN_PASSWORD"] = "aws:secretsmanager:honua/admin"
+        });
+
+        var errors = ConfigurationValidationService.ValidateConfiguration(
+            configuration, NullLogger.Instance, isDevelopment: false);
+
+        errors.Should().NotContain(error => error.StartsWith("Admin password must", StringComparison.Ordinal));
+    }
+
     [Theory]
     [InlineData("ConnectionStrings:DefaultConnection", "Host=postgres;Database=honua;Username=honua;Password=studio_receipt_password")]
     [InlineData("ConnectionStrings:honua", "Host=postgres;Database=honua;Username=honua;Password=studio_receipt_password")]
@@ -313,13 +347,45 @@ public sealed class ConfigurationValidationServiceTests
         throw new InvalidOperationException("Could not locate repository root from test output directory.");
     }
 
+    [UnitTheory]
+    [InlineData("Local", "/tmp/honua/storage")]
+    [InlineData(null, "/var/tmp/honua")]
+    public void ValidateConfiguration_LocalStorageOnATemporaryPath_IsRefusedOnlyOutsideDevelopment(string? provider, string basePath)
+    {
+        var configuration = StorageConfiguration(provider, basePath);
+
+        TemporaryStorageRefusals(configuration, Environments.Production).Should().ContainSingle();
+        TemporaryStorageRefusals(configuration, Environments.Development).Should().BeEmpty();
+    }
+
+    [UnitTheory]
+    [InlineData("Local", "/var/lib/honua/storage")]
+    [InlineData("AwsS3", "/tmp/honua/storage")]
+    public void ValidateConfiguration_LastingOrCloudStorage_IsAccepted(string provider, string basePath)
+    {
+        TemporaryStorageRefusals(StorageConfiguration(provider, basePath), Environments.Production).Should().BeEmpty();
+    }
+
+    private static IConfiguration StorageConfiguration(string? provider, string basePath)
+        => BuildConfiguration(new Dictionary<string, string?>
+        {
+            ["FileStorage:Provider"] = provider,
+            ["FileStorage:LocalStorage:BasePath"] = basePath,
+        });
+
+    private static IEnumerable<string> TemporaryStorageRefusals(IConfiguration configuration, string environmentName)
+        => ConfigurationValidationService.ValidateConfiguration(
+                configuration, NullLogger.Instance, isDevelopment: environmentName == Environments.Development)
+            .Where(error => error.Contains("is a temporary directory", StringComparison.Ordinal));
+
     private static IConfiguration BuildConfiguration(IDictionary<string, string?>? overrides = null)
     {
         var values = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase)
         {
             ["ConnectionStrings:DefaultConnection"] = "Host=localhost;Database=honua;Username=honua;Password=Sh1pp3d-Nowhere",
             ["HONUA_ADMIN_PASSWORD"] = "StrongAdminPassword123!",
-            ["HostValidation:Enabled"] = "true"
+            ["HostValidation:Enabled"] = "true",
+            ["FileStorage:LocalStorage:BasePath"] = "/var/lib/honua/storage"
         };
 
         if (overrides != null)

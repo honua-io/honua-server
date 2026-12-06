@@ -17,12 +17,57 @@ public sealed record DiscoveryContactPoint
     public string? Phone { get; init; }
 }
 
+// An omitted title, description or keyword list keeps the stored value; an explicit null clears it.
 public sealed record DiscoveryMetadataUpdateRequest
 {
+    private readonly string? _title;
+    private readonly bool _titleSpecified;
+    private readonly string? _description;
+    private readonly bool _descriptionSpecified;
+    private readonly string[]? _keywords;
+    private readonly bool _keywordsSpecified;
+
     public required string Etag { get; init; }
-    public string? Title { get; init; }
-    public string? Description { get; init; }
-    public string[] Keywords { get; init; } = [];
+
+    public string? Title
+    {
+        get => _title;
+        init
+        {
+            _title = value;
+            _titleSpecified = true;
+        }
+    }
+
+    public string? Description
+    {
+        get => _description;
+        init
+        {
+            _description = value;
+            _descriptionSpecified = true;
+        }
+    }
+
+    public string[]? Keywords
+    {
+        get => _keywords;
+        init
+        {
+            _keywords = value;
+            _keywordsSpecified = true;
+        }
+    }
+
+    [JsonIgnore]
+    public bool TitleSpecified => _titleSpecified;
+
+    [JsonIgnore]
+    public bool DescriptionSpecified => _descriptionSpecified;
+
+    [JsonIgnore]
+    public bool KeywordsSpecified => _keywordsSpecified;
+
     public IReadOnlyDictionary<string, JsonElement>? CustomFields { get; init; }
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

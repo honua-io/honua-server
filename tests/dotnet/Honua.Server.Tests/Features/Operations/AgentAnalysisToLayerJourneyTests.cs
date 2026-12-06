@@ -66,6 +66,34 @@ public sealed class AgentAnalysisToLayerJourneyTests
 
     [IntegrationTest]
     [Operation(Operations.Create)]
+    [Endpoint("POST /mcp")]
+    [Endpoint("POST /api/v1/admin/proposals/{id}/approve")]
+    [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
+    public async Task PublishResult_ApprovedByAPersonWhosePublishesNeedApproval_PublishesTheLayerOnOneApproval()
+    {
+        await using var host = await AgentJourneyHost.StartAsync(new Dictionary<string, string>
+        {
+            ["Operations:Policy:Enabled"] = "true",
+            ["Operations:Policy:Rules:0:OperationId"] = "service.publish",
+            ["Operations:Policy:Rules:0:Role"] = "admin",
+            ["Operations:Policy:Rules:0:Decision"] = "RequireApproval",
+            ["Operations:Policy:Rules:0:Reason"] = "administrators' publishes are reviewed",
+        });
+        using var agent = await HumanApprovedOperation.CreateProposerClientAsync(host.Fixture);
+        var mcp = new McpJsonRpcClient(agent);
+        var jobId = await RunApprovedBufferAsync(host, mcp);
+        var proposalId = await ProposePublishAsync(host, mcp, jobId);
+
+        await host.ApproveCompletedAsync(proposalId);
+
+        var result = await mcp.ReadApprovedResourceIdsAsync(proposalId);
+        var layer = await mcp.CallToolAsync("honua_query_features", JsonElement.Parse(
+            $$"""{"serviceId":"{{result["serviceName"]}}","serviceLayerIndex":{{result["serviceLayerIndex"]}},"outSrid":4326}"""));
+        layer.GetProperty("features").EnumerateArray().Should().ContainSingle("one approval covers both the import and the publish");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Create)]
     [Endpoint("POST /api/v1/operations/{id}/submit")]
     [SecurityTest]
     public async Task AgentToolCall_SubmittedOutsideItsTool_IsRefusedWithoutProposal()
@@ -99,6 +127,64 @@ public sealed class AgentAnalysisToLayerJourneyTests
         var result = await mcp.ReadApprovedResourceIdsAsync(proposalId);
         result.Should().ContainKey("table");
         result["rowCount"].Should().Be("1");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Import)]
+    [Endpoint("POST /mcp")]
+    [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
+    public async Task IngestDataset_LargeApprovedProposal_StatusStaysSmallAndNamesTheTable()
+    {
+        const int MaxProposalStatusBytes = 16 * 1024;
+        await using var host = await AgentJourneyHost.StartAsync();
+        using var agent = await HumanApprovedOperation.CreateProposerClientAsync(host.Fixture);
+        var mcp = new McpJsonRpcClient(agent);
+        var geoJson = JsonSerializer.Serialize(PointCollectionGeoJson(featureCount: 700));
+        var ingest = await mcp.CallToolAsync("honua_ingest_dataset", JsonElement.Parse(
+            $$"""{"format":"geojson","data":{{geoJson}},"datasetName":"agentingest{{Guid.NewGuid():N}}"}"""));
+        AgentJourneyAssertions.ShouldBeProposal(ingest);
+        Encoding.UTF8.GetByteCount(ingest.GetRawText()).Should().BeLessThanOrEqualTo(MaxProposalStatusBytes);
+        var proposalId = ingest.GetProperty("proposalId").GetString()!;
+
+        await host.ApproveCompletedAsync(proposalId);
+
+        var result = await mcp.ReadApprovedResourceIdsAsync(proposalId);
+        result.Should().ContainKey("table");
+        var status = await mcp.ReadResourceAsync($"honua://proposals/{proposalId}");
+        Encoding.UTF8.GetByteCount(status.GetRawText()).Should().BeLessThanOrEqualTo(MaxProposalStatusBytes);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Create)]
+    [Endpoint("POST /mcp")]
+    [Endpoint("POST /api/v1/admin/proposals/{id}/approve")]
+    [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
+    public async Task PublishService_ApprovedProposal_ReportsTheServiceAndLayerToTheAgent()
+    {
+        await using var host = await AgentJourneyHost.StartAsync();
+        using var agent = await HumanApprovedOperation.CreateProposerClientAsync(host.Fixture);
+        var mcp = new McpJsonRpcClient(agent);
+        var ingestProposalId = await ProposeIngestAsync(mcp, $"agentpublish{Guid.NewGuid():N}");
+        await host.ApproveCompletedAsync(ingestProposalId);
+        var ingested = await mcp.ReadApprovedResourceIdsAsync(ingestProposalId);
+
+        var publish = await mcp.CallToolAsync("honua_publish_service", JsonElement.Parse(
+            $$"""{"connectionId":"{{host.CatalogConnection}}","schema":"{{ingested["schema"]}}","table":"{{ingested["table"]}}","layerName":"Agent table","serviceName":"agent-table-{{Guid.NewGuid():N}}"}"""));
+        publish.GetProperty("status").GetString().Should().Be("RequiresApproval", publish.GetRawText());
+        var proposalId = publish.GetProperty("proposalId").GetString()!;
+        publish.GetProperty("nextStep").GetString().Should().Contain($"honua://proposals/{proposalId}");
+
+        await host.ApproveCompletedAsync(proposalId);
+
+        var result = await mcp.ReadApprovedResourceIdsAsync(proposalId);
+        result.Should().ContainKeys("serviceName", "serviceLayerIndex", "storageLayerId");
+    }
+
+    private static string PointCollectionGeoJson(int featureCount)
+    {
+        var features = Enumerable.Range(0, featureCount).Select(index => FormattableString.Invariant(
+            $$$"""{"type":"Feature","properties":{"name":"Point {{{index}}}","note":"inline agent data"},"geometry":{"type":"Point","coordinates":[{{{-157.86 + (index * 0.0001):F6}}},{{{21.31 + (index * 0.0001):F6}}}]}}"""));
+        return """{"type":"FeatureCollection","features":[""" + string.Join(',', features) + "]}";
     }
 
     [IntegrationTest]

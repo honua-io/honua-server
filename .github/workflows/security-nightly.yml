@@ -566,6 +566,7 @@ jobs:
             --network "$RUNTIME_NETWORK" \
             --read-only \
             --tmpfs /tmp \
+            --tmpfs /var/lib/honua/storage:rw,noexec,nosuid,uid=1001,gid=1001,mode=750 \
             --cap-drop ALL \
             --security-opt no-new-privileges:true \
             -e HONUA_ADMIN_PASSWORD="Sec-Nightly-${{ github.run_id }}-${{ github.run_attempt }}-Aa1!" \

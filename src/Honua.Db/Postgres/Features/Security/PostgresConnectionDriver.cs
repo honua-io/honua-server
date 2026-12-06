@@ -7,12 +7,14 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using Npgsql;
-using CoreSslMode = Honua.Core.Features.Security.Domain.SslMode;
+using ConnectionFailureReason = Honua.Core.Features.Security.Domain.ConnectionFailureReason;
 using ConnectionHealthStatus = Honua.Core.Features.Security.Domain.ConnectionHealthStatus;
+using ConnectionTestOutcome = Honua.Core.Features.Security.Domain.ConnectionTestOutcome;
+using CoreSslMode = Honua.Core.Features.Security.Domain.SslMode;
 
 namespace Honua.Db.Postgres.Features.Security;
 
-internal sealed partial class PostgresConnectionDriver : IConnectionDriver
+internal sealed partial class PostgresConnectionDriver : IConnectionDiagnosingDriver
 {
     private readonly ILogger<PostgresConnectionDriver> _logger;
 
@@ -41,37 +43,40 @@ internal sealed partial class PostgresConnectionDriver : IConnectionDriver
     public async Task<ConnectionHealthStatus> TestConnectionAsync(
         string connectionString,
         CancellationToken cancellationToken = default)
+        => (await DiagnoseConnectionAsync(connectionString, cancellationToken).ConfigureAwait(false)).IsHealthy
+            ? ConnectionHealthStatus.Healthy
+            : ConnectionHealthStatus.Unhealthy;
+
+    // Opens the connection and checks that PostGIS is installed, because table discovery and publishing need it.
+    public async Task<ConnectionTestOutcome> DiagnoseConnectionAsync(
+        string connectionString,
+        CancellationToken cancellationToken = default)
     {
         try
         {
             await using var connection = new NpgsqlConnection(connectionString);
             await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
 
-            await using var command = connection.CreateCommand();
-            command.CommandText = "SELECT 1";
-            command.CommandTimeout = 5;
-            var result = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
-
-            return ConnectionProbe.Evaluate(result);
+            return await PostGisPresence.IsInstalledAsync(connection, cancellationToken).ConfigureAwait(false)
+                ? ConnectionTestOutcome.Healthy
+                : ConnectionTestOutcome.Failed(ConnectionFailureReason.PostGisMissing);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            // Intentionally generic: this is a connection-test probe (admin "test this connection")
-            // where any failure means "unhealthy", not an exception the caller should handle — log
-            // for diagnostics and return the status instead.
+            // A connection test reports why it failed rather than throwing; the detail stays in the log.
             LogProbeFailed(ex);
-            return ConnectionHealthStatus.Unhealthy;
+            return ConnectionTestOutcome.Failed(PostgresConnectionFailureClassifier.Classify(ex));
         }
     }
 
     [LoggerMessage(EventId = 7101, Level = LogLevel.Warning, Message = "PostgreSQL connection probe failed")]
     private partial void LogProbeFailed(Exception exception);
 
-    private static Npgsql.SslMode MapSslMode(CoreSslMode sslMode) => sslMode switch
+    internal static Npgsql.SslMode MapSslMode(CoreSslMode sslMode) => sslMode switch
     {
         CoreSslMode.Disable => Npgsql.SslMode.Disable,
         CoreSslMode.Allow => Npgsql.SslMode.Allow,

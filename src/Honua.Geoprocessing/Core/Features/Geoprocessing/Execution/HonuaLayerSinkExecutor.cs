@@ -198,6 +198,11 @@ internal sealed partial class HonuaLayerSinkExecutor : IProcessExecutor
         {
             throw;
         }
+        catch (HonuaLayerSinkTargetRefusedException ex)
+        {
+            Log.SinkLoadFailed(_logger, job.OperationId, ex);
+            return JobExecutionResult.InvalidInput($"Invalid {HandledProcessId} inputs: {ex.Message}");
+        }
         catch (HonuaLayerSinkRejectedException ex)
         {
             Log.SinkLoadFailed(_logger, job.OperationId, ex);

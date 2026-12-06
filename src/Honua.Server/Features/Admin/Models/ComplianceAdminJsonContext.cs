@@ -21,6 +21,7 @@ namespace Honua.Server.Features.Admin.Models;
 [JsonSerializable(typeof(ComplianceKeyRotationResponse))]
 [JsonSerializable(typeof(ComplianceSummaryView))]
 [JsonSerializable(typeof(ComplianceEncryptionView))]
+[JsonSerializable(typeof(CompliancePostQuantumView))]
 [JsonSerializable(typeof(ComplianceResidencyView))]
 [JsonSerializable(typeof(ComplianceControlView))]
 [JsonSerializable(typeof(ComplianceEvidenceView))]

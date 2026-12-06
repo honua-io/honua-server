@@ -217,7 +217,11 @@ public sealed class ConnectionTestResult
 
     public DateTimeOffset TestedAt { get; init; }
 
+    // Says why an unhealthy test failed, without secrets or addresses the caller did not supply.
     public string? Message { get; init; }
+
+    // Stable machine-readable reason for an unhealthy result, for example "timeout" or "postgis-missing".
+    public string? FailureCode { get; init; }
 }
 
 public sealed class EncryptionValidationResult

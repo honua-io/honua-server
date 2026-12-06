@@ -7,7 +7,9 @@ using Honua.Core.Exceptions;
 using Honua.Core.Features.Admin.Abstractions;
 using Honua.Core.Features.Admin.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
+using Honua.Core.Features.Security.Domain;
 using Honua.Db.Postgres.Features.Infrastructure;
+using Honua.Db.Postgres.Features.Security;
 using Microsoft.Extensions.Logging;
 using Npgsql;
 using NpgsqlTypes;
@@ -69,6 +71,11 @@ internal sealed class PostgreSqlTableDiscoveryService(
             catch (Exception ex) when (ex is DbException or TimeoutException or System.Security.Authentication.AuthenticationException)
             {
                 throw new ServiceUnavailableException("The database connection could not be opened.", ex);
+            }
+
+            if (!await PostGisPresence.IsInstalledAsync(connection, cancellationToken).ConfigureAwait(false))
+            {
+                throw new DataConnectionUnusableException(ConnectionFailureReason.PostGisMissing);
             }
 
             return await DiscoverPostGisTablesCoreAsync(connection, cancellationToken);

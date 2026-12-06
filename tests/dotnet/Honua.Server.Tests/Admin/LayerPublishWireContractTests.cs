@@ -35,6 +35,35 @@ public sealed class LayerPublishWireContractTests
     }
 
     [UnitTest]
+    public void PublishedLayer_InvalidGeometryCheck_IsSerializedAndDocumented()
+    {
+        var layer = new PublishedLayerSummary
+        {
+            StorageLayerId = 741,
+            LayerName = "Parcels",
+            Schema = "public",
+            Table = "parcels",
+            GeometryType = "Polygon",
+            ServiceName = "parcels",
+            InvalidGeometryCheck = new TablePublishValidationCheck
+            {
+                Code = "invalid-geometries",
+                Severity = "warning",
+                Message = "1 row(s) have invalid geometry.",
+                Expected = "0",
+                Actual = "1",
+            },
+        };
+        using var document = JsonDocument.Parse(JsonSerializer.Serialize(layer, LayerPublishingJsonContext.Default.PublishedLayerSummary));
+        using var spec = LoadSpec();
+
+        Assert.Equal("invalid-geometries", document.RootElement.GetProperty("invalidGeometryCheck").GetProperty("code").GetString());
+        var schemas = spec.RootElement.GetProperty("components").GetProperty("schemas");
+        Assert.True(schemas.GetProperty("PublishedLayerSummary").GetProperty("properties").TryGetProperty("invalidGeometryCheck", out _));
+        Assert.True(schemas.GetProperty("LayerTableValidateRequest").GetProperty("properties").TryGetProperty("storageMode", out _));
+    }
+
+    [UnitTest]
     public void ExtentAndFeatureRefresh_SourceGeneratedJson_KeepsTheLayerIdAlias()
     {
         var extent = new LayerExtentRefreshLayerResult { StorageLayerId = 12, LayerName = "Roads" };

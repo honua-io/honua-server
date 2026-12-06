@@ -10,6 +10,7 @@ using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Tiles;
+using Honua.Core.Features.Tiles.PMTiles;
 using Honua.Infrastructure.Caching;
 using Honua.Infrastructure.Middleware;
 using Honua.Infrastructure.Progress;
@@ -240,8 +241,12 @@ internal sealed partial class TileCacheJobExecutor : IJobExecutor
     {
         await context.ReportProgressAsync(finalProgress.PercentComplete, finalProgress.CurrentPhase, cancellationToken)
             .ConfigureAwait(false);
-        var accessUrl = finalProgress.PublishedArtifact?.AccessUrl;
-        var artifact = string.IsNullOrWhiteSpace(accessUrl) ? finalProgress.ArchiveFileId : accessUrl;
+        var artifact = finalProgress.PublishedArtifact switch
+        {
+            { UrlStrategy: PMTilesUrlStrategy.SignedUrl } published => published.ArtifactId,
+            { AccessUrl: { Length: > 0 } accessUrl } => accessUrl,
+            _ => finalProgress.ArchiveFileId
+        };
         if (!string.IsNullOrWhiteSpace(artifact))
         {
             if (!await context.TryPublishArtifactAsync(artifact, cancellationToken).ConfigureAwait(false))

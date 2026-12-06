@@ -14,6 +14,9 @@ public interface ISecureConnectionStringPolicy
 public interface IResolvedConnectionStringValidator
 {
     Task ValidateConnectionStringAsync(DataConnection connection, string connectionString, CancellationToken cancellationToken = default);
+
+    // Applies the connection's SSL mode to a string resolved from its secret reference when the secret names none.
+    string ApplyStoredSslMode(DataConnection connection, string connectionString);
 }
 
 public sealed record ConnectionStringSecurity(IReadOnlyList<string> Hosts, bool RequiresTls);

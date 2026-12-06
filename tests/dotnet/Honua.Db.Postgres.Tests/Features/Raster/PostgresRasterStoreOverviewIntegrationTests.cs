@@ -175,6 +175,7 @@ public sealed class PostgresRasterStoreOverviewIntegrationTests(PostgresFixture 
             INSERT INTO layers (layer_id, layer_name) VALUES (1, 'overview-lod')
             ON CONFLICT (layer_id) DO NOTHING;
             """, schemaName);
+        await fixture.InstallRasterBlocksAsync(schemaName);
 
         await using var connection = await fixture.GetConnectionAsync(schemaName);
         await using var command = connection.CreateCommand();

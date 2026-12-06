@@ -29,9 +29,17 @@ public sealed partial class OperationDispatcher
         }
 
         var decision = await _policy.EvaluateAsync(descriptor, request, invocationContext, cancellationToken).ConfigureAwait(false);
-        return verdict == AgentAuthorityVerdict.ApprovalRequired && !request.DryRun && decision.Kind == PolicyDecisionKind.Allow
+        var submission = verdict == AgentAuthorityVerdict.ApprovalRequired && !request.DryRun && decision.Kind == PolicyDecisionKind.Allow
             ? AgentApprovalRule.Decision
             : decision;
+        return submission.Kind == PolicyDecisionKind.RequireApproval && !request.DryRun
+            && invocationContext.CoveringApproval is { } coverage
+            && _approvalCoverageVerifier is not null
+            && await _approvalCoverageVerifier
+                .CoversAsync(new OperationCoverageClaim(coverage, descriptor.OperationId, invocationContext), cancellationToken)
+                .ConfigureAwait(false)
+                ? PolicyDecision.Allowed
+                : submission;
     }
 
     // Only trusted proposal submission adds an approval floor. A refusal is never promoted,

@@ -55,15 +55,19 @@ internal static class OpsExternalEventMapper
         }
 
         var resource = Resource(root, detail);
+        var healthEventArn = template.Rule.StartsWith(HealthFamily, StringComparison.Ordinal) ? Text(detail, "eventArn") : "";
+        var operationId = Text(detail, "taskArn") is { Length: > 0 } taskArn ? taskArn
+            : healthEventArn.Length > 0 ? healthEventArn : null;
         return new OpsFinding
         {
-            Id = OpsFindingId.Create(template.Rule, externalEvent.Id),
+            // Every update of one health event shares an id, so the open finding keeps its reminder episode.
+            Id = OpsFindingId.Create(template.Rule, healthEventArn.Length > 0 ? healthEventArn : externalEvent.Id),
             Rule = template.Rule,
             Severity = template.Severity,
             Title = template.Title,
             Explanation = template.Explanation,
             DetectedAt = externalEvent.OccurredAt,
-            Subject = new OpsFindingSubject { TargetId = resource, OperationId = Text(detail, "taskArn") is { Length: > 0 } taskArn ? taskArn : null },
+            Subject = new OpsFindingSubject { TargetId = resource, OperationId = operationId },
             EvidenceRefs = [$"aws-event:{externalEvent.Id}"],
         };
     }
@@ -75,7 +79,7 @@ internal static class OpsExternalEventMapper
         var findings = mapped.Where(f => StateFamily(f) is null).ToList();
         findings.AddRange(mapped.Where(f => StateFamily(f) is not null)
             .GroupBy(f => (Family: StateFamily(f), f.Subject.TargetId,
-                IncidentId: f.Rule == "watchdog-incident" ? f.Subject.OperationId : null))
+                IncidentId: StateFamily(f) is "watchdog-incident" or HealthFamily ? f.Subject.OperationId : null))
             .Select(g => g.OrderByDescending(f => f.DetectedAt)
                 .ThenByDescending(OpsWatchdogEventMapper.StageOrder)
                 .ThenByDescending(f => f.Severity).ThenBy(f => f.Id, StringComparer.Ordinal).First())
@@ -100,8 +104,30 @@ internal static class OpsExternalEventMapper
             });
         }
 
-        return findings;
+        return findings.Select(f => AgeOneTimeEvent(f, now)).ToList();
     }
+
+    // An informational one-time event stays actionable for a day; after that it is history, not a reason to remind.
+    private static OpsFinding AgeOneTimeEvent(OpsFinding finding, DateTimeOffset now)
+        => OneTimeRules.Contains(finding.Rule) && finding.Severity > OpsFindingSeverity.Info
+            && finding.DetectedAt <= now - OneTimeEventActionableFor
+            ? finding with { Severity = OpsFindingSeverity.Info }
+            : finding;
+
+    internal static readonly TimeSpan OneTimeEventActionableFor = TimeSpan.FromHours(24);
+
+    private const string HealthFamily = "aws-health-event";
+
+    private static readonly HashSet<string> OneTimeRules = new(StringComparer.Ordinal)
+    {
+        HealthFamily,
+        "cost-anomaly",
+        "ecs-task-oom",
+        "backup-job-failed",
+        "backup-copy-failed",
+        "rds-failover",
+        "rds-availability",
+    };
 
     // A resource whose latest state is one of these is healthy: the event closes that resource's
     // earlier finding and stays in the event history, but is never itself an open finding.
@@ -110,6 +136,8 @@ internal static class OpsExternalEventMapper
         "cloudwatch-alarm-recovered",
         "ecs-deployment-completed",
         "ecs-deployment-rollback-completed",
+        "aws-health-event-closed",
+        "rds-recovered",
     };
 
     private static string? StateFamily(OpsFinding finding) => finding.Rule switch
@@ -117,6 +145,8 @@ internal static class OpsExternalEventMapper
         "watchdog-incident" => "watchdog-incident",
         var rule when rule.StartsWith("cloudwatch-alarm", StringComparison.Ordinal) => "cloudwatch-alarm",
         var rule when rule.StartsWith("ecs-deployment-", StringComparison.Ordinal) => "ecs-deployment",
+        var rule when rule.StartsWith(HealthFamily, StringComparison.Ordinal) => HealthFamily,
+        "rds-failure" or "rds-availability" or "rds-recovered" => "rds",
         _ => null,
     };
 
@@ -137,10 +167,10 @@ internal static class OpsExternalEventMapper
             "aws.batch" when type == "Batch Job State Change" && Text(detail, "status") == "FAILED" =>
                 Warning("gp-job-failed", "A processing job failed", "AWS Batch reported a failed job. Check the job's stopped reason and input before retrying; no automatic retry was requested."),
             "aws.rds" => RdsTemplate(detail),
-            "aws.acm" when type == "ACM Certificate Approaching Expiration" =>
-                Warning("certificate-expiring", "A TLS certificate is approaching expiration", "Check the certificate's renewal status and DNS validation. Imported or customer-supplied certificates do not automatically renew through ACM."),
-            "aws.health" when type == "AWS Health Event" =>
-                Warning("aws-health-event", "AWS reported a service health event", "Review the AWS Health event for affected resources, timing and any required operator action."),
+            "aws.acm" => CertificateTemplate(type),
+            "aws.health" when type == "AWS Health Event" => Text(detail, "statusCode") == "closed"
+                ? new("aws-health-event-closed", "An AWS service health event closed", "AWS reports the health event is resolved.") { Severity = OpsFindingSeverity.Info }
+                : Warning(HealthFamily, "AWS reported a service health event", "Review the AWS Health event for affected resources, timing and any required operator action."),
             "aws.ce" when type.Contains("Anomaly", StringComparison.OrdinalIgnoreCase) =>
                 Warning("cost-anomaly", "AWS detected unusual spending", "Review the cost anomaly and affected services before approving any capacity or commitment changes."),
             "aws.cloudwatch" when type == "CloudWatch Alarm State Change" => AlarmTemplate(detail),
@@ -175,6 +205,14 @@ internal static class OpsExternalEventMapper
             : null;
     }
 
+    private static Template? CertificateTemplate(string type) => type switch
+    {
+        "ACM Certificate Approaching Expiration" => Warning("certificate-expiring", "A TLS certificate is approaching expiration", "Check the certificate's renewal status and DNS validation. Imported or customer-supplied certificates do not automatically renew through ACM."),
+        "ACM Certificate Renewal Action Required" => Warning("certificate-renewal-action-required", "A TLS certificate cannot renew without action", "ACM could not renew the certificate on its own. Check its DNS validation records or reimport the customer-supplied certificate before it expires."),
+        "ACM Certificate Expired" => new("certificate-expired", "A TLS certificate has expired", "Clients reject connections that use this certificate. Renew or reimport it and attach the new certificate to the load balancer or distribution.") { Severity = OpsFindingSeverity.Critical },
+        _ => null,
+    };
+
     private static Template? DeploymentTemplate(JsonElement detail) => Text(detail, "eventName") switch
     {
         "SERVICE_DEPLOYMENT_FAILED" => new("ecs-deployment-failed", "A server deployment failed", "Inspect the ECS deployment and circuit-breaker rollback. Verify which task definition is serving before attempting another deployment.") { Severity = OpsFindingSeverity.Critical },
@@ -187,6 +225,16 @@ internal static class OpsExternalEventMapper
     {
         var categories = detail.TryGetProperty("EventCategories", out var value) && value.ValueKind == JsonValueKind.Array
             ? value.EnumerateArray().Where(v => v.ValueKind == JsonValueKind.String).Select(v => v.GetString()).ToArray() : [];
+        if (categories.Contains("recovery", StringComparer.OrdinalIgnoreCase))
+        {
+            return new("rds-recovered", "The database recovered", "RDS reports the instance recovered.") { Severity = OpsFindingSeverity.Info };
+        }
+
+        if (categories.Contains("failure", StringComparer.OrdinalIgnoreCase))
+        {
+            return new("rds-failure", "The database reported a failure", "RDS reports the instance failed. Check the RDS event and instance status; requests that need the database fail until it recovers.") { Severity = OpsFindingSeverity.Critical };
+        }
+
         if (categories.Contains("failover", StringComparer.OrdinalIgnoreCase))
         {
             return Warning("rds-failover", "The database reported a failover", "Review the RDS event and confirm connections have recovered. Avoid configuration changes while recovery is still in progress.");
@@ -195,6 +243,11 @@ internal static class OpsExternalEventMapper
         if (categories.Contains("low storage", StringComparer.OrdinalIgnoreCase))
         {
             return new("rds-storage", "The database is low on storage", "Review free storage and the storage autoscaling limit. Capacity changes require operator approval.") { Severity = OpsFindingSeverity.Critical };
+        }
+
+        if (categories.Contains("availability", StringComparer.OrdinalIgnoreCase))
+        {
+            return Warning("rds-availability", "The database restarted or shut down", "RDS reports the instance stopped, restarted or shut down. Confirm it is available and that connections have recovered.");
         }
 
         return categories.Any(c => c is "maintenance" or "notification" or "configuration change")

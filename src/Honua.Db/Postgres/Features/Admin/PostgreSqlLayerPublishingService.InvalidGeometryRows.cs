@@ -23,9 +23,13 @@ internal sealed partial class PostgreSqlLayerPublishingService
             return;
         }
 
+        // The check states its own scope, because a publish response carries it without the sampled-scan check.
+        var scope = inspection.Checks.Exists(static check => check.Code == "sampled-scan")
+            ? $" in the first {_validationSampleRows.ToString(CultureInfo.InvariantCulture)} rows checked"
+            : string.Empty;
         if (value.InvalidGeometryCount == 0)
         {
-            inspection.Checks.Add(Pass("invalid-geometries", "No invalid geometries were found."));
+            inspection.Checks.Add(Pass("invalid-geometries", $"No invalid geometries were found{scope}."));
             return;
         }
 
@@ -38,7 +42,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         var count = value.InvalidGeometryCount.ToString(CultureInfo.InvariantCulture);
         inspection.Checks.Add(Warning(
             "invalid-geometries",
-            $"{count} row(s) have invalid geometry. {outcome} {InvalidRowList(rows, value.InvalidGeometryCount)}",
+            $"{count} row(s){scope} have invalid geometry. {outcome} {InvalidRowList(rows, value.InvalidGeometryCount)}",
             "0",
             count));
     }

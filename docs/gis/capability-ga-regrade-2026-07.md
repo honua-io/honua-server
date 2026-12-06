@@ -26,7 +26,7 @@ reason, a mis-attributed route, or a shallow-evidence GA claim.
 > the earlier `sync.offline` GA promotion for release 2026.1: offline sync is Preview in
 > 2026.1. The registry, feature catalog, parity artifacts, and ADR notes must say Preview;
 > only security/isolation and lifecycle-truth work is in scope here, with remaining parity
-> deferred to release/2026.2.
+> deferred to release/2027.1.
 
 > **Update (2026-08, honua-release#100).** The "Mechanism" section below explains why
 > `scene.catalog` had to be a *documentation-only* demotion: no lever reached a key
@@ -36,7 +36,7 @@ reason, a mis-attributed route, or a shallow-evidence GA claim.
 > The recommended follow-up named at the end of that section has now landed as
 > [`capability-maturity-overrides.v1.json`](data/capability-maturity-overrides.v1.json), a
 > reviewed demotion-only maturity table consumed by `FeatureCatalogGenerator`. It carries a
-> `scene.catalog` row (`deferred`; 3D moved wholesale to 2026.2 by owner decision D0.2) and
+> `scene.catalog` row (`deferred`; 3D moved wholesale to 2027.1 by owner decision D0.2) and
 > a `demo.showcase` row (`experimental`; the cloud-demo routes are off by default behind
 > `CloudDemoServices:Enabled`). It changes no runtime behaviour — the scene discovery routes
 > stay public and serving, exactly as the consumer-impact concern below required.
