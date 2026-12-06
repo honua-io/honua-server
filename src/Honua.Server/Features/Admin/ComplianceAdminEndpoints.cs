@@ -306,11 +306,24 @@ internal static partial class ComplianceAdminEndpoints
                 RetainedKeyVersions = snapshot.Encryption.RetainedKeyVersions,
                 ActiveKeyIssuedAt = snapshot.Encryption.ActiveKeyIssuedAt,
                 LastRotationAt = snapshot.Encryption.LastRotationAt,
+                PostQuantum = ProjectPostQuantum(snapshot.Encryption.PostQuantum),
             },
             Residency = ProjectResidency(snapshot.Residency),
             Controls = controls.AsReadOnly(),
         };
     }
+
+    private static CompliancePostQuantumView? ProjectPostQuantum(PostQuantumPosture? posture) =>
+        posture is null
+            ? null
+            : new CompliancePostQuantumView
+            {
+                SigningAlgorithms = posture.SigningAlgorithms,
+                SigningSurfaces = posture.SigningSurfaces,
+                NativeMlDsaSupported = posture.NativeMlDsaSupported,
+                NativeMlKemSupported = posture.NativeMlKemSupported,
+                HybridTlsPosture = posture.HybridTlsPosture,
+            };
 
     private static ComplianceResidencyView ProjectResidency(DataResidencyPolicy policy) => new()
     {

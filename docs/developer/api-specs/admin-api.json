@@ -35857,6 +35857,44 @@
             "type": "string",
             "format": "date-time",
             "nullable": true
+          },
+          "postQuantum": {
+            "$ref": "#/components/schemas/CompliancePostQuantumView",
+            "nullable": true
+          }
+        }
+      },
+      "CompliancePostQuantumView": {
+        "type": "object",
+        "required": [
+          "signingAlgorithms",
+          "signingSurfaces",
+          "nativeMlDsaSupported",
+          "nativeMlKemSupported",
+          "hybridTlsPosture"
+        ],
+        "properties": {
+          "signingAlgorithms": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "signingSurfaces": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "nativeMlDsaSupported": {
+            "type": "boolean"
+          },
+          "nativeMlKemSupported": {
+            "type": "boolean"
+          },
+          "hybridTlsPosture": {
+            "type": "string",
+            "description": "operator-attested | runtime-capable | unverified"
           }
         }
       },
