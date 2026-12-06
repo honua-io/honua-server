@@ -722,22 +722,22 @@ internal sealed partial class OgcFeaturesQueryHandler(
             var stopwatch = Stopwatch.StartNew();
 
             var resourceSrid = resource.ReadSrid() ?? 4326;
-            var query = new FeatureQuery
-            {
-                ObjectIds = ImmutableArray.Create(objectId),
-                OutFields = ResolveCsvFieldNames(resource, null).ToImmutableArray(),
-                PublicIdAttributeName = OgcFeaturesResponseHelpers.ResolveHiddenPrimaryIdAttributeName(resource),
-                Limit = 1,
-                SpatialReferenceSrid = resourceSrid,
-                OutputSrid = crsDefinition.Srid,
-                OutputAxisOrder = crsDefinition.AxisOrder
-            };
-
+            var hiddenIdAttribute = OgcFeaturesResponseHelpers.ResolveHiddenPrimaryIdAttributeName(resource);
             context.Response.Headers["Content-Crs"] = FormatContentCrs(crsDefinition.Uri);
 
             if (string.Equals(outputFormat, MediaTypes.Gml, StringComparison.OrdinalIgnoreCase) &&
                 featureReader is IGmlFeatureStore gmlFeatureStore)
             {
+                var query = new FeatureQuery
+                {
+                    ObjectIds = ImmutableArray.Create(objectId),
+                    OutFields = ResolveCsvFieldNames(resource, null).ToImmutableArray(),
+                    PublicIdAttributeName = hiddenIdAttribute,
+                    Limit = 1,
+                    SpatialReferenceSrid = resourceSrid,
+                    OutputSrid = crsDefinition.Srid,
+                    OutputAxisOrder = crsDefinition.AxisOrder
+                };
                 var gmlResult = await gmlFeatureStore.QueryGmlAsync(layerId, query, cancellationToken);
                 stopwatch.Stop();
                 OgcFeaturesLog.ItemQueryCompleted(_logger, collectionId, featureId, stopwatch.Elapsed.TotalMilliseconds);
@@ -755,13 +755,10 @@ internal sealed partial class OgcFeaturesQueryHandler(
             Feature entityFeature;
             if (crsDefinition.Srid == resourceSrid)
             {
-                var loaded = await OgcFeaturesResponseHelpers.LoadFeatureForResponseAsync(
-                    featureReader,
-                    layerId,
-                    resource,
-                    objectId,
-                    crsDefinition,
-                    cancellationToken).ConfigureAwait(false);
+                var loaded = resolvedFeature.Value.IsStorageSnapshot && hiddenIdAttribute is null
+                    ? resolvedFeature.Value.Feature
+                    : await OgcFeaturesResponseHelpers.LoadFeatureForResponseAsync(
+                        featureReader, layerId, resource, objectId, crsDefinition, cancellationToken).ConfigureAwait(false);
                 if (!loaded.HasValue)
                 {
                     stopwatch.Stop();
