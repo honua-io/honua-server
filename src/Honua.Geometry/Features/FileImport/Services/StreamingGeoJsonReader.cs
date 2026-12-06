@@ -292,42 +292,14 @@ internal sealed partial class StreamingGeoJsonReader
                 if (read == 0) break;
             }
 
-            // The streaming reader reads only objects as features and stops at the first features array, so
-            // either case refuses the file rather than one row.
-            if (validation.HasNonObjectEntry)
-            {
-                validation.Issues.Add(ImportValidationIssue.Create(
-                    ImportValidationErrorCodes.InvalidGeoJson,
-                    "Every entry of the GeoJSON features array must be a Feature object.", field: "features"));
-            }
-
-            if (IsSingleObject(validation.RootShape) && validation.SawFeaturesArray)
-            {
-                validation.Issues.Add(ImportValidationIssue.Create(
-                    ImportValidationErrorCodes.InvalidGeoJson,
-                    "A GeoJSON Feature or geometry cannot also hold a features array.", field: "features"));
-            }
-            else if (IsSingleObject(validation.RootShape) && stream.CanSeek)
+            if (IsSingleObject(validation.RootShape) && !validation.SawFeaturesArray && stream.CanSeek)
             {
                 stream.Position = 0;
                 using var document = await ParseSingleObjectAsync(stream, cancellationToken);
                 return ValidateSingleObject(document, validation.RootShape);
             }
 
-            if (!validation.IsFeatureCollection && !validation.IsFeatureArray)
-            {
-                validation.Issues.Add(ImportValidationIssue.Create(
-                    ImportValidationErrorCodes.InvalidGeoJson,
-                    "GeoJSON root object must have type \"FeatureCollection\".", field: "type"));
-            }
-            if (!validation.HasFeaturesArray || validation.FeatureCount == 0)
-            {
-                validation.Issues.Add(ImportValidationIssue.Create(
-                    ImportValidationErrorCodes.EmptyDataset,
-                    validation.HasFeaturesArray
-                        ? "GeoJSON FeatureCollection does not contain any features."
-                        : "GeoJSON FeatureCollection does not contain a features array.", field: "features"));
-            }
+            AddDocumentStructureIssues(validation);
         }
         catch (JsonException)
         {
@@ -417,32 +389,68 @@ internal sealed partial class StreamingGeoJsonReader
             }
             else if (reader.CurrentDepth == 1)
             {
-                if (reader.TokenType == JsonTokenType.PropertyName)
-                {
-                    validation.RootProperty = reader.GetString();
-                }
-                else
-                {
-                    if (validation.RootProperty == "type")
-                    {
-                        validation.RootShape = reader.TokenType == JsonTokenType.String
-                            ? ShapeOfType(reader.GetString())
-                            : GeoJsonRootShape.Unrecognized;
-                        validation.IsFeatureCollection = validation.RootShape == GeoJsonRootShape.FeatureCollection;
-                    }
-                    if (validation.RootProperty == "features")
-                    {
-                        validation.HasFeaturesArray = reader.TokenType == JsonTokenType.StartArray;
-                        validation.SawFeaturesArray |= validation.HasFeaturesArray;
-                        validation.InFeaturesArray = validation.HasFeaturesArray;
-                    }
-                    if (reader.TokenType == JsonTokenType.EndArray) validation.InFeaturesArray = false;
-                    validation.RootProperty = null;
-                }
+                ReadRootMember(ref reader, validation);
             }
         }
         state = reader.CurrentState;
         return checked((int)reader.BytesConsumed);
+    }
+
+    private static void ReadRootMember(ref Utf8JsonReader reader, ValidationState validation)
+    {
+        if (reader.TokenType == JsonTokenType.PropertyName)
+        {
+            validation.RootProperty = reader.GetString();
+            return;
+        }
+
+        if (validation.RootProperty == "type")
+        {
+            validation.RootShape = reader.TokenType == JsonTokenType.String
+                ? ShapeOfType(reader.GetString())
+                : GeoJsonRootShape.Unrecognized;
+            validation.IsFeatureCollection = validation.RootShape == GeoJsonRootShape.FeatureCollection;
+        }
+        if (validation.RootProperty == "features")
+        {
+            validation.HasFeaturesArray = reader.TokenType == JsonTokenType.StartArray;
+            validation.SawFeaturesArray |= validation.HasFeaturesArray;
+            validation.InFeaturesArray = validation.HasFeaturesArray;
+        }
+        if (reader.TokenType == JsonTokenType.EndArray) validation.InFeaturesArray = false;
+        validation.RootProperty = null;
+    }
+
+    // The streaming reader reads only objects as features and stops at the first features array, so either case
+    // refuses the file rather than one row.
+    private static void AddDocumentStructureIssues(ValidationState validation)
+    {
+        if (validation.HasNonObjectEntry)
+        {
+            validation.Issues.Add(ImportValidationIssue.Create(
+                ImportValidationErrorCodes.InvalidGeoJson,
+                "Every entry of the GeoJSON features array must be a Feature object.", field: "features"));
+        }
+        if (IsSingleObject(validation.RootShape) && validation.SawFeaturesArray)
+        {
+            validation.Issues.Add(ImportValidationIssue.Create(
+                ImportValidationErrorCodes.InvalidGeoJson,
+                "A GeoJSON Feature or geometry cannot also hold a features array.", field: "features"));
+        }
+        if (!validation.IsFeatureCollection && !validation.IsFeatureArray)
+        {
+            validation.Issues.Add(ImportValidationIssue.Create(
+                ImportValidationErrorCodes.InvalidGeoJson,
+                "GeoJSON root object must have type \"FeatureCollection\".", field: "type"));
+        }
+        if (!validation.HasFeaturesArray || validation.FeatureCount == 0)
+        {
+            validation.Issues.Add(ImportValidationIssue.Create(
+                ImportValidationErrorCodes.EmptyDataset,
+                validation.HasFeaturesArray
+                    ? "GeoJSON FeatureCollection does not contain any features."
+                    : "GeoJSON FeatureCollection does not contain a features array.", field: "features"));
+        }
     }
 
     private (List<IFeature> features, JsonReaderState newState, JsonProcessingState newProcessingState, int consumed) ProcessJsonChunk(

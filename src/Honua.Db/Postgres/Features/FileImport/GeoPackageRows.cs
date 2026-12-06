@@ -32,17 +32,9 @@ internal sealed class GeoPackageRows(int geometryOrdinal, int? layerSrid)
         public static Cell Of(object? value) => new(value, null);
     }
 
-    private readonly record struct GeometryCell(NtsGeometry? Geometry, bool IsUnreadable)
-    {
-        public static GeometryCell Unreadable => new(null, true);
-
-        public static GeometryCell Of(NtsGeometry? geometry) => new(geometry, false);
-    }
-
     public IFeature Read(SqliteDataReader reader, int rowIndex)
     {
-        var geometry = ReadGeometry(reader);
-        if (geometry.IsUnreadable)
+        if (!TryReadGeometry(reader, out var geometry))
         {
             var column = ImportMessageText.Excerpt(reader.GetName(geometryOrdinal), MaxQuotedValueLength);
             return new UnreadableSourceFeature(rowIndex, $"column '{column}' does not hold a readable GeoPackage geometry blob");
@@ -65,24 +57,24 @@ internal sealed class GeoPackageRows(int geometryOrdinal, int? layerSrid)
             attributes.Add(reader.GetName(ordinal), cell.Value);
         }
 
-        return new Feature(geometry.Geometry, attributes);
+        return new Feature(geometry, attributes);
     }
 
-    private GeometryCell ReadGeometry(SqliteDataReader reader)
+    private bool TryReadGeometry(SqliteDataReader reader, out NtsGeometry? geometry)
     {
+        geometry = null;
         if (reader.IsDBNull(geometryOrdinal))
         {
-            return GeometryCell.Of(null);
+            return true;
         }
 
-        NtsGeometry? geometry;
         try
         {
             geometry = _geometryReader.Read(reader.GetFieldValue<byte[]>(geometryOrdinal));
         }
         catch (Exception exception) when (exception is not (OutOfMemoryException or OperationCanceledException))
         {
-            return GeometryCell.Unreadable;
+            return false;
         }
 
         if (geometry is not null)
@@ -92,7 +84,7 @@ internal sealed class GeoPackageRows(int geometryOrdinal, int? layerSrid)
             geometry.SRID = layerSrid ?? 0;
         }
 
-        return GeometryCell.Of(geometry);
+        return true;
     }
 
     private static Cell ReadCell(SqliteDataReader reader, int ordinal)

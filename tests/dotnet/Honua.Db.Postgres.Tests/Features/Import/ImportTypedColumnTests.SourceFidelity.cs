@@ -114,10 +114,7 @@ public sealed partial class ImportTypedColumnTests
             result.Warnings.Should().Contain(warning => warning.StartsWith("Source property 'created_at' conflicts with", StringComparison.Ordinal));
             await using var connection = await fixture.DataSource.OpenConnectionAsync();
             await using var command = connection.CreateCommand();
-            command.CommandText = $"""
-                SELECT (properties->>'created_at')::timestamptz = '2026-10-30T00:00:00Z'::timestamptz FROM "{schema}"."{result.PhysicalTableName ?? created.PhysicalTableName}"
-                WHERE name = 'replacement'
-                """;
+            command.CommandText = $"SELECT (properties->>'created_at')::timestamptz = '2026-10-30T00:00:00Z' FROM \"{schema}\".\"{result.PhysicalTableName ?? created.PhysicalTableName}\" WHERE name = 'replacement'";
             (await command.ExecuteScalarAsync()).Should().Be(true);
         }
         finally
