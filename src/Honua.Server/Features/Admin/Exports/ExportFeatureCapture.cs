@@ -78,7 +78,7 @@ internal sealed class ExportFeatureCapture
     private static void RequireUniqueIdentity(IEnumerable<Feature> features, ExportFields fields)
     {
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        var isObjectId = string.Equals(fields.IdentityField, fields.ObjectIdField, StringComparison.OrdinalIgnoreCase);
+        var isObjectId = fields.IdentityIsObjectId;
         foreach (var feature in features)
         {
             var value = feature.Attributes.TryGetValue(fields.IdentityField, out var raw)
@@ -94,25 +94,33 @@ internal sealed class ExportFeatureCapture
         }
     }
 
-    public byte[] EncodeGeoParquet(
-        MetadataV2Object resource,
-        ExportFields fields,
-        LimitsOptions limits,
-        IReadOnlyDictionary<string, string> fileMetadata)
+    public async Task<byte[]> EncodeGeoParquetAsync(ExportParquetEncoding encoding, CancellationToken cancellationToken)
     {
-        var (payload, _) = GeoParquetFeatureWriter.FormatAsGeoParquet(
-            Features,
-            resource,
-            fields.ObjectIdField,
-            returnGeometry: true,
-            SpatialReference.WGS84.Wkid,
-            returnZ: false,
-            returnM: false,
-            limits.Geometry,
-            [.. fields.ParquetFields],
-            encodingLimits: GeoParquetLimits.ForArtifact(limits.GeoParquet),
-            fileMetadata: fileMetadata);
-        return payload.ToArray();
+        var fields = encoding.Fields;
+        var identityIsObjectId = fields.IdentityIsObjectId;
+        var (payload, _) = GeoParquetFeatureWriter.FormatAsGeoParquetStream(Features, encoding.Resource, new GeoParquetStreamEncodingOptions
+        {
+            ObjectIdFieldName = fields.ObjectIdField,
+            ReturnGeometry = true,
+            OutputSrid = SpatialReference.WGS84.Wkid,
+            ReturnZ = true,
+            ReturnM = false,
+            GeometryLimits = encoding.Limits.Geometry,
+            OutFields = [.. fields.ParquetFields],
+            EncodingLimits = GeoParquetLimits.ForArtifact(encoding.Limits.GeoParquet),
+            FileMetadata = encoding.FileMetadata,
+            ObjectIdAsText = identityIsObjectId
+        });
+        byte[] parquet;
+        await using (payload.ConfigureAwait(false))
+        using (var copy = new MemoryStream())
+        {
+            await payload.CopyToAsync(copy, cancellationToken).ConfigureAwait(false);
+            parquet = copy.ToArray();
+        }
+
+        var identityColumn = identityIsObjectId ? fields.ObjectIdField : fields.IdentityField;
+        return await ParquetBloomFilter.AddToTextColumnAsync(parquet, identityColumn, cancellationToken).ConfigureAwait(false);
     }
 
     private static FeatureQuery PageQuery(ExportFields fields, int offset) => new()
@@ -151,4 +159,12 @@ internal sealed class ExportFeatureCapture
 
         return ([envelope.MinX, envelope.MinY, envelope.MaxX, envelope.MaxY], types.ToList());
     }
+}
+
+internal sealed record ExportParquetEncoding(
+    MetadataV2Object Resource,
+    ExportFields Fields,
+    LimitsOptions Limits)
+{
+    public required IReadOnlyDictionary<string, string> FileMetadata { get; init; }
 }

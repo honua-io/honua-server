@@ -799,6 +799,11 @@ internal sealed partial class TileOperationExecutionCore
                     tileLimits,
                     cancellationToken: cancellationToken).ConfigureAwait(false);
 
+                if (tileData is { Length: > 0 } && inputs?.TextProperty is { } textProperty)
+                {
+                    tileData = MvtTextProperty.Rewrite(tileData, textProperty);
+                }
+
                 if (tileData is { Length: > 0 })
                 {
                     writer.AddTile(coordinate.Z, coordinate.X, coordinate.Y, tileData);
@@ -863,6 +868,10 @@ internal sealed partial class TileOperationExecutionCore
         var coverage = BuildTileCoverage(writtenCoordinates);
         var layerName = resource?.Metadata.Title ?? resource?.Metadata.Name ?? $"Layer {layerId}";
         var vectorFields = BuildVectorFields(resource);
+        if (inputs?.TextProperty is { } textField && vectorFields.TryGetValue(textField, out var declaredType) && declaredType == "integer")
+        {
+            vectorFields[textField] = "string";
+        }
 
         var metadata = new PMTilesArchiveMetadata
         {
@@ -1272,6 +1281,8 @@ internal sealed partial class TileOperationExecutionCore
         TileLimits Limits)
     {
         public SqlFragment? Filter { get; init; }
+
+        public string? TextProperty { get; init; }
     }
 
     private sealed record PMTilesBuildResult

@@ -110,8 +110,13 @@ internal sealed partial class TileOperationExecutionCore
             reader, context.Source.StorageLayerId, context.Fields, cancellationToken).ConfigureAwait(false);
         var limits = services.GetRequiredService<IOptions<LimitsOptions>>().Value;
         var extensions = ExportMetadata(context.Run);
-        var parquet = capture.EncodeGeoParquet(context.Source.Resource, context.Fields, limits, extensions);
-        var inputs = new PMTilesBuildInputs(extensions, [.. context.Fields.Hidden, .. capture.UndeclaredAttributes], UnbudgetedTileLimits());
+        var parquet = await capture.EncodeGeoParquetAsync(
+            new ExportParquetEncoding(context.Source.Resource, context.Fields, limits) { FileMetadata = extensions },
+            cancellationToken).ConfigureAwait(false);
+        var inputs = new PMTilesBuildInputs(extensions, [.. context.Fields.Hidden, .. capture.UndeclaredAttributes], UnbudgetedTileLimits())
+        {
+            TextProperty = context.Fields.IdentityIsObjectId ? context.Fields.IdentityField : null
+        };
         var build = await BuildPMTilesArchiveAsync(
             TileCacheExecutionSpecBuilder.ExportOperation, progress, CapturedTileRequest(request, capture.Bounds),
             request.LayerId.Value, tileSources, graphProvider, inputs, cancellationToken).ConfigureAwait(false);
