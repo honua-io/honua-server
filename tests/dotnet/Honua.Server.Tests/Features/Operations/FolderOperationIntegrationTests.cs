@@ -87,24 +87,12 @@ public sealed partial class FolderOperationIntegrationTests(FolderOperationInteg
             .Should().OnlyContain(service => service.FolderId == destination);
     }
 
-    private async Task<MetadataV2GraphSnapshot> RestrictServiceToCurrentRequesterRoleAsync()
-    {
-        using var scope = _fixture.Services.CreateScope();
-        var store = scope.ServiceProvider.GetRequiredService<IMetadataV2GraphStore>();
-        var current = await store.GetCurrentAsync();
-        return await store.SaveAsync(current.Graph with
+    private Task<MetadataV2GraphSnapshot> RestrictServiceToCurrentRequesterRoleAsync()
+        => RestrictServiceAsync(new AccessPolicy
         {
-            Services = current.Graph.Services.Select(service => service.Metadata.Name == "test"
-                ? service with
-                {
-                    AccessPolicy = new AccessPolicy
-                    {
-                        AllowedRoles = ["original-membership"],
-                        AllowedWriteRoles = ["original-membership"]
-                    }
-                } : service).ToArray()
-        }, current.Etag);
-    }
+            AllowedRoles = ["original-membership"],
+            AllowedWriteRoles = ["original-membership"]
+        });
 
     public async Task InitializeAsync()
     {
