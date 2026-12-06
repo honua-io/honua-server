@@ -95,6 +95,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         var connection = transaction.Connection!;
         var layers = new List<LayerExtentRefreshLayerResult>(refresh.LayerIds.Count);
         var refreshedExtents = new Dictionary<int, LayerExtentInsert?>(refresh.LayerIds.Count);
+        var refreshedLayers = new Dictionary<int, LayerExtentRefreshMetadata>(refresh.LayerIds.Count);
         // Ascending order, so concurrent refreshes take the layer row locks in the same order.
         foreach (var layerId in refresh.LayerIds.Order())
         {
@@ -102,6 +103,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
             {
                 layers.Add(layerResult.Public);
                 refreshedExtents[layerId] = layerResult.Extent;
+                refreshedLayers[layerId] = layerResult.Source;
             }
         }
 
@@ -109,19 +111,30 @@ internal sealed partial class PostgreSqlLayerPublishingService
         var sharedMetadataTransaction = await TryResolveSharedMetadataTransactionAsync(transaction, cancellationToken)
             .ConfigureAwait(false);
         var snapshot = await SyncRefreshedExtentsIntoV2GraphAsync(
-                new ExtentRefreshChange(refreshedExtents, refresh.StorageScope) { VerifyAccess = refresh.VerifyAccess }, sharedMetadataTransaction, cancellationToken)
+                new ExtentRefreshChange(refreshedExtents, refresh.StorageScope)
+                {
+                    VerifyAccess = refresh.VerifyAccess,
+                    TimeSource = new LayerTimeSource(transaction, refreshedLayers),
+                },
+                sharedMetadataTransaction,
+                cancellationToken)
             .ConfigureAwait(false);
+        return (SummarizeRefresh(refresh.ServiceName, layers, serviceExtentUpdated), snapshot);
+    }
+
+    private static LayerExtentRefreshResult SummarizeRefresh(
+        string serviceName, List<LayerExtentRefreshLayerResult> layers, bool serviceExtentUpdated)
+    {
         var layersWithExtent = layers.Count(layer => layer.HasExtent);
-        var result = new LayerExtentRefreshResult
+        return new LayerExtentRefreshResult
         {
-            ServiceName = refresh.ServiceName,
+            ServiceName = serviceName,
             RefreshedLayerCount = layers.Count,
             LayersWithExtent = layersWithExtent,
             LayersWithoutExtent = layers.Count - layersWithExtent,
             ServiceExtentUpdated = serviceExtentUpdated,
             Layers = layers
         };
-        return (result, snapshot);
     }
 
     // A layer with no legacy service link still serves its own extent; there is no service extent to update.

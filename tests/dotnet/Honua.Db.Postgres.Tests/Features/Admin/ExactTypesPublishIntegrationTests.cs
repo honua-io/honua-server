@@ -21,7 +21,7 @@ using Npgsql;
 namespace Honua.Db.Postgres.Tests.Features.Admin;
 
 [Collection("Database")]
-public sealed class ExactTypesPublishIntegrationTests(PostgresFixture fixture) : IAsyncLifetime
+public sealed partial class ExactTypesPublishIntegrationTests(PostgresFixture fixture) : IAsyncLifetime
 {
     private const string Amount = "12345678901234.5000";
     private readonly string _serviceName = $"exact_{Guid.NewGuid():N}";
