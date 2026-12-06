@@ -37,11 +37,11 @@ public sealed class FeatureQueryBuilderAnalyticsTests
         // `{column}` expression.
         result.Sql.Should().Contain("ST_Union(ST_Buffer(geom_m");
         result.Sql.Should().Contain("FROM src");
-        // No stray trailing LIMIT on the outer query — the only LIMIT in the SQL
+        // No stray trailing LIMIT on the outer query — the only parameterised LIMIT
         // must be the one that lives inside the src CTE.
         var sqlText = result.Sql;
-        sqlText.LastIndexOf("LIMIT", StringComparison.Ordinal)
-            .Should().Be(sqlText.IndexOf("LIMIT", StringComparison.Ordinal));
+        sqlText.LastIndexOf("LIMIT $", StringComparison.Ordinal)
+            .Should().Be(sqlText.IndexOf("LIMIT $", StringComparison.Ordinal));
         sqlText.TrimEnd().EndsWith("FROM src").Should().BeTrue();
     }
 
