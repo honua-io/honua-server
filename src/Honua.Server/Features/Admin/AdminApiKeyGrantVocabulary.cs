@@ -38,8 +38,9 @@ internal static class AdminApiKeyGrantVocabulary
         "read:{service}, read:{service}/{layer}, read:{service}/*, read:*, write:{service}, " +
         "write:{service}/{layer}, execute:{service}/{process-id}";
 
-    // Resource grants must already be well formed (LayerScopedWriteKey.IsMalformedResourceGrant).
-    public static string? Refusal(IReadOnlyList<string> grants, IReadOnlyList<MetadataV2Service> services)
+    // Resource grants must already be well formed (LayerScopedWriteKey.IsMalformedResourceGrant). Enforcement
+    // matches a grant's service and layer by name, so a grant naming a service Id or an absent layer is refused.
+    public static string? Refusal(IReadOnlyList<string> grants, MetadataV2GraphSnapshot snapshot)
     {
         foreach (var grant in grants.Select(static grant => grant.Trim()))
         {
@@ -55,19 +56,43 @@ internal static class AdminApiKeyGrantVocabulary
                 return $"Validation failed: '{grant}' is not a known permission. Valid permissions: {ValidGrants}";
             }
 
-            var scope = grant[prefix.Length..];
-            var separator = scope.IndexOf('/', StringComparison.Ordinal);
-            var service = (separator < 0 ? scope : scope[..separator]).Trim();
-            if (service != LayerScopedWriteKey.ReadWildcard && !services.Any(candidate => Names(candidate, service)))
+            if (ResourceRefusal(grant, prefix, snapshot) is { } refusal)
             {
-                return $"Validation failed: '{grant}' names service '{service}', which does not exist";
+                return refusal;
             }
         }
 
         return null;
     }
 
-    private static bool Names(MetadataV2Service service, string name)
-        => string.Equals(service.Metadata.Name, name, StringComparison.OrdinalIgnoreCase)
-            || string.Equals(service.Metadata.Id, name, StringComparison.OrdinalIgnoreCase);
+    private static string? ResourceRefusal(string grant, string prefix, MetadataV2GraphSnapshot snapshot)
+    {
+        var scope = grant[prefix.Length..];
+        var separator = scope.IndexOf('/', StringComparison.Ordinal);
+        var serviceName = (separator < 0 ? scope : scope[..separator]).Trim();
+        if (serviceName == LayerScopedWriteKey.ReadWildcard)
+        {
+            return null;
+        }
+
+        if (snapshot.FindService(serviceName) is not { } service)
+        {
+            return $"Validation failed: '{grant}' names service '{serviceName}', which does not exist (name the service by its name)";
+        }
+
+        var layerName = separator < 0 ? null : scope[(separator + 1)..].Trim();
+        var namesProcess = string.Equals(prefix, LayerScopedWriteKey.ExecutePermissionPrefix, StringComparison.OrdinalIgnoreCase);
+        if (layerName is null || namesProcess || layerName == LayerScopedWriteKey.ReadWildcard
+            || ServiceHasLayer(snapshot, service, layerName))
+        {
+            return null;
+        }
+
+        return $"Validation failed: '{grant}' names layer '{layerName}', which service '{service.Metadata.Name}' does not publish";
+    }
+
+    private static bool ServiceHasLayer(MetadataV2GraphSnapshot snapshot, MetadataV2Service service, string layerName)
+        => snapshot.PublicationsForService(service.Metadata.Id)
+            .Select(snapshot.ResolveResource)
+            .Any(resource => string.Equals(resource?.Metadata.Name, layerName, StringComparison.OrdinalIgnoreCase));
 }
