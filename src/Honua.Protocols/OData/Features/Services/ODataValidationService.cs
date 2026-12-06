@@ -16,7 +16,12 @@ internal sealed class ODataValidationService
         // OData v4 allows $top=0 (a deliberately empty page, commonly paired with
         // $count=true to retrieve only the total). MinLimit: 0 lets $top=0 validate
         // instead of returning a spec-violating 400; negative $top is still rejected.
-        new(MinOffset: 0, MinLimit: 0, OffsetParameterName: "$skip", LimitParameterName: "$top");
+        // A $top above the server maximum is a collection ceiling served by server-driven
+        // paging, so the page is clamped instead of refused.
+        new(MinOffset: 0, MinLimit: 0, OffsetParameterName: "$skip", LimitParameterName: "$top")
+        {
+            ClampLimitToMaximum = true
+        };
 
     public ODataValidationService(
         ICommonQueryValidator commonQueryValidator,
