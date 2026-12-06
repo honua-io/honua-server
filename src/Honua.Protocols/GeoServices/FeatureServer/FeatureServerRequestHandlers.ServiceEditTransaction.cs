@@ -50,17 +50,10 @@ internal static partial class FeatureServerEndpoints
             return versionRejection;
         }
 
-        IFeatureWriterTransaction transaction;
-        try
+        var (transaction, beginError) = await BeginServiceEditTransactionAsync(request, cancellationToken).ConfigureAwait(false);
+        if (transaction is null)
         {
-            transaction = await request.EditsHandler.BeginSharedEditTransactionAsync(cancellationToken).ConfigureAwait(false);
-        }
-        catch (NotSupportedException)
-        {
-            return StandardErrorHelpers.CreateBadRequest(
-                context,
-                "rollbackOnFailure=true is not supported for edits across layers on this data store",
-                ["This data store cannot apply edits to several layers in one transaction. Set rollbackOnFailure=false or submit each layer separately."]);
+            return beginError!;
         }
 
         var serviceEditsKey = new ApplyEditsIdempotencyChoice(
@@ -77,6 +70,23 @@ internal static partial class FeatureServerEndpoints
                     GeoServicesEditErrorCodes.CommitOutcomeUnknown)),
             },
             cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task<(IFeatureWriterTransaction? Transaction, IResult? Error)> BeginServiceEditTransactionAsync(
+        ServiceEditTransactionRequest request,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            return (await request.EditsHandler.BeginSharedEditTransactionAsync(cancellationToken).ConfigureAwait(false), null);
+        }
+        catch (NotSupportedException)
+        {
+            return (null, StandardErrorHelpers.CreateBadRequest(
+                request.Context,
+                "rollbackOnFailure=true is not supported for edits across layers on this data store",
+                ["This data store cannot apply edits to several layers in one transaction. Set rollbackOnFailure=false or submit each layer separately."]));
+        }
     }
 
     private static async Task<IResult?> RejectVersionedServiceEditsAsync(
