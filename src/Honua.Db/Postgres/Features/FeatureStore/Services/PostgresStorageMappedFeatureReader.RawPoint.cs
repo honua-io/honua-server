@@ -85,11 +85,11 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IPagedRawGeoS
             ? "NULL::text"
             : $"({BuildRawPointAttributesExpression(query, sql)})::text";
         var publicIdSelect = BuildRawPointPublicIdSelect(query, sql);
-        var geometryExpression = BuildGeometryExpression(query);
-        var xSelect = _geometryColumn == null
+        var geometryExpression = _geometryColumn is not null && !query.ExcludeGeometry ? BuildGeometryExpression(query) : null;
+        var xSelect = geometryExpression is null
             ? "NULL::double precision"
             : $"CASE WHEN GeometryType({geometryExpression}) = 'POINT' THEN ST_X({geometryExpression}) ELSE NULL END";
-        var ySelect = _geometryColumn == null
+        var ySelect = geometryExpression is null
             ? "NULL::double precision"
             : $"CASE WHEN GeometryType({geometryExpression}) = 'POINT' THEN ST_Y({geometryExpression}) ELSE NULL END";
 

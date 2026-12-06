@@ -49,6 +49,29 @@ public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsInte
         await AssertEnvelopeSelectsAsync(reader, HonoluluPoint, [1]);
     }
 
+    [IntegrationTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ReadFeatures_AttributeOnlySpatialPage_PreservesAttributesAndDistance(bool streaming)
+    {
+        var reader = CreateReader();
+        var query = new FeatureQuery
+        {
+            Limit = 1,
+            SpatialFilter = EnvelopeFilter(HonoluluPoint) with { ReturnDistance = true }
+        };
+
+        var full = (await ReadNativeFeaturesAsync(reader, streaming, query)).Should().ContainSingle().Subject;
+        var projected = (await ReadNativeFeaturesAsync(reader, streaming, query with { ExcludeGeometry = true }))
+            .Should().ContainSingle().Subject;
+
+        full.Geometry.Should().NotBeNull();
+        full.Attributes.Should().ContainKey("distance");
+        projected.Id.Should().Be(full.Id);
+        projected.Attributes.Should().BeEquivalentTo(full.Attributes);
+        projected.Geometry.Should().BeNull();
+    }
+
     private static async Task AssertEnvelopeSelectsAsync(
         PostgresStorageMappedFeatureReader reader, Envelope box, long[] expectedIds)
     {

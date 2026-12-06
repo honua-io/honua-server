@@ -130,13 +130,15 @@ public sealed partial class FeatureServerSpatialReferenceTests : IAsyncLifetime
         coordinates[1].GetDouble().Should().BeApproximately(37.7749, CoordinateTolerance);
     }
 
-    [IntegrationTest]
+    [IntegrationTheory]
+    [InlineData(1)]
+    [InlineData(1500)]
     [Operation(Operations.Query)]
     [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/query")]
-    public async Task Query_WithReturnCentroidOnPolygonLayer_ReturnsCentroidWithoutGeometry()
+    public async Task Query_WithReturnCentroidOnPolygonLayer_ReturnsCentroidWithoutGeometry(int limit)
     {
         var requestUri = $"/rest/services/{SpatialReferenceTestLayerCatalog.ServiceId}/FeatureServer/{SpatialReferenceTestLayerCatalog.PolygonLayerId}/query" +
-                         $"?where=objectid%20%3D%20{_polygonObjectId}&returnGeometry=false&returnCentroid=true&outSR=4326&f=json";
+                         $"?where=objectid%20%3D%20{_polygonObjectId}&resultRecordCount={limit}&returnGeometry=false&returnCentroid=true&outSR=4326&f=json";
 
         var response = await _fixture.Client.GetAsync(requestUri);
 
