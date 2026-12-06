@@ -149,8 +149,7 @@ public sealed partial class TileCacheJobExecutorPublishTests
         var stub = new StubCloudStorage();
         var publishOptions = new PMTilesPublishOptions
         {
-            UrlStrategy = PMTilesUrlStrategy.SignedUrl,
-            SignedUrlLifetime = TimeSpan.FromHours(1)
+            UrlStrategy = PMTilesUrlStrategy.SignedUrl
         };
 
         using var serviceProvider = BuildScope(
@@ -266,13 +265,12 @@ public sealed partial class TileCacheJobExecutorPublishTests
     }
 
     [UnitTest]
-    public async Task Publish_SignedUrlStrategy_PopulatesDescriptorWithSignedUrl()
+    public async Task Publish_SignedUrlStrategy_StoresNoLinkAndSignsAFreshOneOnEachRead()
     {
         var stub = new StubCloudStorage();
         var publishOptions = new PMTilesPublishOptions
         {
-            UrlStrategy = PMTilesUrlStrategy.SignedUrl,
-            SignedUrlLifetime = TimeSpan.FromDays(1)
+            UrlStrategy = PMTilesUrlStrategy.SignedUrl
         };
         using var serviceProvider = BuildScope(stub, includeCloudStorage: true, publishOptions: publishOptions);
         var sut = CreateSut(serviceProvider);
@@ -296,8 +294,14 @@ public sealed partial class TileCacheJobExecutorPublishTests
 
         var descriptor = progress.PublishedArtifact!;
         descriptor.UrlStrategy.Should().Be(PMTilesUrlStrategy.SignedUrl);
-        descriptor.AccessUrl.Should().StartWith("https://signed.example/");
-        descriptor.AccessUrlExpiresAt.Should().NotBeNull();
+        descriptor.AccessUrl.Should().BeNull("the stored job keeps the artifact id, not a signed link");
+        descriptor.AccessUrlExpiresAt.Should().BeNull();
+        var signer = new ProgressLinkSigner(stub, TimeSpan.FromMinutes(5));
+        var signed = (await ProgressDownloadLinks.SignAsync(signer, progress, CancellationToken.None)).PublishedArtifact!;
+        signed.AccessUrl.Should().Be($"https://signed.example/{descriptor.ArtifactId}?ttl=300");
+        signed.AccessUrlExpiresAt.Should().BeCloseTo(DateTimeOffset.UtcNow.AddMinutes(5), TimeSpan.FromMinutes(1));
+        await sut.LastContext!.Received().TryPublishArtifactAsync(descriptor.ArtifactId, Arg.Any<CancellationToken>());
+        await sut.LastContext!.DidNotReceive().TryPublishArtifactAsync(Arg.Is<string>(artifact => artifact.StartsWith("https://", StringComparison.Ordinal)), Arg.Any<CancellationToken>());
         descriptor.ContentType.Should().Be("application/vnd.pmtiles");
         descriptor.SizeBytes.Should().BeGreaterThan(0);
         descriptor.MinZoom.Should().Be(0);
@@ -411,8 +415,7 @@ public sealed partial class TileCacheJobExecutorPublishTests
         var stub = new StubCloudStorage(presignedUrlOverride: _ => null); // simulate provider returning no presigned URL
         var publishOptions = new PMTilesPublishOptions
         {
-            UrlStrategy = PMTilesUrlStrategy.SignedUrl,
-            SignedUrlLifetime = TimeSpan.FromHours(1)
+            UrlStrategy = PMTilesUrlStrategy.SignedUrl
         };
         using var serviceProvider = BuildScope(stub, includeCloudStorage: true, publishOptions: publishOptions);
         var sut = CreateSut(serviceProvider);
@@ -447,8 +450,7 @@ public sealed partial class TileCacheJobExecutorPublishTests
         var stub = new StubCloudStorage(presignedUrlOverride: _ => throw new InvalidOperationException(sensitive));
         var publishOptions = new PMTilesPublishOptions
         {
-            UrlStrategy = PMTilesUrlStrategy.SignedUrl,
-            SignedUrlLifetime = TimeSpan.FromHours(1)
+            UrlStrategy = PMTilesUrlStrategy.SignedUrl
         };
         using var serviceProvider = BuildScope(stub, includeCloudStorage: true, publishOptions: publishOptions);
         var sut = CreateSut(serviceProvider);
@@ -484,8 +486,7 @@ public sealed partial class TileCacheJobExecutorPublishTests
             deleteResultOverride: _ => false);
         var publishOptions = new PMTilesPublishOptions
         {
-            UrlStrategy = PMTilesUrlStrategy.SignedUrl,
-            SignedUrlLifetime = TimeSpan.FromHours(1)
+            UrlStrategy = PMTilesUrlStrategy.SignedUrl
         };
         using var serviceProvider = BuildScope(stub, includeCloudStorage: true, publishOptions: publishOptions);
         var sut = CreateSut(serviceProvider);
@@ -528,8 +529,7 @@ public sealed partial class TileCacheJobExecutorPublishTests
         });
         var publishOptions = new PMTilesPublishOptions
         {
-            UrlStrategy = PMTilesUrlStrategy.SignedUrl,
-            SignedUrlLifetime = TimeSpan.FromHours(1)
+            UrlStrategy = PMTilesUrlStrategy.SignedUrl
         };
         using var serviceProvider = BuildScope(stub, includeCloudStorage: true, publishOptions: publishOptions);
         var sut = CreateSut(serviceProvider);
@@ -733,9 +733,14 @@ public sealed partial class TileCacheJobExecutorPublishTests
             return Task.FromResult(jobId);
         }
 
+        public IJobExecutionContext? LastContext { get; private set; }
+
         public Task ProcessQueuedJobAsync(string jobId)
-            => CreateExecutor(_progressStore, serviceProvider)
-                .ExecuteAsync(_jobs[jobId], PublishingContext(), CancellationToken.None);
+        {
+            LastContext = PublishingContext();
+            return CreateExecutor(_progressStore, serviceProvider)
+                .ExecuteAsync(_jobs[jobId], LastContext, CancellationToken.None);
+        }
 
         public Task<TileOperationProgress?> GetAsync(string jobId)
             => _progressStore.GetProgressAsync<TileOperationProgress>(jobId);
