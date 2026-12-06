@@ -204,7 +204,7 @@ public sealed class ImportObjectStoreCoordinatorTests
         admission.Request!.SourceLayer.Should().Be("parcels_2024");
         var parameters = FileImportJobParameters.Build(admission.Request, 11);
         FileImportJobParameters.TryParse(parameters, out var parsed, out _, out var error).Should().BeTrue(error);
-        parsed.SourceLayer.Should().Be("parcels_2024");
+        parsed!.SourceLayer.Should().Be("parcels_2024");
     }
 
     [UnitTest]
