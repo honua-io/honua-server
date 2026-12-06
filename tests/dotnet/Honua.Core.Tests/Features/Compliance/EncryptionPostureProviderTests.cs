@@ -5,6 +5,7 @@ using Honua.Core.Features.AuditLog;
 using Honua.Core.Features.AuditLog.Abstractions;
 using Honua.Core.Features.Compliance;
 using Honua.Core.Features.Compliance.Services;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -182,15 +183,59 @@ public sealed class EncryptionPostureProviderTests
 
     [Trait("Tier", "Fast")]
     [Fact]
-    public void InitialPosture_ReportsPostQuantumSigningSurfaces()
+    public void InitialPosture_ReportsOnlyActivePostQuantumSigningSurfaces()
     {
         var provider = CreateProvider();
         var posture = provider.GetPosture();
 
         posture.PostQuantum.Should().NotBeNull();
         posture.PostQuantum!.SigningAlgorithms.Should().Contain("ml-dsa-65");
-        posture.PostQuantum.SigningSurfaces.Should().Contain(new[] { "licensing", "studio-ai-transcripts" });
+        posture.PostQuantum.SigningSurfaces.Should().Contain("licensing");
+        posture.PostQuantum.SigningSurfaces.Should().NotContain("studio-ai-transcripts");
         posture.PostQuantum.HybridTlsPosture.Should().BeOneOf("runtime-capable", "unverified");
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void GetPosture_WhenStudioAiTranscriptSigningConfigured_IncludesTranscriptSurface()
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["StudioAiProxy:Enabled"] = "true",
+                ["StudioAiProxy:TranscriptSigning:KeyId"] = "transcript-key-1",
+                ["StudioAiProxy:TranscriptSigning:KeyArn"] = "arn:aws:kms:us-east-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab",
+            })
+            .Build();
+        var provider = CreateProvider(configuration: configuration);
+
+        var posture = provider.GetPosture();
+        posture.PostQuantum!.SigningSurfaces.Should().Contain(new[] { "licensing", "studio-ai-transcripts" });
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void IsStudioAiTranscriptSigningConfigured_RejectsDisabledOrAliasArn()
+    {
+        var aliasConfig = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["StudioAiProxy:Enabled"] = "true",
+                ["StudioAiProxy:TranscriptSigning:KeyId"] = "transcript-key-1",
+                ["StudioAiProxy:TranscriptSigning:KeyArn"] = "arn:aws:kms:us-east-1:123456789012:alias/transcript",
+            })
+            .Build();
+        InMemoryEncryptionPostureProvider.IsStudioAiTranscriptSigningConfigured(aliasConfig).Should().BeFalse();
+
+        var disabledConfig = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["StudioAiProxy:Enabled"] = "false",
+                ["StudioAiProxy:TranscriptSigning:KeyId"] = "transcript-key-1",
+                ["StudioAiProxy:TranscriptSigning:KeyArn"] = "arn:aws:kms:us-east-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab",
+            })
+            .Build();
+        InMemoryEncryptionPostureProvider.IsStudioAiTranscriptSigningConfigured(disabledConfig).Should().BeFalse();
     }
 
     [Trait("Tier", "Fast")]
@@ -199,35 +244,54 @@ public sealed class EncryptionPostureProviderTests
     {
         var attested = InMemoryEncryptionPostureProvider.BuildPostQuantumPosture(
             new ComplianceEncryptionOptions { HybridTlsAttested = true },
-            new InMemoryEncryptionPostureProvider.PostQuantumRuntimeCapabilities(false, false));
+            new InMemoryEncryptionPostureProvider.PostQuantumRuntimeCapabilities
+            {
+                NativeMlDsaSupported = false,
+                NativeMlKemSupported = false,
+            });
         attested.HybridTlsPosture.Should().Be("operator-attested");
         attested.NativeMlDsaSupported.Should().BeFalse();
         attested.NativeMlKemSupported.Should().BeFalse();
 
         var runtimeCapable = InMemoryEncryptionPostureProvider.BuildPostQuantumPosture(
             new ComplianceEncryptionOptions { HybridTlsAttested = false },
-            new InMemoryEncryptionPostureProvider.PostQuantumRuntimeCapabilities(true, true));
+            new InMemoryEncryptionPostureProvider.PostQuantumRuntimeCapabilities
+            {
+                NativeMlDsaSupported = true,
+                NativeMlKemSupported = true,
+            });
         runtimeCapable.HybridTlsPosture.Should().Be("runtime-capable");
         runtimeCapable.NativeMlDsaSupported.Should().BeTrue();
         runtimeCapable.NativeMlKemSupported.Should().BeTrue();
 
         var unverified = InMemoryEncryptionPostureProvider.BuildPostQuantumPosture(
             new ComplianceEncryptionOptions { HybridTlsAttested = false },
-            new InMemoryEncryptionPostureProvider.PostQuantumRuntimeCapabilities(false, false));
+            new InMemoryEncryptionPostureProvider.PostQuantumRuntimeCapabilities
+            {
+                NativeMlDsaSupported = false,
+                NativeMlKemSupported = false,
+            });
         unverified.HybridTlsPosture.Should().Be("unverified");
     }
 
-    private static InMemoryEncryptionPostureProvider CreateProvider(IAuditLog? audit = null) =>
+    private static InMemoryEncryptionPostureProvider CreateProvider(
+        IAuditLog? audit = null,
+        IConfiguration? configuration = null) =>
         new(
             new TestOptionsMonitor<ComplianceOptions>(new ComplianceOptions()),
-            BuildScopeFactory(audit ?? NullAuditLog.Instance),
+            BuildScopeFactory(audit ?? NullAuditLog.Instance, configuration),
             TimeProvider.System,
             NullLogger<InMemoryEncryptionPostureProvider>.Instance);
 
-    private static IServiceScopeFactory BuildScopeFactory(IAuditLog audit)
+    private static IServiceScopeFactory BuildScopeFactory(IAuditLog audit, IConfiguration? configuration = null)
     {
         var services = new ServiceCollection();
         services.AddSingleton(audit);
+        if (configuration is not null)
+        {
+            services.AddSingleton(configuration);
+        }
+
         return services.BuildServiceProvider().GetRequiredService<IServiceScopeFactory>();
     }
 }

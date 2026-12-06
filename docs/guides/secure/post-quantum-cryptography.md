@@ -43,16 +43,17 @@ Compliance__Encryption__HybridTlsAttested=true
 
 ### 3. Inspect post-quantum posture in the compliance dashboard
 
-In the authorized [API explorer](../../reference/openapi-and-explorer.md), run `GET /api/v1/admin/compliance/dashboard` and inspect `data.encryption.postQuantum`:
+Read the compliance snapshot through the typed admin control-plane client (`getComplianceDashboard` in `@honua/sdk-js` or `honua-admin`) or the Honua Console compliance view (see [Check compliance posture](compliance.md)), and inspect `encryption.postQuantum`:
 
-- `signingAlgorithms` and `signingSurfaces` list the active post-quantum signing algorithms (`ml-dsa-65`) and covered surfaces (`licensing`, `studio-ai-transcripts`).
+- `signingAlgorithms` lists the active post-quantum signing algorithms (`ml-dsa-65`).
+- `signingSurfaces` lists active surfaces derived from the running configuration: `licensing` is always active for v2 offline license verification, and `studio-ai-transcripts` is included only when `StudioAiProxy` is enabled with both a `KeyId` and an immutable AWS KMS `KeyArn`.
 - `nativeMlKemSupported` and `nativeMlDsaSupported` report live runtime probes (`MLKem.IsSupported` / `MLDsa.IsSupported`) from the host OpenSSL / OS crypto stack — `true` on OpenSSL 3.5+ Resolute containers and `false` on older OpenSSL 3.0 hosts.
 - `hybridTlsPosture` reports:
   - `operator-attested` when `Compliance__Encryption__HybridTlsAttested=true`
   - `runtime-capable` when the server runtime itself has native ML-KEM support (`nativeMlKemSupported=true`) without an explicit edge attestation
   - `unverified` when neither edge attestation nor native runtime ML-KEM support is present
 
-Exported compliance PDFs (`GET /api/v1/admin/compliance/report?format=pdf`) include the same post-quantum posture summary under **Encryption posture**.
+Exported PDF compliance reports (`exportComplianceReport` with `format: "pdf"`) include the same post-quantum posture summary under **Encryption posture**.
 
 ## CNSA 2.0 alignment notes
 

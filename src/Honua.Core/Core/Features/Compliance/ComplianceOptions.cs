@@ -53,7 +53,6 @@ public sealed class ComplianceEncryptionOptions
     public List<string> PostQuantumSigningSurfaces { get; set; } = new()
     {
         "licensing",
-        "studio-ai-transcripts",
     };
 }
 

@@ -123,11 +123,20 @@ public sealed class MlDsa65VectorTests
         return vectors ?? throw new InvalidOperationException("FIPS 204 test vectors failed to deserialize.");
     }
 
-    internal sealed record Fips204Vector(
-        [property: JsonPropertyName("id")] string Id,
-        [property: JsonPropertyName("messageUtf8")] string MessageUtf8,
-        [property: JsonPropertyName("publicKeyBase64")] string PublicKeyBase64,
-        [property: JsonPropertyName("signatureBase64")] string SignatureBase64);
+    internal sealed record Fips204Vector
+    {
+        [JsonPropertyName("id")]
+        public required string Id { get; init; }
+
+        [JsonPropertyName("messageUtf8")]
+        public required string MessageUtf8 { get; init; }
+
+        [JsonPropertyName("publicKeyBase64")]
+        public required string PublicKeyBase64 { get; init; }
+
+        [JsonPropertyName("signatureBase64")]
+        public required string SignatureBase64 { get; init; }
+    }
 }
 
 [JsonSerializable(typeof(List<MlDsa65VectorTests.Fips204Vector>))]
