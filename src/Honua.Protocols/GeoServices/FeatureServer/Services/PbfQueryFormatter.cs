@@ -549,6 +549,25 @@ internal sealed partial class PbfQueryFormatter
         QuantizationTransform? quantizationTransform,
         int srid = 0)
     {
+        // PostGIS ST_AsBinary on little-endian hosts returns this 21-byte XY point.
+        // Other representations and explicit simplification retain the general geometry path.
+        if (wkb.Length == 21 && wkb[0] == 1 && BinaryPrimitives.ReadUInt32LittleEndian(wkb.AsSpan(1)) == 1 &&
+            geometryLimits.MaxVerticesPerGeometry > 0 &&
+            GeoServicesGeometryConverter.TryReadFastPointGeometry(wkb, geometryLimits, false, false, out var point))
+        {
+            Span<long> coordinates = stackalloc long[4]
+            {
+                quantizationTransform?.QuantizeX(point.X) ?? (long)Math.Round(point.X * scale),
+                quantizationTransform?.QuantizeY(point.Y) ?? (long)Math.Round(point.Y * scale),
+                0, 0
+            };
+            // Point is the default geometry type. The optional missing Z/M ordinates encode as zero.
+            var geometryStart = writer.BeginMessage(2);
+            writer.WritePackedSInt64(3, coordinates[..(2 + (returnZ ? 1 : 0) + (returnM ? 1 : 0))]);
+            writer.EndMessage(geometryStart);
+            return;
+        }
+
         Geometry? geometry;
         try
         {

@@ -332,7 +332,7 @@ internal ref struct ProtobufWriter
         _position = pos;
     }
 
-    public void WritePackedSInt64(int fieldNumber, ReadOnlySpan<long> values)
+    public void WritePackedSInt64(int fieldNumber, scoped ReadOnlySpan<long> values)
     {
         if (values.IsEmpty)
             return;
