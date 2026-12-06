@@ -168,7 +168,7 @@ public sealed class ExportFeatureCaptureTests
 
         public static async Task<ParquetProbe> OpenAsync(byte[] parquet)
         {
-            var path = Path.Combine(Path.GetTempPath(), $"export-{Guid.NewGuid():N}.parquet");
+            var path = Path.Join(Path.GetTempPath(), $"export-{Guid.NewGuid():N}.parquet");
             await File.WriteAllBytesAsync(path, parquet);
             var connection = new DuckDBConnection("Data Source=:memory:");
             await connection.OpenAsync();
