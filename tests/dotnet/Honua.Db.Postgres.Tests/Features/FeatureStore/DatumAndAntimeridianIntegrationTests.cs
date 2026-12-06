@@ -124,7 +124,8 @@ public sealed class DatumAndAntimeridianIntegrationTests(PostgresFixture fixture
                 CREATE TABLE {schema}.raster_data (
                     id bigserial PRIMARY KEY,
                     layer_id integer NOT NULL,
-                    raster raster NOT NULL
+                    raster raster NOT NULL,
+                    band_count integer GENERATED ALWAYS AS (ST_NumBands(raster)) STORED
                 );
                 {RasterBlockStorage.Ddl(schema)}
                 INSERT INTO {schema}.raster_data (layer_id, raster)
