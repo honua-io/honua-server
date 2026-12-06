@@ -81,12 +81,82 @@ public class ClassBreakBoundaryTests
         Math.BitIncrement(maxima[0]).Should().Be(6d);
     }
 
-    private static SKColor EvaluateFillColor(string styleJson, double value)
+    private const string RangedClassBreaksDrawingInfo = """
+        {
+          "renderer": {
+            "type": "classBreaks",
+            "field": "pop",
+            "minValue": 0,
+            "defaultSymbol": { "type": "esriSFS", "style": "esriSFSSolid", "color": [128, 128, 128, 255] },
+            "classBreakInfos": [
+              { "classMinValue": 0, "classMaxValue": 100, "symbol": { "type": "esriSFS", "style": "esriSFSSolid", "color": [255, 0, 0, 255] } },
+              { "classMinValue": 100, "classMaxValue": 200, "symbol": { "type": "esriSFS", "style": "esriSFSSolid", "color": [0, 0, 255, 255] } },
+              { "classMinValue": 300, "classMaxValue": 400, "symbol": { "type": "esriSFS", "style": "esriSFSSolid", "color": [0, 255, 0, 255] } }
+            ]
+          }
+        }
+        """;
+
+    [UnitTheory]
+    [InlineData(-5d, "grey")]
+    [InlineData(0d, "red")]
+    [InlineData(50d, "red")]
+    [InlineData(100d, "red")]
+    [InlineData(150d, "blue")]
+    [InlineData(250d, "grey")]
+    [InlineData(300d, "grey")]
+    [InlineData(350d, "green")]
+    [InlineData(400d, "green")]
+    [InlineData(450d, "grey")]
+    [InlineData(null, "grey")]
+    public void GeoServicesToMapLibre_ClassBreaks_ValuesOutsideEveryClassDrawTheDefaultSymbol(double? value, string expected)
+    {
+        using var drawingInfo = JsonDocument.Parse(RangedClassBreaksDrawingInfo);
+        string styleJson = GeoServicesToMapLibreConverter.Convert(drawingInfo.RootElement, Polygons);
+
+        EvaluateFillColor(styleJson, value).Should().Be(expected switch
+        {
+            "red" => new SKColor(255, 0, 0),
+            "blue" => new SKColor(0, 0, 255),
+            "green" => new SKColor(0, 255, 0),
+            _ => new SKColor(128, 128, 128)
+        });
+    }
+
+    [UnitTheory]
+    [InlineData(null)]
+    [InlineData(0d)]
+    [InlineData(11d)]
+    public void GeoServicesToMapLibre_ClassBreaksWithoutDefaultSymbol_DrawsNothingForUnclassifiedValues(double? value)
+    {
+        using var drawingInfo = JsonDocument.Parse(ClassBreaksDrawingInfo);
+        string styleJson = GeoServicesToMapLibreConverter.Convert(drawingInfo.RootElement, Polygons);
+
+        EvaluateFillColor(styleJson, value).Alpha.Should().Be(0);
+    }
+
+    [UnitTest]
+    public void GeoServicesRoundTrip_ClassBreaks_KeepsTheRendererRange()
+    {
+        using var drawingInfo = JsonDocument.Parse(RangedClassBreaksDrawingInfo);
+        string styleJson = GeoServicesToMapLibreConverter.Convert(drawingInfo.RootElement, Polygons);
+
+        using var roundTrip = JsonDocument.Parse(MapLibreToGeoServicesConverter.Convert(styleJson, Polygons));
+
+        var renderer = roundTrip.RootElement.GetProperty("renderer");
+        renderer.GetProperty("type").GetString().Should().Be("classBreaks");
+        renderer.GetProperty("minValue").GetDouble().Should().Be(0d);
+        renderer.GetProperty("classBreakInfos").EnumerateArray().Last().GetProperty("classMaxValue").GetDouble().Should().Be(400d);
+    }
+
+    private static SKColor EvaluateFillColor(string styleJson, double? value)
     {
         var fill = StyleTranslator.ParseStyleLayers(styleJson).Single(layer => layer.Type == "fill");
         return ExpressionEvaluator.EvaluateColor(
             fill.Paint!["fill-color"],
-            ImmutableDictionary<string, object?>.Empty.Add("pop", value),
+            value is null
+                ? ImmutableDictionary<string, object?>.Empty
+                : ImmutableDictionary<string, object?>.Empty.Add("pop", value.Value),
             RenderZoom.NotDerivable("class breaks do not depend on zoom"));
     }
 
