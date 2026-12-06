@@ -10,6 +10,12 @@ public sealed class ObjectStorageSetupResponse
     public string? QuickCreateUrl { get; init; }
 
     public required string RoleNamePrefix { get; init; }
+
+    // The identity the role's trust policy must name; absent when the operator has not configured it.
+    public string? TrustedPrincipalArn { get; init; }
+
+    // Value of the role's honua-installation tag; absent when the operator has not configured it.
+    public string? InstallationId { get; init; }
 }
 
 public sealed class ObjectStorageConnectionCreatedResponse

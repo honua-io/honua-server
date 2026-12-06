@@ -29,14 +29,14 @@
       "capability": "serve.wmts",
       "maturity": "preview",
       "reasonCode": "release-deferred",
-      "reason": "WMTS is Preview in 2026.1. Conformance evidence does not promote the release lifecycle; non-security parity fixes are deferred to release/2026.2.",
+      "reason": "WMTS is Preview in 2026.1. Conformance evidence does not promote the release lifecycle; non-security parity fixes are deferred to release/2027.1.",
       "decision": "honua-release#266 / #264 operator ruling (2026-09-03)"
     },
     {
       "capability": "fieldops.offline-sync",
       "maturity": "preview",
       "reasonCode": "release-deferred",
-      "reason": "The 2026-09-03 operator ruling makes offline sync Preview in 2026.1. Replica, field-collection, form-offline, and replica-review projections must not advertise GA while non-security parity work is deferred to release/2026.2.",
+      "reason": "The 2026-09-03 operator ruling makes offline sync Preview in 2026.1. Replica, field-collection, form-offline, and replica-review projections must not advertise GA while non-security parity work is deferred to release/2027.1.",
       "decision": "honua-release#266 / #264 operator ruling (2026-09-03)"
     },
     {
@@ -57,7 +57,7 @@
       "capability": "scene.catalog",
       "maturity": "deferred",
       "reasonCode": "release-deferred",
-      "reason": "3D moved wholesale to 2026.2 by owner decision D0.2, so advertising a scene key as GA in 2026.1 contradicts the release ladder. The public scene-discovery routes (GET /api/scenes, /api/scenes/{sceneId}, /api/scenes/{sceneId}/resolve) stay registered, unauthenticated and serving exactly as before — this row changes the claim, not the surface. It also finally wires the demotion docs/gis/capability-ga-regrade-2026-07.md decided in #2946 and could only record as documentation-only, because scene.catalog has no CapabilityRegistry descriptor for CapabilityGateResolver to act on.",
+      "reason": "3D moved wholesale to 2027.1 by owner decision D0.2, so advertising a scene key as GA in 2026.1 contradicts the release ladder. The public scene-discovery routes (GET /api/scenes, /api/scenes/{sceneId}, /api/scenes/{sceneId}/resolve) stay registered, unauthenticated and serving exactly as before — this row changes the claim, not the surface. It also finally wires the demotion docs/gis/capability-ga-regrade-2026-07.md decided in #2946 and could only record as documentation-only, because scene.catalog has no CapabilityRegistry descriptor for CapabilityGateResolver to act on.",
       "decision": "honua-release#100 / decision D0.2; see honua-release#86 and honua-server#3279 for the rest of the scene keys"
     },
     {

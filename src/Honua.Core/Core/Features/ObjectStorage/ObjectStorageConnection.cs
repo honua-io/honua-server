@@ -157,6 +157,9 @@ public sealed class ObjectStorageConnectionOptions
     // Principal the template trusts; passed to the template as a parameter when set.
     public string? TrustedPrincipalArn { get; set; }
 
+    // Installation id the role must carry in its honua-installation tag; returned by setup so the role can be tagged.
+    public string? InstallationId { get; set; }
+
     public TimeSpan SetupLifetime { get; set; } = TimeSpan.FromHours(24);
 
     // Open setups one principal may hold at once; a new setup supersedes that principal's oldest. The installation-wide cap still applies.
