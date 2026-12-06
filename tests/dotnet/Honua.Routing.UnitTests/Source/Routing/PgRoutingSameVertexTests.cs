@@ -220,7 +220,7 @@ public sealed class PgRoutingSameVertexTests
             {
                 var lon = Convert.ToDouble(args!["lon"], System.Globalization.CultureInfo.InvariantCulture);
                 var lat = Convert.ToDouble(args["lat"], System.Globalization.CultureInfo.InvariantCulture);
-                return [[VertexFor(lon, lat)]];
+                return [[VertexFor(lon, lat), 0d]];
             }
 
             if (sql.Contains("pgr_dijkstraCost", StringComparison.Ordinal))
