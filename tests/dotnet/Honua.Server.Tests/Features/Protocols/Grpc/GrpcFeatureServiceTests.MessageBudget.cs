@@ -27,9 +27,10 @@ public sealed partial class GrpcFeatureServiceTests
             .Returns(LargeFeatures(LargeFeatureCount, LargeFeatureTextLength).ToAsyncEnumerable());
         var writer = new TestServerStreamWriter<Proto.FeaturePage>();
         using var receipts = new GrpcApplyEditsReceipts();
+        using var callContext = CreateCallContext();
 
         await CreateSmallSendLimitService(receipts).QueryFeaturesStream(
-            new Proto.QueryFeaturesRequest { ServiceId = "test", LayerId = 0, Where = "1=1" }, writer, CreateCallContext());
+            new Proto.QueryFeaturesRequest { ServiceId = "test", LayerId = 0, Where = "1=1" }, writer, callContext);
 
         writer.Pages.Should().HaveCountGreaterThan(1);
         writer.Pages.Should().OnlyContain(page => page.CalculateSize() <= SmallSendLimitBytes);
@@ -45,9 +46,10 @@ public sealed partial class GrpcFeatureServiceTests
         _featureReader.QueryAsync(0, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
             .Returns(QueryResult<Feature>.Create(LargeFeatureCount, LargeFeatures(LargeFeatureCount, LargeFeatureTextLength)));
         using var receipts = new GrpcApplyEditsReceipts();
+        using var callContext = CreateCallContext();
 
         var response = await CreateSmallSendLimitService(receipts).QueryFeatures(
-            new Proto.QueryFeaturesRequest { ServiceId = "test", LayerId = 0, Where = "1=1" }, CreateCallContext());
+            new Proto.QueryFeaturesRequest { ServiceId = "test", LayerId = 0, Where = "1=1" }, callContext);
 
         response.Features.Should().NotBeEmpty().And.HaveCountLessThan(LargeFeatureCount);
         response.Features[0].Id.Should().Be(1);
@@ -62,11 +64,12 @@ public sealed partial class GrpcFeatureServiceTests
         _streamingStore.StreamFeaturesAsync(0, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
             .Returns(LargeFeatures(1, SmallSendLimitBytes).ToAsyncEnumerable());
         using var receipts = new GrpcApplyEditsReceipts();
+        using var callContext = CreateCallContext();
 
         var act = async () => await CreateSmallSendLimitService(receipts).QueryFeaturesStream(
             new Proto.QueryFeaturesRequest { ServiceId = "test", LayerId = 0, Where = "1=1" },
             new TestServerStreamWriter<Proto.FeaturePage>(),
-            CreateCallContext());
+            callContext);
 
         var failure = await act.Should().ThrowAsync<RpcException>();
         failure.Which.StatusCode.Should().Be(StatusCode.FailedPrecondition);
