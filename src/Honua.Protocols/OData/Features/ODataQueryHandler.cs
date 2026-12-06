@@ -633,6 +633,9 @@ internal sealed partial class ODataQueryHandler(
             var layerSrid = resource.ReadSrid() ?? 4326;
             var axisOrder = await ResolveAxisOrderAsync(layerSrid, effectiveToken);
             var hiddenFields = resource.HiddenSchemaFieldNames();
+            var propertyTypes = ODataUtilityService.ShouldIncludeContext(context.Request, format)
+                ? ODataDynamicPropertyTypes.From(resource)
+                : ODataDynamicPropertyTypes.None;
 
             // Convert features to OData format
             var featuresData = queryResult.Items.Select(f =>
@@ -647,7 +650,8 @@ internal sealed partial class ODataQueryHandler(
                     LayerId = publicLayerId,
                     Feature = f,
                     Geometry = geometry,
-                    HiddenFields = hiddenFields
+                    HiddenFields = hiddenFields,
+                    PropertyTypes = propertyTypes
                 });
 
                 // Add expanded relations if available

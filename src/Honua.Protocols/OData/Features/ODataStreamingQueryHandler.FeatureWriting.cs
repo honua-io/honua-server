@@ -23,6 +23,7 @@ internal sealed partial class ODataStreamingQueryHandler
         public required IReadOnlySet<string> HiddenFields { get; init; }
         public ImmutableArray<ODataComputeExpression> ComputeExpressions { get; init; }
         public required IGeometryService GeometryService { get; init; }
+        public required ODataDynamicPropertyTypes PropertyTypes { get; init; }
         public CancellationToken CancellationToken { get; init; }
     }
 
@@ -107,16 +108,21 @@ internal sealed partial class ODataStreamingQueryHandler
                 continue;
             }
 
-            var normalizedValue = ODataAttributeSerializer.NormalizeODataValue(kvp.Value);
             if (computeSource is not null)
             {
-                computeSource[kvp.Key] = normalizedValue;
+                computeSource[kvp.Key] = ODataAttributeSerializer.NormalizeODataValue(kvp.Value);
             }
 
             if ((context.Select is null || context.Select.Contains(kvp.Key)) &&
                 (writtenProperties is null || writtenProperties.Add(kvp.Key)))
             {
-                WriteODataJsonValue(writer, kvp.Key, normalizedValue);
+                var typed = context.PropertyTypes.Convert(kvp.Key, kvp.Value);
+                if (typed.TypeName is not null)
+                {
+                    writer.WriteString(ODataDynamicPropertyTypes.AnnotationName(kvp.Key), typed.TypeName);
+                }
+
+                WriteODataJsonValue(writer, kvp.Key, typed.Value);
             }
         }
 

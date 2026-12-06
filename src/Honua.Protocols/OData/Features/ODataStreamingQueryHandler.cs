@@ -565,6 +565,7 @@ internal sealed partial class ODataStreamingQueryHandler(
             }
 
             var selectedFields = ODataUtilityService.ParseSelect(select);
+            var includeContext = ODataUtilityService.ShouldIncludeContext(context.Request, format);
             var hiddenFields = resource.HiddenSchemaFieldNames();
 
             // Stream the OData response
@@ -597,9 +598,10 @@ internal sealed partial class ODataStreamingQueryHandler(
                     DeltaToken = deltatoken,
                     DeltaState = deltaDefinition,
                     TotalCount = totalCount,
-                    IncludeContext = ODataUtilityService.ShouldIncludeContext(context.Request, format),
+                    IncludeContext = includeContext,
                     ComputeExpressions = computeExpressions,
-                    GeometryService = _geometryService
+                    GeometryService = _geometryService,
+                    PropertyTypes = includeContext ? ODataDynamicPropertyTypes.From(resource) : ODataDynamicPropertyTypes.None
                 },
                 effectiveToken);
 

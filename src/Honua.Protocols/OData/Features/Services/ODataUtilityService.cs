@@ -501,6 +501,7 @@ internal static class ODataUtilityService
         public ODataSpatialGeometry? Geometry { get; init; }
         public IReadOnlyDictionary<string, object?>? Attributes { get; init; }
         public IReadOnlySet<string>? HiddenFields { get; init; }
+        public ODataDynamicPropertyTypes PropertyTypes { get; init; } = ODataDynamicPropertyTypes.None;
     }
 
     public static Dictionary<string, object?> BuildFeaturePayload(
@@ -531,7 +532,7 @@ internal static class ODataUtilityService
             return payload;
         }
 
-        CopyNormalizedFeatureAttributes(payload, request.Feature.Attributes, request.HiddenFields);
+        CopyTypedFeatureAttributes(payload, request);
         return payload;
     }
 
@@ -549,17 +550,22 @@ internal static class ODataUtilityService
         }
     }
 
-    private static void CopyNormalizedFeatureAttributes(
-        Dictionary<string, object?> payload,
-        IReadOnlyDictionary<string, object?> attributes,
-        IReadOnlySet<string>? hiddenFields)
+    private static void CopyTypedFeatureAttributes(Dictionary<string, object?> payload, ODataFeaturePayloadRequest request)
     {
-        foreach (var (key, value) in attributes)
+        foreach (var (key, value) in request.Feature.Attributes)
         {
-            if (!IsReservedFeatureProperty(key) && (hiddenFields is null || !hiddenFields.Contains(key)))
+            if (IsReservedFeatureProperty(key) || request.HiddenFields?.Contains(key) == true)
             {
-                payload[key] = ODataAttributeSerializer.NormalizeODataValue(value);
+                continue;
             }
+
+            var typed = request.PropertyTypes.Convert(key, value);
+            if (typed.TypeName is not null)
+            {
+                payload[ODataDynamicPropertyTypes.AnnotationName(key)] = typed.TypeName;
+            }
+
+            payload[key] = typed.Value;
         }
     }
 

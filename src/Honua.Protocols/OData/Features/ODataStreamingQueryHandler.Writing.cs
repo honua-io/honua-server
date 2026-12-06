@@ -39,6 +39,7 @@ internal sealed partial class ODataStreamingQueryHandler
         public bool IncludeContext { get; init; }
         public ImmutableArray<ODataComputeExpression> ComputeExpressions { get; init; }
         public required IGeometryService GeometryService { get; init; }
+        public required ODataDynamicPropertyTypes PropertyTypes { get; init; }
     }
 
     private readonly record struct StreamedPageSummary
@@ -111,6 +112,7 @@ internal sealed partial class ODataStreamingQueryHandler
             HiddenFields = request.HiddenFields,
             ComputeExpressions = request.ComputeExpressions,
             GeometryService = request.GeometryService,
+            PropertyTypes = request.PropertyTypes,
             CancellationToken = cancellationToken
         };
         var streamedCount = 0;

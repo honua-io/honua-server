@@ -73,6 +73,15 @@ typed 410 recovery. Obtain an explicit new tracked baseline after 410; the serve
 never silently rebases. Creation-time validation tolerates five minutes of node
 clock skew, while PostgreSQL enforces receipt expiry.
 
+## Attribute types
+
+Layer fields are dynamic properties of the open `Feature` type. Fields whose type JSON cannot
+carry on its own are annotated, per OData JSON format §4.5.3: `date` fields with
+`<field>@odata.type: "#Date"` (`2026-01-31`), timestamps with `"#DateTimeOffset"` (a value
+stored without a zone is UTC and always carries an explicit offset), `numeric`/decimal fields
+with `"#Decimal"` (every digit kept) and big integers with `"#Int64"`. Responses requested with
+`odata.metadata=none` omit the annotations.
+
 ## Server-driven paging
 
 The server applies a page-size cap so a single request never tries to materialize an
