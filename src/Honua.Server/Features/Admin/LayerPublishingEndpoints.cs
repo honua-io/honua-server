@@ -878,7 +878,7 @@ internal static class LayerPublishingEndpoints
         return TypedResults.Conflict(ApiResponse<object>.Failure(LayerPublishingConcurrencyMessage));
     }
 
-    private static async Task<Guid> ResolveConnectionIdAsync(string id, HttpContext context)
+    internal static async Task<Guid> ResolveConnectionIdAsync(string id, HttpContext context)
     {
         if (Guid.TryParse(id, out var parsedId))
         {

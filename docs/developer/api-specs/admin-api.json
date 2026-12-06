@@ -1954,6 +1954,141 @@
         }
       }
     },
+    "/connections/{id}/layers/{storageLayerId}": {
+      "delete": {
+        "tags": [
+          "Layers"
+        ],
+        "summary": "Delete Layer",
+        "description": "Deletes a published layer from every service that publishes it: its catalog entries, its served feature rows, replicas and scheduled exports tied to it, and its cached responses. The source table and the connection are never changed. Refused with 409 while a map, app or relationship still references the layer.",
+        "operationId": "deleteLayer",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Connection identifier or name",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "storageLayerId",
+            "in": "path",
+            "required": true,
+            "description": "Internal storage layer identifier.",
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Deleted. data lists what was removed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponseLayerDeletionResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "A map, app or relationship still references what would be deleted. data.references names each one; remove those references first. Also returned when the catalog changed concurrently.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponseLayerDeletionConflict"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        }
+      }
+    },
+    "/connections/{id}/services/{serviceName}": {
+      "delete": {
+        "tags": [
+          "Layers"
+        ],
+        "summary": "Delete Service",
+        "description": "Deletes a service and the layers only it publishes, as Delete Layer does; a layer the service shares with another service is unlinked and keeps serving there. The service name is released. Refused with 409 while a map, app or relationship still references one of its layers.",
+        "operationId": "deleteService",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Connection identifier or name",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "serviceName",
+            "in": "path",
+            "required": true,
+            "description": "Service name.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Deleted. data lists what was removed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponseLayerDeletionResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "A map, app or relationship still references what would be deleted. data.references names each one; remove those references first. Also returned when the catalog changed concurrently.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponseLayerDeletionConflict"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        }
+      }
+    },
     "/limits/raster": {
       "get": {
         "tags": [
@@ -31172,6 +31307,142 @@
           },
           "data": {
             "$ref": "#/components/schemas/KeyRotationResult"
+          },
+          "message": {
+            "type": "string"
+          },
+          "timestamp": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "LayerDeletionResult": {
+        "type": "object",
+        "required": [
+          "deletedStorageLayerIds",
+          "unlinkedStorageLayerIds",
+          "serviceNames",
+          "deletedFeatureRows",
+          "deletedReplicaIds",
+          "deletedExportIds"
+        ],
+        "properties": {
+          "deletedStorageLayerIds": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32"
+            },
+            "description": "Layers removed from the catalog and the served store."
+          },
+          "unlinkedStorageLayerIds": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32"
+            },
+            "description": "Layers a deleted service shared with another service; they keep serving there."
+          },
+          "serviceNames": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Services the deleted layers were published in."
+          },
+          "deletedServiceName": {
+            "type": "string",
+            "description": "The deleted service, for a service delete."
+          },
+          "deletedFeatureRows": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Served feature rows removed."
+          },
+          "deletedReplicaIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Replicas removed with the layers."
+          },
+          "deletedExportIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Scheduled export definitions removed with the layers."
+          },
+          "unpublishedExportIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Exports of the deleted layers that are no longer served. Their Versions are kept."
+          }
+        }
+      },
+      "ApiResponseLayerDeletionResult": {
+        "type": "object",
+        "properties": {
+          "success": {
+            "type": "boolean"
+          },
+          "data": {
+            "$ref": "#/components/schemas/LayerDeletionResult"
+          },
+          "message": {
+            "type": "string"
+          },
+          "timestamp": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "LayerReference": {
+        "type": "object",
+        "required": [
+          "kind",
+          "id",
+          "name"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "relationship, or the Studio item family (map, app, dashboard, ...)."
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "LayerDeletionConflict": {
+        "type": "object",
+        "required": [
+          "references"
+        ],
+        "properties": {
+          "references": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LayerReference"
+            }
+          }
+        }
+      },
+      "ApiResponseLayerDeletionConflict": {
+        "type": "object",
+        "properties": {
+          "success": {
+            "type": "boolean"
+          },
+          "data": {
+            "$ref": "#/components/schemas/LayerDeletionConflict"
           },
           "message": {
             "type": "string"
