@@ -796,8 +796,7 @@ internal static partial class ImportEndpoints
             // Re-importing into a table that is already published leaves the canonical
             // `honua.features` snapshot — and the MVT/tiles built from it — stale, while the
             // feature-query paths read the live source. Rebuild the snapshot so tiles stay
-            // consistent with the freshly imported data. Best-effort:
-            // a refresh failure must not fail the import that already succeeded.
+            // consistent with the freshly imported data.
             if (importResult.Success)
             {
                 var snapshotSchema = string.IsNullOrWhiteSpace(importResult.Schema)
@@ -806,11 +805,10 @@ internal static partial class ImportEndpoints
                 var snapshotTable = string.IsNullOrWhiteSpace(importResult.PhysicalTableName)
                     ? ResolvePhysicalImportedTableName(importRequest.TableName)
                     : importResult.PhysicalTableName;
-                await TryRefreshPublishedSnapshotAsync(
-                    context,
-                    snapshotSchema,
-                    snapshotTable,
-                    CancellationToken.None);
+                if (!await RefreshPublishedSnapshotAsync(context, snapshotSchema, snapshotTable, CancellationToken.None))
+                {
+                    importResult = ImportFailureCodes.WithPublishedLayerNotRefreshed(importResult);
+                }
             }
 
             IResult syncResult = importResult.Success
@@ -869,48 +867,18 @@ internal static partial class ImportEndpoints
         }
     }
 
-    private static async Task TryRefreshPublishedSnapshotAsync(
+    // False when a layer published from the table could not be refreshed and still serves the previous rows.
+    private static Task<bool> RefreshPublishedSnapshotAsync(
         HttpContext context,
         string? targetSchema,
         string tableName,
         CancellationToken cancellationToken)
     {
-        var publishingService = context.RequestServices.GetService<ILayerPublishingService>();
-        var connectionProvider = context.RequestServices.GetService<IDatabaseConnectionProvider>();
-        if (publishingService == null || connectionProvider == null)
-        {
-            return;
-        }
-
-        try
-        {
-            var connectionString = connectionProvider.GetConnectionString();
-            var refreshed = await publishingService
-                .RefreshMaterializedFeaturesForSourceTableAsync(
-                    connectionString,
-                    targetSchema,
-                    tableName,
-                    cancellationToken)
-                .ConfigureAwait(false);
-
-            if (refreshed.Count > 0)
-            {
-                var logger = context.RequestServices.GetRequiredService<ILogger<ImportEndpointsLog>>();
-                Log.SnapshotRefreshed(logger, tableName, refreshed.Count);
-            }
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            throw;
-        }
-        // Intentionally generic: this is a best-effort snapshot refresh (see method summary);
-        // the import itself already succeeded, so a refresh failure is logged and swallowed
-        // rather than failing the response.
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
-            var logger = context.RequestServices.GetRequiredService<ILogger<ImportEndpointsLog>>();
-            Log.SnapshotRefreshFailed(logger, tableName, ex);
-        }
+        var logger = context.RequestServices.GetRequiredService<ILogger<ImportEndpointsLog>>();
+        return ImportedSnapshotRefresher.RefreshAsync(
+            new(context.RequestServices, exception => Log.SnapshotRefreshFailed(logger, tableName, exception)),
+            new ImportedSnapshotRefresher.ImportedTable(targetSchema, tableName),
+            cancellationToken);
     }
 
     private static async Task<CloudUploadStageResult> UploadStagedFileToCloudAsync(
@@ -1750,11 +1718,8 @@ internal static partial class ImportEndpoints
         [LoggerMessage(EventId = 3304, Level = LogLevel.Warning, Message = "Cloud upload failed for import file {FileName}: {FailureReason}")]
         public static partial void CloudUploadFailed(ILogger logger, string fileName, string failureReason);
 
-        [LoggerMessage(EventId = 3305, Level = LogLevel.Warning, Message = "Failed to rebuild published feature snapshot after importing table {TableName}")]
+        [LoggerMessage(EventId = 3305, Level = LogLevel.Error, Message = "Failed to rebuild published feature snapshot after importing table {TableName}")]
         public static partial void SnapshotRefreshFailed(ILogger logger, string tableName, Exception exception);
-
-        [LoggerMessage(EventId = 3306, Level = LogLevel.Information, Message = "Rebuilt published feature snapshot for {LayerCount} layer(s) after importing table {TableName}")]
-        public static partial void SnapshotRefreshed(ILogger logger, string tableName, int layerCount);
 
         [LoggerMessage(EventId = 3308, Level = LogLevel.Warning, Message = "Coordinate-system catalog lookup failed")]
         public static partial void CoordinateSystemCatalogFailed(ILogger logger, Exception exception);

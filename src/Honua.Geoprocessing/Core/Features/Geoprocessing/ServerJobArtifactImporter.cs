@@ -238,14 +238,14 @@ internal static partial class ServerJobArtifactImporter
     }
 
     // A replayed import refreshes too, so a refresh that failed after the first commit is retried.
-    private static Task RefreshPublishedLayersAsync(
+    private static async Task RefreshPublishedLayersAsync(
         ServerJobArtifactImportReceipt receipt, IServiceProvider services, CancellationToken cancellationToken)
     {
         var logger = services.GetService<ILoggerFactory>()?.CreateLogger(typeof(ServerJobArtifactImporter)) ?? NullLogger.Instance;
-        return ImportedSnapshotRefresher.RefreshAsync(
+        await ImportedSnapshotRefresher.RefreshAsync(
             new(services, exception => ServerJobArtifactImporterLog.PublishedLayersNotRefreshed(logger, exception, receipt.Schema, receipt.PhysicalTable)),
             new ImportedSnapshotRefresher.ImportedTable(receipt.Schema, receipt.PhysicalTable),
-            cancellationToken);
+            cancellationToken).ConfigureAwait(false);
     }
 
     internal static async Task<ServerJobArtifactImportDiscardReceipt> DiscardAsync(

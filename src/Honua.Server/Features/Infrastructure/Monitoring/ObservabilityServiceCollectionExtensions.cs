@@ -35,6 +35,8 @@ internal static class ObservabilityServiceCollectionExtensions
         services.AddSingleton<OutputCacheInvalidationService>();
         services.AddSingleton<IQueryResponseCacheInvalidator>(sp =>
             sp.GetRequiredService<OutputCacheInvalidationService>());
+        services.AddSingleton<IEditedLayerCacheInvalidator>(sp =>
+            sp.GetRequiredService<OutputCacheInvalidationService>());
         services.AddETags();
         services.TryAddSingleton<ISystemMetricsCollector, SystemMetricsCollector>();
         services.AddPerformanceMonitoring();
