@@ -32,12 +32,14 @@ internal sealed class GeoPackageRows(int geometryOrdinal, int? layerSrid)
         public static Cell Of(object? value) => new(value, null);
     }
 
+    private readonly record struct GeometryCell(NtsGeometry? Geometry, string? Problem);
+
     public IFeature Read(SqliteDataReader reader, int rowIndex)
     {
-        if (!TryReadGeometry(reader, out var geometry))
+        var geometry = ReadGeometry(reader);
+        if (geometry.Problem is not null)
         {
-            var column = ImportMessageText.Excerpt(reader.GetName(geometryOrdinal), MaxQuotedValueLength);
-            return new UnreadableSourceFeature(rowIndex, $"column '{column}' does not hold a readable GeoPackage geometry blob");
+            return new UnreadableSourceFeature(rowIndex, geometry.Problem);
         }
 
         var attributes = new AttributesTable();
@@ -57,24 +59,25 @@ internal sealed class GeoPackageRows(int geometryOrdinal, int? layerSrid)
             attributes.Add(reader.GetName(ordinal), cell.Value);
         }
 
-        return new Feature(geometry, attributes);
+        return new Feature(geometry.Geometry, attributes);
     }
 
-    private bool TryReadGeometry(SqliteDataReader reader, out NtsGeometry? geometry)
+    private GeometryCell ReadGeometry(SqliteDataReader reader)
     {
-        geometry = null;
         if (reader.IsDBNull(geometryOrdinal))
         {
-            return true;
+            return new GeometryCell(null, null);
         }
 
+        NtsGeometry? geometry;
         try
         {
             geometry = _geometryReader.Read(reader.GetFieldValue<byte[]>(geometryOrdinal));
         }
         catch (Exception exception) when (exception is not (OutOfMemoryException or OperationCanceledException))
         {
-            return false;
+            var column = ImportMessageText.Excerpt(reader.GetName(geometryOrdinal), MaxQuotedValueLength);
+            return new GeometryCell(null, $"column '{column}' does not hold a readable GeoPackage geometry blob");
         }
 
         if (geometry is not null)
@@ -84,7 +87,7 @@ internal sealed class GeoPackageRows(int geometryOrdinal, int? layerSrid)
             geometry.SRID = layerSrid ?? 0;
         }
 
-        return true;
+        return new GeometryCell(geometry, null);
     }
 
     private static Cell ReadCell(SqliteDataReader reader, int ordinal)
