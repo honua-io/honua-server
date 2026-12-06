@@ -115,22 +115,27 @@ public sealed class AdminLayerLegacyFieldConfigurationTests
     public async Task ApplyFields_FirstSaveOfV1ProjectedGraph_CarriesStoredFieldSettings()
     {
         var store = new RecordingGraphStore(LegacySnapshot(layerIndex: 4)) { HasPersistedGraph = false };
-        var hiddenNotes = new LayerFieldConfiguration("notes", Alias: "Notes", Domain: null, Hidden: true);
         var fields = new RecordingFieldStore(store)
         {
-            Existing = [new LayerFieldConfiguration("name", Alias: null, Domain: null, Hidden: false), hiddenNotes],
+            Existing =
+            [
+                new LayerFieldConfiguration("name", Alias: "Parcel name", Domain: null, Hidden: true),
+                new LayerFieldConfiguration("notes", Alias: "Notes", Domain: null, Hidden: false),
+            ],
         };
 
         await AdminLayerFieldConfigurationEndpoints.ApplyUpdatedFieldConfigurationsAsync(
             store,
             fields,
             4,
-            [new LayerFieldConfigurationUpdate("name", "Display name", null, null)],
+            [new LayerFieldConfigurationUpdate("notes", "Field notes", null, null)],
             CancellationToken.None);
 
         var saved = store.LastSaved!.Resources.Single().SchemaFields;
-        saved.Single(field => field.Name == "name").Alias.Should().Be("Display name");
-        saved.Single(field => field.Name == "notes").Hidden.Should().BeTrue();
+        saved.Single(field => field.Name == "notes").Alias.Should().Be("Field notes");
+        var name = saved.Single(field => field.Name == "name");
+        name.Alias.Should().Be("Parcel name");
+        name.Hidden.Should().BeTrue();
     }
 
     [UnitTest]
