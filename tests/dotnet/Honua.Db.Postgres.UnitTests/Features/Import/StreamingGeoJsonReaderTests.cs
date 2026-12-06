@@ -284,6 +284,7 @@ public sealed class StreamingGeoJsonReaderTests
     [InlineData("""[null,{"type":"Feature","geometry":{"type":"Point","coordinates":[1,2]},"properties":{}}]""")]
     [InlineData("""{"type":"FeatureCollection","features":[7,{"type":"Feature","geometry":{"type":"Point","coordinates":[1,2]},"properties":{}}]}""")]
     [InlineData("""{"features":[{"type":"Feature","geometry":{"type":"Point","coordinates":[1,2]},"properties":{}}],"type":"Feature","geometry":{"type":"Point","coordinates":[3,4]}}""")]
+    [InlineData("""{"features":[{"type":"Feature","geometry":{"type":"Point","coordinates":[1,2]},"properties":{}}],"features":null,"type":"Feature","geometry":{"type":"Point","coordinates":[3,4]}}""")]
     [Trait("Category", "Unit")]
     [Trait("Tier", "Fast")]
     public async Task ValidateAsync_EntryTheReaderCannotPlaceAsARow_RefusesTheWholeFile(string json)
@@ -293,6 +294,21 @@ public sealed class StreamingGeoJsonReaderTests
         var result = await new StreamingGeoJsonReader().ValidateAsync(stream);
 
         result.IsValid.Should().BeFalse();
+        result.Issues.Should().Contain(issue =>
+            issue.Severity == ImportValidationSeverity.Error && issue.FeatureIndex == null);
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    [Trait("Tier", "Fast")]
+    public async Task ValidateAsync_NonObjectEntryAfterTheErrorCap_StillRefusesTheWholeFile()
+    {
+        var badFeatures = string.Join(',', Enumerable.Repeat("""{"type":"Feature","properties":{}}""", 150));
+        var json = """{"type":"FeatureCollection","features":[""" + badFeatures + ",null]}";
+        await using var stream = new MemoryStream(Encoding.UTF8.GetBytes(json));
+
+        var result = await new StreamingGeoJsonReader().ValidateAsync(stream);
+
         result.Issues.Should().Contain(issue =>
             issue.Severity == ImportValidationSeverity.Error && issue.FeatureIndex == null);
     }

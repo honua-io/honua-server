@@ -292,7 +292,16 @@ internal sealed partial class StreamingGeoJsonReader
                 if (read == 0) break;
             }
 
-            if (IsSingleObject(validation.RootShape) && validation.HasFeaturesArray)
+            // The streaming reader reads only objects as features and stops at the first features array, so
+            // either case refuses the file rather than one row.
+            if (validation.HasNonObjectEntry)
+            {
+                validation.Issues.Add(ImportValidationIssue.Create(
+                    ImportValidationErrorCodes.InvalidGeoJson,
+                    "Every entry of the GeoJSON features array must be a Feature object.", field: "features"));
+            }
+
+            if (IsSingleObject(validation.RootShape) && validation.SawFeaturesArray)
             {
                 validation.Issues.Add(ImportValidationIssue.Create(
                     ImportValidationErrorCodes.InvalidGeoJson,
@@ -364,6 +373,8 @@ internal sealed partial class StreamingGeoJsonReader
         public int FeatureCount { get; set; }
         public bool IsFeatureCollection { get; set; }
         public bool IsFeatureArray { get; set; }
+        public bool HasNonObjectEntry { get; set; }
+        public bool SawFeaturesArray { get; set; }
         public GeoJsonRootShape RootShape { get; set; } = GeoJsonRootShape.Unrecognized;
         public int FeatureDepth { get; set; } = 2;
         public bool HasFeaturesArray { get; set; }
@@ -398,8 +409,9 @@ internal sealed partial class StreamingGeoJsonReader
                     if (_limits.MaxFeaturesPerFile <= 0 || validation.FeatureCount < _limits.MaxFeaturesPerFile)
                     {
                         validation.FeatureCount++;
+                        validation.HasNonObjectEntry |= feature.RootElement.ValueKind != JsonValueKind.Object;
                         if (validation.ErrorCount < MaxValidationIssues)
-                            validation.Add(ValidateEntry(feature.RootElement, validation.FeatureCount), MaxValidationIssues);
+                            validation.Add(ValidateFeature(feature.RootElement, validation.FeatureCount), MaxValidationIssues);
                     }
                 }
             }
@@ -421,6 +433,7 @@ internal sealed partial class StreamingGeoJsonReader
                     if (validation.RootProperty == "features")
                     {
                         validation.HasFeaturesArray = reader.TokenType == JsonTokenType.StartArray;
+                        validation.SawFeaturesArray |= validation.HasFeaturesArray;
                         validation.InFeaturesArray = validation.HasFeaturesArray;
                     }
                     if (reader.TokenType == JsonTokenType.EndArray) validation.InFeaturesArray = false;

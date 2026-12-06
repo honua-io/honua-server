@@ -18,13 +18,6 @@ internal sealed partial class StreamingGeoJsonReader
         public ImportValidationIssue? NullGeometry { get; init; }
     }
 
-    // The streaming reader reads only objects as features, so any other entry refuses the file rather than one row.
-    private List<ImportValidationIssue> ValidateEntry(JsonElement entry, int featureIndex)
-        => entry.ValueKind == JsonValueKind.Object
-            ? ValidateFeature(entry, featureIndex)
-            : [ImportValidationIssue.Create(ImportValidationErrorCodes.InvalidGeoJson,
-                "Every entry of the GeoJSON features array must be a Feature object.", field: "features")];
-
     private List<ImportValidationIssue> ValidateFeature(JsonElement root, int featureIndex)
     {
         var check = CheckFeature(root, featureIndex);
