@@ -103,10 +103,10 @@ public sealed class OgcProcessesExecutionProofTests
         // A non-origin center detects dropped or swapped coordinates. The planar
         // buffer radius is 25.5 input-CRS units; the oracle uses circle geometry,
         // never the production Buffer method or a captured output snapshot.
-        var point = new Point(100, 200) { SRID = 3857 };
+        var point = new Point(100, 200) { SRID = 32610 };
         var wkb = Convert.ToBase64String(new WKBWriter().Write(point));
         var selection = selectValue ? """, "outputs":{"outputFeatureLayer":{"transmissionMode":"value"}}""" : "";
-        var body = "{\"inputs\":{\"wkb\":\"" + wkb + "\",\"srid\":3857,\"distance\":25.5}" + selection + "}";
+        var body = "{\"inputs\":{\"wkb\":\"" + wkb + "\",\"srid\":32610,\"distance\":25.5}" + selection + "}";
         using var results = await SubmitAndGetResults(client, "geometry.buffer", body);
         var output = results.RootElement.GetProperty("outputFeatureLayer");
         output.TryGetProperty("href", out _).Should().BeFalse();
@@ -114,7 +114,7 @@ public sealed class OgcProcessesExecutionProofTests
         feature.GetProperty("type").GetString().Should().Be("Feature");
         var properties = feature.GetProperty("properties");
         properties.GetProperty("processId").GetString().Should().Be("geometry.buffer");
-        properties.GetProperty("inputSrid").GetInt32().Should().Be(3857);
+        properties.GetProperty("inputSrid").GetInt32().Should().Be(32610);
         properties.GetProperty("bufferDistance").GetDouble().Should().Be(25.5);
         var geometry = new GeoJsonReader().Read<Geometry>(feature.GetProperty("geometry").GetRawText());
         geometry.Should().BeOfType<Polygon>();
