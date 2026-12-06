@@ -677,7 +677,8 @@ public partial class StreamingImportTests : IAsyncLifetime
             FileName = "test.gpx"
         };
         content.Add(fileContent);
-        content.Add(new StringContent("gpx_track_table"), "TableName");
+        using var tableName = new StringContent("gpx_track_table");
+        content.Add(tableName, "TableName");
         content.AddLoadMode("Replace");
 
         // Act
