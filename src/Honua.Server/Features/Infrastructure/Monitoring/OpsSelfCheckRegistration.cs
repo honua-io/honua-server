@@ -5,6 +5,7 @@ using Honua.ControlPlane;
 using Honua.ControlPlane.Security;
 using Honua.Core.Features.Alerts.Abstractions;
 using Honua.Core.Features.Alerts.Domain;
+using Honua.FileStorage;
 using Honua.Infrastructure.Authentication;
 using Honua.Server.Features.Infrastructure.Configuration;
 using Microsoft.Extensions.Options;
@@ -23,6 +24,7 @@ internal static class OpsSelfCheckRegistration
             OpsSelfCheckEnvironment.ReadVersion())
         {
             AlertSubscription = OpsNoticesUseOnlyTheAlertTopic(sp) ? sp.GetService<IAlertSubscriptionHealthReader>() : null,
+            ObjectStorage = sp.GetService<ObjectStorageGeoprocessingOutputStoreHealthCheck>(),
         });
         services.AddSingleton<IOpsSelfCheckSource>(sp => new OpsSelfCheckSource(
             sp.GetRequiredService<IHttpClientFactory>(),

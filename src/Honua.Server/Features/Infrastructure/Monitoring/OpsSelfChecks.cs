@@ -21,6 +21,10 @@ internal interface IOpsSelfCheckSource
     bool MonitorsAlertSubscription { get; }
 
     Task<AlertSubscriptionHealth?> ReadAlertSubscriptionAsync(CancellationToken cancellationToken);
+
+    bool MonitorsObjectStorage { get; }
+
+    Task<bool> ReadObjectStorageReachableAsync(CancellationToken cancellationToken);
 }
 
 internal sealed record OpsIdentityProviderHealth(Guid ProviderId, bool IsReachable);
@@ -36,6 +40,7 @@ internal sealed partial class OpsSelfChecks(TimeProvider clock, IOpsSelfCheckSou
     internal const string ReleaseRule = "honua-release-available";
     internal const string AlertSubscriptionRule = "ops-alert-subscription-unconfirmed";
     internal const string CollectionRule = "self-check-unavailable";
+    internal const string ObjectStorageRule = "object-storage-unreachable";
     private const string AlertSubscriptionComponent = "alert-subscription";
 
     private readonly SemaphoreSlim _gate = new(1, 1);
@@ -46,6 +51,7 @@ internal sealed partial class OpsSelfChecks(TimeProvider clock, IOpsSelfCheckSou
     private DateTimeOffset? _providersReadAt;
     private DateTimeOffset? _releaseReadAt;
     private DateTimeOffset? _subscriptionReadAt;
+    private DateTimeOffset? _objectStorageReadAt;
     // A failed feed read retries after five minutes, doubling to hourly, instead of leaving its warning up for a day;
     // the cap keeps several replicas inside the feed's unauthenticated hourly quota.
     private TimeSpan _releaseInterval = ReleaseInterval;
@@ -58,6 +64,7 @@ internal sealed partial class OpsSelfChecks(TimeProvider clock, IOpsSelfCheckSou
     private OpsSelfCheckEvaluation _providerSample = new([], []);
     private OpsSelfCheckEvaluation _releaseSample = new([], []);
     private OpsSelfCheckEvaluation _subscriptionSample = new([], []);
+    private OpsSelfCheckEvaluation _objectStorageSample = new([], []);
 
     public async Task<IReadOnlyList<OpsFinding>> EvaluateAsync(CancellationToken cancellationToken = default)
         => (await EvaluateWithEvidenceAsync(cancellationToken).ConfigureAwait(false)).Findings;
@@ -89,9 +96,13 @@ internal sealed partial class OpsSelfChecks(TimeProvider clock, IOpsSelfCheckSou
                 _subscriptionSample = await SampleAlertSubscriptionAsync(now, cancellationToken).ConfigureAwait(false);
                 _subscriptionReadAt = now;
             }
-            return new(
-                [.. _providerSample.Findings, .. _releaseSample.Findings, .. _keySample.Findings, .. _subscriptionSample.Findings],
-                [.. _providerSample.Sources, .. _releaseSample.Sources, .. _keySample.Sources, .. _subscriptionSample.Sources]);
+            if (source.MonitorsObjectStorage && (_objectStorageReadAt is null || now - _objectStorageReadAt >= TimeSpan.FromMinutes(1)))
+            {
+                (_objectStorageSample, _) = await CollectAsync(new(ReadObjectStorageAsync, "object-storage", TimeSpan.FromMinutes(1)), now, cancellationToken).ConfigureAwait(false);
+                _objectStorageReadAt = now;
+            }
+            OpsSelfCheckEvaluation[] samples = [_providerSample, _releaseSample, _keySample, _subscriptionSample, _objectStorageSample];
+            return new([.. samples.SelectMany(sample => sample.Findings)], [.. samples.SelectMany(sample => sample.Sources)]);
         }
         finally
         {
@@ -152,6 +163,17 @@ internal sealed partial class OpsSelfChecks(TimeProvider clock, IOpsSelfCheckSou
         return [CreateFinding(new(ManagedKeyRule, new() { WorkloadId = "data-protection-key-ring" }, now), new(
             OpsFindingSeverity.Critical, "Honua cannot access the key-ring wrapping key",
             "Check the managed key service and restore this deployment's access to its retained wrapping key."))];
+    }
+
+    private async Task<IReadOnlyList<OpsFinding>> ReadObjectStorageAsync(DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        if (await source.ReadObjectStorageReachableAsync(cancellationToken).ConfigureAwait(false))
+        {
+            return [];
+        }
+        return [CreateFinding(new(ObjectStorageRule, new() { WorkloadId = "output-object-store" }, now), new(
+            OpsFindingSeverity.Critical, "Honua cannot reach its object storage",
+            "Exports, analysis results and large imports that write to object storage will fail. Check that the bucket exists and that the server's role can still list and write it."))];
     }
 
     private async Task<IReadOnlyList<OpsFinding>> ReadProvidersAsync(DateTimeOffset now, CancellationToken cancellationToken)

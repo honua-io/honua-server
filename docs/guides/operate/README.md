@@ -140,13 +140,14 @@ Current rung by concern:
 | Ops health history and cluster aggregation | L0 | `GET /api/v1/admin/observability/ops-health/history` stores bounded rollups for reconnect gap-fill and trend views. |
 | Alert dispatch dead letters | L2 | The `alert-dispatch-backlog` rule proposes `alerts.redrive_dead_letters` for human approval. Delivered notifications cannot be undone, so redrive is ineligible for Tier 1 even with a saved `AutoApply` policy. |
 | Alert channel pause/resume | L2 | Privacy-safe per-channel backlog health identifies a failing channel and offers a scoped `alerts.pause_channel` proposal. Pause remains approval-gated and non-auto-safe because it suppresses delivery; healthy channels continue dispatching. |
-| Database bounded-admission pressure | L2 where supported | The Postgres runtime-tunable admission gate can be lowered through a proposed `db.tune_bounded_admission` action when headroom exists. |
+| Database bounded-admission pressure | L1 | Pressure read from the admission gate itself is measured against the limit, so no tune is offered; check database capacity and slow queries. A `db.tune_bounded_admission` action lowers one server task's target for 15 minutes, then the configured limit applies again. |
 | Deploy stuck in manual intervention | L2 when a prior revision is known | The finding can propose a rollback Deploy operation only when the previous revision is recorded. |
 | Platform release runtime divergence | L2 | The finding proposes a Deploy operation to the declared artifact. Compose uses live readback, including targets pinned to that declared artifact; other backends use the recorded revision for unpinned targets. |
 | Managed Compose service down or unready | L2 | `managed-compose-service-unhealthy` proposes a bounded `compose.restart_service` for the configured service after separate-principal approval and verifies readiness. |
 | Platform release config skew | L1 | Explicit config pins cannot be cleared by runtime action; change configuration and redeploy. |
 | Key-ring access | L1 | `key-ring-unavailable` reports a failed wrap and unwrap probe against the configured key service. |
 | Sign-in provider discovery | L1 | `idp-unreachable` reports an enabled provider whose public HTTPS discovery document cannot be read or has a mismatched issuer. |
+| Object storage access | L1 | `object-storage-unreachable` reports, once a minute, that the server cannot list the object storage it writes exports and analysis results to. The next successful probe clears it. |
 | Available Honua release | L1 | `honua-release-available` links to public release notes. Upgrades require human approval. |
 | Pending contract migrations | L1 | Contracting is operator-sequenced. It must not be auto-applied. |
 | GP queue depth | L1 | The finding points at the scale concern; no safe automatic scale action ships in this slice. |
