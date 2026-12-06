@@ -538,7 +538,7 @@ internal sealed partial class Wfs20Handler
         var queryResults = new List<(LayerQueryPlan Plan, ImmutableArray<Feature> Features)>(planSet.Plans.Length);
         foreach (var plan in planSet.Plans)
         {
-            var result = await ReaderFor(plan).QueryAsync(plan.Descriptor.StorageLayerId, plan.Query, cancellationToken)
+            var result = await ReaderFor(plan).QueryAsync(plan.Descriptor.StorageLayerId, plan.GmlQuery, cancellationToken)
                 .ConfigureAwait(false);
             queryResults.Add((plan, result.Items));
         }
