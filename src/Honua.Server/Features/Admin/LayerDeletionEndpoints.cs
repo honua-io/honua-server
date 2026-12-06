@@ -11,6 +11,7 @@ using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Security.Abstractions;
 using Honua.Core.Features.Studio.Abstractions;
+using Honua.Db.Postgres.Features.Attachments;
 using Honua.Infrastructure.Middleware;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Models;
@@ -106,8 +107,27 @@ internal static partial class LayerDeletionEndpoints
             context.RequestAborted).ConfigureAwait(false);
     }
 
-    // The delete has committed: cache, notification and audit failures are logged, never returned.
+    // The delete has committed, so cleanup runs to the end even if the caller disconnects.
+    // Cache, notification, export, attachment and audit failures are logged, never returned.
     private static async Task<LayerDeletionResult> AfterCommitAsync(
+        LayerDeletionResult result,
+        HttpContext context,
+        ILogger<LayerDeletionEndpointsLog> logger)
+    {
+        await EvictCachesAsync(result, context, logger).ConfigureAwait(false);
+        await LayerPublishCatalogNotifications.BroadcastAsync(
+                context.RequestServices, exception => LayerDeletionLog.NotificationFailed(logger, exception))
+            .ConfigureAwait(false);
+        result = result with
+        {
+            UnpublishedExportIds = await UnpublishExportsAsync(result, context, logger).ConfigureAwait(false)
+        };
+        await DeleteAttachmentsAsync(result, context, logger).ConfigureAwait(false);
+        await RecordAuditAsync(result, context, logger).ConfigureAwait(false);
+        return result;
+    }
+
+    private static async Task EvictCachesAsync(
         LayerDeletionResult result,
         HttpContext context,
         ILogger<LayerDeletionEndpointsLog> logger)
@@ -119,24 +139,35 @@ internal static partial class LayerDeletionEndpoints
             try
             {
                 await ServiceCatalogCacheEviction.EvictAsync(
-                        context.RequestServices, new ServiceCatalogChange(serviceName, layerIds), context.RequestAborted)
+                        context.RequestServices, new ServiceCatalogChange(serviceName, layerIds), CancellationToken.None)
                     .ConfigureAwait(false);
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex) when (ex is not OutOfMemoryException)
             {
                 LayerDeletionLog.CacheEvictionFailed(logger, serviceName, ex);
             }
         }
+    }
 
-        await LayerPublishCatalogNotifications.BroadcastAsync(
-                context.RequestServices, exception => LayerDeletionLog.NotificationFailed(logger, exception))
-            .ConfigureAwait(false);
-        result = result with
+    private static async Task DeleteAttachmentsAsync(
+        LayerDeletionResult result,
+        HttpContext context,
+        ILogger<LayerDeletionEndpointsLog> logger)
+    {
+        if (context.RequestServices.GetService<IFeatureAttachmentCleanup>() is not PostgresAttachmentStore attachments)
         {
-            UnpublishedExportIds = await UnpublishExportsAsync(result, context, logger).ConfigureAwait(false)
-        };
-        await RecordAuditAsync(result, context, logger).ConfigureAwait(false);
-        return result;
+            return;
+        }
+
+        try
+        {
+            await attachments.DeleteLayerAttachmentsAsync(result.DeletedStorageLayerIds, CancellationToken.None)
+                .ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            LayerDeletionLog.AttachmentCleanupFailed(logger, ex);
+        }
     }
 
     private static async Task<IReadOnlyList<string>> UnpublishExportsAsync(
@@ -151,10 +182,10 @@ internal static partial class LayerDeletionEndpoints
 
         try
         {
-            return await exports.UnpublishDeletedSourcesAsync(result.DeletedExportSources, context.RequestAborted)
+            return await exports.UnpublishDeletedSourcesAsync(result.DeletedExportSources, CancellationToken.None)
                 .ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             LayerDeletionLog.ExportUnpublishFailed(logger, ex);
             return [];
@@ -184,9 +215,9 @@ internal static partial class LayerDeletionEndpoints
         try
         {
             await context.RequestServices.GetRequiredService<IAuditLog>()
-                .RecordAsync(auditEvent, context.RequestAborted).ConfigureAwait(false);
+                .RecordAsync(auditEvent, CancellationToken.None).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             LayerDeletionLog.AuditFailed(logger, ex);
         }
@@ -243,5 +274,8 @@ internal static partial class LayerDeletionEndpoints
 
         [LoggerMessage(EventId = 9665, Level = LogLevel.Warning, Message = "Layer deleted but unpublishing its Exports failed")]
         public static partial void ExportUnpublishFailed(ILogger logger, Exception exception);
+
+        [LoggerMessage(EventId = 9666, Level = LogLevel.Warning, Message = "Layer deleted but removing its attachments failed")]
+        public static partial void AttachmentCleanupFailed(ILogger logger, Exception exception);
     }
 }
