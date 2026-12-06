@@ -113,9 +113,7 @@ internal static class FolderMutationService
         var services = execution.Services;
         var tenant = services.GetService<ITenantContext>()?.TenantId;
         var mutation = execution.Command.Apply(snapshot.Graph, save.FolderTenant);
-        if (save.SealedServiceIds is { } sealedServiceIds &&
-            !mutation.AffectedServices(snapshot.Graph).Select(service => service.Metadata.Id).Order(StringComparer.Ordinal)
-                .SequenceEqual(sealedServiceIds, StringComparer.Ordinal))
+        if (!AffectsOnlySealedServices(save, mutation))
             return new(null, null, new FolderExecutionFailure.Mutation(FolderMutationFailure.RequesterAuthorizationChanged));
         var authorization = await FolderServiceAuthorization.EvaluateAsync(new FolderAuthorizationContext
         {
@@ -148,6 +146,11 @@ internal static class FolderMutationService
         AuditMutation(execution, saved);
         return new(saved, mutation, null) { Authorization = authorization, Namespace = execution.Namespace };
     }
+
+    private static bool AffectsOnlySealedServices(FolderSaveAttempt save, FolderMutation mutation)
+        => save.SealedServiceIds is not { } sealedServiceIds ||
+            mutation.AffectedServices(save.Snapshot.Graph).Select(service => service.Metadata.Id).Order(StringComparer.Ordinal)
+                .SequenceEqual(sealedServiceIds, StringComparer.Ordinal);
 
     internal static async Task<FolderExecutionFailure?> AuthorizeObservationAsync(
         FolderMutationExecution execution, MetadataV2Graph graph, CancellationToken cancellationToken = default)

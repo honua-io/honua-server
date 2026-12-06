@@ -604,7 +604,7 @@ internal static partial class FeatureServerEndpoints
                     [$"The where clause matches more than {maxRecordCount} features; narrow the filter and retry."]);
             }
 
-            var built = BuildCalculateUpdates(queryResult.Items, new CalculateExpressionPlan(parsedExpressions, objectIdFieldName, versioned));
+            var built = BuildCalculateUpdates(queryResult.Items, new CalculateExpressionPlan(parsedExpressions, objectIdFieldName, versioned ? CalculateRowGuard.VersionManaged : CalculateRowGuard.StateToken));
             if (built.Error is { } expressionError)
             {
                 return StandardErrorHelpers.CreateBadRequest(context,
@@ -641,70 +641,6 @@ internal static partial class FeatureServerEndpoints
                     "Features matching the calculate filter kept changing during the calculate. Retry the request.");
             }
         }
-    }
-
-    private const int CalculateMaxAttempts = 5;
-
-    private sealed record CalculateExpressionPlan(
-        List<(string Field, object? Value, bool HasValue, string? SqlExpression)> Expressions,
-        string ObjectIdFieldName,
-        bool Versioned);
-
-    private sealed record CalculateUpdates(GeoServicesFeature[] Features, FeatureEditPrecondition[]? Preconditions)
-    {
-        public int Length => Features.Length;
-
-        public CalculateUpdates Slice(Range range)
-            => new(Features[range], Preconditions?[range]);
-    }
-
-    private readonly record struct CalculateExpressionError(string Field, string Message);
-
-    private static (CalculateUpdates? Updates, CalculateExpressionError? Error) BuildCalculateUpdates(
-        ImmutableArray<Feature> candidates,
-        CalculateExpressionPlan plan)
-    {
-        var updates = new GeoServicesFeature[candidates.Length];
-        var preconditions = plan.Versioned ? null : new FeatureEditPrecondition[candidates.Length];
-        for (var i = 0; i < candidates.Length; i++)
-        {
-            var feature = candidates[i];
-            var objectIdValue = feature.Attributes.TryGetValue(plan.ObjectIdFieldName, out var storedObjectId) && storedObjectId is not null
-                ? storedObjectId
-                : feature.Id;
-            var attributes = new Dictionary<string, object?>(plan.Expressions.Count + 1, StringComparer.OrdinalIgnoreCase)
-            {
-                [plan.ObjectIdFieldName] = objectIdValue
-            };
-
-            foreach (var (field, value, hasValue, sqlExpression) in plan.Expressions)
-            {
-                if (hasValue)
-                {
-                    attributes[field] = value;
-                }
-                else if (TryEvaluateCalcExpression(sqlExpression!, feature.Attributes, out var calculatedValue, out var expressionError))
-                {
-                    attributes[field] = calculatedValue;
-                }
-                else
-                {
-                    return (null, new CalculateExpressionError(field, expressionError ?? "Expression is not supported."));
-                }
-            }
-
-            updates[i] = new GeoServicesFeature { Attributes = attributes };
-            if (preconditions is not null)
-            {
-                preconditions[i] = new FeatureEditPrecondition
-                {
-                    ObjectId = FeatureServerValueParser.TryConvertToLong(objectIdValue, out var publicObjectId) ? publicObjectId : feature.Id,
-                    ExpectedStateToken = FeatureStateToken.FromReadSnapshot(feature)
-                };
-            }
-        }
-
-        return (new CalculateUpdates(updates, preconditions), null);
     }
 
     private static (FeatureQuery Query, IResult? Error) ApplyCalculateWhereFilter(
@@ -772,15 +708,15 @@ internal static partial class FeatureServerEndpoints
                 batchSize,
                 ambient: null,
                 cancellationToken).ConfigureAwait(false);
-            return new(single.Result!, single.Conflicted);
+            return single.Conflicted ? CalculateOutcome.Conflict(single.Result!) : CalculateOutcome.Final(single.Result!);
         }
 
         if (versioned)
         {
-            return new(StandardErrorHelpers.CreateBadRequest(
+            return CalculateOutcome.Final(StandardErrorHelpers.CreateBadRequest(
                 httpContext,
                 "Too many features for one versioned calculate",
-                ["A versioned calculate that exceeds one edit batch cannot be applied atomically. Narrow the where clause and retry."]), false);
+                ["A versioned calculate that exceeds one edit batch cannot be applied atomically. Narrow the where clause and retry."]));
         }
 
         IFeatureWriterTransaction transaction;
@@ -790,10 +726,10 @@ internal static partial class FeatureServerEndpoints
         }
         catch (NotSupportedException)
         {
-            return new(StandardErrorHelpers.CreateBadRequest(
+            return CalculateOutcome.Final(StandardErrorHelpers.CreateBadRequest(
                 httpContext,
                 "Too many features for one calculate",
-                ["This provider cannot apply a calculate across multiple edit batches in one transaction. Narrow the where clause and retry."]), false);
+                ["This provider cannot apply a calculate across multiple edit batches in one transaction. Narrow the where clause and retry."]));
         }
 
         var conflicted = false;
@@ -823,22 +759,8 @@ internal static partial class FeatureServerEndpoints
                 CommitOutcomeUnknown = CalculateUpdatedNothing,
             },
             cancellationToken).ConfigureAwait(false);
-        return new(result, conflicted);
+        return conflicted ? CalculateOutcome.Conflict(result) : CalculateOutcome.Final(result);
     }
-
-    private sealed record CalculateOutcome(IResult Result, bool Conflicted);
-
-    private static IResult CalculateSucceeded(int updatedCount)
-        => Results.Json(
-            new CalculateResponse { Success = true, UpdatedFeatureCount = updatedCount },
-            FeatureServerJsonContext.Default.CalculateResponse,
-            contentType: "application/json");
-
-    private static IResult CalculateUpdatedNothing()
-        => Results.Json(
-            new CalculateResponse { Success = false, UpdatedFeatureCount = 0 },
-            FeatureServerJsonContext.Default.CalculateResponse,
-            contentType: "application/json");
 
     private static async Task<(IResult? Result, int UpdatedCount, bool Succeeded, bool Conflicted)> ApplyCalculateBatchLoopAsync(
         FeatureServerEditsHandler editsHandler,
@@ -925,10 +847,6 @@ internal static partial class FeatureServerEndpoints
                 FeatureServerJsonContext.Default.CalculateResponse,
                 contentType: "application/json");
     }
-
-    // Every calculate update targets a candidate it just read, so a missing row was deleted since that read.
-    private static bool IsCandidateChanged(int? editErrorCode)
-        => editErrorCode is GeoServicesEditErrorCodes.UpdateConflict or GeoServicesEditErrorCodes.NotFound;
 
     private static string DeriveCalculateBatchKey(string header, int batchIndex)
     {

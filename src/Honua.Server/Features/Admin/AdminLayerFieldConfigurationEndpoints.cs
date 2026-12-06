@@ -251,11 +251,9 @@ internal static partial class AdminLayerFieldConfigurationEndpoints
             return AdminLayerFieldApplyResult.Ambiguous(preview.ConflictDetail!);
         }
 
-        var legacyConfigurations = await ReadLegacyConfigurationsForFirstGraphSaveAsync(
-            graphStore,
-            fieldConfigurationStore,
-            storageLayerId,
-            cancellationToken).ConfigureAwait(false);
+        var legacyConfigurations = await IsFirstGraphSaveAsync(graphStore, cancellationToken).ConfigureAwait(false)
+            ? await fieldConfigurationStore.GetFieldConfigurationsAsync(storageLayerId, cancellationToken).ConfigureAwait(false)
+            : [];
         var written = await AdminLayerConfigurationTargets.WriteAsync(
             graphStore,
             storageLayerId,
@@ -276,21 +274,11 @@ internal static partial class AdminLayerFieldConfigurationEndpoints
 
     // A graph projected from the V1 catalog carries no alias, domain or visibility settings, so the save that first
     // persists it copies them from the field store. Once a graph is persisted it is the only base the save reads.
-    private static async Task<IReadOnlyList<LayerFieldConfiguration>> ReadLegacyConfigurationsForFirstGraphSaveAsync(
+    private static async Task<bool> IsFirstGraphSaveAsync(
         IMetadataV2GraphStore graphStore,
-        ILayerFieldConfigurationStore fieldConfigurationStore,
-        int storageLayerId,
         CancellationToken cancellationToken)
-    {
-        if (graphStore is not IMetadataV2GraphWriteBaseReader writeBaseReader ||
-            await writeBaseReader.TryGetPersistedCurrentAsync(cancellationToken).ConfigureAwait(false) is not null)
-        {
-            return [];
-        }
-
-        return await fieldConfigurationStore.GetFieldConfigurationsAsync(storageLayerId, cancellationToken)
-            .ConfigureAwait(false);
-    }
+        => graphStore is IMetadataV2GraphWriteBaseReader writeBaseReader &&
+            await writeBaseReader.TryGetPersistedCurrentAsync(cancellationToken).ConfigureAwait(false) is null;
 
     private static MetadataV2Object CarryLegacyConfigurations(
         MetadataV2Object resource,
