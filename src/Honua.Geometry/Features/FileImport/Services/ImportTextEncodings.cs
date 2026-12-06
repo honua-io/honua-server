@@ -9,6 +9,9 @@ namespace Honua.Core.Features.FileImport.Services;
 internal sealed record ImportTextEncodingChoice(Encoding Encoding)
 {
     public string? FallbackEncodingName { get; init; }
+
+    // The encoding the file declared but its bytes do not match, so the fallback was read instead.
+    public string? MismatchedDeclaredName { get; init; }
 }
 
 // Every import host reaches the Windows and East Asian code pages through this class, so the code-pages
@@ -78,12 +81,25 @@ internal static class ImportTextEncodings
             ? new ImportTextEncodingChoice(Utf8)
             : new ImportTextEncodingChoice(Windows1252) { FallbackEncodingName = Windows1252Name };
 
-    private static async Task<bool> IsUtf8Async(Stream stream, CancellationToken cancellationToken)
+    // Declared text whose bytes are not valid in the declared encoding is read as Windows-1252 and reported,
+    // instead of storing U+FFFD for every character the declared decoder cannot read.
+    internal static async Task<ImportTextEncodingChoice> ConfirmDeclaredAsync(
+        Stream stream,
+        Encoding declared,
+        CancellationToken cancellationToken)
+        => declared.IsSingleByte || await DecodesStrictlyAsync(stream, declared, cancellationToken).ConfigureAwait(false)
+            ? new ImportTextEncodingChoice(declared)
+            : new ImportTextEncodingChoice(Windows1252) { FallbackEncodingName = Windows1252Name, MismatchedDeclaredName = declared.WebName };
+
+    private static Task<bool> IsUtf8Async(Stream stream, CancellationToken cancellationToken)
+        => DecodesStrictlyAsync(stream, Utf8, cancellationToken);
+
+    private static async Task<bool> DecodesStrictlyAsync(Stream stream, Encoding encoding, CancellationToken cancellationToken)
     {
-        var utf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
-        var decoder = utf8.GetDecoder();
+        var strict = Encoding.GetEncoding(encoding.CodePage, EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback);
+        var decoder = strict.GetDecoder();
         var buffer = new byte[ScanBufferBytes];
-        var chars = new char[utf8.GetMaxCharCount(ScanBufferBytes)];
+        var chars = new char[strict.GetMaxCharCount(ScanBufferBytes)];
         try
         {
             int read;

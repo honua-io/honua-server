@@ -87,6 +87,21 @@ public sealed class ShapefileTextEncodingPreviewTests
         preview.Warnings.Should().ContainSingle().Which.Should().Contain("windows-1252").And.Contain(".cpg");
     }
 
+    [UnitTheory]
+    [Operation(Operations.Import)]
+    [InlineData("UTF-8", null)]
+    [InlineData(null, (byte)0x4D)]
+    public async Task PreviewFileAsync_DeclaredMultibyteEncodingTheTextDoesNotMatch_ReadsWindows1252AndWarns(string? cpg, byte? languageDriverId)
+    {
+        var fixture = new ShapefileFixture("places", [0x4E, 0x69, 0xF1]) { Cpg = cpg, LanguageDriverId = languageDriverId };
+        await using var zip = await ShapefileFixture.ZipAsync(fixture);
+
+        var preview = await PreviewImportServiceFactory.Create().PreviewFileAsync(zip, "places.zip");
+
+        NameOf(preview).Should().Be("Niñ");
+        preview.Warnings.Should().ContainSingle().Which.Should().Contain("declares the text encoding").And.Contain("windows-1252");
+    }
+
     [UnitTest]
     [Operation(Operations.Import)]
     public async Task PreviewFileAsync_UnknownCpgEncoding_FailsNamingTheDeclaredEncoding()
