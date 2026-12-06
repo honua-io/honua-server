@@ -143,7 +143,7 @@ internal sealed partial class FileImportJobExecutor(
                 {
                     // None, not the job token: a committed import still refreshes its snapshot when
                     // the worker token is already cancelled.
-                    await ImportedSnapshotRefresher.RefreshAsync(
+                    result = await ImportedSnapshotRefresher.RefreshAsync(
                         new(scope.ServiceProvider, ex => Log.SnapshotRefreshFailed(logger, jobId, ex)),
                         result,
                         CancellationToken.None).ConfigureAwait(false);

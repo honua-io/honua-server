@@ -4,6 +4,8 @@
 # administrator authority. Every other governed change route refuses an agent, who makes such
 # changes through the operations API or MCP instead (AgentRouteAdmissionMiddleware).
 # One line per method and route: "<METHOD> <route template> | <reason>", sorted.
+DELETE /api/v{version:apiVersion}/admin/connections/{id}/layers/{storageLayerId:int} | Its own agent rule decides (AgentApprovalFilter.LayerState).
+DELETE /api/v{version:apiVersion}/admin/connections/{id}/services/{serviceName} | Its own agent rule decides (AgentApprovalFilter.LayerState).
 DELETE /api/v{version:apiVersion}/admin/field-mask-policies/{id:guid} | Its own agent rule decides (AgentApprovalFilter.AccessGrants).
 DELETE /api/v{version:apiVersion}/admin/oauth-scopes/{scope} | Its own agent rule decides (AgentApprovalFilter.AccessGrants).
 DELETE /api/v{version:apiVersion}/admin/rls-policies/{id:guid} | Its own agent rule decides (AgentApprovalFilter.AccessGrants).

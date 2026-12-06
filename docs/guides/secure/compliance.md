@@ -89,5 +89,6 @@ More general failures: [Troubleshooting](../deploy/troubleshooting.md).
 
 ## Next steps
 
+- [Post-quantum cryptography and CNSA 2.0 readiness](post-quantum-cryptography.md)
 - [Production security checklist](production-checklist.md)
 - [Control access to services and layers](access-control.md)

@@ -551,10 +551,8 @@ internal sealed partial class StreamingFileImportService : IFileImportService
             if (format.Value == SupportedFileFormat.GeoJson)
             {
                 var geoJsonValidation = await _geoJsonReader.ValidateAsync(fileStream, cancellationToken);
-                if (!geoJsonValidation.IsValid)
+                if (FileRefusingGeoJsonIssue(geoJsonValidation) is { } issue)
                 {
-                    var issue = geoJsonValidation.Issues.First(
-                        i => i.Severity == ImportValidationSeverity.Error);
                     errorMessage = issue.Message;
                     result = ImportResult.CreateFailure(
                         request.TableName,
@@ -570,6 +568,7 @@ internal sealed partial class StreamingFileImportService : IFileImportService
                 preflightWarnings = geoJsonValidation.Issues
                     .Where(i => i.Severity == ImportValidationSeverity.Warning)
                     .ToArray();
+                warnings = geoJsonValidation.RootShapeWarning is { } rootShapeWarning ? [.. warnings, rootShapeWarning] : warnings;
             }
 
             // Report initial progress

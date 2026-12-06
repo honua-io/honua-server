@@ -63,8 +63,10 @@ an existing saved connection with the intended viewer account.
 
 ## Troubleshooting
 
-- **The catalog changed or an ETag is missing:** choose **Refresh Folders**,
+- **The folders changed or an ETag is missing:** choose **Refresh Folders**,
   review the current destination, and retry only after reading the new state.
+  The Folders ETag covers folders and service folder assignments only, so
+  unrelated catalog changes such as style or layer saves do not invalidate it.
 - **The path is reserved or already used:** choose **Refresh Folders**, then a
   different path name.
   Historical path reservations can prevent reusing an old name.
