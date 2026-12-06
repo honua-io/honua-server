@@ -64,6 +64,11 @@ internal sealed record DiscoveryMetadataTarget(
     private MetadataV2Layer[] FollowDatasetTitles(MetadataV2Graph graph, DiscoveryMetadataUpdateRequest request,
         DateTimeOffset editedAt)
     {
+        if (!request.TitleSpecified)
+        {
+            return graph.Publications.ToArray();
+        }
+
         var datasets = graph.Resources
             .Where(resource => ResourceIds.Contains(resource.Metadata.Id))
             .DistinctBy(resource => resource.Metadata.Id, StringComparer.Ordinal)
