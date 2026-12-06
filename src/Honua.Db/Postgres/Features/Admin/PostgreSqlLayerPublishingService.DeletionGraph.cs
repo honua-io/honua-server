@@ -20,9 +20,11 @@ internal sealed partial class PostgreSqlLayerPublishingService
     internal sealed record LayerDeletionGraphPlan(
         IReadOnlySet<string> BindingIds,
         IReadOnlySet<string> ResourceIds,
-        IReadOnlyList<MetadataV2Layer> Publications,
-        MetadataV2Service? Service)
+        IReadOnlyList<MetadataV2Layer> Publications)
     {
+        // The deleted service, for a service delete.
+        public MetadataV2Service? Service { get; init; }
+
         // Every service a deleted publication belonged to.
         public IReadOnlyList<MetadataV2Service> AffectedServices { get; init; } = [];
     }
@@ -48,8 +50,9 @@ internal sealed partial class PostgreSqlLayerPublishingService
             .ToArray();
         var affectedServiceIds = publications.Select(publication => publication.ServiceId).OfType<string>()
             .ToHashSet(StringComparer.Ordinal);
-        return new LayerDeletionGraphPlan(bindingIds, resourceIds, publications, service)
+        return new LayerDeletionGraphPlan(bindingIds, resourceIds, publications)
         {
+            Service = service,
             AffectedServices = graph.Services.Where(candidate => affectedServiceIds.Contains(candidate.Metadata.Id)).ToArray()
         };
     }

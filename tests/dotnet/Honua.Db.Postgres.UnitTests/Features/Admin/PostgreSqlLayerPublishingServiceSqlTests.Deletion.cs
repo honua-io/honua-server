@@ -105,50 +105,35 @@ public sealed partial class PostgreSqlLayerPublishingServiceSqlTests
         Revision = 3,
         Services =
         [
-            new MetadataV2Service
-            {
-                Metadata = new MetadataV2ObjectMetadata { Id = "service-a", Name = "service a" },
-                PublicationIds = ["pub-a-7"],
-            },
-            new MetadataV2Service
-            {
-                Metadata = new MetadataV2ObjectMetadata { Id = "service-b", Name = "service b" },
-                PublicationIds = ["pub-b-7", "pub-b-8"],
-            },
+            CreateDeletionService("service-a", "service a", "pub-a-7"),
+            CreateDeletionService("service-b", "service b", "pub-b-7", "pub-b-8"),
         ],
-        Resources =
-        [
-            new MetadataV2Object
-            {
-                Metadata = new MetadataV2ObjectMetadata { Id = "resource-7", Name = "parcels" },
-                StorageBindingIds = ["binding-7"],
-            },
-            new MetadataV2Object
-            {
-                Metadata = new MetadataV2ObjectMetadata { Id = "resource-8", Name = "roads" },
-                StorageBindingIds = ["binding-8"],
-            },
-        ],
-        StorageBindings =
-        [
-            new MetadataV2StorageBinding
-            {
-                Metadata = new MetadataV2ObjectMetadata { Id = "binding-7" },
-                ResourceId = "resource-7",
-                StorageLayerId = 7,
-            },
-            new MetadataV2StorageBinding
-            {
-                Metadata = new MetadataV2ObjectMetadata { Id = "binding-8" },
-                ResourceId = "resource-8",
-                StorageLayerId = 8,
-            },
-        ],
+        Resources = [CreateDeletionResource(7, "parcels"), CreateDeletionResource(8, "roads")],
+        StorageBindings = [CreateDeletionBinding(7), CreateDeletionBinding(8)],
         Publications =
         [
             CreatePublication("pub-a-7", "service-a", "resource-7", "binding-7", 0, MetadataV2LayerType.EsriFeatureLayer),
             CreatePublication("pub-b-7", "service-b", "resource-7", "binding-7", 0, MetadataV2LayerType.EsriFeatureLayer),
             CreatePublication("pub-b-8", "service-b", "resource-8", "binding-8", 1, MetadataV2LayerType.EsriFeatureLayer),
         ],
+    };
+
+    private static MetadataV2Service CreateDeletionService(string id, string name, params string[] publicationIds) => new()
+    {
+        Metadata = new MetadataV2ObjectMetadata { Id = id, Name = name },
+        PublicationIds = publicationIds,
+    };
+
+    private static MetadataV2Object CreateDeletionResource(int layerId, string name) => new()
+    {
+        Metadata = new MetadataV2ObjectMetadata { Id = $"resource-{layerId}", Name = name },
+        StorageBindingIds = [$"binding-{layerId}"],
+    };
+
+    private static MetadataV2StorageBinding CreateDeletionBinding(int layerId) => new()
+    {
+        Metadata = new MetadataV2ObjectMetadata { Id = $"binding-{layerId}" },
+        ResourceId = $"resource-{layerId}",
+        StorageLayerId = layerId,
     };
 }
