@@ -114,7 +114,7 @@ public sealed partial class PostgreSqlLayerPublishingServiceSqlTests
     {
         var (graph, scope, targetResourceId) = CreateCollidingStorageGraph(managed);
         var updated = PostgreSqlLayerPublishingService.BuildLayerEnabledMetadataV2Graph(
-            graph, new([1], false, scope), DateTimeOffset.UtcNow);
+            graph, new() { LayerIds = [1], Enabled = false, StorageScope = scope }, DateTimeOffset.UtcNow);
 
         updated.StorageBindings.Single(binding => binding.ResourceId == targetResourceId).Status.Lifecycle
             .Should().Be(MetadataV2LifecycleStatus.Retired);
@@ -130,7 +130,7 @@ public sealed partial class PostgreSqlLayerPublishingServiceSqlTests
             .Should().BeEquivalentTo(graph.Publications.Where(publication => publication.ResourceId != targetResourceId));
 
         var reenabled = PostgreSqlLayerPublishingService.BuildLayerEnabledMetadataV2Graph(
-            updated, new([1], true, scope), DateTimeOffset.UtcNow);
+            updated, new() { LayerIds = [1], Enabled = true, StorageScope = scope }, DateTimeOffset.UtcNow);
         reenabled.Resources.Single(resource => resource.Metadata.Id == targetResourceId).Status.Lifecycle
             .Should().Be(MetadataV2LifecycleStatus.Active);
         reenabled.Resources.Where(resource => resource.Metadata.Id != targetResourceId)
@@ -1320,7 +1320,7 @@ public sealed partial class PostgreSqlLayerPublishingServiceSqlTests
 
         var disabled = PostgreSqlLayerPublishingService.BuildLayerEnabledMetadataV2Graph(
             graph,
-            new([7], false, null),
+            new() { LayerIds = [7], Enabled = false },
             disabledAt);
 
         disabled.Revision.Should().Be(8);
@@ -1339,7 +1339,7 @@ public sealed partial class PostgreSqlLayerPublishingServiceSqlTests
         var enabledAt = DateTimeOffset.Parse("2026-08-11T18:05:00Z", CultureInfo.InvariantCulture);
         var enabled = PostgreSqlLayerPublishingService.BuildLayerEnabledMetadataV2Graph(
             disabled,
-            new([7, 8], true, null),
+            new() { LayerIds = [7, 8], Enabled = true },
             enabledAt);
 
         enabled.Revision.Should().Be(9);
@@ -1365,7 +1365,7 @@ public sealed partial class PostgreSqlLayerPublishingServiceSqlTests
 
         var firstDisabled = PostgreSqlLayerPublishingService.BuildLayerEnabledMetadataV2Graph(
             graph,
-            new([7], false, null),
+            new() { LayerIds = [7], Enabled = false },
             disabledAt);
 
         firstDisabled.StorageBindings.Single(binding => binding.Metadata.Id == "binding-7")
@@ -1396,7 +1396,7 @@ public sealed partial class PostgreSqlLayerPublishingServiceSqlTests
         var targetDisabledWithDeprecatedSibling =
             PostgreSqlLayerPublishingService.BuildLayerEnabledMetadataV2Graph(
                 deprecatedSiblingGraph,
-                new([7], false, null),
+                new() { LayerIds = [7], Enabled = false },
                 disabledAt);
         targetDisabledWithDeprecatedSibling.Resources.Should().ContainSingle().Which.Status.Lifecycle
             .Should().Be(MetadataV2LifecycleStatus.Deprecated);
@@ -1405,7 +1405,7 @@ public sealed partial class PostgreSqlLayerPublishingServiceSqlTests
 
         var allDisabled = PostgreSqlLayerPublishingService.BuildLayerEnabledMetadataV2Graph(
             firstDisabled,
-            new([8], false, null),
+            new() { LayerIds = [8], Enabled = false },
             disabledAt.AddMinutes(1));
 
         allDisabled.StorageBindings.Should().AllSatisfy(binding =>

@@ -54,37 +54,69 @@ internal sealed partial class PostgreSqlLayerPublishingService
         var layer = refresh.Layers[0];
         var table = await RequireSourceTableAsync(refresh, cancellationToken).ConfigureAwait(false);
         var sourceColumns = await ReadSourceColumnsAsync(refresh.Source, cancellationToken).ConfigureAwait(false);
-        var publishedSourceColumns = new HashSet<string>(
-            layer.FieldNames.Select(name => sourceColumns.GetValueOrDefault(name) ?? name), StringComparer.OrdinalIgnoreCase);
-        var publicFieldNames = new HashSet<string>(layer.FieldNames, StringComparer.OrdinalIgnoreCase);
-        var unpublished = FindUnpublishedSourceColumns(table, publishedSourceColumns, layer.GeometryColumn);
-        var requested = columnsToPublish
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .Where(name => !(publishedSourceColumns.Contains(name) &&
-                             table.Columns.Any(column => string.Equals(column.Name, name, StringComparison.OrdinalIgnoreCase))))
-            .Select(name => (Name: name, Column: unpublished.FirstOrDefault(column => string.Equals(column.Name, name, StringComparison.OrdinalIgnoreCase))))
-            .ToList();
-        var refused = requested
-            .Where(request => request.Column is null || publicFieldNames.Contains(request.Name))
-            .Select(static request => $"'{request.Name}'")
-            .ToList();
-        if (refused.Count > 0)
+        var selection = SelectRequestedSourceColumns(
+            new RequestedSourceColumns(table, columnsToPublish)
+            {
+                PublishedSourceColumns = new HashSet<string>(
+                    layer.FieldNames.Select(name => sourceColumns.GetValueOrDefault(name) ?? name), StringComparer.OrdinalIgnoreCase),
+                PublicFieldNames = new HashSet<string>(layer.FieldNames, StringComparer.OrdinalIgnoreCase),
+                GeometryColumn = layer.GeometryColumn,
+            });
+        if (selection.Refused.Count > 0)
         {
             throw new LayerPublishingException(
                 LayerPublishingErrorKind.Validation,
-                $"Layer '{layer.LayerName}' cannot add {string.Join(", ", refused)}: only columns of its source table that it does not "
-                    + "publish yet, and whose name no published field already uses, can be added.",
+                $"Layer '{layer.LayerName}' cannot add {string.Join(", ", selection.Refused.Select(static name => $"'{name}'"))}: "
+                    + "only columns of its source table that it does not publish yet, and whose name no published field already uses, "
+                    + "can be added.",
                 layer.LayerId);
         }
 
         await using var connection = new NpgsqlConnection(refresh.ConnectionString);
         await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
-        var added = requested
-            .Select(static request => request.Column!)
+        var added = selection.Columns
             .Select(column => new AddedField(layer.LayerId, column.Name, PublishFieldTypePolicy.MapPostgresType(column.DataType)))
             .ToList();
         await CommitAddedFieldsAsync(transaction, new AddedFields(refresh, added), cancellationToken).ConfigureAwait(false);
+    }
+
+    private sealed record RequestedSourceColumns(TableInfo Table, IReadOnlyList<string> Names)
+    {
+        public required HashSet<string> PublishedSourceColumns { get; init; }
+
+        public required HashSet<string> PublicFieldNames { get; init; }
+
+        public required string GeometryColumn { get; init; }
+    }
+
+    private sealed record SourceColumnSelection(IReadOnlyList<ColumnInfo> Columns, IReadOnlyList<string> Refused);
+
+    private static SourceColumnSelection SelectRequestedSourceColumns(RequestedSourceColumns request)
+    {
+        var unpublished = FindUnpublishedSourceColumns(request.Table, request.PublishedSourceColumns, request.GeometryColumn);
+        var columns = new List<ColumnInfo>();
+        var refused = new List<string>();
+        foreach (var name in request.Names.Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            var inTable = request.Table.Columns.Any(column => string.Equals(column.Name, name, StringComparison.OrdinalIgnoreCase));
+            if (inTable && request.PublishedSourceColumns.Contains(name))
+            {
+                continue;
+            }
+
+            var column = unpublished.FirstOrDefault(candidate => string.Equals(candidate.Name, name, StringComparison.OrdinalIgnoreCase));
+            if (column is null || request.PublicFieldNames.Contains(name))
+            {
+                refused.Add(name);
+            }
+            else
+            {
+                columns.Add(column);
+            }
+        }
+
+        return new SourceColumnSelection(columns, refused);
     }
 
     // The geometry column and the columns an import keeps for itself are never offered as fields.

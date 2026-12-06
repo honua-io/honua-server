@@ -132,7 +132,7 @@ public sealed partial class PostgreSqlLayerPublishingServiceSqlTests
     }
 
     private static PostgreSqlLayerPublishingService.LayerLifecycleChange DisableIn(string serviceName)
-        => new([SharedStorageLayerId], Enabled: false, StorageScope: null) { ServiceName = serviceName };
+        => new() { LayerIds = [SharedStorageLayerId], Enabled = false, ServiceName = serviceName };
 
     private static MetadataV2LifecycleStatus LifecycleOf(MetadataV2Graph graph, string publicationId)
         => graph.Publications.Single(publication => publication.Metadata.Id == publicationId).Status.Lifecycle;

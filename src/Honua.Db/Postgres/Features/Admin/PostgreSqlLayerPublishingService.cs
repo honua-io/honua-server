@@ -770,7 +770,7 @@ internal sealed partial class PostgreSqlLayerPublishingService(
             await WriteLayersEnabledFromGraphAsync(
                     new LayerEnabledWrite(
                         transaction,
-                        new LayerLifecycleChange([layerId], enabled, storageScope),
+                        new LayerLifecycleChange { LayerIds = [layerId], Enabled = enabled, StorageScope = storageScope },
                         metadataMutation.PersistedGraph),
                     cancellationToken)
                 .ConfigureAwait(false);
@@ -1004,7 +1004,7 @@ internal sealed partial class PostgreSqlLayerPublishingService(
         await ValidateTenantAccessAsync(normalizedService, new HashSet<int> { layerId }, storageScope, cancellationToken).ConfigureAwait(false);
         var metadataMutation = await ApplyLayerLifecycleAsync(
                 transaction,
-                new LayerLifecycleChange([layerId], enabled, storageScope) { ServiceName = normalizedService },
+                new LayerLifecycleChange { LayerIds = [layerId], Enabled = enabled, StorageScope = storageScope, ServiceName = normalizedService },
                 cancellationToken)
             .ConfigureAwait(false);
         layer = CloneWithEnabled(layer, enabled);
@@ -1051,7 +1051,7 @@ internal sealed partial class PostgreSqlLayerPublishingService(
 
         var metadataMutation = await ApplyLayerLifecycleAsync(
                 transaction,
-                new LayerLifecycleChange(layerIds.ToHashSet(), enabled, storageScope) { ServiceName = normalizedService },
+                new LayerLifecycleChange { LayerIds = layerIds.ToHashSet(), Enabled = enabled, StorageScope = storageScope, ServiceName = normalizedService },
                 cancellationToken)
             .ConfigureAwait(false);
 

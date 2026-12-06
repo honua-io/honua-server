@@ -10,8 +10,14 @@ namespace Honua.Db.Postgres.Features.Admin;
 // live while any service still publishes them, and honua.layers.enabled follows the binding.
 internal sealed partial class PostgreSqlLayerPublishingService
 {
-    internal sealed record LayerLifecycleChange(HashSet<int> LayerIds, bool Enabled, LayerStorageScope? StorageScope)
+    internal sealed record LayerLifecycleChange
     {
+        public required HashSet<int> LayerIds { get; init; }
+
+        public required bool Enabled { get; init; }
+
+        public LayerStorageScope? StorageScope { get; init; }
+
         public string? ServiceName { get; init; }
     }
 
@@ -49,67 +55,74 @@ internal sealed partial class PostgreSqlLayerPublishingService
             return graph;
         }
 
-        var targetServiceIds = change.ServiceName is null
-            ? null
-            : ResolveLifecycleServiceIds(graph, change.ServiceName);
-        var readyStatus = LayerReadyStatus(change.Enabled, now);
-        var bindingLookup = PublicationBindingLookup.For(graph);
-        var publicationChanged = false;
-        var publications = graph.Publications
-            .Select(publication =>
-            {
-                var storageBindingId = bindingLookup.Resolve(publication);
-                if (storageBindingId is null || !affectedBindingIds.Contains(storageBindingId) ||
-                    targetServiceIds?.Contains(publication.ServiceId) == false)
-                {
-                    return publication;
-                }
-
-                publicationChanged = true;
-                return publication with { Status = WithReadyStatus(publication.Status, readyStatus) };
-            })
-            .ToArray();
-        if (targetServiceIds is not null && !publicationChanged)
+        var rewrite = new LifecycleRewrite(graph, affectedBindingIds, LayerReadyStatus(change.Enabled, now))
+        {
+            TargetServiceIds = change.ServiceName is null ? null : ResolveLifecycleServiceIds(graph, change.ServiceName)
+        };
+        if (rewrite.TargetServiceIds is not null && !graph.Publications.Any(rewrite.Targets))
         {
             return graph;
         }
 
-        var storageBindings = graph.StorageBindings
-            .Select(binding => affectedBindingIds.Contains(binding.Metadata.Id)
-                ? binding with
-                {
-                    Status = WithReadyStatus(binding.Status, readyStatus with
-                    {
-                        Lifecycle = DeriveBindingLifecycleFromPublications(
-                            publications, binding.Metadata.Id, bindingLookup) ?? readyStatus.Lifecycle
-                    })
-                }
-                : binding)
+        var publications = graph.Publications
+            .Select(publication => rewrite.Targets(publication)
+                ? publication with { Status = WithReadyStatus(publication.Status, rewrite.ReadyStatus) }
+                : publication)
             .ToArray();
-        var affectedResourceIds = storageBindings
-            .Where(binding => affectedBindingIds.Contains(binding.Metadata.Id))
-            .Select(binding => binding.ResourceId)
-            .ToHashSet(StringComparer.Ordinal);
-        var resources = graph.Resources
-            .Select(resource => affectedResourceIds.Contains(resource.Metadata.Id)
-                ? resource with
-                {
-                    Status = WithReadyStatus(resource.Status, readyStatus with
-                    {
-                        Lifecycle = DeriveResourceLifecycleFromBindings(storageBindings, resource.Metadata.Id)
-                    })
-                }
-                : resource)
-            .ToArray();
-
+        var storageBindings = rewrite.DeriveBindings(publications);
         return graph with
         {
             Revision = Math.Max(graph.Revision + 1, 1),
             GeneratedAt = now,
             StorageBindings = storageBindings,
-            Resources = resources,
+            Resources = rewrite.DeriveResources(storageBindings),
             Publications = publications,
         };
+    }
+
+    private sealed record LifecycleRewrite(MetadataV2Graph Graph, HashSet<string> AffectedBindingIds, MetadataV2Status ReadyStatus)
+    {
+        private readonly PublicationBindingLookup _bindingLookup = PublicationBindingLookup.For(Graph);
+
+        public HashSet<string>? TargetServiceIds { get; init; }
+
+        public bool Targets(MetadataV2Layer publication)
+            => _bindingLookup.Resolve(publication) is { } bindingId &&
+               AffectedBindingIds.Contains(bindingId) &&
+               TargetServiceIds?.Contains(publication.ServiceId) != false;
+
+        public MetadataV2StorageBinding[] DeriveBindings(IReadOnlyList<MetadataV2Layer> publications)
+            => Graph.StorageBindings
+                .Select(binding => AffectedBindingIds.Contains(binding.Metadata.Id)
+                    ? binding with
+                    {
+                        Status = WithReadyStatus(binding.Status, ReadyStatus with
+                        {
+                            Lifecycle = DeriveBindingLifecycleFromPublications(
+                                publications, binding.Metadata.Id, _bindingLookup) ?? ReadyStatus.Lifecycle
+                        })
+                    }
+                    : binding)
+                .ToArray();
+
+        public MetadataV2Object[] DeriveResources(IReadOnlyList<MetadataV2StorageBinding> storageBindings)
+        {
+            var affectedResourceIds = storageBindings
+                .Where(binding => AffectedBindingIds.Contains(binding.Metadata.Id))
+                .Select(binding => binding.ResourceId)
+                .ToHashSet(StringComparer.Ordinal);
+            return Graph.Resources
+                .Select(resource => affectedResourceIds.Contains(resource.Metadata.Id)
+                    ? resource with
+                    {
+                        Status = WithReadyStatus(resource.Status, ReadyStatus with
+                        {
+                            Lifecycle = DeriveResourceLifecycleFromBindings(storageBindings, resource.Metadata.Id)
+                        })
+                    }
+                    : resource)
+                .ToArray();
+        }
     }
 
     // The service the admin surface addresses: the unique FeatureServer service of that name or ID, else every
