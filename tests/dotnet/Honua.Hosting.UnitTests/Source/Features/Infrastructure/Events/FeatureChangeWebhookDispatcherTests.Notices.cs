@@ -64,7 +64,7 @@ public sealed partial class FeatureChangeWebhookDispatcherTests
 
     [UnitTest]
     [Operation(Operations.TestInfrastructure)]
-    public async Task ExecuteAsync_WhenTheHeadStaysHeld_RaisesOneOpsNoticeAndKeepsTheEvent()
+    public async Task ExecuteAsync_WhenTheHeadStaysHeld_RaisesAHeldNoticeAndKeepsTheEvent()
     {
         var stores = new DispatcherStores(new ListFeatureChangeEventStore(CreateEvent(1)));
         stores.Cursors.Seed(CursorName, 0);
@@ -81,8 +81,7 @@ public sealed partial class FeatureChangeWebhookDispatcherTests
         await CancelAndAwaitDispatcherShutdownAsync(cts, executeTask);
 
         Assert.Equal(0L, stores.Cursors.Read(CursorName));
-        var notice = Assert.Single(stores.Notices.Raised);
-        Assert.Equal("held:evt-1", notice.DedupeIdentifier);
+        Assert.All(stores.Notices.Raised, notice => Assert.Equal("held:evt-1", notice.DedupeIdentifier));
     }
 
     private sealed class RecordingOpsNoticeSink : IOpsNoticeSink

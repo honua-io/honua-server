@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Collections.Frozen;
 using System.Globalization;
 using Honua.Core.Features.Metadata.Domain.V2;
 
@@ -40,6 +41,21 @@ public static class SubtypeDomainValidator
         }
 
         return null;
+    }
+
+    public static IReadOnlySet<string> FieldsWithSubtypeDomain(MetadataV2Object resource, IReadOnlyDictionary<string, object?> attributes)
+    {
+        if (resource.Subtypes is not { SubtypeField.Length: > 0, Subtypes.Count: > 0 } subtypes ||
+            ReadAttribute(attributes, subtypes.SubtypeField) is not { } code ||
+            subtypes.Subtypes.FirstOrDefault(candidate => ContingentValueValidator.JsonElementMatches(code, candidate.Code)) is not { } subtype)
+        {
+            return FrozenSet<string>.Empty;
+        }
+
+        return subtype.FieldOverrides
+            .Where(pair => pair.Value.Domain is not null)
+            .Select(pair => pair.Key)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
     }
 
     private static object? ReadAttribute(IReadOnlyDictionary<string, object?> attributes, string name)

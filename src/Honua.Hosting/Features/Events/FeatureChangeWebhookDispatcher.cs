@@ -199,7 +199,8 @@ internal sealed partial class FeatureChangeWebhookDispatcher(
         if (outcome == WebhookDeliveryOutcome.Failed)
         {
             _consecutiveFailedPasses++;
-            if (_consecutiveFailedPasses == HeldHeadNoticeAfterFailedPasses)
+            // Raised on every pass from the threshold on; the notice's dedupe identifier keeps it to one.
+            if (_consecutiveFailedPasses >= HeldHeadNoticeAfterFailedPasses)
             {
                 await RaiseNoticeAsync(HeldHeadNotice(featureEvent), cancellationToken).ConfigureAwait(false);
             }
@@ -207,14 +208,19 @@ internal sealed partial class FeatureChangeWebhookDispatcher(
             return false;
         }
 
+        _consecutiveFailedPasses = 0;
         if (outcome == WebhookDeliveryOutcome.Rejected)
         {
             LogEventRejected(_logger, featureEvent.EventId, featureEvent.Cursor);
+        }
+
+        var advanced = await TryAdvanceCursorAsync(featureEvent.Cursor, cancellationToken).ConfigureAwait(false);
+        if (advanced && outcome == WebhookDeliveryOutcome.Rejected)
+        {
             await RaiseNoticeAsync(SkippedEventNotice(featureEvent), cancellationToken).ConfigureAwait(false);
         }
 
-        _consecutiveFailedPasses = 0;
-        return await TryAdvanceCursorAsync(featureEvent.Cursor, cancellationToken).ConfigureAwait(false);
+        return advanced;
     }
 
     private Task RaiseNoticeAsync(OpsNotice notice, CancellationToken cancellationToken)

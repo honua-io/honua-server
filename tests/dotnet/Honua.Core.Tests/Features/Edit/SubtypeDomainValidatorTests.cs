@@ -62,6 +62,24 @@ public sealed class SubtypeDomainValidatorTests
         rejections.Should().ContainSingle().Which.Kind.Should().Be(FeatureEditOperationKind.Update);
     }
 
+    [UnitTest]
+    public void FeatureAttributeValidator_ValueTheSubtypeAllowsButTheFieldDomainDoesNot_IsAccepted()
+    {
+        var resource = PipeResource() with
+        {
+            SchemaFields =
+            [
+                new MetadataV2Field { Name = "pipe_type", Type = MetadataV2FieldType.BigInteger },
+                new MetadataV2Field { Name = "material", Type = MetadataV2FieldType.String, Domain = CodedValues("X") },
+                new MetadataV2Field { Name = "diameter", Type = MetadataV2FieldType.Double },
+            ],
+        };
+
+        FeatureAttributeValidator.Validate(resource, Row(2, "Y")).IsValid.Should().BeTrue();
+        FeatureAttributeValidator.Validate(resource, new Dictionary<string, object?> { ["material"] = "Y" })
+            .IsValid.Should().BeFalse();
+    }
+
     private static Dictionary<string, object?> Row(long subtype, string material, double? diameter = null)
     {
         var row = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)

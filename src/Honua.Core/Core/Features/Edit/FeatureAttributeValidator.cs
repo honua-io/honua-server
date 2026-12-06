@@ -20,7 +20,10 @@ public static partial class FeatureAttributeValidator
         AttributeValidationOptions options = default)
     {
         ArgumentNullException.ThrowIfNull(resource);
-        var batch = new AttributeValidationBatch(resource, options);
+        var subtypeDomainFields = attributes is null
+            ? FrozenSet<string>.Empty
+            : SubtypeDomainValidator.FieldsWithSubtypeDomain(resource, attributes);
+        var batch = new AttributeValidationBatch(resource, options, subtypeDomainFields);
         if (attributes != null)
         {
             foreach (var attribute in attributes)
@@ -36,14 +39,17 @@ public static partial class FeatureAttributeValidator
         private readonly MetadataV2Object _resource;
         private readonly AttributeValidationOptions _options;
         private readonly CompiledResourceFieldIndex _index;
+        private readonly IReadOnlySet<string> _subtypeDomainFields;
         private readonly List<string> _errors = [];
         private readonly ImmutableDictionary<string, object?>.Builder _attributes =
             ImmutableDictionary.CreateBuilder<string, object?>(StringComparer.OrdinalIgnoreCase);
 
-        public AttributeValidationBatch(MetadataV2Object resource, AttributeValidationOptions options)
+        // Fields whose domain the submitted subtype replaces are checked by SubtypeDomainValidator instead.
+        public AttributeValidationBatch(MetadataV2Object resource, AttributeValidationOptions options, IReadOnlySet<string> subtypeDomainFields)
         {
             _resource = resource;
             _options = options;
+            _subtypeDomainFields = subtypeDomainFields;
             _index = CompiledResourceFieldIndex.For(resource);
         }
 
@@ -124,7 +130,7 @@ public static partial class FeatureAttributeValidator
                 return typeError;
             }
 
-            return field.Domain is not null
+            return field.Domain is not null && !_subtypeDomainFields.Contains(field.Name)
                 ? ValidateDomainValue(field, value, _index)
                 : null;
         }

@@ -3,6 +3,8 @@
 
 using System.Collections.Concurrent;
 using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
 using Honua.Core.Features.Alerts.Abstractions;
 using Honua.Core.Features.Alerts.Domain;
 using Honua.Core.Features.Orchestration.Abstractions;
@@ -28,7 +30,7 @@ internal sealed class WorkflowSchedulerBackgroundService(
     TimeProvider clock,
     ILogger<WorkflowSchedulerBackgroundService> logger) : BackgroundService
 {
-    // At the 30-second tick, a firing that keeps failing is given up after about five minutes.
+    // Counted per replica: at the 30-second tick a firing that keeps failing is given up after about five minutes.
     internal const int MaxFiringAttempts = 10;
     private static readonly TimeSpan TickInterval = TimeSpan.FromSeconds(30);
 
@@ -165,7 +167,7 @@ internal sealed class WorkflowSchedulerBackgroundService(
                     .ConfigureAwait(false);
                 if (durableCursor.HasValue && durableCursor.Value >= next.Value)
                 {
-                    _compiled[definition.WorkflowId] = cached with { LastFireAt = durableCursor.Value };
+                    _compiled[definition.WorkflowId] = cached with { LastFireAt = durableCursor.Value, FailedAttempts = 0 };
                 }
 
                 continue;
@@ -212,15 +214,13 @@ internal sealed class WorkflowSchedulerBackgroundService(
         }
     }
 
-    // Winner path: create the run first so the durable cursor only moves past the occurrence when the
-    // firing has been materialised or refused. A refusal (the definition or its author can no longer
-    // run) is permanent and leaves a Failed run and an ops notice. Any other failure releases the claim
-    // and leaves the cursor so the next tick retries the same occurrence, until MaxFiringAttempts turns it
-    // into a refusal. Returns null when the occurrence is left for a retry; otherwise whether the
-    // pending durable cursor was written.
+    // The durable cursor moves past the occurrence only once it has a run: the started run, or a Failed
+    // run recording the refusal. Returns null when the claim is released for a later tick; otherwise
+    // whether the pending durable cursor was written.
     private async Task<bool?> FireClaimedOccurrenceAsync(ClaimedFiring firing, CancellationToken cancellationToken)
     {
         var (definition, _, fireTime) = firing;
+        string? refusal = null;
         try
         {
             await engine.CreateRunAsync(
@@ -233,7 +233,7 @@ internal sealed class WorkflowSchedulerBackgroundService(
         }
         catch (WorkflowDefinitionValidationException ex)
         {
-            await RecordRefusalAsync(firing, ex.Message, cancellationToken).ConfigureAwait(false);
+            refusal = ex.Message;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -242,37 +242,41 @@ internal sealed class WorkflowSchedulerBackgroundService(
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            if (await ReleaseForRetryAsync(firing, ex).ConfigureAwait(false))
+            refusal = await ReleaseForRetryAsync(firing, ex).ConfigureAwait(false);
+            if (refusal is null)
             {
                 return null;
             }
+        }
 
-            var reason = string.Create(
-                CultureInfo.InvariantCulture,
-                $"The scheduled firing could not start after {MaxFiringAttempts} attempts; the server log for workflow '{definition.WorkflowId}' has each failure.");
-            await RecordRefusalAsync(firing, reason, cancellationToken).ConfigureAwait(false);
+        if (refusal is not null && !await RecordRefusalAsync(firing, refusal, cancellationToken).ConfigureAwait(false))
+        {
+            await TryReleaseScheduleClaimAsync(definition.WorkflowId, fireTime).ConfigureAwait(false);
+            return null;
         }
 
         return await TryWritePendingCursorAsync(definition.WorkflowId, fireTime, cancellationToken).ConfigureAwait(false);
     }
 
-    // Returns false once the occurrence has used up its attempts.
-    private async Task<bool> ReleaseForRetryAsync(ClaimedFiring firing, Exception failure)
+    // Returns the refusal reason once the occurrence has used up its attempts.
+    private async Task<string?> ReleaseForRetryAsync(ClaimedFiring firing, Exception failure)
     {
         var (definition, cached, fireTime) = firing;
         var attempts = cached.FailedAttempts + 1;
         OrchestrationLog.SchedulerFiringFailed(logger, definition.WorkflowId, fireTime, attempts, failure);
         if (attempts >= MaxFiringAttempts)
         {
-            return false;
+            return string.Create(
+                CultureInfo.InvariantCulture,
+                $"The scheduled firing could not start after {MaxFiringAttempts} attempts; the server log for workflow '{definition.WorkflowId}' has each failure.");
         }
 
         _compiled[definition.WorkflowId] = cached with { FailedAttempts = attempts };
         await TryReleaseScheduleClaimAsync(definition.WorkflowId, fireTime).ConfigureAwait(false);
-        return true;
+        return null;
     }
 
-    private async Task RecordRefusalAsync(ClaimedFiring firing, string reason, CancellationToken cancellationToken)
+    private async Task<bool> RecordRefusalAsync(ClaimedFiring firing, string reason, CancellationToken cancellationToken)
     {
         var (definition, _, fireTime) = firing;
         OrchestrationLog.SchedulerFiringRefused(logger, definition.WorkflowId, fireTime, reason);
@@ -280,18 +284,29 @@ internal sealed class WorkflowSchedulerBackgroundService(
         {
             await engine.RecordRefusedFiringAsync(
                 definition,
-                new RefusedFiring(WorkflowTriggerKind.Cron, reason, FiringMetadata(fireTime)),
+                new RefusedFiring(RefusedRunId(definition.WorkflowId, fireTime), reason, FiringMetadata(fireTime)),
                 cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
         {
             OrchestrationLog.SchedulerTickFailed(logger, ex);
+            return false;
         }
 
         if (Notices is not null)
         {
             await Notices.RaiseAsync(RefusedFiringNotice(definition, fireTime, reason), cancellationToken).ConfigureAwait(false);
         }
+
+        return true;
+    }
+
+    // One id per occurrence, so a refusal recorded again after a lost cursor write stays a single run.
+    internal static string RefusedRunId(string workflowId, DateTimeOffset fireTime)
+    {
+        var occurrence = string.Create(CultureInfo.InvariantCulture, $"{workflowId}|{fireTime.UtcDateTime:O}");
+        var digest = SHA256.HashData(Encoding.UTF8.GetBytes(occurrence));
+        return $"wf-{Convert.ToHexStringLower(digest.AsSpan(0, 16))}";
     }
 
     internal static OpsNotice RefusedFiringNotice(WorkflowDefinition definition, DateTimeOffset fireTime, string reason)

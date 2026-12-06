@@ -26,6 +26,7 @@ public sealed partial class WorkflowSchedulerBackgroundServiceTests
         var run = Assert.Single(harness.RunStore.Snapshot);
         Assert.Equal(WorkflowRunStatus.Failed, run.Status);
         Assert.Equal(WorkflowTriggerKind.Cron, run.TriggerKind);
+        Assert.Equal(WorkflowSchedulerBackgroundService.RefusedRunId(definition.WorkflowId, start.AddMinutes(60)), run.RunId);
         Assert.Contains("Republish", run.ErrorMessage, StringComparison.Ordinal);
         Assert.Equal(
             start.AddMinutes(60).ToString("O", System.Globalization.CultureInfo.InvariantCulture),
@@ -64,6 +65,31 @@ public sealed partial class WorkflowSchedulerBackgroundServiceTests
 
         await scheduler.TickAsync(CancellationToken.None);
         Assert.Single(harness.RunStore.Snapshot);
+    }
+
+    [Fact]
+    public async Task TickAsync_RefusalThatCannotBeStored_KeepsTheOccurrenceForTheNextTick()
+    {
+        var start = new DateTimeOffset(2026, 4, 16, 12, 0, 0, TimeSpan.Zero);
+        var harness = BuildHarness(start);
+        var definition = BuildCronDefinition(start, "0 * * * *") with { AuthorSecurityContext = null };
+        await harness.Definitions.TryCreateAsync(definition);
+        var notices = new RecordingOpsNoticeSink();
+        var scheduler = SchedulerWithNotices(harness, notices);
+        harness.Clock.Advance(TimeSpan.FromMinutes(65));
+        harness.RunStore.NextTryCreateFailure = new InvalidOperationException("run store unavailable");
+
+        await scheduler.TickAsync(CancellationToken.None);
+
+        Assert.Empty(harness.RunStore.Snapshot);
+        Assert.Empty(notices.Raised);
+        Assert.Null(await harness.Definitions.GetScheduleCursorAsync(definition.WorkflowId));
+
+        await scheduler.TickAsync(CancellationToken.None);
+
+        Assert.Equal(WorkflowRunStatus.Failed, Assert.Single(harness.RunStore.Snapshot).Status);
+        Assert.Single(notices.Raised);
+        Assert.True(await harness.Definitions.GetScheduleCursorAsync(definition.WorkflowId) >= start.AddMinutes(60));
     }
 
     private static WorkflowSchedulerBackgroundService SchedulerWithNotices(SchedulerHarness harness, IOpsNoticeSink notices)

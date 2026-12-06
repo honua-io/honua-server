@@ -375,7 +375,7 @@ internal sealed class WorkflowPackageService(
             }
         }
 
-        if (scheduleDefinition is not null && saved.Status == WorkflowPublicationStatus.Active)
+        if (scheduleDefinition?.Trigger?.Enabled == true && saved.Status == WorkflowPublicationStatus.Active)
         {
             await SupersedeEarlierSchedulesAsync(saved, cancellationToken).ConfigureAwait(false);
         }
@@ -387,13 +387,15 @@ internal sealed class WorkflowPackageService(
     }
 
     // A package keeps one armed schedule, so a republished workflow fires once per occurrence. The new
-    // publication is already armed; a failure here leaves the earlier one running and is logged.
+    // publication is already armed. Only publications created no later than it are disabled, so two
+    // concurrent publishes cannot disable each other; a failure here leaves the earlier one running and is logged.
     private async Task SupersedeEarlierSchedulesAsync(WorkflowPublication current, CancellationToken cancellationToken)
     {
         var publications = await store.ListPublicationsAsync(current.PackageId, cancellationToken).ConfigureAwait(false);
         foreach (var earlier in publications.Where(publication =>
                      publication.Target == WorkflowPublicationTarget.Schedule
                      && publication.Status == WorkflowPublicationStatus.Active
+                     && publication.CreatedAt <= current.CreatedAt
                      && !string.Equals(publication.PublicationId, current.PublicationId, StringComparison.Ordinal)))
         {
             try
