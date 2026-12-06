@@ -215,7 +215,7 @@ internal sealed partial class Wfs20Handler
             return await BuildLegacyFeatureCollectionResultAsync(context, version, planSet, cancellationToken)
                 .ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or Fes20ParseException)
+        catch (Exception ex) when (IsRequestValidationFailure(ex))
         {
             Wfs20Log.ParameterValidationFailed(_logger, ex.Message);
             return CreateLegacyWfsException(version, "InvalidParameterValue", DescribeValidationFailure(ex));

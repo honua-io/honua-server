@@ -326,7 +326,7 @@ internal sealed partial class Wfs20Handler
                 ex.Message,
                 ex.Locator);
         }
-        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or Fes20ParseException)
+        catch (Exception ex) when (IsRequestValidationFailure(ex))
         {
             Wfs20Log.ParameterValidationFailed(_logger, ex.Message);
             var exceptionCode = ex.Message.Contains("boundedBy", StringComparison.OrdinalIgnoreCase)

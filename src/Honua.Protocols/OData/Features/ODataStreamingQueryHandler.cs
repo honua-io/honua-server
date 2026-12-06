@@ -611,7 +611,7 @@ internal sealed partial class ODataStreamingQueryHandler(
         {
             throw;
         }
-        catch (Exception ex) when (ex is ArgumentException or Honua.Core.Exceptions.ValidationException)
+        catch (Exception ex) when (ODataUtilityService.IsInvalidQueryException(ex))
         {
             Log.InvalidFeaturesQuery(_logger, layerId ?? 0, ex);
             var safeDetail = ExceptionMapper.Map(ex).Detail;
@@ -766,7 +766,7 @@ internal sealed partial class ODataStreamingQueryHandler(
         {
             throw;
         }
-        catch (Exception ex) when (ex is ArgumentException or Honua.Core.Exceptions.ValidationException)
+        catch (Exception ex) when (ODataUtilityService.IsInvalidQueryException(ex))
         {
             Log.InvalidFeaturesQuery(_logger, layerId ?? 0, ex);
             var safeDetail = ExceptionMapper.Map(ex).Detail;

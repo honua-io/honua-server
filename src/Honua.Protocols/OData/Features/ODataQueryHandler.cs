@@ -777,7 +777,7 @@ internal sealed partial class ODataQueryHandler(
         {
             throw;
         }
-        catch (ArgumentException ex)
+        catch (Exception ex) when (ODataUtilityService.IsInvalidQueryException(ex))
         {
             Log.InvalidFeaturesQuery(_logger, layerId, ex);
             var safeDetail = ExceptionMapper.Map(ex).Detail;

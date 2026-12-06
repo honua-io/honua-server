@@ -371,6 +371,12 @@ internal static class ODataUtilityService
         return _allowedFormats;
     }
 
+    // A caller error surfaced while the query runs: a rejected argument or a filter value the
+    // database cannot evaluate (division by zero, overflow, bad conversion).
+    public static bool IsInvalidQueryException(Exception exception) =>
+        exception is ArgumentException or Honua.Core.Exceptions.ValidationException
+        || ExceptionMapper.IsDataException(exception);
+
     public static bool IsParquetFormat(string? format)
         => !string.IsNullOrWhiteSpace(format) && _parquetFormats.Contains(format.Trim());
 
