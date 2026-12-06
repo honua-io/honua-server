@@ -24,6 +24,40 @@ public sealed class PostgresRasterStoreQueryTests(PostgresFixture fixture)
 {
     private const int LayerId = 9002;
 
+    [IntegrationTest]
+    public async Task TrySampleSingleRasterAsync_NativePoints_PreservesOrderBandsAndCoverage()
+    {
+        var schemaName = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresRasterStoreQueryTests));
+        try
+        {
+            await CreateRasterTableAsync(schemaName);
+            var rasterId = await InsertMultiBandRasterAsync(schemaName);
+            var store = CreateStore(schemaName);
+            // The right edge intersects the footprint but falls outside the last pixel.
+            var points = new RasterSampleCoordinates(4326, [0.5, 9, 2, 0.5], [1.5, 9, 1.5, 1.5]);
+            var batch = await store.TrySampleSingleRasterAsync(LayerId, points);
+
+            batch.Should().NotBeNull();
+            batch!.RasterId.Should().Be(rasterId);
+            batch.Resolution.Should().Be(1);
+            batch.BandValues.Should().HaveCount(4);
+            batch.BandValues[1].Should().BeNull();
+            foreach (var index in new[] { 0, 2, 3 })
+            {
+                var scalar = await store.IdentifyAsync(LayerId, rasterId, points.X[index], points.Y[index], points.Srid);
+                batch.BandValues[index].Should().BeEquivalentTo(scalar.BandValues);
+            }
+
+            (await store.TrySampleSingleRasterAsync(LayerId, points with { Srid = 3857 })).Should().BeNull();
+            await InsertQuadrantRasterAsync(schemaName);
+            (await store.TrySampleSingleRasterAsync(LayerId, points)).Should().BeNull();
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schemaName);
+        }
+    }
+
     [Fact]
     public void TransformIfNeeded_BindsRasterExpressionOnce()
     {
