@@ -221,55 +221,15 @@ internal sealed class RenderMapTool : IMcpTool
         var inlinable = base64 is not null && JsonEscapedLength(base64) <= MapToolSchemas.MaxInlineBytesCeiling;
         if (base64 is not null && maxInlineBytes > 0 && encodedBytes <= maxInlineBytes)
         {
-            // Carry the base64 payload once in the MCP image content block rather than duplicating it
-            // across structuredContent and the JSON text mirror.
-            var output = BuildRenderOutput(
-                result,
-                bbox,
-                bboxSrid,
-                renderedLayers,
-                new McpRenderedImage
-                {
-                    Format = result.ContentType,
-                    Width = result.Width,
-                    Height = result.Height,
-                    ByteLength = result.Data.Length,
-                    Inlined = true
-                });
-            var (structuredContent, inlineJsonText) = McpToolHelpers.SerializeStructured(
-                output,
-                MapToolJsonContext.Default.McpRenderMapOutput);
-            var inlineCaption = string.Format(
-                CultureInfo.InvariantCulture,
-                "Rendered {0} at {1}x{2} px {3} ({4}, {5:N0} bytes, inlined).",
-                layerCountDescription,
-                result.Width,
-                result.Height,
-                extentDescription,
-                result.ContentType,
-                result.Data.Length);
-            if (styleNote is not null)
+            var rendered = new RenderedMap
             {
-                inlineCaption = inlineCaption + " " + styleNote;
-            }
-
-            var inlineResult = new McpToolsCallResult
-            {
-                IsError = false,
-                StructuredContent = structuredContent,
-                Content =
-                [
-                    new McpContentBlock { Type = "text", Text = inlineCaption },
-                    new McpContentBlock { Type = "text", Text = inlineJsonText },
-                    new McpContentBlock
-                    {
-                        Type = "image",
-                        Data = base64,
-                        MimeType = result.ContentType
-                    }
-                ]
+                Result = result,
+                Bbox = bbox,
+                BboxSrid = bboxSrid,
+                Layers = renderedLayers,
+                Caption = InlineCaption(result, layerCountDescription, extentDescription) + (styleNote is null ? string.Empty : " " + styleNote),
             };
-            if (McpToolHelpers.SerializedResultBytes(inlineResult) <= McpToolHelpers.MaxToolResultBytes)
+            if (FitInlineResult(rendered, base64) is { } inlineResult)
             {
                 return inlineResult;
             }
@@ -500,6 +460,61 @@ internal sealed class RenderMapTool : IMcpTool
         }
 
         return Math.Min(size, MapToolSchemas.MaxRenderSize);
+    }
+
+    private sealed class RenderedMap
+    {
+        public required RasterResult Result { get; init; }
+        public required IReadOnlyList<double> Bbox { get; init; }
+        public required int BboxSrid { get; init; }
+        public required McpRenderedLayer[] Layers { get; init; }
+        public required string Caption { get; init; }
+    }
+
+    private static string InlineCaption(RasterResult result, string layerCountDescription, string extentDescription)
+        => string.Format(
+            CultureInfo.InvariantCulture,
+            "Rendered {0} at {1}x{2} px {3} ({4}, {5:N0} bytes, inlined).",
+            layerCountDescription,
+            result.Width,
+            result.Height,
+            extentDescription,
+            result.ContentType,
+            result.Data.Length);
+
+    // Carry the base64 payload once in the MCP image content block rather than duplicating it
+    // across structuredContent and the JSON text mirror; null when the result would not fit the budget.
+    private static McpToolsCallResult? FitInlineResult(RenderedMap rendered, string base64)
+    {
+        var result = rendered.Result;
+        var output = BuildRenderOutput(
+            result,
+            rendered.Bbox,
+            rendered.BboxSrid,
+            rendered.Layers,
+            new McpRenderedImage
+            {
+                Format = result.ContentType,
+                Width = result.Width,
+                Height = result.Height,
+                ByteLength = result.Data.Length,
+                Inlined = true
+            });
+        var (structuredContent, inlineJsonText) = McpToolHelpers.SerializeStructured(
+            output,
+            MapToolJsonContext.Default.McpRenderMapOutput);
+        var inlineResult = new McpToolsCallResult
+        {
+            IsError = false,
+            StructuredContent = structuredContent,
+            Content =
+            [
+                new McpContentBlock { Type = "text", Text = rendered.Caption },
+                new McpContentBlock { Type = "text", Text = inlineJsonText },
+                new McpContentBlock { Type = "image", Data = base64, MimeType = result.ContentType }
+            ]
+        };
+        return McpToolHelpers.SerializedResultBytes(inlineResult) <= McpToolHelpers.MaxToolResultBytes ? inlineResult : null;
     }
 
     private static long Base64EncodedLength(int rawBytes) => 4L * ((rawBytes + 2L) / 3);
