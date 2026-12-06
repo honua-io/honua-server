@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Text;
 using System.Text.Json;
 using Honua.Core.Features.Operations.Abstractions;
 using Honua.Core.Features.Operations.Domain;
@@ -30,6 +31,10 @@ internal static class McpApprovedToolCall
 
     public const string ArgumentsParameter = "arguments";
 
+    // The arguments are stored three times (parameters, approval payload, plan diff), so a proposal
+    // carries a call, not a dataset.
+    public const int MaxProposedArgumentsBytes = 256 * 1024;
+
     private const string ApprovedReplayItemKey = "honua.mcp.approved-tool-call";
 
     private const string ProposingItemKey = "honua.mcp.proposing-tool-call";
@@ -47,9 +52,13 @@ internal static class McpApprovedToolCall
     public static bool IsApprovedReplay(HttpContext httpContext)
         => httpContext.Items.ContainsKey(ApprovedReplayItemKey);
 
-    public static IDisposable BeginApprovedReplay(HttpContext httpContext, string proposalId)
+    // The approval being replayed, which also covers the operations the tool performs for it.
+    public static OperationApprovalCoverage? ReplayedApproval(HttpContext httpContext)
+        => httpContext.Items.TryGetValue(ApprovedReplayItemKey, out var coverage) ? coverage as OperationApprovalCoverage : null;
+
+    public static IDisposable BeginApprovedReplay(HttpContext httpContext, OperationApprovalCoverage approval)
     {
-        httpContext.Items[ApprovedReplayItemKey] = proposalId;
+        httpContext.Items[ApprovedReplayItemKey] = approval;
         return new ItemScope(httpContext, ApprovedReplayItemKey);
     }
 
@@ -64,12 +73,25 @@ internal static class McpApprovedToolCall
             ? JsonSerializer.Serialize(value, McpJsonContext.Default.JsonElement)
             : "{}";
 
+    public static void EnsureWithinProposalLimit(string canonicalArguments)
+    {
+        var byteCount = Encoding.UTF8.GetByteCount(canonicalArguments);
+        if (byteCount > MaxProposedArgumentsBytes)
+        {
+            throw new GeoprocessingValidationException(
+                $"The call's arguments are {byteCount:N0} bytes, above the {MaxProposedArgumentsBytes:N0}-byte limit "
+                + "for a call filed for approval. Put the data at a URL and import it with honua_admin_import_upload_url, "
+                + "then publish the table with honua_publish_service.");
+        }
+    }
+
     public static async Task<McpToolsCallResult> ProposeAsync(
         HttpContext httpContext,
         McpToolCallProposal proposal,
         CancellationToken cancellationToken)
     {
         var arguments = CanonicalArguments(proposal.Arguments);
+        EnsureWithinProposalLimit(arguments);
         var handle = await SubmitProposalAsync(httpContext, new ProposedCall(proposal.Tool.Name, arguments), cancellationToken)
             .ConfigureAwait(false);
         if (handle.Status != OperationHandleStatus.RequiresApproval || string.IsNullOrWhiteSpace(handle.ProposalId))

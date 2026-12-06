@@ -18,9 +18,10 @@ namespace Honua.Server.Features.Operations;
 
 // An approved agent.tool-call runs its tool on the approving person's request. Before the tool runs, every
 // operation it performs is held to what the proposing agent may do: its granted scopes, its authority ceiling
-// and the deployment's policy for that operation. The person's one approval covers only the approval an
-// agent's change always needs; a deployment rule that refuses the operation or asks for its own approval
-// stops the call before anything is written.
+// and the deployment's policy for that operation. For the agent, the person's one approval covers only the
+// approval an agent's change always needs; a deployment rule that refuses the agent the operation or asks for
+// its own approval stops the call before anything is written. For the approving person, the same approval
+// covers what the tool then runs, so a step of the call never files a second proposal.
 internal sealed class AgentToolCallReplayAuthority(IServiceProvider services, OperationPolicyContext proposer)
 {
     public async Task EnsurePermittedAsync(ApprovedToolCall call, CancellationToken cancellationToken)
