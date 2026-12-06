@@ -87,6 +87,32 @@ public sealed class OgcRecordsTemporalAndTitleTests : IAsyncLifetime
     }
 
     [IntegrationTest]
+    [Operation(Operations.GetById)]
+    [Endpoint("GET /ogc/records/collections/{collectionId}/items/{recordId}")]
+    public async Task GetItem_ServiceWhoseDatasetHidesItsTimeField_DoesNotPublishThatSpan()
+    {
+        _fixture.MutateV2Graph(graph => graph with
+        {
+            Resources = [.. graph.Resources.Select(resource => resource with
+            {
+                Temporal = (resource.Temporal ?? new MetadataV2ObjectTemporal()) with { Extent = DataSpan },
+            })],
+        });
+        (await GetRecordTimeAsync("service:test")).Should().Equal("2010-01-01T00:00:00Z", "2015-12-31T00:00:00Z");
+
+        await _fixture.UpdateV2ResourceAsync(WebAppFixture.TestLayerId, resource => resource with
+        {
+            SchemaFields = [.. resource.SchemaFields,
+                new MetadataV2Field { Name = "observed_at", Type = MetadataV2FieldType.DateTime, Hidden = true }],
+            Temporal = resource.Temporal! with { StartTimeField = "observed_at" },
+        });
+
+        (await GetRecordTimeAsync(TimedRecordId)).Should().BeNull();
+        (await GetRecordTimeAsync("service:test")).Should().BeNull(
+            "a span read from a hidden field is withdrawn from the service record as from the dataset record");
+    }
+
+    [IntegrationTest]
     [Operation(Operations.Query)]
     [Endpoint("GET /ogc/records/collections/{collectionId}/items")]
     public async Task GetItems_DatetimeIntervalBeforeTheRecord_ExcludesIt()
@@ -194,6 +220,20 @@ public sealed class OgcRecordsTemporalAndTitleTests : IAsyncLifetime
             TimedRecordId,
             "a term equal to the record's own id must return that record");
         ids.Should().NotContain("service:test", "and must not return records with a different id");
+    }
+
+    private async Task<string?[]?> GetRecordTimeAsync(string recordId)
+    {
+        var response = await _fixture.Client.GetAsync(
+            $"/ogc/records/collections/{CatalogId}/items/{Uri.EscapeDataString(recordId)}");
+        var content = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, content);
+
+        using var json = JsonDocument.Parse(content);
+        var time = json.RootElement.GetProperty("time");
+        return time.ValueKind == JsonValueKind.Null
+            ? null
+            : [.. time.GetProperty("interval").EnumerateArray().Select(bound => bound.GetString())];
     }
 
     private async Task<string[]> GetRecordIdsAsync(string query)

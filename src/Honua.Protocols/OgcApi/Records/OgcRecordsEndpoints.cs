@@ -517,7 +517,7 @@ internal static partial class OgcRecordsEndpoints
                     .Select(item => (recordPublications[item.Resource!.Metadata.Id], item.Resource)).ToArray()!,
                 snapshot,
                 baseUrl,
-                OgcRecordTime.Union(visiblePublications.Select(publication => publication.Resource!.Temporal?.Extent)),
+                OgcRecordTime.Union(visiblePublications.Select(publication => DescriptiveMetadataResolver.VisibleTemporalExtent(publication.Resource!))),
                 CombineBboxes(visiblePublications.Select(p => resourceBboxes[p.Resource!.Metadata.Id]))));
         }
 

@@ -156,8 +156,8 @@ internal sealed partial class PostgreSqlLayerPublishingService
         return earliest is null && latest is null ? null : new MetadataV2TimeRange { Start = earliest, End = latest };
     }
 
-    // Managed rows keep attributes as JSON text: epoch milliseconds, or ISO-8601 that is UTC when it names no
-    // offset, as a source column without a zone is. Source tables keep typed columns.
+    // Managed rows keep attributes as JSON text: epoch milliseconds, or ISO-8601 that is UTC when no offset follows
+    // its time of day (a date alone is UTC midnight), as a source column without a zone is. Source tables keep typed columns.
     private static string TimeExpression(LayerExtentRefreshMetadata layer, TimeColumn column, string attributeParameter)
     {
         if (!layer.IsManagedStore)
@@ -165,11 +165,13 @@ internal sealed partial class PostgreSqlLayerPublishingService
             return SqlIdentifier.QuoteIdentifier(column.StorageColumn);
         }
 
-        var text = $"NULLIF({DatabaseSchema.AttributesColumn} ->> {attributeParameter}, '')";
-        return $"(CASE WHEN {text} ~ '^-?[0-9]+$' THEN to_timestamp({text}::double precision / 1000.0) " +
-               $"WHEN {text} ~ '(Z|z|[+-][0-9]{{2}}(:?[0-9]{{2}})?)$' THEN {text}::timestamptz " +
-               $"ELSE {text}::timestamp AT TIME ZONE 'UTC' END)";
+        return ManagedTimeExpression($"NULLIF({DatabaseSchema.AttributesColumn} ->> {attributeParameter}, '')");
     }
+
+    internal static string ManagedTimeExpression(string text)
+        => $"(CASE WHEN {text} ~ '^-?[0-9]+$' THEN to_timestamp({text}::double precision / 1000.0) " +
+           $"WHEN {text} ~ '[0-9]{{2}}:[0-9]{{2}}(:[0-9]{{2}}([.,][0-9]+)?)?(Z|z|[+-][0-9]{{2}}(:?[0-9]{{2}})?)$' THEN {text}::timestamptz " +
+           $"ELSE {text}::timestamp AT TIME ZONE 'UTC' END)";
 
     // A row without an end time is an instant at its start, so the period ends at the latest of either.
     private static DateTimeOffset? Later(DateTimeOffset? latestStart, DateTimeOffset? latestEnd)

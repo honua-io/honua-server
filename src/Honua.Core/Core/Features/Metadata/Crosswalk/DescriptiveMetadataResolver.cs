@@ -35,7 +35,7 @@ public static class DescriptiveMetadataResolver
             Title = DatasetTitle(resource, layer) ?? string.Empty,
             Publisher = Text(resource.Metadata.Publisher),
             Extent = resource.ReadSrid() is null or Wgs84Srid ? resource.ReadBbox() : null,
-            TemporalExtent = TemporalExtentOf(resource),
+            TemporalExtent = VisibleTemporalExtent(resource),
             Crs = SupportedCrs(resource),
         };
     }
@@ -151,7 +151,7 @@ public static class DescriptiveMetadataResolver
     }
 
     // A span read from a time field callers cannot see is not described.
-    private static MetadataV2TimeRange? TemporalExtentOf(MetadataV2Object resource)
+    public static MetadataV2TimeRange? VisibleTemporalExtent(MetadataV2Object resource)
         => resource.Temporal is { } temporal &&
            !resource.IsHiddenSchemaField(temporal.StartTimeField) && !resource.IsHiddenSchemaField(temporal.EndTimeField)
             ? temporal.Extent
