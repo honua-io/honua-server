@@ -18,7 +18,7 @@ public sealed partial class FeatureProviderQueryRouterTests
     public async Task ResolveReaderAsync_InactiveConnection_RefusesWithDataConnectionInactive()
     {
         var connectionId = Guid.NewGuid();
-        var router = CreateRouterOverInactiveConnection(connectionId, out _);
+        var (router, _) = CreateRouterOverInactiveConnection(connectionId);
         var (snapshot, service, resource, publication) = CreateSnapshot(connectionId.ToString());
 
         var act = () => router.ResolveReaderAsync(
@@ -32,7 +32,7 @@ public sealed partial class FeatureProviderQueryRouterTests
     public async Task TryResolveProviderAsync_InactiveConnection_StillNamesTheProvider()
     {
         var connectionId = Guid.NewGuid();
-        var router = CreateRouterOverInactiveConnection(connectionId, out var provider);
+        var (router, provider) = CreateRouterOverInactiveConnection(connectionId);
         var (snapshot, _, _, _) = CreateSnapshot(connectionId.ToString());
 
         var resolved = await router.TryResolveProviderAsync(snapshot, snapshot.Graph.StorageBindings.Single());
@@ -40,10 +40,10 @@ public sealed partial class FeatureProviderQueryRouterTests
         resolved.Should().BeSameAs(provider);
     }
 
-    private static FeatureProviderQueryRouter CreateRouterOverInactiveConnection(Guid connectionId, out IFeatureDataProvider provider)
+    private static (FeatureProviderQueryRouter Router, IFeatureDataProvider Provider) CreateRouterOverInactiveConnection(Guid connectionId)
     {
         var reader = new Mock<IFeatureReader>(MockBehavior.Strict).Object;
-        provider = CreateProvider(DataProviderNames.DuckDb, FeatureProviderCapabilities.ReadOnlyAnalytical, reader);
+        var provider = CreateProvider(DataProviderNames.DuckDb, FeatureProviderCapabilities.ReadOnlyAnalytical, reader);
         var connection = new DataConnection
         {
             ConnectionId = connectionId,
@@ -58,8 +58,9 @@ public sealed partial class FeatureProviderQueryRouterTests
             CreatedBy = "test",
             IsActive = false
         };
-        return new FeatureProviderQueryRouter(
+        var router = new FeatureProviderQueryRouter(
             new StubSecureConnectionRegistry(connection),
             new FeatureDataProviderRegistry([provider]));
+        return (router, provider);
     }
 }
