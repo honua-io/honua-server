@@ -71,6 +71,7 @@ internal sealed partial class GeoservicesImportService
         var featuresProcessed = 0;
         var failedFeatures = 0;
         var generatedObjectIds = 0;
+        var deferredFeatures = new List<GeoServicesSourceFeature>();
         try
         {
             var committed = await ReadCommittedImportAsync(receiptContext, cancellationToken);
@@ -161,6 +162,29 @@ internal sealed partial class GeoservicesImportService
             var absentGeometryTargetIds = new HashSet<long>();
             var unconvertedGeometryTargetIds = new HashSet<long>();
             var invalidSourceGeometryTargetIds = new HashSet<long>();
+
+            void AbsorbInsertedBatch(InsertFeaturesResult batchInsert, string label)
+            {
+                featuresProcessed += batchInsert.Inserted;
+                failedFeatures += batchInsert.Failed;
+                generatedObjectIds += batchInsert.GeneratedObjectIds;
+                foreach (var entry in batchInsert.ObjectIdMap)
+                {
+                    objectIdMap[entry.Key] = entry.Value;
+                }
+
+                absentGeometryTargetIds.UnionWith(batchInsert.AbsentGeometryTargetIds ?? []);
+                unconvertedGeometryTargetIds.UnionWith(batchInsert.UnconvertedGeometryTargetIds ?? []);
+                invalidSourceGeometryTargetIds.UnionWith(batchInsert.InvalidSourceGeometryTargetIds ?? []);
+                if (batchInsert.Failed > 0)
+                {
+                    // Keep the (redacted) reason the database gave, so a rejected geometry or value
+                    // is diagnosable from the job rather than only from the server log.
+                    warnings.Add(batchInsert.FirstFailureReason is { } reason
+                        ? $"{label}: {batchInsert.Failed} features failed to insert; first rejection: {reason}"
+                        : $"{label}: {batchInsert.Failed} features failed to insert");
+                }
+            }
             var seenSourceObjectIds = new HashSet<long>();
             var sourceObjectIds = layerInfo.SupportsPagination == false
                 ? await _restClient.QueryObjectIdsAsync(
@@ -276,41 +300,10 @@ internal sealed partial class GeoservicesImportService
                     loadTable,
                     layerInfo,
                     newFeatures,
-                    targetSrid,
+                    new FeatureInsert(targetSrid),
                     cancellationToken);
-
-                featuresProcessed += batchInsert.Inserted;
-                failedFeatures += batchInsert.Failed;
-                generatedObjectIds += batchInsert.GeneratedObjectIds;
-
-                foreach (var entry in batchInsert.ObjectIdMap)
-                {
-                    objectIdMap[entry.Key] = entry.Value;
-                }
-
-                if (batchInsert.AbsentGeometryTargetIds is { Count: > 0 })
-                {
-                    absentGeometryTargetIds.UnionWith(batchInsert.AbsentGeometryTargetIds);
-                }
-
-                if (batchInsert.UnconvertedGeometryTargetIds is { Count: > 0 })
-                {
-                    unconvertedGeometryTargetIds.UnionWith(batchInsert.UnconvertedGeometryTargetIds);
-                }
-
-                if (batchInsert.InvalidSourceGeometryTargetIds is { Count: > 0 })
-                {
-                    invalidSourceGeometryTargetIds.UnionWith(batchInsert.InvalidSourceGeometryTargetIds);
-                }
-
-                if (batchInsert.Failed > 0)
-                {
-                    // Keep the (redacted) reason the database gave, so a rejected geometry or value
-                    // is diagnosable from the job rather than only from the server log.
-                    warnings.Add(batchInsert.FirstFailureReason is { } reason
-                        ? $"Batch {batchNumber}: {batchInsert.Failed} features failed to insert; first rejection: {reason}"
-                        : $"Batch {batchNumber}: {batchInsert.Failed} features failed to insert");
-                }
+                AbsorbInsertedBatch(batchInsert, $"Batch {batchNumber}");
+                deferredFeatures.AddRange(batchInsert.Deferred);
 
                 Log.BatchCompleted(_logger, batchNumber, batchInsert.Inserted, batchInsert.Failed, featuresProcessed);
 
@@ -324,6 +317,22 @@ internal sealed partial class GeoservicesImportService
             // cancellation (rolled back below, so a replaced target is retained) rather than letting it
             // read as a generic incomplete transfer.
             cancellationToken.ThrowIfCancellationRequested();
+
+            if (deferredFeatures.Count > 0)
+            {
+                await AdvanceObjectIdSequenceAsync(transaction, (targetSchema, loadTable), cancellationToken);
+                AbsorbInsertedBatch(
+                    await InsertFeaturesAsync(
+                        connection,
+                        transaction,
+                        targetSchema,
+                        loadTable,
+                        layerInfo,
+                        [.. deferredFeatures],
+                        new FeatureInsert(targetSrid) { AssignMissingObjectIds = true },
+                        cancellationToken),
+                    "Features without a source OBJECTID");
+            }
 
             if (objectIdWindows is { } && batchNumber < objectIdWindows.Length)
             {

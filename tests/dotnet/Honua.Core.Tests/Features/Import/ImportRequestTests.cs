@@ -143,6 +143,25 @@ public sealed class ImportRequestTests
 
     [Trait("Tier", "Fast")]
     [Fact]
+    public void Validate_WhenKeyFieldNameHoldsAComma_Throws()
+    {
+        using var stream = new MemoryStream();
+        var request = new ImportRequest
+        {
+            FileName = "data.geojson",
+            TableName = "table",
+            FileStream = stream,
+            LoadMode = ImportLoadMode.Replace,
+            KeyColumns = ["parcel,unit"]
+        };
+
+        Action act = () => request.Validate();
+
+        act.Should().Throw<InvalidOperationException>().WithMessage("*comma*");
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
     public void Validate_WhenUpsertNamesNoKeyField_LeavesTheStoredKeyToTheImport()
     {
         using var stream = new MemoryStream();

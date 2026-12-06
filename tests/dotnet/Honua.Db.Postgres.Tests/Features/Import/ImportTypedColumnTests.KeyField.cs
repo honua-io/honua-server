@@ -122,6 +122,22 @@ public sealed partial class ImportTypedColumnTests
             .Should().Be("10:a2,20:b2,30:c");
     }
 
+    [IntegrationTest]
+    [Operation(Operations.Import)]
+    public async Task ImportFileAsync_UpsertSettingAWholeNumberKey_MatchesStoredValuesWrittenAsDecimalText()
+    {
+        var dataset = await CreateKeyedDatasetAsync("keyed_adopt");
+        (await dataset.LoadAsync(
+            ImportLoadMode.CreateOnly, "parcel,name,longitude,latitude\n10.0,a,-157.1,21.3\n20,b,-157.2,21.3\n", fileName: "base.csv"))
+            .Success.Should().BeTrue();
+
+        var upserted = await dataset.LoadAsync(ImportLoadMode.Upsert, Parcels((10, "a2")), "parcel");
+
+        upserted.Success.Should().BeTrue(upserted.ErrorMessage);
+        (await dataset.ScalarAsync("SELECT string_agg(properties->>'parcel' || ':' || name, ',' ORDER BY id) FROM {0}"))
+            .Should().Be("10:a2,20:b");
+    }
+
     private static string Parcels(params (long Parcel, string Name)[] parcels)
         => "{\"type\":\"FeatureCollection\",\"features\":[" + string.Join(",", parcels.Select(static (parcel, index) => string.Create(
             CultureInfo.InvariantCulture,

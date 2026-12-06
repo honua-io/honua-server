@@ -353,7 +353,7 @@ internal sealed partial class StreamingFileImportService
                 if (promotion.KeyField is { } replacementKey && expectedIdentity is not null)
                 {
                     await ImportKeyFields.KeepObjectIdsAsync(
-                        transaction, (schemaName, tableName, promotion.StagingTable), replacementKey.Name, cancellationToken);
+                        transaction, (schemaName, tableName, promotion.StagingTable), replacementKey, cancellationToken);
                 }
                 familyViews = await SwapIntoTargetAsync(transaction, promotion, cancellationToken);
             }

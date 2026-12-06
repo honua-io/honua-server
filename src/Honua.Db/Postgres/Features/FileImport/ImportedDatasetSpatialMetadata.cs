@@ -164,12 +164,14 @@ internal static class ImportedDatasetSpatialMetadata
         int storageSrid, double? coordinateEpoch, CancellationToken cancellationToken)
     {
         await using var command = new NpgsqlCommand($"""
-            INSERT INTO {RegistryTable(metadataSchema)}
+            INSERT INTO {RegistryTable(metadataSchema)} AS registry
                 (schema_name, table_name, geometry_column, relation_oid, geometry_attnum, storage_srid, coordinate_epoch)
             VALUES (@schema, @table, @geometry, @relation_oid, @attnum, @srid, @epoch)
             ON CONFLICT (schema_name, table_name, geometry_column) DO UPDATE SET
                 relation_oid = EXCLUDED.relation_oid, geometry_attnum = EXCLUDED.geometry_attnum,
-                storage_srid = EXCLUDED.storage_srid, coordinate_epoch = EXCLUDED.coordinate_epoch, updated_at = now()
+                storage_srid = EXCLUDED.storage_srid, coordinate_epoch = EXCLUDED.coordinate_epoch, updated_at = now(),
+                key_field = CASE WHEN registry.relation_oid = EXCLUDED.relation_oid THEN registry.key_field END,
+                key_type = CASE WHEN registry.relation_oid = EXCLUDED.relation_oid THEN registry.key_type END
             """, connection, transaction);
         AddTarget(command, schema, table, geometryColumn);
         AddIdentity(command, identity);

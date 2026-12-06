@@ -30,9 +30,11 @@ internal sealed partial class GeoservicesImportService
         string tableName,
         GeoservicesLayerInfo layerInfo,
         GeoServicesSourceFeature[] features,
-        int targetSrid,
+        FeatureInsert insert,
         CancellationToken cancellationToken)
     {
+        var targetSrid = insert.TargetSrid;
+        var deferred = new List<GeoServicesSourceFeature>();
         cancellationToken.ThrowIfCancellationRequested();
         var inserted = 0;
         var failed = 0;
@@ -60,7 +62,8 @@ internal sealed partial class GeoservicesImportService
         }
 
         // The source OBJECTID becomes the target object id, so ids held by apps and work orders keep
-        // resolving to the same features; a row without a readable OBJECTID draws the next id instead.
+        // resolving to the same features. A row without a readable OBJECTID is deferred until every source id
+        // is stored and the sequence is past them, then draws the next id, so it never takes a source id.
         var objectIdSequence = sourceObjectIdField is null
             ? null
             : await ReadObjectIdSequenceAsync(transaction, (schemaName, tableName), cancellationToken);
@@ -132,6 +135,13 @@ internal sealed partial class GeoservicesImportService
         foreach (var feature in features)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (objectIdSequence is not null && !insert.AssignMissingObjectIds
+                && !TryReadSourceObjectId(feature, sourceObjectIdField!, out _))
+            {
+                deferred.Add(feature);
+                continue;
+            }
+
             // A failed SAVEPOINT has no row scope to roll back to.
             await transaction.SaveAsync(savepointName, cancellationToken).ConfigureAwait(false);
             try
@@ -262,7 +272,8 @@ internal sealed partial class GeoservicesImportService
             unconvertedGeometryTargetIds,
             invalidSourceGeometryTargetIds)
         {
-            GeneratedObjectIds = generatedObjectIds
+            GeneratedObjectIds = generatedObjectIds,
+            Deferred = deferred
         };
     }
 
@@ -351,6 +362,13 @@ internal sealed partial class GeoservicesImportService
         HashSet<long>? InvalidSourceGeometryTargetIds = null)
     {
         public int GeneratedObjectIds { get; init; }
+
+        public IReadOnlyList<GeoServicesSourceFeature> Deferred { get; init; } = [];
+    }
+
+    private sealed record FeatureInsert(int TargetSrid)
+    {
+        public bool AssignMissingObjectIds { get; init; }
     }
 
     private static string BuildGeometryInsertExpression(string? geometryType, int targetSrid)

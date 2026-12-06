@@ -173,6 +173,11 @@ public sealed record ImportRequest
         {
             throw new InvalidOperationException("The key field name cannot be empty.");
         }
+
+        if (KeyColumns.Any(static key => key.Contains(',', StringComparison.Ordinal)))
+        {
+            throw new InvalidOperationException("The key field name cannot contain a comma.");
+        }
     }
 
     private void ValidateDatumSelection()

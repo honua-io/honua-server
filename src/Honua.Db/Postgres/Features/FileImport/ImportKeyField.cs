@@ -122,38 +122,84 @@ internal static class ImportKeyFields
         return await command.ExecuteNonQueryAsync(cancellationToken) > 0;
     }
 
-    // An upsert that sets the key on a Dataset with rows first proves every row has a distinct value of a key type.
+    // An upsert that sets the key on a Dataset with rows first proves every row has a distinct value of a key type,
+    // compared as the column stores it, and rewrites stored whole-number keys in the canonical form imports write.
     private static async Task<ImportKeyField> CheckExistingFeaturesAsync(
         NpgsqlTransaction transaction, ImportKeyTarget target, string name, CancellationToken cancellationToken)
     {
+        if (!await HasRegistryRowAsync(transaction, target, cancellationToken))
+        {
+            throw new InvalidDataException(
+                $"'{name}' cannot become the key field: this Dataset was not created by an import, so it has no record to keep a key field on.");
+        }
+
+        var key = new ImportKeyField(name) { Type = ImportKeyField.FromColumnType(await ReadColumnTypeAsync(transaction, target, name, cancellationToken), name) };
         await using var command = new NpgsqlCommand($"""
-            SELECT (SELECT data_type FROM information_schema.columns
-                    WHERE table_schema = @schema AND table_name = @table AND column_name = @key),
-                   count(*),
-                   count(*) FILTER (WHERE coalesce(properties->>@key, '') = ''),
-                   count(properties->>@key) - count(DISTINCT properties->>@key)
+            SELECT count(*),
+                   count(*) FILTER (WHERE {KeyValueSql("properties", key)} IS NULL OR {KeyValueSql("properties", key)} = ''),
+                   count({KeyValueSql("properties", key)}) - count(DISTINCT {KeyValueSql("properties", key)})
             FROM {Relation(target.Schema, target.Table)}
+            """, transaction.Connection, transaction) { CommandTimeout = 0 };
+        command.Parameters.AddWithValue("key", name);
+        await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
+        {
+            await reader.ReadAsync(cancellationToken);
+            var (rows, empty, repeated) = (reader.GetInt64(0), reader.GetInt64(1), reader.GetInt64(2));
+            if (empty > 0 || repeated > 0)
+            {
+                throw new InvalidDataException(string.Create(CultureInfo.InvariantCulture,
+                    $"'{name}' cannot become the key field: {empty} feature(s) have no value in it and {repeated} repeat another feature's value."));
+            }
+
+            if (rows > 0 && key.Type is null)
+            {
+                throw new InvalidDataException($"'{name}' cannot become the key field: it is not a field of this Dataset.");
+            }
+        }
+
+        if (key.Type == ImportKeyType.Integer)
+        {
+            await using var canonical = new NpgsqlCommand($"""
+                UPDATE {Relation(target.Schema, target.Table)}
+                SET properties = jsonb_set(properties, ARRAY[@key], to_jsonb(honua.import_typed_bigint(properties, @key)))
+                WHERE properties->@key IS DISTINCT FROM to_jsonb(honua.import_typed_bigint(properties, @key))
+                """, transaction.Connection, transaction) { CommandTimeout = 0 };
+            canonical.Parameters.AddWithValue("key", name);
+            await canonical.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        return key;
+    }
+
+    private static async Task<bool> HasRegistryRowAsync(
+        NpgsqlTransaction transaction, ImportKeyTarget target, CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand($"""
+            SELECT EXISTS (SELECT 1 FROM {ImportedDatasetSpatialMetadata.RegistryTable(target.MetadataSchema)}
+                           WHERE schema_name = @schema AND table_name = @table AND geometry_column = @geometry)
+            """, transaction.Connection, transaction);
+        AddTarget(command, target);
+        return (bool)(await command.ExecuteScalarAsync(cancellationToken))!;
+    }
+
+    private static async Task<string?> ReadColumnTypeAsync(
+        NpgsqlTransaction transaction, ImportKeyTarget target, string name, CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand("""
+            SELECT data_type::text FROM information_schema.columns
+            WHERE table_schema = @schema AND table_name = @table AND column_name = @key
             """, transaction.Connection, transaction);
         command.Parameters.AddWithValue("schema", target.Schema);
         command.Parameters.AddWithValue("table", target.Table);
         command.Parameters.AddWithValue("key", name);
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        await reader.ReadAsync(cancellationToken);
-        var columnType = reader.IsDBNull(0) ? null : reader.GetString(0);
-        var (rows, empty, repeated) = (reader.GetInt64(1), reader.GetInt64(2), reader.GetInt64(3));
-        if (empty > 0 || repeated > 0)
-        {
-            throw new InvalidDataException(string.Create(CultureInfo.InvariantCulture,
-                $"'{name}' cannot become the key field: {empty} feature(s) have no value in it and {repeated} repeat another feature's value."));
-        }
-
-        if (rows > 0 && columnType is null)
-        {
-            throw new InvalidDataException($"'{name}' cannot become the key field: it is not a field of this Dataset.");
-        }
-
-        return new ImportKeyField(name) { Type = ImportKeyField.FromColumnType(columnType, name) };
+        return await command.ExecuteScalarAsync(cancellationToken) as string;
     }
+
+    // Whole-number keys compare by value, so stored text such as '-0' or '1.0' from an import without a key still matches.
+    private static string KeyValueSql(string properties, ImportKeyField key)
+        => key.Type == ImportKeyType.Integer
+            ? $"honua.import_typed_bigint({properties}, @key)::text"
+            : $"({properties}->>@key)";
 
     // A key set for the first time replaces a unique index an earlier upsert built over another field.
     internal static async Task DropKeyIndexAsync(
@@ -174,17 +220,18 @@ internal static class ImportKeyFields
     // A replace gives a feature whose key survives the object id it had, and every new key an id past any the
     // Dataset has issued, so ids held by clients and dropped keys never point at a different feature.
     internal static async Task KeepObjectIdsAsync(
-        NpgsqlTransaction transaction, (string Schema, string Live, string Staging) tables, string keyField,
+        NpgsqlTransaction transaction, (string Schema, string Live, string Staging) tables, ImportKeyField key,
         CancellationToken cancellationToken)
     {
         var live = Relation(tables.Schema, tables.Live);
         var staging = Relation(tables.Schema, tables.Staging);
         await using var command = new NpgsqlCommand($"""
+            LOCK TABLE {live} IN SHARE ROW EXCLUSIVE MODE;
             UPDATE {staging} SET id = -id;
             UPDATE {staging} AS fresh SET id = kept.id
-            FROM (SELECT properties->>@key AS key_value, min(id) AS id FROM {live}
-                  WHERE properties->>@key IS NOT NULL GROUP BY 1 HAVING count(*) = 1) AS kept
-            WHERE fresh.properties->>@key = kept.key_value;
+            FROM (SELECT {KeyValueSql("properties", key)} AS key_value, min(id) AS id FROM {live}
+                  WHERE {KeyValueSql("properties", key)} IS NOT NULL GROUP BY 1 HAVING count(*) = 1) AS kept
+            WHERE {KeyValueSql("fresh.properties", key)} = kept.key_value;
             WITH issued AS (
                 SELECT GREATEST(
                     coalesce(pg_sequence_last_value(pg_get_serial_sequence(@live, 'id')::regclass), 0),
@@ -195,10 +242,11 @@ internal static class ImportKeyFields
             FROM issued, numbered WHERE fresh.id = numbered.old_id;
             SELECT setval(pg_get_serial_sequence(@staging, 'id')::regclass, GREATEST(
                 coalesce(pg_sequence_last_value(pg_get_serial_sequence(@live, 'id')::regclass), 0),
+                coalesce((SELECT max(id) FROM {live}), 0),
                 coalesce((SELECT max(id) FROM {staging}), 0), 1));
             """, transaction.Connection, transaction);
         command.CommandTimeout = 0;
-        command.Parameters.AddWithValue("key", keyField);
+        command.Parameters.AddWithValue("key", key.Name);
         command.Parameters.AddWithValue("live", live);
         command.Parameters.AddWithValue("staging", staging);
         await command.ExecuteNonQueryAsync(cancellationToken);
