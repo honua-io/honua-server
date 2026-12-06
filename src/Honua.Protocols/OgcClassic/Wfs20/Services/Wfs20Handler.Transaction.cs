@@ -1198,8 +1198,9 @@ internal sealed partial class Wfs20Handler
             .FirstOrDefault(element => string.Equals(element.Name.LocalName, "Filter", StringComparison.OrdinalIgnoreCase));
         if (filterElement is not null)
         {
-            filterElement = PrepareLegacyTransactionFilter(
-                filterElement, descriptor.Resource.ReadSrid() ?? SpatialReference.WGS84.Wkid);
+            filterElement = await RestateLegacyFilterInOfficialAxisOrderAsync(
+                filterElement, descriptor.Resource.ReadSrid() ?? SpatialReference.WGS84.Wkid, cancellationToken)
+                .ConfigureAwait(false);
         }
 
         var filterChildren = filterElement?.Elements().ToArray() ?? [];
@@ -1623,7 +1624,10 @@ internal sealed partial class Wfs20Handler
         }
 
         var defaultSrid = resource.ReadSrid() ?? SpatialReference.WGS84.Wkid;
-        var geometry = ParseTransactionGeometry(geometryElement, defaultSrid, actionSrsName);
+        var geometryCrs = await WithOfficialAxisOrderAsync(
+            ResolveTransactionGeometryCrs(geometryElement, defaultSrid, actionSrsName),
+            cancellationToken).ConfigureAwait(false);
+        var geometry = ParseTransactionGeometry(geometryElement, geometryCrs);
         if (VertexDimensions.MixesZ(geometry))
         {
             throw new ArgumentException(VertexDimensions.MixedZMessage);
@@ -1700,6 +1704,9 @@ internal sealed partial class Wfs20Handler
             or "MultiPolygon" or "MultiSurface";
 
     internal static Geometry ParseTransactionGeometry(XElement geometryElement, int defaultSrid, string? fallbackSrsName = null)
+        => ParseTransactionGeometry(geometryElement, ResolveTransactionGeometryCrs(geometryElement, defaultSrid, fallbackSrsName));
+
+    private static CrsDefinition ResolveTransactionGeometryCrs(XElement geometryElement, int defaultSrid, string? fallbackSrsName)
     {
         var srsNameValue = geometryElement.Attributes()
             .FirstOrDefault(attribute => string.Equals(attribute.Name.LocalName, "srsName", StringComparison.OrdinalIgnoreCase))
@@ -1729,6 +1736,11 @@ internal sealed partial class Wfs20Handler
                 IsGeographic: false);
         }
 
+        return crsDefinition;
+    }
+
+    private static Geometry ParseTransactionGeometry(XElement geometryElement, CrsDefinition crsDefinition)
+    {
         var geometryFactory = NtsGeometryServices.Instance.CreateGeometryFactory(crsDefinition.Srid);
         var axisOrder = geometryElement.AncestorsAndSelf()
             .Any(element => element.Annotation<LegacyWfs10Coordinates>() is not null)

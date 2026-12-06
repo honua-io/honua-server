@@ -21,6 +21,7 @@ using Honua.Core.Features.Query;
 using Honua.Core.Features.Security.Abstractions;
 using Honua.Core.Features.Shared.Models;
 using Honua.Core.Features.Shared.Services;
+using Honua.Core.Features.Validation;
 using Honua.Core.Queries.Filters.Fes20;
 using Honua.Core.Queries.Filters;
 using Honua.Infrastructure.Authentication;
@@ -238,8 +239,8 @@ internal sealed partial class Wfs20Handler
         var cqlFilter = WfsCqlFilterHelper.Current;
         var sqlFilter = !string.IsNullOrWhiteSpace(cqlFilter)
             ? WfsCqlFilterHelper.Translate((_filterExpressionService, _logger), resource, (cqlFilter, normalizedFilter))
-            : TranslateFesFilter(resource, normalizedFilter);
-        var spatialFilter = ParseBboxFilterForResource(bbox, resource, wfsVersion);
+            : await TranslateFesFilterAsync(resource, normalizedFilter, cancellationToken).ConfigureAwait(false);
+        var spatialFilter = await ParseBboxFilterForResourceAsync(bbox, resource, wfsVersion, cancellationToken).ConfigureAwait(false);
         await EnsureServableBboxCrsAsync(spatialFilter, resource, cancellationToken).ConfigureAwait(false);
         var resourceIds = ParseResourceIds(
             normalizedResourceId,
@@ -292,7 +293,10 @@ internal sealed partial class Wfs20Handler
             _ => GeneralizedValidationErrorMessage,
         };
 
-    private SqlFragment? TranslateFesFilter(MetadataV2Object resource, string? filter)
+    private async ValueTask<SqlFragment?> TranslateFesFilterAsync(
+        MetadataV2Object resource,
+        string? filter,
+        CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(filter))
         {
@@ -306,7 +310,11 @@ internal sealed partial class Wfs20Handler
             SchemaFields = resource.SchemaFields.Where(field => !field.Hidden).ToArray()
         };
         var defaultSrid = resource.ReadSrid() ?? SpatialReference.WGS84.Wkid;
-        var expression = Fes20Parser.ParseFilter(filter, defaultSrid);
+        var filterElement = await ToggleOfficialAxisOrderAsync(
+            Fes20Parser.ParseFilterDocument(filter),
+            defaultSrid,
+            cancellationToken).ConfigureAwait(false);
+        var expression = Fes20Parser.ParseFilter(filterElement, defaultSrid);
         expression = FilterExpressionHelpers.NormalizeFilterPropertyReferences(
             expression,
             resource,
@@ -531,26 +539,37 @@ internal sealed partial class Wfs20Handler
         return clauses.Count == 0 ? null : clauses.ToImmutable();
     }
 
-    private static SpatialFilter? ParseBboxFilterForResource(string? bbox, MetadataV2Object resource, string? wfsVersion = null)
-        => ParseBboxFilterCore(bbox, resource.ReadSrid() ?? SpatialReference.WGS84.Wkid, wfsVersion);
-
-    private static WfsQueryException InvalidBbox(string message)
-        => new("InvalidParameterValue", message, Wfs20Utilities.ParameterNames.BBox);
-
-    private static SpatialFilter? ParseBboxFilterCore(string? bbox, int layerSrid, string? wfsVersion = null)
+    private async ValueTask<SpatialFilter?> ParseBboxFilterForResourceAsync(
+        string? bbox,
+        MetadataV2Object resource,
+        string? wfsVersion,
+        CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(bbox))
         {
             return null;
         }
 
-        var parts = bbox.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        if (parts.Length is not 4 and not 5)
-        {
-            throw InvalidBbox("BBOX must contain 4 coordinates and an optional CRS identifier.");
-        }
+        var parts = SplitBbox(bbox);
+        var crs = await WithOfficialAxisOrderAsync(
+            ResolveBboxCrs(parts, resource.ReadSrid() ?? SpatialReference.WGS84.Wkid),
+            cancellationToken).ConfigureAwait(false);
+        return CreateBboxFilter(parts, crs, wfsVersion);
+    }
 
-        var crsDefinition = parts.Length == 5
+    private static WfsQueryException InvalidBbox(string message)
+        => new("InvalidParameterValue", message, Wfs20Utilities.ParameterNames.BBox);
+
+    internal static string[] SplitBbox(string bbox)
+    {
+        var parts = bbox.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        return parts.Length is 4 or 5
+            ? parts
+            : throw InvalidBbox("BBOX must contain 4 coordinates and an optional CRS identifier.");
+    }
+
+    internal static CrsDefinition ResolveBboxCrs(string[] parts, int layerSrid)
+        => parts.Length == 5
             ? SpatialReferenceHelpers.TryParseCrsDefinition(parts[4], out var bboxCrs)
                 ? bboxCrs
                 : throw InvalidBbox($"Unsupported BBOX CRS '{parts[4]}'.")
@@ -559,6 +578,9 @@ internal sealed partial class Wfs20Handler
                 out var layerCrs)
                 ? layerCrs
                 : throw new ArgumentException($"Unsupported layer spatial reference '{layerSrid}'.");
+
+    internal static SpatialFilter CreateBboxFilter(string[] parts, CrsDefinition crsDefinition, string? wfsVersion)
+    {
         var axisOrder = crsDefinition.AxisOrder;
 
         // Legacy WFS KVP BBOX axis-order rules differ from WFS 2.0. WFS 1.0.0 KVP BBOX is
@@ -570,7 +592,12 @@ internal sealed partial class Wfs20Handler
         {
             axisOrder = AxisOrder.EastNorth;
         }
-        var bboxCoordinates = parts.Length == 5 ? string.Join(',', parts[..4]) : bbox;
+
+        var bboxCoordinates = string.Join(',', parts[..4]);
+        if (crsDefinition.IsGeographic)
+        {
+            bboxCoordinates = ClampToGeographicRange(bboxCoordinates, axisOrder);
+        }
 
         if (!RasterParsingHelpers.TryParseBoundingBox(
                 bboxCoordinates,
@@ -628,6 +655,34 @@ internal sealed partial class Wfs20Handler
             AntimeridianSplit = crsDefinition.IsGeographic && minX > maxX
         };
     }
+
+    private const double MaxLatitude = 90.0;
+    private const double MaxLongitude = 180.0;
+
+    // A zoomed-out client view reaches past the world; WMS draws such a box, so WFS clamps it to
+    // the valid geographic range instead of refusing it. Non-finite ordinates stay unclamped so
+    // validation still rejects them.
+    internal static string ClampToGeographicRange(string bboxCoordinates, AxisOrder axisOrder)
+    {
+        var parsed = BoundingBoxOrdinates.Parse(bboxCoordinates);
+        if (parsed.Ordinates.Length != 4)
+        {
+            return bboxCoordinates;
+        }
+
+        var latitudeFirst = axisOrder == AxisOrder.NorthEast;
+        var clamped = parsed.Ordinates
+            .Select((ordinate, index) => double.IsFinite(ordinate)
+                ? ClampOrdinate(ordinate, isLatitude: (index % 2 == 0) == latitudeFirst)
+                : ordinate)
+            .Select(ordinate => ordinate.ToString("R", CultureInfo.InvariantCulture));
+        return string.Join(',', clamped);
+    }
+
+    private static double ClampOrdinate(double ordinate, bool isLatitude)
+        => isLatitude
+            ? Math.Clamp(ordinate, -MaxLatitude, MaxLatitude)
+            : Math.Clamp(ordinate, -MaxLongitude, MaxLongitude);
 
     private static ResourceIdResolution ParseResourceIds(
         string? resourceId,

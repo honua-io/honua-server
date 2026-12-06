@@ -1,0 +1,110 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using System.Globalization;
+using System.Net;
+using System.Text;
+using System.Text.RegularExpressions;
+using FluentAssertions;
+using Honua.Core.Features.Licensing.Domain;
+using Honua.TestKit;
+using Honua.TestKit.Attributes;
+using Honua.TestKit.Constants;
+using Honua.TestKit.Helpers;
+
+namespace Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wfs20;
+
+[Collection("Database")]
+[Protocol(TestProtocols.Wfs20)]
+public sealed class Wfs20NorthingFirstAxisOrderTests : IAsyncLifetime
+{
+    private const string TypeName = "pub-layer-0";
+    private const string LaeaEuropeUrn = "urn:ogc:def:crs:EPSG::3035";
+    private const double LaeaNorthing = 3210000;
+    private const double LaeaEasting = 4321000;
+    private readonly WebAppFixture _fixture = new WebAppFixture().WithTestLicense(HonuaEdition.Community);
+
+    public Task InitializeAsync() => _fixture.InitializeAsync();
+
+    public Task DisposeAsync() => _fixture.DisposeAsync();
+
+    [IntegrationTheory]
+    [InlineData("2.0.0")]
+    [InlineData("1.1.0")]
+    [Operation(Operations.Create, Operations.Query)]
+    [Endpoint("POST /wfs")]
+    [Endpoint("GET /wfs")]
+    [InterfaceOperation(TestProtocols.Wfs20, "Transaction")]
+    [InterfaceOperation(TestProtocols.Wfs20, "GetFeature")]
+    public async Task Transaction_InsertInNorthingFirstCrs_ReadsBackIdenticalPositionAndMatchesBbox(string version)
+    {
+        var name = $"laea-axis-{version}";
+        var resourceId = await InsertLaeaPointAsync(version, name);
+
+        var laeaPosition = await ReadPositionAsync(resourceId, LaeaEuropeUrn);
+        laeaPosition.First.Should().BeApproximately(LaeaNorthing, 0.01);
+        laeaPosition.Second.Should().BeApproximately(LaeaEasting, 0.01);
+
+        var geographicPosition = await ReadPositionAsync(resourceId, "urn:ogc:def:crs:EPSG::4326");
+        geographicPosition.First.Should().BeApproximately(52, 1e-6);
+        geographicPosition.Second.Should().BeApproximately(10, 1e-6);
+
+        var bbox = string.Create(
+            CultureInfo.InvariantCulture,
+            $"{LaeaNorthing - 1000},{LaeaEasting - 1000},{LaeaNorthing + 1000},{LaeaEasting + 1000},{LaeaEuropeUrn}");
+        var bboxBody = await GetAsync(
+            $"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES={TypeName}&BBOX={Uri.EscapeDataString(bbox)}");
+        bboxBody.Should().Contain(name);
+    }
+
+    private async Task<string> InsertLaeaPointAsync(string version, string name)
+    {
+        var (wfsNamespace, gmlNamespace) = version == "2.0.0"
+            ? ("http://www.opengis.net/wfs/2.0", "http://www.opengis.net/gml/3.2")
+            : ("http://www.opengis.net/wfs", "http://www.opengis.net/gml");
+        var transaction = $$"""
+            <wfs:Transaction service="WFS" version="{{version}}"
+                xmlns:wfs="{{wfsNamespace}}" xmlns:gml="{{gmlNamespace}}" xmlns:honua="http://honua.io/wfs">
+              <wfs:Insert>
+                <honua:{{TypeName}}>
+                  <honua:name>{{name}}</honua:name>
+                  <honua:shape>
+                    <gml:Point srsName="{{LaeaEuropeUrn}}">
+                      <gml:pos>{{LaeaNorthing.ToString(CultureInfo.InvariantCulture)}} {{LaeaEasting.ToString(CultureInfo.InvariantCulture)}}</gml:pos>
+                    </gml:Point>
+                  </honua:shape>
+                </honua:{{TypeName}}>
+              </wfs:Insert>
+            </wfs:Transaction>
+            """;
+        using var content = new StringContent(transaction, Encoding.UTF8, "application/xml");
+        var response = await _fixture.Client.PostAsync("/wfs", content);
+        var body = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, body);
+        var match = Regex.Match(body, $"\"(?<id>{Regex.Escape(TypeName)}\\.\\d+)\"", RegexOptions.CultureInvariant);
+        match.Success.Should().BeTrue(body);
+        return match.Groups["id"].Value;
+    }
+
+    private async Task<(double First, double Second)> ReadPositionAsync(string resourceId, string srsName)
+    {
+        var body = await GetAsync(
+            $"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES={TypeName}" +
+            $"&RESOURCEID={Uri.EscapeDataString(resourceId)}&SRSNAME={Uri.EscapeDataString(srsName)}");
+        var match = Regex.Match(body, "<gml:pos[^>]*>(?<pos>[^<]+)</gml:pos>", RegexOptions.CultureInvariant);
+        match.Success.Should().BeTrue(body);
+        var ordinates = match.Groups["pos"].Value
+            .Split(' ', StringSplitOptions.RemoveEmptyEntries)
+            .Select(value => double.Parse(value, CultureInfo.InvariantCulture))
+            .ToArray();
+        return (ordinates[0], ordinates[1]);
+    }
+
+    private async Task<string> GetAsync(string requestUri)
+    {
+        var response = await _fixture.Client.GetAsync(requestUri);
+        var body = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, body);
+        return body;
+    }
+}

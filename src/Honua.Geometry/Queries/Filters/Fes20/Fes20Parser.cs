@@ -93,12 +93,14 @@ public static class Fes20Parser
         => ParseFilter(filterXml, DefaultFallbackSrid);
 
     public static FilterExpression ParseFilter(string filterXml, int defaultSrid)
+        => ParseFilter(ParseFilterDocument(filterXml), defaultSrid);
+
+    public static XElement ParseFilterDocument(string filterXml)
     {
         try
         {
             var doc = RemoteXmlDocumentParser.ParseProhibitingDtd(filterXml, LoadOptions.None);
-            var filterElement = doc.Root ?? throw Fes20ParseException.Reportable("Invalid XML: no root element");
-            return ParseFilter(filterElement, defaultSrid);
+            return doc.Root ?? throw Fes20ParseException.Reportable("Invalid XML: no root element");
         }
         catch (XmlException ex)
         {
