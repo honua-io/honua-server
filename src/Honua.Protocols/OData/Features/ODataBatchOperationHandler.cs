@@ -139,8 +139,7 @@ internal sealed partial class ODataBatchOperationHandler(
         {
             HonuaTelemetry.RecordException(activity, ex);
             Log.BatchFailed(_logger, ex);
-            return ODataUtilityService.CreateODataError(context, "InternalServerError",
-                "An error occurred processing the batch request", 500);
+            return ODataUtilityService.CreateODataFailure(context, ex, "An error occurred processing the batch request");
         }
     }
 
