@@ -40,13 +40,15 @@ public sealed class AgentToolCallOutcomeTests
     public void From_ManyRowErrors_ReportsTheCountAndABoundedSample()
     {
         var rowErrors = string.Join(',', Enumerable.Range(1, 50).Select(row =>
-            $$"""{ "row": {{row}}, "code": "INVALID_COORDINATE", "message": "{{new string('x', 200)}}" }"""));
+            $$"""{ "row": {{row}}, "code": "INVALID_COORDINATE", "message": "{{new string('x', 600)}}" }"""));
 
         var outcome = AgentToolCallOutcome.From(Result($$"""{ "success": true, "rowErrors": [{{rowErrors}}] }"""));
 
         outcome.Values["rowErrorCount"].Should().Be("50");
         outcome.Values["rowErrors"].Length.Should().BeLessThanOrEqualTo(2000);
         outcome.Values["rowErrors"].Should().Contain("\"row\": 1,").And.NotContain("\"row\": 6,");
+        using var sample = JsonDocument.Parse(outcome.Values["rowErrors"]);
+        sample.RootElement.GetArrayLength().Should().BeInRange(1, 5);
     }
 
     [UnitTest]

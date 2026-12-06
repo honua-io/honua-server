@@ -135,6 +135,9 @@ public sealed class TablePublishValidationRequest
 
     public string? ServiceName { get; init; }
 
+    // The public name a new service will be published under, when it differs from ServiceName.
+    public string? PublicName { get; init; }
+
     public int? TargetSrid { get; init; }
 
     public string? GeometryColumn { get; init; }

@@ -20,10 +20,13 @@ internal static class PublishedServiceOrganization
     }
 
     // Validation does not know the target folder, so it applies only the folder-independent part of the rule.
-    public static string? NewServiceNameProblem(MetadataV2Graph graph, string serviceName)
-        => IsExistingService(graph, serviceName) || MetadataV2ServicePaths.IsPublicName(serviceName, folderId: string.Empty)
+    public static string? NewServiceNameProblem(MetadataV2Graph graph, string serviceName, string? publicName)
+    {
+        var leaf = publicName ?? serviceName;
+        return IsExistingService(graph, serviceName) || MetadataV2ServicePaths.IsPublicName(leaf, folderId: string.Empty)
             ? null
-            : InvalidPublicNameMessage(serviceName);
+            : InvalidPublicNameMessage(leaf);
+    }
 
     public static MetadataV2Service Apply(MetadataV2Graph graph, MetadataV2Service service, LayerPublishRequest request)
     {

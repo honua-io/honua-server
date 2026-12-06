@@ -252,9 +252,28 @@ internal sealed record AgentToolCallOutcome(IReadOnlyDictionary<string, string> 
         values.TryAdd("rowErrorCount", count.ToString(CultureInfo.InvariantCulture));
         if (count > 0)
         {
-            var firstErrors = rowErrors.EnumerateArray().Take(MaxReportedRowErrors).Select(static error => error.GetRawText());
-            values["rowErrors"] = Bounded($"[{string.Join(',', firstErrors)}]");
+            values["rowErrors"] = BoundedJsonArray(rowErrors.EnumerateArray().Take(MaxReportedRowErrors));
         }
+    }
+
+    // Keeps whole items only, so the sample stays a valid JSON array within the length bound.
+    private static string BoundedJsonArray(IEnumerable<JsonElement> items)
+    {
+        var kept = new List<string>();
+        var length = 2;
+        foreach (var raw in items.Select(static item => item.GetRawText()))
+        {
+            var added = raw.Length + (kept.Count > 0 ? 1 : 0);
+            if (length + added > MaxReportedTextLength)
+            {
+                break;
+            }
+
+            kept.Add(raw);
+            length += added;
+        }
+
+        return $"[{string.Join(',', kept)}]";
     }
 
     private static string Bounded(string text)

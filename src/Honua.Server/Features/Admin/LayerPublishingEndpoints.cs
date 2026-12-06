@@ -445,6 +445,7 @@ internal static class LayerPublishingEndpoints
                 Table = request.Table,
                 LayerName = request.LayerName,
                 ServiceName = request.ServiceName,
+                PublicName = request.PublicName,
                 TargetSrid = request.TargetSrid,
                 GeometryColumn = request.GeometryColumn,
                 GeometryType = request.GeometryType,

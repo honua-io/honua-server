@@ -815,7 +815,7 @@ internal sealed partial class PostgreSqlLayerPublishingService(
 
         var (graph, _) = await LoadCurrentOrEmptyGraphAsync(cancellationToken).ConfigureAwait(false);
         var serviceName = NormalizeServiceName(request.ServiceName);
-        if (PublishedServiceOrganization.NewServiceNameProblem(graph, serviceName) is { } serviceNameProblem)
+        if (PublishedServiceOrganization.NewServiceNameProblem(graph, serviceName, request.PublicName) is { } serviceNameProblem)
         {
             return BuildValidationResult(request, serviceName, null, null, null, [Error("service-name", serviceNameProblem, null, serviceName)]);
         }

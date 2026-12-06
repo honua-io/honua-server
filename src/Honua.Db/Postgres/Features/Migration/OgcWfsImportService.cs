@@ -262,7 +262,7 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
         return new OgcWfsImportResult
         {
             Success = everySelectedTypeImported,
-            PartiallySucceeded = targetFailure is null && imported > 0 && skipped > 0,
+            PartiallySucceeded = imported > 0 && skipped > 0,
             ErrorMessage = targetFailure ?? DescribeIncompleteImport(imported, skipped),
             ErrorCode = targetFailureCode,
             WasDryRun = request.DryRun,

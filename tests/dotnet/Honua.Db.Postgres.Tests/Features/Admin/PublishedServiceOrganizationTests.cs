@@ -87,7 +87,7 @@ public sealed class PublishedServiceOrganizationTests
 
         publish.Should().Throw<LayerPublishingException>()
             .Which.Message.Should().Contain(serviceName).And.Contain("ASCII letters, digits, '_' and '-'");
-        PublishedServiceOrganization.NewServiceNameProblem(Graph(), serviceName)
+        PublishedServiceOrganization.NewServiceNameProblem(Graph(), serviceName, publicName: null)
             .Should().Contain("ASCII letters, digits, '_' and '-'");
     }
 
@@ -97,10 +97,11 @@ public sealed class PublishedServiceOrganizationTests
         var legacy = Service() with { Metadata = Service().Metadata with { Name = "Legacy Parcels" } };
         var graph = Graph() with { Services = [legacy] };
 
-        PublishedServiceOrganization.NewServiceNameProblem(graph, "legacy parcels").Should().BeNull();
-        PublishedServiceOrganization.NewServiceNameProblem(Graph(), "Kona_Parcels-2").Should().BeNull();
-        PublishedServiceOrganization.NewServiceNameProblem(Graph(), "Utilities").Should().BeNull();
-        PublishedServiceOrganization.NewServiceNameProblem(Graph(), "MapServer").Should().NotBeNull();
+        PublishedServiceOrganization.NewServiceNameProblem(graph, "legacy parcels", publicName: null).Should().BeNull();
+        PublishedServiceOrganization.NewServiceNameProblem(Graph(), "Kona_Parcels-2", publicName: null).Should().BeNull();
+        PublishedServiceOrganization.NewServiceNameProblem(Graph(), "Utilities", publicName: null).Should().BeNull();
+        PublishedServiceOrganization.NewServiceNameProblem(Graph(), "MapServer", publicName: null).Should().NotBeNull();
+        PublishedServiceOrganization.NewServiceNameProblem(Graph(), "Kona Parcels", publicName: "Kona_Parcels").Should().BeNull();
     }
 
     private static MetadataV2Graph Graph() => new()

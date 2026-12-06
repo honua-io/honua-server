@@ -618,7 +618,10 @@ internal sealed partial class StreamingFileImportService : IFileImportService
                     errorMessage,
                     stopwatch.Elapsed,
                     warnings,
-                    validationErrors: rowIssues);
+                    validationErrors: rowIssues) with
+                {
+                    FailedFeatureCount = failedCount
+                };
                 return result;
             }
 
@@ -635,7 +638,10 @@ internal sealed partial class StreamingFileImportService : IFileImportService
                         stopwatch.Elapsed,
                         warnings,
                         ImportValidationErrorCodes.AllRowsFailed,
-                        rowIssues);
+                        rowIssues) with
+                    {
+                        FailedFeatureCount = failedCount
+                    };
                 }
                 else
                 {
