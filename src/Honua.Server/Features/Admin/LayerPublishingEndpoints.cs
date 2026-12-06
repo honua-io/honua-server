@@ -634,7 +634,9 @@ internal static class LayerPublishingEndpoints
         }
 
         var result = await context.RequestServices.GetRequiredService<ILayerPublishingService>()
-            .RefreshMaterializedFeaturesAsync(connectionString, target.StorageLayerId, connectionId, context.RequestAborted)
+            .RefreshMaterializedFeaturesAsync(
+                new SourceLayerRefreshRequest(connectionString, target.StorageLayerId, connectionId) { ColumnsToPublish = target.ColumnsToPublish },
+                context.RequestAborted)
             .ConfigureAwait(false);
         if (result == null)
         {
@@ -953,6 +955,9 @@ internal static class LayerPublishingEndpoints
     }
 }
 
-internal sealed record LayerFeatureRefreshTarget(string ConnectionKey, int StorageLayerId);
+internal sealed record LayerFeatureRefreshTarget(string ConnectionKey, int StorageLayerId)
+{
+    public IReadOnlyList<string> ColumnsToPublish { get; init; } = [];
+}
 
 internal sealed record LayerFeatureRefreshOutcome(MaterializedFeatureRefreshResult? Refreshed = null, IResult? Problem = null);

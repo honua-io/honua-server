@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Net;
+using System.Text;
 using System.Text.Json;
 using FluentAssertions;
 using Honua.TestKit.Attributes;
@@ -34,6 +35,43 @@ public sealed partial class LayerPublishingIntegrationTests
         Names(data.GetProperty("fields"), "name").Should().Contain(["name", "population"]);
         (await PublishedFieldTypesAsync())["population"].Should().Be("esriFieldTypeString");
     }
+
+    [IntegrationTest]
+    [Operation(Operations.Update)]
+    [Protocol(TestProtocols.Admin, TestProtocols.FeatureServer)]
+    [Endpoint("POST /api/v1/admin/metadata/layers/{storageLayerId}/sync-schema")]
+    public async Task SchemaSync_AfterSourceColumnRenamed_NamesTheNewColumnAndAddsItOnRequest()
+    {
+        TrackPublishedLayer(await PublishLayerAsync(SourceTablePublishRequest("Source column rename")));
+        await _fixture.Postgres.ExecuteDdlUnderLockAsync($"ALTER TABLE public.{_tableName} RENAME COLUMN population TO residents;");
+        var syncPath = $"/api/v1/admin/metadata/layers/{_layerId}/sync-schema";
+
+        using var sync = await _client.PostAsync(syncPath, content: null);
+
+        var syncBody = await sync.Content.ReadAsStringAsync();
+        sync.StatusCode.Should().Be(HttpStatusCode.OK, syncBody);
+        using (var synced = JsonDocument.Parse(syncBody))
+        {
+            var data = synced.RootElement.GetProperty("data");
+            Names(data.GetProperty("removedFields")).Should().Equal("population");
+            Names(data.GetProperty("unpublishedSourceColumns")).Should().Equal("residents");
+        }
+
+        using var refused = await _client.PostAsync(syncPath, JsonBody("""{"addFields":["population"]}"""));
+        refused.StatusCode.Should().Be(HttpStatusCode.BadRequest, await refused.Content.ReadAsStringAsync());
+
+        using var add = await _client.PostAsync(syncPath, JsonBody("""{"addFields":["residents"]}"""));
+
+        var addBody = await add.Content.ReadAsStringAsync();
+        add.StatusCode.Should().Be(HttpStatusCode.OK, addBody);
+        using var added = JsonDocument.Parse(addBody);
+        var addData = added.RootElement.GetProperty("data");
+        Names(addData.GetProperty("addedFields")).Should().Equal("residents");
+        Names(addData.GetProperty("unpublishedSourceColumns")).Should().BeEmpty();
+        (await PublishedFieldTypesAsync())["residents"].Should().Be("esriFieldTypeInteger");
+    }
+
+    private static StringContent JsonBody(string json) => new(json, Encoding.UTF8, "application/json");
 
     private static IEnumerable<string?> Names(JsonElement array, string? property = null)
         => array.EnumerateArray().Select(item => property is null ? item.GetString() : item.GetProperty(property).GetString());

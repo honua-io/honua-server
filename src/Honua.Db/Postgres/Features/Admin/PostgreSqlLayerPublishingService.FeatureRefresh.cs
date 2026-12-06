@@ -27,12 +27,19 @@ internal sealed partial class PostgreSqlLayerPublishingService
         CancellationToken cancellationToken = default)
         => RefreshMaterializedFeaturesAsync(connectionString, layerId, null, cancellationToken);
 
-    public async Task<MaterializedFeatureRefreshResult?> RefreshMaterializedFeaturesAsync(
+    public Task<MaterializedFeatureRefreshResult?> RefreshMaterializedFeaturesAsync(
         string connectionString,
         int layerId,
         Guid? connectionId,
         CancellationToken cancellationToken = default)
+        => RefreshMaterializedFeaturesAsync(new SourceLayerRefreshRequest(connectionString, layerId, connectionId), cancellationToken);
+
+    public async Task<MaterializedFeatureRefreshResult?> RefreshMaterializedFeaturesAsync(
+        SourceLayerRefreshRequest request,
+        CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(request);
+        var (connectionString, layerId, connectionId) = request;
         ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
 
         var metadata = await ResolveMaterializeRefreshMetadataByIdAsync(
@@ -59,7 +66,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         }
 
         var refresh = await DescribeSourceRefreshAsync(new(connectionString, [metadata], connectionId), cancellationToken).ConfigureAwait(false);
-        return await RefreshSourceLayerAsync(refresh, cancellationToken).ConfigureAwait(false);
+        return await RefreshSourceLayerAsync(refresh, request.ColumnsToPublish, cancellationToken).ConfigureAwait(false);
     }
 
     public Task<IReadOnlyList<MaterializedFeatureRefreshResult>> RefreshMaterializedFeaturesForSourceTableAsync(
@@ -178,7 +185,10 @@ internal sealed partial class PostgreSqlLayerPublishingService
             LayerName = metadata.LayerName,
             Schema = metadata.Schema,
             Table = metadata.Table,
-            MaterializedFeatureCount = materializedCount
+            MaterializedFeatureCount = materializedCount,
+            UnpublishedSourceColumns = [.. FindUnpublishedSourceColumns(
+                    tableInfo, [.. snapshotAttributes.Select(static attribute => attribute.SourceColumn)], metadata.GeometryColumn)
+                .Select(static column => column.Name)],
         };
     }
 
