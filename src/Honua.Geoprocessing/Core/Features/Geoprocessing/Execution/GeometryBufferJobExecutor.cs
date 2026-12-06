@@ -336,27 +336,10 @@ internal sealed partial class GeometryBufferJobExecutor(
         }
 
         var unitRaw = TryGetPrefixed(parameters, prefix, "unit", out var rawUnit) ? rawUnit : null;
-        if (ReadDistanceUnit(unitRaw) is not { } unit)
+        var unitRead = ReadValidatedUnit(new BufferUnitRequest(unitRaw, distance, geodesic));
+        if (unitRead.Unit is not { } unit)
         {
-            error = $"invalid input 'unit' '{unitRaw}'; expected meters, kilometers, feet, yards, miles, nautical-miles, or degrees";
-            return false;
-        }
-
-        if (geodesic && unit.InDegrees)
-        {
-            error = "invalid input 'unit' 'degrees'; a geodesic buffer takes a linear unit";
-            return false;
-        }
-
-        if (!unit.InDegrees && !double.IsFinite(distance * unit.MetersPerUnit))
-        {
-            error = "invalid input 'distance'; scaled distance overflows finite numeric range";
-            return false;
-        }
-
-        if (geodesic && GeodesicLimitError(distance * unit.MetersPerUnit) is { } limitError)
-        {
-            error = limitError;
+            error = unitRead.Error!;
             return false;
         }
 
@@ -377,6 +360,33 @@ internal sealed partial class GeometryBufferJobExecutor(
         };
         return true;
     }
+
+    private static (BufferDistanceUnit? Unit, string? Error) ReadValidatedUnit(BufferUnitRequest request)
+    {
+        if (ReadDistanceUnit(request.Raw) is not { } unit)
+        {
+            return (null, $"invalid input 'unit' '{request.Raw}'; expected meters, kilometers, feet, yards, miles, nautical-miles, or degrees");
+        }
+
+        if (unit.InDegrees)
+        {
+            return request.Geodesic
+                ? (null, "invalid input 'unit' 'degrees'; a geodesic buffer takes a linear unit")
+                : (unit, null);
+        }
+
+        var distanceMeters = request.Distance * unit.MetersPerUnit;
+        if (!double.IsFinite(distanceMeters))
+        {
+            return (null, "invalid input 'distance'; scaled distance overflows finite numeric range");
+        }
+
+        return request.Geodesic && GeodesicLimitError(distanceMeters) is { } limitError
+            ? (null, limitError)
+            : (unit, null);
+    }
+
+    private readonly record struct BufferUnitRequest(string? Raw, double Distance, bool Geodesic);
 
     private static BufferDistanceUnit? ReadDistanceUnit(string? unitRaw)
     {

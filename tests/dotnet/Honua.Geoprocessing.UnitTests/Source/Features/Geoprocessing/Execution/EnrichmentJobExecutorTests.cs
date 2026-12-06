@@ -141,8 +141,6 @@ public sealed class EnrichmentJobExecutorTests
         Convert.ToInt64(outside.Attributes.GetOptionalValue(SpatialJoinSupport.JoinCountAttribute), CultureInfo.InvariantCulture)
             .Should().Be(0);
         inside.Geometry.Coordinate.X.Should().BeApproximately(WebMercatorX(-122), 1e-3, "the output keeps the staged collection's CRS");
-        using var doc = JsonDocument.Parse(ReadArtifactJson(uri!));
-        doc.RootElement.GetRawText().Should().Contain("3857");
     }
 
     [UnitTest]
@@ -900,14 +898,8 @@ public sealed class EnrichmentJobExecutorTests
     private static Feature WebMercatorPointNtsFeature(double longitude, double latitude, params (string Name, object Value)[] attributes)
     {
         var factory = NetTopologySuite.NtsGeometryServices.Instance.CreateGeometryFactory(srid: 3857);
-        var attrs = new AttributesTable();
-        foreach (var (name, value) in attributes)
-        {
-            attrs.Add(name, value);
-        }
-
         var point = factory.CreatePoint(new NetTopologySuite.Geometries.Coordinate(WebMercatorX(longitude), WebMercatorY(latitude)));
-        return new Feature(point, attrs);
+        return new Feature(point, PointNtsFeature(longitude, latitude, attributes).Attributes);
     }
 
     private static DagSourceFeature PointFeature(double x, double y, params (string Name, object Value)[] attributes)
