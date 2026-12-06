@@ -52,11 +52,21 @@ internal sealed partial class GeoservicesImportService
         var unconvertedGeometryTargetIds = new HashSet<long>();
         var invalidSourceGeometryTargetIds = new HashSet<long>();
 
-        var columnList = new List<string>(fields.Length + 1);
+        var columnList = new List<string>(fields.Length + 2);
         columnList.AddRange(columnMap.Columns.Select(column => $"\"{column.ColumnName}\""));
         if (hasGeometry)
         {
             columnList.Add("geom");
+        }
+
+        // The source OBJECTID becomes the target object id, so ids held by apps and work orders keep
+        // resolving to the same features; a row without a readable OBJECTID draws the next id instead.
+        var objectIdSequence = sourceObjectIdField is null
+            ? null
+            : await ReadObjectIdSequenceAsync(transaction, (schemaName, tableName), cancellationToken);
+        if (objectIdSequence is not null)
+        {
+            columnList.Add(FieldNames.ObjectId);
         }
 
         var columnNames = string.Join(", ", columnList);
@@ -70,6 +80,14 @@ internal sealed partial class GeoservicesImportService
             parameterPlaceholders = parameterPlaceholders.Length == 0
                 ? geometryExpression
                 : $"{parameterPlaceholders}, {geometryExpression}";
+        }
+
+        if (objectIdSequence is not null)
+        {
+            const string objectIdExpression = "COALESCE(@source_objectid, nextval(@objectid_sequence::regclass))";
+            parameterPlaceholders = parameterPlaceholders.Length == 0
+                ? objectIdExpression
+                : $"{parameterPlaceholders}, {objectIdExpression}";
         }
 
         // Classify the source WKT, not the geometry stored after ST_MakeValid. A repaired
@@ -95,7 +113,14 @@ internal sealed partial class GeoservicesImportService
             cmd.Parameters.Add("geom", NpgsqlDbType.Text).Value = DBNull.Value;
         }
 
+        if (objectIdSequence is not null)
+        {
+            cmd.Parameters.Add("source_objectid", NpgsqlDbType.Bigint).Value = DBNull.Value;
+            cmd.Parameters.Add("objectid_sequence", NpgsqlDbType.Text).Value = objectIdSequence;
+        }
+
         await cmd.PrepareAsync(cancellationToken);
+        var generatedObjectIds = 0;
 
         // Each feature insert is wrapped in a savepoint so a single malformed row does not
         // abort the outer transaction (PostgreSQL error code 25P02 "current transaction is
@@ -150,6 +175,13 @@ internal sealed partial class GeoservicesImportService
                 {
                     sourceGeometryAbsent = true;
                     cmd.Parameters["geom"].Value = DBNull.Value;
+                }
+
+                if (objectIdSequence is not null)
+                {
+                    var sourceObjectIdRead = TryReadSourceObjectId(feature, sourceObjectIdField!, out var sourceObjectId);
+                    cmd.Parameters["source_objectid"].Value = sourceObjectIdRead ? sourceObjectId : DBNull.Value;
+                    generatedObjectIds += sourceObjectIdRead ? 0 : 1;
                 }
 
                 long? insertedId = null;
@@ -228,7 +260,40 @@ internal sealed partial class GeoservicesImportService
             firstFailureReason,
             absentGeometryTargetIds,
             unconvertedGeometryTargetIds,
-            invalidSourceGeometryTargetIds);
+            invalidSourceGeometryTargetIds)
+        {
+            GeneratedObjectIds = generatedObjectIds
+        };
+    }
+
+    private static async Task<string?> ReadObjectIdSequenceAsync(
+        NpgsqlTransaction transaction, (string Schema, string Table) target, CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand(
+            "SELECT pg_get_serial_sequence(@relation, @column)", transaction.Connection, transaction);
+        command.Parameters.AddWithValue(
+            "relation", $"{SqlIdentifier.QuoteIdentifier(target.Schema)}.{SqlIdentifier.QuoteIdentifier(target.Table)}");
+        command.Parameters.AddWithValue("column", FieldNames.ObjectId);
+        return await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) as string;
+    }
+
+    // Source object ids are written explicitly, so the sequence is moved past the highest one for later edits.
+    private static async Task AdvanceObjectIdSequenceAsync(
+        NpgsqlTransaction transaction, (string Schema, string Table) target, CancellationToken cancellationToken)
+    {
+        var relation = $"{SqlIdentifier.QuoteIdentifier(target.Schema)}.{SqlIdentifier.QuoteIdentifier(target.Table)}";
+        await using var command = new NpgsqlCommand(
+            $"""
+            SELECT setval(sequence_name, GREATEST(highest, 1), highest IS NOT NULL)
+            FROM (SELECT pg_get_serial_sequence(@relation, @column) AS sequence_name,
+                         (SELECT max({FieldNames.ObjectId}) FROM {relation}) AS highest) AS target
+            WHERE sequence_name IS NOT NULL
+            """,
+            transaction.Connection,
+            transaction);
+        command.Parameters.AddWithValue("relation", relation);
+        command.Parameters.AddWithValue("column", FieldNames.ObjectId);
+        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
     private static bool TryReadSourceObjectId(
@@ -283,7 +348,10 @@ internal sealed partial class GeoservicesImportService
         string? FirstFailureReason = null,
         HashSet<long>? AbsentGeometryTargetIds = null,
         HashSet<long>? UnconvertedGeometryTargetIds = null,
-        HashSet<long>? InvalidSourceGeometryTargetIds = null);
+        HashSet<long>? InvalidSourceGeometryTargetIds = null)
+    {
+        public int GeneratedObjectIds { get; init; }
+    }
 
     private static string BuildGeometryInsertExpression(string? geometryType, int targetSrid)
     {

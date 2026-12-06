@@ -70,6 +70,7 @@ internal sealed partial class GeoservicesImportService
         var stage = ImportFailureStage.DiscoveringLayer;
         var featuresProcessed = 0;
         var failedFeatures = 0;
+        var generatedObjectIds = 0;
         try
         {
             var committed = await ReadCommittedImportAsync(receiptContext, cancellationToken);
@@ -280,6 +281,7 @@ internal sealed partial class GeoservicesImportService
 
                 featuresProcessed += batchInsert.Inserted;
                 failedFeatures += batchInsert.Failed;
+                generatedObjectIds += batchInsert.GeneratedObjectIds;
 
                 foreach (var entry in batchInsert.ObjectIdMap)
                 {
@@ -355,6 +357,13 @@ internal sealed partial class GeoservicesImportService
                 sourceObjectIds,
                 sourceCountBeforeTransfer,
                 cancellationToken);
+
+            await AdvanceObjectIdSequenceAsync(transaction, (targetSchema, loadTable), cancellationToken);
+            if (generatedObjectIds > 0)
+            {
+                warnings.Add(string.Create(CultureInfo.InvariantCulture,
+                    $"{generatedObjectIds} feature(s) had no readable source OBJECTID and received new object IDs; ids held by other systems do not reach them."));
+            }
 
             if (replacingExistingTarget)
             {

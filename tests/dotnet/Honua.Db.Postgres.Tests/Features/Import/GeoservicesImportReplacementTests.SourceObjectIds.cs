@@ -1,0 +1,39 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using FluentAssertions;
+using Npgsql;
+
+namespace Honua.Db.Postgres.Tests.Features.Import;
+
+public sealed partial class GeoservicesImportReplacementTests
+{
+    [Fact]
+    public async Task ImportLayerAsync_SourceObjectIds_KeepsThemAndContinuesTheSequencePastTheHighest()
+    {
+        var schemaName = await fixture.CreateIsolatedSchemaAsync("ImportSourceObjectIds");
+        try
+        {
+            var service = CreateService(
+                new ReplacementFeatureServerHandler(["AAA", "BBB", "CCC"]) { SourceObjectIds = [10, 11, 57] },
+                targetSchema: schemaName);
+
+            var result = await service.ImportLayerAsync(BuildRequest(schemaName, overwrite: false));
+
+            result.Success.Should().BeTrue(result.ErrorMessage);
+            await using var connection = await fixture.DataSource.OpenConnectionAsync();
+            await using var read = new NpgsqlCommand(
+                $"""SELECT string_agg(objectid::text || ':' || code, ',' ORDER BY objectid) FROM "{schemaName}"."{TableName}" """,
+                connection);
+            (await read.ExecuteScalarAsync()).Should().Be("10:AAA,11:BBB,57:CCC");
+            await using var insert = new NpgsqlCommand(
+                $"""INSERT INTO "{schemaName}"."{TableName}" (code) VALUES ('DDD') RETURNING objectid""",
+                connection);
+            (await insert.ExecuteScalarAsync()).Should().Be(58L);
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schemaName);
+        }
+    }
+}
