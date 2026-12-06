@@ -1040,10 +1040,12 @@ def test_ext_cross_protocol_consistency(wfs: WebFeatureService, typename: str,
     catalogue; a disagreement between two protocol adapters over the same layer
     is a server bug, not a protocol difference.
     """
+    # The session capabilities predate background extent refreshes; read both protocols now.
+    current_wfs = WebFeatureService(lane_config.wfs_url, version="2.0.0")
     features = Features(lane_config.oaf_url)
     collection = features.collection(lane_config.collection_id)
 
-    wfs_bbox = wfs.contents[typename].boundingBoxWGS84
+    wfs_bbox = current_wfs.contents[typename].boundingBoxWGS84
     oaf_bbox = collection["extent"]["spatial"]["bbox"][0]
     for index, (left, right) in enumerate(zip(wfs_bbox, oaf_bbox)):
         assert abs(left - right) <= 1e-6, (
@@ -1056,7 +1058,7 @@ def test_ext_cross_protocol_consistency(wfs: WebFeatureService, typename: str,
         f"feature counts differ: WFS {wfs_total}, OGC API {oaf_total}"
     )
 
-    wfs_codes = {_crs_key(crs.id) for crs in wfs.contents[typename].crsOptions}
+    wfs_codes = {_crs_key(crs.id) for crs in current_wfs.contents[typename].crsOptions}
     oaf_codes = {_crs_key(uri) for uri in collection["crs"]}
     assert wfs_codes <= oaf_codes, (
         f"WFS advertises CRS codes {wfs_codes} that OGC API does not: {oaf_codes}"
