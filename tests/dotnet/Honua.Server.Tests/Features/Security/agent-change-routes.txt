@@ -232,6 +232,7 @@ POST /api/v{version:apiVersion}/admin/observability/alerts/{eventId:long}/acknow
 POST /api/v{version:apiVersion}/admin/observability/alerts/{eventId:long}/resolve
 POST /api/v{version:apiVersion}/admin/observability/alerts/{eventId:long}/suppress
 POST /api/v{version:apiVersion}/admin/observability/audit/gap-attestations
+POST /api/v{version:apiVersion}/admin/observability/findings/{findingId}/acknowledge
 POST /api/v{version:apiVersion}/admin/observability/findings/{findingId}/propose
 POST /api/v{version:apiVersion}/admin/oidc/providers/
 POST /api/v{version:apiVersion}/admin/oidc/providers/{id:guid}/test

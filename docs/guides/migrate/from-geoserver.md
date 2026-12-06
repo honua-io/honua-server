@@ -127,6 +127,7 @@ Compare counts, schemas, extents, representative records, relationships, and met
 
 `honua-migrate reconcile compare` checks counts, schemas, extents, and metadata end to end from three inputs: a `MigrationRun` file and source and target snapshots. CLI 0.10.1 cannot write these for a GeoServer import: the `apply` options that do (`--run-out`, `--source-snapshot` and `--target-snapshot`) are in the CLI's source but in no release yet. Once a release includes them, add the three options to the step 3 command, all together and each to a new path:
 
+<!-- migrate-cli:unreleased -->
 ```bash
 honua-migrate services geoserver apply \
   --honua-url "$HONUA_URL" \

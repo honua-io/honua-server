@@ -7,7 +7,6 @@ using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Core.Features.Infrastructure.Coordination;
 using Honua.Core.Features.Orchestration.Domain;
-using Honua.Server.Features.Infrastructure.SecurityState;
 using Honua.Server.Features.Orchestration;
 using Honua.Server.Tests.Infrastructure;
 using Honua.TestKit;

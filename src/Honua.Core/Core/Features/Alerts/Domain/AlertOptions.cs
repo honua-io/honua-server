@@ -32,6 +32,9 @@ public sealed class AlertOpsOptions
     public IReadOnlyList<string> Channels { get; set; } = [];
 
     public AlertSeverity MinSeverity { get; set; } = AlertSeverity.Info;
+
+    // The address people open the Console at, such as https://maps.example.org/console/. Notices link to pages under it.
+    public string? ConsoleBaseUrl { get; set; }
 }
 
 [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.PublicParameterlessConstructor)]

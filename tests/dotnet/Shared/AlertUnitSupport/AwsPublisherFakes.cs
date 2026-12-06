@@ -7,25 +7,21 @@ namespace Honua.Server.Tests.Features.Alerts;
 
 internal sealed class FakeSnsPublisher : ISnsPublisher
 {
-    public string? LastTopicArn { get; private set; }
+    public SnsMessage? LastMessage { get; private set; }
 
-    public Dictionary<string, string>? LastAttributes { get; private set; }
+    public string? LastTopicArn => LastMessage?.TopicArn;
 
-    public Func<string, string, string?, Dictionary<string, string>, CancellationToken, Task<SnsPublishResult>>? PublishAsyncHandler { get; init; }
+    public Dictionary<string, string>? LastAttributes => LastMessage?.Attributes;
 
-    public Task<SnsPublishResult> PublishAsync(
-        string topicArn,
-        string message,
-        string? subject,
-        Dictionary<string, string> attributes,
-        CancellationToken cancellationToken)
+    public Func<SnsMessage, CancellationToken, Task<SnsPublishResult>>? PublishAsyncHandler { get; init; }
+
+    public Task<SnsPublishResult> PublishAsync(SnsMessage message, CancellationToken cancellationToken)
     {
-        LastTopicArn = topicArn;
-        LastAttributes = attributes;
+        LastMessage = message;
 
         return PublishAsyncHandler is null
             ? Task.FromResult(new SnsPublishResult(true, false, null))
-            : PublishAsyncHandler(topicArn, message, subject, attributes, cancellationToken);
+            : PublishAsyncHandler(message, cancellationToken);
     }
 }
 

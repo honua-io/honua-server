@@ -5,6 +5,8 @@ using System.Collections.Frozen;
 using System.Data.Common;
 using Honua.Core.Configuration;
 using Honua.Core.Features.Capabilities;
+using Honua.Core.Features.Infrastructure.Domain;
+using Honua.FileStorage;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.RateLimiting;
@@ -36,10 +38,12 @@ internal static class ConfigurationValidationService
 
         var deploymentMode = ResolveDeploymentMode(configuration, errors);
         ValidateDeploymentDependencies(configuration, deploymentMode, errors);
+        if (!isRelaxedEnvironment)
+        {
+            ValidateLocalStorageDurability(configuration, errors);
+        }
 
         // Check feature flags and log their status
-        LogFeatureStatus(configuration, logger, "HONUA_OBSERVABILITY", "Observability");
-        LogFeatureStatus(configuration, logger, "HONUA_OPENTELEMETRY", "OpenTelemetry tracing");
         LogFeatureStatus(configuration, logger, "HONUA_SKIP_MIGRATIONS", "Skip migrations");
 
         // Experimental feature gates (audit PA-096/PA-103/PA-116/PA-145/PA-001/PA-181/PA-182).
@@ -107,7 +111,6 @@ internal static class ConfigurationValidationService
 
         ValidateHostValidationConfiguration(configuration, errors, warnings, isRelaxedEnvironment);
 
-        ValidateConnectionEncryptionConfiguration(configuration, errors, warnings, isRelaxedEnvironment);
 
         ValidateNoShippedPlaceholderSecrets(configuration, errors, isRelaxedEnvironment);
 
@@ -199,11 +202,11 @@ internal static class ConfigurationValidationService
             return;
         }
 
-        var providerName = configuration.GetValue<string>("FileStorage:Provider")
-            ?? Environment.GetEnvironmentVariable("HONUA_STORAGE_PROVIDER");
+        var providerName = configuration.GetValue<string>(CloudStorageProviderSetting.ConfigurationKey)
+            ?? Environment.GetEnvironmentVariable(CloudStorageProviderSetting.EnvironmentVariable);
         var provider = ResolveStorageProvider(providerName, errors);
 
-        if (provider == StorageProvider.Local)
+        if (provider == CloudStorageProvider.Local)
         {
             errors.Add("Multi-node deployment requires a shared cloud file storage provider. Set FileStorage:Provider to AwsS3 or AzureBlob.");
         }
@@ -211,38 +214,52 @@ internal static class ConfigurationValidationService
         ValidateFileStorageConfiguration(configuration, provider, errors);
     }
 
-    private static StorageProvider ResolveStorageProvider(string? providerName, List<string> errors)
+    private static void ValidateLocalStorageDurability(IConfiguration configuration, List<string> errors)
     {
-        if (string.IsNullOrWhiteSpace(providerName))
+        var providerName = configuration.GetValue<string>(CloudStorageProviderSetting.ConfigurationKey)
+            ?? Environment.GetEnvironmentVariable(CloudStorageProviderSetting.EnvironmentVariable);
+        if (ResolveStorageProvider(providerName, []) != CloudStorageProvider.Local)
         {
-            return StorageProvider.Local;
+            return;
         }
 
-        if (Enum.TryParse(providerName, true, out StorageProvider provider))
+        var basePath = configuration.GetValue<string>("FileStorage:LocalStorage:BasePath");
+        basePath = string.IsNullOrWhiteSpace(basePath) ? Directory.GetCurrentDirectory() : basePath;
+        if (LocalStorageDurability.IsTemporary(basePath))
         {
-            return provider;
+            errors.Add(LocalStorageDurability.TemporaryPathRefusal(basePath));
         }
+    }
 
-        errors.Add($"FileStorage:Provider value '{providerName}' is invalid. Allowed values: {string.Join(", ", Enum.GetNames<StorageProvider>())}.");
-        return StorageProvider.Local;
+    private static CloudStorageProvider ResolveStorageProvider(string? providerName, List<string> errors)
+    {
+        try
+        {
+            return CloudStorageProviderSetting.Parse(providerName);
+        }
+        catch (InvalidOperationException refusal)
+        {
+            errors.Add(refusal.Message);
+            return CloudStorageProvider.Local;
+        }
     }
 
     private static void ValidateFileStorageConfiguration(
         IConfiguration configuration,
-        StorageProvider provider,
+        CloudStorageProvider provider,
         List<string> errors)
     {
         switch (provider)
         {
-            case StorageProvider.AwsS3:
+            case CloudStorageProvider.AwsS3:
                 RequireSetting(configuration, "FileStorage:AwsS3:BucketName", errors);
                 RequireSetting(configuration, "FileStorage:AwsS3:Region", errors);
                 break;
-            case StorageProvider.AzureBlob:
+            case CloudStorageProvider.AzureBlob:
                 RequireSetting(configuration, "FileStorage:AzureBlob:ConnectionString", errors);
                 RequireSetting(configuration, "FileStorage:AzureBlob:ContainerName", errors);
                 break;
-            case StorageProvider.Local:
+            case CloudStorageProvider.Local:
             default:
                 break;
         }
@@ -366,9 +383,10 @@ internal static class ConfigurationValidationService
             errors.Add("HONUA_ADMIN_PASSWORD is set to a known placeholder value. Please set a strong, unique password before deploying to production.");
         }
 
-        if (password.Length < 12)
+        if (!AdminPasswordValidation.IsAwsSecretsManagerReference(password)
+            && AdminPasswordValidation.ComplexityViolation(password) is { } violation)
         {
-            errors.Add("HONUA_ADMIN_PASSWORD must be at least 12 characters long in production.");
+            errors.Add(violation);
         }
     }
 
@@ -450,64 +468,6 @@ internal static class ConfigurationValidationService
             key.Contains("signingkey", StringComparison.OrdinalIgnoreCase) ||
             key.Contains("signing_key", StringComparison.OrdinalIgnoreCase) ||
             key.Contains("salt", StringComparison.OrdinalIgnoreCase);
-    }
-
-    private static void ValidateConnectionEncryptionConfiguration(
-        IConfiguration configuration,
-        List<string> errors,
-        List<string> warnings,
-        bool isDevelopment)
-    {
-        var masterKey = configuration["Security:ConnectionEncryption:MasterKey"];
-        if (string.IsNullOrWhiteSpace(masterKey))
-        {
-            if (isDevelopment)
-            {
-                warnings.Add("Security:ConnectionEncryption:MasterKey is not configured. Secure connection encryption operations will fail until this value is set.");
-            }
-            else
-            {
-                errors.Add("Security__ConnectionEncryption__MasterKey is required in non-development environments.");
-            }
-
-            return;
-        }
-
-        if (masterKey.Length < 32)
-        {
-            const string message = "Security:ConnectionEncryption:MasterKey must be at least 32 characters long.";
-            if (isDevelopment)
-            {
-                warnings.Add(message);
-            }
-            else
-            {
-                errors.Add(message);
-            }
-        }
-
-        var salt = configuration["Security:ConnectionEncryption:Salt"];
-        if (string.IsNullOrWhiteSpace(salt))
-        {
-            return;
-        }
-
-        try
-        {
-            _ = Convert.FromBase64String(salt);
-        }
-        catch (FormatException)
-        {
-            const string message = "Security:ConnectionEncryption:Salt must be a valid base64 string when configured.";
-            if (isDevelopment)
-            {
-                warnings.Add(message);
-            }
-            else
-            {
-                errors.Add(message);
-            }
-        }
     }
 
     private static void ValidateHostValidationConfiguration(
@@ -656,23 +616,9 @@ internal static class ConfigurationValidationService
         "Security:ConnectionEncryption:Salt",
     ];
 
-    private enum StorageProvider
-    {
-        Local,
-        AwsS3,
-        AzureBlob
-    }
-
     private static readonly FrozenSet<string> _envOnlyPrefixes = new[]
         {
             "env"
-        }
-        .ToFrozenSet(StringComparer.OrdinalIgnoreCase);
-
-    private static readonly FrozenSet<string> _resolvedAtStartupPrefixes = new[]
-        {
-            "env",
-            "aws"
         }
         .ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
@@ -688,7 +634,6 @@ internal static class ConfigurationValidationService
         new Dictionary<string, FrozenSet<string>>(StringComparer.Ordinal)
         {
             ["HONUA_ADMIN_PASSWORD"] = _connectionSecretPrefixes,
-            ["Security:ConnectionEncryption:MasterKey"] = _connectionSecretPrefixes,
             ["ConnectionStrings:DefaultConnection"] = _connectionSecretPrefixes,
             ["ConnectionStrings:honua"] = _connectionSecretPrefixes,
             ["Oidc:AzureAd:ClientSecret"] = _envOnlyPrefixes,
@@ -700,13 +645,6 @@ internal static class ConfigurationValidationService
             ["FileStorage:AwsS3:AccessKeyId"] = _envOnlyPrefixes,
             ["FileStorage:AwsS3:SecretAccessKey"] = _envOnlyPrefixes,
             ["FileStorage:AzureBlob:ConnectionString"] = _envOnlyPrefixes,
-            ["Operations:SecretChannel:KeyRingCertificatePassword"] = _envOnlyPrefixes,
-            // The PKCS#12 material carries the private key that decrypts the data-protection
-            // key ring, so a literal bundle in appsettings*.json is at least as dangerous as
-            // the password above. External sources only; aws/azure are allowed as well as env
-            // because the point of the key is to reference a secret bundle Lambda can read.
-            ["Operations:SecretChannel:KeyRingCertificatePkcs12"] = _connectionSecretPrefixes,
-            ["Operations:SecretChannel:KeyRingSecret"] = _resolvedAtStartupPrefixes,
             ["Monitoring:IntelligentAlerting:NotificationChannels:Email:Password"] = _envOnlyPrefixes,
             ["Monitoring:IntelligentAlerting:NotificationChannels:Slack:WebhookUrl"] = _envOnlyPrefixes,
             ["Monitoring:IntelligentAlerting:NotificationChannels:Webhook:Url"] = _envOnlyPrefixes,

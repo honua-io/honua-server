@@ -132,7 +132,11 @@ def main() -> int:
 
     if args.check:
         if updated != current:
-            print("THIRD-PARTY-NOTICES.md is stale; run scripts/ci/generate-third-party-notices.py", file=sys.stderr)
+            print(
+                "::error file=THIRD-PARTY-NOTICES.md::THIRD-PARTY-NOTICES.md does not match the package references. "
+                "Run `python3 scripts/ci/generate-third-party-notices.py` and commit THIRD-PARTY-NOTICES.md.",
+                file=sys.stderr,
+            )
             return 1
         print(
             f"THIRD-PARTY-NOTICES.md is current "

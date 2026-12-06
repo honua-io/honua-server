@@ -35,7 +35,7 @@ public sealed class PostgresOpsNotificationStoreTests(DatabaseFixtureAdapter dat
     }
 
     [IntegrationTest]
-    public async Task Observe_RepeatedObservationDoesNotResetReminderButReopeningStartsNewEpisode()
+    public async Task Observe_ReopenWithinCoolDown_ContinuesEpisodeAndItsCadence()
     {
         await using var harness = await CreateHarnessAsync();
         var store = harness.CreateNotificationStore();
@@ -50,9 +50,84 @@ public sealed class PostgresOpsNotificationStoreTests(DatabaseFixtureAdapter dat
         await store.CloseMissingFindingsAsync([], absent);
         await store.ObserveAsync(new("finding", "subject", OpsFindingSeverity.Warning), absent.AddMinutes(1));
         (await store.ListDueAsync(absent.AddMinutes(1) + settle, 100)).Should().BeEmpty();
-        var reopened = (await store.ListDueAsync(now.AddHours(24), 100)).Single();
+        var continued = (await store.ListDueAsync(now.AddHours(24), 100)).Single();
+        continued.EpisodeId.Should().Be(first.EpisodeId);
+        continued.FirstSeenAt.Should().BeCloseTo(now, TimeSpan.FromMilliseconds(1));
+        continued.NoticeNumber.Should().Be(1);
+    }
+
+    [IntegrationTest]
+    public async Task Observe_ReopenAfterCoolDown_StartsNewEpisode()
+    {
+        await using var harness = await CreateHarnessAsync();
+        var store = harness.CreateNotificationStore();
+        var now = DateTimeOffset.UtcNow;
+        await store.ObserveAsync(new("finding", "subject", OpsFindingSeverity.Warning), now);
+        var first = (await store.ListDueAsync(now + PostgresOpsNotificationStore.WarningSettle, 100)).Single();
+        (await store.TryAdvanceAsync(first, now.AddHours(24))).Should().BeTrue();
+        var closedAt = now.AddMinutes(30);
+        await store.CloseMissingFindingsAsync([], closedAt);
+        var reopenedAt = closedAt + PostgresOpsNotificationStore.EpisodeReopenCoolDown + TimeSpan.FromMinutes(1);
+
+        await store.ObserveAsync(new("finding", "subject", OpsFindingSeverity.Warning), reopenedAt);
+
+        var reopened = (await store.ListDueAsync(reopenedAt + PostgresOpsNotificationStore.WarningSettle, 100)).Single();
         reopened.EpisodeId.Should().NotBe(first.EpisodeId);
         reopened.NoticeNumber.Should().Be(0);
+    }
+
+    [IntegrationTest]
+    public async Task Acknowledge_SilencesTheEpisodeUntilItEscalatesOrReopens()
+    {
+        await using var harness = await CreateHarnessAsync();
+        var store = harness.CreateNotificationStore();
+        var now = DateTimeOffset.UtcNow;
+        await store.ObserveAsync(new("finding", "subject", OpsFindingSeverity.Warning), now);
+
+        (await store.AcknowledgeFindingAsync(new("subject", "admin", now))).Should().BeTrue();
+
+        (await store.ListDueAsync(now.AddDays(2), 100)).Should().BeEmpty();
+        var episode = (await store.ReadOpenFindingEpisodesAsync(["subject", "other"]))["subject"];
+        episode.FirstSeenAt.Should().BeCloseTo(now, TimeSpan.FromMilliseconds(1));
+        episode.AcknowledgedBy.Should().Be("admin");
+        await store.ObserveAsync(new("finding", "subject", OpsFindingSeverity.Warning), now.AddMinutes(5));
+        (await store.ListDueAsync(now.AddDays(2), 100)).Should().BeEmpty();
+
+        await store.ObserveAsync(new("finding", "subject", OpsFindingSeverity.Critical), now.AddMinutes(10));
+
+        (await store.ListDueAsync(now.AddMinutes(10), 100)).Should().ContainSingle();
+        (await store.ReadOpenFindingEpisodesAsync(["subject"]))["subject"].AcknowledgedAt.Should().BeNull();
+    }
+
+    [IntegrationTest]
+    public async Task Acknowledge_WithoutAnOpenEpisode_ChangesNothing()
+    {
+        await using var harness = await CreateHarnessAsync();
+        var store = harness.CreateNotificationStore();
+
+        (await store.AcknowledgeFindingAsync(new("missing", "admin", DateTimeOffset.UtcNow))).Should().BeFalse();
+        (await store.ReadOpenFindingEpisodesAsync(["missing"])).Should().BeEmpty();
+    }
+
+    [IntegrationTest]
+    public async Task Observe_ReopenBeforeAnyNoticeAdvanced_KeepsTheSameNoticeIdentity()
+    {
+        await using var harness = await CreateHarnessAsync();
+        var store = harness.CreateNotificationStore();
+        var now = DateTimeOffset.UtcNow;
+        await store.ObserveAsync(new("finding", "cold-start", OpsFindingSeverity.Warning), now);
+        var due = (await store.ListDueAsync(now + PostgresOpsNotificationStore.WarningSettle, 100)).Single();
+
+        for (var flap = 1; flap <= 5; flap++)
+        {
+            var closedAt = now.AddMinutes(30 * flap);
+            await store.CloseMissingFindingsAsync([], closedAt);
+            await store.ObserveAsync(new("finding", "cold-start", OpsFindingSeverity.Warning), closedAt.AddMinutes(5));
+        }
+
+        var stillDue = (await store.ListDueAsync(now.AddHours(3), 100)).Single();
+        (stillDue.EpisodeId, stillDue.NoticeNumber).Should().Be((due.EpisodeId, due.NoticeNumber),
+            "a flapping finding keeps one notice identity, so the outbox sends it once");
     }
 
     [IntegrationTest]

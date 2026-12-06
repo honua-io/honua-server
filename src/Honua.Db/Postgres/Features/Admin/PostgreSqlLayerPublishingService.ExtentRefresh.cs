@@ -92,7 +92,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
             targetSrid);
     }
 
-    private async Task<(LayerExtentRefreshLayerResult Public, LayerExtentInsert? Extent)?> RefreshLayerExtentAsync(
+    private async Task<(LayerExtentRefreshLayerResult Public, LayerExtentInsert? Extent, LayerExtentRefreshMetadata Source)?> RefreshLayerExtentAsync(
         NpgsqlConnection connection,
         NpgsqlTransaction transaction,
         int layerId,
@@ -165,7 +165,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 metadata.IsManagedStore ? metadata.LayerId : null,
                 cancellationToken,
                 metadata.PublishedSrid).ConfigureAwait(false);
-        return (publicResult, resourceExtent);
+        return (publicResult, resourceExtent, metadata);
     }
 
     private async Task UpdateServiceExtentAsync(

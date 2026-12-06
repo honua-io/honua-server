@@ -313,6 +313,11 @@ internal static class OperationsServiceCollectionExtensions
                         ? null
                         : sp.GetRequiredService<IOperationApprovalReplayVerifier>(),
                     AgentAuthorityStore = sp.GetService<IAgentAuthorityStore>(),
+                    ApprovalCoverageVerifier = sp.GetService<Honua.Core.Features.ControlPlane.Abstractions.IOperationProposalStore>() is { } proposalStore
+                        && Honua.Core.Features.ControlPlane.UnavailableOperationProposalStore.IsDurable(proposalStore)
+                            ? new AgentToolCallCoverageVerifier(
+                                proposalStore, sp.GetRequiredService<IOperationApprovalReplayVerifier>(), sp)
+                            : null,
                 }));
 
         return services;

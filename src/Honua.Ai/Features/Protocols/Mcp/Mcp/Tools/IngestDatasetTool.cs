@@ -88,7 +88,7 @@ internal sealed partial class IngestDatasetTool : IMcpApprovedReplayTool
             + "CSV needs a header row and lon/lat columns or a WKT column named wkt/geom/geometry/shape. "
             + "For address-only CSV, first use honua_geocode_addresses, or set addressColumn for server-side geocoding "
             + "(addressColumn requires the Enterprise edition; up to 100 rows). "
-            + "An agent's call files a proposal; nothing is written until one person approves it. Read honua://proposals/{proposalId} "
+            + "An agent's call files a proposal (up to 256 KB of data); nothing is written until one person approves it. Read honua://proposals/{proposalId} "
             + "until Succeeded for the table. "
             + "Above 4 MB, import from a URL with honua_admin_import_upload_url.",
         InputSchema = McpToolSchemas.IngestDatasetArgumentSchema,
@@ -297,7 +297,7 @@ internal sealed partial class IngestDatasetTool : IMcpApprovedReplayTool
         var allowFailover = LicenseGate
             .CheckEntitlement(httpContext.RequestServices, GeocodeTool.FailoverEntitlementKey)
             .IsActive;
-        var sourceSrid = validated.SourceSrid ?? GeocodedSourceSrid;
+        // Geocoders answer in WGS 84; the import keeps geocoded points there whatever sourceSrid says.
         return new CsvImportOptions
         {
             AddressColumn = validated.AddressColumn,
@@ -309,7 +309,7 @@ internal sealed partial class IngestDatasetTool : IMcpApprovedReplayTool
                     var request = new ForwardGeocodeRequest(
                         Query: address,
                         MaxResults: 1,
-                        SpatialReferenceWkid: sourceSrid);
+                        SpatialReferenceWkid: GeocodedSourceSrid);
                     var result = await coordinator
                         .ForwardGeocodeAsync(request, providerName: null, allowFailover, cancellationToken)
                         .ConfigureAwait(false);

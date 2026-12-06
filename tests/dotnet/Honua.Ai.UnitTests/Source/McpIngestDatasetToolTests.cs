@@ -368,6 +368,36 @@ public sealed class McpIngestDatasetToolTests
     [Operation(Operations.Create)]
     [Endpoint("POST /mcp tools/call honua_ingest_dataset")]
     [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
+    public async Task ToolsCall_IngestAddressColumnWithProjectedSourceSrid_GeocodesInWgs84()
+    {
+        var importService = Substitute.For<IFileImportService>();
+        ImportRequest? captured = null;
+        importService.ImportFileAsync(Arg.Do<ImportRequest>(r => captured = r), Arg.Any<CancellationToken>())
+            .Returns(ImportResult.CreateSuccess(
+                "offices", SupportedFileFormat.Csv, featureCount: 1, detectedSrid: 4326, physicalTableName: "imported_offices", schema: "honua_data"));
+        var coordinator = Substitute.For<IGeocodeCoordinatorService>();
+        coordinator.ForwardGeocodeAsync(Arg.Any<ForwardGeocodeRequest>(), null, Arg.Any<bool>(), Arg.Any<CancellationToken>())
+            .Returns(call => call.Arg<ForwardGeocodeRequest>().SpatialReferenceWkid == 4326
+                ? GeocodeResults.Success<IReadOnlyList<GeocodeCandidate>>(
+                    [new GeocodeCandidate("1 Centre St, New York, NY", -74.0037, 40.7130, 99, new Dictionary<string, string?>())], "mock")
+                : GeocodeResults.Failure<IReadOnlyList<GeocodeCandidate>>("Only EPSG:4326 is supported.", "mock"));
+
+        var response = await DispatchAsync(
+            BuildServices(importService, coordinator: coordinator, license: ActiveLicense(IngestDatasetTool.GeocodeEntitlementKey)),
+            """
+            {"format":"csv","data":"name,address\nHall,1 Centre St\n","datasetName":"offices","addressColumn":"address","sourceSrid":2263}
+            """);
+
+        AssertToolSucceeded(response);
+        var resolved = await captured!.CsvOptions!.AddressGeocoder!("1 Centre St", CancellationToken.None);
+        resolved.Should().NotBeNull();
+        resolved!.Longitude.Should().BeApproximately(-74.0037, 1e-6);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Create)]
+    [Endpoint("POST /mcp tools/call honua_ingest_dataset")]
+    [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
     public async Task ToolsCall_IngestOversizeInlineData_ReturnsInvalidArgumentPointingAtUrlImport()
     {
         var oversize = new string('x', IngestDatasetTool.MaxInlineDataBytes + 1);

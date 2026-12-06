@@ -200,21 +200,18 @@ internal static partial class SecureConnectionEndpoints
             // builder/tester when no driver is registered for the provider (preserves prior behaviour).
             var driver = driverRegistry.Find(DataProviderNames.Normalize(request.Provider));
 
+            var check = new DraftConnectionCheck(DraftConnection(request, parsedSslMode), "connection.test", governance);
             string connectionString;
 
-            if (!string.IsNullOrWhiteSpace(request.SecretReference))
+            if (draftUsesSecretReference)
             {
-                try
+                var resolution = await ResolveDraftSecretAsync(check, context);
+                if (resolution.Refusal is not null)
                 {
-                    connectionString = await governance.ResolveSecretReferenceAsync(
-                        request.SecretReference,
-                        context.RequestAborted);
+                    return TypedResults.BadRequest(ApiResponse<object>.Failure(resolution.Refusal));
                 }
-                catch (RequestSecretReferenceException)
-                {
-                    return TypedResults.BadRequest(ApiResponse<object>.Failure(
-                        $"SecretReference: {RequestSecretReferenceException.ClientSafeMessage}"));
-                }
+
+                connectionString = resolution.ConnectionString!;
             }
             else
             {
@@ -240,51 +237,19 @@ internal static partial class SecureConnectionEndpoints
                         parsedSslMode);
             }
 
-            var validator = context.RequestServices.GetRequiredService<IResolvedConnectionStringValidator>();
-            try
+            if (await RefuseInsecureConnectionStringAsync(check, connectionString, context) is { } refusal)
             {
-                await validator.ValidateConnectionStringAsync(new DataConnection
-                {
-                    Name = request.Name,
-                    Provider = request.Provider,
-                    Host = request.Host ?? DataConnection.SecretReferenceMetadataPlaceholder,
-                    Port = request.GetEffectivePort(),
-                    SslRequired = request.SslRequired
-                }, connectionString, context.RequestAborted).ConfigureAwait(false);
-            }
-            catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
-            {
-                const string refusal = "The resolved connection string does not satisfy the connection security policy.";
-                await governance.RecordAsync(
-                    context,
-                    "connection.test",
-                    AuditOutcome.Denied,
-                    resourceId: null,
-                    new SecureConnectionAuditDetails
-                    {
-                        Name = request.Name,
-                        Host = request.Host,
-                        Port = request.GetEffectivePort(),
-                        Provider = request.Provider,
-                        UsesSecretReference = draftUsesSecretReference,
-                        Reason = refusal
-                    },
-                    context.RequestAborted);
                 return TypedResults.BadRequest(ApiResponse<object>.Failure(refusal));
             }
 
-            var healthStatus = driver is not null
-                ? await driver.TestConnectionAsync(connectionString, context.RequestAborted)
-                : await connectionTester.TestConnectionAsync(connectionString, context.RequestAborted);
-            var isHealthy = healthStatus == ConnectionHealthStatus.Healthy;
-            var result = new ConnectionTestResult
+            var outcome = driver switch
             {
-                ConnectionId = Guid.Empty,
-                ConnectionName = request.Name,
-                IsHealthy = isHealthy,
-                TestedAt = DateTimeOffset.UtcNow,
-                Message = isHealthy ? "Connection is healthy" : "Connection test failed"
+                IConnectionDiagnosingDriver diagnosingDriver =>
+                    await diagnosingDriver.DiagnoseConnectionAsync(connectionString, context.RequestAborted),
+                not null => ToOutcome(await driver.TestConnectionAsync(connectionString, context.RequestAborted)),
+                _ => ToOutcome(await connectionTester.TestConnectionAsync(connectionString, context.RequestAborted)),
             };
+            var result = ToTestResult(Guid.Empty, request.Name, outcome);
 
             return TypedResults.Ok(ApiResponse<ConnectionTestResult>.CreateSuccess(result));
         }
@@ -514,6 +479,12 @@ internal static partial class SecureConnectionEndpoints
                 }
             }
 
+            if (usesSecretReference && await RefuseUnusableSecretReferenceAsync(
+                    new DraftConnectionCheck(DraftConnection(request, parsedSslMode), "connection.create", governance), context) is { } refusal)
+            {
+                return TypedResults.BadRequest(ApiResponse<object>.Failure(refusal));
+            }
+
             DataConnection connection;
             var userIdentity = context.GetUserIdentity();
 
@@ -567,7 +538,8 @@ internal static partial class SecureConnectionEndpoints
                         request.Password,
                         parsedSslMode);
 
-                var encryptedData = await encryptionService.EncryptConnectionStringAsync(connectionString);
+                var connectionId = Guid.NewGuid();
+                var encryptedData = await encryptionService.EncryptConnectionStringAsync(connectionId, connectionString);
                 var keyVersion = await encryptionService.GetCurrentKeyVersionAsync();
 
                 connection = DataConnection.CreateWithEncryptedCredentials(
@@ -582,6 +554,8 @@ internal static partial class SecureConnectionEndpoints
                     request.Description,
                     request.SslRequired,
                     parsedSslMode);
+                connection.ConnectionId = connectionId;
+                connection.Id = connectionId.ToString("D");
             }
 
             connection.Provider = DataProviderNames.Normalize(request.Provider);
@@ -682,16 +656,9 @@ internal static partial class SecureConnectionEndpoints
                 return TypedResults.NotFound(ApiResponse<object>.Failure("Connection not found"));
             }
 
-            var isHealthy = await resolver.TestConnectionHealthAsync(connection.Name, context.RequestAborted);
-
-            var result = new ConnectionTestResult
-            {
-                ConnectionId = id,
-                ConnectionName = connection.Name,
-                IsHealthy = isHealthy,
-                TestedAt = DateTimeOffset.UtcNow,
-                Message = isHealthy ? "Connection is healthy" : "Connection test failed"
-            };
+            var outcome = await resolver.DiagnoseConnectionAsync(connection.Name, context.RequestAborted);
+            var isHealthy = outcome.IsHealthy;
+            var result = ToTestResult(id, connection.Name, outcome);
 
             SecureConnectionLog.ConnectionTestCompleted(logger, connection.Name, isHealthy);
 
@@ -888,7 +855,7 @@ internal static partial class SecureConnectionEndpoints
                         request.Password,
                         sslMode);
 
-                encryptedConnection = await encryptionService.EncryptConnectionStringAsync(connectionString);
+                encryptedConnection = await encryptionService.EncryptConnectionStringAsync(existing.ConnectionId, connectionString);
                 encryptionVersion = await encryptionService.GetCurrentKeyVersionAsync();
                 secretRef = null;
                 secretType = null;

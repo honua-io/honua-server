@@ -20,16 +20,90 @@ namespace Honua.Server.Tests.Features.Geoprocessing.Execution;
 
 public sealed class ManagedBufferAggregateExecutorTests : ManagedExecutorTestBase
 {
+    private const int WebMercator = 3857;
+    private const int CaliforniaZone3Feet = 2227;
+    private const double MetersPerDegreeAtEquator = 111319.49;
+
+    private static Point PointIn(int srid, double x, double y)
+        => NetTopologySuite.NtsGeometryServices.Instance.CreateGeometryFactory(srid).CreatePoint(new Coordinate(x, y));
+
+    private static string InCrs(int srid, params IFeature[] features)
+    {
+        features.Should().AllSatisfy(feature => feature.Geometry.SRID.Should().Be(srid));
+        return FeatureCollectionArtifact.BuildDataUri(FeatureCollectionArtifact.WriteFeatureCollection(features, "source.test"));
+    }
+
+    [UnitTest]
+    public async Task WithoutSourceCrs_LabelledWgs84Input_BuffersFeetGeodesically()
+    {
+        var (status, uri) = await RunAsync(
+            new ManagedBufferAggregateExecutor(Options()),
+            ManagedBufferAggregateExecutor.HandledProcessId,
+            ("input", InCrs(4326, Feature(PointIn(4326, 0, 0)))),
+            ("distance", "500"),
+            ("unit", "feet"));
+
+        status.Should().Be(ExecutionJobStatus.Succeeded);
+        ReadFeatures(uri!).Should().ContainSingle().Subject.Geometry.EnvelopeInternal.Width
+            .Should().BeApproximately(2 * 152.4 / MetersPerDegreeAtEquator, 1e-5);
+    }
+
+    [UnitTest]
+    public async Task WithoutSourceCrs_LabelledStatePlaneFeetInput_BuffersInFeet()
+    {
+        var (status, uri) = await RunAsync(
+            new ManagedBufferAggregateExecutor(Options()),
+            ManagedBufferAggregateExecutor.HandledProcessId,
+            ("input", InCrs(CaliforniaZone3Feet, Feature(PointIn(CaliforniaZone3Feet, 6_000_000, 2_000_000)))),
+            ("distance", "500"),
+            ("unit", "feet"));
+
+        status.Should().Be(ExecutionJobStatus.Succeeded);
+        ReadFeatures(uri!).Should().ContainSingle().Subject.Geometry.EnvelopeInternal.Width
+            .Should().BeApproximately(2 * 500 * 0.3048 * 3937d / 1200d, 1e-6);
+    }
+
+    [UnitTest]
+    public async Task WithoutSourceCrs_UnlabelledInputInFeet_IsRefused()
+    {
+        var (status, _) = await RunAsync(
+            new ManagedBufferAggregateExecutor(Options()),
+            ManagedBufferAggregateExecutor.HandledProcessId,
+            ("input", InCrs(0, Feature(PointIn(0, 6_000_000, 2_000_000)))),
+            ("distance", "500"),
+            ("unit", "feet"));
+
+        status.Should().Be(ExecutionJobStatus.Failed);
+    }
+
+    [UnitTest]
+    public async Task WithoutSourceCrs_InlineMixedMetreInput_IsRefusedLikeASpilledStream()
+    {
+        const int UtmZone18North = 32618;
+        var mixed = FeatureCollectionArtifact.BuildDataUri(FeatureCollectionArtifact.WriteFeatureCollection(
+            [Feature(PointIn(WebMercator, -8_237_000, 4_970_000)), Feature(PointIn(UtmZone18North, 585_000, 4_511_000))],
+            "source.test"));
+
+        var (status, _) = await RunAsync(
+            new ManagedBufferAggregateExecutor(Options()),
+            ManagedBufferAggregateExecutor.HandledProcessId,
+            ("input", mixed),
+            ("distance", "10"));
+
+        status.Should().Be(ExecutionJobStatus.Failed);
+    }
+
     [UnitTest]
     public async Task Dissolve_GroupsBuffersByField_AndCarriesCount()
     {
         var executor = new ManagedBufferAggregateExecutor(Options());
 
         // Two features in group "A" (overlap after buffering) and one in group "B".
-        var input = BuildUri(
-            Feature(Point(0, 0), ("kind", "A")),
-            Feature(Point(0.5, 0), ("kind", "A")),
-            Feature(Point(100, 100), ("kind", "B")));
+        var input = InCrs(
+            WebMercator,
+            Feature(PointIn(WebMercator, 0, 0), ("kind", "A")),
+            Feature(PointIn(WebMercator, 0.5, 0), ("kind", "A")),
+            Feature(PointIn(WebMercator, 100, 100), ("kind", "B")));
 
         var (status, uri) = await RunAsync(
             executor,
@@ -62,10 +136,11 @@ public sealed class ManagedBufferAggregateExecutorTests : ManagedExecutorTestBas
     {
         var executor = new ManagedBufferAggregateExecutor(Options());
 
-        var input = BuildUri(
-            Feature(Point(0, 0)),
-            Feature(Point(10, 10)),
-            Feature(Point(20, 20)));
+        var input = InCrs(
+            WebMercator,
+            Feature(PointIn(WebMercator, 0, 0)),
+            Feature(PointIn(WebMercator, 10, 10)),
+            Feature(PointIn(WebMercator, 20, 20)));
 
         var (status, uri) = await RunAsync(
             executor,
@@ -85,9 +160,10 @@ public sealed class ManagedBufferAggregateExecutorTests : ManagedExecutorTestBas
     {
         var executor = new ManagedBufferAggregateExecutor(Options());
 
-        var input = BuildUri(
-            Feature(Point(0, 0), ("kind", "A")),
-            Feature(Point(100, 100), ("kind", "B")));
+        var input = InCrs(
+            WebMercator,
+            Feature(PointIn(WebMercator, 0, 0), ("kind", "A")),
+            Feature(PointIn(WebMercator, 100, 100), ("kind", "B")));
 
         var (status, uri) = await RunAsync(
             executor,
@@ -109,7 +185,7 @@ public sealed class ManagedBufferAggregateExecutorTests : ManagedExecutorTestBas
     {
         var executor = new ManagedBufferAggregateExecutor(Options());
 
-        var input = BuildUri(Feature(Point(0, 0)));
+        var input = InCrs(WebMercator, Feature(PointIn(WebMercator, 0, 0)));
 
         var (status, uri) = await RunAsync(
             executor,
@@ -205,6 +281,8 @@ public sealed class ManagedBufferAggregateExecutorTests : ManagedExecutorTestBas
         status.Should().Be(ExecutionJobStatus.Succeeded);
         ReadFeatures(uri!).Should().ContainSingle().Subject.Geometry.EnvelopeInternal.Width
             .Should().BeApproximately(2 * 100 * 3937d / 1200d, 1e-6);
+        FeatureCollectionArtifact.TryParseDataUri(uri, out var labelled, out _).Should().BeTrue();
+        labelled.Single().Geometry.SRID.Should().Be(CaliforniaZone3Feet, "the declared sourceCrs labels the output");
     }
 
     [UnitTest]

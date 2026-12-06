@@ -31,10 +31,6 @@ public static class PostgresComponentServices
         ArgumentNullException.ThrowIfNull(builder);
         ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
         builder.Configuration["ConnectionStrings:DefaultConnection"] = connectionString;
-        if (string.IsNullOrWhiteSpace(builder.Configuration["Security:ConnectionEncryption:MasterKey"]))
-        {
-            throw new InvalidOperationException("Security:ConnectionEncryption:MasterKey is required.");
-        }
         // This composition exercises supported disabled licensing; signed-license
         // bootstrap, capacity and refresh are retained in full-host tests.
         builder.Services.AddSingleton<DisabledLicenseService>();

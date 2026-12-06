@@ -1628,6 +1628,26 @@
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
+          },
+          "422": {
+            "description": "The connection cannot be used: PostGIS is not installed in the database, or the resolved connection does not meet the connection's security settings",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The database could not be reached, the connection is inactive, or its stored credentials or secret reference could not be read",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
           }
         }
       }
@@ -8261,8 +8281,18 @@
           "403": {
             "$ref": "#/components/responses/Forbidden"
           },
+          "422": {
+            "description": "Nothing was imported and at least one coverage failed on its downloaded data.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportProblemDetails"
+                }
+              }
+            }
+          },
           "502": {
-            "description": "Failed to connect to the WCS source service.",
+            "description": "The source service could not be reached or answered an error status, and nothing was imported.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -8272,7 +8302,7 @@
             }
           },
           "504": {
-            "description": "The WCS coverage import timed out.",
+            "description": "The source service timed out, and nothing was imported.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -8399,8 +8429,18 @@
           "403": {
             "$ref": "#/components/responses/Forbidden"
           },
+          "422": {
+            "description": "Nothing was imported and at least one coverage failed on its downloaded data.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportProblemDetails"
+                }
+              }
+            }
+          },
           "502": {
-            "description": "Failed to connect to the coverage source service.",
+            "description": "The source service could not be reached or answered an error status, and nothing was imported.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -8410,7 +8450,7 @@
             }
           },
           "504": {
-            "description": "The coverage import timed out.",
+            "description": "The source service timed out, and nothing was imported.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -10092,6 +10132,61 @@
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        }
+      }
+    },
+    "/observability/findings/{findingId}/acknowledge": {
+      "post": {
+        "tags": [
+          "Observability"
+        ],
+        "summary": "Acknowledge Ops Finding",
+        "description": "Stop the reminders for an open Warning or Critical finding's current episode on every node. A new episode or a higher severity reminds again. The acknowledgement is recorded in the admin audit trail. Requires admin write access.",
+        "operationId": "acknowledgeOpsFinding",
+        "parameters": [
+          {
+            "name": "findingId",
+            "in": "path",
+            "required": true,
+            "description": "Deterministic finding identifier taken from the findings list.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The finding's current episode is acknowledged.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ObservabilityOpsFindingAcknowledge"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "description": "The server is not using the PostgreSQL control-plane store that keeps acknowledgements.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ObservabilityProblemDetails"
+                }
+              }
+            }
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
@@ -19498,7 +19593,7 @@
           "Cloud Rasters"
         ],
         "summary": "Register Cloud Raster",
-        "description": "Registers a cloud-hosted Cloud Optimized GeoTIFF for direct serving. The layer must already be published (otherwise 404), `Local` storage is rejected, and a duplicate layer/provider/bucket/object-key tuple returns 409. Image metadata is populated by a later refresh, not at registration time.",
+        "description": "Registers a cloud-hosted Cloud Optimized GeoTIFF for direct serving. The layer must already be published (otherwise 404), `Local` storage is rejected, and a duplicate layer/provider/bucket/object-key tuple returns 409. Image metadata is populated by a later refresh, not at registration time. When an object store reader is configured, the COG header is read and a source no tile could serve (non-EPSG:3857 CRS, off the WebMercatorQuad grid, untiled, unsupported codec or JPEG layout, unreadable header) returns 422 with a support-matrix code.",
         "operationId": "registerCloudRaster",
         "requestBody": {
           "required": true,
@@ -19535,6 +19630,16 @@
           },
           "409": {
             "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "description": "The COG cannot be served directly; the problem's code and detail name the reason and the fix.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
@@ -29238,7 +29343,27 @@
           },
           "message": {
             "type": "string",
-            "description": "Human-readable result message"
+            "description": "Human-readable result; for a failed test, a client-safe reason the operator can act on"
+          },
+          "failureCode": {
+            "type": "string",
+            "nullable": true,
+            "description": "Stable reason code for a failed test",
+            "enum": [
+              "host-not-found",
+              "connection-refused",
+              "timeout",
+              "authentication-failed",
+              "tls-required",
+              "tls-failed",
+              "database-not-found",
+              "postgis-missing",
+              "insufficient-privilege",
+              "inactive",
+              "credentials-unreadable",
+              "security-policy",
+              "unknown"
+            ]
           }
         }
       },
@@ -29385,6 +29510,15 @@
             },
             "nullable": true,
             "description": "Changes the publication made that the caller should know about, such as a source column published under another name. Set on publish responses; null on listings."
+          },
+          "invalidGeometryCheck": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/LayerTablePublishValidationCheck"
+              }
+            ],
+            "nullable": true,
+            "description": "The invalid-geometry check for the storage mode the publish used, naming invalid rows and whether they are served as stored or stored repaired. When validation sampled the source, the message names the rows checked. Set on publish responses; omitted on listings."
           }
         }
       },
@@ -38925,6 +39059,21 @@
             "items": {
               "type": "string"
             }
+          },
+          "errorMessage": {
+            "type": "string",
+            "nullable": true,
+            "description": "Why the coverage failed, naming the source HTTP status when there is one."
+          },
+          "failureKind": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              "source_unavailable",
+              "source_timeout",
+              "data"
+            ],
+            "description": "For a failed coverage: the source service was unreachable or answered an error status, timed out, or the downloaded data could not be imported."
           }
         }
       },
@@ -41253,7 +41402,18 @@
           "detectedAt": {
             "type": "string",
             "format": "date-time",
-            "description": "Detection (evaluation) time."
+            "description": "When the problem was first seen in its current episode (UTC); the evaluation time for Info findings."
+          },
+          "acknowledgedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true,
+            "description": "When an administrator acknowledged the current episode; reminders stop until a new episode or a higher severity."
+          },
+          "acknowledgedBy": {
+            "type": "string",
+            "nullable": true,
+            "description": "Administrator who acknowledged the current episode."
           },
           "subject": {
             "$ref": "#/components/schemas/ObservabilityOpsFindingSubject"
@@ -41289,6 +41449,30 @@
             "items": {
               "$ref": "#/components/schemas/ObservabilityOpsFinding"
             }
+          }
+        }
+      },
+      "ObservabilityOpsFindingAcknowledge": {
+        "type": "object",
+        "description": "Outcome of acknowledging a finding.",
+        "required": [
+          "findingId",
+          "acknowledgedAt",
+          "acknowledgedBy"
+        ],
+        "properties": {
+          "findingId": {
+            "type": "string",
+            "description": "Finding identifier that was acknowledged."
+          },
+          "acknowledgedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "UTC time of the acknowledgement."
+          },
+          "acknowledgedBy": {
+            "type": "string",
+            "description": "Administrator who acknowledged the finding."
           }
         }
       },
@@ -53446,6 +53630,16 @@
             "type": "boolean",
             "default": false,
             "description": "Preview the exact decimal and offset-timestamp field types."
+          },
+          "storageMode": {
+            "type": "string",
+            "enum": [
+              "source",
+              "managed"
+            ],
+            "default": "source",
+            "maxLength": 16,
+            "description": "Storage the layer will be published with. The checks describe the outcome for that storage, for example whether invalid geometry is served as stored or stored repaired."
           }
         }
       },
@@ -57190,12 +57384,29 @@
           "quickCreateUrl": {
             "type": "string",
             "nullable": true,
-            "description": "CloudFormation quick-create link for the read-only role, when a template URL is configured."
+            "description": "CloudFormation quick-create link for the read-only role, offered when the template URL, trusted principal and installation id are all configured."
           },
           "roleNamePrefix": {
             "type": "string",
             "description": "Required name prefix of the customer role.",
             "example": "honua-connection-"
+          },
+          "trustedPrincipalArn": {
+            "type": "string",
+            "nullable": true,
+            "description": "The only principal the customer role may trust: the AWS identity this server runs as. Null when the server does not know it."
+          },
+          "installationId": {
+            "type": "string",
+            "nullable": true,
+            "description": "Value of the honua-installation tag the customer role must carry. Null when the server does not know it."
+          },
+          "unknownValueNotes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "One note for each of trustedPrincipalArn and installationId that the server does not know, saying where to find it."
           }
         }
       },

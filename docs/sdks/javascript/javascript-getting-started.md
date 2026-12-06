@@ -91,7 +91,7 @@ A wrong or missing API key surfaces as a `HonuaHttpError` from the client (see T
 | `HonuaHttpError` with `statusCode` 499 (FeatureServer) or 401 | `apiKey` is unset or wrong. FeatureServer reports this as GeoServices error code 499 in an HTTP 200 body; OGC API endpoints answer HTTP 401. Set the key and rerun the authenticated SDK query above. |
 | `ERR_REQUIRE_ESM` / import errors | The SDK is ESM-only; use `import`, `"type": "module"`, and Node ≥ 22.12. |
 | `checkCompatibility()` reports unsupported | `nightly` and `dev` builds report `supported: false` by release channel (below `preview`), or the server is older than the SDK's minimum supported version. Use a tagged release or skip the check; see the [compatibility rules](../../concepts/ecosystem.md#sdk-to-server-compatibility). |
-| CORS errors in the browser | Add your page origin to the server's allowed origins (see the [quickstart](../../get-started/quickstart.md) CORS note). |
+| CORS errors in the browser | Add your page origin to the server's allowed origins: on the AWS Launch Stack, the `AllowedBrowserOrigins` parameter or Console under **Settings** > **CORS**; on a Docker install, `Cors__AllowedOrigins__N` (see the [quickstart](../../get-started/quickstart.md) CORS note). Entries are exact origins (scheme, host and port). |
 
 More general failures: [Troubleshooting](../../guides/deploy/troubleshooting.md).
 

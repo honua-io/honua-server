@@ -91,13 +91,13 @@ internal static partial class LicenseRuntimeLog
     [LoggerMessage(
         EventId = 10010,
         Level = LogLevel.Warning,
-        Message = "Licensing:LicenseContentSecretRef is set but no license secret resolver is registered.")]
+        Message = "A licensing secret reference is set but no license secret resolver is registered.")]
     public static partial void LicenseSecretResolverUnavailable(ILogger logger);
 
     [LoggerMessage(
         EventId = 10011,
         Level = LogLevel.Warning,
-        Message = "Configured Licensing:LicenseContentSecretRef is not supported by the registered license secret resolver.")]
+        Message = "The configured licensing secret reference is not supported by the registered license secret resolver.")]
     public static partial void LicenseSecretReferenceUnsupported(ILogger logger);
 
     [LoggerMessage(
@@ -109,7 +109,7 @@ internal static partial class LicenseRuntimeLog
     [LoggerMessage(
         EventId = 10013,
         Level = LogLevel.Warning,
-        Message = "Failed to resolve license from secret reference. reason={Reason}")]
+        Message = "Failed to resolve a licensing secret reference. reason={Reason}")]
     public static partial void LicenseSecretResolutionFailed(ILogger logger, string reason);
 
     [LoggerMessage(

@@ -227,6 +227,7 @@ public sealed class RasterSurfaceServiceTests : IAsyncLifetime
             );
             """;
         await command.ExecuteNonQueryAsync();
+        await _fixture.Postgres.InstallRasterBlocksAsync(_fixture.CurrentSchema!);
     }
 
     private async Task<long> InsertTestRasterAsync(int layerId, string name)

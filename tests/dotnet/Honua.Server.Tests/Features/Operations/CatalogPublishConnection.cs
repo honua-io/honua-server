@@ -22,11 +22,13 @@ internal static class CatalogPublishConnection
         {
             SearchPath = $"{fixture.CurrentSchema},public"
         };
-        var encrypted = await encryption.EncryptConnectionStringAsync(connection.ConnectionString);
+        var connectionId = Guid.NewGuid();
+        var encrypted = await encryption.EncryptConnectionStringAsync(connectionId, connection.ConnectionString);
         var dataConnection = DataConnection.CreateWithEncryptedCredentials(
             "mcp-publish-" + Guid.NewGuid().ToString("N"), connection.Host!, connection.Port,
             connection.Database!, connection.Username!, encrypted, await encryption.GetCurrentKeyVersionAsync(),
             registeredBy, sslRequired: false, sslMode: Honua.Core.Features.Security.Domain.SslMode.Disable);
+        dataConnection.ConnectionId = connectionId;
         var created = await registry.CreateConnectionAsync(dataConnection);
         return created.ConnectionId;
     }

@@ -4,6 +4,7 @@
 using System.Collections.Immutable;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.GeometryService.Abstractions;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
@@ -177,7 +178,16 @@ internal sealed class FeatureServerRelatedRecordsHandler(
                     [ex.Message]);
             }
 
-            var lookup = new SourceGlobalIdLookup { Resource = resource, GlobalIdField = sourceGlobalIdField, StorageLayerId = sourceStorageLayerId.Value, QueryParams = queryParams };
+            var lookup = new SourceGlobalIdLookup
+            {
+                Layer = new MetadataV2ServiceLayerTriple(service, publication, resource)
+                {
+                    StorageLayerId = sourceStorageLayerId.Value,
+                    Snapshot = snapshot
+                },
+                GlobalIdField = sourceGlobalIdField,
+                QueryParams = queryParams
+            };
             var objectIds = await ResolveSourceObjectIdsAsync(httpContext, lookup, cancellationToken).ConfigureAwait(false);
             var outputSrid = await _queryServices.ResolveSridAsync(validatedParams.OutSr, null, cancellationToken);
             if (!string.IsNullOrWhiteSpace(validatedParams.OutSr) && !outputSrid.HasValue)
@@ -337,7 +347,7 @@ internal sealed class FeatureServerRelatedRecordsHandler(
             FeatureServerLog.RelatedRecordsQueryFailed(_logger, serviceId, layerId, ex.Message, ex);
 
             var httpContext = _httpContextAccessor.HttpContext!;
-            return StandardErrorHelpers.CreateInternalServerError(httpContext, "Related records query execution failed");
+            return StandardErrorHelpers.CreateReadFailure(httpContext, ex, "Related records query execution failed");
         }
     }
 
@@ -451,9 +461,8 @@ internal sealed class FeatureServerRelatedRecordsHandler(
 
     private sealed class SourceGlobalIdLookup
     {
-        public required MetadataV2Object Resource { get; init; }
+        public required MetadataV2ServiceLayerTriple Layer { get; init; }
         public MetadataV2Field? GlobalIdField { get; init; }
-        public required int StorageLayerId { get; init; }
         public required QueryRelatedRecordsParameters QueryParams { get; init; }
     }
 
@@ -495,14 +504,14 @@ internal sealed class FeatureServerRelatedRecordsHandler(
             return lookup.QueryParams.ObjectIds;
         }
 
-        var featureReader = httpContext.RequestServices.GetRequiredService<IFeatureReader>();
         var lookupContext = new GlobalIdLookupContext
         {
-            Reader = featureReader,
+            Reader = await LayerFeatureReaders.ResolveAsync(httpContext.RequestServices, lookup.Layer, cancellationToken)
+                .ConfigureAwait(false),
             FilterExpressionService = _filterExpressionService,
-            Resource = lookup.Resource,
+            Resource = lookup.Layer.Resource,
             Field = lookup.GlobalIdField,
-            StorageLayerId = lookup.StorageLayerId
+            StorageLayerId = lookup.Layer.StorageLayerId!.Value
         };
         var matched = await FeatureServerGlobalIds.ResolveFeaturesByGlobalIdsAsync(
             lookupContext,

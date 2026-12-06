@@ -106,6 +106,30 @@ public sealed class OverlayExecutorTests
     }
 
     [UnitTest]
+    public async Task Intersect_ChainedTwice_KeepsEveryCollidingAttribute()
+    {
+        var parcels = Uri(Feature(Box(0, 0, 10, 10), ("name", "parcel")));
+        var floodZones = Uri(Feature(Box(0, 0, 10, 10), ("name", "flood")));
+        var schools = Uri(Feature(Box(0, 0, 10, 10), ("name", "school")));
+
+        var (_, first) = await RunAsync(
+            new OverlayIntersectExecutor(Options()),
+            OverlayIntersectExecutor.HandledProcessId,
+            ("input", parcels),
+            ("overlay", floodZones));
+        var (status, second) = await RunAsync(
+            new OverlayIntersectExecutor(Options()),
+            OverlayIntersectExecutor.HandledProcessId,
+            ("input", first!),
+            ("overlay", schools));
+
+        status.Should().Be(ExecutionJobStatus.Succeeded);
+        var attributes = ReadFeatures(second!).Should().ContainSingle().Which.Attributes;
+        new[] { "parcel", "flood", "school" }.Should().BeSubsetOf(
+            attributes.GetNames().Select(name => attributes.GetOptionalValue(name) as string));
+    }
+
+    [UnitTest]
     public async Task Union_EmitsInputOnlyOverlayOnlyAndIntersectionPieces()
     {
         var input = Uri(Feature(Box(0, 0, 10, 10), ("zone", "A")));

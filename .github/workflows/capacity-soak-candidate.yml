@@ -88,7 +88,6 @@ env:
   # Per-run, not a repository literal: a credential checked in here is a public value, and
   # production startup validation refuses every credential literal this repository ships.
   SOAK_ADMIN_PASSWORD: 'Capacity-Soak-${{ github.run_id }}-${{ github.run_attempt }}-Aa1!'
-  SOAK_MASTER_KEY: capacity-soak-master-key-${{ github.run_id }}-${{ github.run_attempt }}-padding0000
   LOCK_PATH: certification/capacity-envelope.v1.json
 
 jobs:
@@ -427,32 +426,17 @@ jobs:
           # Every later step (substrate start, seeding, republish) reads it from the job environment.
           echo "SOAK_DB_PASSWORD=$SOAK_DB_PASSWORD" >> "$GITHUB_ENV"
 
-      - name: Mint a throwaway key-ring certificate for this run
+      - name: Start managed wrapping keys for the candidate
+        working-directory: producer
         run: |
           set -euo pipefail
-          # Production requires an operator certificate to encrypt the durable operation
-          # secret channel's data-protection key ring. Generate a disposable certificate
-          # for this run; no key material leaves the runner or enters the repository.
-          keyring="$RUNNER_TEMP/keyring"
-          install -d -m 0755 "$keyring"
-          SOAK_KEYRING_PASSWORD="$(openssl rand -hex 24)"
-          export SOAK_KEYRING_PASSWORD
-          echo "::add-mask::$SOAK_KEYRING_PASSWORD"
-          (
-            umask 077
-            openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=honua-capacity-soak-keyring" \
-              -keyout "$keyring/keyring.key" -out "$keyring/keyring.crt" 2>/dev/null
-            openssl pkcs12 -export -in "$keyring/keyring.crt" -inkey "$keyring/keyring.key" \
-              -out "$keyring/operation-keyring.pfx" -passout env:SOAK_KEYRING_PASSWORD
-          )
-          # The PKCS#12 carries the private key the server needs; the loose PEM copy is not kept.
-          rm -f "$keyring/keyring.key" "$keyring/keyring.crt"
-          # Bind-mounted read-only; the image's non-root user reads it by mode, not by host uid.
-          chmod 0644 "$keyring/operation-keyring.pfx"
-          # Every later `docker compose` call (boot, republish restart, the driver's recovery drill,
-          # teardown) re-reads docker/compose/docker-compose.soak.yml, so the pair goes to the job environment.
-          echo "SOAK_KEYRING_CERTIFICATE=$keyring/operation-keyring.pfx" >> "$GITHUB_ENV"
-          echo "SOAK_KEYRING_PASSWORD=$SOAK_KEYRING_PASSWORD" >> "$GITHUB_ENV"
+          network="honua-soak-kms-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          network_id=$(docker network create "$network")
+          echo "SOAK_KMS_NETWORK_ID=$network_id" >> "$GITHUB_ENV"
+          echo "SOAK_KMS_NETWORK=$network" >> "$GITHUB_ENV"
+          scripts/ci/start-test-kms.sh "$network-service" "$network" > "$RUNNER_TEMP/soak-kms.env"
+          echo "SOAK_KMS_CONTAINER=$(docker inspect --format '{{.Id}}' "$network-service")" >> "$GITHUB_ENV"
+          echo "SOAK_KMS_ENV_FILE=$RUNNER_TEMP/soak-kms.env" >> "$GITHUB_ENV"
 
       - name: Pull the supplied candidate image
         id: pulled
@@ -690,3 +674,9 @@ jobs:
           if [ "$PRODUCER_ADMITTED" != true ]; then exit 0; fi
           cd producer
           scripts/soak/capacity-substrate.sh cleanup
+
+      - name: Remove the disposable KMS
+        if: always()
+        run: |
+          if [[ -n "${SOAK_KMS_CONTAINER:-}" ]]; then docker rm -f "$SOAK_KMS_CONTAINER"; fi
+          if [[ -n "${SOAK_KMS_NETWORK_ID:-}" ]]; then docker network rm "$SOAK_KMS_NETWORK_ID"; fi
