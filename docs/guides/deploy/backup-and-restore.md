@@ -37,7 +37,7 @@ Restore these keys with the database; without them the restored records cannot b
 | `Operations__SecretChannel__AwsKmsConnectionKeyArn` or `Operations__SecretChannel__VaultTransitConnectionKey` | Saved connection credentials |
 | `AuditLog__ChainVerification__Key` | Verification of the restored audit-log hash chain |
 
-Startup refuses when it cannot read the restored key ring or a saved connection, and names the key it could not verify. A server without managed wrapping keys (the repo Compose stack in Development) uses process-local keys that are new on every start, so it refuses a database that already holds protected records; restore such a stack only with managed keys configured.
+Startup refuses when it cannot read the restored key ring or a saved connection, and names the check that failed. A server without managed wrapping keys (the repo Compose stack in Development) uses process-local keys that are new on every start and are never stored. Records it protected cannot be recovered by any key, so startup refuses a database that holds them. Configure managed wrapping keys before saving any state that must survive a restart or restore.
 
 Application replicas are replaceable only when their durable bytes live on the
 declared persistent stores. Inventory container-local uploads/outputs before

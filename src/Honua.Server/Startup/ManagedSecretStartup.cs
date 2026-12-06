@@ -57,9 +57,9 @@ internal static class ManagedSecretStartup
 
     internal const string ProcessLocalKeysRefusal =
         "Startup refused: this database holds protected records (saved connections, sign-in providers, policies, " +
-        "sessions or job secrets) written under an earlier key ring, and this server runs with process-local keys " +
-        "that cannot read them. Configure Operations:SecretChannel:KeyRingProvider with the original managed wrapping " +
-        "keys (see .env.production.example), or start from an empty database.";
+        "sessions or job secrets) written under earlier process-local keys, which are new on every start, so no " +
+        "key can read them now. Start from an empty database, and configure Operations:SecretChannel:KeyRingProvider " +
+        "(see .env.production.example) before saving data that must survive a restart or restore.";
 
     public static void RegisterProcessLocalKeyGuard(IServiceCollection services)
         => services.AddSingleton(sp => new DeferredDatabaseRecoveryCheck(

@@ -7,7 +7,8 @@ using Microsoft.AspNetCore.Mvc;
 namespace Honua.Import.TileCachePackage;
 
 // Bound as text so a missing or malformed value gets a message naming it; framework binding
-// answers those with an empty 400 before the handler runs.
+// answers those with an empty 400 before the handler runs. A parameter given with an empty value
+// is malformed, not absent, so it never falls back to a default such as a real (non-dry) import.
 internal sealed class TileCachePackageImportQuery
 {
     [FromQuery(Name = "tilesetId")]
@@ -46,7 +47,7 @@ internal sealed class TileCachePackageImportQuery
         }
 
         var dryRun = false;
-        if (!string.IsNullOrWhiteSpace(DryRun) && !bool.TryParse(DryRun, out dryRun))
+        if (DryRun is not null && !bool.TryParse(DryRun, out dryRun))
         {
             error = "Query parameter 'dryRun' must be true or false.";
             return null;
@@ -59,7 +60,7 @@ internal sealed class TileCachePackageImportQuery
     private static bool TryParseZoom(string? value, out int? zoom)
     {
         zoom = null;
-        if (string.IsNullOrWhiteSpace(value))
+        if (value is null)
         {
             return true;
         }

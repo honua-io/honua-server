@@ -54,6 +54,8 @@ public sealed class TileCachePackageEndpointTests : IAsyncLifetime
     [InlineData("minZoom=abc", "'minZoom' must be an integer")]
     [InlineData("maxZoom=1.5", "'maxZoom' must be an integer")]
     [InlineData("dryRun=maybe", "'dryRun' must be true or false")]
+    [InlineData("dryRun=", "'dryRun' must be true or false")]
+    [InlineData("minZoom=", "'minZoom' must be an integer")]
     [Endpoint("POST /api/v1/admin/import/tile-package")]
     public async Task ImportTilePackage_WithMalformedQueryValue_NamesTheParameter(string query, string expected)
     {
