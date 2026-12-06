@@ -131,7 +131,8 @@ public sealed class PostgresRasterSqlCorrectnessTests
             Format = RasterFormat.PNG
         };
 
-        var sql = PostgresRasterMapRenderer.BuildRenderSql("public.raster_data", [20, 10], request);
+        var sql = PostgresRasterMapRenderer.BuildRenderSql(
+            new MapRenderTables("public.raster_data", new RasterBlockSql("public")), [20, 10], request);
 
         sql.CommandText.Should().Contain("unnest(@layerIds) WITH ORDINALITY AS u(layer_id, layer_order)");
         sql.CommandText.Should().Contain("ORDER BY layer_order ASC, effective_acquisition ASC, created_at ASC, id ASC");
