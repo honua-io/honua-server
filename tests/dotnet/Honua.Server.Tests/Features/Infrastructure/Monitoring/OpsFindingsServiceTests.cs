@@ -387,6 +387,8 @@ public sealed partial class OpsFindingsServiceTests
                 BuildJob("j2", ExecutionJobStatus.Running, "aws-batch"),
                 BuildJob("j3", ExecutionJobStatus.Provisioning, "k8s"),
             });
+        jobStore.QueryAsync(Arg.Any<ExecutionJobQuery>(), Arg.Any<CancellationToken>())
+            .Returns(new ExecutionJobPage { Items = [] });
         var options = new OpsFindingsOptions { GpQueueDepthThreshold = 2 };
         var service = CreateService(jobStore: jobStore, options: options);
 

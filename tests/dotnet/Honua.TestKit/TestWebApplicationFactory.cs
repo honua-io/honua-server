@@ -157,9 +157,8 @@ public sealed class TestWebApplicationFactory : WebApplicationFactory<Program>
         });
         builder.ConfigureAppConfiguration((context, configBuilder) =>
         {
-            // "honua-test-storage" is a fixed literal, so this combine can't drop the
-            // temp path.
-            var attachmentsPath = Path.Join(Path.GetTempPath(), "honua-test-storage");
+            // Outside the temp directory, because a Production-environment host refuses local storage there.
+            var attachmentsPath = Path.Join(AppContext.BaseDirectory, "honua-test-storage");
             configBuilder.AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["Alerts:Enabled"] = "false",

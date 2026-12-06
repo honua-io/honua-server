@@ -36,6 +36,10 @@ public sealed class OpsExternalEventTests
         new("aws.acm", "ACM Certificate Approaching Expiration", "{}") { Rule = "certificate-expiring" },
         new("aws.health", "AWS Health Event", "{}") { Rule = "aws-health-event" },
         new("aws.ce", "Anomaly Detected", "{}") { Rule = "cost-anomaly" },
+        new("aws.acm", "ACM Certificate Expired", "{}") { Rule = "certificate-expired" },
+        new("aws.acm", "ACM Certificate Renewal Action Required", "{}") { Rule = "certificate-renewal-action-required" },
+        new("aws.rds", "RDS DB Instance Event", "{\"EventCategories\":[\"failure\"]}") { Rule = "rds-failure" },
+        new("aws.rds", "RDS DB Instance Event", "{\"EventCategories\":[\"availability\"]}") { Rule = "rds-availability" },
         new("aws.cloudwatch", "CloudWatch Alarm State Change", "{\"state\":{\"value\":\"ALARM\"}}") { Rule = "cloudwatch-alarm" },
     };
 
@@ -249,6 +253,78 @@ public sealed class OpsExternalEventTests
         findings.Should().ContainSingle().Which.Subject.TargetId.Should().EndWith("/other");
         findings.Should().NotContain(f => f.Rule == rule);
     }
+
+    [UnitTheory]
+    [InlineData("ACM Certificate Expired", OpsFindingSeverity.Critical)]
+    [InlineData("ACM Certificate Renewal Action Required", OpsFindingSeverity.Warning)]
+    [Operation(Operations.TestInfrastructure)]
+    public void Map_SeriousCertificateEvents_AreNotDropped(string type, OpsFindingSeverity severity)
+    {
+        OpsExternalEventMapper.Map(Envelope("aws.acm", type, "{}"))!.Severity.Should().Be(severity);
+    }
+
+    [UnitTheory]
+    [InlineData("failure", OpsFindingSeverity.Critical)]
+    [InlineData("availability", OpsFindingSeverity.Warning)]
+    [Operation(Operations.TestInfrastructure)]
+    public void Map_SeriousDatabaseEvents_AreNotDropped(string category, OpsFindingSeverity severity)
+    {
+        var detail = "{\"EventCategories\":[\"" + category + "\"]}";
+        OpsExternalEventMapper.Map(Envelope("aws.rds", "RDS DB Instance Event", detail))!.Severity.Should().Be(severity);
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public void MapRecent_ClosedHealthEventAndRecoveredDatabase_LeaveNothingToRemindAbout()
+    {
+        var healthOpen = OpsExternalEventMapper.Parse(Envelope("aws.health", "AWS Health Event",
+            "{\"eventArn\":\"arn:aws:health:global::event/one\",\"statusCode\":\"open\"}"));
+        var healthClosed = Later(healthOpen, "8a92fa24", "00:30:00Z").Body.Replace("\"open\"", "\"closed\"", StringComparison.Ordinal);
+        var failure = OpsExternalEventMapper.Parse(Envelope("aws.rds", "RDS DB Instance Event", "{\"EventCategories\":[\"failure\"]}")
+            .Replace("7a92fa24", "6a92fa24", StringComparison.Ordinal));
+        var recovered = Later(failure, "5a92fa24", "02:00:00Z").Body.Replace("\"failure\"", "\"recovery\"", StringComparison.Ordinal);
+        var now = DateTimeOffset.Parse("2026-11-15T01:00:00Z", CultureInfo.InvariantCulture);
+
+        var findings = OpsExternalEventMapper.MapRecent(
+            [healthOpen, OpsExternalEventMapper.Parse(healthClosed), failure, OpsExternalEventMapper.Parse(recovered)], now);
+
+        findings.Should().NotContain(f => f.Severity >= OpsFindingSeverity.Warning);
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public void MapRecent_DatabaseRecovery_LeavesLowStorageOpen()
+    {
+        var lowStorage = OpsExternalEventMapper.Parse(Envelope("aws.rds", "RDS DB Instance Event", "{\"EventCategories\":[\"low storage\"]}"));
+        var recovered = Later(lowStorage, "5a92fa24", "02:00:00Z").Body.Replace("low storage", "recovery", StringComparison.Ordinal);
+        var now = DateTimeOffset.Parse("2026-11-15T01:00:00Z", CultureInfo.InvariantCulture);
+
+        var findings = OpsExternalEventMapper.MapRecent([lowStorage, OpsExternalEventMapper.Parse(recovered)], now);
+
+        findings.Should().ContainSingle(f => f.Rule == "rds-storage" && f.Severity == OpsFindingSeverity.Critical);
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public void MapRecent_OneTimeEvents_BecomeInformationAfterADay()
+    {
+        var health = OpsExternalEventMapper.Parse(Envelope("aws.health", "AWS Health Event", "{\"eventArn\":\"arn:aws:health:global::event/two\"}"));
+        var update = Later(health, "8a92fa24", "00:10:00Z");
+        var backup = OpsExternalEventMapper.Parse(Envelope("aws.backup", "Backup Job State Change", "{\"state\":\"FAILED\"}")
+            .Replace("7a92fa24", "6a92fa24", StringComparison.Ordinal));
+        var start = DateTimeOffset.Parse("2026-11-14T00:30:00Z", CultureInfo.InvariantCulture);
+
+        var fresh = OpsExternalEventMapper.MapRecent([health, update, backup], start);
+        var aged = OpsExternalEventMapper.MapRecent([health, update, backup], start.AddDays(1));
+
+        fresh.Should().HaveCount(2).And.OnlyContain(f => f.Severity == OpsFindingSeverity.Warning);
+        fresh.Single(f => f.Rule == "aws-health-event").Id.Should().Be(OpsExternalEventMapper.Map(health.Body)!.Id);
+        aged.Should().HaveCount(2).And.OnlyContain(f => f.Severity == OpsFindingSeverity.Info);
+    }
+
+    private static OpsExternalEvent Later(OpsExternalEvent original, string idPrefix, string time)
+        => OpsExternalEventMapper.Parse(original.Body.Replace(original.Id[..8], idPrefix, StringComparison.Ordinal)
+            .Replace(original.OccurredAt.ToString("HH:mm:ss", CultureInfo.InvariantCulture) + "Z", time, StringComparison.Ordinal));
 
     private sealed class CapturingHandler : IOpsExternalEventConsumer
     {

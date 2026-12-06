@@ -10139,6 +10139,61 @@
         }
       }
     },
+    "/observability/findings/{findingId}/acknowledge": {
+      "post": {
+        "tags": [
+          "Observability"
+        ],
+        "summary": "Acknowledge Ops Finding",
+        "description": "Stop the reminders for an open Warning or Critical finding's current episode on every node. A new episode or a higher severity reminds again. The acknowledgement is recorded in the admin audit trail. Requires admin write access.",
+        "operationId": "acknowledgeOpsFinding",
+        "parameters": [
+          {
+            "name": "findingId",
+            "in": "path",
+            "required": true,
+            "description": "Deterministic finding identifier taken from the findings list.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The finding's current episode is acknowledged.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ObservabilityOpsFindingAcknowledge"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "description": "The server is not using the PostgreSQL control-plane store that keeps acknowledgements.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ObservabilityProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        }
+      }
+    },
     "/observability/findings/{findingId}/propose": {
       "post": {
         "tags": [
@@ -41330,7 +41385,18 @@
           "detectedAt": {
             "type": "string",
             "format": "date-time",
-            "description": "Detection (evaluation) time."
+            "description": "When the problem was first seen in its current episode (UTC); the evaluation time for Info findings."
+          },
+          "acknowledgedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true,
+            "description": "When an administrator acknowledged the current episode; reminders stop until a new episode or a higher severity."
+          },
+          "acknowledgedBy": {
+            "type": "string",
+            "nullable": true,
+            "description": "Administrator who acknowledged the current episode."
           },
           "subject": {
             "$ref": "#/components/schemas/ObservabilityOpsFindingSubject"
@@ -41366,6 +41432,30 @@
             "items": {
               "$ref": "#/components/schemas/ObservabilityOpsFinding"
             }
+          }
+        }
+      },
+      "ObservabilityOpsFindingAcknowledge": {
+        "type": "object",
+        "description": "Outcome of acknowledging a finding.",
+        "required": [
+          "findingId",
+          "acknowledgedAt",
+          "acknowledgedBy"
+        ],
+        "properties": {
+          "findingId": {
+            "type": "string",
+            "description": "Finding identifier that was acknowledged."
+          },
+          "acknowledgedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "UTC time of the acknowledgement."
+          },
+          "acknowledgedBy": {
+            "type": "string",
+            "description": "Administrator who acknowledged the finding."
           }
         }
       },

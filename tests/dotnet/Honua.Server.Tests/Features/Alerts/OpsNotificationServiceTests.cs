@@ -19,8 +19,10 @@ namespace Honua.Server.Tests.Features.Alerts;
 
 public sealed partial class OpsNotificationServiceTests
 {
-    [UnitTest]
-    public async Task JobTerminalCallback_FailedJobPreservesCanonicalLineageVerbatim()
+    [UnitTheory]
+    [InlineData(ExecutionJobKind.FileImport, 1)]
+    [InlineData(ExecutionJobKind.Geoprocessing, 0)]
+    public async Task JobTerminalCallback_SendsOnlyFailedUserImportsStraightAway(ExecutionJobKind kind, int expectedNotices)
     {
         var outbox = Substitute.For<IAlertOutboxWriter>();
         var notificationService = Create(outbox, out _, enabled: true, channels: ["webhook"]);
@@ -40,41 +42,62 @@ public sealed partial class OpsNotificationServiceTests
             provider.GetRequiredService<IServiceScopeFactory>(),
             options,
             NullLogger<OpsJobTerminalCallback>.Instance);
+
+        await callback.OnTerminalAsync(FailedJob(kind), CancellationToken.None);
+
+        await outbox.Received(expectedNotices).CommitEvaluationAsync(
+            Arg.Any<IReadOnlyCollection<AlertStateSnapshot>>(),
+            Arg.Is<IReadOnlyList<AlertOutboxEntry>>(entries => entries.Count == 1 &&
+                entries[0].AlertEvent.Severity == AlertSeverity.Warning &&
+                entries[0].AlertEvent.OperationInstanceId == "opinst-exact" &&
+                entries[0].AlertEvent.CorrelationId == "corr-exact" &&
+                entries[0].AlertEvent.AuditId == "audit-exact"),
+            Arg.Any<CancellationToken>());
+    }
+
+    [UnitTest]
+    public void FailedImportNotice_IsPlainLanguageAndLinksTheImportReport()
+    {
+        var notice = OpsJobTerminalCallback.FailedImportNotice(FailedJob(ExecutionJobKind.FileImport));
+
+        notice.Severity.Should().Be(AlertSeverity.Warning);
+        notice.Title.Should().Be("The import into parcels failed");
+        notice.Body.Should().Contain("parcels.csv").And.NotContain("job-exact");
+        notice.Title.Should().NotContain("job-exact");
+        notice.JobId.Should().BeNull();
+        notice.Attributes!["importReport"].Should().Be("/api/v1/admin/import/reports?table=parcels");
+    }
+
+    private static ExecutionJobRecord FailedJob(ExecutionJobKind kind)
+    {
         var now = DateTimeOffset.UtcNow;
-        var job = new ExecutionJobRecord
+        return new ExecutionJobRecord
         {
             OperationId = "job-exact",
             Status = ExecutionJobStatus.Failed,
             CreatedAt = now,
             UpdatedAt = now,
             CompletedAt = now,
+            ErrorMessage = "Npgsql.PostgresException 23505 at job-exact",
             Audit = new OperationAuditInfo
             {
                 OperationInstanceId = "opinst-exact",
                 CorrelationId = "corr-exact",
                 AuditId = "audit-exact",
-                ProposalId = "proposal-exact",
             },
             Spec = new ExecutionJobSpec
             {
-                Kind = ExecutionJobKind.Geoprocessing,
+                Kind = kind,
                 TargetKind = BatchComputeTargetKind.KubernetesJob,
                 Backend = "test",
-                WorkloadName = "lineage-test",
+                WorkloadName = "file-import:parcels",
+                Parameters = new Dictionary<string, string>
+                {
+                    ["import.table_name"] = "parcels",
+                    ["import.file_name"] = "parcels.csv",
+                },
             },
         };
-
-        await callback.OnTerminalAsync(job, CancellationToken.None);
-
-        await outbox.Received(1).CommitEvaluationAsync(
-            Arg.Any<IReadOnlyCollection<AlertStateSnapshot>>(),
-            Arg.Is<IReadOnlyList<AlertOutboxEntry>>(entries => entries.Count == 1 &&
-                entries[0].AlertEvent.JobId == "job-exact" &&
-                entries[0].AlertEvent.OperationInstanceId == "opinst-exact" &&
-                entries[0].AlertEvent.CorrelationId == "corr-exact" &&
-                entries[0].AlertEvent.AuditId == "audit-exact" &&
-                entries[0].AlertEvent.ProposalId == "proposal-exact"),
-            Arg.Any<CancellationToken>());
     }
 
     [UnitTest]
