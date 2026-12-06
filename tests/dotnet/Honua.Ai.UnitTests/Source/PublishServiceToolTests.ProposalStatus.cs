@@ -1,0 +1,101 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using System.Text.Json;
+using FluentAssertions;
+using Honua.Ai.Protocols.Mcp;
+using Honua.Ai.Protocols.Mcp.Resources;
+using Honua.Ai.Protocols.Mcp.Tools;
+using Honua.Core.Features.Operations.Abstractions;
+using Honua.Core.Features.Operations.Domain;
+using Honua.Geoprocessing;
+using Honua.TestKit.Attributes;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using NSubstitute;
+
+namespace Honua.Server.Tests.Features.Protocols.Mcp;
+
+public sealed partial class PublishServiceToolTests
+{
+    private const string PublishProposalId = "proposal-publish";
+
+    [UnitTest]
+    [Operation(Operations.StudioLifecycle)]
+    [Endpoint("GET honua://proposals/{proposalId}")]
+    public async Task ProposalStatus_ApprovedPublish_ReportsServiceAndLayerIdsToTheProposer()
+    {
+        var publishedIds = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["storageLayerId"] = "77",
+            ["serviceName"] = "parcels",
+            ["serviceLayerIndex"] = "0",
+        };
+        var context = PublishProposalContext(publishedIds);
+
+        var status = await ReadProposalAsync(context);
+
+        status.GetProperty("status").GetString().Should().Be("Succeeded");
+        status.GetProperty("resourceIds").EnumerateObject().ToDictionary(p => p.Name, p => p.Value.GetString()!)
+            .Should().BeEquivalentTo(publishedIds);
+    }
+
+    [UnitTest]
+    [Operation(Operations.StudioLifecycle)]
+    [Endpoint("GET honua://proposals/{proposalId}")]
+    public async Task ProposalStatus_PublishAwaitingApproval_ReportsNoResourceIds()
+    {
+        var context = PublishProposalContext(
+            new Dictionary<string, string>(StringComparer.Ordinal) { ["storageLayerId"] = "77" },
+            OperationProposalStatus.AwaitingApproval);
+
+        var status = await ReadProposalAsync(context);
+
+        status.TryGetProperty("resourceIds", out _).Should().BeFalse();
+    }
+
+    private static async Task<JsonElement> ReadProposalAsync(Microsoft.AspNetCore.Http.HttpContext context)
+    {
+        var resource = new ProposalStatusResource(NullLogger<ProposalStatusResource>.Instance);
+        var response = await resource.ReadAsync(context, $"honua://proposals/{PublishProposalId}", default);
+        return McpTestFactory.ParseJson(response.Contents.Single().Text!);
+    }
+
+    private static Microsoft.AspNetCore.Http.DefaultHttpContext PublishProposalContext(
+        IReadOnlyDictionary<string, string> publishedIds,
+        OperationProposalStatus status = OperationProposalStatus.Succeeded)
+    {
+        var operation = new OperationHandle
+        {
+            OperationInstanceId = "publish-instance",
+            OperationId = PublishServiceTool.PublishOperationId,
+            CorrelationId = "publish-correlation",
+            Status = OperationHandleStatus.Completed,
+            CreatedAt = DateTimeOffset.UtcNow,
+            UpdatedAt = DateTimeOffset.UtcNow,
+            ResourceIds = publishedIds,
+        };
+        var instances = Substitute.For<IOperationInstanceStore>();
+        instances.GetAsync(operation.OperationInstanceId, Arg.Any<CancellationToken>()).Returns(operation);
+        var store = Substitute.For<IOperationProposalStore>();
+        var context = McpTestFactory.AuthenticatedHttpContextWithServices(services =>
+        {
+            services.AddSingleton(store);
+            services.AddSingleton(instances);
+            services.AddSingleton(Substitute.For<IGeoprocessingJobService>());
+        });
+        var proposal = new OperationProposal
+        {
+            ProposalId = PublishProposalId,
+            OperationId = PublishServiceTool.PublishOperationId,
+            Kind = OperationClass.AdminConfigChange,
+            Status = status,
+            RequestedBy = McpAuthorizationHelper.ResolveActorId(context.User),
+            CreatedAt = DateTimeOffset.UtcNow,
+            UpdatedAt = DateTimeOffset.UtcNow,
+            Audit = new() { OperationInstanceId = operation.OperationInstanceId },
+        };
+        store.GetAsync(PublishProposalId, Arg.Any<CancellationToken>()).Returns(proposal);
+        return context;
+    }
+}

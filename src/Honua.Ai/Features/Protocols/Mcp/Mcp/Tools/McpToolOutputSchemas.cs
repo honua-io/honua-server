@@ -351,6 +351,14 @@ internal static class McpToolOutputSchemas
               "description": "False when the direct publish handle was not durably persisted and cannot be polled."
             },
             "proposalId": { "type": ["string", "null"] },
+            "proposalUri": {
+              "type": ["string", "null"],
+              "description": "honua://proposals/{proposalId} when approval is required."
+            },
+            "nextStep": {
+              "type": ["string", "null"],
+              "description": "What to read next while the proposal waits for approval."
+            },
             "correlationId": { "type": "string" },
             "auditId": { "type": ["string", "null"] },
             "createdAt": { "type": "string", "format": "date-time" },
