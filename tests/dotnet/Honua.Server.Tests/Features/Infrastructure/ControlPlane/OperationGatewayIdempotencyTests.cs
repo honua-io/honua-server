@@ -141,6 +141,42 @@ public sealed class OperationGatewayIdempotencyTests
         store.Count.Should().Be(1, "a decided proposal is not reopened by repeating its idempotency key");
     }
 
+    [Theory]
+    [Trait("Tier", "Fast")]
+    [InlineData(OperationProposalStatus.Succeeded)]
+    [InlineData(OperationProposalStatus.Rejected)]
+    [InlineData(OperationProposalStatus.Failed)]
+    [InlineData(OperationProposalStatus.Cancelled)]
+    [InlineData(OperationProposalStatus.RolledBack)]
+    public async Task RouteAsync_ApprovalTier_FindingProposalAfterAnyEnding_RequestsFreshApproval(OperationProposalStatus finished)
+    {
+        var store = new MultiProposalStore();
+        var sut = BuildGateway(store, ApprovalLadder());
+        var request = new OperationGatewayRequest
+        {
+            Kind = OperationClass.Deploy,
+            RequestedBy = "agent",
+            IdempotencyKey = "finding-4",
+            AutonomyContext = new OperationGatewayAutonomyContext
+            {
+                FindingId = "finding-4",
+                Rule = "pause-channel",
+                ActionMarkedAutoSafe = false,
+            },
+        };
+
+        var first = await sut.RouteAsync(request);
+        store.SetStatus(first.ProposalId!, finished);
+        var second = await sut.RouteAsync(request);
+        store.SetStatus(second.ProposalId!, finished);
+        var third = await sut.RouteAsync(request);
+
+        second.Outcome.Should().Be(OperationGatewayOutcome.ProposalCreated, second.Message);
+        third.Outcome.Should().Be(OperationGatewayOutcome.ProposalCreated, third.Message);
+        new[] { first.ProposalId, second.ProposalId, third.ProposalId }.Should().OnlyHaveUniqueItems();
+        store.ActiveCount.Should().Be(1);
+    }
+
     [Fact]
     public async Task RouteAsync_ApprovalTier_DifferentIdempotencyKeys_CreateDistinctProposals()
     {

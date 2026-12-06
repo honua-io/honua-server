@@ -772,6 +772,8 @@ public sealed partial class OpsFindingsServiceTests
 
         var finding = Assert.Single(findings, f => f.Rule == OpsFindingsService.RuleDbBoundedAdmissionPressure);
         Assert.Equal(OpsFindingSeverity.Critical, finding.Severity);
+        Assert.Null(finding.RecommendedAction);
+        Assert.Contains("measured against the admission limit itself", finding.Explanation, StringComparison.Ordinal);
     }
 
     [UnitTest]
@@ -1869,6 +1871,8 @@ public sealed partial class OpsFindingsServiceTests
         public int MaxLimit { get; set; } = 100;
 
         public int MinLimit { get; set; } = 5;
+
+        public TimeSpan TuneDuration { get; set; } = TimeSpan.FromMinutes(15);
 
         public DatabaseAdmissionPressure Pressure { get; set; }
 

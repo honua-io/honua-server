@@ -115,8 +115,9 @@ internal sealed partial class OpsActionAdminConfigChangeApplier(
         return new OpsActionOutcome(
             "db-admission",
             "bounded",
-            $"Tuned bounded database admission target to {limit.ToString(CultureInfo.InvariantCulture)} "
-            + $"(range [{gate.MinLimit.ToString(CultureInfo.InvariantCulture)}, {gate.MaxLimit.ToString(CultureInfo.InvariantCulture)}]).");
+            $"Tuned this server task's bounded database admission target to {limit.ToString(CultureInfo.InvariantCulture)} "
+            + $"(range [{gate.MinLimit.ToString(CultureInfo.InvariantCulture)}, {gate.MaxLimit.ToString(CultureInfo.InvariantCulture)}]) "
+            + $"for {gate.TuneDuration.TotalMinutes.ToString("0", CultureInfo.InvariantCulture)} minutes; the configured limit applies again after that.");
     }
 
     private static async Task<OpsActionOutcome> RestartComposeServiceAsync(

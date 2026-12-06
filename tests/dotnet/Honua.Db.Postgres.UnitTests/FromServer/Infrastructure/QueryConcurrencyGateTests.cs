@@ -479,6 +479,42 @@ public sealed class QueryConcurrencyGateTests
             "raising the admission target must admit queued waiters");
     }
 
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public void TrySetLimit_AfterTheTuneDuration_RestoresTheConfiguredLimit()
+    {
+        var clock = new ManualTimeProvider();
+        using var gate = new QueryConcurrencyGate(new ConnectionLimits { MaxConcurrentQueries = 8 }, clock);
+
+        gate.TrySetLimit(6, out _).Should().BeTrue();
+        clock.Advance(gate.TuneDuration - TimeSpan.FromSeconds(1));
+        gate.CurrentLimit.Should().Be(6, "the tune holds for its whole duration");
+
+        clock.Advance(TimeSpan.FromSeconds(1));
+        gate.CurrentLimit.Should().Be(gate.MaxLimit);
+        gate.GetPressure().CurrentLimit.Should().Be(8);
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task TrySetLimit_WhenTheTuneLapses_AdmitsQueuedWaiters()
+    {
+        var clock = new ManualTimeProvider();
+        using var gate = new QueryConcurrencyGate(new ConnectionLimits
+        {
+            MaxConcurrentQueries = 2,
+            ConnectionAcquisitionTimeoutSeconds = 30,
+        }, clock);
+
+        gate.TrySetLimit(1, out _).Should().BeTrue();
+        (await gate.WaitAsync(CancellationToken.None)).Should().BeTrue();
+        var queued = gate.WaitAsync(CancellationToken.None);
+        clock.Advance(gate.TuneDuration);
+
+        gate.AvailableSlots.Should().Be(0, "the lapsed tune hands the restored slot to the queued waiter");
+        (await queued).Should().BeTrue();
+    }
+
     // ------------------------------------------------------------------
     // Admission pressure signal (DatabaseAdmissionPressure)
     // ------------------------------------------------------------------

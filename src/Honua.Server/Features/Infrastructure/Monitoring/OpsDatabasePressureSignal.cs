@@ -16,7 +16,8 @@ internal readonly record struct DatabasePressureSnapshot(
     double ConnectionPoolUtilization,
     long ConnectionAcquisitionTimeouts,
     long ConnectionAcquisitionFailures,
-    int QueuedWaiters = 0);
+    int QueuedWaiters = 0,
+    bool MeasuredAgainstAdmissionLimit = false);
 
 internal sealed class ProductionMetricsDatabasePressureSignal(ProductionMetricsCollector metricsCollector)
     : IOpsDatabasePressureSignal
@@ -44,7 +45,8 @@ internal sealed class AdmissionGateDatabasePressureSignal(IRuntimeTunableAdmissi
             pressure.Utilization,
             pressure.WindowedAcquisitionTimeouts,
             0,
-            pressure.QueuedWaiters);
+            pressure.QueuedWaiters,
+            MeasuredAgainstAdmissionLimit: true);
     }
 }
 
