@@ -864,11 +864,13 @@ internal sealed partial class PostgresRasterStore : IRasterStore
         }
 
         await using var command = connection.CreateCommand();
+        // Keep the source window and final raster in their own executor projections.
+        // Pulling either up repeats the raster work for every downstream metadata expression.
         command.CommandText = $"""
             WITH {sourceCteName} AS (
                 SELECT {rasterExpr} AS rast
                 FROM {_rasterDataTable} rd,
-                     LATERAL (SELECT {BuildExportPixels(query)} AS pixels) AS export_source
+                     LATERAL (SELECT {BuildExportPixels(query)} AS pixels OFFSET 0) AS export_source
                 WHERE rd.layer_id = @layerId AND rd.id = @rasterId
             ){frameCtes}
             SELECT {BuildExportDataExpression(query.OutputFormat, effectiveFormat, creationOptionsClause)} AS data,
@@ -880,7 +882,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore
                    ST_YMin(ST_Envelope(rast)) AS ymin,
                    ST_XMax(ST_Envelope(rast)) AS xmax,
                    ST_YMax(ST_Envelope(rast)) AS ymax
-            FROM transformed
+            FROM (SELECT rast FROM transformed OFFSET 0) AS export_result
             """;
         AddParameter(command, "@layerId", layerId);
         AddParameter(command, "@rasterId", rasterId);
