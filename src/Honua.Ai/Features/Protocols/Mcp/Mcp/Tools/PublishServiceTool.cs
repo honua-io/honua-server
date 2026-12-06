@@ -175,6 +175,8 @@ internal sealed class PublishServiceTool : IMcpTool, IMcpInputRequiredTool
                 ? false
                 : null,
             ProposalId = handle.ProposalId,
+            ProposalUri = AwaitsProposal(handle) ? McpResourceUris.ProposalUri(handle.ProposalId!) : null,
+            NextStep = AwaitsProposal(handle) ? ProposalNextStep(handle.ProposalId!) : null,
             CorrelationId = handle.CorrelationId,
             AuditId = handle.AuditId,
             CreatedAt = handle.CreatedAt,
@@ -211,4 +213,12 @@ internal sealed class PublishServiceTool : IMcpTool, IMcpInputRequiredTool
 
         return output;
     }
+
+    private static bool AwaitsProposal(OperationHandle handle)
+        => handle.Status == OperationHandleStatus.RequiresApproval && !string.IsNullOrWhiteSpace(handle.ProposalId);
+
+    private static string ProposalNextStep(string proposalId)
+        => $"Read {McpResourceUris.ProposalUri(proposalId)} until status is Succeeded; its resourceIds carry "
+            + "serviceName, serviceLayerIndex and storageLayerId for the published layer. "
+            + McpApprovalProposals.Unresolved;
 }

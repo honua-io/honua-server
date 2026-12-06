@@ -24,7 +24,7 @@ internal sealed class QueryFeaturesTool : IMcpTool, IChecksOwnArgumentNames
 {
     public const string ToolName = "honua_query_features";
 
-    public const int DefaultMaxPayloadBytes = 256 * 1024;
+    public const int DefaultMaxPayloadBytes = McpToolHelpers.MaxToolResultBytes;
 
     internal const string PayloadBudgetTruncationReason = "payload_byte_budget_exceeded";
 
@@ -163,27 +163,61 @@ internal sealed class QueryFeaturesTool : IMcpTool, IChecksOwnArgumentNames
             MaxPayloadBytes = MaxPayloadBytes,
         };
         var page = ProjectBoundedPage(result.Items, projection);
-        var warnings = BuildPageWarnings(bboxWarnings, page);
-        var exceededTransferLimit = result.HasMoreResults || page.Truncated;
-        var nextOffset = exceededTransferLimit && page.Features.Count > 0 ? offset + page.Features.Count : (int?)null;
-        var output = new McpQueryFeaturesOutput
+        var pageContext = new QueryPageContext
         {
             ServiceId = layer.Service.Metadata.Id,
             ServiceLayerIndex = argument.ServiceLayerIndex!.Value,
-            ReturnedCount = page.Features.Count,
             Limit = limit,
-            ResultOffset = offset,
+            Offset = offset,
+            HasMoreResults = result.HasMoreResults,
+            TotalCount = result.TotalCount,
+            BboxWarnings = bboxWarnings,
+        };
+        var callResult = BuildPageResult(pageContext, page);
+        var resultBytes = McpToolHelpers.SerializedResultBytes(callResult);
+        while (resultBytes > MaxPayloadBytes && page.Features.Count > 0)
+        {
+            page = page.DropTrailingFeatures(resultBytes - MaxPayloadBytes);
+            callResult = BuildPageResult(pageContext, page);
+            resultBytes = McpToolHelpers.SerializedResultBytes(callResult);
+        }
+
+        return callResult;
+    }
+
+    private sealed class QueryPageContext
+    {
+        public required string ServiceId { get; init; }
+        public required int ServiceLayerIndex { get; init; }
+        public required int Limit { get; init; }
+        public required int Offset { get; init; }
+        public required bool HasMoreResults { get; init; }
+        public required long TotalCount { get; init; }
+        public required List<string> BboxWarnings { get; init; }
+    }
+
+    private McpToolsCallResult BuildPageResult(QueryPageContext context, BoundedFeaturePage page)
+    {
+        var exceededTransferLimit = context.HasMoreResults || page.Truncated;
+        var nextOffset = exceededTransferLimit && page.Features.Count > 0 ? context.Offset + page.Features.Count : (int?)null;
+        var output = new McpQueryFeaturesOutput
+        {
+            ServiceId = context.ServiceId,
+            ServiceLayerIndex = context.ServiceLayerIndex,
+            ReturnedCount = page.Features.Count,
+            Limit = context.Limit,
+            ResultOffset = context.Offset,
             ExceededTransferLimit = exceededTransferLimit,
             NextOffset = nextOffset,
             NextCursor = nextOffset?.ToString(CultureInfo.InvariantCulture),
-            Count = result.TotalCount,
+            Count = context.TotalCount,
             Truncated = page.Truncated,
             TruncationReason = page.Truncated ? PayloadBudgetTruncationReason : null,
             PayloadBytes = page.PayloadBytes,
             MaxPayloadBytes = MaxPayloadBytes,
             DataTrust = UntrustedDataTrust,
             Features = page.Features,
-            Warnings = warnings
+            Warnings = BuildPageWarnings(context.BboxWarnings, page)
         };
 
         return McpToolHelpers.SuccessSummaryOnlyResult(
@@ -566,8 +600,28 @@ internal sealed class QueryFeaturesTool : IMcpTool, IChecksOwnArgumentNames
     private sealed class BoundedFeaturePage
     {
         public required List<JsonNode> Features { get; init; }
-        public required int PayloadBytes { get; init; }
+        public required List<int> FeatureBytes { get; init; }
         public required bool Truncated { get; init; }
+
+        public int PayloadBytes => FeatureBytes.Sum();
+
+        public BoundedFeaturePage DropTrailingFeatures(int bytesToShed)
+        {
+            var keep = Features.Count;
+            var shed = 0;
+            while (keep > 0 && shed < bytesToShed)
+            {
+                keep--;
+                shed += FeatureBytes[keep];
+            }
+
+            return new BoundedFeaturePage
+            {
+                Features = Features.GetRange(0, keep),
+                FeatureBytes = FeatureBytes.GetRange(0, keep),
+                Truncated = true,
+            };
+        }
     }
 
     private static BoundedFeaturePage ProjectBoundedPage(
@@ -575,24 +629,26 @@ internal sealed class QueryFeaturesTool : IMcpTool, IChecksOwnArgumentNames
         FeatureProjectionOptions options)
     {
         var features = new List<JsonNode>(items.Length);
+        var featureBytes = new List<int>(items.Length);
         var payloadBytes = 0;
         var truncated = false;
 
         foreach (var feature in items)
         {
             var projected = ToMcpFeature(feature, options);
-            var featureBytes = Encoding.UTF8.GetByteCount(projected.ToJsonString());
-            if (payloadBytes + featureBytes > options.MaxPayloadBytes)
+            var projectedBytes = Encoding.UTF8.GetByteCount(projected.ToJsonString());
+            if (payloadBytes + projectedBytes > options.MaxPayloadBytes)
             {
                 truncated = true;
                 break;
             }
 
             features.Add(projected);
-            payloadBytes += featureBytes;
+            featureBytes.Add(projectedBytes);
+            payloadBytes += projectedBytes;
         }
 
-        return new BoundedFeaturePage { Features = features, PayloadBytes = payloadBytes, Truncated = truncated };
+        return new BoundedFeaturePage { Features = features, FeatureBytes = featureBytes, Truncated = truncated };
     }
 
     private static List<string> BuildPageWarnings(List<string> bboxWarnings, BoundedFeaturePage page)
