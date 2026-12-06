@@ -40,6 +40,32 @@ internal static class LayerScopedWriteKey
     // A scoped key that is not a write key is also not given the admin role.
     public const string ScopedKeyRole = "scoped-api-key";
 
+    // The authentication type and scope marker every layer-scoped write check reads.
+    public static Claim[] AuthorityMarkerClaims() =>
+    [
+        new Claim("auth_type", AuthType),
+        new Claim(ScopeClaimType, AuthType),
+    ];
+
+    // The managed key's identity and stored grants, as every principal derived from the key carries them.
+    public static IEnumerable<Claim> KeyClaims(string? keyId, string? keyName, IEnumerable<string>? permissions)
+    {
+        if (!string.IsNullOrWhiteSpace(keyId))
+        {
+            yield return new Claim("api_key_id", keyId);
+        }
+
+        if (!string.IsNullOrWhiteSpace(keyName))
+        {
+            yield return new Claim("api_key_name", keyName);
+        }
+
+        foreach (var permission in permissions ?? [])
+        {
+            yield return new Claim("permission", permission);
+        }
+    }
+
     // Empty grants normalize to admin:* for bootstrap and the dev bypass; a genuinely scoped grant confers no admin authority.
     public static bool ConfersFullAdmin(IReadOnlyList<string>? permissions)
     {
