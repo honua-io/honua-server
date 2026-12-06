@@ -424,7 +424,12 @@ internal sealed partial class PostgresStudioPackageStore : IStudioPackageStore
                 cancellationToken).ConfigureAwait(false);
 
             await LockItemAsync(connection, transaction, draft.ItemId, cancellationToken).ConfigureAwait(false);
-            await EnsureDraftBuildsOnCurrentVersionAsync(connection, transaction, draft, cancellationToken).ConfigureAwait(false);
+            var versionWrite = new StudioVersionWrite(connection, transaction);
+            if (checkpoint is null)
+            {
+                await EnsureDraftBuildsOnCurrentVersionAsync(versionWrite, draft, cancellationToken).ConfigureAwait(false);
+            }
+
             var versionNumber = await NextVersionNumberAsync(connection, transaction, draft.ItemId, cancellationToken).ConfigureAwait(false);
             var insertSql = $"""
                 INSERT INTO {_versionsTable}
@@ -482,7 +487,7 @@ internal sealed partial class PostgresStudioPackageStore : IStudioPackageStore
                 updatePublished: false,
                 expectedCurrentVersionId: null,
                 cancellationToken).ConfigureAwait(false);
-            await AdvanceDraftBaseVersionAsync(connection, transaction, draft.DraftId, versionId, cancellationToken)
+            await AdvanceDraftBaseVersionAsync(versionWrite, new DraftVersionLink(draft.DraftId, versionId), cancellationToken)
                 .ConfigureAwait(false);
 
             await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
@@ -1382,9 +1387,9 @@ internal sealed partial class PostgresStudioPackageStore : IStudioPackageStore
     }
 
     // Runs under the item lock. The current version must be the one this draft was opened from or one it saved.
+    // Collaboration checkpoints are ordered by their operation cursor instead.
     private async Task EnsureDraftBuildsOnCurrentVersionAsync(
-        NpgsqlConnection connection,
-        NpgsqlTransaction transaction,
+        StudioVersionWrite write,
         StudioPackageDraft draft,
         CancellationToken cancellationToken)
     {
@@ -1395,7 +1400,7 @@ internal sealed partial class PostgresStudioPackageStore : IStudioPackageStore
             LEFT JOIN {_versionsTable} AS current_version ON current_version.version_id = item.current_version_id
             WHERE item.item_id = @item_id
             """;
-        await using var command = new NpgsqlCommand(sql, connection, transaction);
+        await using var command = new NpgsqlCommand(sql, write.Connection, write.Transaction);
         command.Parameters.AddWithValue("@item_id", draft.ItemId);
         command.Parameters.AddWithValue("@draft_id", draft.DraftId);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
@@ -1414,18 +1419,20 @@ internal sealed partial class PostgresStudioPackageStore : IStudioPackageStore
     }
 
     private async Task AdvanceDraftBaseVersionAsync(
-        NpgsqlConnection connection,
-        NpgsqlTransaction transaction,
-        Guid draftId,
-        Guid versionId,
+        StudioVersionWrite write,
+        DraftVersionLink link,
         CancellationToken cancellationToken)
     {
         var sql = $"UPDATE {_draftsTable} SET base_version_id = @version_id WHERE draft_id = @draft_id";
-        await using var command = new NpgsqlCommand(sql, connection, transaction);
-        command.Parameters.AddWithValue("@draft_id", draftId);
-        command.Parameters.AddWithValue("@version_id", versionId);
+        await using var command = new NpgsqlCommand(sql, write.Connection, write.Transaction);
+        command.Parameters.AddWithValue("@draft_id", link.DraftId);
+        command.Parameters.AddWithValue("@version_id", link.VersionId);
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
+
+    private readonly record struct StudioVersionWrite(NpgsqlConnection Connection, NpgsqlTransaction Transaction);
+
+    private readonly record struct DraftVersionLink(Guid DraftId, Guid VersionId);
 
     private async Task LockItemAsync(
         NpgsqlConnection connection,

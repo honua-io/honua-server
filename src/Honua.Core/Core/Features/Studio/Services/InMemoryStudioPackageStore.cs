@@ -226,7 +226,13 @@ public sealed partial class InMemoryStudioPackageStore : IStudioPackageStore
 
             var item = GetOrCreateItem(draft.ItemId, draft.PackageKey, draft.WorkspaceId, draft.Family, draft.OwnerId, draft.TenantId, draft.CreatedBy, draft.CreatedAt);
             var versions = GetVersions(draft.ItemId);
-            if (item.CurrentVersionId is { } currentVersionId
+            if (storedDraft.Generation != draft.Generation)
+            {
+                throw new InvalidOperationException("Stale draft generation; refresh and retry.");
+            }
+
+            if (checkpoint is null
+                && item.CurrentVersionId is { } currentVersionId
                 && currentVersionId != storedDraft.BaseVersionId
                 && versions.FirstOrDefault(existing => existing.VersionId == currentVersionId)?.SourceDraftId != draft.DraftId)
             {
