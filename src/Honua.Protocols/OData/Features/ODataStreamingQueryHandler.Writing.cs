@@ -205,11 +205,10 @@ internal sealed partial class ODataStreamingQueryHandler
                 request.OrderBy,
                 request.Count,
                 request.Expand,
-                request.UseSkipToken,
+                new ODataPageCursor(request.UseSkipToken, keysetAfterObjectId),
                 request.Compute,
                 request.Format,
                 request.TrackChangesRequested,
-                request.TrackChangesRequested ? request.DeltaState : null,
-                keysetAfterObjectId: keysetAfterObjectId);
+                request.TrackChangesRequested ? request.DeltaState : null);
     }
 }

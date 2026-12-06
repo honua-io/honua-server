@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Collections.Immutable;
 using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
@@ -186,7 +187,6 @@ internal sealed partial class ODataQueryHandler(
                     orderby,
                     countValue,
                     expand: null,
-                    useSkipToken: false,
                     compute: null,
                     format: format);
             }
@@ -645,14 +645,15 @@ internal sealed partial class ODataQueryHandler(
                     f.Geometry,
                     layerSrid,
                     axisOrder);
-                var dict = ODataUtilityService.BuildFeaturePayload(new ODataUtilityService.ODataFeaturePayloadRequest
+                var payloadRequest = new ODataUtilityService.ODataFeaturePayloadRequest
                 {
                     LayerId = publicLayerId,
                     Feature = f,
                     Geometry = geometry,
                     HiddenFields = hiddenFields,
                     PropertyTypes = propertyTypes
-                });
+                };
+                var dict = ODataUtilityService.BuildFeaturePayload(payloadRequest);
 
                 // Add expanded relations if available
                 if (expandedRelations != null && expandedRelations.TryGetValue(f.Id, out var relations))
@@ -663,7 +664,7 @@ internal sealed partial class ODataQueryHandler(
                     }
                 }
 
-                ODataComputeService.ApplyCompute(dict, computeExpressions);
+                ApplyComputeOverStoredValues(dict, payloadRequest, computeExpressions);
                 return dict;
             }).ToArray();
 
@@ -704,14 +705,13 @@ internal sealed partial class ODataQueryHandler(
                         orderby,
                         count,
                         expand,
-                        pageCursor.UseSkipToken,
+                        new ODataPageCursor(
+                            pageCursor.UseSkipToken,
+                            ODataKeysetPaging.AppliesTo(orderby, isDeltaPaging) ? queryResult.Items[^1].Id : null),
                         compute,
                         format,
                         trackChangesRequested,
-                        trackChangesRequested ? deltaState : null,
-                        keysetAfterObjectId: ODataKeysetPaging.AppliesTo(orderby, isDeltaPaging)
-                            ? queryResult.Items[^1].Id
-                            : null);
+                        trackChangesRequested ? deltaState : null);
             }
 
             string? deltaLink = null;
@@ -800,6 +800,32 @@ internal sealed partial class ODataQueryHandler(
         finally
         {
             DeferredDisposal.Dispose(featureActivity);
+        }
+    }
+
+    // $compute evaluates over the stored values, as the streaming writer does; the typed
+    // representation (decimal, ISO dates) is only for the wire.
+    private static void ApplyComputeOverStoredValues(
+        Dictionary<string, object?> payload,
+        ODataUtilityService.ODataFeaturePayloadRequest payloadRequest,
+        ImmutableArray<ODataComputeExpression> computeExpressions)
+    {
+        if (computeExpressions.IsDefaultOrEmpty)
+        {
+            return;
+        }
+
+        var computeSource = ODataUtilityService.BuildFeaturePayload(new ODataUtilityService.ODataFeaturePayloadRequest
+        {
+            LayerId = payloadRequest.LayerId,
+            Feature = payloadRequest.Feature,
+            Geometry = payloadRequest.Geometry,
+            HiddenFields = payloadRequest.HiddenFields
+        });
+        ODataComputeService.ApplyCompute(computeSource, computeExpressions);
+        foreach (var expression in computeExpressions)
+        {
+            payload[expression.Alias] = computeSource[expression.Alias];
         }
     }
 

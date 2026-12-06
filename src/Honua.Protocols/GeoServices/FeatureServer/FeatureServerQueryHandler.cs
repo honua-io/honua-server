@@ -2,7 +2,6 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Immutable;
-using System.Data.Common;
 using System.Diagnostics;
 using System.Globalization;
 using System.Text;
@@ -358,7 +357,7 @@ internal sealed partial class FeatureServerQueryHandler(
             HonuaTelemetry.RecordException(featureActivity, ex);
             return (null, StandardErrorHelpers.CreateBadRequest(context, ErrorMessages.Validation.InvalidParameter));
         }
-        catch (DbException ex) when (ExceptionMapper.IsDataException(ex))
+        catch (Exception ex) when (ExceptionMapper.IsDataException(ex))
         {
             FeatureServerLog.QueryFailed(_logger, serviceId, layerId, ex.Message, ex);
             HonuaTelemetry.RecordException(featureActivity, ex);
@@ -1312,7 +1311,7 @@ internal sealed partial class FeatureServerQueryHandler(
 
             return StandardErrorHelpers.CreateBadRequest(context, ErrorMessages.Validation.InvalidParameter);
         }
-        catch (DbException ex) when (ExceptionMapper.IsDataException(ex))
+        catch (Exception ex) when (ExceptionMapper.IsDataException(ex))
         {
             FeatureServerLog.QueryFailed(_logger, serviceId, layerId, ex.Message, ex);
             HonuaTelemetry.RecordException(featureActivity, ex);

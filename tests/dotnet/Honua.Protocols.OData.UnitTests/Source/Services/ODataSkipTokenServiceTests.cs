@@ -79,27 +79,25 @@ public sealed class ODataSkipTokenServiceTests
     }
 
     [Fact]
-    public void TryDecodeKeyset_SameScope_ReturnsCursor()
+    public void DecodeKeyset_SameScope_ReturnsCursor()
     {
         var scope = new ODataSkipTokenScope("name ne null", "tenant:alpha|subject:user:one", Bbox: null);
         var token = ODataSkipTokenService.EncodeKeyset(1_000_123, scope);
 
         ODataSkipTokenService.IsKeysetToken(token).Should().BeTrue();
-        ODataSkipTokenService.TryDecodeKeyset(token, scope, out var afterObjectId).Should().BeTrue();
-        afterObjectId.Should().Be(1_000_123);
+        ODataSkipTokenService.DecodeKeyset(token, scope).Should().Be(1_000_123);
     }
 
     [Fact]
-    public void TryDecodeKeyset_DifferentFilter_ReturnsFalse()
+    public void DecodeKeyset_DifferentFilter_ReturnsNull()
     {
         var token = ODataSkipTokenService.EncodeKeyset(
             42,
             new ODataSkipTokenScope("name ne null", "tenant:alpha|subject:user:one", Bbox: null));
 
-        ODataSkipTokenService.TryDecodeKeyset(
+        ODataSkipTokenService.DecodeKeyset(
             token,
-            new ODataSkipTokenScope(Filter: null, "tenant:alpha|subject:user:one", Bbox: null),
-            out _).Should().BeFalse();
+            new ODataSkipTokenScope(Filter: null, "tenant:alpha|subject:user:one", Bbox: null)).Should().BeNull();
     }
 
     [Fact]

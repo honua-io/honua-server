@@ -1,7 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Collections.Frozen;
 using System.Globalization;
 using System.Text.Json;
 using Honua.Core.Features.Metadata.Domain.V2;
@@ -24,12 +23,12 @@ internal sealed class ODataDynamicPropertyTypes
     private const string Int64Type = "#Int64";
     private const string IsoDateFormat = "yyyy-MM-dd";
 
-    private readonly FrozenDictionary<string, string> _typeNames;
+    private readonly Dictionary<string, string> _typeNames;
 
-    private ODataDynamicPropertyTypes(FrozenDictionary<string, string> typeNames) => _typeNames = typeNames;
+    private ODataDynamicPropertyTypes(Dictionary<string, string> typeNames) => _typeNames = typeNames;
 
     public static ODataDynamicPropertyTypes None { get; } =
-        new(FrozenDictionary<string, string>.Empty);
+        new(new Dictionary<string, string>());
 
     public static ODataDynamicPropertyTypes From(MetadataV2Object resource)
     {
@@ -43,7 +42,7 @@ internal sealed class ODataDynamicPropertyTypes
             }
         }
 
-        return new ODataDynamicPropertyTypes(typeNames.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase));
+        return new ODataDynamicPropertyTypes(typeNames);
     }
 
     public static string AnnotationName(string propertyName) => propertyName + AnnotationSuffix;

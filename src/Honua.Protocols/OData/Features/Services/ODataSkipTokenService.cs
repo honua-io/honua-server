@@ -44,13 +44,13 @@ internal static class ODataSkipTokenService
         }
     }
 
-    public static bool TryDecodeKeyset(string token, ODataSkipTokenScope scope, out long afterObjectId)
+    // The ObjectId the token resumes after, or null when it is not a keyset token for this scope.
+    public static long? DecodeKeyset(string token, ODataSkipTokenScope scope)
     {
         ArgumentNullException.ThrowIfNull(scope);
-        afterObjectId = 0;
         if (!IsKeysetToken(token))
         {
-            return false;
+            return null;
         }
 
         var payload = Base64UrlDecode(token);
@@ -58,17 +58,13 @@ internal static class ODataSkipTokenService
         if (separatorIndex < 0 ||
             !long.TryParse(payload[1..separatorIndex], NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed))
         {
-            return false;
+            return null;
         }
 
         var expectedFingerprint = ComputeFingerprint(scope.Filter, orderby: null, scope.RequestDiscriminator, scope.Bbox);
-        if (!string.Equals(payload[(separatorIndex + 1)..], expectedFingerprint, StringComparison.Ordinal))
-        {
-            return false;
-        }
-
-        afterObjectId = parsed;
-        return true;
+        return string.Equals(payload[(separatorIndex + 1)..], expectedFingerprint, StringComparison.Ordinal)
+            ? parsed
+            : null;
     }
 
     public static string Encode(int offset, string? filter, string? orderby, string requestDiscriminator, string? bbox = null)

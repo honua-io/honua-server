@@ -122,10 +122,12 @@ internal static class ODataRequestValidation
         long? afterObjectId = null;
         if (!string.IsNullOrWhiteSpace(skiptoken) && ODataSkipTokenService.IsKeysetToken(skiptoken))
         {
-            if (!string.IsNullOrWhiteSpace(orderby) || !ODataSkipTokenService.TryDecodeKeyset(
+            afterObjectId = string.IsNullOrWhiteSpace(orderby)
+                ? ODataSkipTokenService.DecodeKeyset(
                     skiptoken,
-                    new ODataSkipTokenScope(filter, ResolveSkipTokenDiscriminator(context), context.Request.Query["bbox"].ToString()),
-                    out var decodedAfterObjectId))
+                    new ODataSkipTokenScope(filter, ResolveSkipTokenDiscriminator(context), context.Request.Query["bbox"].ToString()))
+                : null;
+            if (!afterObjectId.HasValue)
             {
                 error = ODataUtilityService.CreateODataError(
                     context,
@@ -133,8 +135,6 @@ internal static class ODataRequestValidation
                     "$skiptoken is not valid for this request. The token may have been generated for a different filter, orderby clause, bbox, tenant, or principal.");
                 return false;
             }
-
-            afterObjectId = decodedAfterObjectId;
         }
         else if (!string.IsNullOrWhiteSpace(skiptoken))
         {

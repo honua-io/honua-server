@@ -104,8 +104,8 @@ from forcing a pathological database plan on a very large `LIMIT`.
 
 Feature collections in the default `ObjectId` order continue with a keyset `$skiptoken`
 that resumes after the last `ObjectId` returned. Every such link can be followed to the
-end of the layer, however large, and rows changed during a refresh are not skipped or
-repeated. `@odata.count` is reported on the first page. A request with an explicit
+end of the layer, however large, and editing earlier rows during a refresh does not shift
+later pages. `@odata.count` is reported on the first page. A request with an explicit
 `$orderby` continues with `$skip` and is bounded by `Limits:Query:MaxOffset`
 (default 1,000,000).
 
