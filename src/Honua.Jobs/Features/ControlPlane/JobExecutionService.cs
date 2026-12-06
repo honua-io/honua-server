@@ -436,8 +436,7 @@ internal sealed partial class JobExecutionService(
             Status = ExecutionJobStatus.Running,
             UpdatedAt = now,
             LastHeartbeatAt = now,
-            CurrentPhase = "Running",
-            DrainHandoffRevision = null
+            CurrentPhase = "Running"
         };
         if (!await jobStore.TrySetAsync(running, cancellationToken: stoppingToken).ConfigureAwait(false))
         {
@@ -502,6 +501,32 @@ internal sealed partial class JobExecutionService(
                 .ConfigureAwait(false);
             cancellationTokens.Remove(operationId, workerId);
             return;
+        }
+
+        if (running.DrainHandoffRevision is not null)
+        {
+            ExecutionJobRecord? started = null;
+            try
+            {
+                started = await StartDrainedHandoffAsync(operationId, workerId, stoppingToken).ConfigureAwait(false);
+            }
+            finally
+            {
+                if (started is null && partitionLeaseId is not null)
+                {
+                    await ReleasePartitionLeaseAsync(operationId, partitionKey!, partitionLeaseId, partitionLeaseOwner!)
+                        .ConfigureAwait(false);
+                }
+            }
+
+            if (started is null)
+            {
+                await ReleaseFaultedClaimAsync(operationId, workerId,
+                    "Job state changed before execution started.").ConfigureAwait(false);
+                return;
+            }
+
+            running = started;
         }
 
         // From here on the execution phase owns cleanup (its try/finally below).
@@ -1225,7 +1250,8 @@ internal sealed partial class JobExecutionService(
                     ? Math.Max(0, latestBeforeRequeue.AttemptCount - 1)
                     : latestBeforeRequeue.AttemptCount,
                 NextRetryAt = delay > TimeSpan.Zero ? now.Add(delay) : null,
-                DrainHandoffRevision = DrainHandoffRevisionFor(reason) ?? latestBeforeRequeue.DrainHandoffRevision
+                DrainHandoffRevision = DrainHandoffRevisionFor(reason) ?? latestBeforeRequeue.DrainHandoffRevision,
+                RetryPolicy = RetryPolicyAfterRequeue(latestBeforeRequeue, reason)
             };
             if (!await jobStore.TrySetAsync(abandoned, cancellationToken: cancellationToken).ConfigureAwait(false))
             {

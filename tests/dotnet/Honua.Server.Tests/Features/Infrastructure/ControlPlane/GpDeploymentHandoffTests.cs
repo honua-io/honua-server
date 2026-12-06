@@ -99,7 +99,9 @@ public sealed class GpDeploymentHandoffTests(DatabaseFixtureAdapter database) : 
         {
             await DrainPastTheDeadlineAsync(stopping, executor, deadline);
             callback.Count.Should().Be(0, "a scale-in of the same image hands the job back instead of failing it");
-            (await store.GetAsync(job.OperationId))!.Status.Should().Be(ExecutionJobStatus.Queued);
+            var handedBack = (await store.GetAsync(job.OperationId))!;
+            handedBack.Status.Should().Be(ExecutionJobStatus.Queued);
+            handedBack.RetryPolicy!.MaxAttempts.Should().Be(2, "the hand-back does not spend the job's only attempt");
 
             await survivor.StartAsync(CancellationToken.None);
             var terminal = await callback.Completed.Task.WaitAsync(TimeSpan.FromSeconds(30));
