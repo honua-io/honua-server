@@ -91,7 +91,8 @@ public sealed class ShapefileTextEncodingPreviewTests
     [Operation(Operations.Import)]
     [InlineData("UTF-8", null)]
     [InlineData(null, (byte)0x4D)]
-    public async Task PreviewFileAsync_DeclaredMultibyteEncodingTheTextDoesNotMatch_ReadsWindows1252AndWarns(string? cpg, byte? languageDriverId)
+    [InlineData("US-ASCII", null)]
+    public async Task PreviewFileAsync_DeclaredEncodingTheTextDoesNotMatch_ReadsWindows1252AndWarns(string? cpg, byte? languageDriverId)
     {
         var fixture = new ShapefileFixture("places", [0x4E, 0x69, 0xF1]) { Cpg = cpg, LanguageDriverId = languageDriverId };
         await using var zip = await ShapefileFixture.ZipAsync(fixture);

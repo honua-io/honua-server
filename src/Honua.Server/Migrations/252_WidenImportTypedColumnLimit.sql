@@ -4,6 +4,32 @@
 -- An import publishes up to 255 source attributes as typed columns, the most a dBASE table can hold,
 -- so a wide shapefile or spreadsheet keeps every field visible in published features and exports.
 
+-- A date-time without a UTC offset is read as UTC, as the import warning says, whatever the session time zone.
+CREATE OR REPLACE FUNCTION honua.import_typed_timestamptz(props jsonb, key text)
+RETURNS timestamp with time zone
+LANGUAGE plpgsql
+IMMUTABLE
+AS $$
+DECLARE
+    raw text;
+BEGIN
+    IF props IS NULL OR key IS NULL OR jsonb_typeof(props -> key) <> 'string' THEN
+        RETURN NULL;
+    END IF;
+    raw := props ->> key;
+    IF raw IS NULL OR raw !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}' THEN
+        RETURN NULL;
+    END IF;
+    IF raw ~ '([Zz]|[+-][0-9]{2}(:?[0-9]{2})?)\s*$' THEN
+        RETURN raw::timestamp with time zone;
+    END IF;
+    RETURN raw::timestamp without time zone AT TIME ZONE 'UTC';
+EXCEPTION
+    WHEN invalid_datetime_format OR datetime_field_overflow OR invalid_text_representation THEN
+        RETURN NULL;
+END;
+$$;
+
 CREATE OR REPLACE FUNCTION honua.promote_import_typed_columns(
     schema_name text,
     table_name text,

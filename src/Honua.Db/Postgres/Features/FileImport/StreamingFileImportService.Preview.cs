@@ -180,6 +180,8 @@ internal sealed partial class StreamingFileImportService
                 }
             }
 
+            detectedSrid = ReadsOnlyMappedCsvColumns(format.Value, request.CsvOptions) ? null : detectedSrid;
+
             // FlatGeobuf embeds the total feature count in its binary header.
             // Read it before enumeration so the preview can report the true total
             // even when the file exceeds the sample cap.

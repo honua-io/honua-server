@@ -39,6 +39,19 @@ public sealed class ImportColumnNamesTests
 
     [UnitTest]
     [Operation(Operations.Import)]
+    public async Task Publish_LaterFeatureUsesTheDerivedNameLiterally_KeepsBothFieldsApart()
+    {
+        var names = new ImportColumnNames();
+
+        var first = await PublishOneAsync(names, ("Zip-Code", "96813"));
+        var second = await PublishOneAsync(names, ("zip_code", "96720"));
+
+        first.Attributes.GetNames().Should().Equal("zip_code");
+        second.Attributes.GetNames().Should().Equal("zip_code_2");
+    }
+
+    [UnitTest]
+    [Operation(Operations.Import)]
     public async Task Publish_LongNameAndUpsertKey_CutTo63AndKeyKeptAsIs()
     {
         var names = new ImportColumnNames(["Parcel ID"]);

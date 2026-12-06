@@ -87,7 +87,7 @@ internal static class ImportTextEncodings
         Stream stream,
         Encoding declared,
         CancellationToken cancellationToken)
-        => declared.IsSingleByte || await DecodesStrictlyAsync(stream, declared, cancellationToken).ConfigureAwait(false)
+        => declared.IsSingleByte && declared.CodePage != Encoding.ASCII.CodePage || await DecodesStrictlyAsync(stream, declared, cancellationToken).ConfigureAwait(false)
             ? new ImportTextEncodingChoice(declared)
             : new ImportTextEncodingChoice(Windows1252) { FallbackEncodingName = Windows1252Name, MismatchedDeclaredName = declared.WebName };
 

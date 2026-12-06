@@ -71,7 +71,8 @@ internal sealed partial class StreamingGeoJsonReader
 
     private GeoJsonValidationResult ValidateSingleObject(JsonDocument? document, GeoJsonRootShape shape)
     {
-        const int onlyFeature = 1;
+        const int onlyFeature = 0;
+        const int featureCount = 1;
         List<ImportValidationIssue> issues;
         if (document is null)
         {
@@ -88,7 +89,7 @@ internal sealed partial class StreamingGeoJsonReader
                 : TopologyIssue(check.Geometry!, onlyFeature) is { } topology ? [topology] : [];
         }
 
-        return new GeoJsonValidationResult(onlyFeature, issues) { RootShapeWarning = RootShapeWarning(shape) };
+        return new GeoJsonValidationResult(featureCount, issues) { RootShapeWarning = RootShapeWarning(shape) };
     }
 
     // A single-object file is one feature, so it is held to the per-feature memory budget.

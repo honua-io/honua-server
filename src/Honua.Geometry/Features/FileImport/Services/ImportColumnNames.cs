@@ -84,7 +84,7 @@ internal sealed partial class ImportColumnNames(IEnumerable<string>? keptNames =
             return published is null;
         }
 
-        if (_keptNames.Contains(name) || ColumnNamePattern().IsMatch(name))
+        if (_keptNames.Contains(name) || ColumnNamePattern().IsMatch(name) && !_taken.Contains(name))
         {
             Remember(name, null);
             return true;
