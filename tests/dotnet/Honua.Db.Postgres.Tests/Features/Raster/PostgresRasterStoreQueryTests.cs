@@ -1311,6 +1311,77 @@ public sealed class PostgresRasterStoreQueryTests(PostgresFixture fixture)
         }
     }
 
+    [IntegrationTheory]
+    [InlineData(0.5)]   // The padded clip still includes a source cell.
+    [InlineData(1.001)] // The block search finds the source but the padded clip misses it.
+    [InlineData(2.0)]   // The outer boundary of the block search still touches the source.
+    [InlineData(2.001)] // No block reaches the search window.
+    public async Task ExportImageAsync_WithCoverClipExtentOutsideRaster_ReturnsRequestedNoDataGrid(double offsetInCells)
+    {
+        var schemaName = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresRasterStoreQueryTests));
+        try
+        {
+            await CreateRasterTableAsync(schemaName);
+            await InsertMultiBandRasterAsync(schemaName);
+            var rasterId = await InsertQuadrantRasterAsync(schemaName);
+            // The quadrant raster's east edge is 10 and its native cells are 5 degrees wide.
+            var west = 10 + offsetInCells * 5;
+            var east = west + 10;
+            var query = CreateCoverClipQuery(west, 0, east, 10, width: 32, height: 32);
+            var store = CreateStore(schemaName);
+
+            var result = await store.ExportImageAsync(LayerId, rasterId, query);
+
+            result.Srid.Should().Be(4326);
+            result.BandCount.Should().Be(1);
+            result.Data.Should().NotBeEmpty();
+            var probe = await ProbeExportedRasterAsync(schemaName, result.Data, 4326);
+            probe.Width.Should().Be(32);
+            probe.Height.Should().Be(32);
+            probe.XMin.Should().BeApproximately(west, 1e-9);
+            probe.XMax.Should().BeApproximately(east, 1e-9);
+            probe.YMin.Should().BeApproximately(0, 1e-9);
+            probe.YMax.Should().BeApproximately(10, 1e-9);
+            probe.NoData.Should().Be(255);
+            probe.ValidPixels.Should().Be(0);
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schemaName);
+        }
+    }
+
+    [IntegrationTest]
+    public async Task ExportImageAsync_WithCoverClipExtentAndNoSourceBands_ReturnsEmptyPayload()
+    {
+        var schemaName = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresRasterStoreQueryTests));
+        try
+        {
+            await CreateRasterTableAsync(schemaName);
+            await using var connection = await fixture.GetConnectionAsync(schemaName);
+            await using var command = connection.CreateCommand();
+            command.CommandText = """
+                INSERT INTO raster_data (layer_id, name, raster, acquisition_date, created_at)
+                VALUES (@layerId, 'no-bands', ST_MakeEmptyRaster(2, 2, 0, 10, 5, -5, 0, 0, 4326), NOW(), NOW())
+                RETURNING id
+                """;
+            command.Parameters.AddWithValue("layerId", LayerId);
+            var noBandsId = (long)(await command.ExecuteScalarAsync())!;
+            var store = CreateStore(schemaName);
+            var query = CreateCoverClipQuery(20, 0, 30, 10, width: 32, height: 32);
+
+            foreach (var id in new[] { noBandsId, long.MaxValue })
+            {
+                var result = await store.ExportImageAsync(LayerId, id, query);
+                result.Data.Should().BeEmpty();
+            }
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schemaName);
+        }
+    }
+
     // Cover clip with imageSR: the bbox is reprojected into the output SRID and the image covers that
     // envelope. Expected Web Mercator ordinates use the spherical closed form, independent of PostGIS.
     [IntegrationTest]

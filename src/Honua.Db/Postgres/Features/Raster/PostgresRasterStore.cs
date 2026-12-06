@@ -526,7 +526,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         RasterQuery query,
         CancellationToken cancellationToken = default)
     {
-        if (query.ClipRegion is not { Inverted: false } clip)
+        if (query.ClipRegion is not { Inverted: false })
         {
             throw new ArgumentException(
                 "An empty-extent export requires a non-inverted clip region.", nameof(query));
@@ -573,6 +573,15 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         }
 
         var referenceRasterId = Convert.ToInt64(referenceIdValue, CultureInfo.InvariantCulture);
+        return await ExportEmptyExtentForRasterAsync(
+            connection, layerId, referenceRasterId, query, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<RasterResult> ExportEmptyExtentForRasterAsync(
+        DbConnection connection, int layerId, long referenceRasterId, RasterQuery query, CancellationToken cancellationToken)
+    {
+        var clip = query.ClipRegion!.Value;
+        var formatName = query.OutputFormat.ToGdalDriverName();
         var effectiveFormat = formatName;
         var creationOptionsClause = BuildCreationOptionsClause(BuildExportCreationOptions(query, effectiveFormat));
         if (formatName == "COG")
@@ -645,6 +654,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
             source AS (
                 SELECT {sourceExpr} AS rast
                 FROM reference
+                WHERE raster IS NOT NULL
             ),
             frame_bounds AS (
                 SELECT ST_Envelope(ST_Transform({geometryExpr}, {targetSridExpr})) AS geom,
@@ -896,6 +906,14 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         await using var reader = await ExecuteRasterExportReaderAsync(command, cancellationToken).ConfigureAwait(false);
         if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
+            if (frameClipExtent)
+            {
+                // An outside window still covers the requested grid. Use this raster's band layout.
+                await reader.DisposeAsync().ConfigureAwait(false);
+                return await ExportEmptyExtentForRasterAsync(
+                    connection, layerId, rasterId, query, cancellationToken).ConfigureAwait(false);
+            }
+
             PostgresRasterLog.RasterNotFound(_logger, layerId, rasterId);
             return new RasterResult
             {
@@ -1367,7 +1385,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
                 SELECT ST_Envelope(ST_Transform({envelopeGeom}, {targetSrid})) AS geom,
                        {targetSrid} AS srid
                 FROM {sourceCte}
-                WHERE {sourceCte}.rast IS NOT NULL
+                WHERE NOT ST_IsEmpty({sourceCte}.rast)
             ),
             frame_grid AS (
                 SELECT ST_MakeEmptyRaster(
