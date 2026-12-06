@@ -1,0 +1,70 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Net;
+using FluentAssertions;
+using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.TestKit;
+using Honua.TestKit.Attributes;
+using Honua.TestKit.Constants;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Npgsql;
+
+namespace Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wms;
+
+[Collection("Database")]
+[Protocol(TestProtocols.Wms13)]
+public sealed class OgcClassicWmsTemporalQueryTests : IAsyncLifetime
+{
+    private readonly WebAppFixture _fixture = new();
+    private readonly ConcurrentQueue<string> _commands = new();
+
+    public async Task InitializeAsync()
+    {
+        _fixture.ConfigureServices(services => services.Replace(ServiceDescriptor.Singleton<NpgsqlDataSource>(_ =>
+        {
+            var builder = new NpgsqlDataSourceBuilder(_fixture.Postgres.ConnectionString);
+            builder.ConfigureTracing(tracing => tracing.ConfigureCommandEnrichmentCallback(
+                (_, command) => _commands.Enqueue(command.CommandText)));
+            return builder.Build();
+        })));
+        await _fixture.InitializeAsync();
+    }
+
+    public Task DisposeAsync() => _fixture.DisposeAsync();
+
+    [IntegrationTheory]
+    [InlineData("2023-07-01T00:00:00Z", "event_date", 1)]
+    [InlineData("2024-06-15T12:00:00Z", null, 2)]
+    [Operation(Operations.Wms)]
+    [InterfaceOperation(TestProtocols.Wms13, "GetMap")]
+    [Endpoint("GET /rest/services/{serviceId}/MapServer/WMS")]
+    public async Task Wms_GetMap_TemporalProbes_ReadFirstMatchWithoutWindowCount(string instant, string? endField, int expectedProbes)
+    {
+        _fixture.UpdateV2ResourceMetadata(WebAppFixture.TestLayerId, temporal: new MetadataV2ObjectTemporal
+        {
+            StartTimeField = "timestamp",
+            EndTimeField = endField,
+        });
+        using var listener = new ActivityListener
+        {
+            ShouldListenTo = source => source.Name == "Npgsql",
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllData,
+        };
+        ActivitySource.AddActivityListener(listener);
+        _commands.Clear();
+
+        using var response = await _fixture.Client.GetAsync(
+            $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/WMS?SERVICE=WMS&REQUEST=GetMap&VERSION=1.3.0&BBOX=-90,-180,90,180&WIDTH=8&HEIGHT=8&CRS=EPSG:4326&LAYERS={WebAppFixture.TestLayerId}&STYLES=&FORMAT=image/png&TIME={instant}");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        response.Content.Headers.ContentType?.MediaType.Should().Be("image/png");
+        var probes = _commands.Where(sql => sql.Contains("NULL::bytea", StringComparison.OrdinalIgnoreCase)
+            && sql.Contains("LIMIT", StringComparison.OrdinalIgnoreCase)).ToArray();
+        probes.Should().HaveCount(expectedProbes, "the captured SQL was {0}", string.Join('\n', _commands));
+        probes.Should().OnlyContain(sql => !sql.Contains("COUNT(", StringComparison.OrdinalIgnoreCase));
+    }
+}

@@ -1,11 +1,13 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Collections.Immutable;
 using System.Net;
 using FluentAssertions;
 using Honua.Core.Configuration;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
@@ -35,6 +37,32 @@ public sealed class OgcClassicWmsLayerBoundsTests : IAsyncLifetime
     }
 
     public Task DisposeAsync() => _fixture.DisposeAsync();
+
+    [IntegrationTest]
+    [Operation(Operations.Wms)]
+    [InterfaceOperation(TestProtocols.Wms13, "GetMap")]
+    [Endpoint("GET /rest/services/{serviceId}/MapServer/WMS")]
+    public async Task Wms_GetMap_QueryOnlyReader_ResolvesNearestTime()
+    {
+        var layer = WebAppFixture.TestLayerId;
+        var before = new DateTimeOffset(2024, 6, 15, 11, 0, 0, TimeSpan.Zero);
+        _fixture.UpdateV2ResourceMetadata(layer, temporal: new MetadataV2ObjectTemporal { StartTimeField = "timestamp" });
+        _reader.GetTemporalExtentAsync(layer, "timestamp", TemporalPropertyType.DateTime, Arg.Any<CancellationToken>())
+            .Returns(TemporalExtentResult.Create(before, before.AddHours(2)));
+        var candidate = Feature.Create(17, null, ImmutableDictionary<string, object?>.Empty.Add("timestamp", before));
+        _reader.QueryAsync(layer, Arg.Is<FeatureQuery>(q =>
+            q.Limit == 1 && q.ExcludeGeometry && q.TemporalFilter.HasValue && q.TemporalFilter.Value.End.HasValue),
+            Arg.Any<CancellationToken>()).Returns(QueryResult<Feature>.Create(1, [candidate]));
+
+        var response = await _fixture.Client.GetAsync(
+            WmsPath("mapserver") + GetMapQuery + $"&LAYERS={layer}&STYLES=&TIME=2024-06-15T12:00:00Z");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        response.Content.Headers.ContentType?.MediaType.Should().Be("image/png");
+        response.Headers.GetValues("Warning").Should().ContainSingle(v => v.Contains("time=2024-06-15T11:00:00Z", StringComparison.Ordinal));
+        await _reader.Received(2).QueryAsync(layer, Arg.Is<FeatureQuery>(q =>
+            q.Limit == 1 && q.ExcludeGeometry && q.OrderBy.HasValue), Arg.Any<CancellationToken>());
+    }
 
     [IntegrationTheory]
     [InlineData("mapserver")]
