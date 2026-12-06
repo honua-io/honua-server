@@ -314,7 +314,7 @@ internal sealed class RenderMapTool : IMcpTool
             result.ContentType,
             result.Data.Length,
             href,
-            InlineHint(encodedBytes, inlinable));
+            inlinable ? InlineRetryHint(encodedBytes) : TooLargeToInlineHint);
         if (styleNote is not null)
         {
             caption = caption + " " + styleNote;
@@ -503,8 +503,8 @@ internal sealed class RenderMapTool : IMcpTool
 
     private static long Base64EncodedLength(int rawBytes) => 4L * ((rawBytes + 2L) / 3);
 
-    private static string InlineHint(long encodedBytes, bool inlinable)
-        => inlinable
-            ? string.Format(CultureInfo.InvariantCulture, "Pass maxInlineBytes >= {0} to inline it instead.", encodedBytes)
-            : "It is too large to inline; fetch it from the href.";
+    private const string TooLargeToInlineHint = "It is too large to inline; fetch it from the href.";
+
+    private static string InlineRetryHint(long encodedBytes)
+        => string.Format(CultureInfo.InvariantCulture, "Pass maxInlineBytes >= {0} to inline it instead.", encodedBytes);
 }

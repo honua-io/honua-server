@@ -45,7 +45,7 @@ using Newtonsoft.Json.Schema;
 namespace Honua.Server.Tests.Features.Protocols.Mcp;
 
 [Protocol(TestProtocols.Mcp)]
-public sealed class McpMapToolTests
+public sealed partial class McpMapToolTests
 {
     private const string ServiceId = "svc-parcels";
     private const string ServiceName = "Parcels";
@@ -1145,84 +1145,6 @@ public sealed class McpMapToolTests
             Arg.Any<TimeSpan?>(),
             Arg.Any<System.Security.Claims.ClaimsPrincipal?>(),
             Arg.Any<CancellationToken>());
-    }
-
-    [UnitTheory]
-    [InlineData(900, 1000, false)]
-    [InlineData(MapToolSchemas.MaxInlineBytesCeiling, 1048576, false)]
-    [InlineData(30000, 1048576, true)]
-    [Operation(Operations.Query)]
-    [Endpoint("POST /mcp tools/call honua_render_map")]
-    [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
-    public async Task ToolsCall_RenderMap_Base64OverInlineLimit_ReturnsArtifactReference(int pngByteCount, int maxInlineBytes, bool encodesToEscapedPlusSigns)
-    {
-        var renderer = Substitute.For<IRasterMapRenderer>();
-        renderer.RenderDatasetMapAsync(Arg.Any<int[]>(), Arg.Any<MapRenderRequest>(), Arg.Any<CancellationToken>())
-            .Returns(new RasterResult
-            {
-                Data = encodesToEscapedPlusSigns ? PlusSignBase64Bytes(pngByteCount) : new byte[pngByteCount],
-                ContentType = "image/png",
-                Width = 256,
-                Height = 256
-            });
-        var temporaryFileService = BuildTemporaryFileService("/temp/0123456789abcdef0123456789abcdef.png");
-
-        var response = await BuildSurface().DispatchAsync(
-            AuthenticatedContext(BuildServices(renderer: renderer, temporaryFileService: temporaryFileService)),
-            ToolCall("render-over-inline", RenderMapTool.ToolName, $$"""
-                {
-                  "layers":[{"serviceId":"{{ServiceId}}","serviceLayerIndex":{{LayerIndex}}}],
-                  "bbox":[-10,-10,10,10],
-                  "maxInlineBytes":{{maxInlineBytes}}
-                }
-                """),
-            CancellationToken.None);
-
-        var result = response!.Result!.Value;
-        result.GetProperty("structuredContent").GetProperty("image").GetProperty("inlined").GetBoolean().Should().BeFalse();
-        result.GetProperty("content").EnumerateArray()
-            .Should().NotContain(block => block.GetProperty("type").GetString() == "image");
-    }
-
-    private static byte[] PlusSignBase64Bytes(int length)
-    {
-        byte[] encodesToFourPlusSigns = [0xFB, 0xEF, 0xBE];
-        return Enumerable.Range(0, length).Select(index => encodesToFourPlusSigns[index % 3]).ToArray();
-    }
-
-    [UnitTest]
-    [Operation(Operations.Query)]
-    [Endpoint("POST /mcp tools/call honua_render_map")]
-    [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
-    public async Task ToolsCall_RenderMap_LargestInlineImage_StaysUnderViewLimit()
-    {
-        const int McpViewLimitBytes = 131072;
-        var rawBytesAtCeiling = MapToolSchemas.MaxInlineBytesCeiling / 4 * 3;
-        var renderer = Substitute.For<IRasterMapRenderer>();
-        renderer.RenderDatasetMapAsync(Arg.Any<int[]>(), Arg.Any<MapRenderRequest>(), Arg.Any<CancellationToken>())
-            .Returns(new RasterResult
-            {
-                Data = new byte[rawBytesAtCeiling],
-                ContentType = "image/png",
-                Width = 1024,
-                Height = 1024
-            });
-
-        var response = await BuildSurface().DispatchAsync(
-            AuthenticatedContext(BuildServices(renderer: renderer, temporaryFileService: BuildTemporaryFileService())),
-            ToolCall("render-at-ceiling", RenderMapTool.ToolName, $$"""
-                {
-                  "layers":[{"serviceId":"{{ServiceId}}","serviceLayerIndex":{{LayerIndex}}}],
-                  "bbox":[-10,-10,10,10],
-                  "maxInlineBytes":1048576
-                }
-                """),
-            CancellationToken.None);
-
-        var result = response!.Result!.Value;
-        result.GetProperty("structuredContent").GetProperty("image").GetProperty("inlined").GetBoolean().Should().BeTrue();
-        Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(response, McpJsonContext.Default.McpJsonRpcResponse))
-            .Should().BeLessThan(McpViewLimitBytes);
     }
 
     [UnitTest]
