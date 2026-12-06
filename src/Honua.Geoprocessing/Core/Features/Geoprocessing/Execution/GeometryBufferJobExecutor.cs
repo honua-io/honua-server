@@ -336,7 +336,7 @@ internal sealed partial class GeometryBufferJobExecutor(
         }
 
         var unitRaw = TryGetPrefixed(parameters, prefix, "unit", out var rawUnit) ? rawUnit : null;
-        var unitRead = ReadValidatedUnit(new BufferUnitRequest(unitRaw, distance, geodesic));
+        var unitRead = ReadValidatedUnit(new BufferUnitRequest { Raw = unitRaw, Distance = distance, Geodesic = geodesic });
         if (unitRead.Unit is not { } unit)
         {
             error = unitRead.Error!;
@@ -386,7 +386,14 @@ internal sealed partial class GeometryBufferJobExecutor(
             : (unit, null);
     }
 
-    private readonly record struct BufferUnitRequest(string? Raw, double Distance, bool Geodesic);
+    private readonly record struct BufferUnitRequest
+    {
+        public required string? Raw { get; init; }
+
+        public required double Distance { get; init; }
+
+        public required bool Geodesic { get; init; }
+    }
 
     private static BufferDistanceUnit? ReadDistanceUnit(string? unitRaw)
     {
