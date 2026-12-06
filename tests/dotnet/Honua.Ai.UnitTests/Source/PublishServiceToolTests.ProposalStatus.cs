@@ -25,7 +25,7 @@ public sealed partial class PublishServiceToolTests
 
     [UnitTest]
     [Operation(Operations.StudioLifecycle)]
-    [Endpoint("GET honua://proposals/{proposalId}")]
+    [Endpoint("POST /mcp resources/read honua://proposals/{proposalId}")]
     public async Task ProposalStatus_ApprovedPublish_ReportsServiceAndLayerIdsToTheProposer()
     {
         var publishedIds = new Dictionary<string, string>(StringComparer.Ordinal)
@@ -45,7 +45,7 @@ public sealed partial class PublishServiceToolTests
 
     [UnitTest]
     [Operation(Operations.StudioLifecycle)]
-    [Endpoint("GET honua://proposals/{proposalId}")]
+    [Endpoint("POST /mcp resources/read honua://proposals/{proposalId}")]
     public async Task ProposalStatus_PublishAwaitingApproval_ReportsNoResourceIds()
     {
         var context = PublishProposalContext(

@@ -206,7 +206,7 @@ internal static class MapToolSchemas
               "type": "integer",
               "minimum": 0,
               "default": 0,
-              "description": "x-honua extension: largest base64-encoded PNG (bytes, at most 98304) returned inline as an image block. Larger images, and every image by default (0), come back as a resource_link href with dimensions and size."
+              "description": "x-honua extension: largest base64 PNG (bytes) returned inline as an image block. Larger images, and every image by default (0), come back as a resource_link href with dimensions and size."
             }
           }
         }
