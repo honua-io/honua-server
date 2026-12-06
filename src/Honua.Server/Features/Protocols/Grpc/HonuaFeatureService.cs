@@ -48,6 +48,7 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
     private readonly GeometryLimits _geometryLimits;
     private readonly EditLimits _editLimits;
     private readonly int _streamBatchSize;
+    private readonly int _maxSendMessageSize;
     private readonly int _maxRecordCount;
 
     public HonuaFeatureService(
@@ -102,6 +103,7 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
         _editLimits = limitsOptions?.Value?.Edits ?? new EditLimits();
         _maxRecordCount = limitsOptions?.Value?.Query?.MaxRecordCount ?? 10000;
         _streamBatchSize = Math.Max(grpcOptions?.Value?.StreamBatchSize ?? 1000, 1);
+        _maxSendMessageSize = grpcOptions?.Value?.MaxSendMessageSize ?? GrpcOptions.DefaultMessageSize;
         _logger = logger;
         _editReceipts = editReceipts;
     }
@@ -175,16 +177,22 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
             layer.StorageLayerId, query, context.CancellationToken).ConfigureAwait(false);
 
         var conversionOptions = BuildFeatureConversionOptions(request, queryContext, pkField);
-
+        var page = new GrpcFeaturePageBuffer(_maxSendMessageSize, int.MaxValue, response);
+        var cutByMessageSize = false;
         foreach (var feature in result.Items)
         {
-            response.Features.Add(WithGlobalId(
+            if (!page.TryAdd(WithGlobalId(
                 GrpcConversionHelpers.ToProtoFeatureWithOptions(feature, conversionOptions),
                 feature,
-                queryContext.GlobalIdField));
+                queryContext.GlobalIdField)))
+            {
+                cutByMessageSize = true;
+                break;
+            }
         }
 
-        response.ExceededTransferLimit = result.HasMoreResults;
+        response.Features.AddRange(page.Features);
+        response.ExceededTransferLimit = result.HasMoreResults || cutByMessageSize;
         return response;
     }
 
@@ -213,62 +221,35 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
                 "The layer's feature provider does not support streaming queries."));
         }
 
-        var isFirstPage = true;
-        var batch = new List<Proto.Feature>(_streamBatchSize);
-
-        await using var enumerator = streamingStore
-            .StreamFeaturesAsync(layer.StorageLayerId, query, context.CancellationToken)
-            .GetAsyncEnumerator(context.CancellationToken);
-
         var conversionOptions = BuildFeatureConversionOptions(request, queryContext, pkField);
+        var page = new GrpcFeaturePageBuffer(
+            _maxSendMessageSize,
+            _streamBatchSize,
+            CreatePage([], layer, queryContext, pkField, isFirstPage: true, isLastPage: true));
+        var isFirstPage = true;
 
-        var hasCurrent = await enumerator.MoveNextAsync().ConfigureAwait(false);
-        while (hasCurrent)
+        await foreach (var source in streamingStore
+            .StreamFeaturesAsync(layer.StorageLayerId, query, context.CancellationToken)
+            .WithCancellation(context.CancellationToken)
+            .ConfigureAwait(false))
         {
-            batch.Add(WithGlobalId(
-                GrpcConversionHelpers.ToProtoFeatureWithOptions(enumerator.Current, conversionOptions),
-                enumerator.Current,
-                queryContext.GlobalIdField));
-
-            if (batch.Count < _streamBatchSize)
+            var feature = WithGlobalId(
+                GrpcConversionHelpers.ToProtoFeatureWithOptions(source, conversionOptions),
+                source,
+                queryContext.GlobalIdField);
+            if (page.TryAdd(feature))
             {
-                hasCurrent = await enumerator.MoveNextAsync().ConfigureAwait(false);
                 continue;
             }
 
-            hasCurrent = await enumerator.MoveNextAsync().ConfigureAwait(false);
-            if (!hasCurrent)
-            {
-                var lastFullPage = CreatePage(
-                    batch,
-                    layer,
-                    queryContext,
-                    pkField,
-                    isFirstPage,
-                    isLastPage: true);
-                await responseStream.WriteAsync(lastFullPage, context.CancellationToken).ConfigureAwait(false);
-                return;
-            }
-
-            var page = CreatePage(
-                batch,
-                layer,
-                queryContext,
-                pkField,
-                isFirstPage,
-                isLastPage: false);
-            await responseStream.WriteAsync(page, context.CancellationToken).ConfigureAwait(false);
+            var fullPage = CreatePage(page.Features, layer, queryContext, pkField, isFirstPage, isLastPage: false);
+            await responseStream.WriteAsync(fullPage, context.CancellationToken).ConfigureAwait(false);
             isFirstPage = false;
-            batch.Clear();
+            page.Clear();
+            _ = page.TryAdd(feature);
         }
 
-        var lastPage = CreatePage(
-            batch,
-            layer,
-            queryContext,
-            pkField,
-            isFirstPage,
-            isLastPage: true);
+        var lastPage = CreatePage(page.Features, layer, queryContext, pkField, isFirstPage, isLastPage: true);
         await responseStream.WriteAsync(lastPage, context.CancellationToken).ConfigureAwait(false);
     }
 
