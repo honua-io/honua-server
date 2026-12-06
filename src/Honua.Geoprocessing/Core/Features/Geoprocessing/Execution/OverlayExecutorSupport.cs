@@ -187,22 +187,43 @@ internal static class OverlayExecutorSupport
         }
     }
 
-    public static void MergePrefixedAttributes(AttributesTable target, IFeature other, string prefix)
+    // One overlay field name per source field for the whole operation, prefixed and kept clear of every input field name.
+    public static Dictionary<string, string> PrefixedOverlayNames(FeatureCollection overlay, FeatureCollection input, string prefix)
     {
-        if (other.Attributes is null)
+        var inputNames = input
+            .Where(feature => feature.Attributes is not null)
+            .SelectMany(feature => feature.Attributes.GetNames())
+            .ToHashSet(StringComparer.Ordinal);
+        var names = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var name in overlay.Where(feature => feature.Attributes is not null).SelectMany(feature => feature.Attributes.GetNames()))
         {
-            return;
-        }
+            if (names.ContainsKey(name))
+            {
+                continue;
+            }
 
-        foreach (var name in other.Attributes.GetNames())
-        {
             var key = prefix + name;
-            while (target.Exists(key))
+            while (inputNames.Contains(key))
             {
                 key = prefix + key;
             }
 
-            target.Add(key, other.Attributes.GetOptionalValue(name));
+            names[name] = key;
+        }
+
+        return names;
+    }
+
+    public static void AddRenamedAttributes(AttributesTable target, IFeature source, IReadOnlyDictionary<string, string> names)
+    {
+        if (source.Attributes is null)
+        {
+            return;
+        }
+
+        foreach (var name in source.Attributes.GetNames())
+        {
+            Upsert(target, names[name], source.Attributes.GetOptionalValue(name));
         }
     }
 

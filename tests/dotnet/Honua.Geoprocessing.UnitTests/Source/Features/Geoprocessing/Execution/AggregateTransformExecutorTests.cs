@@ -107,6 +107,26 @@ public sealed class AggregateTransformExecutorTests
     }
 
     [UnitTest]
+    public async Task Build_StdDevOfLargeCloseValues_KeepsTheSpread()
+    {
+        var executor = new AggregateTransformExecutor(Options());
+        var input = BuildInputUri(
+            Feature(Point(0, 0), ("pop", 100_000_000d)),
+            Feature(Point(1, 1), ("pop", 100_000_001d)),
+            Feature(Point(2, 2), ("pop", 100_000_002d)));
+
+        var (status, uri) = await RunAsync(
+            executor,
+            AggregateTransformExecutor.HandledProcessId,
+            ("input", input),
+            ("aggregates", "pop:stddev"));
+
+        status.Should().Be(ExecutionJobStatus.Succeeded);
+        Convert.ToDouble(ReadFeatures(uri!).Single().Attributes.GetOptionalValue("STDDEV_pop"), CultureInfo.InvariantCulture)
+            .Should().BeApproximately(1d, 1e-9);
+    }
+
+    [UnitTest]
     public async Task Build_StdDevOfOneValue_IsNull()
     {
         var executor = new AggregateTransformExecutor(Options());

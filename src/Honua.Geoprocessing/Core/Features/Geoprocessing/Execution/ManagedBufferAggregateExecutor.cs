@@ -35,7 +35,8 @@ internal sealed class ManagedBufferAggregateExecutor(
         var effectiveDistance = useGeodesicBuffer || sourceSrid is not { } projectedSrid
             ? distanceMeters
             : distanceMeters / CrsLinearUnitFactor.LinearUnitToMeters(projectedSrid);
-        var buffer = SelectBuffer(new BufferPlan(useGeodesicBuffer, sourceSrid, effectiveDistance), cancellationToken);
+        var mode = useGeodesicBuffer ? BufferMode.Geodesic : BufferMode.Planar;
+        var buffer = SelectBuffer(new BufferPlan(mode, sourceSrid, effectiveDistance), cancellationToken);
         var dissolve = inputs.ReadBoolDefaultTrue("dissolve");
         var groupByFields = ReadGroupByFields(inputs);
 
@@ -144,7 +145,7 @@ internal sealed class ManagedBufferAggregateExecutor(
 
     private static Func<NtsGeometry, NtsGeometry> SelectBuffer(BufferPlan plan, CancellationToken cancellationToken)
     {
-        if (!plan.Geodesic)
+        if (plan.Mode == BufferMode.Planar)
         {
             return geometry => geometry.Buffer(plan.Distance);
         }
@@ -275,7 +276,13 @@ internal sealed class ManagedBufferAggregateExecutor(
         return fields;
     }
 
-    private readonly record struct BufferPlan(bool Geodesic, int? Srid, double Distance);
+    private enum BufferMode
+    {
+        Planar,
+        Geodesic,
+    }
+
+    private readonly record struct BufferPlan(BufferMode Mode, int? Srid, double Distance);
 
     private readonly record struct BufferedInput(IFeature SourceFeature, NtsGeometry Geometry, string GroupKey);
 
