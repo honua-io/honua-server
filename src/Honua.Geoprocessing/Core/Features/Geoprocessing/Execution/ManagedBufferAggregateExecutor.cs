@@ -2,7 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Globalization;
-using Honua.Core.Features.Infrastructure.Crs;
+using Honua.Core.Features.ControlPlane.Abstractions;
 using Microsoft.Extensions.Options;
 using NetTopologySuite.Features;
 using NetTopologySuite.Geometries;
@@ -12,29 +12,45 @@ using NtsGeometry = NetTopologySuite.Geometries.Geometry;
 namespace Honua.Geoprocessing.Execution;
 
 internal sealed class ManagedBufferAggregateExecutor(
-    IOptionsMonitor<GeoprocessingExecutorOptions> options)
+    IOptionsMonitor<GeoprocessingExecutorOptions> options,
+    CrsMeasurementFrame? measurementFrame = null)
     : FeatureCollectionTransformExecutor(options)
 {
     internal const string HandledProcessId = "analytics.buffer-aggregate-managed";
     internal const string CountAttribute = "COUNT";
     private const double MetersPerMeter = 1.0;
 
+    private readonly CrsMeasurementFrame _measurementFrame = measurementFrame ?? new CrsMeasurementFrame();
+
     protected override string ProcessId => HandledProcessId;
 
-    protected override List<IFeature> Apply(
+    protected override async Task<List<IFeature>> ApplyAsync(
         FeatureCollection source,
         StepInputReader inputs,
+        IJobExecutionContext context,
         CancellationToken cancellationToken)
     {
-        var distance = inputs.ReadDistance();
-        var unitFactor = inputs.ReadUnitFactor();
-        var distanceMeters = distance * unitFactor;
         var declaredSrid = ReadSourceSrid(inputs);
-        var sourceSrid = declaredSrid ?? ResolveInputSrid(source, distance, unitFactor);
-        var useGeodesicBuffer = ShouldUseGeodesicBuffer(inputs, distance, sourceSrid);
-        var effectiveDistance = useGeodesicBuffer || sourceSrid is not { } projectedSrid
+        var sourceSrid = declaredSrid ?? ResolveInputSrid(source, inputs.ReadDistance(), inputs.ReadUnitFactor());
+        var sourceUnits = sourceSrid is { } srid
+            ? await _measurementFrame.ResolveUnitsAsync(srid, cancellationToken).ConfigureAwait(false)
+            : null;
+        return Buffer(source, new BufferFrame(inputs, declaredSrid, sourceSrid, sourceUnits), cancellationToken);
+    }
+
+    private static List<IFeature> Buffer(
+        FeatureCollection source,
+        BufferFrame frame,
+        CancellationToken cancellationToken)
+    {
+        var inputs = frame.Inputs;
+        var declaredSrid = frame.DeclaredSrid;
+        var distance = inputs.ReadDistance();
+        var distanceMeters = distance * inputs.ReadUnitFactor();
+        var useGeodesicBuffer = ShouldUseGeodesicBuffer(frame, distance);
+        var effectiveDistance = useGeodesicBuffer || frame.SourceUnits is not { IsGeographic: false } projectedUnits
             ? distanceMeters
-            : distanceMeters / CrsLinearUnitFactor.LinearUnitToMeters(projectedSrid);
+            : distanceMeters / projectedUnits.MetersPerUnit;
         var dissolve = inputs.ReadBoolDefaultTrue("dissolve");
         var groupByFields = ReadGroupByFields(inputs);
 
@@ -143,23 +159,23 @@ internal sealed class ManagedBufferAggregateExecutor(
         return string.Join("\u001f", parts);
     }
 
-    private static bool ShouldUseGeodesicBuffer(StepInputReader inputs, double distance, int? sourceSrid)
+    private static bool ShouldUseGeodesicBuffer(BufferFrame frame, double distance)
     {
         if (distance <= 0d)
         {
             return false;
         }
 
-        var isGeographicSource = sourceSrid is { } srid && Honua.Core.Features.Shared.Models.SpatialReference.Create(srid).IsGeographic;
-        if (!inputs.ReadBoolDefaultFalse("geodesic"))
+        var isGeographicSource = frame.SourceUnits is { IsGeographic: true };
+        if (!frame.Inputs.ReadBoolDefaultFalse("geodesic"))
         {
             return isGeographicSource;
         }
 
-        if (sourceSrid is not null && !isGeographicSource)
+        if (frame.SourceUnits is not null && !isGeographicSource)
         {
             throw new TransformInputException(
-                $"'geodesic' buffering needs longitude/latitude input, but the input CRS EPSG:{sourceSrid} is projected; "
+                $"'geodesic' buffering needs longitude/latitude input, but the input CRS EPSG:{frame.SourceSrid} is projected; "
                 + "omit 'geodesic' to buffer in that CRS's linear unit");
         }
 
@@ -250,6 +266,8 @@ internal sealed class ManagedBufferAggregateExecutor(
 
         return fields;
     }
+
+    private sealed record BufferFrame(StepInputReader Inputs, int? DeclaredSrid, int? SourceSrid, CrsUnits? SourceUnits);
 
     private readonly record struct BufferedInput(IFeature SourceFeature, NtsGeometry Geometry, string GroupKey);
 
