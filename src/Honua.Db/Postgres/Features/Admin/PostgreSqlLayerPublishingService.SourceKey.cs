@@ -10,7 +10,8 @@ namespace Honua.Db.Postgres.Features.Admin;
 
 // A source layer's object ids are its key column, and paging orders by that column alone,
 // so the column must be unique and never null. A single-column primary key or unique index
-// proves it; otherwise the rows are checked under the validation time budget.
+// proves it; otherwise validation checks the rows under its time budget, and publish and
+// refresh check them again inside the transaction that copies them.
 internal sealed partial class PostgreSqlLayerPublishingService
 {
     private const string PrimaryKeyUniqueCheckCode = "primary-key-unique";
@@ -42,17 +43,25 @@ internal sealed partial class PostgreSqlLayerPublishingService
         return ToKeyCheck(candidate, proof);
     }
 
-    private async Task RequireUniqueSourceKeyAsync(
-        NpgsqlConnection connection,
+    // Runs inside the repeatable-read transaction that copies the rows, so the rows checked are the rows copied.
+    private async Task RequireUniqueSourceKeyInTransactionAsync(
+        NpgsqlTransaction transaction,
         SourceKeyCandidate candidate,
         CancellationToken cancellationToken)
     {
-        if (await CheckSourceKeyUniquenessAsync(connection, candidate, cancellationToken).ConfigureAwait(false) is
-            { Severity: SeverityError } check)
+        var connection = transaction.Connection!;
+        if (string.IsNullOrWhiteSpace(candidate.Column)
+            || await HasUniqueKeyConstraintAsync(connection, candidate, cancellationToken).ConfigureAwait(false))
+        {
+            return;
+        }
+
+        await using var command = new NpgsqlCommand(RepeatedOrNullKeySql(candidate), connection, transaction);
+        if (await ExecuteSnapshotCommandAsync(command, cancellationToken).ConfigureAwait(false) is true)
         {
             throw new LayerPublishingException(
                 LayerPublishingErrorKind.Validation,
-                BuildPublishValidationFailureMessage(check));
+                BuildPublishValidationFailureMessage(ToKeyCheck(candidate, SourceKeyProof.Repeats)));
         }
     }
 
@@ -112,14 +121,18 @@ internal sealed partial class PostgreSqlLayerPublishingService
         SourceKeyCandidate candidate,
         CancellationToken cancellationToken)
     {
+        await using var command = BoundedScanCommand(RepeatedOrNullKeySql(candidate), transaction);
+        return await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is true;
+    }
+
+    private static string RepeatedOrNullKeySql(SourceKeyCandidate candidate)
+    {
         var source = $"{SqlIdentifier.QuoteIdentifier(candidate.Schema)}.{SqlIdentifier.QuoteIdentifier(candidate.Table)}";
         var key = SqlIdentifier.QuoteIdentifier(candidate.Column!);
-        var sql = $"""
+        return $"""
             SELECT EXISTS (SELECT 1 FROM {source} WHERE {key} IS NULL)
                 OR EXISTS (SELECT 1 FROM {source} GROUP BY {key} HAVING COUNT(*) > 1);
             """;
-        await using var command = BoundedScanCommand(sql, transaction);
-        return await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is true;
     }
 
     private TablePublishValidationCheck ToKeyCheck(SourceKeyCandidate candidate, SourceKeyProof proof)

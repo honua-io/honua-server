@@ -57,6 +57,11 @@ internal static partial class ExceptionMapper
             or Honua.Infrastructure.Progress.DistributedProgressStateUnavailableException
             || IsTransientDatabaseFailure(exception);
 
+    // A source-backed layer only an administrator can fix (its table changed or its data connection is inactive):
+    // request boundaries keep the mapped status and message instead of a generic 500.
+    internal static bool IsLayerSourceRefusal(Exception exception)
+        => exception is SourceSchemaDriftException or DataConnectionInactiveException;
+
     public static ServiceError ToServiceError(Exception exception, bool includeDebugDetails = false)
     {
         var result = Map(exception, includeDebugDetails);
