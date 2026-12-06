@@ -160,7 +160,6 @@ internal sealed partial class HonuaFeatureService
         using var stream = new MemoryStream();
         using (var writer = new BinaryWriter(stream, Encoding.UTF8, leaveOpen: true))
         {
-            writer.Write(layer.Snapshot!.Revision);
             writer.Write(layer.Service.Metadata.Id);
             writer.Write(layer.Publication.Metadata.Id);
             writer.Write(layer.Resource.Metadata.Id);
