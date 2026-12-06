@@ -407,14 +407,7 @@ internal sealed partial class PortalTokenIssuer(
             .. FederatedIdentityClaims(record.Source),
         ];
 
-        if (LayerWriteKeyGrants(record, roles) is { } grants)
-        {
-            claims.AddRange(LayerWriteKeyClaims(record, grants));
-        }
-        else
-        {
-            claims.Add(new Claim("auth_type", AuthTypeClaimValue));
-        }
+        claims.AddRange(AuthenticationTypeClaims(record, roles));
 
         if (!string.IsNullOrWhiteSpace(record.DisplayName))
         {
@@ -445,6 +438,11 @@ internal sealed partial class PortalTokenIssuer(
     }
 
     // A token exchanged from a federated sign-in keeps its provider, so owner checks qualify it like the original bearer.
+    private static IEnumerable<Claim> AuthenticationTypeClaims(PortalTokenRecord record, string[] roles)
+        => LayerWriteKeyGrants(record, roles) is { } grants
+            ? LayerWriteKeyClaims(record, grants)
+            : [new Claim("auth_type", AuthTypeClaimValue)];
+
     // A managed-key token owns what the key owns when presented directly, which is keyed by the key's id.
     private static string Subject(PortalTokenRecord record)
         => record.Source is { Kind: PortalCredentialSourceKind.ManagedApiKey, Reference: { Length: > 0 } keyId }
@@ -462,16 +460,8 @@ internal sealed partial class PortalTokenIssuer(
     // The same authentication type, scope marker and grants the API-key handler gives the key, so every
     // layer-scoped write check treats the token exactly like the key presented directly.
     private static IEnumerable<Claim> LayerWriteKeyClaims(PortalTokenRecord record, string[] grants)
-    {
-        yield return new Claim("auth_type", LayerScopedWriteKey.AuthType);
-        yield return new Claim(LayerScopedWriteKey.ScopeClaimType, LayerScopedWriteKey.AuthType);
-        yield return new Claim("api_key_id", record.Source!.Reference ?? string.Empty);
-        yield return new Claim("api_key_name", record.PrincipalId);
-        foreach (var grant in grants)
-        {
-            yield return new Claim("permission", grant);
-        }
-    }
+        => [.. LayerScopedWriteKey.AuthorityMarkerClaims(),
+            .. LayerScopedWriteKey.KeyClaims(record.Source!.Reference, record.PrincipalId, grants)];
 
     private static IEnumerable<Claim> FederatedIdentityClaims(PortalTokenSourceRecord? source)
     {

@@ -16,6 +16,7 @@ using Honua.Core.Features.Tiles;
 using Honua.Infrastructure.Caching;
 using Honua.Infrastructure.Progress;
 using Honua.Server.Features.Admin.TileOperations;
+using Honua.TestKit.Attributes;
 using Honua.TestKit.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -115,7 +116,7 @@ public sealed class TileOperationProviderRoutingTests
         fallback.ReceivedCalls().Should().BeEmpty();
     }
 
-    [Fact]
+    [UnitTest]
     public async Task Execute_BareLayerIdMatchingAnotherLayersIndex_IsTheStorageLayerId()
     {
         var fallback = Substitute.For<ITileProvider>();

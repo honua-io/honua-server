@@ -28,6 +28,11 @@ internal static class ConsoleAccessEndpoints
     private const int MaxRoleDescriptionLength = 500;
     private const int UserPageSize = 1_000;
 
+    // A stored custom role reaches no authorization decision and no principal can be assigned one, so
+    // authoring is not offered: access is administrator-only, and per-service read and write roles come
+    // from identity-provider groups named in service access policies.
+    private const bool OffersRoleAuthoring = false;
+
     private static readonly ConsoleAccessScope[] Scopes =
     [
         new() { Level = "environment", Label = "Environment", Description = "Environment-wide role assignment." },
@@ -105,10 +110,7 @@ internal static class ConsoleAccessEndpoints
             BuiltInRoleCount = roles.Count(static role => role.IsBuiltIn),
             CustomRoleCount = roles.Count(static role => !role.IsBuiltIn),
             MembersAffected = users.Count(user => user.IsActive && user.Roles.Any(environmentRoleNames.Contains)),
-            // A stored custom role reaches no authorization decision and no principal can be assigned
-            // one, so authoring is not offered: access is administrator-only, and per-service read and
-            // write roles come from identity-provider groups named in service access policies.
-            CanManageRoles = false,
+            CanManageRoles = OffersRoleAuthoring,
         };
 
         return Results.Ok(ApiResponse<ConsoleRbacOverview>.CreateSuccess(overview));
