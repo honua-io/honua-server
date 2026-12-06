@@ -9,6 +9,9 @@ namespace Honua.Db.Postgres.Features.Raster;
 
 internal sealed partial class PostgresRasterStore : ISingleRasterPointSampler
 {
+    // The batch reads the source raster directly. Larger sources use the ordinary point lookup.
+    private const int MaxDirectSampleDimension = 256;
+
     public async Task<RasterPointSamples?> TrySampleSingleRasterAsync(
         int layerId, RasterSampleCoordinates points, CancellationToken cancellationToken = default)
     {
@@ -31,7 +34,8 @@ internal sealed partial class PostgresRasterStore : ISingleRasterPointSampler
                 SELECT r.id, r.raster, ST_ConvexHull(r.raster) AS footprint, abs(ST_ScaleX(r.raster)) AS resolution
                 FROM {_rasterDataTable} r
                 WHERE r.layer_id = @layerId AND r.id = (SELECT min(id) FROM layer_ids HAVING count(*) = 1)
-                  AND ST_SRID(r.raster) = @srid
+                  AND r.srid = @srid
+                  AND r.width <= @maxDimension AND r.height <= @maxDimension
             )
             SELECT p.ordinal, r.id, r.resolution,
                    CASE WHEN ST_Intersects(r.footprint, point.geom) THEN ARRAY(
@@ -44,6 +48,7 @@ internal sealed partial class PostgresRasterStore : ISingleRasterPointSampler
             """;
         AddParameter(command, "@layerId", layerId);
         AddParameter(command, "@srid", points.Srid);
+        AddParameter(command, "@maxDimension", MaxDirectSampleDimension);
         AddParameter(command, "@xs", points.X);
         AddParameter(command, "@ys", points.Y);
         return await ReadUnlessRasterStorageMissingAsync(connection,
