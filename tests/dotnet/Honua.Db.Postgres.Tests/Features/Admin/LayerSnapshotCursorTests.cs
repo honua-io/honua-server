@@ -87,31 +87,13 @@ public sealed class LayerSnapshotCursorTests(PostgresFixture fixture)
             CanonicalGeometry = "NULL::integer",
             AttributesExpression = "jsonb_build_object('id', src.id)"
         };
-        await using var sizeCommand = new NpgsqlCommand(
-            PostgreSqlLayerPublishingService.BuildSourceSizeSql(projection.SourceTable), connection, transaction);
-        sizeCommand.Parameters.AddWithValue("sourceTable", projection.SourceTable);
-        PostgreSqlLayerPublishingService.SnapshotSourceSize size;
-        await using (var sizeReader = await sizeCommand.ExecuteReaderAsync())
-        {
-            (await sizeReader.ReadAsync()).Should().BeTrue();
-            size = new(sizeReader.GetInt64(0), sizeReader.GetInt64(1));
-        }
+        var size = await ReadSourceSizeAsync(transaction, projection.SourceTable);
 
         var planNodes = new List<string>();
         var copied = await PostgreSqlLayerPublishingService.CopySnapshotBlockRangesAsync(
             new PostgreSqlLayerPublishingService.SnapshotBlockCopy(size, batchSize, async (range, token) =>
             {
-                var sql = PostgreSqlLayerPublishingService.BuildSnapshotBlockRangeSql(projection, range.EndBlock is null);
-                await using var command = new NpgsqlCommand("EXPLAIN (ANALYZE, FORMAT JSON) " + sql, connection, transaction);
-                command.Parameters.AddWithValue("layerId", 1);
-                command.Parameters.AddWithValue("firstTid", NpgsqlDbType.Text, $"({range.FirstBlock},0)");
-                if (range.EndBlock is { } endBlock)
-                {
-                    command.Parameters.AddWithValue("endTid", NpgsqlDbType.Text, $"({endBlock},0)");
-                }
-
-                using var plan = JsonDocument.Parse((string)(await command.ExecuteScalarAsync(token))!);
-                var nodes = PlanNodes(plan.RootElement[0].GetProperty("Plan")).ToList();
+                var nodes = await ExplainBlockRangeAsync(transaction, projection, range);
                 planNodes.AddRange(nodes.Select(node => node.GetProperty("Node Type").GetString()!));
                 return (int)nodes.Single(node => node.GetProperty("Node Type").GetString() == "Tid Range Scan")
                     .GetProperty("Actual Rows").GetDouble();
@@ -121,12 +103,47 @@ public sealed class LayerSnapshotCursorTests(PostgresFixture fixture)
         size.Rows.Should().Be(rowCount - rowCount / 7);
         copied.Should().Be(size.Rows);
         planNodes.Should().NotContain(["Seq Scan", "Sort"], "each page reads only its own block range");
-        await using var verify = new NpgsqlCommand(
-            "SELECT count(*), count(DISTINCT attributes->>'id') FROM cursor_target", connection, transaction);
-        await using var result = await verify.ExecuteReaderAsync();
-        (await result.ReadAsync()).Should().BeTrue();
-        result.GetInt64(0).Should().Be(size.Rows);
-        result.GetInt64(1).Should().Be(size.Rows);
+        (await ReadCopiedRowsAsync(transaction)).Should().Be((size.Rows, size.Rows), "every source row is copied exactly once");
+    }
+
+    private static async Task<PostgreSqlLayerPublishingService.SnapshotSourceSize> ReadSourceSizeAsync(
+        NpgsqlTransaction transaction, string sourceTable)
+    {
+        await using var command = new NpgsqlCommand(
+            PostgreSqlLayerPublishingService.BuildSourceSizeSql(sourceTable), transaction.Connection, transaction);
+        command.Parameters.AddWithValue("sourceTable", sourceTable);
+        await using var reader = await command.ExecuteReaderAsync();
+        (await reader.ReadAsync()).Should().BeTrue();
+        return new(reader.GetInt64(0), reader.GetInt64(1));
+    }
+
+    private static async Task<List<JsonElement>> ExplainBlockRangeAsync(
+        NpgsqlTransaction transaction,
+        PostgreSqlLayerPublishingService.SnapshotProjection projection,
+        PostgreSqlLayerPublishingService.SnapshotBlockRange range)
+    {
+        var sql = range.EndBlock is null
+            ? PostgreSqlLayerPublishingService.BuildSnapshotTailRangeSql(projection)
+            : PostgreSqlLayerPublishingService.BuildSnapshotBlockRangeSql(projection);
+        await using var command = new NpgsqlCommand("EXPLAIN (ANALYZE, FORMAT JSON) " + sql, transaction.Connection, transaction);
+        command.Parameters.AddWithValue("layerId", 1);
+        command.Parameters.AddWithValue("firstTid", NpgsqlDbType.Text, $"({range.FirstBlock},0)");
+        if (range.EndBlock is { } endBlock)
+        {
+            command.Parameters.AddWithValue("endTid", NpgsqlDbType.Text, $"({endBlock},0)");
+        }
+
+        using var plan = JsonDocument.Parse((string)(await command.ExecuteScalarAsync())!);
+        return PlanNodes(plan.RootElement[0].GetProperty("Plan")).Select(node => node.Clone()).ToList();
+    }
+
+    private static async Task<(long Rows, long DistinctIds)> ReadCopiedRowsAsync(NpgsqlTransaction transaction)
+    {
+        await using var command = new NpgsqlCommand(
+            "SELECT count(*), count(DISTINCT attributes->>'id') FROM cursor_target", transaction.Connection, transaction);
+        await using var reader = await command.ExecuteReaderAsync();
+        (await reader.ReadAsync()).Should().BeTrue();
+        return (reader.GetInt64(0), reader.GetInt64(1));
     }
 
     [IntegrationTest]

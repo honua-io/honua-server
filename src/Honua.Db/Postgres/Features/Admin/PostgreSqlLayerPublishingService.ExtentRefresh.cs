@@ -92,53 +92,8 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 WHERE {scan.QuotedGeometryColumn} IS NOT NULL{scan.LayerPredicate}
                 GROUP BY 1
             ),
-            outlines AS (
-                SELECT ST_Transform(
-                    ST_Segmentize(
-                        ST_SetSRID(box::geometry, srid),
-                        GREATEST(ST_XMax(box) - ST_XMin(box), ST_YMax(box) - ST_YMin(box)) / {ExtentOutlineSegments}.0),
-                    @targetSrid) AS geom
-                FROM source_boxes
-                WHERE box IS NOT NULL
-                  AND srid <> @targetSrid
-                  AND (ST_XMax(box) > ST_XMin(box) OR ST_YMax(box) > ST_YMin(box))
-            ),
-            outline_windings AS (
-                SELECT
-                    outline.geom,
-                    COALESCE((
-                        SELECT sum(step - 360 * round(step / 360))
-                        FROM (
-                            SELECT ST_X(point.geom) - lag(ST_X(point.geom)) OVER (ORDER BY point.path) AS step
-                            FROM ST_DumpPoints(ST_ExteriorRing(outline.geom)) AS point
-                        ) AS steps
-                    ), 0) AS longitude_turn
-                FROM outlines AS outline
-                WHERE EXISTS (
-                    SELECT 1 FROM spatial_ref_sys
-                    WHERE srid = @targetSrid AND proj4text LIKE '%+proj=longlat%')
-            ),
-            catalog_boxes AS (
-                SELECT ST_SetSRID(box::geometry, @targetSrid) AS geom
-                FROM source_boxes
-                WHERE box IS NOT NULL AND srid = @targetSrid
-                UNION ALL
-                SELECT ST_Transform(ST_SetSRID(box::geometry, srid), @targetSrid)
-                FROM source_boxes
-                WHERE box IS NOT NULL
-                  AND srid <> @targetSrid
-                  AND ST_XMax(box) = ST_XMin(box) AND ST_YMax(box) = ST_YMin(box)
-                UNION ALL
-                SELECT geom FROM outlines
-                UNION ALL
-                SELECT CASE
-                    WHEN ST_YMax(geom) + ST_YMin(geom) > 0
-                        THEN ST_MakeEnvelope(-180, ST_YMin(geom), 180, 90, @targetSrid)
-                    ELSE ST_MakeEnvelope(-180, -90, 180, ST_YMax(geom), @targetSrid)
-                END
-                FROM outline_windings
-                WHERE abs(longitude_turn) > 180
-            )
+            {TransformedOutlinesSql},
+            {CatalogBoxesSql}
             SELECT ST_XMin(extent), ST_YMin(extent), ST_XMax(extent), ST_YMax(extent)
             FROM (
                 SELECT ST_Extent(geom) AS extent
@@ -146,7 +101,59 @@ internal sealed partial class PostgreSqlLayerPublishingService
             ) AS extent_query;
             """;
 
-    private const int ExtentOutlineSegments = 256;
+    // Each box side is split into 256 segments before it is transformed.
+    private const string TransformedOutlinesSql = """
+        outlines AS (
+            SELECT ST_Transform(
+                ST_Segmentize(
+                    ST_SetSRID(box::geometry, srid),
+                    GREATEST(ST_XMax(box) - ST_XMin(box), ST_YMax(box) - ST_YMin(box)) / 256.0),
+                @targetSrid) AS geom
+            FROM source_boxes
+            WHERE box IS NOT NULL
+              AND srid <> @targetSrid
+              AND (ST_XMax(box) > ST_XMin(box) OR ST_YMax(box) > ST_YMin(box))
+        ),
+        outline_windings AS (
+            SELECT
+                outline.geom,
+                COALESCE((
+                    SELECT sum(step - 360 * round(step / 360))
+                    FROM (
+                        SELECT ST_X(point.geom) - lag(ST_X(point.geom)) OVER (ORDER BY point.path) AS step
+                        FROM ST_DumpPoints(ST_ExteriorRing(outline.geom)) AS point
+                    ) AS steps
+                ), 0) AS longitude_turn
+            FROM outlines AS outline
+            WHERE EXISTS (
+                SELECT 1 FROM spatial_ref_sys
+                WHERE srid = @targetSrid AND proj4text LIKE '%+proj=longlat%')
+        )
+        """;
+
+    private const string CatalogBoxesSql = """
+        catalog_boxes AS (
+            SELECT ST_SetSRID(box::geometry, @targetSrid) AS geom
+            FROM source_boxes
+            WHERE box IS NOT NULL AND srid = @targetSrid
+            UNION ALL
+            SELECT ST_Transform(ST_SetSRID(box::geometry, srid), @targetSrid)
+            FROM source_boxes
+            WHERE box IS NOT NULL
+              AND srid <> @targetSrid
+              AND ST_XMax(box) = ST_XMin(box) AND ST_YMax(box) = ST_YMin(box)
+            UNION ALL
+            SELECT geom FROM outlines
+            UNION ALL
+            SELECT CASE
+                WHEN ST_YMax(geom) + ST_YMin(geom) > 0
+                    THEN ST_MakeEnvelope(-180, ST_YMin(geom), 180, 90, @targetSrid)
+                ELSE ST_MakeEnvelope(-180, -90, 180, ST_YMax(geom), @targetSrid)
+            END
+            FROM outline_windings
+            WHERE abs(longitude_turn) > 180
+        )
+        """;
 
     // The extent scan reads every row of the layer, so it is bounded like the snapshot copy rather than
     // by the driver's 30-second default.

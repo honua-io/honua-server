@@ -130,8 +130,8 @@ public sealed class LayerSnapshotBatchTests
             AttributesExpression = "'{}'::jsonb"
         };
 
-        var bounded = PostgreSqlLayerPublishingService.BuildSnapshotBlockRangeSql(projection, lastRange: false);
-        var last = PostgreSqlLayerPublishingService.BuildSnapshotBlockRangeSql(projection, lastRange: true);
+        var bounded = PostgreSqlLayerPublishingService.BuildSnapshotBlockRangeSql(projection);
+        var last = PostgreSqlLayerPublishingService.BuildSnapshotTailRangeSql(projection);
 
         bounded.Should().Contain("src.ctid >= @firstTid::tid AND src.ctid < @endTid::tid");
         last.Should().Contain("src.ctid >= @firstTid::tid").And.NotContain("@endTid");
