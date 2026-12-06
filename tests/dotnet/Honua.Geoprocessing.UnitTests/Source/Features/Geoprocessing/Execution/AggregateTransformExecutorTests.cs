@@ -81,6 +81,47 @@ public sealed class AggregateTransformExecutorTests
     // Helpers
     // -------------------------------------------------------------------------
 
+    [UnitTest]
+    public async Task Build_StdDev_IsSampleStandardDeviationLikeSharedStatistics()
+    {
+        double[] values = [2, 4, 4, 4, 5, 5, 7, 9];
+        var executor = new AggregateTransformExecutor(Options());
+        var input = BuildInputUri([.. values.Select((value, i) => Feature(Point(i, i), ("pop", value)))]);
+
+        var (status, uri) = await RunAsync(
+            executor,
+            AggregateTransformExecutor.HandledProcessId,
+            ("input", input),
+            ("aggregates", "pop:stddev"));
+
+        status.Should().Be(ExecutionJobStatus.Succeeded);
+        var shared = new StatisticsSupport.FieldAccumulator();
+        foreach (var value in values)
+        {
+            shared.Add(value);
+        }
+
+        var stddev = Convert.ToDouble(ReadFeatures(uri!).Single().Attributes.GetOptionalValue("STDDEV_pop"), CultureInfo.InvariantCulture);
+        stddev.Should().BeApproximately(Math.Sqrt(32d / 7d), 1e-12, "the sample (n-1) deviation of these values is sqrt(32/7); the population deviation is 2");
+        stddev.Should().BeApproximately((double)shared.Resolve(StatisticsSupport.StatKind.StdDev)!, 1e-12);
+    }
+
+    [UnitTest]
+    public async Task Build_StdDevOfOneValue_IsNull()
+    {
+        var executor = new AggregateTransformExecutor(Options());
+        var input = BuildInputUri(Feature(Point(0, 0), ("pop", 3d)));
+
+        var (status, uri) = await RunAsync(
+            executor,
+            AggregateTransformExecutor.HandledProcessId,
+            ("input", input),
+            ("aggregates", "pop:stddev"));
+
+        status.Should().Be(ExecutionJobStatus.Succeeded);
+        ReadFeatures(uri!).Single().Attributes.GetOptionalValue("STDDEV_pop").Should().BeNull();
+    }
+
     private static IOptionsMonitor<GeoprocessingExecutorOptions> Options()
     {
         var options = new GeoprocessingExecutorOptions

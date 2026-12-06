@@ -31,6 +31,22 @@ internal static class StatisticsSupport
         CountValues,
     }
 
+    public static double? SampleVariance(long count, double sum, double sumSquares)
+    {
+        if (count < 2)
+        {
+            return null;
+        }
+
+        var mean = sum / count;
+        var variance = (sumSquares - (count * mean * mean)) / (count - 1);
+        // Guard tiny negative from floating-point cancellation.
+        return variance < 0d ? 0d : variance;
+    }
+
+    public static double? SampleStandardDeviation(long count, double sum, double sumSquares)
+        => SampleVariance(count, sum, sumSquares) is { } variance ? Math.Sqrt(variance) : null;
+
     public static List<StatSpec> ParseOutStatistics(string? raw)
     {
         if (string.IsNullOrWhiteSpace(raw))
@@ -356,7 +372,7 @@ internal static class StatisticsSupport
                     return _count > 0 ? _max : null;
                 case StatKind.StdDev:
                     // Sample standard deviation is undefined for n < 2.
-                    return SampleVariance() is { } variance ? Math.Sqrt(variance) : null;
+                    return StatisticsSupport.SampleStandardDeviation(_count, _sum, _sumSquares);
                 case StatKind.Variance:
                     return SampleVariance();
                 case StatKind.CountValues:
@@ -366,17 +382,6 @@ internal static class StatisticsSupport
             }
         }
 
-        private double? SampleVariance()
-        {
-            if (_count < 2)
-            {
-                return null;
-            }
-
-            var mean = _sum / _count;
-            var variance = (_sumSquares - (_count * mean * mean)) / (_count - 1);
-            // Guard tiny negative from floating-point cancellation.
-            return variance < 0d ? 0d : variance;
-        }
+        private double? SampleVariance() => StatisticsSupport.SampleVariance(_count, _sum, _sumSquares);
     }
 }
