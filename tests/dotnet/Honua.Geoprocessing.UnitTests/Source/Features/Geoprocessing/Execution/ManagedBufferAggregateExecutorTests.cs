@@ -77,6 +77,23 @@ public sealed class ManagedBufferAggregateExecutorTests : ManagedExecutorTestBas
     }
 
     [UnitTest]
+    public async Task WithoutSourceCrs_InlineMixedMetreInput_IsRefusedLikeASpilledStream()
+    {
+        const int UtmZone18North = 32618;
+        var mixed = FeatureCollectionArtifact.BuildDataUri(FeatureCollectionArtifact.WriteFeatureCollection(
+            [Feature(PointIn(WebMercator, -8_237_000, 4_970_000)), Feature(PointIn(UtmZone18North, 585_000, 4_511_000))],
+            "source.test"));
+
+        var (status, _) = await RunAsync(
+            new ManagedBufferAggregateExecutor(Options()),
+            ManagedBufferAggregateExecutor.HandledProcessId,
+            ("input", mixed),
+            ("distance", "10"));
+
+        status.Should().Be(ExecutionJobStatus.Failed);
+    }
+
+    [UnitTest]
     public async Task Dissolve_GroupsBuffersByField_AndCarriesCount()
     {
         var executor = new ManagedBufferAggregateExecutor(Options());

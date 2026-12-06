@@ -55,7 +55,14 @@ internal static class BoundedArtifactWriter
             }
 
             json.WriteEndArray();
-            inferredCrs?.Value.Write(json);
+            if (inferredCrs?.Value is { } inferredFrame)
+            {
+                inferredFrame.Write(json);
+                if (inferredFrame.State == "mixed")
+                {
+                    FeatureArtifactFeatureSrids.Write(json, features);
+                }
+            }
 
             json.WriteEndObject();
             json.Flush();

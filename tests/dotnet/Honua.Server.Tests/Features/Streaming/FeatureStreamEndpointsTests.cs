@@ -26,6 +26,7 @@ using Honua.TestKit.Helpers;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
+using Honua.TestKit.Extensions;
 using Honua.TestKit.Infrastructure;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
@@ -1655,18 +1656,17 @@ public sealed partial class FeatureStreamEndpointsTests : IClassFixture<FeatureS
 
         try
         {
-            using var response = await fixture.CreateAdminClient().GetAsync("/api/v1/streaming/features/capabilities");
+            using var response = await fixture.CreateClient().GetAsync("/api/v1/streaming/features/capabilities");
 
             response.StatusCode.Should().Be(HttpStatusCode.OK);
-            using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-            var data = doc.RootElement.GetProperty("data");
-            var layers = data.GetProperty("layers").EnumerateArray().ToList();
-
-            layers.Should().HaveCount(1);
-            layers[0].GetProperty("layerId").GetInt32().Should().Be(ServiceLevelAccessStreamLayerCatalog.OpenLayerId);
-
             var body = await response.Content.ReadAsStringAsync();
+            StreamLayerIds(body).Should().Equal(ServiceLevelAccessStreamLayerCatalog.OpenLayerId);
             body.Should().NotContain("Layer In Restricted Service");
+
+            using var adminResponse = await fixture.CreateAdminClient().GetAsync("/api/v1/streaming/features/capabilities");
+            StreamLayerIds(await adminResponse.Content.ReadAsStringAsync()).Should().Contain(
+                ServiceLevelAccessStreamLayerCatalog.RestrictedServiceLayerId,
+                "a full administrator passes every service role list");
         }
         finally
         {
@@ -1828,6 +1828,7 @@ public sealed partial class FeatureStreamEndpointsTests : IClassFixture<FeatureS
     public async Task Capabilities_OmitsLayersTheCallerCannotAccess()
     {
         var fixture = new WebAppFixture()
+            .WithTestAuthorization()
             .ReplaceService<ILicenseEntitlementService>(new TestLicenseEntitlementService(HonuaEdition.Pro))
             .ReplaceService<IMetadataV2GraphProvider>(MixedAccessStreamLayerCatalog.BuildMetadataProvider());
 
@@ -1835,10 +1836,9 @@ public sealed partial class FeatureStreamEndpointsTests : IClassFixture<FeatureS
 
         try
         {
-            // Even with admin auth (dev bypass), the restricted layer requires
-            // role "restricted-stream-reader" which admin does not hold, so
-            // the capabilities response must filter it out entirely.
-            using var response = await fixture.CreateAdminClient().GetAsync("/api/v1/streaming/features/capabilities");
+            // An anonymous caller lacks role "restricted-stream-reader", so the
+            // capabilities response must filter the restricted layer out entirely.
+            using var response = await fixture.CreateClient().GetAsync("/api/v1/streaming/features/capabilities");
 
             response.StatusCode.Should().Be(HttpStatusCode.OK);
             using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
@@ -1851,6 +1851,10 @@ public sealed partial class FeatureStreamEndpointsTests : IClassFixture<FeatureS
 
             var body = await response.Content.ReadAsStringAsync();
             body.Should().NotContain("Restricted Stream Layer");
+
+            using var adminResponse = await fixture.CreateAdminClient().GetAsync("/api/v1/streaming/features/capabilities");
+            StreamLayerIds(await adminResponse.Content.ReadAsStringAsync()).Should().Contain(
+                MixedAccessStreamLayerCatalog.RestrictedLayerId, "a full administrator passes every layer role list");
         }
         finally
         {
@@ -2435,12 +2439,21 @@ public sealed partial class FeatureStreamEndpointsTests : IClassFixture<FeatureS
                 builder.UseSetting("HONUA_ADMIN_PASSWORD", "test-stream-admin-key");
             });
 
+    private static int[] StreamLayerIds(string capabilitiesBody)
+    {
+        using var document = JsonDocument.Parse(capabilitiesBody);
+        return document.RootElement.GetProperty("data").GetProperty("layers").EnumerateArray()
+            .Select(layer => layer.GetProperty("layerId").GetInt32()).ToArray();
+    }
+
     private static WebAppFixture CreateCommunityFixture()
         => new WebAppFixture()
             .ReplaceService<ILicenseEntitlementService>(new TestLicenseEntitlementService(HonuaEdition.Community));
 
+    // Without the development bypass, an anonymous caller is a real principal without roles.
     private static WebAppFixture CreateServiceLevelAccessFixture()
         => new WebAppFixture()
+            .WithTestAuthorization()
             .ReplaceService<ILicenseEntitlementService>(new TestLicenseEntitlementService(HonuaEdition.Pro))
             .ReplaceService<IMetadataV2GraphProvider>(ServiceLevelAccessStreamLayerCatalog.BuildMetadataProvider());
 
@@ -2477,9 +2490,9 @@ public sealed partial class FeatureStreamEndpointsTests : IClassFixture<FeatureS
         }
     }
 
-    // Two services where service "restricted-svc" has a role-gated access
-    // policy (admin lacks the role under dev auth) and its layer has no
-    // layer-level policy. Used to verify that streaming surfaces evaluate
+    // Two services: "open-svc" is anonymous-readable and "restricted-svc" has a role-gated access
+    // policy while its layer has no layer-level policy. An anonymous caller lacks the role; a full
+    // administrator passes every service role list. Used to verify that streaming surfaces evaluate
     // service-level policies, not just layer-level ones.
     private static class ServiceLevelAccessStreamLayerCatalog
     {
@@ -2493,7 +2506,11 @@ public sealed partial class FeatureStreamEndpointsTests : IClassFixture<FeatureS
                 .AddStorageBinding("binding-stream-open", "res-stream-open", "test.layers.open", storageLayerId: OpenLayerId)
                 .AddResource("res-stream-restricted-service", "Layer In Restricted Service", MetadataV2ObjectType.FeatureDataset)
                 .AddStorageBinding("binding-stream-restricted-service", "res-stream-restricted-service", "test.layers.restricted", storageLayerId: RestrictedServiceLayerId)
-                .AddService("svc-open-stream", "open-svc", protocols: MetadataV2ServiceProtocols.All)
+                .AddService(
+                    "svc-open-stream",
+                    "open-svc",
+                    protocols: MetadataV2ServiceProtocols.All,
+                    accessPolicy: new AccessPolicy { AllowAnonymous = true })
                 .AddService(
                     "svc-restricted-stream",
                     "restricted-svc",
