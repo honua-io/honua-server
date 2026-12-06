@@ -13,6 +13,7 @@ using Honua.Core.Features.Licensing.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
+using Honua.TestKit.Extensions;
 using Honua.TestKit.Helpers;
 using Microsoft.AspNetCore.Hosting;
 using NSubstitute;
@@ -36,7 +37,8 @@ public sealed partial class FeatureStreamEndpointsTests
         await fixture.InitializeAsync();
         try
         {
-            using var response = await fixture.CreateAdminClient().GetAsync("/api/v1/streaming/features/capabilities");
+            // An anonymous caller lacks the restricted service's role, so only the open layer is counted.
+            using var response = await fixture.CreateClient().GetAsync("/api/v1/streaming/features/capabilities");
             response.StatusCode.Should().Be(HttpStatusCode.OK);
             using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
             var data = document.RootElement.GetProperty("data");
@@ -174,6 +176,7 @@ public sealed partial class FeatureStreamEndpointsTests
 
     private WebAppFixture BaselineCapabilityFixture(IFeatureReader reader, int maximumSnapshotFeatures = 5)
         => new WebAppFixture()
+            .WithTestAuthorization()
             .ShareSchemaWith(_fixture)
             .ReplaceService<ILicenseEntitlementService>(new TestLicenseEntitlementService(HonuaEdition.Pro))
             .ReplaceService<IMetadataV2GraphProvider>(ServiceLevelAccessStreamLayerCatalog.BuildMetadataProvider())

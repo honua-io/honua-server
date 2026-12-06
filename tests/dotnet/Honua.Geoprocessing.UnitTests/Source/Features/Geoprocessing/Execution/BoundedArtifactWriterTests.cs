@@ -61,6 +61,21 @@ public sealed class BoundedArtifactWriterTests
     }
 
     [UnitTest]
+    public void Write_MixedFrames_ReadsBackEachFeatureInItsOwnSrid()
+    {
+        var mercator = new Feature(new GeometryFactory(new PrecisionModel(), 3857).CreatePoint(new Coordinate(1, 2)), new AttributesTable());
+        var unlabelled = new Feature(new Point(3, 4), new AttributesTable());
+        var utm = new Feature(new GeometryFactory(new PrecisionModel(), 32618).CreatePoint(new Coordinate(5, 6)), new AttributesTable());
+        var bytes = BoundedArtifactWriter.WriteFeatureCollection([mercator, unlabelled, utm], "proof", 4096, CancellationToken.None);
+
+        using var json = JsonDocument.Parse(bytes);
+        json.RootElement.GetProperty("honua:spatialReference").GetProperty("state").GetString().Should().Be("mixed");
+        FeatureCollectionArtifact.TryParseJson(Encoding.UTF8.GetString(bytes), out var parsed, out _).Should().BeTrue();
+        parsed.Select(feature => feature.Geometry.SRID).Should().Equal(3857, 0, 32618);
+        parsed.Should().AllSatisfy(feature => feature.Attributes.GetNames().Should().BeEmpty());
+    }
+
+    [UnitTest]
     public void Write_OversizedAttribute_StopsBeforeAccessingAnotherFeature()
     {
         var large = new Feature(new Point(1, 2), new AttributesTable { { "text", new string('界', 100_000) } });
