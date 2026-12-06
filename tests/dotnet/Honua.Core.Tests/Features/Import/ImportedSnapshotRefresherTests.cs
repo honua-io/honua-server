@@ -70,6 +70,43 @@ public sealed class ImportedSnapshotRefresherTests
         await caches.DidNotReceiveWithAnyArgs().InvalidateEditedStorageLayerAsync(default, default);
     }
 
+    [UnitTest]
+    public async Task RefreshAsync_SecondLayerFails_InvalidatesTheCommittedLayerAndReportsTheImportAsFailed()
+    {
+        var publishing = Substitute.For<ILayerPublishingService>();
+        var failure = SnapshotRefreshIncompleteException.ForFailures([Refreshed(41)], [new TimeoutException("budget")]);
+        publishing.RefreshMaterializedFeaturesForSourceTableAsync("Host=db", "public", "imported_parcels", Arg.Any<CancellationToken>())
+            .ThrowsAsync(failure);
+        var caches = Substitute.For<IEditedLayerCacheInvalidator>();
+        var reported = new List<Exception>();
+        await using var services = ServicesWith(publishing, caches);
+
+        var result = await ImportedSnapshotRefresher.RefreshAsync(new(services, reported.Add), Replaced, CancellationToken.None);
+
+        Assert.False(result.Success);
+        Assert.Equal(ImportFailureCodes.PublishedLayerNotRefreshed, result.ErrorCode);
+        Assert.Same(failure, Assert.Single(reported));
+        await caches.Received(1).InvalidateEditedStorageLayerAsync(41, Arg.Any<CancellationToken>());
+        await caches.ReceivedWithAnyArgs(1).InvalidateEditedStorageLayerAsync(default, default);
+    }
+
+    [UnitTest]
+    public async Task RefreshAsync_CacheInvalidationFails_ReportsTheImportAsFailed()
+    {
+        var publishing = Substitute.For<ILayerPublishingService>();
+        publishing.RefreshMaterializedFeaturesForSourceTableAsync("Host=db", "public", "imported_parcels", Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult<IReadOnlyList<MaterializedFeatureRefreshResult>>([Refreshed(41)]));
+        var caches = Substitute.For<IEditedLayerCacheInvalidator>();
+        caches.InvalidateEditedStorageLayerAsync(41, Arg.Any<CancellationToken>()).ThrowsAsync(new InvalidOperationException("cdn down"));
+        var reported = new List<Exception>();
+        await using var services = ServicesWith(publishing, caches);
+
+        var result = await ImportedSnapshotRefresher.RefreshAsync(new(services, reported.Add), Replaced, CancellationToken.None);
+
+        Assert.False(result.Success);
+        Assert.IsType<InvalidOperationException>(Assert.Single(reported));
+    }
+
     private static MaterializedFeatureRefreshResult Refreshed(int storageLayerId) => new()
     {
         StorageLayerId = storageLayerId,

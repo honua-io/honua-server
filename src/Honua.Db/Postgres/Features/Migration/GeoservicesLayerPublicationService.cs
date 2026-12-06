@@ -4,6 +4,8 @@
 using System.Text.Json;
 using Honua.Core.Features.Admin.Abstractions;
 using Honua.Core.Features.Admin.Domain;
+using Honua.Core.Features.Caching.Abstractions;
+using Honua.Core.Features.FileImport.Services;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Migration.Abstractions;
@@ -24,6 +26,7 @@ internal sealed partial class GeoservicesLayerPublicationService
     private readonly ILayerStyleCatalog? _styleCatalog;
     private readonly ILayerReconciliationService? _reconciliationService;
     private readonly IMetadataV2GraphWriteBaseReader? _metadataWriteBaseReader;
+    private readonly IEditedLayerCacheInvalidator? _cacheInvalidator;
     private readonly ILogger<GeoservicesLayerPublicationService> _logger;
 
     public GeoservicesLayerPublicationService(
@@ -32,13 +35,15 @@ internal sealed partial class GeoservicesLayerPublicationService
         IGeoServicesStyleConverter? styleConverter = null,
         ILayerStyleCatalog? styleCatalog = null,
         ILayerReconciliationService? reconciliationService = null,
-        IMetadataV2GraphStore? metadataGraphStore = null)
+        IMetadataV2GraphStore? metadataGraphStore = null,
+        IEditedLayerCacheInvalidator? cacheInvalidator = null)
     {
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _layerPublishingService = layerPublishingService;
         _styleConverter = styleConverter;
         _styleCatalog = styleCatalog;
         _reconciliationService = reconciliationService;
+        _cacheInvalidator = cacheInvalidator;
         // The catalog-reconciliation read-back needs the genuinely-persisted current
         // graph (where AutoPublish materialized res-layer-{layerId}), never the V1-catalog compat
         // synthesis. The Postgres store implements this seam; a non-implementing test double leaves
@@ -188,11 +193,7 @@ internal sealed partial class GeoservicesLayerPublicationService
                 // Field metadata is rewritten first: the snapshot only projects columns already
                 // recorded on the layer. Returning the summary also lets attachment copy and
                 // reconciliation continue.
-                await _layerPublishingService.RefreshMaterializedFeaturesForSourceTableAsync(
-                        connectionString,
-                        targetSchema,
-                        request.TableName,
-                        cancellationToken)
+                await RefreshReplacedTableAsync(new(connectionString, targetSchema, request.TableName), cancellationToken)
                     .ConfigureAwait(false);
 
                 var existingLayer = rewritten;
@@ -248,6 +249,29 @@ internal sealed partial class GeoservicesLayerPublicationService
             warnings.Add("AutoPublish was requested, but publishing did not complete.");
             return null;
         }
+    }
+
+    private sealed record ReplacedTable(string ConnectionString, string Schema, string Table);
+
+    // Every Layer whose rows were committed is purged, including those committed before a later Layer failed.
+    private async Task RefreshReplacedTableAsync(ReplacedTable replaced, CancellationToken cancellationToken)
+    {
+        IReadOnlyList<MaterializedFeatureRefreshResult> refreshed;
+        try
+        {
+            refreshed = await _layerPublishingService!.RefreshMaterializedFeaturesForSourceTableAsync(
+                    replaced.ConnectionString, replaced.Schema, replaced.Table, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (SnapshotRefreshIncompleteException partial)
+        {
+            await ImportedSnapshotRefresher.InvalidateRefreshedLayersAsync(_cacheInvalidator, partial.Committed, cancellationToken)
+                .ConfigureAwait(false);
+            throw;
+        }
+
+        await ImportedSnapshotRefresher.InvalidateRefreshedLayersAsync(_cacheInvalidator, refreshed, cancellationToken)
+            .ConfigureAwait(false);
     }
 
     private static string PublicationFailureReason(GeoservicesImportRequest request, Exception exception, string fallback)
