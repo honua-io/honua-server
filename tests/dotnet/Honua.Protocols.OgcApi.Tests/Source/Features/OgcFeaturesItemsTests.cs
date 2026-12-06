@@ -2,13 +2,16 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Net;
+using System.Net.Http.Headers;
 using System.Text.Json;
 using FluentAssertions;
+using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Honua.Core.Features.Licensing.Domain;
 using Honua.TestKit.Helpers;
+using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Protocols.Ogc.Api.Features;
 
@@ -58,6 +61,36 @@ public class OgcFeaturesItemsTests : IClassFixture<OgcFeaturesItemsTestsFixture>
     public OgcFeaturesItemsTests(OgcFeaturesItemsTestsFixture fixture)
     {
         _fixture = fixture.App;
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.GetById)]
+    [Endpoint("GET /ogc/features/collections/{collectionId}/items/{featureId}")]
+    public async Task GetItem_NativeNumericId_LoadsFeatureOnce()
+    {
+        var reads = 0;
+        await using var fixture = new WebAppFixture().WithTestLicense(HonuaEdition.Pro)
+            .DecorateFeatureReaders(inner =>
+            {
+                var reader = Substitute.For<IFeatureReader>();
+                reader.GetAsync(Arg.Any<int>(), Arg.Any<long>(), Arg.Any<CancellationToken>())
+                    .Returns(call =>
+                    {
+                        Interlocked.Increment(ref reads);
+                        return inner.GetAsync(call.ArgAt<int>(0), call.ArgAt<long>(1), call.ArgAt<CancellationToken>(2));
+                    });
+                return reader;
+            });
+        await fixture.InitializeAsync();
+
+        using var request = new HttpRequestMessage(HttpMethod.Get, $"/ogc/features/collections/{TestLayerId}/items/1?f=json");
+        request.Headers.CacheControl = new CacheControlHeaderValue { NoCache = true };
+        using var response = await fixture.Client.SendAsync(request);
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        response.Headers.ETag.Should().NotBeNull();
+        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        json.RootElement.GetProperty("id").GetInt64().Should().Be(1);
+        reads.Should().Be(1, "the native response reuses the authorized feature");
     }
 
     [IntegrationTest]
