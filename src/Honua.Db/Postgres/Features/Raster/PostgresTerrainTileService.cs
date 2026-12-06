@@ -218,9 +218,17 @@ internal sealed partial class PostgresTerrainTileService : ITerrainTileService
     // Samples band 1 of every requested raster at the grid points it covers. Each raster reads only
     // the native blocks around its own reprojected sample points, so no sampled pixel is missed.
     private string SampleCtes(SampleGrid grid)
-    {
-        string Keys(string alias) => string.Join(", ", grid.KeyColumns.Select(key => $"{alias}.{key}"));
-        return $"""
+        => $"""
+            {CoveredPointCtes(grid)},
+            {WindowedSampleCtes(grid)}
+            """;
+
+    private static string SampleKeys(SampleGrid grid, string alias)
+        => string.Join(", ", grid.KeyColumns.Select(key => $"{alias}.{key}"));
+
+    // The requested rasters, and each grid point placed in every raster whose hull covers it.
+    private string CoveredPointCtes(SampleGrid grid)
+        => $"""
             sources AS MATERIALIZED (
                 SELECT r.id,
                        r.created_at,
@@ -233,14 +241,18 @@ internal sealed partial class PostgresTerrainTileService : ITerrainTileService
                   AND r.id = ANY(@rasterIds)
             ),
             covered AS MATERIALIZED (
-                SELECT {Keys("sampled")}, sampled.id, sampled.geom
+                SELECT {SampleKeys(grid, "sampled")}, sampled.id, sampled.geom
                 FROM (
-                    SELECT {Keys("p")}, r.id, r.hull, {grid.RasterPoint} AS geom
+                    SELECT {SampleKeys(grid, "p")}, r.id, r.hull, {grid.RasterPoint} AS geom
                     FROM {grid.PointsCte} p
                     JOIN sources r ON TRUE
                 ) AS sampled
                 WHERE ST_Intersects(sampled.hull, sampled.geom)
-            ),
+            )
+            """;
+
+    private string WindowedSampleCtes(SampleGrid grid)
+        => $"""
             sample_bounds AS MATERIALIZED (
                 SELECT c.id, ST_Envelope(ST_Collect(c.geom)) AS geom
                 FROM covered c
@@ -255,7 +267,7 @@ internal sealed partial class PostgresTerrainTileService : ITerrainTileService
                 JOIN sample_bounds sample_extent ON sample_extent.id = r.id
             ),
             samples AS MATERIALIZED (
-                SELECT {Keys("c")},
+                SELECT {SampleKeys(grid, "c")},
                        w.id,
                        w.created_at,
                        w.effective_acquisition,
@@ -264,7 +276,6 @@ internal sealed partial class PostgresTerrainTileService : ITerrainTileService
                 JOIN windows w ON w.id = c.id
             )
             """;
-    }
 
     private async Task<bool> PopulateTerrainRgbAsync(
         TerrainTileRequest request,

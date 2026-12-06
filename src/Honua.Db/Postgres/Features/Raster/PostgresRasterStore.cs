@@ -3730,24 +3730,8 @@ internal sealed partial class PostgresRasterStore : IRasterStore
         CancellationToken cancellationToken = default)
     {
         await using var connection = await _connectionProvider.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-
-        // Base = the source raster clipped to the AOI envelope. A renderingRule (stretch/colormap)
-        // is then layered on top so statistics describe the rendered pixels inside the AOI.
-        var renderExtraParams = new List<(string Name, object Value)>();
-        var baseExpr = BuildAoiClipExpression(AoiSourcePixels, clipSrid);
-        var rasterExpr = rendering is { HasRendering: true } rule
-            ? await BuildRenderedStatsExpressionAsync(
-                rule, baseExpr, "rd.raster",
-                stretch => ResolveStretchBoundsAsync(stretch, layerId, rasterId, null, cancellationToken),
-                renderExtraParams, cancellationToken).ConfigureAwait(false)
-            : baseExpr;
-
-        var rastCte = $"""
-            SELECT {rasterExpr} AS rast
-            FROM {_rasterDataTable} rd,
-                 LATERAL (SELECT {AoiPixels(clipSrid)} AS pixels) AS aoi_source
-            WHERE rd.layer_id = @layerId AND rd.id = @rasterId
-            """;
+        var (rastCte, renderExtraParams) = await BuildSingleRasterAoiCteAsync(
+            new SingleRasterAoiCteRequest(layerId, rasterId, clipSrid, rendering), cancellationToken).ConfigureAwait(false);
         return await ComputeClippedStatisticsAsync(
             connection,
             rastCte,
@@ -3760,6 +3744,32 @@ internal sealed partial class PostgresRasterStore : IRasterStore
                 AddRenderingParameters(command, renderExtraParams);
             },
             cancellationToken).ConfigureAwait(false);
+    }
+
+    private sealed record SingleRasterAoiCteRequest(int LayerId, long RasterId, int? ClipSrid, RasterIdentifyRendering? Rendering);
+
+    // The source raster clipped to the AOI, with any renderingRule (stretch/colormap) layered on top
+    // so statistics describe the rendered pixels inside the AOI.
+    private async Task<(string RastCte, List<(string Name, object Value)> RenderExtraParams)> BuildSingleRasterAoiCteAsync(
+        SingleRasterAoiCteRequest request,
+        CancellationToken cancellationToken)
+    {
+        var renderExtraParams = new List<(string Name, object Value)>();
+        var baseExpr = BuildAoiClipExpression(AoiSourcePixels, request.ClipSrid);
+        var rasterExpr = request.Rendering is { HasRendering: true } rule
+            ? await BuildRenderedStatsExpressionAsync(
+                rule, baseExpr, "rd.raster",
+                stretch => ResolveStretchBoundsAsync(stretch, request.LayerId, request.RasterId, null, cancellationToken),
+                renderExtraParams, cancellationToken).ConfigureAwait(false)
+            : baseExpr;
+
+        var rastCte = $"""
+            SELECT {rasterExpr} AS rast
+            FROM {_rasterDataTable} rd,
+                 LATERAL (SELECT {AoiPixels(request.ClipSrid)} AS pixels) AS aoi_source
+            WHERE rd.layer_id = @layerId AND rd.id = @rasterId
+            """;
+        return (rastCte, renderExtraParams);
     }
 
     public async Task<RasterStatistics[]> GetClippedMosaicStatisticsAsync(
@@ -3817,22 +3827,8 @@ internal sealed partial class PostgresRasterStore : IRasterStore
         CancellationToken cancellationToken = default)
     {
         await using var connection = await _connectionProvider.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-
-        var renderExtraParams = new List<(string Name, object Value)>();
-        var baseExpr = BuildAoiClipExpression(AoiSourcePixels, clipSrid);
-        var rasterExpr = rendering is { HasRendering: true } rule
-            ? await BuildRenderedStatsExpressionAsync(
-                rule, baseExpr, "rd.raster",
-                stretch => ResolveStretchBoundsAsync(stretch, layerId, rasterId, null, cancellationToken),
-                renderExtraParams, cancellationToken).ConfigureAwait(false)
-            : baseExpr;
-
-        var rastCte = $"""
-            SELECT {rasterExpr} AS rast
-            FROM {_rasterDataTable} rd,
-                 LATERAL (SELECT {AoiPixels(clipSrid)} AS pixels) AS aoi_source
-            WHERE rd.layer_id = @layerId AND rd.id = @rasterId
-            """;
+        var (rastCte, renderExtraParams) = await BuildSingleRasterAoiCteAsync(
+            new SingleRasterAoiCteRequest(layerId, rasterId, clipSrid, rendering), cancellationToken).ConfigureAwait(false);
         return await ComputeClippedHistogramsAsync(
             connection,
             rastCte,

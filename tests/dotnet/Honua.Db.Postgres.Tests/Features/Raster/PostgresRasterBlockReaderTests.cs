@@ -2,7 +2,6 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using FluentAssertions;
-using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.Domain;
 using Honua.Db.Postgres.Features.Raster;
@@ -11,135 +10,82 @@ using Honua.TestKit.Attributes;
 using Microsoft.Extensions.Logging.Abstractions;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.IO;
-using NSubstitute;
+using static Honua.Db.Postgres.Tests.Features.Raster.RasterBlockCopies;
 
 namespace Honua.Db.Postgres.Tests.Features.Raster;
 
-// Every raster is stored twice. The tiled copy keeps the 256x256 blocks the write trigger makes.
-// The whole copy holds one native block, the whole raster, with an extent that meets every window,
-// so a reader given it sees exactly the raster it read before block storage. Each reader must
-// return byte-identical results for both copies.
 [Collection("Database")]
 public sealed class PostgresRasterBlockReaderTests(PostgresFixture fixture)
 {
-    private const int TiledLayer = 9081;
-    private const int WholeLayer = 9082;
-    private const int ZonesLayer = 9083;
-    private const string Checker = "((x * 7 + y * 13) % 256)";
-    private const string Diagonal = "((x * 3 + y * 5) % 251)";
-
-    // 1024 x 1024 cells of 80 m from the EPSG:3857 origin: sixteen native blocks of 20 480 m.
-    private static readonly RasterSpec Single = new("single", new RasterGrid(1024, 1024, 0, 0, 80), Checker);
-
-    // West and East share their north edge and overlap in x 0..20 480.
-    private static readonly RasterSpec West = new("west", new RasterGrid(512, 512, -20480, 0, 80), Diagonal);
-    private static readonly RasterSpec East = new("east", new RasterGrid(512, 512, 0, 0, 80), Checker);
-
-    // A finer grid on another origin sets the mosaic reference grid.
-    private static readonly RasterSpec Fine = new("fine", new RasterGrid(200, 200, 30020, -30010, 40), Checker);
-
-    private static readonly RasterMosaicOrdering[] Orderings =
-        [RasterMosaicOrdering.Northwest, RasterMosaicOrdering.AcquisitionNewest];
+    private readonly RasterBlockCopies _copies = new(fixture);
 
     [IntegrationTest]
-    public async Task WholeCopy_ReadsTheSourceRaster()
-    {
-        var schemaName = await CreateSchemaAsync();
-        try
-        {
-            var rasters = await StoreAsync(schemaName, [Single]);
-
-            await using var connection = await fixture.GetConnectionAsync(schemaName);
-            await using var command = connection.CreateCommand();
-            command.CommandText = $"""
-                SELECT bool_and(ST_AsBinary({new RasterBlockSql(schemaName).All("rd")}) = ST_AsBinary(rd.raster))
-                FROM raster_data rd
-                WHERE rd.id = ANY(@ids)
-                """;
-            command.Parameters.AddWithValue("ids", new[] { rasters.Tiled[0], rasters.Whole[0] });
-            ((bool)(await command.ExecuteScalarAsync())!).Should().BeTrue();
-        }
-        finally
-        {
-            await fixture.DropSchemaAsync(schemaName);
-        }
-    }
+    public Task WholeCopy_ReadsTheSourceRaster()
+        => _copies.WithCopiesAsync([SingleRaster], async copies =>
+            (await _copies.WholeCopyEqualsSourceAsync(copies)).Should().BeTrue());
 
     [IntegrationTest]
-    public async Task ClippedStatisticsAndHistograms_MatchTheWholeRaster()
-    {
-        var schemaName = await CreateSchemaAsync();
-        try
+    public Task ClippedStatisticsAndHistograms_MatchTheWholeRaster()
+        => _copies.WithCopiesAsync([SingleRaster], async copies =>
         {
-            var rasters = await StoreAsync(schemaName, [Single]);
-            var store = CreateStore(schemaName);
-
+            var store = _copies.CreateStore(copies.SchemaName);
             foreach (var aoi in Aois())
             {
-                var tiledStatistics = await store.GetClippedStatisticsAsync(TiledLayer, rasters.Tiled[0], aoi.Wkb, aoi.Srid);
-                var wholeStatistics = await store.GetClippedStatisticsAsync(WholeLayer, rasters.Whole[0], aoi.Wkb, aoi.Srid);
+                var tiledStatistics = await store.GetClippedStatisticsAsync(TiledLayer, copies.Tiled[0], aoi.Wkb, aoi.Srid);
+                var wholeStatistics = await store.GetClippedStatisticsAsync(WholeLayer, copies.Whole[0], aoi.Wkb, aoi.Srid);
                 tiledStatistics.Should().BeEquivalentTo(wholeStatistics, options => options.WithStrictOrdering(), aoi.Name);
 
-                var tiledHistograms = await store.GetClippedHistogramsAsync(TiledLayer, rasters.Tiled[0], aoi.Wkb, aoi.Srid);
-                var wholeHistograms = await store.GetClippedHistogramsAsync(WholeLayer, rasters.Whole[0], aoi.Wkb, aoi.Srid);
+                var tiledHistograms = await store.GetClippedHistogramsAsync(TiledLayer, copies.Tiled[0], aoi.Wkb, aoi.Srid);
+                var wholeHistograms = await store.GetClippedHistogramsAsync(WholeLayer, copies.Whole[0], aoi.Wkb, aoi.Srid);
                 tiledHistograms.Should().BeEquivalentTo(wholeHistograms, options => options.WithStrictOrdering(), aoi.Name);
+            }
+        });
 
+    [IntegrationTest]
+    public Task ClippedExport_MatchesTheWholeRaster()
+        => _copies.WithCopiesAsync([SingleRaster], async copies =>
+        {
+            var store = _copies.CreateStore(copies.SchemaName);
+            foreach (var aoi in Aois())
+            {
                 var query = new RasterQuery
                 {
                     OutputFormat = RasterFormat.TIFF,
                     ClipRegion = new RasterClipRegion { Geometry = aoi.Wkb, Srid = aoi.Srid }
                 };
-                var tiledExport = await store.ExportImageAsync(TiledLayer, rasters.Tiled[0], query);
+                var tiledExport = await store.ExportImageAsync(TiledLayer, copies.Tiled[0], query);
                 if (aoi.Name == "outside")
                 {
                     tiledExport.Data.Should().BeEmpty("a clip that misses the raster reads no blocks");
                     continue;
                 }
 
-                var wholeExport = await store.ExportImageAsync(WholeLayer, rasters.Whole[0], query);
+                var wholeExport = await store.ExportImageAsync(WholeLayer, copies.Whole[0], query);
                 tiledExport.Data.Should().Equal(wholeExport.Data, aoi.Name);
             }
-        }
-        finally
-        {
-            await fixture.DropSchemaAsync(schemaName);
-        }
-    }
+        });
 
     [IntegrationTest]
-    public async Task ZonalStatistics_MatchTheWholeRaster()
-    {
-        var schemaName = await CreateSchemaAsync();
-        try
+    public Task ZonalStatistics_MatchTheWholeRaster()
+        => _copies.WithCopiesAsync([SingleRaster], async copies =>
         {
-            var rasters = await StoreAsync(schemaName, [Single]);
-            await InsertZonesAsync(schemaName, Aois());
-            var store = CreateStore(schemaName);
+            await _copies.InsertZonesAsync(copies.SchemaName, Aois());
+            var store = _copies.CreateStore(copies.SchemaName);
             string[] statistics = ["count", "sum", "mean", "min", "max", "stddev"];
 
-            var tiled = await store.ComputeZonalStatisticsAsync(TiledLayer, rasters.Tiled[0], ZonesLayer, 1, statistics);
-            var whole = await store.ComputeZonalStatisticsAsync(WholeLayer, rasters.Whole[0], ZonesLayer, 1, statistics);
+            var tiled = await store.ComputeZonalStatisticsAsync(TiledLayer, copies.Tiled[0], ZonesLayer, 1, statistics);
+            var whole = await store.ComputeZonalStatisticsAsync(WholeLayer, copies.Whole[0], ZonesLayer, 1, statistics);
 
             tiled.Should().HaveCount(Aois().Length);
             tiled.Should().BeEquivalentTo(whole, options => options.WithStrictOrdering());
-        }
-        finally
-        {
-            await fixture.DropSchemaAsync(schemaName);
-        }
-    }
+        });
 
     [IntegrationTest]
-    public async Task MapRender_MatchesTheWholeRaster()
-    {
-        var schemaName = await CreateSchemaAsync();
-        try
+    public Task MapRender_MatchesTheWholeRaster()
+        => _copies.WithCopiesAsync([SingleRaster], async copies =>
         {
-            await StoreAsync(schemaName, [Single]);
             var renderer = new PostgresRasterMapRenderer(
-                new PostgresRasterMapRendererTests.FixtureConnectionProvider(fixture.DataSource),
-                NullLogger<PostgresRasterMapRenderer>.Instance,
-                schemaName);
+                _copies.ConnectionProvider(), NullLogger<PostgresRasterMapRenderer>.Instance, copies.SchemaName);
             MapRenderRequest[] requests =
             [
                 new() { BoundingBox = [15000, -45000, 52000, -12000], Width = 120, Height = 100, Crs = 3857, BoundingBoxCrs = 3857, Format = RasterFormat.TIFF },
@@ -156,26 +102,18 @@ public sealed class PostgresRasterBlockReaderTests(PostgresFixture fixture)
                 tiled.Data.Should().Equal(whole.Data, $"bbox {string.Join(',', request.BoundingBox)} reads the blocks it meets");
                 tiled.Extent.Should().Be(whole.Extent);
             }
-        }
-        finally
-        {
-            await fixture.DropSchemaAsync(schemaName);
-        }
-    }
+        });
 
     [IntegrationTest]
-    public async Task TerrainTiles_MatchTheWholeRaster()
-    {
-        var schemaName = await CreateSchemaAsync();
-        try
+    public Task TerrainTiles_MatchTheWholeRaster()
+        => _copies.WithCopiesAsync([SingleRaster], async copies =>
         {
-            await StoreAsync(schemaName, [Single]);
             var terrain = new PostgresTerrainTileService(
-                new PostgresRasterMapRendererTests.FixtureConnectionProvider(fixture.DataSource),
+                _copies.ConnectionProvider(),
                 SupportedCrsRegistry(),
-                CreateStore(schemaName),
+                _copies.CreateStore(copies.SchemaName),
                 NullLogger<PostgresTerrainTileService>.Instance,
-                schemaName);
+                copies.SchemaName);
 
             foreach (var (x, y) in new[] { (2050, 2050), (2049, 2052), (2056, 2049) })
             {
@@ -194,32 +132,24 @@ public sealed class PostgresRasterBlockReaderTests(PostgresFixture fixture)
                 tiled.IsAllNoData.Should().BeFalse();
                 tiled.Elevations.Should().Equal(whole.Elevations, $"geographic grid 10/{x}/{y}");
             }
-        }
-        finally
-        {
-            await fixture.DropSchemaAsync(schemaName);
-        }
-    }
+        });
 
     [IntegrationTest]
     public async Task ElevationProfiles_MatchTheWholeRasters()
     {
-        await AssertProfilesMatchAsync([Single], new LineString([new Coordinate(0.05, -0.05), new Coordinate(0.6, -0.4)]));
-        await AssertProfilesMatchAsync([West, East], new LineString([new Coordinate(-0.15, -0.02), new Coordinate(0.35, -0.33)]));
+        await AssertProfilesMatchAsync([SingleRaster], new LineString([new Coordinate(0.05, -0.05), new Coordinate(0.6, -0.4)]));
+        await AssertProfilesMatchAsync([WestRaster, EastRaster], new LineString([new Coordinate(-0.15, -0.02), new Coordinate(0.35, -0.33)]));
     }
 
-    private async Task AssertProfilesMatchAsync(RasterSpec[] rasters, LineString line)
-    {
-        var schemaName = await CreateSchemaAsync();
-        try
+    private Task AssertProfilesMatchAsync(RasterSpec[] rasters, LineString line)
+        => _copies.WithCopiesAsync(rasters, async copies =>
         {
-            await StoreAsync(schemaName, rasters);
             var elevation = new PostgresElevationService(
-                new PostgresRasterMapRendererTests.FixtureConnectionProvider(fixture.DataSource),
+                _copies.ConnectionProvider(),
                 SupportedCrsRegistry(),
-                CreateStore(schemaName),
+                _copies.CreateStore(copies.SchemaName),
                 NullLogger<PostgresElevationService>.Instance,
-                schemaName);
+                copies.SchemaName);
             var lineWkb = new WKBWriter().Write(line);
             var options = new ProfileSamplingOptions { SampleCount = 300, DefaultSampleCount = 100, MaxSampleCount = 1000 };
 
@@ -231,248 +161,5 @@ public sealed class PostgresRasterBlockReaderTests(PostgresFixture fixture)
                 tiled.IsAllNoData.Should().BeFalse();
                 tiled.Samples.Should().Equal(whole.Samples, $"{mergeStrategy} over {rasters.Length} rasters");
             }
-        }
-        finally
-        {
-            await fixture.DropSchemaAsync(schemaName);
-        }
-    }
-
-    [IntegrationTest]
-    public async Task ClippedMosaicExportAndStatistics_MatchWholeRasters()
-    {
-        var schemaName = await CreateSchemaAsync();
-        try
-        {
-            var rasters = await StoreAsync(schemaName, [Fine, West, East]);
-            var store = CreateStore(schemaName);
-            foreach (var aoi in Aois())
-            {
-                // Clipping every source raster away used to fail inside PostGIS; it is now an empty result.
-                var meetsMosaic = aoi.Name is "triangle" or "straddle" or "geographic";
-                foreach (var mosaic in MosaicCases().Where(_ => meetsMosaic))
-                {
-                    foreach (var coverClipExtent in new[] { false, true })
-                    {
-                        var query = new RasterQuery
-                        {
-                            OutputFormat = RasterFormat.TIFF,
-                            ClipRegion = new RasterClipRegion { Geometry = aoi.Wkb, Srid = aoi.Srid },
-                            CoverClipExtent = coverClipExtent,
-                            OutputWidth = coverClipExtent ? 96 : null,
-                            OutputHeight = coverClipExtent ? 80 : null
-                        };
-                        var because = $"{aoi.Name} {mosaic} cover={coverClipExtent}";
-                        var whole = await ExportOrErrorAsync(() => store.ExportMosaicAsync(WholeLayer, rasters.Whole, mosaic.MergeStrategy, query, mosaic.Ordering));
-                        var tiled = await ExportOrErrorAsync(() => store.ExportMosaicAsync(TiledLayer, rasters.Tiled, mosaic.MergeStrategy, query, mosaic.Ordering));
-
-                        tiled.Should().Be(whole, because);
-                    }
-                }
-
-                if (!meetsMosaic)
-                {
-                    var empty = await store.ExportMosaicAsync(
-                        TiledLayer, rasters.Tiled, RasterMergeStrategy.Newest,
-                        new RasterQuery { OutputFormat = RasterFormat.TIFF, ClipRegion = new RasterClipRegion { Geometry = aoi.Wkb, Srid = aoi.Srid } });
-                    empty.Data.Should().BeEmpty(aoi.Name);
-                    (await store.GetClippedMosaicStatisticsAsync(TiledLayer, rasters.Tiled, RasterMergeStrategy.Newest, aoi.Wkb, aoi.Srid))
-                        .Should().BeEmpty(aoi.Name);
-                    continue;
-                }
-
-                var tiledStatistics = await store.GetClippedMosaicStatisticsAsync(
-                    TiledLayer, rasters.Tiled, RasterMergeStrategy.Newest, aoi.Wkb, aoi.Srid);
-                var wholeStatistics = await store.GetClippedMosaicStatisticsAsync(
-                    WholeLayer, rasters.Whole, RasterMergeStrategy.Newest, aoi.Wkb, aoi.Srid);
-                tiledStatistics.Should().BeEquivalentTo(wholeStatistics, options => options.WithStrictOrdering(), aoi.Name);
-
-                var tiledVectors = await store.ReadClippedBandVectorsAsync(
-                    TiledLayer, rasters.Tiled, RasterMergeStrategy.Newest, aoi.Wkb, aoi.Srid, bands: null, maxPixels: 4_000_000);
-                var wholeVectors = await store.ReadClippedBandVectorsAsync(
-                    WholeLayer, rasters.Whole, RasterMergeStrategy.Newest, aoi.Wkb, aoi.Srid, bands: null, maxPixels: 4_000_000);
-                tiledVectors.Should().BeEquivalentTo(wholeVectors, aoi.Name);
-            }
-        }
-        finally
-        {
-            await fixture.DropSchemaAsync(schemaName);
-        }
-    }
-
-    // An export's bytes, or the database error it raised, so a failing case names itself.
-    private static async Task<string> ExportOrErrorAsync(Func<Task<RasterResult>> export)
-    {
-        try
-        {
-            return Convert.ToHexString((await export()).Data);
-        }
-        catch (Npgsql.PostgresException exception)
-        {
-            return $"error {exception.SqlState}: {exception.MessageText}";
-        }
-    }
-
-    private sealed record RasterGrid(int Width, int Height, double UpperLeftX, double UpperLeftY, double CellSize);
-
-    private sealed record RasterSpec(string Name, RasterGrid Grid, string Values);
-
-    private sealed record Aoi(string Name, byte[] Wkb, int Srid);
-
-    private sealed record MosaicCase(RasterMergeStrategy MergeStrategy, RasterMosaicOrdering Ordering);
-
-    private sealed record StoredRasters(long[] Tiled, long[] Whole);
-
-    private static IEnumerable<MosaicCase> MosaicCases()
-        => Orderings.Select(static ordering => new MosaicCase(RasterMergeStrategy.Newest, ordering))
-            .Append(new MosaicCase(RasterMergeStrategy.Oldest, RasterMosaicOrdering.Northwest))
-            .Append(new MosaicCase(RasterMergeStrategy.Max, RasterMosaicOrdering.AcquisitionNewest));
-
-    // Areas crossing block edges, one in another CRS, one past the raster edge, one far outside it.
-    private static Aoi[] Aois()
-    {
-        var factory = new GeometryFactory();
-        var writer = new WKBWriter();
-        Polygon Ring(params (double X, double Y)[] points)
-            => factory.CreatePolygon(points.Append(points[0]).Select(static p => new Coordinate(p.X, p.Y)).ToArray());
-
-        return
-        [
-            new("triangle", writer.Write(Ring((3000, -2000), (45000, -18000), (16000, -47000))), 3857),
-            new("straddle", writer.Write(Ring((-12000, -5000), (14000, -5000), (14000, -36000), (-12000, -36000))), 3857),
-            new("geographic", writer.Write(Ring((0.12, -0.08), (0.31, -0.08), (0.31, -0.27), (0.12, -0.27))), 4326),
-            new("past-edge", writer.Write(Ring((70000, -70000), (95000, -70000), (95000, -95000), (70000, -95000))), 3857),
-            new("outside", writer.Write(Ring((500000, -500000), (510000, -500000), (510000, -510000))), 3857),
-        ];
-    }
-
-    private static ICrsRegistry SupportedCrsRegistry()
-    {
-        var registry = Substitute.For<ICrsRegistry>();
-        registry.IsSridSupportedAsync(Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns(true);
-        return registry;
-    }
-
-    private PostgresRasterStore CreateStore(string schemaName)
-        => new(
-            new PostgresRasterMapRendererTests.FixtureConnectionProvider(fixture.DataSource),
-            NullLogger<PostgresRasterStore>.Instance,
-            FixtureBypassDatabaseSchemaGuard.Instance,
-            schemaName);
-
-    private async Task<string> CreateSchemaAsync()
-    {
-        var schemaName = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresRasterBlockReaderTests));
-        await fixture.CreateRasterDataTableAsync(schemaName);
-        await fixture.ExecuteAsync(
-            """
-            CREATE TABLE raster_statistics (
-                id BIGSERIAL PRIMARY KEY,
-                raster_data_id BIGINT NOT NULL,
-                band_number INTEGER NOT NULL,
-                min_value DOUBLE PRECISION,
-                max_value DOUBLE PRECISION,
-                mean_value DOUBLE PRECISION,
-                std_dev DOUBLE PRECISION,
-                valid_pixel_count BIGINT,
-                nodata_pixel_count BIGINT,
-                computed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-                CONSTRAINT raster_statistics_unique_band UNIQUE (raster_data_id, band_number)
-            );
-            CREATE TABLE features (
-                objectid BIGSERIAL PRIMARY KEY,
-                layer_id INTEGER NOT NULL,
-                geometry geometry
-            );
-            """,
-            schemaName);
-        await CoreMigrationTestFixture.ApplyRasterLayerStatisticsAsync(fixture, schemaName);
-        return schemaName;
-    }
-
-    // Stores each raster in the tiled layer, then again in the whole layer, keeping one
-    // acquisition order so mosaic ordering and its id tiebreak agree between the copies.
-    private async Task<StoredRasters> StoreAsync(string schemaName, RasterSpec[] rasters)
-    {
-        var tiled = new long[rasters.Length];
-        var whole = new long[rasters.Length];
-        for (var i = 0; i < rasters.Length; i++)
-        {
-            tiled[i] = await InsertRasterAsync(schemaName, new RasterRow(TiledLayer, rasters[i], i));
-        }
-
-        for (var i = 0; i < rasters.Length; i++)
-        {
-            whole[i] = await InsertRasterAsync(schemaName, new RasterRow(WholeLayer, rasters[i], i));
-            await StoreAsOneBlockAsync(schemaName, whole[i]);
-        }
-
-        return new StoredRasters(tiled, whole);
-    }
-
-    private sealed record RasterRow(int LayerId, RasterSpec Raster, int AcquisitionDay);
-
-    private async Task<long> InsertRasterAsync(string schemaName, RasterRow row)
-    {
-        var grid = row.Raster.Grid;
-        await using var connection = await fixture.GetConnectionAsync(schemaName);
-        await using var command = connection.CreateCommand();
-        command.CommandText = $"""
-            INSERT INTO raster_data (layer_id, name, raster, acquisition_date, created_at)
-            SELECT @layerId, @name,
-                   ST_SetValues(
-                       ST_AddBand(ST_MakeEmptyRaster(@width, @height, @upperLeftX, @upperLeftY, @cell, -@cell, 0, 0, 3857),
-                                  '8BUI'::text, 0, NULL),
-                       1, 1, 1, cells.grid),
-                   @acquired, @acquired
-            FROM (
-                SELECT array_agg(grid_row.cells ORDER BY grid_row.y) AS grid
-                FROM (
-                    SELECT y, array_agg(({row.Raster.Values})::double precision ORDER BY x) AS cells
-                    FROM generate_series(1, @height) AS y, generate_series(1, @width) AS x
-                    GROUP BY y
-                ) AS grid_row
-            ) AS cells
-            RETURNING id
-            """;
-        command.Parameters.AddWithValue("layerId", row.LayerId);
-        command.Parameters.AddWithValue("name", row.Raster.Name);
-        command.Parameters.AddWithValue("width", grid.Width);
-        command.Parameters.AddWithValue("height", grid.Height);
-        command.Parameters.AddWithValue("upperLeftX", grid.UpperLeftX);
-        command.Parameters.AddWithValue("upperLeftY", grid.UpperLeftY);
-        command.Parameters.AddWithValue("cell", grid.CellSize);
-        command.Parameters.AddWithValue("acquired", new DateTime(2024, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddDays(row.AcquisitionDay));
-        return (long)(await command.ExecuteScalarAsync())!;
-    }
-
-    private async Task StoreAsOneBlockAsync(string schemaName, long rasterId)
-    {
-        await using var connection = await fixture.GetConnectionAsync(schemaName);
-        await using var command = connection.CreateCommand();
-        command.CommandText = """
-            DELETE FROM raster_blocks WHERE raster_data_id = @rasterId;
-            INSERT INTO raster_blocks (raster_data_id, overview_factor, rast, extent, band_nodata)
-            SELECT rd.id, 1, rd.raster, ST_MakeEnvelope(-1e15, -1e15, 1e15, 1e15),
-                   ARRAY(SELECT ST_BandNoDataValue(rd.raster, band) FROM generate_series(1, ST_NumBands(rd.raster)) AS band ORDER BY band)
-            FROM raster_data rd
-            WHERE rd.id = @rasterId;
-            """;
-        command.Parameters.AddWithValue("rasterId", rasterId);
-        await command.ExecuteNonQueryAsync();
-    }
-
-    private async Task InsertZonesAsync(string schemaName, Aoi[] zones)
-    {
-        await using var connection = await fixture.GetConnectionAsync(schemaName);
-        foreach (var zone in zones)
-        {
-            await using var command = connection.CreateCommand();
-            command.CommandText = "INSERT INTO features (layer_id, geometry) VALUES (@layerId, ST_GeomFromWKB(@wkb, @srid))";
-            command.Parameters.AddWithValue("layerId", ZonesLayer);
-            command.Parameters.AddWithValue("wkb", zone.Wkb);
-            command.Parameters.AddWithValue("srid", zone.Srid);
-            await command.ExecuteNonQueryAsync();
-        }
-    }
+        });
 }

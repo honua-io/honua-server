@@ -9,6 +9,8 @@ namespace Honua.Db.Postgres.Features.Raster;
 
 internal readonly record struct MapRenderTables(string RasterData, RasterBlockSql Blocks);
 
+internal readonly record struct MapClipPlan(RasterBlockSql Blocks, bool HasBbox, int? BboxSrid, int? EffectiveOutputSrid);
+
 internal readonly record struct MapRenderSql(
     string CommandText,
     IReadOnlyList<(string Name, object Value)> Parameters,
@@ -37,7 +39,8 @@ internal static class PostgresRasterMapSqlBuilder
             ("@height", request.Height)
         };
 
-        var filter = BuildClipAndProjectionExpressions(tables.Blocks, request, (hasBbox, bboxSrid, effectiveOutputSrid), parameters);
+        var filter = BuildClipAndProjectionExpressions(
+            new MapClipPlan(tables.Blocks, hasBbox, bboxSrid, effectiveOutputSrid), request, parameters);
         var timeAndWindowCtes = BuildTimeAndWindowCtes(request, filter, parameters);
         var outputCtes = hasBbox
             ? BuildFramedOutputCtes(bboxSrid, effectiveOutputSrid)
@@ -83,19 +86,18 @@ internal static class PostgresRasterMapSqlBuilder
 
     // The window CTEs read the rows of `filtered`: each raster's header and the blocks it needs.
     private static (string SelectionPredicate, string RasterExpr) BuildClipAndProjectionExpressions(
-        RasterBlockSql blocks,
+        MapClipPlan spatial,
         MapRenderRequest request,
-        (bool HasBbox, int? BboxSrid, int? EffectiveOutputSrid) spatial,
         List<(string Name, object Value)> parameters)
     {
-        var rasterExpr = blocks.All("filtered");
+        var rasterExpr = spatial.Blocks.All("filtered");
         var selectionPredicate = string.Empty;
 
         if (spatial.HasBbox)
         {
-            var expandedBboxExpr = BboxGeometry(spatial.BboxSrid, "filtered.raster", expanded: true);
-            rasterExpr = $"ST_Clip({blocks.NativeWindow("filtered", expandedBboxExpr)}, {expandedBboxExpr})";
-            selectionPredicate = $" AND ST_Intersects(ST_ConvexHull(raster), {BboxGeometry(spatial.BboxSrid, "raster", expanded: false)})";
+            var expandedBboxExpr = ExpandedByOneCell(BboxGeometry(spatial.BboxSrid, "filtered.raster"), "filtered.raster");
+            rasterExpr = $"ST_Clip({spatial.Blocks.NativeWindow("filtered", expandedBboxExpr)}, {expandedBboxExpr})";
+            selectionPredicate = $" AND ST_Intersects(ST_ConvexHull(raster), {BboxGeometry(spatial.BboxSrid, "raster")})";
             AppendBboxParameters(request.BoundingBox, spatial.BboxSrid, parameters);
         }
 
@@ -112,16 +114,14 @@ internal static class PostgresRasterMapSqlBuilder
         return (selectionPredicate, rasterExpr);
     }
 
-    // The bbox in the raster's CRS, expanded by one cell so edge cells reach the frame.
-    private static string BboxGeometry(int? bboxSrid, string raster, bool expanded)
-    {
-        var bbox = bboxSrid is > 0
+    private static string BboxGeometry(int? bboxSrid, string raster)
+        => bboxSrid is > 0
             ? $"ST_Transform(ST_MakeEnvelope(@bboxMinX, @bboxMinY, @bboxMaxX, @bboxMaxY, @bboxSrid), ST_SRID({raster}))"
             : $"ST_MakeEnvelope(@bboxMinX, @bboxMinY, @bboxMaxX, @bboxMaxY, ST_SRID({raster}))";
-        return expanded
-            ? $"ST_Expand({bbox}, abs(ST_ScaleX({raster})) + abs(ST_SkewX({raster})), abs(ST_ScaleY({raster})) + abs(ST_SkewY({raster})))"
-            : bbox;
-    }
+
+    // Edge cells only partly inside the bbox still reach the frame.
+    private static string ExpandedByOneCell(string geometry, string raster)
+        => $"ST_Expand({geometry}, abs(ST_ScaleX({raster})) + abs(ST_SkewX({raster})), abs(ST_ScaleY({raster})) + abs(ST_SkewY({raster})))";
 
     private static void AppendBboxParameters(
         double[] bbox,
