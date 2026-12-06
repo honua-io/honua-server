@@ -81,16 +81,38 @@ public sealed class FeatureServerDeleteFeaturesBatchTests : IAsyncLifetime
         (await CountFeaturesAsync(ids)).Should().Be(MatchingFeatures);
     }
 
-    private async Task<HttpResponseMessage> PostDeleteByWhereAsync(IReadOnlyList<long> ids)
+    [IntegrationTest]
+    [Operation(Operations.Delete)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/deleteFeatures")]
+    public async Task DeleteFeatures_BatchedWhereWithIdempotencyKey_RefusesAndDeletesNothing()
+    {
+        var ids = await InsertFeaturesAsync(MatchingFeatures);
+
+        using var response = await PostDeleteByWhereAsync(ids, idempotencyKey: "batched-delete");
+
+        (await response.Content.ReadAsStringAsync()).Should().Contain("Idempotency-Key is not supported");
+        (await CountFeaturesAsync(ids)).Should().Be(MatchingFeatures);
+    }
+
+    private async Task<HttpResponseMessage> PostDeleteByWhereAsync(IReadOnlyList<long> ids, string? idempotencyKey = null)
     {
         using var form = new FormUrlEncodedContent(new[]
         {
             new KeyValuePair<string, string>("where", $"objectid IN ({string.Join(",", ids.Select(id => id.ToString(CultureInfo.InvariantCulture)))})"),
             new KeyValuePair<string, string>("f", "json"),
         });
-        return await _fixture.Client.PostAsync(
-            $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/{WebAppFixture.TestLayerId}/deleteFeatures",
-            form);
+        using var request = new HttpRequestMessage(
+            HttpMethod.Post,
+            $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/{WebAppFixture.TestLayerId}/deleteFeatures")
+        {
+            Content = form,
+        };
+        if (idempotencyKey is not null)
+        {
+            request.Headers.Add("Idempotency-Key", idempotencyKey);
+        }
+
+        return await _fixture.Client.SendAsync(request);
     }
 
     private async Task<long[]> InsertFeaturesAsync(int count)
