@@ -12,6 +12,7 @@ using Honua.ControlPlane;
 using Honua.Core.Features.Infrastructure.Crs;
 using Honua.Core.Features.Shared.Models;
 using Honua.TestKit.Attributes;
+using Honua.TestKit.Helpers;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using NetTopologySuite.Features;
@@ -49,6 +50,27 @@ public sealed class ManagedBufferAggregateExecutorTests : ManagedExecutorTestBas
         status.Should().Be(ExecutionJobStatus.Succeeded);
         ReadFeatures(uri!).Should().ContainSingle().Subject.Geometry.EnvelopeInternal.Width
             .Should().BeApproximately(2 * 152.4 / MetersPerDegreeAtEquator, 1e-5);
+    }
+
+    [UnitTest]
+    public async Task WithoutSourceCrs_LabelledWebMercatorInput_BuffersFeetOnTheGround()
+    {
+        var center = GeodesicTestOracle.LonLatToWebMercator(-122, 45);
+
+        var (status, uri) = await RunAsync(
+            new ManagedBufferAggregateExecutor(Options()),
+            ManagedBufferAggregateExecutor.HandledProcessId,
+            ("input", InCrs(WebMercator, Feature(PointIn(WebMercator, center.X, center.Y)))),
+            ("distance", "500"),
+            ("unit", "feet"));
+
+        status.Should().Be(ExecutionJobStatus.Succeeded);
+        FeatureCollectionArtifact.TryParseDataUri(uri, out var labelled, out _).Should().BeTrue();
+        var buffered = labelled.Should().ContainSingle().Subject.Geometry;
+        buffered.SRID.Should().Be(WebMercator);
+        buffered.Coordinates
+            .Select(coordinate => GeodesicTestOracle.VincentyMeters((-122, 45), GeodesicTestOracle.WebMercatorToLonLat(coordinate.X, coordinate.Y)))
+            .Should().OnlyContain(radius => Math.Abs(radius - 152.4) <= 1.524, "500 ft is 152.4 m on the ground, not 152.4 Mercator units");
     }
 
     [UnitTest]
