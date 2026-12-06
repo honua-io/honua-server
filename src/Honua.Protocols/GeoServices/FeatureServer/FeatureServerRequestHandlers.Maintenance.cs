@@ -790,7 +790,7 @@ internal static partial class FeatureServerEndpoints
             // With no header, suppress header reads so the batches do not independently re-read it.
             var batchKey = calculateIdempotencyKey is null
                 ? new ApplyEditsIdempotencyChoice(null)
-                : new ApplyEditsIdempotencyChoice(DeriveCalculateBatchKey(calculateIdempotencyKey, batchIndex));
+                : new ApplyEditsIdempotencyChoice(DeriveBatchIdempotencyKey(calculateIdempotencyKey, batchIndex));
             var batchResult = await editsHandler.HandleApplyEditsAsync(
                 serviceId,
                 layerId,
@@ -848,7 +848,7 @@ internal static partial class FeatureServerEndpoints
                 contentType: "application/json");
     }
 
-    private static string DeriveCalculateBatchKey(string header, int batchIndex)
+    private static string DeriveBatchIdempotencyKey(string header, int batchIndex)
     {
         var suffix = ":batch" + batchIndex.ToString(CultureInfo.InvariantCulture);
         var combined = header + suffix;

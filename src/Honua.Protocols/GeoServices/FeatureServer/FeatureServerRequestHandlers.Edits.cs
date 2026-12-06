@@ -256,6 +256,7 @@ internal static partial class FeatureServerEndpoints
             return resolveResult.Error;
         }
 
+        var deletesFromFilter = resolveResult.Ids != null;
         if (resolveResult.Ids != null)
         {
             // A filter that selects no rows is still a well-formed request, so it returns an empty
@@ -288,11 +289,9 @@ internal static partial class FeatureServerEndpoints
         ApplyStandaloneEditDefaults(request);
 
         return await ExecuteDeleteRequestAsync(
-            serviceId,
-            layerId,
             context,
-            limitsOptions.Value.Edits,
-            request);
+            new DeleteFeaturesCall(serviceId, layerId, request, limitsOptions.Value.Edits),
+            deletesFromFilter);
     }
 
     private static Dictionary<string, StringValues> MergeDeleteFilterValues(
@@ -457,12 +456,11 @@ internal static partial class FeatureServerEndpoints
     }
 
     private static async Task<IResult> ExecuteDeleteRequestAsync(
-        string serviceId,
-        int layerId,
         HttpContext context,
-        Honua.Core.Configuration.EditLimits editLimits,
-        ApplyEditsRequest request)
+        DeleteFeaturesCall call,
+        bool deletesFromFilter)
     {
+        var request = call.Request;
         if (!TryValidateOutputFormat(request.F, JsonOnlyFormats, out var normalizedFormat, out var formatError))
         {
             return StandardErrorHelpers.CreateBadRequest(context,
@@ -482,13 +480,18 @@ internal static partial class FeatureServerEndpoints
         // absent/DEFAULT keeps the byte-identical non-versioned path; a named version is Pro-gated
         // and Postgres-only.
 
-        var editsHandler = ResolveEditsHandler(context);
         var cancellationToken = GetTimeoutAwareCancellationToken(context);
+        if (deletesFromFilter && request.Deletes!.Length > DeleteBatchSize(call.EditLimits))
+        {
+            return StampEditMoment(context, request, await DeleteInSharedBatchesAsync(context, call, cancellationToken).ConfigureAwait(false));
+        }
+
+        var editsHandler = ResolveEditsHandler(context);
         var result = await editsHandler.HandleApplyEditsAsync(
-            serviceId,
-            layerId,
+            call.ServiceId,
+            call.LayerId,
             request,
-            editLimits,
+            call.EditLimits,
             cancellationToken: cancellationToken);
         return StampEditMoment(context, request, result);
     }
