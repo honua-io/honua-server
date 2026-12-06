@@ -254,7 +254,7 @@ internal sealed class AgentToolCallApprovalMapper : IOperationApprovalRequestMap
             Plan = new OperationProposalPlan
             {
                 Summary = McpApprovedToolCall.Describe(payload.ToolName, payload.Arguments),
-                Diff = [$"tool: {payload.ToolName}", $"arguments: {payload.Arguments}"],
+                Diff = [$"tool: {payload.ToolName}", $"arguments: {McpApprovedToolCall.PreviewArguments(payload.Arguments)}"],
                 RiskLevel = ProposalRiskLevel.Medium,
                 ExecutionPayload = serialized,
             },

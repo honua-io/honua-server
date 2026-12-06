@@ -48,9 +48,9 @@
          heavier NTS-IO codecs; only the small thread-static WkbReaderCache
          and envelope reader are carved into Hosting. -->
     <PackageReference Include="NetTopologySuite" />
-    <!-- BouncyCastle.Cryptography is required by the carved Licensing sub-area
-         (BouncyCastleEd25519Verifier + FileBackedLicenseService signature
-         verification). -->
+    <!-- BouncyCastle.Cryptography is required by the carved Signing and Licensing
+         sub-areas (MlDsa65, MlDsaLicenseSignatureVerifier, and FileBackedLicenseService
+         signature verification). -->
     <PackageReference Include="BouncyCastle.Cryptography" />
     <!-- Grpc.AspNetCore brings Grpc.Core.Api transitively for LicenseGate's
          RpcException factory (carved Licensing sub-area). Mirrors Server. -->

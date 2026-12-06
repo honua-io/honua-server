@@ -192,6 +192,9 @@ public sealed partial class PublishServiceToolTests
         content.GetProperty("requiresApproval").GetBoolean().Should().BeTrue();
         content.GetProperty("approvalLane").GetString().Should().Be("operator-gate");
         content.GetProperty("message").GetString().Should().Be("Publishing requires operator approval on this tier.");
+        content.GetProperty("proposalUri").GetString().Should().Be("honua://proposals/proposal-pending");
+        content.GetProperty("nextStep").GetString().Should()
+            .Contain("honua://proposals/proposal-pending").And.Contain("Succeeded").And.Contain("resourceIds");
     }
 
     [UnitTest]

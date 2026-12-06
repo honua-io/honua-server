@@ -70,6 +70,27 @@ public sealed class ComplianceEncryptionView
 
     [JsonPropertyName("lastRotationAt")]
     public DateTimeOffset? LastRotationAt { get; init; }
+
+    [JsonPropertyName("postQuantum")]
+    public CompliancePostQuantumView? PostQuantum { get; init; }
+}
+
+public sealed class CompliancePostQuantumView
+{
+    [JsonPropertyName("signingAlgorithms")]
+    public required IReadOnlyList<string> SigningAlgorithms { get; init; }
+
+    [JsonPropertyName("signingSurfaces")]
+    public required IReadOnlyList<string> SigningSurfaces { get; init; }
+
+    [JsonPropertyName("nativeMlDsaSupported")]
+    public required bool NativeMlDsaSupported { get; init; }
+
+    [JsonPropertyName("nativeMlKemSupported")]
+    public required bool NativeMlKemSupported { get; init; }
+
+    [JsonPropertyName("hybridTlsPosture")]
+    public required string HybridTlsPosture { get; init; }
 }
 
 public sealed class ComplianceResidencyView

@@ -42,6 +42,18 @@ public sealed class ComplianceEncryptionOptions
     };
 
     public bool FipsModeAttested { get; set; }
+
+    public bool HybridTlsAttested { get; set; }
+
+    public List<string> PostQuantumSigningAlgorithms { get; set; } = new()
+    {
+        "ml-dsa-65",
+    };
+
+    public List<string> PostQuantumSigningSurfaces { get; set; } = new()
+    {
+        "licensing",
+    };
 }
 
 public sealed class ComplianceDependencyOverrides
