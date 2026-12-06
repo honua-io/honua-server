@@ -403,11 +403,10 @@ internal sealed partial class PortalTokenIssuer(
         [
             new(ClaimTypes.Name, record.PrincipalId),
             new(ClaimTypes.NameIdentifier, Subject(record)),
+            .. AuthenticationTypeClaims(record, roles),
             new(BindingClaimType, record.ClientType.ToString()),
             .. FederatedIdentityClaims(record.Source),
         ];
-
-        claims.AddRange(AuthenticationTypeClaims(record, roles));
 
         if (!string.IsNullOrWhiteSpace(record.DisplayName))
         {
@@ -437,7 +436,6 @@ internal sealed partial class PortalTokenIssuer(
         return new ClaimsPrincipal(identity);
     }
 
-    // A token exchanged from a federated sign-in keeps its provider, so owner checks qualify it like the original bearer.
     private static IEnumerable<Claim> AuthenticationTypeClaims(PortalTokenRecord record, string[] roles)
         => LayerWriteKeyGrants(record, roles) is { } grants
             ? LayerWriteKeyClaims(record, grants)
@@ -463,6 +461,7 @@ internal sealed partial class PortalTokenIssuer(
         => [.. LayerScopedWriteKey.AuthorityMarkerClaims(),
             .. LayerScopedWriteKey.KeyClaims(record.Source!.Reference, record.PrincipalId, grants)];
 
+    // A token exchanged from a federated sign-in keeps its provider, so owner checks qualify it like the original bearer.
     private static IEnumerable<Claim> FederatedIdentityClaims(PortalTokenSourceRecord? source)
     {
         if (source is not { Kind: PortalCredentialSourceKind.FederatedToken, Reference: { } reference })
