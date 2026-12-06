@@ -248,7 +248,6 @@ internal static partial class MapServerEndpoints
                     {
                         SpatialReferenceSrid = resource.ReadSrid() ?? SpatialReference.WGS84.Wkid,
                         OutputSrid = 4326,
-                        // One probe row past the cap tells a complete layer from a truncated one.
                         Limit = maxFeaturesPerLayer + 1,
                         SqlFilter = sqlFilter
                     };
@@ -269,7 +268,6 @@ internal static partial class MapServerEndpoints
                         {
                             return CreateLayerTooLargeError(context, renderLayer.Name, maxFeaturesPerLayer);
                         }
-
                         totalFeatureCount += queryResult.Items.Length;
 
                         foreach (var feature in queryResult.Items)
@@ -288,7 +286,6 @@ internal static partial class MapServerEndpoints
                         {
                             return CreateLayerTooLargeError(context, renderLayer.Name, maxFeaturesPerLayer);
                         }
-
                         totalFeatureCount += queryResult.Items.Length;
 
                         foreach (var feature in queryResult.Items)
@@ -537,6 +534,7 @@ internal static partial class MapServerEndpoints
         return (renderLayers.ToArray(), null);
     }
 
+    // generateKml reads one row past the per-layer cap, so a layer over it is refused rather than truncated.
     private static IResult CreateLayerTooLargeError(HttpContext context, string layerName, int maxFeaturesPerLayer)
         => StandardErrorHelpers.CreateBadRequest(context, string.Create(CultureInfo.InvariantCulture,
             $"Layer '{layerName}' has more than {maxFeaturesPerLayer} features, the generateKml limit per layer. Narrow it with layerDefs or time."));

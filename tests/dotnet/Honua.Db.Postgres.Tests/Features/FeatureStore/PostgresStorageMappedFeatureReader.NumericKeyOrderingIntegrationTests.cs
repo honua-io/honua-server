@@ -19,7 +19,7 @@ public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsInte
     {
         var reader = await CreatePopulationDocumentReaderAsync();
 
-        var page = await reader.QueryPageAsync(1, DistinctPopulationQuery(ascending: true));
+        var page = await reader.QueryPageAsync(1, DistinctPopulationQuery(new OrderByClause("population")));
 
         ReadPopulations(page.Items).Should().Equal(2L, 10L, 100L);
     }
@@ -30,7 +30,7 @@ public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsInte
     {
         var reader = await CreatePopulationDocumentReaderAsync();
 
-        var page = await reader.QueryPageAsync(1, DistinctPopulationQuery(ascending: false) with { Limit = 1 });
+        var page = await reader.QueryPageAsync(1, DistinctPopulationQuery(new OrderByClause("population", false)) with { Limit = 1 });
 
         ReadPopulations(page.Items).Should().Equal(100L);
     }
@@ -85,11 +85,11 @@ public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsInte
         rows.Select(static row => Convert.ToInt64(row["row_count"], CultureInfo.InvariantCulture)).Should().Equal(2L, 2L);
     }
 
-    private static FeatureQuery DistinctPopulationQuery(bool ascending) => new()
+    private static FeatureQuery DistinctPopulationQuery(OrderByClause order) => new()
     {
         Distinct = true,
         OutFields = ["population"],
-        OrderBy = [new OrderByClause("population", ascending)],
+        OrderBy = [order],
     };
 
     private static IEnumerable<long> ReadPopulations(IEnumerable<Feature> features)

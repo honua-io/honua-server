@@ -1049,12 +1049,12 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             return column;
         }
 
-        var numeric = BuildLenientNumericExpression(column);
+        // Decimal keys stay text: the statistics reader would turn a numeric key into a double and merge distinct values.
         return TryResolveFieldType(fieldName) switch
         {
-            MetadataV2FieldType.Integer or MetadataV2FieldType.BigInteger => $"({numeric})::bigint",
-            MetadataV2FieldType.Double or MetadataV2FieldType.Float => $"({numeric})::double precision",
-            _ => numeric,
+            MetadataV2FieldType.Integer or MetadataV2FieldType.BigInteger => $"({BuildLenientNumericExpression(column)})::bigint",
+            MetadataV2FieldType.Double or MetadataV2FieldType.Float => $"({BuildLenientNumericExpression(column)})::double precision",
+            _ => column,
         };
     }
 
