@@ -107,7 +107,7 @@ public sealed partial class LayerPublishingIntegrationTests
             var payload = await refresh.Content.ReadAsStringAsync();
             refresh.StatusCode.Should().Be(HttpStatusCode.BadRequest, payload);
             payload.Should().Contain("primary-key-unique").And.Contain("'id' repeats");
-            (await GetSnapshotAttributeNamesAsync(layer.StorageLayerId)).Should().NotBeEmpty();
+            (await CountSnapshotRowsAsync(layer.StorageLayerId)).Should().Be(2);
         }
         finally
         {
@@ -220,4 +220,13 @@ public sealed partial class LayerPublishingIntegrationTests
         Fields = shape.Fields,
         Enabled = true
     };
+
+    private async Task<long> CountSnapshotRowsAsync(int layerId)
+    {
+        await using var connection = await _fixture.Postgres.GetConnectionAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT count(*) FROM features WHERE layer_id = @layerId;";
+        command.Parameters.AddWithValue("layerId", layerId);
+        return (long)(await command.ExecuteScalarAsync())!;
+    }
 }

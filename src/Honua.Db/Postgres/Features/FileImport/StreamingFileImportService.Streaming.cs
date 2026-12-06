@@ -55,7 +55,7 @@ internal sealed partial class StreamingFileImportService
         ImportedDatasetSpatialMetadata.SessionLock? replaceLock = null;
         var dataCommitted = false;
         var appendUsesStaging = false;
-        var createdLiveTarget = false;
+        CreatedTarget? createdTarget = null;
         try
         {
             replaceLock = await ImportedDatasetSpatialMetadata.AcquireImportSessionLockAsync(
@@ -77,7 +77,9 @@ internal sealed partial class StreamingFileImportService
             var requestedDatumSelection = target.RequestedDatumSelection;
             var loadTableName = target.LoadTableName;
             var hadExistingTarget = target.HadExistingTarget;
-            createdLiveTarget = !hadExistingTarget && !loadMode.SwapsInWholeTable();
+            createdTarget = !hadExistingTarget && !loadMode.SwapsInWholeTable()
+                ? new CreatedTarget(targetSchema, allowedTableName, target.LiveIdentity!.Value)
+                : null;
             appendUsesStaging = target.AppendUsesStaging;
             var directGuard = loadMode.SwapsInWholeTable() || appendUsesStaging
                 ? null
@@ -356,10 +358,10 @@ internal sealed partial class StreamingFileImportService
                     dataCommitted = true;
                 }
 
-                var discardsCreatedTarget = createdLiveTarget && totalImported == 0;
+                var discardsCreatedTarget = createdTarget is not null && totalImported == 0;
                 if (discardsCreatedTarget)
                 {
-                    await DiscardCreatedTargetAsync(connection, (targetSchema, allowedTableName), CancellationToken.None);
+                    await DiscardCreatedTargetAfterFailureAsync(connection, createdTarget!);
                 }
 
                 var completionWarningsBuilder = new List<string>(warnings.Length + 2);
@@ -494,10 +496,10 @@ internal sealed partial class StreamingFileImportService
                 var targetChange = dataCommitted ? await TargetAfterLoadAsync(connection, target.Change, (targetSchema, allowedTableName)) : target.Change;
                 return (totalImported, totalFailed, repairTally.Repaired, completionWarnings, rowIssues, allowedTableName, replacementBlocked, typedColumns, request.TargetSrid!.Value, targetChange);
             }
-            catch when (directBatchAttempted && createdLiveTarget)
+            catch when (directBatchAttempted && createdTarget is not null)
             {
                 // Direct batches committed into a table this import created; the failed import removes it.
-                await DiscardCreatedTargetAfterFailureAsync(connection, (targetSchema, allowedTableName));
+                await DiscardCreatedTargetAfterFailureAsync(connection, createdTarget!);
                 throw;
             }
             catch when (directBatchAttempted)
@@ -528,16 +530,16 @@ internal sealed partial class StreamingFileImportService
                     ImportLog.StagingTableCleanupFailed(_logger, cleanupEx, targetSchema, allowedTableName);
                 }
 
-                if (createdLiveTarget)
+                if (createdTarget is not null)
                 {
-                    await DiscardCreatedTargetAfterFailureAsync(connection, (targetSchema, allowedTableName));
+                    await DiscardCreatedTargetAfterFailureAsync(connection, createdTarget);
                 }
 
                 throw;
             }
-            catch when (createdLiveTarget && !dataCommitted)
+            catch when (createdTarget is not null && !dataCommitted)
             {
-                await DiscardCreatedTargetAfterFailureAsync(connection, (targetSchema, allowedTableName));
+                await DiscardCreatedTargetAfterFailureAsync(connection, createdTarget!);
                 throw;
             }
         }
@@ -550,14 +552,14 @@ internal sealed partial class StreamingFileImportService
         }
     }
 
-    // Cleanup after a failure must not mask the import's own error, which the caller rethrows.
-    private async Task DiscardCreatedTargetAfterFailureAsync(NpgsqlConnection connection, (string Schema, string Table) target)
+    // Cleanup must not mask the import's own outcome: its error, or its no-rows result.
+    private async Task DiscardCreatedTargetAfterFailureAsync(NpgsqlConnection connection, CreatedTarget target)
     {
         try
         {
             await DiscardCreatedTargetAsync(connection, target, CancellationToken.None);
         }
-        // codeql[cs/catch-of-all-exceptions]: cleanup failure must not mask the original import error, which is rethrown
+        // codeql[cs/catch-of-all-exceptions]: cleanup failure must not mask the import's own outcome
         catch (Exception cleanupEx)
         {
             ImportLog.CreatedTargetCleanupFailed(_logger, cleanupEx, target.Schema, target.Table);

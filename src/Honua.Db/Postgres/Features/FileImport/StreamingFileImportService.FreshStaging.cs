@@ -69,10 +69,12 @@ internal sealed partial class StreamingFileImportService
         await transaction.CommitAsync(CancellationToken.None);
     }
 
+    private sealed record CreatedTarget(string Schema, string Table, ImportedDatasetSpatialMetadata.Identity Identity);
+
     // An append or upsert that created its target and then failed leaves nothing behind: the table and its
-    // spatial facts are dropped together. The importer marked the table as its own when it created it.
+    // spatial facts are dropped together, but only while the name still holds the relation this import created.
     private async Task DiscardCreatedTargetAsync(
-        NpgsqlConnection connection, (string Schema, string Table) target, CancellationToken cancellationToken)
+        NpgsqlConnection connection, CreatedTarget target, CancellationToken cancellationToken)
     {
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
         if (!await ImportTableOwnership.AssertOwnedAsync(connection, target.Schema, target.Table, cancellationToken))
@@ -81,6 +83,15 @@ internal sealed partial class StreamingFileImportService
         }
 
         var qualifiedTable = $"{SqlIdentifier.QuoteIdentifier(target.Schema)}.{SqlIdentifier.QuoteIdentifier(target.Table)}";
+        await using (var relation = new NpgsqlCommand("SELECT to_regclass(@relation)::oid", connection, transaction))
+        {
+            relation.Parameters.AddWithValue("relation", qualifiedTable);
+            if (await relation.ExecuteScalarAsync(cancellationToken) is not uint oid || oid != target.Identity.RelationOid)
+            {
+                return;
+            }
+        }
+
         await using var drop = new NpgsqlCommand($"DROP TABLE {qualifiedTable}", connection, transaction);
         await drop.ExecuteNonQueryAsync(cancellationToken);
         await ImportedDatasetSpatialMetadata.DeleteAsync(

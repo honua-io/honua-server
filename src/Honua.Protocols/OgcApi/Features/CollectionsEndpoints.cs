@@ -387,8 +387,9 @@ internal static class CollectionsEndpoints
         {
             CollectionsEndpointLogging.LogCollectionQueryFailed(logger, collectionId, ex);
             HonuaTelemetry.RecordException(Activity.Current, ex);
-            return StandardErrorHelpers.CreateInternalServerError(
+            return StandardErrorHelpers.CreateReadFailure(
                 context,
+                ex,
                 "An error occurred while retrieving the collection.");
         }
     }
