@@ -58,6 +58,41 @@ public sealed class PostgresRasterStoreQueryTests(PostgresFixture fixture)
         }
     }
 
+    [IntegrationTheory]
+    [InlineData(256, 256, true)]
+    [InlineData(257, 256, false)]
+    [InlineData(256, 257, false)]
+    public async Task TrySampleSingleRasterAsync_SourceDimensions_DetermineBatchEligibility(
+        int width, int height, bool eligible)
+    {
+        var schemaName = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresRasterStoreQueryTests));
+        try
+        {
+            await CreateRasterTableAsync(schemaName);
+            var rasterId = await InsertImageServerProbeRasterAsync(schemaName, width, height);
+            var store = CreateStore(schemaName);
+            var points = new RasterSampleCoordinates(4326, [-122.984375], [38.984375]);
+
+            var batch = await store.TrySampleSingleRasterAsync(LayerId, points);
+            var scalar = await store.IdentifyAsync(LayerId, rasterId, points.X[0], points.Y[0], points.Srid);
+
+            scalar.BandValues[1].Should().Be(7d);
+            if (eligible)
+            {
+                batch.Should().NotBeNull();
+                batch!.BandValues.Should().ContainSingle().Which.Should().BeEquivalentTo(scalar.BandValues);
+            }
+            else
+            {
+                batch.Should().BeNull();
+            }
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schemaName);
+        }
+    }
+
     [Fact]
     public void TransformIfNeeded_BindsRasterExpressionOnce()
     {
@@ -1662,7 +1697,7 @@ public sealed class PostgresRasterStoreQueryTests(PostgresFixture fixture)
         return (long)(await command.ExecuteScalarAsync().ConfigureAwait(false))!;
     }
 
-    private async Task<long> InsertImageServerProbeRasterAsync(string schemaName)
+    private async Task<long> InsertImageServerProbeRasterAsync(string schemaName, int width = 64, int height = 64)
     {
         await using var connection = await fixture.GetConnectionAsync(schemaName);
         await using var command = connection.CreateCommand();
@@ -1671,7 +1706,7 @@ public sealed class PostgresRasterStoreQueryTests(PostgresFixture fixture)
             SELECT @layerId,
                    'image-server-probe',
                    ST_AddBand(
-                       ST_MakeEmptyRaster(64, 64, -123, 39, 0.03125, -0.03125, 0, 0, 4326),
+                       ST_MakeEmptyRaster(@width, @height, -123, 39, 0.03125, -0.03125, 0, 0, 4326),
                        '8BUI'::text,
                        7,
                        NULL
@@ -1681,6 +1716,8 @@ public sealed class PostgresRasterStoreQueryTests(PostgresFixture fixture)
             RETURNING id;
             """;
         command.Parameters.AddWithValue("layerId", LayerId);
+        command.Parameters.AddWithValue("width", width);
+        command.Parameters.AddWithValue("height", height);
         return (long)(await command.ExecuteScalarAsync().ConfigureAwait(false))!;
     }
 
