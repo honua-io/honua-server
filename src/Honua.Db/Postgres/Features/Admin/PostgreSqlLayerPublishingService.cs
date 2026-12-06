@@ -290,6 +290,7 @@ internal sealed partial class PostgreSqlLayerPublishingService(
         var publicationScope = ResolvePublicationScope(request.Namespace, _tenantContext?.TenantId);
         var (scopeGraph, _) = await LoadCurrentOrEmptyGraphAsync(cancellationToken).ConfigureAwait(false);
         ValidatePublicationScope(scopeGraph, serviceName, publicationScope);
+        PublishedServiceOrganization.RequirePublicNameForNewService(scopeGraph, serviceName, request);
         var isManagedStore = request.StorageMode == LayerStorageMode.Managed || request.CreateEditableCopy;
         var publicationCapabilities = ResolvePublicationCapabilities(
             request.Capabilities ?? (request.CreateEditableCopy ? _editableCapabilities : null), isManagedStore);
@@ -811,6 +812,13 @@ internal sealed partial class PostgreSqlLayerPublishingService(
         using var pinnedSchema = OpenCommittedSchemaScope(
             connectionString, request.ConnectionEndpointFingerprint,
             request.CommittedSinkPublication, request.Schema, request.Table);
+
+        var (graph, _) = await LoadCurrentOrEmptyGraphAsync(cancellationToken).ConfigureAwait(false);
+        var serviceName = NormalizeServiceName(request.ServiceName);
+        if (PublishedServiceOrganization.NewServiceNameProblem(graph, serviceName) is { } serviceNameProblem)
+        {
+            return BuildValidationResult(request, serviceName, null, null, null, [Error("service-name", serviceNameProblem, null, serviceName)]);
+        }
 
         return await ValidateTableForPublishCoreAsync(connectionString, request, cancellationToken).ConfigureAwait(false);
     }
