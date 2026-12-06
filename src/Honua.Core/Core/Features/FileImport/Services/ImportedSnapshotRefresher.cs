@@ -44,32 +44,63 @@ internal static class ImportedSnapshotRefresher
             return true;
         }
 
+        IReadOnlyList<MaterializedFeatureRefreshResult> refreshed;
         try
         {
-            var refreshed = await publishingService.RefreshMaterializedFeaturesForSourceTableAsync(
+            refreshed = await publishingService.RefreshMaterializedFeaturesForSourceTableAsync(
                 connectionProvider.GetConnectionString(),
                 imported.Schema,
                 imported.PhysicalTable,
                 cancellationToken).ConfigureAwait(false);
-            await InvalidateRefreshedLayersAsync(services, refreshed, cancellationToken).ConfigureAwait(false);
-            return true;
+        }
+        catch (SnapshotRefreshIncompleteException partial)
+        {
+            await TryInvalidateRefreshedLayersAsync(refresh, partial.Committed, CancellationToken.None).ConfigureAwait(false);
+            partial.ThrowIfCanceled();
+            onError(partial);
+            return false;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             onError(ex);
             return false;
         }
+
+        return await TryInvalidateRefreshedLayersAsync(refresh, refreshed, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task<bool> TryInvalidateRefreshedLayersAsync(
+        Refresh refresh, IReadOnlyList<MaterializedFeatureRefreshResult> refreshed, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await InvalidateRefreshedLayersAsync(refresh.Services, refreshed, cancellationToken).ConfigureAwait(false);
+            return true;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            refresh.OnError(ex);
+            return false;
+        }
     }
 
     // A refreshed layer serves new rows, so its cached responses and CDN copies are dropped as an edit's are.
-    public static async Task InvalidateRefreshedLayersAsync(
+    public static Task InvalidateRefreshedLayersAsync(
         IServiceProvider services,
         IReadOnlyList<MaterializedFeatureRefreshResult> refreshed,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(services);
+        return InvalidateRefreshedLayersAsync(services.GetService<IEditedLayerCacheInvalidator>(), refreshed, cancellationToken);
+    }
+
+    public static async Task InvalidateRefreshedLayersAsync(
+        IEditedLayerCacheInvalidator? invalidator,
+        IReadOnlyList<MaterializedFeatureRefreshResult> refreshed,
+        CancellationToken cancellationToken)
+    {
         ArgumentNullException.ThrowIfNull(refreshed);
-        if (services.GetService<IEditedLayerCacheInvalidator>() is not { } invalidator)
+        if (invalidator is null)
         {
             return;
         }

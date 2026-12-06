@@ -236,6 +236,38 @@ public sealed partial class LayerPublishJobTests
         Assert.Equal(11, progress.MetadataRevision);
     }
 
+    [UnitTheory]
+    [InlineData(5L, 30)]
+    [InlineData(5_000_000L, 1_000)]
+    public async Task Execute_SnapshotBudgetScalesWithTheAcceptedRowCount(long rowCount, int expectedSeconds)
+    {
+        int? budgetSeconds = null;
+        var publisher = Substitute.For<ILayerPublishingService>();
+        publisher.PublishLayerAsync(Arg.Any<string>(), Arg.Any<LayerPublishRequest>(), Arg.Any<CancellationToken>())
+            .Returns(_ =>
+            {
+                budgetSeconds = LayerMaterializationBudget.CurrentSeconds;
+                return Task.FromResult(Summary());
+            });
+        var resolver = Substitute.For<ISecureConnectionResolver>();
+        resolver.ResolveConnectionStringAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns(Connection);
+        var payload = new LayerPublishJobPayload
+        {
+            ConnectionId = Guid.NewGuid(),
+            ConnectionKey = "roads",
+            RowCount = rowCount,
+            Request = HttpRequest(),
+        };
+
+        var result = await LayerPublishJobWork.ExecuteAsync(
+            ScopeFactory(publisher, resolver), new MemoryProgress(), NullLogger<LayerPublishJobTests>.Instance,
+            payload, "job-budget", context: null, CancellationToken.None);
+
+        Assert.Equal(ExecutionJobStatus.Succeeded, result.Status);
+        Assert.Equal(expectedSeconds, budgetSeconds);
+        Assert.Null(LayerMaterializationBudget.CurrentSeconds);
+    }
+
     [UnitTest]
     public async Task Execute_QueuedCommittedSink_RechecksDurableSourceBeforePublishing()
     {
