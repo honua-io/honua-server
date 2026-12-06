@@ -233,7 +233,7 @@ internal sealed class FeatureServerRelatedRecordsHandler(
                 objectIds,
                 relationship,
                 relatedStorageLayerId.Value,
-                sqlFilter);
+                sqlFilter) with { OrderBy = relatedOrderBy };
 
             // Execute related query (skip storage call when globalIds matched no visible source rows)
             QueryResult<Feature> result = objectIds.Length == 0
@@ -288,7 +288,6 @@ internal sealed class FeatureServerRelatedRecordsHandler(
                 validatedParams.MaxAllowableOffset,
                 relatedQuery.OutFields,
                 resolvedRelatedResource,
-                relatedOrderBy,
                 validatedParams.ReturnCountOnly);
 
             var relatedRecordGroups = grouped.Groups;

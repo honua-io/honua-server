@@ -143,7 +143,7 @@ internal sealed partial class FeatureQueryBuilder
         return false;
     }
 
-    private static string MapOrderByField(OrderByClause orderBy, ref int paramIndex, List<object> parameters)
+    internal static string MapOrderByField(OrderByClause orderBy, ref int paramIndex, List<object> parameters)
     {
         var fieldName = orderBy.Field;
 

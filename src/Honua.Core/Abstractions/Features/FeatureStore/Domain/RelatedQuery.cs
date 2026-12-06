@@ -26,6 +26,9 @@ public readonly record struct RelatedQuery
 
     public ImmutableArray<string>? OutFields { get; init; }
 
+    // Applied by the store before the page window, so a page holds the first rows in this order.
+    public ImmutableArray<OrderByClause>? OrderBy { get; init; }
+
     public int? Limit { get; init; }
 
     public int? Offset { get; init; }
