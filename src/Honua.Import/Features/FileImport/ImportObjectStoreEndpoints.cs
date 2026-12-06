@@ -110,6 +110,7 @@ internal static partial class ImportEndpoints
                 CoordinateEpoch = request.CoordinateEpoch,
                 TargetSrid = request.TargetSrid,
                 LoadMode = request.LoadMode.ToLoadMode(),
+                KeyField = ImportEndpoints.NormalizeKeyField(request.KeyField),
                 OperationInstanceId = ReadLineageHeader(context, "X-Honua-Operation-Instance-Id"),
                 CorrelationId = context.TraceIdentifier,
                 AuditId = ReadLineageHeader(context, "X-Honua-Audit-Id"),
@@ -330,4 +331,7 @@ internal sealed record ImportObjectStoreImportRequest
     public int? TargetSrid { get; init; }
 
     public ImportUploadLoadMode LoadMode { get; init; } = ImportUploadLoadMode.CreateOnly;
+
+    // The attribute that identifies each feature across imports; it is stored the first time it is named.
+    public string? KeyField { get; init; }
 }

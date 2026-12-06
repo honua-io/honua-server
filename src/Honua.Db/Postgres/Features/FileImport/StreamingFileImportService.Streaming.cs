@@ -21,7 +21,7 @@ namespace Honua.Db.Postgres.Features.FileImport;
 
 internal sealed partial class StreamingFileImportService
 {
-    private async Task<(int imported, int failed, int repaired, string[] warnings, IReadOnlyList<ImportValidationIssue> rowIssues, string physicalTableName, bool replacementBlocked, IReadOnlyList<ImportTypedColumn> typedColumns, int storedSrid, ImportTargetChange? targetChange)> ImportStreamingAsync(
+    private async Task<(int imported, int failed, int repaired, string[] warnings, IReadOnlyList<ImportValidationIssue> rowIssues, string physicalTableName, bool replacementBlocked, IReadOnlyList<ImportTypedColumn> typedColumns, int storedSrid, ImportTargetChange? targetChange, string? keyField)> ImportStreamingAsync(
         ImportRequest request,
         Stream fileStream,
         SupportedFileFormat format,
@@ -71,7 +71,7 @@ internal sealed partial class StreamingFileImportService
                     CoordinateEpoch = coordinateEpoch
                 },
                 cancellationToken);
-            request = request with { TargetSrid = target.StorageSrid };
+            request = request with { TargetSrid = target.StorageSrid, KeyColumns = target.KeyField is { } key ? [key.Name] : [] };
             var requestedDatumSelection = target.RequestedDatumSelection;
             var loadTableName = target.LoadTableName;
             var hadExistingTarget = target.HadExistingTarget;
@@ -118,6 +118,9 @@ internal sealed partial class StreamingFileImportService
                         SkippedRows = () => (wktGeometryDiagnostics?.UnparseableRecords ?? 0) + unreadableFeatures.Count,
                     },
                     typedColumnInference);
+                var keyScreen = target.KeyField is { } keyField
+                    ? new KeyScreen(new(keyField, format, request) { Limits = _limits, Inference = typedColumnInference })
+                    : null;
                 var startTime = DateTimeOffset.UtcNow;
                 var sourceRows = 0;
                 var batchSourceRows = new List<int>(_limits.BatchSize);
@@ -162,8 +165,14 @@ internal sealed partial class StreamingFileImportService
                     }
 
                     sourceRows++;
-                    batchSourceRows.Add(rowScreen.ReleasedRow);
-                    sourceIds.Preserve(feature, batchSourceRows[^1], typedColumnInference);
+                    var sourceRow = rowScreen.ReleasedRow;
+                    sourceIds.Preserve(feature, sourceRow, typedColumnInference);
+                    if (keyScreen is not null && !await keyScreen.PassesAsync(feature, sourceRow, cancellationToken))
+                    {
+                        continue;
+                    }
+
+                    batchSourceRows.Add(sourceRow);
                     ObserveHiddenSourceProperties(feature, hiddenSourceWarnings);
                     batch.Add(feature);
                     ObserveTypedColumns(typedColumnInference, feature, batchSourceRows[^1]);
@@ -261,7 +270,7 @@ internal sealed partial class StreamingFileImportService
                 // Parser skips never enter a batch, so count them before deciding whether
                 // the staging dataset is complete enough to replace an existing target.
                 totalFailed += wktGeometryDiagnostics?.UnparseableRecords ?? 0;
-                totalFailed += unreadableFeatures.Count + rowScreen.Rejected;
+                totalFailed += unreadableFeatures.Count + rowScreen.Rejected + (keyScreen?.Rejected ?? 0);
                 ReportReaderRows(request, sourceRows + rowScreen.Rejected, unreadableFeatures.Count + (wktGeometryDiagnostics?.UnparseableRecords ?? 0));
 
                 if (loadMode == ImportLoadMode.CreateValidated && csvGeometryDiagnostics is not null)
@@ -316,6 +325,7 @@ internal sealed partial class StreamingFileImportService
                                 StorageSrid = request.TargetSrid!.Value,
                                 CoordinateEpoch = coordinateEpoch,
                                 ExpectedIdentity = target.LiveIdentity,
+                                KeyField = keyScreen?.Key,
                             },
                             CancellationToken.None);
                         dataCommitted = true;
@@ -340,7 +350,8 @@ internal sealed partial class StreamingFileImportService
                                 StorageSrid = request.TargetSrid!.Value,
                                 CoordinateEpoch = coordinateEpoch,
                                 ExpectedIdentity = target.LiveIdentity,
-                                IsNewTarget = !hadExistingTarget
+                                IsNewTarget = !hadExistingTarget,
+                                KeyField = keyScreen?.Key
                             },
                             CancellationToken.None);
                         dataCommitted = true;
@@ -419,6 +430,13 @@ internal sealed partial class StreamingFileImportService
                             CancellationToken.None);
                     }
 
+                    if (!loadMode.SwapsInWholeTable() && keyScreen is { Key.IsStored: false }
+                        && !await StoreKeyFieldAsync(connection, (targetSchema, allowedTableName), keyScreen.Key))
+                    {
+                        completionWarningsBuilder.Add(
+                            $"The key field '{keyScreen.Key.Name}' could not be recorded on the Dataset; name it again on the next import.");
+                    }
+
                     try
                     {
                         await AnalyzeTableAsync(connection, targetSchema, allowedTableName, CancellationToken.None);
@@ -483,7 +501,7 @@ internal sealed partial class StreamingFileImportService
                 }
 
                 var targetChange = dataCommitted ? await TargetAfterLoadAsync(connection, target.Change, (targetSchema, allowedTableName)) : target.Change;
-                return (totalImported, totalFailed, repairTally.Repaired, completionWarnings, rowIssues, allowedTableName, replacementBlocked, typedColumns, request.TargetSrid!.Value, targetChange);
+                return (totalImported, totalFailed, repairTally.Repaired, completionWarnings, rowIssues, allowedTableName, replacementBlocked, typedColumns, request.TargetSrid!.Value, targetChange, keyScreen?.Key.Name);
             }
             catch when (directBatchAttempted)
             {

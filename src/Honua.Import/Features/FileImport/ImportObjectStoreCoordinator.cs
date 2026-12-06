@@ -34,6 +34,8 @@ internal static partial class ImportObjectStoreCoordinator
 
         public ImportLoadMode LoadMode { get; init; } = ImportLoadMode.CreateOnly;
 
+        public string? KeyField { get; init; }
+
         public string? OperationInstanceId { get; init; }
 
         public string? CorrelationId { get; init; }
@@ -259,6 +261,7 @@ internal static partial class ImportObjectStoreCoordinator
             CoordinateEpoch = command.CoordinateEpoch,
             TargetSrid = command.TargetSrid,
             LoadMode = command.LoadMode,
+            KeyColumns = command.KeyField is { } keyField ? [keyField] : [],
             ObjectStoreUri = location.SourceUri,
             ObjectStoreETag = head.ETag,
             ObjectStoreConnectionId = location.Connection.Id.ToString(),

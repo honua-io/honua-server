@@ -99,7 +99,7 @@ internal sealed partial class ReportingFileImportService(
     private static ImportReport Completed(ImportReport report, ImportResult result) => report with
     {
         Outcome = result.Success ? ImportReportOutcomes.Succeeded : ImportReportOutcomes.Failed,
-        Dataset = report.Dataset with { PhysicalTable = result.PhysicalTableName },
+        Dataset = report.Dataset with { PhysicalTable = result.PhysicalTableName, KeyField = result.KeyField },
         RowsStored = result.Success ? result.FeatureCount : 0,
         Warnings = result.Warnings,
         ErrorCode = result.ErrorCode,

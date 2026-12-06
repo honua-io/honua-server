@@ -70,6 +70,8 @@ public sealed record ImportResult
 
     public ImportTargetChange? TargetChange { get; init; }
 
+    public string? KeyField { get; init; }
+
     public static ImportResult CreateSuccess(
         string tableName,
         SupportedFileFormat format,

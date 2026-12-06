@@ -85,6 +85,8 @@ internal sealed partial class ImportTypedColumnInference(bool preserveStringScal
         return columns;
     }
 
+    internal static bool IsReservedName(string name) => ReservedNames.Contains(name);
+
     private static bool IsPromotableName(string name)
         => IsSafeIdentifier(name) && !ReservedNames.Contains(name);
 

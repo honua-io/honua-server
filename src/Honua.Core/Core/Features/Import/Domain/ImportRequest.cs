@@ -102,6 +102,7 @@ public sealed record ImportRequest
 
     public ImportLoadMode LoadMode { get; init; } = ImportLoadMode.CreateOnly;
 
+    // The Dataset's key field. A request may name it to set it; a request that names none uses the stored one.
     public IReadOnlyList<string> KeyColumns { get; init; } = [];
 
     public CsvImportOptions? CsvOptions { get; init; }
@@ -163,9 +164,14 @@ public sealed record ImportRequest
             throw new InvalidOperationException("Only one of FileStream, CloudFileId, LocalFilePath, or ObjectStoreUri should be provided, not multiple sources.");
         }
 
-        if (LoadMode == ImportLoadMode.Upsert && KeyColumns.Count == 0)
+        if (KeyColumns.Count > 1)
         {
-            throw new InvalidOperationException("Upsert load mode requires at least one key column.");
+            throw new InvalidOperationException("A Dataset has one key field; name a single key field.");
+        }
+
+        if (KeyColumns.Any(string.IsNullOrWhiteSpace))
+        {
+            throw new InvalidOperationException("The key field name cannot be empty.");
         }
     }
 

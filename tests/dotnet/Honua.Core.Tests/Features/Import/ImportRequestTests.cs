@@ -123,7 +123,27 @@ public sealed class ImportRequestTests
 
     [Trait("Tier", "Fast")]
     [Fact]
-    public void Validate_WhenUpsertWithoutKeyColumns_Throws()
+    public void Validate_WhenMoreThanOneKeyField_Throws()
+    {
+        using var stream = new MemoryStream();
+        var request = new ImportRequest
+        {
+            FileName = "data.geojson",
+            TableName = "table",
+            FileStream = stream,
+            LoadMode = ImportLoadMode.Upsert,
+            KeyColumns = ["parcel", "unit"]
+        };
+
+        Action act = () => request.Validate();
+
+        act.Should().Throw<InvalidOperationException>()
+            .WithMessage("*one key field*");
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void Validate_WhenUpsertNamesNoKeyField_LeavesTheStoredKeyToTheImport()
     {
         using var stream = new MemoryStream();
         var request = new ImportRequest
@@ -136,8 +156,7 @@ public sealed class ImportRequestTests
 
         Action act = () => request.Validate();
 
-        act.Should().Throw<InvalidOperationException>()
-            .WithMessage("*Upsert load mode requires at least one key column*");
+        act.Should().NotThrow();
     }
 
     [Trait("Tier", "Fast")]

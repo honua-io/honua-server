@@ -196,7 +196,7 @@ internal static class ImportedDatasetSpatialMetadata
 
     private static string TargetLockKey(string schema, string table) => $"honua.file-import.replace:{schema}.{table}";
 
-    private static string RegistryTable(string metadataSchema) =>
+    internal static string RegistryTable(string metadataSchema) =>
         SchemaSearchPath.QualifyTable("imported_dataset_spatial_metadata", metadataSchema);
 
     private static void AddTarget(NpgsqlCommand command, string schema, string table, string geometryColumn)
