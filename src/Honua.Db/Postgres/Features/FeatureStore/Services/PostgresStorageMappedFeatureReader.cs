@@ -362,38 +362,45 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
 
         var effectiveQuery = await ApplyReadSecurityAsync(
             query ?? new FeatureQuery(), cancellationToken).ConfigureAwait(false);
-        var geometryExpression = BuildGeometryExpression(effectiveQuery);
+        var result = await ReadSpatialEstimatesAsync(effectiveQuery, includeCount: false, cancellationToken).ConfigureAwait(false);
+        return result.Extent;
+    }
+
+    private async Task<EstimateResult> ReadSpatialEstimatesAsync(
+        FeatureQuery query, bool includeCount, CancellationToken cancellationToken)
+    {
+        var geometryExpression = BuildGeometryExpression(query);
         var sql = new SqlBuilder();
         sql.Append(CultureInfo.InvariantCulture, $"""
-            SELECT ST_XMin(extent), ST_YMin(extent), ST_XMax(extent), ST_YMax(extent)
+            SELECT ST_XMin(extent), ST_YMin(extent), ST_XMax(extent), ST_YMax(extent){(includeCount ? ", row_count" : "")}
             FROM (
-                SELECT ST_Extent({geometryExpression}) AS extent
-                FROM {BuildFeatureSource(effectiveQuery, sql)}
+                SELECT ST_Extent({geometryExpression}) AS extent{(includeCount ? ", COUNT(*) AS row_count" : "")}
+                FROM {BuildFeatureSource(query, sql)}
             """);
-        AppendFilter(sql, effectiveQuery, prefix: "WHERE");
-        sql.Append(CultureInfo.InvariantCulture, $"""
-
-                  {BuildWhereJoiner(sql)} {geometryExpression} IS NOT NULL
-            ) AS extent_query
-            """);
+        AppendFilter(sql, query);
+        // Estimates count every visible row. ST_Extent already ignores null geometries.
+        if (!includeCount)
+        {
+            sql.Append(CultureInfo.InvariantCulture, $" {BuildWhereJoiner(sql)} {geometryExpression} IS NOT NULL");
+        }
+        sql.Append(") AS extent_query");
 
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-        var readRequest = CreateCachedPlanReadRequest(connection, sql, "storage_mapped_extent");
+        var readRequest = CreateCachedPlanReadRequest(connection, sql, includeCount ? "storage_mapped_estimates" : "storage_mapped_extent");
         await using var ownedReader = await ExecuteReaderWithPlanHealAsync(readRequest, cancellationToken).ConfigureAwait(false);
         var reader = ownedReader.Reader;
-
-        if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false) || reader.IsDBNull(0))
+        if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
-            return null;
+            return default;
         }
 
-        var srid = effectiveQuery.OutputSrid ?? _advertisedSrid;
-        return FeatureExtent.Create(
-            reader.GetDouble(0),
-            reader.GetDouble(1),
-            reader.GetDouble(2),
-            reader.GetDouble(3),
-            srid);
+        return new EstimateResult
+        {
+            EstimatedCount = includeCount ? reader.GetInt64(4) : 0,
+            Extent = reader.IsDBNull(0) ? null : FeatureExtent.Create(
+                reader.GetDouble(0), reader.GetDouble(1), reader.GetDouble(2), reader.GetDouble(3),
+                query.OutputSrid ?? _advertisedSrid)
+        };
     }
 
     public async Task<ImmutableArray<IReadOnlyDictionary<string, object?>>> QueryStatisticsAsync(
@@ -449,15 +456,16 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
 
     public async Task<EstimateResult> GetEstimatesAsync(int layerId, CancellationToken cancellationToken = default)
     {
-        var countTask = CountAsync(layerId, new FeatureQuery(), cancellationToken);
-        var extentTask = GetExtentAsync(layerId, null, cancellationToken);
-        await Task.WhenAll(countTask, extentTask).ConfigureAwait(false);
-
-        return new EstimateResult
+        var query = await ApplyReadSecurityAsync(new FeatureQuery(), cancellationToken).ConfigureAwait(false);
+        if (_geometryColumn == null)
         {
-            EstimatedCount = await countTask.ConfigureAwait(false),
-            Extent = await extentTask.ConfigureAwait(false)
-        };
+            return new EstimateResult
+            {
+                EstimatedCount = await CountCoreAsync(query, isAssociatedFeatureRead: false, cancellationToken).ConfigureAwait(false)
+            };
+        }
+
+        return await ReadSpatialEstimatesAsync(query, includeCount: true, cancellationToken).ConfigureAwait(false);
     }
 
     public Task<QueryResult<Feature>> QueryTopFeaturesAsync(
