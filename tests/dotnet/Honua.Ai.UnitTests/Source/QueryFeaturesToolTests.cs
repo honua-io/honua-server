@@ -253,7 +253,7 @@ public sealed class QueryFeaturesToolTests
         }, CancellationToken.None))!;
     }
 
-    private static ServiceProvider BuildServices(IFeatureReader reader)
+    private static ServiceProvider BuildServices(IFeatureReader reader, IGeometryService? geometryService = null)
     {
         var sql = Substitute.For<ISqlFilterTranslator>();
         sql.Translate(Arg.Any<FilterExpression>(), Arg.Any<MetadataV2Object>())
@@ -263,7 +263,7 @@ public sealed class QueryFeaturesToolTests
         services.AddSingleton<IAccessPolicyEvaluator, AccessPolicyEvaluator>();
         services.AddOptions<RbacOptions>();
         services.AddSingleton(reader);
-        services.AddSingleton(Substitute.For<IGeometryService>());
+        services.AddSingleton(geometryService ?? Substitute.For<IGeometryService>());
         services.AddSingleton<IFilterExpressionService>(new FilterExpressionService(new FilterExpressionTranslator(sql)));
         return services.BuildServiceProvider();
     }
@@ -410,9 +410,9 @@ public sealed class QueryFeaturesToolTests
     {
         var reader = Substitute.For<IFeatureReader>();
         reader.QueryAsync(StorageLayerId, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
-            .Returns(BuildWideFeaturesResult(count: 5, valueLength: 120));
+            .Returns(BuildWideFeaturesResult(count: 30, valueLength: 120));
 
-        var tool = new QueryFeaturesTool(_jobService, NullLogger<QueryFeaturesTool>.Instance) { MaxPayloadBytes = 400 };
+        var tool = new QueryFeaturesTool(_jobService, NullLogger<QueryFeaturesTool>.Instance) { MaxPayloadBytes = 2500 };
         var response = await DispatchToolAsync(
             tool,
             reader,
@@ -421,12 +421,99 @@ public sealed class QueryFeaturesToolTests
         var structured = SuccessfulContent(response);
         structured.GetProperty("truncated").GetBoolean().Should().BeTrue();
         structured.GetProperty("truncationReason").GetString().Should().Be(QueryFeaturesTool.PayloadBudgetTruncationReason);
-        structured.GetProperty("payloadBytes").GetInt32().Should().BeLessThanOrEqualTo(400);
-        structured.GetProperty("maxPayloadBytes").GetInt32().Should().Be(400);
-        structured.GetProperty("returnedCount").GetInt32().Should().BeGreaterThan(0).And.BeLessThan(5);
+        structured.GetProperty("payloadBytes").GetInt32().Should().BeLessThanOrEqualTo(2500);
+        structured.GetProperty("maxPayloadBytes").GetInt32().Should().Be(2500);
+        structured.GetProperty("returnedCount").GetInt32().Should().BeGreaterThan(0).And.BeLessThan(30);
         structured.GetProperty("exceededTransferLimit").GetBoolean().Should().BeTrue();
         structured.GetProperty("nextOffset").GetInt32().Should().Be(structured.GetProperty("returnedCount").GetInt32());
         structured.GetProperty("warnings").EnumerateArray().Should().Contain(w => w.GetString()!.Contains("byte budget"));
+    }
+
+    [UnitTest]
+    [Operation(Operations.Query)]
+    [Endpoint("POST /mcp tools/call honua_query_features")]
+    [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
+    public async Task QueryFeatures_PolygonPageOverViewBudget_TruncatesWholeResultUnderViewLimit()
+    {
+        const int McpViewLimitBytes = 131072;
+        var reader = Substitute.For<IFeatureReader>();
+        reader.QueryAsync(StorageLayerId, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
+            .Returns(BuildPolygonFeaturesResult(count: 100));
+        var geometryService = Substitute.For<IGeometryService>();
+        geometryService.ConvertWkbToGeoJson(Arg.Any<byte[]?>()).Returns(PolygonGeoJson(vertexCount: 60));
+
+        var response = await DispatchDefaultBudgetQueryAsync(reader, geometryService);
+
+        var result = response.Result!.Value;
+        var structured = SuccessfulContent(response);
+        structured.GetProperty("truncated").GetBoolean().Should().BeTrue();
+        structured.GetProperty("exceededTransferLimit").GetBoolean().Should().BeTrue();
+        structured.GetProperty("nextOffset").ValueKind.Should().Be(JsonValueKind.Number);
+        structured.GetProperty("returnedCount").GetInt32().Should().BeGreaterThan(0).And.BeLessThan(100);
+        System.Text.Encoding.UTF8.GetByteCount(result.GetRawText()).Should().BeLessThanOrEqualTo(QueryFeaturesTool.DefaultMaxPayloadBytes);
+        System.Text.Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(response, McpJsonContext.Default.McpJsonRpcResponse))
+            .Should().BeLessThanOrEqualTo(McpViewLimitBytes);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Query)]
+    [Endpoint("POST /mcp tools/call honua_query_features")]
+    [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
+    public async Task QueryFeatures_PolygonPageUnderViewBudget_ReturnsLastPageUntruncated()
+    {
+        var reader = Substitute.For<IFeatureReader>();
+        reader.QueryAsync(StorageLayerId, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
+            .Returns(BuildPolygonFeaturesResult(count: 20));
+        var geometryService = Substitute.For<IGeometryService>();
+        geometryService.ConvertWkbToGeoJson(Arg.Any<byte[]?>()).Returns(PolygonGeoJson(vertexCount: 60));
+
+        var response = await DispatchDefaultBudgetQueryAsync(reader, geometryService);
+
+        var structured = SuccessfulContent(response);
+        structured.GetProperty("truncated").GetBoolean().Should().BeFalse();
+        structured.GetProperty("returnedCount").GetInt32().Should().Be(20);
+        structured.GetProperty("nextOffset").ValueKind.Should().Be(JsonValueKind.Null);
+    }
+
+    private static QueryResult<Feature> BuildPolygonFeaturesResult(int count) => new()
+    {
+        TotalCount = count,
+        HasMoreResults = false,
+        Items = Enumerable.Range(1, count)
+            .Select(id => new Feature
+            {
+                Id = id,
+                Geometry = [1],
+                Attributes = ImmutableDictionary<string, object?>.Empty.Add("name", $"Parcel {id}")
+            })
+            .ToImmutableArray()
+    };
+
+    private static string PolygonGeoJson(int vertexCount)
+    {
+        var ring = Enumerable.Range(0, vertexCount)
+            .Select(i => FormattableString.Invariant($"[{-157.123456 + (i * 0.000123):F6},{21.123456 + (i * 0.000321):F6}]"))
+            .Append("[-157.123456,21.123456]");
+        return "{\"type\":\"Polygon\",\"coordinates\":[[" + string.Join(',', ring) + "]]}";
+    }
+
+    private static async Task<McpJsonRpcResponse> DispatchDefaultBudgetQueryAsync(
+        IFeatureReader reader,
+        IGeometryService geometryService)
+    {
+        var tool = new QueryFeaturesTool(Substitute.For<IGeoprocessingJobService>(), NullLogger<QueryFeaturesTool>.Instance);
+        var surface = new McpDataAccessSurface([tool], [], NullLogger<McpDataAccessSurface>.Instance);
+        var context = McpTestFactory.AuthenticatedHttpContext();
+        context.RequestServices = BuildServices(reader, geometryService);
+        using var parameters = JsonDocument.Parse(
+            $$$"""{"name":"{{{QueryFeaturesTool.ToolName}}}","arguments":{"serviceId":"{{{ServiceId}}}","serviceLayerIndex":0}}""");
+        return (await surface.DispatchAsync(context, new McpJsonRpcRequest
+        {
+            JsonRpc = "2.0",
+            Id = JsonSerializer.SerializeToElement("budget"),
+            Method = "tools/call",
+            Params = parameters.RootElement.Clone()
+        }, CancellationToken.None))!;
     }
 
     private static QueryResult<Feature> BuildWideFeaturesResult(int count, int valueLength) => new()
