@@ -17,6 +17,10 @@ namespace Honua.Server.Tests.Features.Protocols.Mcp;
 
 public sealed partial class McpSkillsTests
 {
+    private static readonly string?[] DeploymentNeutralSkills = ["honua-exports", "honua-services", "honua-studio-maps"];
+
+    private static readonly string[] ComposeOnlyMarkers = ["docker compose", "quickstart.py", "18082", ".env", "AGENTS.md"];
+
     private readonly McpDataAccessSurface _surface = new([], [],
         NullLogger<McpDataAccessSurface>.Instance, limits: new McpSurfaceLimits(2, 20));
 
@@ -68,11 +72,11 @@ public sealed partial class McpSkillsTests
         var skills = OperatingSkillsResource.Instance.Skills
             .Select(skill => skill.Frontmatter.GetProperty("name").GetString())
             .ToArray();
-        Assert.Equal(new string?[] { "honua-exports", "honua-services", "honua-studio-maps" }, skills);
+        Assert.Equal(DeploymentNeutralSkills, skills);
 
         foreach (var (uri, text) in await ReadServedFilesAsync())
         {
-            foreach (var composeOnly in new[] { "docker compose", "quickstart.py", "18082", ".env", "AGENTS.md" })
+            foreach (var composeOnly in ComposeOnlyMarkers)
                 Assert.False(text.Contains(composeOnly, StringComparison.Ordinal), $"{uri} names '{composeOnly}'");
         }
     }
@@ -104,7 +108,7 @@ public sealed partial class McpSkillsTests
             .Select(match => int.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture) * 1024)
             .Distinct()
             .ToArray();
-        Assert.Equal(new[] { McpApprovedToolCall.MaxProposedArgumentsBytes }, quoted);
+        Assert.Equal(McpApprovedToolCall.MaxProposedArgumentsBytes, Assert.Single(quoted));
     }
 
     private static async Task<IReadOnlyList<(string Uri, string Text)>> ReadServedFilesAsync()
