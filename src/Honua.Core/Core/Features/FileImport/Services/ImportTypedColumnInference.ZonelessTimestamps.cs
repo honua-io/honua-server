@@ -34,8 +34,7 @@ internal sealed partial class ImportTypedColumnInference
 
     private string? ZonelessTimestampWarning(string column)
         => _zonelessTimestamps.TryGetValue(column, out var example)
-            ? string.Create(CultureInfo.InvariantCulture,
-                $"Column '{column}' holds date-times without a time zone, such as {QuoteValue(example)}; they were read as UTC. "
-                + "If they are local times, add the UTC offset (for example 2024-03-15T08:30:00-10:00) and re-import.")
+            ? $"Column '{column}' holds date-times without a time zone, such as {QuoteValue(example)}; they were read as UTC. "
+                + "If they are local times, add the UTC offset (for example 2024-03-15T08:30:00-10:00) and re-import."
             : null;
 }
