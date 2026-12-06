@@ -36,7 +36,7 @@ internal sealed class ReplicaUploadLayerReceipts
         ReplicaUploadLayerReceiptScope scope,
         CancellationToken cancellationToken)
     {
-        var keys = scope.LayerEdits.ToDictionary(
+        var keys = scope.Request.LayerEdits.ToDictionary(
             layer => layer.PublicLayerId,
             layer => BuildKey(scope, layer));
         var recorded = new Dictionary<int, ReplicaUploadRecord>();
@@ -60,7 +60,7 @@ internal sealed class ReplicaUploadLayerReceipts
             ? await _store.TryReserveAsync(key.Scope, cancellationToken).ConfigureAwait(false)
             : null;
 
-    internal Task RecordAsync(int publicLayerId, string reservationToken, LayerOutcome outcome)
+    internal Task<bool> RecordAsync(int publicLayerId, string reservationToken, LayerOutcome outcome)
     {
         var key = _keys[publicLayerId];
         var result = outcome.Result;
@@ -81,15 +81,19 @@ internal sealed class ReplicaUploadLayerReceipts
 
     private static LayerReceiptKey BuildKey(ReplicaUploadLayerReceiptScope scope, ReplicaUploadLayerEdits layer)
     {
-        var fingerprint = ComputeLayerFingerprint(scope.UploadOptions, layer);
+        var fingerprint = ComputeLayerFingerprint(scope.Request, layer);
         var uploadKey = string.Create(CultureInfo.InvariantCulture,
             $"layer:{layer.PublicLayerId}:{fingerprint}:{scope.UploadCursor}");
         return new LayerReceiptKey(scope.Upload with { UploadKey = uploadKey }, fingerprint);
     }
 
-    private static string ComputeLayerFingerprint(string uploadOptions, ReplicaUploadLayerEdits layer)
+    // A layer's edits apply the same way in upload and bidirectional calls, so the direction is not part of its key.
+    private static string ComputeLayerFingerprint(ReplicaSyncRequest request, ReplicaUploadLayerEdits layer)
     {
-        var material = new StringBuilder(uploadOptions).Append('\n').Append(layer.PublicLayerId);
+        var material = new StringBuilder()
+            .Append(request.RollbackOnFailure ? "rollback" : "best-effort").Append('\n')
+            .Append(request.LastWriteWins ? "lastWriteWins" : "manualReview").Append('\n')
+            .Append(layer.PublicLayerId);
         foreach (var edit in layer.Edits.IsDefault ? [] : layer.Edits)
         {
             material.Append('\n').Append((int)edit.Kind).Append(':').Append(edit.ObjectId).Append(':');
@@ -110,7 +114,4 @@ internal sealed class ReplicaUploadLayerReceipts
 internal sealed record ReplicaUploadLayerReceiptScope(
     ReplicaUploadIdempotencyScope Upload,
     long UploadCursor,
-    string UploadOptions)
-{
-    internal ImmutableArray<ReplicaUploadLayerEdits> LayerEdits { get; init; } = [];
-}
+    ReplicaSyncRequest Request);

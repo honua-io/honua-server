@@ -13,10 +13,6 @@ internal static partial class FeatureServerEndpoints
 {
     private const string GenericUploadFailureMessage = "Uploaded replica edits failed to apply.";
 
-    // A layer's edits apply the same way in upload and bidirectional calls, so the direction is not part of its receipt key.
-    private static string ReplicaUploadLayerOptions(bool rollbackOnFailure, bool lastWriteWins)
-        => string.Concat(rollbackOnFailure ? "rollback" : "best-effort", "\n", lastWriteWins ? "lastWriteWins" : "manualReview");
-
     private static ReplicaSyncUploadReport CombineWithRecordedLayers(
         ReplicaSyncUploadReport report,
         IReadOnlyDictionary<int, ReplicaUploadRecord> recordedLayers)

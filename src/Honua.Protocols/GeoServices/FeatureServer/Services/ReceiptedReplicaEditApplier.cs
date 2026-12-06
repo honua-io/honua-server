@@ -64,13 +64,11 @@ internal sealed class ReceiptedReplicaEditApplier : IReplicaEditApplier
         if (CommittedAnyRow(result))
         {
             var addResults = _inner.AddResults.LastOrDefault(layer => layer.Id == publicLayerId);
-            await _receipts.RecordAsync(publicLayerId, reservation, new(result, addResults)).ConfigureAwait(false);
-        }
-        else
-        {
-            await _receipts.ReleaseAsync(publicLayerId, reservation).ConfigureAwait(false);
+            HasUnrecordedDispatch = !await _receipts.RecordAsync(publicLayerId, reservation, new(result, addResults)).ConfigureAwait(false);
+            return result;
         }
 
+        await _receipts.ReleaseAsync(publicLayerId, reservation).ConfigureAwait(false);
         HasUnrecordedDispatch = false;
         return result;
     }

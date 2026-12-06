@@ -1266,28 +1266,24 @@ internal static partial class FeatureServerEndpoints
                     var editsHandler = context.RequestServices.GetRequiredService<FeatureServerEditsHandler>();
                     var syncService = context.RequestServices.GetRequiredService<ReplicaSyncService>();
                     var applier = new FeatureServerReplicaEditApplier(editsHandler, editLimits);
-                    var layerReceipts = await ReplicaUploadLayerReceipts.LoadAsync(
-                        uploadStore!,
-                        new ReplicaUploadLayerReceiptScope(uploadScope!.Value, replica.UploadBaseGeneration,
-                            ReplicaUploadLayerOptions(rollbackOnFailure, lastWriteWins))
-                        {
-                            LayerEdits = layerEdits
-                        },
-                        cancellationToken);
-                    receiptedApplier = new ReceiptedReplicaEditApplier(applier, layerReceipts);
                     var serverStateCapturer = CreateReplicaServerStateCapturer(context, replicaLayers);
-
-                    var syncRequest = new ReplicaSyncRequest(
+                    var uploadRequest = new ReplicaSyncRequest(
                         ReplicaId: replicaId,
                         ServiceId: serviceId,
                         Direction: string.Equals(syncDirection, "upload", StringComparison.OrdinalIgnoreCase)
                             ? ReplicaSyncDirection.Upload
                             : ReplicaSyncDirection.Bidirectional,
                         BaseGeneration: replica.LastSyncGeneration,
-                        LayerEdits: layerReceipts.Unrecorded(layerEdits),
+                        LayerEdits: layerEdits,
                         LastWriteWins: lastWriteWins,
                         SyncOperationId: context.TraceIdentifier,
                         RollbackOnFailure: rollbackOnFailure);
+                    var layerReceipts = await ReplicaUploadLayerReceipts.LoadAsync(
+                        uploadStore!,
+                        new ReplicaUploadLayerReceiptScope(uploadScope!.Value, replica.UploadBaseGeneration, uploadRequest),
+                        cancellationToken);
+                    receiptedApplier = new ReceiptedReplicaEditApplier(applier, layerReceipts);
+                    var syncRequest = uploadRequest with { LayerEdits = layerReceipts.Unrecorded(layerEdits) };
 
                     var serviceReport = await syncService.ApplyUploadAsync(
                         syncRequest,
@@ -1340,8 +1336,8 @@ internal static partial class FeatureServerEndpoints
 
                     if (!report.Success)
                     {
-                        // Every layer that committed rows holds its own receipt, so the upload key is freed: an
-                        // identical retry or a corrected resend replays those layers and re-attempts the rest.
+                        // Every layer that committed rows holds its own receipt, so the upload key is freed: a retry
+                        // replays each layer whose edits are unchanged and re-attempts the others.
                         await ReleaseReplicaUploadReservationAsync(uploadStore, uploadScope, uploadReservation);
                         return StandardErrorHelpers.CreateBadRequest(
                             context,

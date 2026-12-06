@@ -18,32 +18,19 @@ internal static class ReplicaEditFailureDetails
             : [];
 
     internal static ImmutableArray<string> FromResponse(ApplyEditsResponse response)
-    {
-        var details = ImmutableArray.CreateBuilder<string>();
-        AppendFailures(details, "add", response.AddResults, static (_, index) => $"#{index}");
-        AppendFailures(details, "update", response.UpdateResults, static (result, _) => $"objectId {result.ObjectId}");
-        AppendFailures(details, "delete", response.DeleteResults, static (result, _) => $"objectId {result.ObjectId}");
-        return details.ToImmutable();
-    }
+        => [
+            .. DescribeFailures("add", response.AddResults, static (_, index) => $"#{index}"),
+            .. DescribeFailures("update", response.UpdateResults, static (result, _) => $"objectId {result.ObjectId}"),
+            .. DescribeFailures("delete", response.DeleteResults, static (result, _) => $"objectId {result.ObjectId}")
+        ];
 
-    private static void AppendFailures(
-        ImmutableArray<string>.Builder details,
+    private static IEnumerable<string> DescribeFailures(
         string operation,
         EditResult[]? results,
         Func<EditResult, int, string> identify)
-    {
-        if (results is null)
-        {
-            return;
-        }
-
-        for (var index = 0; index < results.Length; index++)
-        {
-            if (results[index] is { Success: false } failed)
-            {
-                details.Add(string.Create(CultureInfo.InvariantCulture,
-                    $"{operation} {identify(failed, index)}: {failed.Error?.Description ?? "rejected"} (code {failed.Error?.Code ?? 0})"));
-            }
-        }
-    }
+        => (results ?? [])
+            .Select((result, index) => (result, index))
+            .Where(static entry => !entry.result.Success)
+            .Select(entry => string.Create(CultureInfo.InvariantCulture,
+                $"{operation} {identify(entry.result, entry.index)}: {entry.result.Error?.Description ?? "rejected"} (code {entry.result.Error?.Code ?? 0})"));
 }
