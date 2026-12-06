@@ -209,10 +209,8 @@ internal sealed partial class PostgreSqlLayerPublishingService
     }
 
     private static async Task<SnapshotSourceLayout> ResolveSnapshotSourceLayoutAsync(
-        NpgsqlConnection connection,
         NpgsqlTransaction transaction,
-        string schema,
-        string table,
+        (string Schema, string Table) source,
         CancellationToken cancellationToken)
     {
         const string sql = """
@@ -223,12 +221,12 @@ internal sealed partial class PostgreSqlLayerPublishingService
             LIMIT 1;
             """;
 
-        await using var command = new NpgsqlCommand(sql, connection, transaction)
+        await using var command = new NpgsqlCommand(sql, transaction.Connection, transaction)
         {
             CommandTimeout = 30
         };
-        command.Parameters.AddWithValue("schema", schema);
-        command.Parameters.AddWithValue("table", table);
+        command.Parameters.AddWithValue("schema", source.Schema);
+        command.Parameters.AddWithValue("table", source.Table);
         var relkind = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) as string;
         return relkind switch
         {

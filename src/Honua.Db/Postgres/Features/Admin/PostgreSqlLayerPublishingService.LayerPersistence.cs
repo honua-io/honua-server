@@ -319,7 +319,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
 
         var featuresTable = await PrepareSnapshotTargetAsync(transaction, featuresSchema, cancellationToken).ConfigureAwait(false);
 
-        var layout = await ResolveSnapshotSourceLayoutAsync(connection, transaction, schema, table, cancellationToken)
+        var layout = await ResolveSnapshotSourceLayoutAsync(transaction, (schema, table), cancellationToken)
             .ConfigureAwait(false);
         if (layout == SnapshotSourceLayout.View)
         {
