@@ -3316,8 +3316,10 @@ internal sealed partial class PostgresRasterStore : IRasterStore
         command.CommandText = $"""
             SELECT id, layer_id, name, width, height, band_count, pixel_type, srid,
                    ST_BandNoDataValue(raster, 1) AS nodata_value,
-                   (SELECT bool_and(ST_BandNoDataValue(raster, band) IS NOT DISTINCT FROM ST_BandNoDataValue(raster, 1))
-                    FROM generate_series(1, ST_NumBands(raster)) band) AS uniform_nodata,
+                   CASE WHEN ST_NumBands(raster) = 1 THEN TRUE
+                        ELSE (SELECT bool_and(ST_BandNoDataValue(raster, band) IS NOT DISTINCT FROM ST_BandNoDataValue(raster, 1))
+                              FROM generate_series(1, ST_NumBands(raster)) band)
+                   END AS uniform_nodata,
                    ST_UpperLeftX(raster) AS upper_left_x,
                    ST_ScaleX(raster) AS scale_x,
                    ST_SkewX(raster) AS skew_x,

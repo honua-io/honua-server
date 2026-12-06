@@ -35,6 +35,22 @@ public sealed class PostgresRasterStoreCrudTests(PostgresFixture fixture)
             var raster = await store.GetPrimaryRasterInfoAsync(LayerId);
             raster.Should().NotBeNull();
             raster!.Value.Id.Should().Be(rasterId);
+            raster.Value.NoDataValue.Should().BeNull();
+            raster.Value.HasUniformNoDataValue.Should().BeTrue();
+
+            await using var connection = await fixture.GetConnectionAsync(schemaName);
+            await using var command = connection.CreateCommand();
+            command.CommandText = """
+                UPDATE raster_data
+                SET raster = ST_AddBand(raster, '8BUI'::text, 7, 255)
+                WHERE id = @id
+                """;
+            command.Parameters.AddWithValue("id", rasterId);
+            await command.ExecuteNonQueryAsync();
+
+            var multiband = await store.GetPrimaryRasterInfoAsync(LayerId);
+            multiband!.Value.NoDataValue.Should().BeNull();
+            multiband.Value.HasUniformNoDataValue.Should().BeFalse();
         }
         finally
         {
