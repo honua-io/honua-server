@@ -43,6 +43,7 @@ internal static class ExecutionWorkerHostExtensions
         {
             var loop = ActivatorUtilities.CreateInstance<JobExecutionService>(sp);
             loop.RequeueOnShutdown = true;
+            loop.MaxConcurrentJobs = 1;
             return loop;
         });
         // Stop the lifetime service before the execution loop on provider interruption.

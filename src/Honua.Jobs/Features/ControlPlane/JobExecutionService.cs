@@ -23,12 +23,15 @@ internal sealed partial class JobExecutionService(
     IExecutionLogStore? logStore,
     ILogger<JobExecutionService> logger,
     ILicenseOperationPolicy? licensePolicy = null,
-    PollWakeSignal<IJobQueue>? wake = null) : BackgroundService
+    PollWakeSignal<IJobQueue>? wake = null,
+    IOptions<JobWorkerOptions>? workerOptions = null) : BackgroundService
 {
     private const string SafeExecutionFailureMessage = "Job execution failed.";
     private const string DrainDeadlineFailureMessage = "Worker drain deadline expired.";
     private const int PreDispatchRecoveryAttempts = 2;
     private const int FinalizeCasAttempts = 3;
+
+    private static readonly ExecutionJobKind[] ShortJobKinds = [ExecutionJobKind.LayerPublish, ExecutionJobKind.Export];
 
     internal static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan LogRetention = TimeSpan.FromDays(7);
@@ -36,9 +39,6 @@ internal sealed partial class JobExecutionService(
     private static readonly TimeSpan DefaultPartitionLeaseRenewInterval = TimeSpan.FromSeconds(20);
     private static readonly TimeSpan DefaultPartitionLeaseContentionDelay = TimeSpan.FromSeconds(5);
 
-    // The interval stays fixed: a worker process (Honua.Worker.Gdal) claims jobs another process
-    // enqueues and never hears this process's wake, so backing off would delay those jobs.
-    private readonly IdlePollPacer _pacer = new(wake, PollInterval, PollInterval);
     private readonly TimeSpan _partitionLeaseDuration = DefaultPartitionLeaseDuration;
     private readonly TimeSpan _partitionLeaseRenewInterval = DefaultPartitionLeaseRenewInterval;
     private readonly TimeSpan _partitionLeaseContentionDelay = DefaultPartitionLeaseContentionDelay;
@@ -114,6 +114,9 @@ internal sealed partial class JobExecutionService(
     }
 
     internal bool RequeueOnShutdown { get; set; }
+
+    // Constructed without options (tests, tools) the service claims one job at a time.
+    internal int MaxConcurrentJobs { get; set; } = workerOptions?.Value.MaxConcurrentJobs ?? 1;
 
     internal JobExecutionService(
         IJobQueue jobQueue,
@@ -194,10 +197,10 @@ internal sealed partial class JobExecutionService(
     {
         using var claimCancellation = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken, _draining.Token);
         var claimToken = claimCancellation.Token;
-        var workerId = GenerateWorkerId();
 
         if (_acceptedKinds.Count == 0)
         {
+            var workerId = GenerateWorkerId();
             Log.NoExecutorsRegistered(logger, workerId);
             try
             {
@@ -213,17 +216,47 @@ internal sealed partial class JobExecutionService(
             return;
         }
 
+        await Task.WhenAll(BuildClaimLoopKinds().Select(kinds => RunClaimLoopAsync(kinds, claimToken, stoppingToken)))
+            .ConfigureAwait(false);
+    }
+
+    // Every loop claims and runs one job at a time. With room for more than one, the last loop takes
+    // only short kinds, so a Layer publish or export never waits behind a run of long imports.
+    internal IReadOnlyList<IReadOnlySet<ExecutionJobKind>> BuildClaimLoopKinds()
+    {
+        var loopCount = Math.Max(1, MaxConcurrentJobs);
+        var shortKinds = _acceptedKinds.Intersect(ShortJobKinds).ToHashSet();
+        var reserveShortLoop = loopCount > 1 && shortKinds.Count > 0;
+        var loops = new List<IReadOnlySet<ExecutionJobKind>>(loopCount);
+        for (var index = 0; index < loopCount; index++)
+        {
+            loops.Add(reserveShortLoop && index == loopCount - 1 ? shortKinds : _acceptedKinds);
+        }
+
+        return loops;
+    }
+
+    private async Task RunClaimLoopAsync(
+        IReadOnlySet<ExecutionJobKind> acceptedKinds,
+        CancellationToken claimToken,
+        CancellationToken stoppingToken)
+    {
+        var workerId = GenerateWorkerId();
+
+        // The interval stays fixed: a worker process (Honua.Worker.Gdal) claims jobs another process
+        // enqueues and never hears this process's wake, so backing off would delay those jobs.
+        var pacer = new IdlePollPacer(wake, PollInterval, PollInterval);
         Log.WorkerStarted(logger, workerId);
 
         while (!claimToken.IsCancellationRequested)
         {
-            _pacer.BeginPoll();
+            pacer.BeginPoll();
             string? claimedId = null;
 
             try
             {
                 claimedId = await jobQueue.TryClaimAsync(
-                    workerId, _acceptedKinds, _acceptedRuntimeProfiles, claimToken).ConfigureAwait(false);
+                    workerId, acceptedKinds, _acceptedRuntimeProfiles, claimToken).ConfigureAwait(false);
 
                 if (claimedId != null)
                 {
@@ -273,7 +306,7 @@ internal sealed partial class JobExecutionService(
 
             try
             {
-                await _pacer.WaitIdleAsync(claimToken).ConfigureAwait(false);
+                await pacer.WaitIdleAsync(claimToken).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (claimToken.IsCancellationRequested)
             {

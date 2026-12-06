@@ -304,6 +304,8 @@ internal static class GdalWorkerServiceCollectionExtensions
         services.TryAddSingleton<IJobCancellationNotifier>(
             sp => sp.GetRequiredService<ExecutionJobCancellationTokens>());
 
+        // Native jobs are memory-heavy; this worker scales out by task, one job each.
+        services.Configure<JobWorkerOptions>(static options => options.MaxConcurrentJobs = 1);
         services.AddHostedService<JobExecutionService>();
         services.AddHostedService<JobReconciliationService>();
 
