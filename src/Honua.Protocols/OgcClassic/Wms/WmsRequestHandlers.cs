@@ -615,6 +615,7 @@ internal static partial class WmsRequestHandlers
             new FeatureQuery
             {
                 OutFields = [fieldName],
+                ExcludeGeometry = true,
                 TemporalFilter = new TemporalFilter
                 {
                     PropertyName = fieldName,
@@ -648,6 +649,7 @@ internal static partial class WmsRequestHandlers
         var query = new FeatureQuery
         {
             OutFields = [fieldName],
+            ExcludeGeometry = true,
             TemporalFilter = temporalFilter,
             OrderBy = [new OrderByClause(fieldName, ascending, propertyType == TemporalPropertyType.Date
                 ? MetadataV2FieldType.Date
