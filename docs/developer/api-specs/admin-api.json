@@ -9545,7 +9545,7 @@
             "name": "eventType",
             "in": "query",
             "required": false,
-            "description": "Comma-separated event types (Authentication, Authorization, AdminAction, ConfigChange, DataExport, DataDelete).",
+            "description": "Comma-separated event types (Authentication, Authorization, AdminAction, ConfigChange, DataExport, DataDelete, DataCreate, DataUpdate).",
             "schema": {
               "type": "string"
             }
@@ -40480,7 +40480,9 @@
               "AdminAction",
               "ConfigChange",
               "DataExport",
-              "DataDelete"
+              "DataDelete",
+              "DataCreate",
+              "DataUpdate"
             ],
             "description": "Event type category."
           },

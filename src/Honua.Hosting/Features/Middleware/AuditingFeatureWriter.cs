@@ -2,7 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Data;
-using System.Globalization;
+using System.Text.Json.Nodes;
 using Honua.Core.Features.AuditLog;
 using Honua.Core.Features.AuditLog.Abstractions;
 using Honua.Core.Features.FeatureStore.Abstractions;
@@ -22,11 +22,13 @@ internal sealed class AuditingFeatureWriter(
         ?? throw new ArgumentNullException(nameof(scope));
     private readonly Func<AuditPolicyOptions> _policy = scope.Policy ?? throw new ArgumentNullException(nameof(scope));
 
+    private const string CreateAction = "feature.create";
+
     private bool RecordSingleWrites => _policy().RecordSingleFeatureWrites;
 
     public Task<Feature> CreateAsync(int layerId, Feature feature, CancellationToken cancellationToken = default)
         => RecordSingleWrites
-            ? WriteAndAuditAsync(new SingleFeatureWrite("feature.create", layerId, feature), _inner.CreateAsync, cancellationToken)
+            ? WriteAndAuditAsync(new SingleFeatureWrite(CreateAction, layerId, feature), _inner.CreateAsync, cancellationToken)
             : _inner.CreateAsync(layerId, feature, cancellationToken);
 
     public Task<Feature> UpdateAsync(int layerId, Feature feature, CancellationToken cancellationToken = default)
@@ -48,23 +50,14 @@ internal sealed class AuditingFeatureWriter(
         // before rethrowing unchanged.
         catch
         {
-            await RecordAsync(
-                write.Action,
-                write.LayerId,
-                AuditOutcome.Failure,
-                ObjectIdDetails(write.Feature.Id),
-                CancellationToken.None).ConfigureAwait(false);
+            await RecordAsync(write.Entry(AuditOutcome.Failure, write.Feature.Id), CancellationToken.None).ConfigureAwait(false);
             throw;
         }
 
         // The write is applied: record it even if the caller has gone away.
-        await RecordAsync(write.Action, write.LayerId, AuditOutcome.Success, ObjectIdDetails(written.Id), CancellationToken.None)
-            .ConfigureAwait(false);
+        await RecordAsync(write.Entry(AuditOutcome.Success, written.Id), CancellationToken.None).ConfigureAwait(false);
         return written;
     }
-
-    private static string ObjectIdDetails(long featureId)
-        => string.Create(CultureInfo.InvariantCulture, $"{{\"objectId\":{featureId}}}");
 
     public async Task<bool> DeleteAsync(int layerId, long featureId, CancellationToken cancellationToken = default)
     {
@@ -133,22 +126,17 @@ internal sealed class AuditingFeatureWriter(
     }
 
     private Task EmitDeleteAsync(int layerId, long featureId, bool deleted, CancellationToken cancellationToken)
-        => RecordAsync(
-            action: "feature.delete",
-            layerId: layerId,
-            outcome: deleted ? AuditOutcome.Success : AuditOutcome.Failure,
-            details: string.Create(
-                CultureInfo.InvariantCulture,
-                $"{{\"objectId\":{featureId},\"deleted\":{(deleted ? "true" : "false")}}}"),
-            cancellationToken);
+        => RecordAsync(DeleteEntry(layerId, featureId, deleted), cancellationToken);
 
     private Task EmitDeleteFailureAsync(int layerId, long featureId, CancellationToken cancellationToken)
-        => RecordAsync(
-            action: "feature.delete",
-            layerId: layerId,
-            outcome: AuditOutcome.Failure,
-            details: string.Create(CultureInfo.InvariantCulture, $"{{\"objectId\":{featureId},\"deleted\":false}}"),
-            cancellationToken);
+        => RecordAsync(DeleteEntry(layerId, featureId, deleted: false), cancellationToken);
+
+    private static FeatureAuditEntry DeleteEntry(int layerId, long featureId, bool deleted)
+        => new("feature.delete", AuditEventType.DataDelete, layerId)
+        {
+            Outcome = deleted ? AuditOutcome.Success : AuditOutcome.Failure,
+            Details = new JsonObject { ["objectId"] = featureId, ["deleted"] = deleted },
+        };
 
     private Task EmitBulkEditAsync(
         int layerId,
@@ -162,16 +150,20 @@ internal sealed class AuditingFeatureWriter(
             return Task.CompletedTask;
         }
 
-        var action = BatchAction(editBatch, deleteCount);
-        var details = string.Create(
-            CultureInfo.InvariantCulture,
-            $"{{\"created\":{result.CreatedCount},\"updated\":{result.UpdatedCount},\"deleted\":{result.DeletedCount},\"rolledBack\":{(result.WasRolledBack ? "true" : "false")}}}");
-
+        var details = new JsonObject
+        {
+            ["created"] = result.CreatedCount,
+            ["updated"] = result.UpdatedCount,
+            ["deleted"] = result.DeletedCount,
+            ["rolledBack"] = result.WasRolledBack,
+            ["objectIds"] = FeatureWriteAuditDetails.ObjectIds(editBatch, result.CreatedIds),
+        };
         return RecordAsync(
-            action,
-            layerId,
-            result.IsSuccess ? AuditOutcome.Success : AuditOutcome.Failure,
-            details,
+            BatchEntry(layerId, editBatch, deleteCount) with
+            {
+                Outcome = result.IsSuccess ? AuditOutcome.Success : AuditOutcome.Failure,
+                Details = details,
+            },
             cancellationToken);
     }
 
@@ -183,13 +175,12 @@ internal sealed class AuditingFeatureWriter(
             return Task.CompletedTask;
         }
 
-        var action = BatchAction(editBatch, deleteCount);
-        return RecordAsync(
-            action,
-            layerId,
-            AuditOutcome.Failure,
-            details: "{\"error\":true}",
-            cancellationToken);
+        var details = new JsonObject
+        {
+            ["error"] = true,
+            ["objectIds"] = FeatureWriteAuditDetails.ObjectIds(editBatch, createdIds: []),
+        };
+        return RecordAsync(BatchEntry(layerId, editBatch, deleteCount) with { Details = details }, cancellationToken);
     }
 
     // A batch with deletes or more than one operation is always audited. A single create or
@@ -199,14 +190,16 @@ internal sealed class AuditingFeatureWriter(
             || editBatch.TotalOperations > 1
             || (editBatch.TotalOperations == 1 && RecordSingleWrites);
 
-    private static string BatchAction(FeatureEditBatch editBatch, int deleteCount)
+    private static FeatureAuditEntry BatchEntry(int layerId, FeatureEditBatch editBatch, int deleteCount)
     {
         if (deleteCount > 0)
         {
-            return "feature.bulk-edit.delete";
+            return new("feature.bulk-edit.delete", AuditEventType.DataDelete, layerId);
         }
 
-        return editBatch.TotalOperations > 1 ? "feature.bulk-edit" : "feature.edit";
+        var action = editBatch.TotalOperations > 1 ? "feature.bulk-edit" : "feature.edit";
+        var eventType = FeatureWriteAuditDetails.CreatesOnly(editBatch) ? AuditEventType.DataCreate : AuditEventType.DataUpdate;
+        return new(action, eventType, layerId);
     }
 
     private static int CountDeletes(FeatureEditBatch editBatch)
@@ -218,12 +211,7 @@ internal sealed class AuditingFeatureWriter(
         return direct + inOps;
     }
 
-    private async Task RecordAsync(
-        string action,
-        int layerId,
-        AuditOutcome outcome,
-        string details,
-        CancellationToken cancellationToken)
+    private async Task RecordAsync(FeatureAuditEntry entry, CancellationToken cancellationToken)
     {
         try
         {
@@ -242,23 +230,25 @@ internal sealed class AuditingFeatureWriter(
                 actorType = AuditActorType.System;
             }
 
+            var layer = await FeatureWriteAuditDetails.ResolveLayerAsync(context, entry.LayerId, cancellationToken)
+                .ConfigureAwait(false);
             var auditEvent = new AuditEvent
             {
                 Timestamp = DateTimeOffset.UtcNow,
-                EventType = AuditEventType.DataDelete,
+                EventType = entry.EventType,
                 Actor = actor,
                 ActorType = actorType,
                 ActorAgent = context is null ? null : AuditContextResolver.ResolveAgent(context),
-                ResourceType = "feature",
-                ResourceId = layerId.ToString(CultureInfo.InvariantCulture),
-                Action = action,
-                Outcome = outcome,
+                ResourceType = "layer",
+                ResourceId = layer.ResourceId,
+                Action = entry.Action,
+                Outcome = entry.Outcome,
                 CorrelationId = context is not null
                     ? AuditContextResolver.ResolveCorrelationId(context)
                     : Guid.NewGuid().ToString("D"),
                 RemoteIp = context is not null ? AuditContextResolver.ResolveRemoteIp(context) : null,
                 UserAgent = context is not null ? AuditContextResolver.ResolveUserAgent(context) : null,
-                Details = details,
+                Details = FeatureWriteAuditDetails.Compose(entry.Details, layer, context?.User),
             };
 
             await _auditLog.RecordAsync(auditEvent, cancellationToken).ConfigureAwait(false);
@@ -269,7 +259,22 @@ internal sealed class AuditingFeatureWriter(
         }
     }
 
-    private readonly record struct SingleFeatureWrite(string Action, int LayerId, Feature Feature);
+    private readonly record struct FeatureAuditEntry(string Action, AuditEventType EventType, int LayerId)
+    {
+        public AuditOutcome Outcome { get; init; } = AuditOutcome.Failure;
+
+        public JsonObject Details { get; init; } = new();
+    }
+
+    private readonly record struct SingleFeatureWrite(string Action, int LayerId, Feature Feature)
+    {
+        public FeatureAuditEntry Entry(AuditOutcome outcome, long objectId)
+            => new(Action, Action == CreateAction ? AuditEventType.DataCreate : AuditEventType.DataUpdate, LayerId)
+            {
+                Outcome = outcome,
+                Details = new JsonObject { ["objectId"] = objectId },
+            };
+    }
 
     private sealed class AuditingFeatureWriterTransaction(
         AuditingFeatureWriter owner,
