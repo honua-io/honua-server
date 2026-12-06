@@ -76,6 +76,10 @@ public sealed record OgcRecordFeature
     [JsonPropertyName("id")]
     public required string Id { get; init; }
 
+    [JsonPropertyName("time")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
+    public OgcRecordTemporal? Time { get; init; }
+
     [JsonPropertyName("geometry")]
     [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
     public OgcRecordGeometry? Geometry { get; init; }
@@ -89,6 +93,12 @@ public sealed record OgcRecordFeature
 
     [JsonPropertyName("links")]
     public required ImmutableArray<Link> Links { get; init; }
+}
+
+public sealed record OgcRecordTemporal
+{
+    [JsonPropertyName("interval")]
+    public required ImmutableArray<string> Interval { get; init; }
 }
 
 public sealed record OgcRecordGeometry

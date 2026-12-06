@@ -64,12 +64,14 @@ internal sealed partial class PostgreSqlLayerPublishingService
         }
 
         var extents = new Dictionary<int, LayerExtentInsert?>(refresh.LayerIds.Count);
+        var refreshedLayers = new Dictionary<int, LayerExtentRefreshMetadata>(refresh.LayerIds.Count);
         foreach (var layerId in refresh.LayerIds)
         {
             if (await RefreshLayerExtentAsync(refresh.Connection, refresh.Transaction, layerId, cancellationToken)
                     .ConfigureAwait(false) is { } refreshed)
             {
                 extents[layerId] = refreshed.Extent;
+                refreshedLayers[layerId] = refreshed.Source;
             }
         }
 
@@ -82,7 +84,9 @@ internal sealed partial class PostgreSqlLayerPublishingService
         var sharedMetadataTransaction = await TryResolveSharedMetadataTransactionAsync(refresh.Transaction, cancellationToken)
             .ConfigureAwait(false);
         return await SyncRefreshedExtentsIntoV2GraphAsync(
-                new ExtentRefreshChange(extents, refresh.Scope), sharedMetadataTransaction, cancellationToken)
+                new ExtentRefreshChange(extents, refresh.Scope) { TimeSource = new LayerTimeSource(refresh.Transaction, refreshedLayers) },
+                sharedMetadataTransaction,
+                cancellationToken)
             .ConfigureAwait(false);
     }
 
