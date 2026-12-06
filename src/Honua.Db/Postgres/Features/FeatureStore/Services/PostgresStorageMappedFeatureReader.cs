@@ -617,8 +617,9 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         // returnM); ST_AsBinary emits 2D OGC WKB and silently drops higher ordinates. EWKB is read
         // transparently by the WKB consumers, so 2D-only data is unaffected.
         var geometryEncoder = query.IncludeZ || query.IncludeM ? "ST_AsEWKB" : "ST_AsBinary";
-        var geometrySelect = _geometryColumn == null
-            ? "NULL"
+        var readGeometry = !query.ExcludeGeometry || query.IncludeReadStateToken;
+        var geometrySelect = !readGeometry || _geometryColumn == null
+            ? "NULL::bytea"
             : $"{geometryEncoder}({BuildGeometryExpression(query)})";
         var nativeAttributes = projection != FeatureSelectProjection.Json ? BuildNativeAttributesProjection(query, sql) : null;
         var attributesSelect = nativeAttributes ?? BuildAttributesJsonbExpression(query, sql);
