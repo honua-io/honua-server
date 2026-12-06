@@ -632,8 +632,7 @@ internal sealed partial class ODataStreamingQueryHandler(
                 return Results.Empty;
             }
 
-            return ODataUtilityService.CreateODataError(context, "InternalServerError",
-                "An error occurred processing the OData request", 500);
+            return ODataUtilityService.CreateODataFailure(context, ex, "An error occurred processing the OData request");
         }
         finally
         {
@@ -770,8 +769,7 @@ internal sealed partial class ODataStreamingQueryHandler(
         {
             Log.FeaturesQueryFailed(_logger, layerId ?? 0, ex);
             HonuaTelemetry.RecordException(featureActivity, ex);
-            return ODataUtilityService.CreateODataError(context, "InternalServerError",
-                "An error occurred processing the OData request", 500);
+            return ODataUtilityService.CreateODataFailure(context, ex, "An error occurred processing the OData request");
         }
         finally
         {

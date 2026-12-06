@@ -431,6 +431,7 @@ public static class SharingRestEndpoints
                 Source: verified.Source)
             {
                 RolesDependOnlyOnRoleClaimSelection = verified.RolesDependOnlyOnRoleClaimSelection,
+                Permissions = verified.Permissions,
             },
             context.RequestAborted).ConfigureAwait(false);
 

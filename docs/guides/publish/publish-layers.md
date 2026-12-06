@@ -155,8 +155,10 @@ a `Failed` job has no `storageLayerId`. Two concurrent publications of the same 
 can both be accepted; one completes and the other ends `Failed` with the conflict.
 Do not treat acceptance as publication completion.
 
-Accepted work uses its own publication budget and survives a disconnected
-request. Small tables retain the HTTP 201 layer response. Lambda needs a
+Accepted work uses its own publication budget, sized to the source row count at
+200 µs per row (never below `LayerPublishing__MaterializationTimeoutSeconds`, at
+most `LayerPublishing__AsyncMaterializationTimeoutCeilingSeconds`), and survives a
+disconnected request. Small tables retain the HTTP 201 layer response. Lambda needs a
 configured remote durable runner for large tables; without one it returns a
 typed 503 rather than accepting work that cannot finish. See
 [AWS Batch worker configuration](../deploy/geoprocessing-aws-batch.md#large-layer-publishes)
