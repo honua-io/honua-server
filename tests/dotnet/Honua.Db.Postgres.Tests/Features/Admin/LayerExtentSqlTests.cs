@@ -66,6 +66,33 @@ public sealed class LayerExtentSqlTests(PostgresFixture fixture)
         new[] { extent.MinX, extent.MinY, extent.MaxX, extent.MaxY }.Should().OnlyContain(value => Math.Abs(value) < 1e-9);
     }
 
+    [IntegrationTheory]
+    [InlineData(3413, 1)]
+    [InlineData(3031, -1)]
+    public async Task LayerExtent_PolarBoxAroundThePole_ReachesThePoleAcrossEveryLongitude(int polarSrid, int pole)
+    {
+        await using var connection = await fixture.GetConnectionAsync();
+        await using var transaction = await connection.BeginTransactionAsync();
+        await using (var setup = new NpgsqlCommand($"""
+            CREATE TEMP TABLE extent_polar (geom geometry) ON COMMIT DROP;
+            INSERT INTO extent_polar VALUES
+                (ST_SetSRID(ST_Point(-1000, -1000), {polarSrid})),
+                (ST_SetSRID(ST_Point(1000, 1000), {polarSrid})),
+                (ST_SetSRID(ST_Point(0, 0), {polarSrid}));
+            """, connection, transaction))
+        {
+            await setup.ExecuteNonQueryAsync();
+        }
+
+        var extent = await ReadExtentAsync(
+            transaction,
+            PostgreSqlLayerPublishingService.BuildLayerExtentSql(new PostgreSqlLayerPublishingService.LayerExtentScan("pg_temp.extent_polar", "geom")),
+            targetSrid: 4326);
+
+        (extent.MinX, extent.MaxX).Should().Be((-180d, 180d));
+        (pole > 0 ? extent.MaxY : extent.MinY).Should().Be(90d * pole);
+    }
+
     private static async Task<(double MinX, double MinY, double MaxX, double MaxY)> ReadExtentAsync(
         NpgsqlTransaction transaction, string sql, int targetSrid)
     {

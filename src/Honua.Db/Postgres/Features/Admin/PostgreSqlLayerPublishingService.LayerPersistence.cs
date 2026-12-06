@@ -399,6 +399,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 LayerPublishingErrorKind.Unknown,
                 "Layer snapshot exceeds the supported feature count.");
 
+    // Block ranges cover one heap; a table with partitions or inheritance children spans several.
     private enum SnapshotSourceLayout
     {
         View,
@@ -706,7 +707,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         CancellationToken cancellationToken)
     {
         const string sql = """
-            SELECT c.relkind::text
+            SELECT CASE WHEN c.relhassubclass THEN 'p' ELSE c.relkind::text END
             FROM pg_catalog.pg_class c
             JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
             WHERE n.nspname = @schema AND c.relname = @table
