@@ -80,7 +80,7 @@ public sealed class McpIngestDatasetToolTests
     [Operation(Operations.Create)]
     [Endpoint("POST /mcp tools/call honua_ingest_dataset")]
     [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
-    public async Task ToolsCall_IngestWithRejectedRow_ReportsFailedRowAndWarningCounts()
+    public async Task ToolsCall_IngestWithRejectedRow_ReportsFailedRowCount()
     {
         var importService = Substitute.For<IFileImportService>();
         importService.ImportFileAsync(Arg.Any<ImportRequest>(), Arg.Any<CancellationToken>())
@@ -105,8 +105,7 @@ public sealed class McpIngestDatasetToolTests
         var structured = AssertToolSucceeded(response);
         structured.GetProperty("rowCount").GetInt32().Should().Be(2);
         structured.GetProperty("failedRowCount").GetInt32().Should().Be(1);
-        structured.GetProperty("warningCount").GetInt32()
-            .Should().Be(structured.GetProperty("warnings").GetArrayLength()).And.BeGreaterThan(0);
+        structured.GetProperty("warnings").GetArrayLength().Should().BeGreaterThan(0);
     }
 
     [UnitTheory]

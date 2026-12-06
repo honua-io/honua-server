@@ -629,11 +629,10 @@ internal static class McpToolOutputSchemas
             "success": { "type": "boolean" },
             "datasetName": { "type": "string" },
             "rowCount": { "type": "integer" },
-            "failedRowCount": { "type": "integer", "description": "Source rows that were not loaded." },
-            "warningCount": { "type": "integer" },
+            "failedRowCount": { "type": "integer" },
             "connectionId": {
               "type": ["string", "null"],
-              "description": "Catalog connection id for honua_publish_service, or null."
+              "description": "Connection id for honua_publish_service."
             },
             "schema": { "type": ["string", "null"], "description": "Target schema." },
             "table": { "type": ["string", "null"], "description": "Target table." },

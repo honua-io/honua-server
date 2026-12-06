@@ -776,9 +776,6 @@ internal sealed class McpIngestDatasetOutput
     [JsonPropertyName("failedRowCount")]
     public int FailedRowCount { get; set; }
 
-    [JsonPropertyName("warningCount")]
-    public int WarningCount { get; set; }
-
     [JsonPropertyName("connectionId")]
     public string? ConnectionId { get; set; }
 

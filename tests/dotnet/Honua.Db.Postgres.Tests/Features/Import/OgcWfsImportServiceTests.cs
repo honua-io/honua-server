@@ -377,10 +377,11 @@ public sealed class OgcWfsImportServiceTests(PostgresFixture fixture)
         var schemaName = await fixture.CreateIsolatedSchemaAsync("wfs_dropped_counts");
         try
         {
-            using var failingClient = new HttpClient(new SequencedWfsHandler(
+            using var failingHandler = new SequencedWfsHandler(
                 BuildPointFeatureCollection(("Copied then dropped", 1, -155, 19))
                     .Replace("\"numberMatched\":1", "\"numberMatched\":2", StringComparison.Ordinal),
-                "not-json"));
+                "not-json");
+            using var failingClient = new HttpClient(failingHandler);
 
             var result = await CreateService(failingClient, BuildPointInventory(), targetSchema: schemaName).ImportFeaturesAsync(new OgcWfsImportRequest
             {
