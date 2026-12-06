@@ -20,6 +20,7 @@ internal sealed partial class PostgresElevationService : IElevationService
     private readonly IRasterStore _rasterStore;
     private readonly ILogger<PostgresElevationService> _logger;
     private readonly string _rasterDataTable;
+    private readonly RasterBlockSql _blocks;
 
     public PostgresElevationService(
         IAdoNetDatabaseConnectionProvider connectionProvider,
@@ -33,6 +34,7 @@ internal sealed partial class PostgresElevationService : IElevationService
         _rasterStore = rasterStore ?? throw new ArgumentNullException(nameof(rasterStore));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _rasterDataTable = SchemaSearchPath.QualifyTable("raster_data", schemaName);
+        _blocks = new RasterBlockSql(schemaName);
     }
 
     public async Task<ElevationPointResult> QueryPointAsync(
@@ -105,6 +107,13 @@ internal sealed partial class PostgresElevationService : IElevationService
             VerticalDatum = sourceMetadata.VerticalDatum
         };
     }
+
+    // One raster reads only the blocks around its reprojected sample points (sample_extent). A
+    // mosaic assembles whole rasters: its union takes pixel type and alignment from every raster.
+    private string ProfilePixels(long[] rasterIds)
+        => rasterIds.Length == 1
+            ? _blocks.NativeWindow("rd", "(SELECT geom FROM sample_extent)")
+            : _blocks.All("rd");
 
     public async Task<ElevationProfileResult> QueryProfileAsync(
         int layerId,
@@ -264,14 +273,21 @@ internal sealed partial class PostgresElevationService : IElevationService
             requested AS (
                 SELECT unnest(@rasterIds) AS raster_id
             ),
+            sample_extent AS MATERIALIZED (
+                SELECT ST_Envelope(ST_Collect(ST_Transform(ST_SetSRID(pts.geom_4326, {Wgs84Srid}), ST_SRID(rd.raster)))) AS geom
+                FROM {_rasterDataTable} rd
+                CROSS JOIN pts
+                WHERE rd.layer_id = @layerId
+                  AND rd.id IN (SELECT raster_id FROM requested)
+            ),
             source AS (
-                SELECT raster AS rast,
-                       id,
-                       created_at,
-                       COALESCE(acquisition_date, created_at) AS effective_acquisition
-                FROM {_rasterDataTable}
-                WHERE layer_id = @layerId
-                  AND id IN (SELECT raster_id FROM requested)
+                SELECT {ProfilePixels(rasterIds)} AS rast,
+                       rd.id,
+                       rd.created_at,
+                       COALESCE(rd.acquisition_date, rd.created_at) AS effective_acquisition
+                FROM {_rasterDataTable} rd
+                WHERE rd.layer_id = @layerId
+                  AND rd.id IN (SELECT raster_id FROM requested)
             ),
             merged AS (
                 SELECT {aggregateExpression} AS rast
