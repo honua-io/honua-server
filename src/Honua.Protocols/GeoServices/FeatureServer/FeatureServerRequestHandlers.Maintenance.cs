@@ -737,55 +737,44 @@ internal static partial class FeatureServerEndpoints
                 ["This provider cannot apply a calculate across multiple edit batches in one transaction. Narrow the where clause and retry."]);
         }
 
-        var ambient = new AmbientFeatureEditTransaction { Transaction = transaction };
-        var committed = false;
-        await using (transaction.ConfigureAwait(false))
-        {
-            try
+        return await RunInSharedEditTransactionAsync(
+            new SharedEditTransactionWork
             {
-                var batchResult = await ApplyCalculateBatchLoopAsync(
-                    editsHandler,
-                    serviceId,
-                    layerId,
-                    updates,
-                    gdbVersion,
-                    calculateIdempotencyKey,
-                    editLimits,
-                    batchSize,
-                    ambient,
-                    cancellationToken).ConfigureAwait(false);
-                if (!batchResult.Succeeded)
+                EditsHandler = editsHandler,
+                Transaction = transaction,
+                StageAsync = async (ambient, ct) =>
                 {
-                    return batchResult.Result!;
-                }
-
-                committed = await editsHandler.CommitAmbientEditTransactionAsync(ambient, cancellationToken)
-                    .ConfigureAwait(false);
-                if (!committed)
-                {
-                    // The provider could not confirm the commit. Keep reservations and do not
-                    // roll back: the rows may already be durable.
-                    ambient.PreserveReservations = true;
-                    return Results.Json(
-                        new CalculateResponse { Success = false, UpdatedFeatureCount = 0 },
-                        FeatureServerJsonContext.Default.CalculateResponse,
-                        contentType: "application/json");
-                }
-
-                return Results.Json(
-                    new CalculateResponse { Success = true, UpdatedFeatureCount = batchResult.UpdatedCount },
-                    FeatureServerJsonContext.Default.CalculateResponse,
-                    contentType: "application/json");
-            }
-            finally
-            {
-                if (!committed && !ambient.PreserveReservations)
-                {
-                    await editsHandler.RollbackAmbientEditTransactionAsync(ambient).ConfigureAwait(false);
-                }
-            }
-        }
+                    var batchResult = await ApplyCalculateBatchLoopAsync(
+                        editsHandler,
+                        serviceId,
+                        layerId,
+                        updates,
+                        gdbVersion,
+                        calculateIdempotencyKey,
+                        editLimits,
+                        batchSize,
+                        ambient,
+                        ct).ConfigureAwait(false);
+                    return batchResult.Succeeded
+                        ? SharedEditStage.CommitThenReturn(CalculateSucceeded(batchResult.UpdatedCount))
+                        : SharedEditStage.ReturnWithoutCommit(batchResult.Result!);
+                },
+                CommitOutcomeUnknown = CalculateUpdatedNothing,
+            },
+            cancellationToken).ConfigureAwait(false);
     }
+
+    private static IResult CalculateSucceeded(int updatedCount)
+        => Results.Json(
+            new CalculateResponse { Success = true, UpdatedFeatureCount = updatedCount },
+            FeatureServerJsonContext.Default.CalculateResponse,
+            contentType: "application/json");
+
+    private static IResult CalculateUpdatedNothing()
+        => Results.Json(
+            new CalculateResponse { Success = false, UpdatedFeatureCount = 0 },
+            FeatureServerJsonContext.Default.CalculateResponse,
+            contentType: "application/json");
 
     private static async Task<(IResult? Result, int UpdatedCount, bool Succeeded)> ApplyCalculateBatchLoopAsync(
         FeatureServerEditsHandler editsHandler,

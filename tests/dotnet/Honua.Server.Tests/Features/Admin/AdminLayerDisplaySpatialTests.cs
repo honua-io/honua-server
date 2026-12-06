@@ -84,6 +84,27 @@ public sealed class AdminLayerDisplaySpatialTests
     }
 
     [IntegrationTest]
+    [Endpoint("GET /api/v1/admin/metadata/layers/{storageLayerId}/display")]
+    [Endpoint("PUT /api/v1/admin/metadata/layers/{storageLayerId}/display")]
+    public async Task Display_PartialUpdate_KeepsValuesItDidNotSend()
+    {
+        using var client = _fixture.CreateAdminClient();
+        const string path = "/api/v1/admin/metadata/layers/0/display";
+        using var seeded = await PutAsync(client, path,
+            """{"minScale":12000,"maxScale":500,"displayField":"name","queryable":false}""");
+        seeded.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        using var partial = await PutAsync(client, path, """{"minScale":20000}""");
+        partial.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var saved = await ReadAsync(client, path);
+        saved.GetProperty("minScale").GetDouble().Should().Be(20000);
+        saved.GetProperty("maxScale").GetDouble().Should().Be(500);
+        saved.GetProperty("displayField").GetString().Should().Be("name");
+        saved.GetProperty("queryable").GetBoolean().Should().BeFalse();
+    }
+
+    [IntegrationTest]
     [Endpoint("GET /api/v1/admin/metadata/layers/{storageLayerId}/spatial")]
     [Endpoint("PUT /api/v1/admin/metadata/layers/{storageLayerId}/spatial")]
     public async Task Spatial_Update_RoundTripsAndPreservesOtherResourceFields()

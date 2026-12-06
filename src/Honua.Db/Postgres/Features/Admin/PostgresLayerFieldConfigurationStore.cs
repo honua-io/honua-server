@@ -48,8 +48,8 @@ internal sealed class PostgresLayerFieldConfigurationStore : ILayerFieldConfigur
         string sql = $"""
             UPDATE {_fieldsTable}
             SET
-                description = @{aliasParameter},
-                domain = @{domainParameter},
+                description = CASE WHEN @keepsAlias THEN description ELSE @{aliasParameter} END,
+                domain = CASE WHEN @keepsDomain THEN domain ELSE @{domainParameter} END,
                 hidden = COALESCE(@{hiddenParameter}, hidden)
             WHERE layer_id = @layerId
               AND field_name = @{fieldNameParameter}
@@ -60,6 +60,8 @@ internal sealed class PostgresLayerFieldConfigurationStore : ILayerFieldConfigur
             await using var command = new NpgsqlCommand(sql, connection, transaction);
             command.Parameters.AddWithValue("layerId", layerId);
             command.Parameters.AddWithValue(fieldNameParameter, update.Name);
+            command.Parameters.AddWithValue("keepsAlias", update.KeepsAlias);
+            command.Parameters.AddWithValue("keepsDomain", update.KeepsDomain);
             command.Parameters.AddWithValue(aliasParameter, (object?)NormalizeAlias(update.Alias) ?? DBNull.Value);
             var domain = command.Parameters.Add(domainParameter, NpgsqlDbType.Jsonb);
             domain.Value = update.Domain is null

@@ -60,7 +60,7 @@ internal static partial class OperationsProgressEndpoints
         }
 
         progress = await ProgressDownloadLinks.SignAsync(
-            httpContext.RequestServices.GetService<ICloudFileStorage>(), progress, cancellationToken).ConfigureAwait(false);
+            ProgressLinkSigner.From(httpContext.RequestServices), progress, cancellationToken).ConfigureAwait(false);
 
         return CreateOperationStatusResult(progress);
     }
