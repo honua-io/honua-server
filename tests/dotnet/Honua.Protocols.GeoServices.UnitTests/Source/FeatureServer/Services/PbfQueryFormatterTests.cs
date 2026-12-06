@@ -3,10 +3,12 @@
 
 using System.Buffers.Binary;
 using System.Collections.Immutable;
+using System.Text;
 using FluentAssertions;
 using Honua.Core.Configuration;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Protocols.GeoServices.FeatureServer.Models;
 using Honua.Protocols.GeoServices.FeatureServer.Services;
 using Microsoft.Extensions.Options;
 using NetTopologySuite.Geometries;
@@ -305,8 +307,8 @@ public sealed partial class PbfQueryFormatterTests
 
         var coords = ExtractGeometryCoords(response);
         coords.Should().ContainInOrder(
-            (long)Math.Round(1.25 * 1_000_000d),
-            (long)Math.Round(2.5 * 1_000_000d),
+            (long)Math.Round(1.25 * 1_000_000_000d),
+            (long)Math.Round(2.5 * 1_000_000_000d),
             (long)Math.Round(4.75 * 1_000_000d));
     }
 
@@ -358,6 +360,50 @@ public sealed partial class PbfQueryFormatterTests
 
         worldX.Should().BeApproximately(10d, 1e-6);
         worldY.Should().BeApproximately(45d, 1e-6);
+    }
+
+    [Theory]
+    [InlineData(4326, 0.123456789, 1e-8)]
+    [InlineData(3857, 12345.123456, 1e-5)]
+    public void FormatAsPbf_WithoutQuantizationParameters_RoundTripsAtOutputCrsPrecision(
+        int outputSrid, double coordinate, double tolerance)
+    {
+        var layer = CreatePointLayer();
+        var feature = Feature.Create(1, CreatePointWkb(coordinate, coordinate),
+            new Dictionary<string, object?> { ["objectid"] = 1L }.ToImmutableDictionary());
+
+        var (response, _) = _sut.FormatAsPbf(
+            QueryResult<Feature>.Create(1, [feature]), layer, returnGeometry: true, outputSrid: outputSrid,
+            returnZ: false, returnM: false, geometryPrecision: null,
+            maxAllowableOffset: null, outFields: null);
+
+        var featureResult = GetFirstLengthDelimitedField(GetFirstLengthDelimitedField(response, 2), 1);
+        var scale = GetFirstLengthDelimitedField(GetFirstLengthDelimitedField(featureResult, 12), 2);
+        var coords = ExtractGeometryCoords(response);
+        (coords[0] * ReadDoubleField(scale, 1)).Should().BeApproximately(coordinate, tolerance);
+        (coords[1] * ReadDoubleField(scale, 2)).Should().BeApproximately(coordinate, tolerance);
+    }
+
+    [Fact]
+    public void FormatStatisticsAsPbf_CountStatistic_EncodesOneAttributeOnlyFeature()
+    {
+        var statistics = new QueryResponse
+        {
+            Fields = [new GeoServicesFieldInfo { Name = "row_count", Type = "esriFieldTypeInteger", Alias = "row_count" }],
+            Features = [new GeoServicesFeature { Attributes = new Dictionary<string, object?> { ["row_count"] = 42L } }],
+        };
+
+        var (response, contentType) = PbfQueryFormatter.FormatStatisticsAsPbf(statistics);
+
+        contentType.Should().Be("application/x-protobuf");
+        var featureResult = GetFirstLengthDelimitedField(GetFirstLengthDelimitedField(response, 2), 1);
+        var field = GetFirstLengthDelimitedField(featureResult, 13);
+        Encoding.UTF8.GetString(GetFirstLengthDelimitedField(field, 1)).Should().Be("row_count");
+        var feature = GetFirstLengthDelimitedField(featureResult, 15);
+        TryGetVarintField(feature, 2, out _).Should().BeFalse();
+        var value = GetFirstLengthDelimitedField(feature, 1);
+        TryGetVarintField(value, 6, out var count).Should().BeTrue();
+        count.Should().Be(42UL);
     }
 
     [Fact]
@@ -417,14 +463,14 @@ public sealed partial class PbfQueryFormatterTests
 
         var coords = ExtractGeometryCoords(response);
         coords.Should().Equal(
-            // Part 1 vertex 0 (absolute from 0)
-            1_000_000L, 2_000_000L, 10_000_000L, 100_000_000L,
+            // Part 1 vertex 0 (absolute from 0); geographic XY at 1e9, Z/M at 1e6
+            1_000_000_000L, 2_000_000_000L, 10_000_000L, 100_000_000L,
             // Part 1 vertex 1 (delta from vertex 0)
-            500_000L, 500_000L, 2_500_000L, 5_000_000L,
+            500_000_000L, 500_000_000L, 2_500_000L, 5_000_000L,
             // Part 2 vertex 0 (restarts from 0)
-            5_000_000L, 6_000_000L, 20_000_000L, 200_000_000L,
+            5_000_000_000L, 6_000_000_000L, 20_000_000L, 200_000_000L,
             // Part 2 vertex 1 (delta from part 2 vertex 0)
-            500_000L, 500_000L, -1_000_000L, -5_000_000L);
+            500_000_000L, 500_000_000L, -1_000_000L, -5_000_000L);
     }
 
     [Fact]
