@@ -29,7 +29,8 @@ public sealed partial class PostgresRasterStoreUnalignedMosaicTests
             settings.CommandText = "SELECT pg_jit_available()";
             ((bool)(await settings.ExecuteScalarAsync())!).Should().BeTrue("the regression requires a JIT-capable database");
             var contributors = RasterMosaicSql.CreateIdentifyContributorArraySql(RasterMergeStrategy.Newest,
-                RasterMosaicOrdering.AcquisitionNewest, null, "ST_SetSRID(ST_MakePoint(2.5, 1.5), 4326)");
+                new RasterMosaicExpressionOptions { Ordering = RasterMosaicOrdering.AcquisitionNewest },
+                "ST_SetSRID(ST_MakePoint(2.5, 1.5), 4326)");
             // The materialized source stands in for the production mosaic source.
             var query = $"""
                 WITH source AS MATERIALIZED (

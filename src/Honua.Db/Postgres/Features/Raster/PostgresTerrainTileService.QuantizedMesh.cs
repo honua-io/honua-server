@@ -190,6 +190,15 @@ internal sealed partial class PostgresTerrainTileService
             ORDER BY COALESCE(acquisition_date, created_at) DESC, created_at DESC, id DESC
             """;
 
+    // The bounds of the grid points sampled from raster r: Web Mercator samples stop at its
+    // latitude limit.
+    private const string SampledGeographicBounds = """
+        CASE WHEN r.srid = 3857
+             THEN ST_MakeEnvelope(@west, GREATEST(@south, -@mercatorMaxLat), @east, LEAST(@north, @mercatorMaxLat), 4326)
+             ELSE ST_MakeEnvelope(@west, @south, @east, @north, 4326)
+        END
+        """;
+
     private string GeographicElevationGridSql => $"""
             WITH points AS (
                 SELECT gx,
@@ -206,14 +215,25 @@ internal sealed partial class PostgresTerrainTileService
                        ST_SetSRID(ST_MakePoint(lon, lat), 4326) AS geom
                 FROM points
             ),
+            sources AS MATERIALIZED (
+                SELECT r.id,
+                       r.created_at,
+                       COALESCE(r.acquisition_date, r.created_at) AS effective_acquisition,
+                       r.srid,
+                       r.raster,
+                       {_blocks.NativeWindow("r", SampledGeographicBounds)} AS pixels
+                FROM {_rasterDataTable} r
+                WHERE r.layer_id = @layerId
+                  AND r.id = ANY(@rasterIds)
+            ),
             samples AS (
                 SELECT p.gx,
                        p.gy,
                        r.id,
                        r.created_at,
-                       COALESCE(r.acquisition_date, r.created_at) AS effective_acquisition,
+                       r.effective_acquisition,
                        ST_Value(
-                           r.raster,
+                           r.pixels,
                            1,
                            CASE
                                WHEN r.srid = 4326 THEN p.geom
@@ -223,9 +243,7 @@ internal sealed partial class PostgresTerrainTileService
                            true
                        ) AS value
                 FROM projected p
-                JOIN {_rasterDataTable} r
-                  ON r.layer_id = @layerId
-                 AND r.id = ANY(@rasterIds)
+                JOIN sources r ON TRUE
                 WHERE (r.srid <> 3857 OR ABS(p.lat) <= @mercatorMaxLat)
                   AND ST_Intersects(
                       ST_ConvexHull(r.raster),

@@ -1544,14 +1544,15 @@ internal sealed partial class PostgresRasterStore : IRasterStore
 
         var renderExtraParams = new List<(string Name, object Value)>();
         var rasterExpr = await BuildRenderedStatsExpressionAsync(
-            rendering, "raster", "raster",
+            rendering, "stats_source.pixels", "rd.raster",
             stretch => ResolveStretchBoundsAsync(stretch, layerId, rasterId, null, cancellationToken),
             renderExtraParams, cancellationToken).ConfigureAwait(false);
 
         var rastCte = $"""
             SELECT {rasterExpr} AS rast
-            FROM {_rasterDataTable}
-            WHERE layer_id = @layerId AND id = @rasterId
+            FROM {_rasterDataTable} rd,
+                 LATERAL (SELECT {_blocks.All("rd")} AS pixels) AS stats_source
+            WHERE rd.layer_id = @layerId AND rd.id = @rasterId
             """;
         return await ComputeClippedStatisticsAsync(
             connection,
@@ -1583,14 +1584,15 @@ internal sealed partial class PostgresRasterStore : IRasterStore
 
         var renderExtraParams = new List<(string Name, object Value)>();
         var rasterExpr = await BuildRenderedStatsExpressionAsync(
-            rendering, "raster", "raster",
+            rendering, "stats_source.pixels", "rd.raster",
             stretch => ResolveStretchBoundsAsync(stretch, layerId, rasterId, null, cancellationToken),
             renderExtraParams, cancellationToken).ConfigureAwait(false);
 
         var rastCte = $"""
             SELECT {rasterExpr} AS rast
-            FROM {_rasterDataTable}
-            WHERE layer_id = @layerId AND id = @rasterId
+            FROM {_rasterDataTable} rd,
+                 LATERAL (SELECT {_blocks.All("rd")} AS pixels) AS stats_source
+            WHERE rd.layer_id = @layerId AND rd.id = @rasterId
             """;
         return await ComputeClippedHistogramsAsync(
             connection,
@@ -1914,7 +1916,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore
             throw new ArgumentException($"Unsupported GDAL driver name: {formatName}");
         }
 
-        const string sourcePixels = "mosaic_source.pixels";
+        const string sourcePixels = MosaicSourcePixels;
         var sourceRasterExpr = sourcePixels;
         var postMergeRasterExpr = "rast";
         var extraParams = new List<(string Name, object Value)>
@@ -2023,7 +2025,10 @@ internal sealed partial class PostgresRasterStore : IRasterStore
             creationOptionsClause = BuildCreationOptionsClause(BuildExportCreationOptions(query, effectiveFormat));
         }
 
-        var mosaicSource = BuildMosaicSourceSelect(sourceRasterExpr, ordering, attributeSort);
+        // A clipped source keeps the same pixels, bounds and grid whether it is clipped from the
+        // whole raster or from the blocks meeting the clip, so ordering and alignment are unchanged.
+        var mosaicSource = BuildMosaicSourceSelect(
+            new MosaicSourceRequest(sourceRasterExpr, BuildExportPixels(query), ordering) { AttributeSort = attributeSort });
         var mosaicAggregateExpr = CreateMosaicAggregateExpression(
             mergeStrategy,
             new RasterMosaicExpressionOptions
@@ -2258,15 +2263,28 @@ internal sealed partial class PostgresRasterStore : IRasterStore
         }
 
         // Resolve a contested pixel with the ordering exportImage renders for the same mosaic rule:
-        // seamline clips, nadir/attribute projections and the ordered union are shared.
-        var mosaicSource = BuildMosaicSourceSelect("mosaic_source.pixels", ordering, attributeSort);
+        // seamline clips, nadir/attribute projections and the ordered union are shared. Each source
+        // reads only the blocks around the point; ordering and the reference grid use its header.
+        var windowPoint = rasterSrid is int ? samplePoint : "ST_SetSRID(ST_MakePoint(@x, @y), @pointSrid)";
+        var mosaicSource = BuildMosaicSourceSelect(
+            new MosaicSourceRequest(MosaicSourcePixels, _blocks.NativeWindow("rd", windowPoint), ordering)
+            {
+                AttributeSort = attributeSort,
+                ProjectHeader = true
+            });
+        var mosaicOptions = new RasterMosaicExpressionOptions
+        {
+            Ordering = ordering,
+            AttributeSort = attributeSort,
+            GridColumn = MosaicHeaderColumn
+        };
         // The contributor probe uses the same point as the merged sample. Mixed raster SRIDs
         // transform onto each aligned raster; a uniform SRID reuses the merged sample point.
         var contributorPoint = rasterSrid is int
             ? samplePoint
             : "ST_Transform(ST_SetSRID(ST_MakePoint(@x, @y), @pointSrid), ST_SRID(candidate.aligned_rast))";
         var contributorsSql = RasterMosaicSql.CreateIdentifyContributorArraySql(
-            mergeStrategy, ordering, attributeSort, contributorPoint);
+            mergeStrategy, mosaicOptions, contributorPoint);
 
         await using var command = connection.CreateCommand();
         command.CommandText = $"""
@@ -2277,9 +2295,15 @@ internal sealed partial class PostgresRasterStore : IRasterStore
                 {mosaicSource}
             ),
             merged AS (
-                SELECT {CreateMosaicAggregateExpression(mergeStrategy, ordering, attributeSort)} AS rast
-                FROM source
-                WHERE rast IS NOT NULL
+                -- No source covers the point: one block of the raster with the most bands stands in
+                -- for the union, so every band still reports its NoData value.
+                SELECT COALESCE(
+                    (SELECT {CreateMosaicAggregateExpression(mergeStrategy, mosaicOptions)} FROM source WHERE rast IS NOT NULL),
+                    (SELECT {_blocks.Coarsest("rd")}
+                     FROM {_rasterDataTable} rd
+                     WHERE rd.layer_id = @layerId AND rd.id IN (SELECT raster_id FROM requested)
+                     ORDER BY ST_NumBands(rd.raster) DESC, rd.id
+                     LIMIT 1)) AS rast
             ),
             rendered AS (
                 SELECT {renderedExpr} AS rast, rast AS src
@@ -3454,9 +3478,9 @@ internal sealed partial class PostgresRasterStore : IRasterStore
                        (h).max AS bin_max,
                        (h).count AS bin_count
                 FROM (
-                    SELECT ST_Histogram(raster, @band, @binCount, false) AS h
-                    FROM {_rasterDataTable}
-                    WHERE layer_id = @layerId AND id = @rasterId
+                    SELECT ST_Histogram({_blocks.All("rd")}, @band, @binCount, false) AS h
+                    FROM {_rasterDataTable} rd
+                    WHERE rd.layer_id = @layerId AND rd.id = @rasterId
                 ) sub
                 """;
             AddParameter(histogramCommand, "@layerId", layerId);
@@ -3537,6 +3561,16 @@ internal sealed partial class PostgresRasterStore : IRasterStore
         return results.ToArray();
     }
 
+    private string AllPixelsMosaicSource => $"""
+        SELECT {_blocks.All("rd")} AS rast,
+               rd.id,
+               rd.created_at,
+               COALESCE(rd.acquisition_date, rd.created_at) AS effective_acquisition
+        FROM {_rasterDataTable} rd
+        WHERE rd.layer_id = @layerId
+          AND rd.id IN (SELECT raster_id FROM requested)
+        """;
+
     public async Task<RasterHistogram[]> GetMosaicHistogramsAsync(
         int layerId,
         long[] rasterIds,
@@ -3582,13 +3616,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore
                     SELECT unnest(@rasterIds) AS raster_id
                 ),
                 source AS (
-                    SELECT raster AS rast,
-                           id,
-                           created_at,
-                           COALESCE(acquisition_date, created_at) AS effective_acquisition
-                    FROM {_rasterDataTable}
-                    WHERE layer_id = @layerId
-                      AND id IN (SELECT raster_id FROM requested)
+                    {AllPixelsMosaicSource}
                 ),
                 merged AS (
                     SELECT {CreateMosaicAggregateExpression(mergeStrategy)} AS rast
@@ -3624,13 +3652,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore
                     SELECT unnest(@rasterIds) AS raster_id
                 ),
                 source AS (
-                    SELECT raster AS rast,
-                           id,
-                           created_at,
-                           COALESCE(acquisition_date, created_at) AS effective_acquisition
-                    FROM {_rasterDataTable}
-                    WHERE layer_id = @layerId
-                      AND id IN (SELECT raster_id FROM requested)
+                    {AllPixelsMosaicSource}
                 ),
                 merged AS (
                     SELECT {CreateMosaicAggregateExpression(mergeStrategy)} AS rast
@@ -3735,18 +3757,19 @@ internal sealed partial class PostgresRasterStore : IRasterStore
         // Base = the source raster clipped to the AOI envelope. A renderingRule (stretch/colormap)
         // is then layered on top so statistics describe the rendered pixels inside the AOI.
         var renderExtraParams = new List<(string Name, object Value)>();
-        var baseExpr = BuildClipExpression("raster", clipSrid);
+        var baseExpr = BuildAoiClipExpression(AoiSourcePixels, clipSrid);
         var rasterExpr = rendering is { HasRendering: true } rule
             ? await BuildRenderedStatsExpressionAsync(
-                rule, baseExpr, "raster",
+                rule, baseExpr, "rd.raster",
                 stretch => ResolveStretchBoundsAsync(stretch, layerId, rasterId, null, cancellationToken),
                 renderExtraParams, cancellationToken).ConfigureAwait(false)
             : baseExpr;
 
         var rastCte = $"""
             SELECT {rasterExpr} AS rast
-            FROM {_rasterDataTable}
-            WHERE layer_id = @layerId AND id = @rasterId
+            FROM {_rasterDataTable} rd,
+                 LATERAL (SELECT {AoiPixels(clipSrid)} AS pixels) AS aoi_source
+            WHERE rd.layer_id = @layerId AND rd.id = @rasterId
             """;
         return await ComputeClippedStatisticsAsync(
             connection,
@@ -3788,7 +3811,8 @@ internal sealed partial class PostgresRasterStore : IRasterStore
                 RasterIds = rasterIds,
                 MergeStrategy = mergeStrategy,
                 Rendering = rendering,
-                SourceRasterExpression = BuildClipExpression("raster", clipSrid)
+                SourceRasterExpression = BuildAoiClipExpression(MosaicSourcePixels, clipSrid),
+                SourcePixels = AoiPixels(clipSrid)
             },
             cancellationToken).ConfigureAwait(false);
         return await ComputeClippedStatisticsAsync(
@@ -3818,18 +3842,19 @@ internal sealed partial class PostgresRasterStore : IRasterStore
         await using var connection = await _connectionProvider.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
 
         var renderExtraParams = new List<(string Name, object Value)>();
-        var baseExpr = BuildClipExpression("raster", clipSrid);
+        var baseExpr = BuildAoiClipExpression(AoiSourcePixels, clipSrid);
         var rasterExpr = rendering is { HasRendering: true } rule
             ? await BuildRenderedStatsExpressionAsync(
-                rule, baseExpr, "raster",
+                rule, baseExpr, "rd.raster",
                 stretch => ResolveStretchBoundsAsync(stretch, layerId, rasterId, null, cancellationToken),
                 renderExtraParams, cancellationToken).ConfigureAwait(false)
             : baseExpr;
 
         var rastCte = $"""
             SELECT {rasterExpr} AS rast
-            FROM {_rasterDataTable}
-            WHERE layer_id = @layerId AND id = @rasterId
+            FROM {_rasterDataTable} rd,
+                 LATERAL (SELECT {AoiPixels(clipSrid)} AS pixels) AS aoi_source
+            WHERE rd.layer_id = @layerId AND rd.id = @rasterId
             """;
         return await ComputeClippedHistogramsAsync(
             connection,
@@ -3871,7 +3896,8 @@ internal sealed partial class PostgresRasterStore : IRasterStore
                 RasterIds = rasterIds,
                 MergeStrategy = mergeStrategy,
                 Rendering = rendering,
-                SourceRasterExpression = BuildClipExpression("raster", clipSrid)
+                SourceRasterExpression = BuildAoiClipExpression(MosaicSourcePixels, clipSrid),
+                SourcePixels = AoiPixels(clipSrid)
             },
             cancellationToken).ConfigureAwait(false);
         return await ComputeClippedHistogramsAsync(
@@ -3916,12 +3942,13 @@ internal sealed partial class PostgresRasterStore : IRasterStore
                 SELECT unnest(@rasterIds) AS raster_id
             ),
             source AS (
-                SELECT {BuildClipExpression("raster", clipSrid)} AS rast,
-                       id,
-                       created_at,
-                       COALESCE(acquisition_date, created_at) AS effective_acquisition
-                FROM {_rasterDataTable}
-                WHERE layer_id = @layerId AND id IN (SELECT raster_id FROM requested)
+                SELECT {BuildAoiClipExpression(AoiSourcePixels, clipSrid)} AS rast,
+                       rd.id,
+                       rd.created_at,
+                       COALESCE(rd.acquisition_date, rd.created_at) AS effective_acquisition
+                FROM {_rasterDataTable} rd,
+                     LATERAL (SELECT {AoiPixels(clipSrid)} AS pixels) AS aoi_source
+                WHERE rd.layer_id = @layerId AND rd.id IN (SELECT raster_id FROM requested)
             ),
             merged AS (
                 SELECT {mergedExpr} AS rast
@@ -4073,10 +4100,20 @@ internal sealed partial class PostgresRasterStore : IRasterStore
         public int Filled { get; set; }
     }
 
-    private static string BuildClipExpression(string rasterExpr, int? clipSrid)
+    private const string AoiSourcePixels = "aoi_source.pixels";
+
+    // The AOI in the CRS of the rd row's raster.
+    private static string AoiGeometry(int? clipSrid)
         => clipSrid is > 0
-            ? $"ST_Clip({rasterExpr}, ST_Transform(ST_GeomFromWKB(@clipGeom, @clipSrid), ST_SRID({rasterExpr})), TRUE)"
-            : $"ST_Clip({rasterExpr}, ST_GeomFromWKB(@clipGeom, ST_SRID({rasterExpr})), TRUE)";
+            ? "ST_Transform(ST_GeomFromWKB(@clipGeom, @clipSrid), ST_SRID(rd.raster))"
+            : "ST_GeomFromWKB(@clipGeom, ST_SRID(rd.raster))";
+
+    // The native blocks of the rd row that meet the AOI.
+    private string AoiPixels(int? clipSrid)
+        => _blocks.NativeWindow("rd", AoiGeometry(clipSrid));
+
+    private static string BuildAoiClipExpression(string pixels, int? clipSrid)
+        => $"ST_Clip({pixels}, {AoiGeometry(clipSrid)}, TRUE)";
 
     private static void AddClipParameters(DbCommand command, byte[] clipGeometry, int? clipSrid, int[]? bands)
     {
@@ -4274,9 +4311,10 @@ internal sealed partial class PostgresRasterStore : IRasterStore
                        (h).max   AS bin_max,
                        (h).count AS bin_count
                 FROM (
-                    SELECT raster
-                    FROM {_rasterDataTable}
-                    WHERE layer_id = @layerId AND id = @rasterId
+                    SELECT {_blocks.All("rd")} AS raster
+                    FROM {_rasterDataTable} rd
+                    WHERE rd.layer_id = @layerId AND rd.id = @rasterId
+                    OFFSET 0
                 ) r
                 CROSS JOIN unnest(@bands) WITH ORDINALITY AS b(band, ord)
                 CROSS JOIN LATERAL ST_Histogram(r.raster, b.band, @binCount, false) AS h
@@ -4433,7 +4471,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore
         // source raster existence check above.
         command.CommandText = $"""
             WITH src AS (
-                SELECT raster, ST_SRID(raster) AS raster_srid
+                SELECT id, raster
                 FROM {_rasterDataTable}
                 WHERE layer_id = @layerId AND id = @rasterId
             ),
@@ -4452,7 +4490,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore
                 SELECT z.objectid AS zone_id,
                        CASE WHEN NOT ST_Intersects(r.raster, z.geometry)
                             THEN NULL
-                            ELSE ST_SummaryStats(ST_Clip(r.raster, z.geometry, TRUE), @band)
+                            ELSE ST_SummaryStats(ST_Clip({_blocks.NativeWindow("r", "z.geometry")}, z.geometry, TRUE), @band)
                        END AS stats
                 FROM zones z
                 CROSS JOIN src r
@@ -4737,13 +4775,13 @@ internal sealed partial class PostgresRasterStore : IRasterStore
     // Private helpers
     // =============================================================================
 
-    // Mosaic ordering and the shared reference grid depend on each raster's full bounds, so every
-    // source is assembled whole; sourceRasterExpr is built over mosaic_source.pixels.
-    private string BuildMosaicSourceSelect(
-        string sourceRasterExpr,
-        RasterMosaicOrdering ordering,
-        RasterMosaicAttributeSort? attributeSort)
+    // The request's source expression is built over mosaic_source.pixels, the blocks named by
+    // its Pixels expression.
+    private string BuildMosaicSourceSelect(MosaicSourceRequest request)
     {
+        var sourceRasterExpr = request.SourceRasterExpression;
+        var ordering = request.Ordering;
+        var attributeSort = request.AttributeSort;
         // esriMosaicSeamline: clip each raster to its persisted seamline (cutline) before
         // the union so a contested pixel is resolved by the per-raster seamline geometry rather
         // than ordering alone. A raster without a seamline row contributes its full pixels
@@ -4784,18 +4822,24 @@ internal sealed partial class PostgresRasterStore : IRasterStore
             ? ",\n                       NULLIF(COALESCE(sm.exterior_orientation->>'offNadirAngle', sm.exterior_orientation->>'off_nadir_angle'), '')::double precision AS off_nadir"
             : string.Empty;
 
+        var headerProjection = request.ProjectHeader
+            ? $",\n                       {RasterBlockSql.Header("rd")} AS {MosaicHeaderColumn}"
+            : string.Empty;
+
         return $"""
             SELECT {sourceSelectExpr} AS rast,
                    rd.id AS id,
                    rd.created_at AS created_at,
-                   COALESCE(rd.acquisition_date, rd.created_at) AS effective_acquisition{attributeProjection}{nadirProjection}
+                   COALESCE(rd.acquisition_date, rd.created_at) AS effective_acquisition{attributeProjection}{nadirProjection}{headerProjection}
             FROM {_rasterDataTable} rd
             {joins},
-                 LATERAL (SELECT {_blocks.All("rd")} AS pixels) AS mosaic_source
+                 LATERAL (SELECT {request.Pixels} AS pixels) AS mosaic_source
             WHERE rd.layer_id = @layerId
               AND rd.id IN (SELECT raster_id FROM requested)
             """;
     }
+
+    private const string MosaicHeaderColumn = "header";
 
     private static string CreateMosaicAggregateExpression(
         RasterMergeStrategy mergeStrategy,

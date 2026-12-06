@@ -36,6 +36,11 @@ internal sealed class RasterBlockSql
              WHERE b.raster_data_id = {row}.id AND b.overview_factor = 1)
             """;
 
+    // The raster's full grid and bounds without pixels. Mosaic ordering and the shared reference
+    // grid depend on each raster's whole extent even when only a window of its pixels is read.
+    public static string Header(string row)
+        => $"ST_MakeEmptyRaster({row}.raster)";
+
     // One block of the coarsest level: the raster's band layout without reading its pixels.
     public string Coarsest(string row)
         => $"""

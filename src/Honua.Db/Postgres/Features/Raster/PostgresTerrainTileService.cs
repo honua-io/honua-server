@@ -41,6 +41,7 @@ internal sealed partial class PostgresTerrainTileService : ITerrainTileService
     private readonly IRasterStore _rasterStore;
     private readonly ILogger<PostgresTerrainTileService> _logger;
     private readonly string _rasterDataTable;
+    private readonly RasterBlockSql _blocks;
 
     public PostgresTerrainTileService(
         IAdoNetDatabaseConnectionProvider connectionProvider,
@@ -54,6 +55,7 @@ internal sealed partial class PostgresTerrainTileService : ITerrainTileService
         _rasterStore = rasterStore ?? throw new ArgumentNullException(nameof(rasterStore));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _rasterDataTable = SchemaSearchPath.QualifyTable("raster_data", schemaName);
+        _blocks = new RasterBlockSql(schemaName);
     }
 
     public async Task<TerrainDatasetMetadata?> GetDatasetMetadataAsync(
@@ -243,14 +245,25 @@ internal sealed partial class PostgresTerrainTileService : ITerrainTileService
                      generate_series(0, @tileSize - 1) AS px,
                      generate_series(0, @tileSize - 1) AS py
             ),
+            sources AS MATERIALIZED (
+                SELECT r.id,
+                       r.created_at,
+                       COALESCE(r.acquisition_date, r.created_at) AS effective_acquisition,
+                       r.srid,
+                       r.raster,
+                       {_blocks.NativeWindow("r", "(SELECT geom FROM tile_bounds)")} AS pixels
+                FROM {_rasterDataTable} r
+                WHERE r.layer_id = @layerId
+                  AND r.id = ANY(@rasterIds)
+            ),
             samples AS (
                 SELECT p.px,
                        p.py,
                        r.id,
                        r.created_at,
-                       COALESCE(r.acquisition_date, r.created_at) AS effective_acquisition,
+                       r.effective_acquisition,
                        ST_Value(
-                           r.raster,
+                           r.pixels,
                            1,
                            CASE
                                WHEN r.srid = 3857 THEN p.geom
@@ -259,9 +272,7 @@ internal sealed partial class PostgresTerrainTileService : ITerrainTileService
                            true
                        ) AS value
                 FROM pixels p
-                JOIN {_rasterDataTable} r
-                  ON r.layer_id = @layerId
-                 AND r.id = ANY(@rasterIds)
+                JOIN sources r ON TRUE
                 WHERE ST_Intersects(
                     ST_ConvexHull(r.raster),
                     CASE

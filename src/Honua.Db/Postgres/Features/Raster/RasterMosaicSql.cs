@@ -14,6 +14,13 @@ internal readonly record struct RasterMosaicExpressionOptions
     public string? AlignToSourceCte { get; init; }
 
     public string? ResamplingAlgorithm { get; init; }
+
+    // The source column holding each raster's full grid and bounds. A source that reads only a
+    // window of each raster's pixels names its header column here, so ordering and the shared
+    // reference grid still depend on the whole raster. Defaults to the pixel column.
+    public string? GridColumn { get; init; }
+
+    internal string Grid => GridColumn ?? "rast";
 }
 
 internal static class RasterMosaicSql
@@ -24,7 +31,7 @@ internal static class RasterMosaicSql
     {
         var input = options.AlignToSourceCte is null
             ? "rast"
-            : CreateAlignedRasterExpression(options.AlignToSourceCte, options.ResamplingAlgorithm);
+            : CreateAlignedRasterExpression(options.AlignToSourceCte, options);
         return mergeStrategy switch
         {
             // MEAN/MAX/MIN are order-independent; the ordering clause is meaningless for them.
@@ -34,21 +41,24 @@ internal static class RasterMosaicSql
 
             // Oldest is an explicit FIRST/oldest-acquisition selection regardless of the
             // requested ordering; ordering only refines the newest/Northwest/lock cases below.
-            RasterMergeStrategy.Oldest => $"ST_Union({input}, 'FIRST' ORDER BY {OrderByClause(options.Ordering, options.AttributeSort)})",
+            RasterMergeStrategy.Oldest => $"ST_Union({input}, 'FIRST' ORDER BY {OrderByClause(options)})",
 
             // Newest (and the default) honour the requested ordering via a LAST union: the row
             // sorted last in the ORDER BY wins the contested pixel.
-            _ => $"ST_Union({input}, 'LAST' ORDER BY {OrderByClause(options.Ordering, options.AttributeSort)})"
+            _ => $"ST_Union({input}, 'LAST' ORDER BY {OrderByClause(options)})"
         };
     }
 
     internal static string CreateAlignedRasterExpression(
         string sourceCte,
         string? algorithm = null)
+        => CreateAlignedRasterExpression(sourceCte, new RasterMosaicExpressionOptions { ResamplingAlgorithm = algorithm });
+
+    private static string CreateAlignedRasterExpression(string sourceCte, RasterMosaicExpressionOptions options)
     {
-        var validated = RasterProjectionSql.ValidateResamplingAlgorithm(algorithm);
-        var reference = CreateReferenceGridExpression(sourceCte);
-        var widenSource = CreateWidenSourcePredicate(sourceCte, reference);
+        var validated = RasterProjectionSql.ValidateResamplingAlgorithm(options.ResamplingAlgorithm);
+        var reference = CreateReferenceGridExpression(sourceCte, options.Grid);
+        var widenSource = CreateWidenSourcePredicate(sourceCte, reference, options.Grid);
         var wide = CreateWidenedNoDataExpression();
 
         return $"""
@@ -61,12 +71,12 @@ internal static class RasterMosaicSql
             """;
     }
 
-    private static string CreateWidenSourcePredicate(string sourceCte, string reference)
+    private static string CreateWidenSourcePredicate(string sourceCte, string reference, string grid)
         => $"""
             (EXISTS (
                 SELECT 1 FROM {sourceCte} AS candidate
-                WHERE candidate.rast IS NOT NULL AND NOT ST_IsEmpty(candidate.rast)
-                  AND NOT COALESCE(ST_SameAlignment(candidate.rast, {reference}), TRUE))
+                WHERE candidate.{grid} IS NOT NULL AND NOT ST_IsEmpty(candidate.{grid})
+                  AND NOT COALESCE(ST_SameAlignment(candidate.{grid}, {reference}), TRUE))
              AND EXISTS (
                 SELECT 1 FROM {sourceCte} AS candidate
                 CROSS JOIN LATERAL generate_series(1, ST_NumBands(candidate.rast)) AS band(n)
@@ -100,49 +110,49 @@ internal static class RasterMosaicSql
             """;
     }
 
-    internal static string CreateReferenceGridExpression(string sourceCte)
+    internal static string CreateReferenceGridExpression(string sourceCte, string grid = "rast")
     {
-        const string Determinant = "(ST_ScaleX(candidate.rast) * ST_ScaleY(candidate.rast) - ST_SkewX(candidate.rast) * ST_SkewY(candidate.rast))";
-        const string Trace = "(power(ST_ScaleX(candidate.rast), 2) + power(ST_ScaleY(candidate.rast), 2) + power(ST_SkewX(candidate.rast), 2) + power(ST_SkewY(candidate.rast), 2))";
+        var determinant = $"(ST_ScaleX(candidate.{grid}) * ST_ScaleY(candidate.{grid}) - ST_SkewX(candidate.{grid}) * ST_SkewY(candidate.{grid}))";
+        var trace = $"(power(ST_ScaleX(candidate.{grid}), 2) + power(ST_ScaleY(candidate.{grid}), 2) + power(ST_SkewX(candidate.{grid}), 2) + power(ST_SkewY(candidate.{grid}), 2))";
         // The smaller singular value is evaluated in its rationalized form to avoid
         // cancellation for a nearly singular affine transform.
-        var skewResolution = $"sqrt(2 * power({Determinant}, 2) / nullif({Trace} + sqrt(greatest(0, power({Trace}, 2) - 4 * power({Determinant}, 2))), 0))";
+        var skewResolution = $"sqrt(2 * power({determinant}, 2) / nullif({trace} + sqrt(greatest(0, power({trace}, 2) - 4 * power({determinant}, 2))), 0))";
         var reference = $"""
             (SELECT CASE WHEN NOT EXISTS (
                         SELECT 1 FROM {sourceCte} AS candidate
-                        WHERE candidate.rast IS NOT NULL AND NOT ST_IsEmpty(candidate.rast)
-                          AND NOT COALESCE(ST_SameAlignment(candidate.rast, first.rast), TRUE))
-                        THEN first.rast
+                        WHERE candidate.{grid} IS NOT NULL AND NOT ST_IsEmpty(candidate.{grid})
+                          AND NOT COALESCE(ST_SameAlignment(candidate.{grid}, first.{grid}), TRUE))
+                        THEN first.{grid}
                         ELSE ST_MakeEmptyRaster(
                             CASE WHEN NOT (grid.x_resolution > 0 AND grid.y_resolution > 0
                                            AND grid.x_resolution < 'Infinity'::double precision
                                            AND grid.y_resolution < 'Infinity'::double precision)
-                                THEN ('raster_mosaic_invalid_affine_grid:' || ST_SRID(first.rast))::integer
+                                THEN ('raster_mosaic_invalid_affine_grid:' || ST_SRID(first.{grid}))::integer
                                 WHEN EXISTS (
                                 SELECT 1 FROM {sourceCte} AS candidate
-                                WHERE candidate.rast IS NOT NULL AND NOT ST_IsEmpty(candidate.rast)
-                                  AND abs(ST_ScaleX(candidate.rast) * ST_ScaleY(candidate.rast)
-                                          - ST_SkewX(candidate.rast) * ST_SkewY(candidate.rast))
+                                WHERE candidate.{grid} IS NOT NULL AND NOT ST_IsEmpty(candidate.{grid})
+                                  AND abs(ST_ScaleX(candidate.{grid}) * ST_ScaleY(candidate.{grid})
+                                          - ST_SkewX(candidate.{grid}) * ST_SkewY(candidate.{grid}))
                                       / nullif(grid.x_resolution * grid.y_resolution, 0) > 256)
-                                THEN ('raster_mosaic_grid_amplification_exceeded:' || ST_SRID(first.rast))::integer
+                                THEN ('raster_mosaic_grid_amplification_exceeded:' || ST_SRID(first.{grid}))::integer
                                 ELSE 1 END, 1,
-                            ST_UpperLeftX(first.rast), ST_UpperLeftY(first.rast),
-                            CASE WHEN ST_ScaleX(first.rast) < 0 THEN -grid.x_resolution ELSE grid.x_resolution END,
-                            CASE WHEN ST_ScaleY(first.rast) > 0 THEN grid.y_resolution ELSE -grid.y_resolution END,
-                            0, 0, ST_SRID(first.rast))
+                            ST_UpperLeftX(first.{grid}), ST_UpperLeftY(first.{grid}),
+                            CASE WHEN ST_ScaleX(first.{grid}) < 0 THEN -grid.x_resolution ELSE grid.x_resolution END,
+                            CASE WHEN ST_ScaleY(first.{grid}) > 0 THEN grid.y_resolution ELSE -grid.y_resolution END,
+                            0, 0, ST_SRID(first.{grid}))
                     END
-             FROM (SELECT align_ref.rast FROM {sourceCte} AS align_ref
-                   WHERE align_ref.rast IS NOT NULL AND NOT ST_IsEmpty(align_ref.rast)
+             FROM (SELECT align_ref.{grid} FROM {sourceCte} AS align_ref
+                   WHERE align_ref.{grid} IS NOT NULL AND NOT ST_IsEmpty(align_ref.{grid})
                    ORDER BY align_ref.id ASC LIMIT 1) AS first
              CROSS JOIN LATERAL (
-                 SELECT least(min(nullif(abs(ST_ScaleX(candidate.rast)), 0)),
-                              min(CASE WHEN ST_SkewX(candidate.rast) <> 0 OR ST_SkewY(candidate.rast) <> 0
+                 SELECT least(min(nullif(abs(ST_ScaleX(candidate.{grid})), 0)),
+                              min(CASE WHEN ST_SkewX(candidate.{grid}) <> 0 OR ST_SkewY(candidate.{grid}) <> 0
                                        THEN {skewResolution} END)) AS x_resolution,
-                        least(min(nullif(abs(ST_ScaleY(candidate.rast)), 0)),
-                              min(CASE WHEN ST_SkewX(candidate.rast) <> 0 OR ST_SkewY(candidate.rast) <> 0
+                        least(min(nullif(abs(ST_ScaleY(candidate.{grid})), 0)),
+                              min(CASE WHEN ST_SkewX(candidate.{grid}) <> 0 OR ST_SkewY(candidate.{grid}) <> 0
                                        THEN {skewResolution} END)) AS y_resolution
                  FROM {sourceCte} AS candidate
-                 WHERE candidate.rast IS NOT NULL AND NOT ST_IsEmpty(candidate.rast)) AS grid)
+                 WHERE candidate.{grid} IS NOT NULL AND NOT ST_IsEmpty(candidate.{grid})) AS grid)
             """;
 
         return reference;
@@ -150,7 +160,7 @@ internal static class RasterMosaicSql
 
     // The ORDER BY orients the union so the desired raster sorts LAST (and therefore wins a
     // LAST union). 'id ASC' is always appended as a unique tiebreaker for determinism.
-    private static string OrderByClause(RasterMosaicOrdering ordering, RasterMosaicAttributeSort? attributeSort) => ordering switch
+    private static string OrderByClause(RasterMosaicExpressionOptions options) => options.Ordering switch
     {
         // esriMosaicAttribute over a non-date attribute: the raster with the winning attribute
         // value must sort LAST. Esri's default sort is descending (the highest value wins), so an
@@ -158,7 +168,7 @@ internal static class RasterMosaicSql
         // the highest value last (ASC). The column is a strictly allowlisted physical column name
         // resolved upstream, never caller free text, so it is safe to interpolate. 'id ASC' keeps
         // the result deterministic on ties.
-        RasterMosaicOrdering.Attribute when attributeSort is { } sort =>
+        RasterMosaicOrdering.Attribute when options.AttributeSort is { } sort =>
             $"{sort.Column} {(sort.Ascending ? "DESC" : "ASC")}, id ASC",
 
         // Oldest-first: ascending acquisition means the newest sorts last. For a FIRST union
@@ -169,7 +179,7 @@ internal static class RasterMosaicSql
         // Highest YMax (further north) sorts last via ASC; lowest XMin (further west)
         // sorts last via DESC. 'id ASC' tiebreaker keeps the result deterministic.
         RasterMosaicOrdering.Northwest =>
-            "ST_YMax(ST_Envelope(rast)) ASC, ST_XMin(ST_Envelope(rast)) DESC, id ASC",
+            $"ST_YMax(ST_Envelope({options.Grid})) ASC, ST_XMin(ST_Envelope({options.Grid})) DESC, id ASC",
 
         // esriMosaicNadir: the raster acquired closest to straight-down (the lowest
         // off-nadir angle) must sort LAST so a LAST union keeps it. Ordering by off_nadir DESC
@@ -193,12 +203,11 @@ internal static class RasterMosaicSql
 
     internal static string CreateIdentifyContributorArraySql(
         RasterMergeStrategy mergeStrategy,
-        RasterMosaicOrdering ordering,
-        RasterMosaicAttributeSort? attributeSort,
+        RasterMosaicExpressionOptions options,
         string samplePointSql)
     {
-        var aligned = CreateAlignedRasterExpression("source");
-        var order = OrderByClause(ordering, attributeSort);
+        var aligned = CreateAlignedRasterExpression("source", options);
+        var order = OrderByClause(options);
         // One row per band that has a value at the sample. FIRST/LAST then pick within
         // that band, so a raster that is NoData on band 2 cannot hide the raster that
         // supplied band 2. MIN/MAX compare that same per-band sample.

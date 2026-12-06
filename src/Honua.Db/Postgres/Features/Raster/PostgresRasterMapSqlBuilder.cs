@@ -7,6 +7,8 @@ using Honua.Core.Features.Raster.Domain;
 
 namespace Honua.Db.Postgres.Features.Raster;
 
+internal readonly record struct MapRenderTables(string RasterData, RasterBlockSql Blocks);
+
 internal readonly record struct MapRenderSql(
     string CommandText,
     IReadOnlyList<(string Name, object Value)> Parameters,
@@ -17,7 +19,7 @@ internal static class PostgresRasterMapSqlBuilder
     private static readonly FrozenSet<string> _allowedOutputFormats =
         new[] { "GTiff", "PNG", "JPEG" }.ToFrozenSet(StringComparer.Ordinal);
 
-    internal static MapRenderSql BuildRenderSql(string rasterDataTable, int[] layerIds, MapRenderRequest request)
+    internal static MapRenderSql BuildRenderSql(MapRenderTables tables, int[] layerIds, MapRenderRequest request)
     {
         var formatName = request.Format.ToGdalDriverName();
         if (!_allowedOutputFormats.Contains(formatName))
@@ -35,7 +37,7 @@ internal static class PostgresRasterMapSqlBuilder
             ("@height", request.Height)
         };
 
-        var filter = BuildClipAndProjectionExpressions(request, (hasBbox, bboxSrid, effectiveOutputSrid), parameters);
+        var filter = BuildClipAndProjectionExpressions(tables.Blocks, request, (hasBbox, bboxSrid, effectiveOutputSrid), parameters);
         var timeAndWindowCtes = BuildTimeAndWindowCtes(request, filter, parameters);
         var outputCtes = hasBbox
             ? BuildFramedOutputCtes(bboxSrid, effectiveOutputSrid)
@@ -43,7 +45,7 @@ internal static class PostgresRasterMapSqlBuilder
                 ? BuildMultiLayerUnframedOutputCtes()
                 : BuildSingleLayerUnframedOutputCtes();
         var gdalOptionsExpr = AppendGdalOptionParameters(formatName, request, parameters);
-        var sql = FormatRenderSql(rasterDataTable, (timeAndWindowCtes, outputCtes), (formatName, gdalOptionsExpr));
+        var sql = FormatRenderSql(tables.RasterData, (timeAndWindowCtes, outputCtes), (formatName, gdalOptionsExpr));
 
         return new MapRenderSql(sql, parameters, effectiveOutputSrid);
     }
@@ -79,23 +81,21 @@ internal static class PostgresRasterMapSqlBuilder
             WHERE rast IS NOT NULL
             """;
 
+    // The window CTEs read the rows of `filtered`: each raster's header and the blocks it needs.
     private static (string SelectionPredicate, string RasterExpr) BuildClipAndProjectionExpressions(
+        RasterBlockSql blocks,
         MapRenderRequest request,
         (bool HasBbox, int? BboxSrid, int? EffectiveOutputSrid) spatial,
         List<(string Name, object Value)> parameters)
     {
-        var rasterExpr = "raster";
+        var rasterExpr = blocks.All("filtered");
         var selectionPredicate = string.Empty;
 
         if (spatial.HasBbox)
         {
-            var bboxGeomExpr = spatial.BboxSrid is > 0
-                ? "ST_Transform(ST_MakeEnvelope(@bboxMinX, @bboxMinY, @bboxMaxX, @bboxMaxY, @bboxSrid), ST_SRID(raster))"
-                : "ST_MakeEnvelope(@bboxMinX, @bboxMinY, @bboxMaxX, @bboxMaxY, ST_SRID(raster))";
-            var expandedBboxExpr =
-                $"ST_Expand({bboxGeomExpr}, abs(ST_ScaleX(raster)) + abs(ST_SkewX(raster)), abs(ST_ScaleY(raster)) + abs(ST_SkewY(raster)))";
-            rasterExpr = $"ST_Clip(raster, {expandedBboxExpr})";
-            selectionPredicate = $" AND ST_Intersects(ST_ConvexHull(raster), {bboxGeomExpr})";
+            var expandedBboxExpr = BboxGeometry(spatial.BboxSrid, "filtered.raster", expanded: true);
+            rasterExpr = $"ST_Clip({blocks.NativeWindow("filtered", expandedBboxExpr)}, {expandedBboxExpr})";
+            selectionPredicate = $" AND ST_Intersects(ST_ConvexHull(raster), {BboxGeometry(spatial.BboxSrid, "raster", expanded: false)})";
             AppendBboxParameters(request.BoundingBox, spatial.BboxSrid, parameters);
         }
 
@@ -110,6 +110,17 @@ internal static class PostgresRasterMapSqlBuilder
         }
 
         return (selectionPredicate, rasterExpr);
+    }
+
+    // The bbox in the raster's CRS, expanded by one cell so edge cells reach the frame.
+    private static string BboxGeometry(int? bboxSrid, string raster, bool expanded)
+    {
+        var bbox = bboxSrid is > 0
+            ? $"ST_Transform(ST_MakeEnvelope(@bboxMinX, @bboxMinY, @bboxMaxX, @bboxMaxY, @bboxSrid), ST_SRID({raster}))"
+            : $"ST_MakeEnvelope(@bboxMinX, @bboxMinY, @bboxMaxX, @bboxMaxY, ST_SRID({raster}))";
+        return expanded
+            ? $"ST_Expand({bbox}, abs(ST_ScaleX({raster})) + abs(ST_SkewX({raster})), abs(ST_ScaleY({raster})) + abs(ST_SkewY({raster})))"
+            : bbox;
     }
 
     private static void AppendBboxParameters(
