@@ -278,16 +278,24 @@ internal sealed partial class PostgreSqlLayerPublishingService
         return (long)(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false))!;
     }
 
+    // The planner estimate also covers views and never-analyzed tables, which pg_class.reltuples does not;
+    // a publication job sizes its budget from it.
     private static async Task<long> EstimateRowsAsync(
         NpgsqlConnection connection,
         string sourceTable,
         CancellationToken cancellationToken)
     {
-        await using var command = new NpgsqlCommand(
-            "SELECT GREATEST(reltuples, 0)::bigint FROM pg_class WHERE oid = to_regclass(@relation);",
-            connection);
-        command.Parameters.AddWithValue("relation", sourceTable);
-        return await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is long estimate ? estimate : 0;
+        await using var command = new NpgsqlCommand($"EXPLAIN (FORMAT JSON) SELECT 1 FROM {sourceTable} AS src;", connection)
+        {
+            CommandTimeout = 30
+        };
+        if (await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is not string plan)
+        {
+            return 0;
+        }
+
+        using var document = System.Text.Json.JsonDocument.Parse(plan);
+        return (long)Math.Max(0, document.RootElement[0].GetProperty("Plan").GetProperty("Plan Rows").GetDouble());
     }
 
     private async Task<int> MaterializeLayerFeaturesAsync(

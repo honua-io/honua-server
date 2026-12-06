@@ -41,10 +41,11 @@ internal sealed class LayerPublishingOptions
     internal static bool IsValidMaterializationTimeout(int seconds)
         => seconds is >= 1 and <= MaximumMaterializationTimeoutSeconds;
 
-    internal static bool IsValidAsyncMaterializationTimeoutCeiling(int seconds)
-        => seconds is >= 1 and <= MaximumAsyncMaterializationTimeoutCeilingSeconds;
+    internal bool HasValidAsyncMaterializationTimeoutCeiling()
+        => AsyncMaterializationTimeoutCeilingSeconds >= MaterializationTimeoutSeconds
+            && AsyncMaterializationTimeoutCeilingSeconds <= MaximumAsyncMaterializationTimeoutCeilingSeconds;
 
-    // Never below the fixed budget, never above the ceiling unless the fixed budget is higher.
+    // Between the fixed budget and the ceiling, which startup validation keeps at or above the fixed budget.
     internal int GetAsyncMaterializationTimeoutSeconds(long rowCount)
     {
         var fixedBudget = GetValidatedMaterializationTimeoutSeconds();

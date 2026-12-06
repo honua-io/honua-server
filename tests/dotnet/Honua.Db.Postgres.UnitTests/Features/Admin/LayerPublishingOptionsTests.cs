@@ -20,21 +20,19 @@ public sealed class LayerPublishingOptionsTests
         new LayerPublishingOptions().GetAsyncMaterializationTimeoutSeconds(rows).Should().Be(expectedSeconds);
     }
 
-    [UnitTest]
-    public void AsyncBudget_FixedBudgetAboveTheCeiling_KeepsTheFixedBudget()
-    {
-        var options = new LayerPublishingOptions { MaterializationTimeoutSeconds = 900, AsyncMaterializationTimeoutCeilingSeconds = 600 };
-
-        options.GetAsyncMaterializationTimeoutSeconds(50_000_000L).Should().Be(900);
-    }
-
     [UnitTheory]
-    [InlineData(0, false)]
-    [InlineData(1, true)]
-    [InlineData(LayerPublishingOptions.MaximumAsyncMaterializationTimeoutCeilingSeconds, true)]
-    [InlineData(LayerPublishingOptions.MaximumAsyncMaterializationTimeoutCeilingSeconds + 1, false)]
-    public void AsyncBudgetCeiling_IsValidatedWithinRange(int seconds, bool valid)
+    [InlineData(300, 299, false)]
+    [InlineData(300, 300, true)]
+    [InlineData(300, LayerPublishingOptions.MaximumAsyncMaterializationTimeoutCeilingSeconds, true)]
+    [InlineData(300, LayerPublishingOptions.MaximumAsyncMaterializationTimeoutCeilingSeconds + 1, false)]
+    public void AsyncBudgetCeiling_IsValidatedBetweenTheFixedBudgetAndTheMaximum(int fixedSeconds, int ceilingSeconds, bool valid)
     {
-        LayerPublishingOptions.IsValidAsyncMaterializationTimeoutCeiling(seconds).Should().Be(valid);
+        var options = new LayerPublishingOptions
+        {
+            MaterializationTimeoutSeconds = fixedSeconds,
+            AsyncMaterializationTimeoutCeilingSeconds = ceilingSeconds
+        };
+
+        options.HasValidAsyncMaterializationTimeoutCeiling().Should().Be(valid);
     }
 }
