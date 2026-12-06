@@ -126,16 +126,18 @@ internal sealed class AuditingFeatureWriter(
     }
 
     private Task EmitDeleteAsync(int layerId, long featureId, bool deleted, CancellationToken cancellationToken)
-        => RecordAsync(DeleteEntry(layerId, featureId, deleted), cancellationToken);
+        => RecordAsync(
+            DeleteEntry(layerId, featureId, deleted ? AuditOutcome.Success : AuditOutcome.Failure),
+            cancellationToken);
 
     private Task EmitDeleteFailureAsync(int layerId, long featureId, CancellationToken cancellationToken)
-        => RecordAsync(DeleteEntry(layerId, featureId, deleted: false), cancellationToken);
+        => RecordAsync(DeleteEntry(layerId, featureId, AuditOutcome.Failure), cancellationToken);
 
-    private static FeatureAuditEntry DeleteEntry(int layerId, long featureId, bool deleted)
+    private static FeatureAuditEntry DeleteEntry(int layerId, long featureId, AuditOutcome outcome)
         => new("feature.delete", AuditEventType.DataDelete, layerId)
         {
-            Outcome = deleted ? AuditOutcome.Success : AuditOutcome.Failure,
-            Details = new JsonObject { ["objectId"] = featureId, ["deleted"] = deleted },
+            Outcome = outcome,
+            Details = new JsonObject { ["objectId"] = featureId, ["deleted"] = outcome == AuditOutcome.Success },
         };
 
     private Task EmitBulkEditAsync(
