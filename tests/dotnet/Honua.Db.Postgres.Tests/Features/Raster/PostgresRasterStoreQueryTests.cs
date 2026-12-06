@@ -1673,25 +1673,7 @@ public sealed class PostgresRasterStoreQueryTests(PostgresFixture fixture)
 
     private async Task CreateRasterTableAsync(string schemaName)
     {
-        await using var connection = await fixture.GetConnectionAsync(schemaName);
-        await using var command = connection.CreateCommand();
-        command.CommandText = """
-            CREATE TABLE IF NOT EXISTS raster_data (
-                id BIGSERIAL PRIMARY KEY,
-                layer_id INTEGER NOT NULL,
-                name VARCHAR(255) NOT NULL,
-                raster raster NOT NULL,
-                acquisition_date TIMESTAMPTZ,
-                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-                updated_at TIMESTAMPTZ,
-                width INTEGER GENERATED ALWAYS AS (ST_Width(raster)) STORED,
-                height INTEGER GENERATED ALWAYS AS (ST_Height(raster)) STORED,
-                band_count INTEGER GENERATED ALWAYS AS (ST_NumBands(raster)) STORED,
-                pixel_type VARCHAR(10) GENERATED ALWAYS AS (ST_BandPixelType(raster, 1)) STORED,
-                srid INTEGER GENERATED ALWAYS AS (ST_SRID(raster)) STORED
-            );
-            """;
-        await command.ExecuteNonQueryAsync();
+        await fixture.CreateRasterDataTableAsync(schemaName);
     }
 
     private async Task InsertRasterAsync(
