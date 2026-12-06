@@ -3,6 +3,9 @@
 
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
+using Honua.Core.Features.Tiles.PMTiles;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 
 namespace Honua.Infrastructure.Progress;
 
@@ -14,15 +17,17 @@ internal static class ProgressDownloadLinks
     internal static readonly TimeSpan Lifetime = TimeSpan.FromHours(1);
 
     public static async Task<TProgress> SignAsync<TProgress>(
-        ICloudFileStorage? storage,
+        ProgressLinkSigner? signer,
         TProgress progress,
         CancellationToken cancellationToken)
         where TProgress : IOperationProgress
     {
-        if (storage is null || progress.Status != OperationStatus.Completed)
+        if (signer is null || progress.Status != OperationStatus.Completed)
         {
             return progress;
         }
+
+        var storage = signer.Storage;
 
         IOperationProgress signed = progress switch
         {
@@ -30,12 +35,53 @@ internal static class ProgressDownloadLinks
             {
                 DownloadUrl = await storage.GetPresignedUrlAsync(fileId, Lifetime, cancellationToken).ConfigureAwait(false)
             },
-            TileOperationProgress { ArchiveFileId: { } fileId } tiles => tiles with
-            {
-                DownloadUrl = await storage.GetPresignedUrlAsync(fileId, Lifetime, cancellationToken).ConfigureAwait(false)
-            },
+            TileOperationProgress tiles => await SignTileLinksAsync(signer, tiles, cancellationToken).ConfigureAwait(false),
             _ => progress
         };
         return (TProgress)signed;
+    }
+
+    private static async Task<TileOperationProgress> SignTileLinksAsync(
+        ProgressLinkSigner signer,
+        TileOperationProgress tiles,
+        CancellationToken cancellationToken)
+    {
+        var storage = signer.Storage;
+        if (tiles.ArchiveFileId is { } archiveFileId)
+        {
+            tiles = tiles with
+            {
+                DownloadUrl = await storage.GetPresignedUrlAsync(archiveFileId, Lifetime, cancellationToken).ConfigureAwait(false)
+            };
+        }
+
+        if (tiles.PublishedArtifact is { UrlStrategy: PMTilesUrlStrategy.SignedUrl } published)
+        {
+            tiles = tiles with
+            {
+                PublishedArtifact = published with
+                {
+                    AccessUrl = await storage.GetPresignedUrlAsync(published.ArtifactId, signer.PublishedArchiveLifetime, cancellationToken)
+                        .ConfigureAwait(false),
+                    AccessUrlExpiresAt = DateTimeOffset.UtcNow.Add(signer.PublishedArchiveLifetime)
+                }
+            };
+        }
+
+        return tiles;
+    }
+}
+
+internal sealed record ProgressLinkSigner(ICloudFileStorage Storage, TimeSpan PublishedArchiveLifetime)
+{
+    public static ProgressLinkSigner? From(IServiceProvider services)
+    {
+        if (services.GetService<ICloudFileStorage>() is not { } storage)
+        {
+            return null;
+        }
+
+        var configured = services.GetService<IOptions<CloudStorageOptions>>()?.Value.PMTilesPublish?.SignedUrlLifetime;
+        return new(storage, configured is { } lifetime && lifetime > TimeSpan.Zero ? lifetime : new PMTilesPublishOptions().SignedUrlLifetime);
     }
 }

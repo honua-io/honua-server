@@ -30,7 +30,7 @@ public sealed class LayerFieldConfigurationEndpointsTests : IAsyncLifetime
     [Endpoint("GET /api/v1/admin/metadata/layers/{storageLayerId}/fields")]
     [Endpoint("PUT /api/v1/admin/metadata/layers/{storageLayerId}/fields")]
     [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}")]
-    public async Task UpdateLayerFields_WithAliasDomainAndHiddenField_PersistsAndHydratesCatalog()
+    public async Task UpdateLayerFields_WithAliasDomainAndHiddenField_PersistsKeepsOmittedValuesAndHydratesCatalog()
     {
         var adminClient = _fixture.CreateAdminClient();
         var anonymousClient = _fixture.CreateClient();
@@ -71,23 +71,9 @@ public sealed class LayerFieldConfigurationEndpointsTests : IAsyncLifetime
             ]
         };
 
-        var clearRequest = new LayerFieldConfigurationUpdateRequest
-        {
-            Fields =
-            [
-                new LayerFieldConfigurationUpdateItem
-                {
-                    Name = "category",
-                    Alias = " "
-                },
-                new LayerFieldConfigurationUpdateItem
-                {
-                    Name = "description",
-                    Alias = "Description",
-                    Hidden = false
-                }
-            ]
-        };
+        const string clearRequest = """
+            {"fields":[{"name":"category","alias":" ","domain":null},{"name":"description","alias":"Description","hidden":false}]}
+            """;
 
         try
         {
@@ -143,7 +129,18 @@ public sealed class LayerFieldConfigurationEndpointsTests : IAsyncLifetime
             var firstAttributes = queryDocument.RootElement.GetProperty("features")[0].GetProperty("attributes");
             firstAttributes.TryGetProperty("description", out _).Should().BeFalse();
 
-            using var content7 = JsonContent.Create(clearRequest, LayerFieldConfigurationJsonContext.Default.LayerFieldConfigurationUpdateRequest);
+            using var aliasOnly = new StringContent("""{"fields":[{"name":"category","alias":"Renamed category"}]}""", System.Text.Encoding.UTF8, "application/json");
+            var aliasOnlyResponse = await adminClient.PutAsync(
+                $"/api/v1/admin/metadata/layers/{WebAppFixture.TestLayerId}/fields",
+                aliasOnly);
+
+            aliasOnlyResponse.Be200Ok();
+            var renamedCategory = (await ReadFieldConfigurationResponseAsync(aliasOnlyResponse)).Data!.Fields
+                .Single(field => field.Name == "category");
+            renamedCategory.Alias.Should().Be("Renamed category");
+            renamedCategory.Domain!.Name.Should().Be("category-domain");
+
+            using var content7 = new StringContent(clearRequest, System.Text.Encoding.UTF8, "application/json");
             var clearResponse = await adminClient.PutAsync(
                 $"/api/v1/admin/metadata/layers/{WebAppFixture.TestLayerId}/fields",
                 content7);
@@ -160,7 +157,7 @@ public sealed class LayerFieldConfigurationEndpointsTests : IAsyncLifetime
         {
             if (!resetComplete)
             {
-                using var content6 = JsonContent.Create(clearRequest, LayerFieldConfigurationJsonContext.Default.LayerFieldConfigurationUpdateRequest);
+                using var content6 = new StringContent(clearRequest, System.Text.Encoding.UTF8, "application/json");
                 _ = await adminClient.PutAsync(
                     $"/api/v1/admin/metadata/layers/{WebAppFixture.TestLayerId}/fields",
                     content6);

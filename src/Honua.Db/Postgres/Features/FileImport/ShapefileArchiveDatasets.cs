@@ -74,7 +74,8 @@ internal static class ShapefileArchiveDatasets
         {
             var extension = Path.GetExtension(entry.Name);
             var baseName = Path.GetFileNameWithoutExtension(entry.Name);
-            if (string.IsNullOrWhiteSpace(baseName) || !_componentExtensions.Contains(extension))
+            if (string.IsNullOrWhiteSpace(baseName) || !_componentExtensions.Contains(extension)
+                || OperatingSystemArchiveEntries.IsOperatingSystemMetadata(entry))
             {
                 continue;
             }

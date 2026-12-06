@@ -4,9 +4,12 @@
 using System.Collections.Concurrent;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
+using Honua.Core.Features.MultiTenancy.Abstractions;
+using Honua.Core.Features.Temporal.Abstractions;
 using Honua.Core.Features.Temporal.Domain;
 using Honua.Core.Features.Temporal.Services;
 using Microsoft.Extensions.Logging.Abstractions;
+using NSubstitute;
 
 namespace Honua.Core.Tests.Features.Temporal;
 
@@ -22,7 +25,7 @@ public sealed class InProcessTemporalCorrectiveJobSinkTests
         var sink = CreateSink(store);
         var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        var (jobId, status) = await sink.SubmitAsync("temporal.rollback", "svc", 0, async _ => await gate.Task);
+        var (jobId, status) = await sink.SubmitAsync(Job(0, async _ => await gate.Task));
 
         status.Should().Be("Queued");
         jobId.Should().StartWith("temporal-");
@@ -46,7 +49,7 @@ public sealed class InProcessTemporalCorrectiveJobSinkTests
         var sink = CreateSink(store);
 
         var (jobId, _) = await sink.SubmitAsync(
-            "temporal.rollback", "svc", 3, _ => throw new InvalidOperationException("corrective work failed"));
+            Job(3, _ => throw new InvalidOperationException("corrective work failed")));
 
         var failed = await WaitForStatusAsync(store, jobId, OperationStatus.Failed);
         failed.ErrorMessage.Should().Be("corrective work failed");
@@ -62,7 +65,7 @@ public sealed class InProcessTemporalCorrectiveJobSinkTests
         var sink = CreateSink(store);
         var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        var (jobId, _) = await sink.SubmitAsync("temporal.rollback", "svc", 0, async _ => await gate.Task);
+        var (jobId, _) = await sink.SubmitAsync(Job(0, async _ => await gate.Task));
         await WaitForStatusAsync(store, jobId, OperationStatus.Processing);
 
         // Simulate another writer recording a terminal state before the sink's own terminal write.
@@ -88,16 +91,48 @@ public sealed class InProcessTemporalCorrectiveJobSinkTests
         var sink = CreateSink(progressStore: null);
         var ran = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        var (jobId, status) = await sink.SubmitAsync("temporal.rollback", "svc", 0, _ =>
+        var (jobId, status) = await sink.SubmitAsync(Job(0, _ =>
         {
             ran.SetResult();
             return Task.CompletedTask;
-        });
+        }));
 
         status.Should().Be("Queued");
         jobId.Should().NotBeNullOrWhiteSpace();
         await ran.Task.WaitAsync(WaitTimeout);
     }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task SubmitAsync_RecordsTheSubmittingTenantAsProgressOwner()
+    {
+        var store = new RecordingProgressStore();
+        var sink = CreateSink(store);
+
+        var (jobId, _) = await sink.SubmitAsync(
+            Job(0, _ => Task.CompletedTask) with { TenantId = "tenant-a" });
+
+        var completed = await WaitForStatusAsync(store, jobId, OperationStatus.Completed);
+        completed.TenantId.Should().Be("tenant-a");
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task TenantOwnedSink_StampsTheRequestTenantOnTheJob()
+    {
+        var store = new RecordingProgressStore();
+        var tenant = Substitute.For<ITenantContext>();
+        tenant.TenantId.Returns("tenant-b");
+        var sink = new TenantOwnedTemporalCorrectiveJobSink(CreateSink(store), tenant);
+
+        var (jobId, _) = await sink.SubmitAsync(Job(0, _ => Task.CompletedTask));
+
+        var completed = await WaitForStatusAsync(store, jobId, OperationStatus.Completed);
+        completed.TenantId.Should().Be("tenant-b");
+    }
+
+    private static TemporalCorrectiveJob Job(int layerId, Func<CancellationToken, Task> work)
+        => new() { OperationName = "temporal.rollback", ServiceId = "svc", LayerId = layerId, Work = work };
 
     private static InProcessTemporalCorrectiveJobSink CreateSink(IUniversalProgressStore? progressStore)
         => new(NullLogger<InProcessTemporalCorrectiveJobSink>.Instance, progressStore);

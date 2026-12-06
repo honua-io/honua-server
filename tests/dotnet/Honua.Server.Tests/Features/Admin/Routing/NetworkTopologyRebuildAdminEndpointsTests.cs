@@ -143,6 +143,10 @@ public class NetworkTopologyRebuildAdminEndpointsTests
         Assert.NotNull(dto);
         Assert.Equal(generation, dto!.Generation);
         Assert.Equal(1, dto.Attempt);
+        var statusUrl = $"/api/v1/admin/network-datasets/{datasetId}/generations/{generation}/rebuild/1";
+        Assert.Equal(statusUrl, dto.StatusUrl);
+        Assert.Equal(statusUrl, response.Headers.Location?.OriginalString);
+        Assert.Equal(HttpStatusCode.OK, (await _client.GetAsync(statusUrl)).StatusCode);
 
         var generations = await _client.GetAsync($"/api/v1/admin/network-datasets/{datasetId}/generations");
         using var doc = JsonDocument.Parse(await generations.Content.ReadAsStringAsync());

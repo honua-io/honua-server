@@ -16,6 +16,8 @@ namespace Honua.Server.Features.Admin;
 
 internal static class FolderMutationService
 {
+    private const int MaxSaveAttempts = 5;
+
     internal static async Task<FolderExecutionResult> ExecuteAsync(
         FolderMutationExecution execution, CancellationToken cancellationToken = default)
     {
@@ -55,6 +57,10 @@ internal static class FolderMutationService
         }
     }
 
+    private static bool IsEtagMismatch(Exception exception)
+        => exception is MetadataV2GraphConcurrencyException ||
+           (exception is InvalidOperationException && exception.Message.Contains("etag mismatch", StringComparison.OrdinalIgnoreCase));
+
     private static FolderMutationFailure SnapshotChanged(FolderReplayAuthority? replay)
         => replay is null ? FolderMutationFailure.SnapshotChanged : FolderMutationFailure.ApprovalSnapshotChanged;
 
@@ -84,32 +90,67 @@ internal static class FolderMutationService
         var current = await ResolveRequesterAsync(execution, replay, cancellationToken).ConfigureAwait(false);
         if (current.Failure is not null) return new(null, null, new FolderExecutionFailure.Mutation(current.Failure));
         var requester = current.Requester!;
-        var snapshot = await store.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
-        if (snapshot.Etag != execution.ExpectedEtag)
-            return new(null, null, new FolderExecutionFailure.Mutation(SnapshotChanged(replay)));
-        var mutation = execution.Command.Apply(snapshot.Graph, folderTenant);
+        for (var attempt = 1; ; attempt++)
+        {
+            var snapshot = await store.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
+            if (!FolderCatalogPrecondition.Matches(snapshot.Graph, execution.ExpectedEtag))
+                return new(null, null, new FolderExecutionFailure.Mutation(SnapshotChanged(replay)));
+            var attempted = await AuthorizeAndSaveAsync(new FolderSaveAttempt(execution, snapshot, requester)
+            {
+                OperatorPrincipal = operatorPrincipal,
+                FolderTenant = folderTenant,
+                IsReplay = replay is not null,
+                SealedServiceIds = replay?.Proposal.Plan.FolderAuthorization?.ServiceIds
+            }, attempt, cancellationToken).ConfigureAwait(false);
+            if (attempted is not null) return attempted;
+        }
+    }
+
+    private static async Task<FolderExecutionResult?> AuthorizeAndSaveAsync(
+        FolderSaveAttempt save, int attempt, CancellationToken cancellationToken)
+    {
+        var (execution, snapshot, requester) = save;
+        var services = execution.Services;
+        var tenant = services.GetService<ITenantContext>()?.TenantId;
+        var mutation = execution.Command.Apply(snapshot.Graph, save.FolderTenant);
+        if (!AffectsOnlySealedServices(save, mutation))
+            return new(null, null, new FolderExecutionFailure.Mutation(FolderMutationFailure.RequesterAuthorizationChanged));
         var authorization = await FolderServiceAuthorization.EvaluateAsync(new FolderAuthorizationContext
         {
             Original = snapshot.Graph,
             Mutation = mutation,
             Services = services,
-            OperatorPrincipal = operatorPrincipal,
-            FolderTenant = folderTenant,
+            OperatorPrincipal = save.OperatorPrincipal,
+            FolderTenant = save.FolderTenant,
             RequesterAccess = new ServiceAccessContext
             {
                 Services = services,
                 Principal = requester,
                 TenantId = tenant,
                 Operation = AuthorizationOperation.Admin,
-                RequestCache = replay is null ? execution.RequestCache : null
+                RequestCache = save.IsReplay ? null : execution.RequestCache
             }
         }, cancellationToken).ConfigureAwait(false);
         if (authorization.Failure is not null)
             return new(null, mutation, new FolderExecutionFailure.AffectedServices(authorization));
-        var saved = await store.SaveAsync(mutation.Graph, snapshot.Etag, cancellationToken).ConfigureAwait(false);
+        MetadataV2GraphSnapshot saved;
+        try
+        {
+            saved = await services.GetRequiredService<IMetadataV2GraphStore>()
+                .SaveAsync(mutation.Graph, snapshot.Etag, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (IsEtagMismatch(exception) && attempt < MaxSaveAttempts)
+        {
+            return null;
+        }
         AuditMutation(execution, saved);
         return new(saved, mutation, null) { Authorization = authorization, Namespace = execution.Namespace };
     }
+
+    private static bool AffectsOnlySealedServices(FolderSaveAttempt save, FolderMutation mutation)
+        => save.SealedServiceIds is not { } sealedServiceIds ||
+            mutation.AffectedServices(save.Snapshot.Graph).Select(service => service.Metadata.Id).Order(StringComparer.Ordinal)
+                .SequenceEqual(sealedServiceIds, StringComparer.Ordinal);
 
     internal static async Task<FolderExecutionFailure?> AuthorizeObservationAsync(
         FolderMutationExecution execution, MetadataV2Graph graph, CancellationToken cancellationToken = default)
@@ -200,6 +241,15 @@ internal sealed record FolderMutationExecution
     public FolderReplayAdmission? Replay { get; init; }
     public FolderOperationReplayAdmission? OperationReplay { get; init; }
     public IDictionary<object, object?>? RequestCache { get; init; }
+}
+
+internal sealed record FolderSaveAttempt(
+    FolderMutationExecution Execution, MetadataV2GraphSnapshot Snapshot, ClaimsPrincipal Requester)
+{
+    public required ClaimsPrincipal OperatorPrincipal { get; init; }
+    public string? FolderTenant { get; init; }
+    public IReadOnlyList<string>? SealedServiceIds { get; init; }
+    public bool IsReplay { get; init; }
 }
 
 internal sealed record FolderExecutionResult(MetadataV2GraphSnapshot? Saved, FolderMutation? Mutation,
