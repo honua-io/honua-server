@@ -44,33 +44,12 @@ internal sealed partial class PostgreSqlLayerPublishingService
         var layerPredicate = managedLayerId.HasValue
             ? $" AND {SqlIdentifier.QuoteIdentifier(ManagedLayerDiscriminatorColumn)} = @managedLayerId"
             : string.Empty;
-        var sql = $"""
-            WITH source_geometries AS (
-                SELECT {quotedGeometryColumn}::geometry AS geom
-                FROM {qualifiedTable}
-                WHERE {quotedGeometryColumn} IS NOT NULL{layerPredicate}
-            ),
-            catalog_geometries AS (
-                SELECT
-                    CASE
-                        WHEN geom IS NULL OR ST_IsEmpty(geom) THEN NULL
-                        WHEN COALESCE(NULLIF(ST_SRID(geom), 0), @sourceSrid) = @targetSrid
-                            THEN ST_SetSRID(geom, @targetSrid)
-                        ELSE ST_Transform(
-                            ST_SetSRID(geom, COALESCE(NULLIF(ST_SRID(geom), 0), @sourceSrid)),
-                            @targetSrid)
-                    END AS geom
-                FROM source_geometries
-            )
-            SELECT ST_XMin(extent), ST_YMin(extent), ST_XMax(extent), ST_YMax(extent)
-            FROM (
-                SELECT ST_Extent(geom) AS extent
-                FROM catalog_geometries
-                WHERE geom IS NOT NULL
-            ) AS extent_query;
-            """;
+        var sql = BuildLayerExtentSql(new LayerExtentScan(qualifiedTable, quotedGeometryColumn) { LayerPredicate = layerPredicate });
 
-        await using var command = new NpgsqlCommand(sql, connection, transaction);
+        await using var command = new NpgsqlCommand(sql, connection, transaction)
+        {
+            CommandTimeout = LayerExtentCommandTimeoutSeconds
+        };
         command.Parameters.AddWithValue("@sourceSrid", normalizedSourceSrid);
         command.Parameters.AddWithValue("@targetSrid", targetSrid);
         if (managedLayerId.HasValue)
@@ -91,6 +70,53 @@ internal sealed partial class PostgreSqlLayerPublishingService
             reader.GetDouble(3),
             targetSrid);
     }
+
+    internal sealed record LayerExtentScan(string QualifiedTable, string QuotedGeometryColumn)
+    {
+        public string LayerPredicate { get; init; } = string.Empty;
+    }
+
+    // Transforming every row's geometry costs time in proportion to its vertices, under the default
+    // command timeout. The extent is taken in each stored SRID from the geometry bounding boxes, and
+    // only that box's densified outline is transformed. A projection maps the outline
+    // to the boundary of the box's image, so the result contains every geometry, extrema included.
+    internal static string BuildLayerExtentSql(LayerExtentScan scan)
+        => $"""
+            WITH source_boxes AS (
+                SELECT
+                    COALESCE(NULLIF(ST_SRID({scan.QuotedGeometryColumn}::geometry), 0), @sourceSrid) AS srid,
+                    ST_Extent({scan.QuotedGeometryColumn}::geometry) AS box
+                FROM {scan.QualifiedTable}
+                WHERE {scan.QuotedGeometryColumn} IS NOT NULL{scan.LayerPredicate}
+                GROUP BY 1
+            ),
+            catalog_boxes AS (
+                SELECT
+                    CASE
+                        WHEN srid = @targetSrid THEN ST_SetSRID(box::geometry, @targetSrid)
+                        WHEN ST_XMax(box) = ST_XMin(box) AND ST_YMax(box) = ST_YMin(box)
+                            THEN ST_Transform(ST_SetSRID(box::geometry, srid), @targetSrid)
+                        ELSE ST_Transform(
+                            ST_Segmentize(
+                                ST_SetSRID(box::geometry, srid),
+                                GREATEST(ST_XMax(box) - ST_XMin(box), ST_YMax(box) - ST_YMin(box)) / {ExtentOutlineSegments}.0),
+                            @targetSrid)
+                    END AS geom
+                FROM source_boxes
+                WHERE box IS NOT NULL
+            )
+            SELECT ST_XMin(extent), ST_YMin(extent), ST_XMax(extent), ST_YMax(extent)
+            FROM (
+                SELECT ST_Extent(geom) AS extent
+                FROM catalog_boxes
+            ) AS extent_query;
+            """;
+
+    private const int ExtentOutlineSegments = 256;
+
+    // The extent scan reads every row of the layer, so it is bounded like the snapshot copy rather than
+    // by the driver's 30-second default.
+    private const int LayerExtentCommandTimeoutSeconds = 300;
 
     private async Task<(LayerExtentRefreshLayerResult Public, LayerExtentInsert? Extent, LayerExtentRefreshMetadata Source)?> RefreshLayerExtentAsync(
         NpgsqlConnection connection,
@@ -151,8 +177,8 @@ internal sealed partial class PostgreSqlLayerPublishingService
             ExtentSrid = extent?.Srid
         };
         // Legacy layer/service caches use WGS84; the canonical resource bbox must use
-        // the resource's published CRS. Re-read source geometries rather than transforming
-        // a bounding rectangle, which can lose extrema for nonlinear projections.
+        // the resource's published CRS. Read the source boxes again rather than transforming
+        // the WGS84 rectangle, which can lose extrema for nonlinear projections.
         var resourceExtent = metadata.PublishedSrid == CatalogExtentSrid
             ? extent
             : await ReadLayerExtentAsync(
