@@ -5,6 +5,7 @@ using System.Net;
 using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.Licensing.Domain;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Helpers;
@@ -17,16 +18,31 @@ public sealed class OgcRecordsTemporalAndTitleTests : IAsyncLifetime
 {
     private const string CatalogId = "honua-catalog";
     private const string DistinctTitle = "Bathymetric Soundings Archive";
+    private const string DistinctKeyword = "cadastre-zx41";
+    private const string DistinctTheme = "hydrography-qv7";
     private static readonly DateTimeOffset RecordUpdatedAt = new(2026, 3, 15, 12, 0, 0, TimeSpan.Zero);
+    private static readonly MetadataV2TimeRange DataSpan = new()
+    {
+        Start = new DateTimeOffset(2010, 1, 1, 0, 0, 0, TimeSpan.Zero),
+        End = new DateTimeOffset(2015, 12, 31, 0, 0, 0, TimeSpan.Zero),
+    };
 
     private readonly WebAppFixture _fixture = new WebAppFixture().WithTestLicense(HonuaEdition.Pro);
 
     public async Task InitializeAsync()
     {
         await _fixture.InitializeAsync();
-        _fixture.MutateV2ResourceObjectMetadata(
-            WebAppFixture.TestLayerId,
-            metadata => metadata with { Title = DistinctTitle, UpdatedAt = RecordUpdatedAt });
+        await _fixture.UpdateV2ResourceAsync(WebAppFixture.TestLayerId, resource => resource with
+        {
+            Metadata = resource.Metadata with
+            {
+                Title = DistinctTitle,
+                UpdatedAt = RecordUpdatedAt,
+                Keywords = [DistinctKeyword],
+                Themes = [DistinctTheme],
+            },
+            Temporal = (resource.Temporal ?? new MetadataV2ObjectTemporal()) with { Extent = DataSpan },
+        });
     }
 
     public Task DisposeAsync() => _fixture.DisposeAsync();
@@ -36,15 +52,64 @@ public sealed class OgcRecordsTemporalAndTitleTests : IAsyncLifetime
     [IntegrationTest]
     [Operation(Operations.Query)]
     [Endpoint("GET /ogc/records/collections/{collectionId}/items")]
-    public async Task GetItems_DatetimeIntervalCoveringTheRecord_ReturnsIt()
+    public async Task GetItems_DatetimeIntervalInsideTheDataSpan_ReturnsIt()
+    {
+        var ids = await GetRecordIdsAsync(
+            "datetime=" + Uri.EscapeDataString("2012-01-01T00:00:00Z/2012-12-31T23:59:59Z") + "&limit=100");
+
+        ids.Should().Contain(TimedRecordId, "a dataset whose data spans the requested interval must be returned");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Query)]
+    [Endpoint("GET /ogc/records/collections/{collectionId}/items")]
+    public async Task GetItems_DatetimeAtTheMetadataEditTime_ExcludesHistoricalData()
     {
         var ids = await GetRecordIdsAsync(
             "datetime=" + Uri.EscapeDataString("2026-03-01T00:00:00Z/2026-03-31T23:59:59Z") + "&limit=100");
 
-        ids.Should().Contain(
-            TimedRecordId,
-            "a record whose timestamp falls inside the requested interval must be returned — no " +
-            "test previously asserted the inclusion half at all");
+        ids.Should().NotContain(TimedRecordId, "datetime filters on the period the data covers, not on when its metadata changed");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.GetById)]
+    [Endpoint("GET /ogc/records/collections/{collectionId}/items/{recordId}")]
+    public async Task GetItem_TimedDataset_CarriesTheDataSpanAsRecordTime()
+    {
+        var response = await _fixture.Client.GetAsync(
+            $"/ogc/records/collections/{CatalogId}/items/{Uri.EscapeDataString(TimedRecordId)}");
+        var content = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, content);
+
+        using var json = JsonDocument.Parse(content);
+        json.RootElement.GetProperty("time").GetProperty("interval").EnumerateArray().Select(bound => bound.GetString())
+            .Should().Equal("2010-01-01T00:00:00Z", "2015-12-31T00:00:00Z");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.GetById)]
+    [Endpoint("GET /ogc/records/collections/{collectionId}/items/{recordId}")]
+    public async Task GetItem_ServiceWhoseDatasetHidesItsTimeField_DoesNotPublishThatSpan()
+    {
+        _fixture.MutateV2Graph(graph => graph with
+        {
+            Resources = [.. graph.Resources.Select(resource => resource with
+            {
+                Temporal = (resource.Temporal ?? new MetadataV2ObjectTemporal()) with { Extent = DataSpan },
+            })],
+        });
+        (await GetRecordTimeAsync("service:test")).Should().Equal("2010-01-01T00:00:00Z", "2015-12-31T00:00:00Z");
+
+        await _fixture.UpdateV2ResourceAsync(WebAppFixture.TestLayerId, resource => resource with
+        {
+            SchemaFields = [.. resource.SchemaFields,
+                new MetadataV2Field { Name = "observed_at", Type = MetadataV2FieldType.DateTime, Hidden = true }],
+            Temporal = resource.Temporal! with { StartTimeField = "observed_at" },
+        });
+
+        (await GetRecordTimeAsync(TimedRecordId)).Should().BeNull();
+        (await GetRecordTimeAsync("service:test")).Should().BeNull(
+            "a span read from a hidden field is withdrawn from the service record as from the dataset record");
     }
 
     [IntegrationTest]
@@ -53,12 +118,9 @@ public sealed class OgcRecordsTemporalAndTitleTests : IAsyncLifetime
     public async Task GetItems_DatetimeIntervalBeforeTheRecord_ExcludesIt()
     {
         var ids = await GetRecordIdsAsync(
-            "datetime=" + Uri.EscapeDataString("2020-01-01T00:00:00Z/2020-12-31T23:59:59Z") + "&limit=100");
+            "datetime=" + Uri.EscapeDataString("2000-01-01T00:00:00Z/2000-12-31T23:59:59Z") + "&limit=100");
 
-        ids.Should().NotContain(
-            TimedRecordId,
-            "a record whose timestamp falls outside the interval must be excluded — this is the " +
-            "assertion that a provably inert datetime filter cannot pass");
+        ids.Should().NotContain(TimedRecordId, "a dataset whose data span lies outside the interval must be excluded");
     }
 
     [IntegrationTest]
@@ -77,12 +139,12 @@ public sealed class OgcRecordsTemporalAndTitleTests : IAsyncLifetime
     [Endpoint("GET /ogc/records/collections/{collectionId}/items")]
     public async Task GetItems_OpenEndedDatetime_BoundsTheRecordOnOneSideOnly()
     {
-        (await GetRecordIdsAsync("datetime=" + Uri.EscapeDataString("2026-01-01T00:00:00Z/..") + "&limit=100"))
-            .Should().Contain(TimedRecordId, "the record is after the lower bound");
-        (await GetRecordIdsAsync("datetime=" + Uri.EscapeDataString("2027-01-01T00:00:00Z/..") + "&limit=100"))
-            .Should().NotContain(TimedRecordId, "the record is before that lower bound");
-        (await GetRecordIdsAsync("datetime=" + Uri.EscapeDataString("../2025-01-01T00:00:00Z") + "&limit=100"))
-            .Should().NotContain(TimedRecordId, "the record is after that upper bound");
+        (await GetRecordIdsAsync("datetime=" + Uri.EscapeDataString("2015-06-01T00:00:00Z/..") + "&limit=100"))
+            .Should().Contain(TimedRecordId, "the data span reaches past the lower bound");
+        (await GetRecordIdsAsync("datetime=" + Uri.EscapeDataString("2016-01-01T00:00:00Z/..") + "&limit=100"))
+            .Should().NotContain(TimedRecordId, "the data span ends before that lower bound");
+        (await GetRecordIdsAsync("datetime=" + Uri.EscapeDataString("../2009-12-31T00:00:00Z") + "&limit=100"))
+            .Should().NotContain(TimedRecordId, "the data span starts after that upper bound");
     }
 
     [IntegrationTest]
@@ -132,6 +194,19 @@ public sealed class OgcRecordsTemporalAndTitleTests : IAsyncLifetime
             "the record title must come from the catalog title, not collapse to the machine name");
     }
 
+    [IntegrationTheory]
+    [InlineData(DistinctKeyword)]
+    [InlineData(DistinctTheme)]
+    [Operation(Operations.Query)]
+    [Endpoint("GET /ogc/records/collections/{collectionId}/items")]
+    public async Task GetItems_QMatchesAKeywordOrThemeFoundNowhereElse(string term)
+    {
+        var ids = await GetRecordIdsAsync($"q={Uri.EscapeDataString(term)}&limit=100");
+
+        ids.Should().Contain(TimedRecordId, "q searches the record's keywords and themes, as the catalog search does");
+        ids.Should().NotContain("service:test");
+    }
+
     [IntegrationTest]
     [Operation(Operations.Query)]
     [Endpoint("GET /ogc/records/collections/{collectionId}/items")]
@@ -145,6 +220,20 @@ public sealed class OgcRecordsTemporalAndTitleTests : IAsyncLifetime
             TimedRecordId,
             "a term equal to the record's own id must return that record");
         ids.Should().NotContain("service:test", "and must not return records with a different id");
+    }
+
+    private async Task<string?[]?> GetRecordTimeAsync(string recordId)
+    {
+        var response = await _fixture.Client.GetAsync(
+            $"/ogc/records/collections/{CatalogId}/items/{Uri.EscapeDataString(recordId)}");
+        var content = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, content);
+
+        using var json = JsonDocument.Parse(content);
+        var time = json.RootElement.GetProperty("time");
+        return time.ValueKind == JsonValueKind.Null
+            ? null
+            : [.. time.GetProperty("interval").EnumerateArray().Select(bound => bound.GetString())];
     }
 
     private async Task<string[]> GetRecordIdsAsync(string query)

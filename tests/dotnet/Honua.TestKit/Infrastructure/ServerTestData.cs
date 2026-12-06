@@ -24,6 +24,7 @@ public static class ServerTestData
     [
         "Honua.Postgres.Migrations.006_AddRasterTileRendererProvenance.sql",
         "Honua.Postgres.Migrations.007_AddRasterSecondBandAlpha.sql",
+        "Honua.Postgres.Migrations.009_CreateRasterBlocks.sql",
     ];
 
     public static async Task SeedAsync(PostgresFixture fixture, string schemaName)

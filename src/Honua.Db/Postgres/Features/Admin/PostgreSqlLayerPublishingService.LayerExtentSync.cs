@@ -92,24 +92,20 @@ internal sealed partial class PostgreSqlLayerPublishingService
         ServiceLayerExtentRefresh refresh,
         CancellationToken cancellationToken)
     {
-        var connection = transaction.Connection!;
-        var layers = new List<LayerExtentRefreshLayerResult>(refresh.LayerIds.Count);
-        var refreshedExtents = new Dictionary<int, LayerExtentInsert?>(refresh.LayerIds.Count);
-        // Ascending order, so concurrent refreshes take the layer row locks in the same order.
-        foreach (var layerId in refresh.LayerIds.Order())
-        {
-            if (await RefreshLayerExtentAsync(connection, transaction, layerId, cancellationToken).ConfigureAwait(false) is { } layerResult)
-            {
-                layers.Add(layerResult.Public);
-                refreshedExtents[layerId] = layerResult.Extent;
-            }
-        }
+        var (layers, refreshedExtents, refreshedLayers) = await RefreshLayersAsync(transaction, refresh.LayerIds, cancellationToken)
+            .ConfigureAwait(false);
 
         var serviceExtentUpdated = await UpdateLinkedServiceExtentAsync(transaction, refresh.ServiceName, cancellationToken).ConfigureAwait(false);
         var sharedMetadataTransaction = await TryResolveSharedMetadataTransactionAsync(transaction, cancellationToken)
             .ConfigureAwait(false);
         var snapshot = await SyncRefreshedExtentsIntoV2GraphAsync(
-                new ExtentRefreshChange(refreshedExtents, refresh.StorageScope) { VerifyAccess = refresh.VerifyAccess }, sharedMetadataTransaction, cancellationToken)
+                new ExtentRefreshChange(refreshedExtents, refresh.StorageScope)
+                {
+                    VerifyAccess = refresh.VerifyAccess,
+                    TimeSource = new LayerTimeSource(transaction, refreshedLayers),
+                },
+                sharedMetadataTransaction,
+                cancellationToken)
             .ConfigureAwait(false);
         var layersWithExtent = layers.Count(layer => layer.HasExtent);
         var result = new LayerExtentRefreshResult
@@ -122,6 +118,33 @@ internal sealed partial class PostgreSqlLayerPublishingService
             Layers = layers
         };
         return (result, snapshot);
+    }
+
+    private sealed record RefreshedLayers(
+        List<LayerExtentRefreshLayerResult> Layers,
+        Dictionary<int, LayerExtentInsert?> Extents,
+        Dictionary<int, LayerExtentRefreshMetadata> Sources);
+
+    private async Task<RefreshedLayers> RefreshLayersAsync(
+        NpgsqlTransaction transaction,
+        IReadOnlyCollection<int> layerIds,
+        CancellationToken cancellationToken)
+    {
+        var layers = new List<LayerExtentRefreshLayerResult>(layerIds.Count);
+        var extents = new Dictionary<int, LayerExtentInsert?>(layerIds.Count);
+        var sources = new Dictionary<int, LayerExtentRefreshMetadata>(layerIds.Count);
+        // Ascending order, so concurrent refreshes take the layer row locks in the same order.
+        foreach (var layerId in layerIds.Order())
+        {
+            if (await RefreshLayerExtentAsync(transaction.Connection!, transaction, layerId, cancellationToken).ConfigureAwait(false) is { } layerResult)
+            {
+                layers.Add(layerResult.Public);
+                extents[layerId] = layerResult.Extent;
+                sources[layerId] = layerResult.Source;
+            }
+        }
+
+        return new RefreshedLayers(layers, extents, sources);
     }
 
     // A layer with no legacy service link still serves its own extent; there is no service extent to update.

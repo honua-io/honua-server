@@ -720,6 +720,7 @@ public sealed class PostgresRasterStoreStatisticsTests(PostgresFixture fixture)
             );
             """;
         await command.ExecuteNonQueryAsync();
+        await fixture.InstallRasterBlocksAsync(schemaName);
     }
 
     private async Task<long> InsertConstantRasterAsync(string schemaName, string name, double value, double upperLeftX)

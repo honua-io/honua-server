@@ -463,6 +463,7 @@ public sealed class PostgresRasterImportServiceTests(PostgresFixture fixture)
             );
             """;
         await command.ExecuteNonQueryAsync();
+        await fixture.InstallRasterBlocksAsync(schemaName);
         await CoreMigrationTestFixture.ApplyRasterExternalStorageAsync(fixture, schemaName);
     }
 

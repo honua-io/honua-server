@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using FluentAssertions;
+using Honua.Infrastructure.Authentication;
 using Honua.Server.Features.Admin.Services;
 using Honua.TestKit.Attributes;
 using Microsoft.Extensions.Configuration;
@@ -185,6 +186,38 @@ public sealed class ConfigurationValidationServiceTests
         errors.Should().Contain(error =>
             error.Contains("HONUA_ADMIN_PASSWORD", StringComparison.Ordinal) &&
             error.Contains("placeholder", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [UnitTheory]
+    [InlineData("Twelve-Char1")]
+    [InlineData("Fifteen-Chars-1")]
+    [InlineData("sixteen-or-more-chars-no-upper-1")]
+    public void ValidateConfiguration_NonDevelopment_WithWeakAdminPassword_ReportsTheStartupRule(string password)
+    {
+        var configuration = BuildConfiguration(new Dictionary<string, string?>
+        {
+            ["HONUA_ADMIN_PASSWORD"] = password
+        });
+
+        var errors = ConfigurationValidationService.ValidateConfiguration(
+            configuration, NullLogger.Instance, isDevelopment: false);
+
+        errors.Should().ContainSingle(error => error.StartsWith("Admin password must", StringComparison.Ordinal))
+            .Which.Should().Be(AdminPasswordValidation.ComplexityViolation(password));
+    }
+
+    [UnitTest]
+    public void ValidateConfiguration_NonDevelopment_WithSecretsManagerAdminPasswordReference_IsNotCheckedAsALiteral()
+    {
+        var configuration = BuildConfiguration(new Dictionary<string, string?>
+        {
+            ["HONUA_ADMIN_PASSWORD"] = "aws:secretsmanager:honua/admin"
+        });
+
+        var errors = ConfigurationValidationService.ValidateConfiguration(
+            configuration, NullLogger.Instance, isDevelopment: false);
+
+        errors.Should().NotContain(error => error.StartsWith("Admin password must", StringComparison.Ordinal));
     }
 
     [Theory]
