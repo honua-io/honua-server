@@ -1105,21 +1105,15 @@ internal sealed partial class TileOperationExecutionCore
         TileOperationStartRequest request,
         int layerId)
     {
-        // A service-scoped archive names its layer by the publication's index
-        // within that service; that number is not a storage-layer id. Resolve
-        // the requested service's publication first so the archive's name and
-        // vector_layers describe the resource the caller asked for, and only
-        // then fall back to the global storage-layer index.
-        if (!string.IsNullOrWhiteSpace(request.ServiceId) &&
-            snapshot.FindService(request.ServiceId) is { } service)
+        // A service-scoped archive names its layer by the publication's index within that
+        // service; that number is not a storage-layer id, so it never falls back to one.
+        if (!string.IsNullOrWhiteSpace(request.ServiceId))
         {
-            var publication = snapshot.PublicationsForService(service.Metadata.Id)
-                .Where(candidate => candidate.LayerIndex == layerId || snapshot.ResolveStorageLayerId(candidate) == layerId)
-                .FirstOrDefault();
-            if (publication is not null)
-            {
-                return snapshot.ResolveResource(publication);
-            }
+            var service = snapshot.FindService(request.ServiceId);
+            var publication = service is null
+                ? null
+                : PMTilesProxySourceResolver.FindServiceLayer(snapshot, service.Metadata.Id, layerId);
+            return publication is null ? null : snapshot.ResolveResource(publication);
         }
 
         if (snapshot.Index.ResourcesByStorageLayerId.TryGetValue(layerId, out var byStorageLayer))
