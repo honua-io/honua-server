@@ -13,7 +13,7 @@ using Honua.Infrastructure.SharedCaching;
 
 namespace Honua.Infrastructure.Caching;
 
-internal sealed partial class OutputCacheInvalidationService : IQueryResponseCacheInvalidator
+internal sealed partial class OutputCacheInvalidationService : IQueryResponseCacheInvalidator, IEditedLayerCacheInvalidator
 {
     private readonly IOutputCacheStore? _cacheStore;
     private readonly IResponseCache? _responseCache;
