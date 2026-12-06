@@ -47,7 +47,7 @@ Single-geometry operations; inputs are base64-encoded WKB plus an SRID. Managed 
 
 | Process ID | Description | Key parameters | Entry points |
 | --- | --- | --- | --- |
-| `geometry.buffer` | Polygon at a distance around the input geometry. `distance` is in `unit` (default meters): planar buffers convert it to the input CRS's linear unit (degrees on a geographic CRS); `geodesic=true` buffers on the WGS84 ellipsoid for any input CRS. | `wkb`, `srid`, `distance` (> 0), `geodesic`, `unit` | job, workflow |
+| `geometry.buffer` | Polygon at a distance around the input geometry. `distance` is in `unit` (default meters): on a geographic CRS or Web Mercator (EPSG:3857) a linear distance buffers on the WGS84 ellipsoid, other projected CRSs convert it to their linear unit, and only `unit=degrees` buffers a geographic CRS in degrees; `geodesic=true` buffers on the WGS84 ellipsoid for any input CRS. | `wkb`, `srid`, `distance` (> 0), `geodesic`, `unit` | job, workflow |
 | `geometry.simplify` | Douglas-Peucker simplification, topology-preserving by default. | `wkb`, `srid`, `tolerance`, `preserveTopology` | job, workflow |
 | `geometry.project` | Reproject between spatial references. | `wkb`, `fromSrid`, `toSrid` | job, workflow |
 | `geometry.make-valid` | Repair self-intersections, duplicate vertices, ring orientation. | `wkb`, `srid` | job, workflow |
@@ -55,8 +55,8 @@ Single-geometry operations; inputs are base64-encoded WKB plus an SRID. Managed 
 | `geometry.intersect` | Intersection of two geometries. | `targetWkb`, `intersectorWkb`, `srid` | job, workflow |
 | `geometry.clip` | Clip to the bounding envelope of a clip geometry. | `targetWkb`, `clipEnvelopeWkb`, `srid` | job, workflow |
 | `geometry.difference` | Subtract an eraser geometry. | `targetWkb`, `eraserWkb`, `srid` | job, workflow |
-| `geometry.area` | Planar or geodesic (WGS84 ellipsoid, any input CRS) area of a polygon, in `unit` (default square meters; planar area on a geographic CRS stays in square degrees). | `wkb`, `srid`, `geodesic`, `unit` | job, workflow |
-| `geometry.length` | Planar or geodesic (WGS84 ellipsoid, any input CRS) length of a line (or polygon perimeter), in `unit` (default meters; planar length on a geographic CRS stays in degrees). | `wkb`, `srid`, `geodesic`, `unit` | job, workflow |
+| `geometry.area` | Planar or geodesic (WGS84 ellipsoid, any input CRS) area of a polygon, in `unit` (default square meters; planar area on a geographic CRS stays in square degrees; Web Mercator is always measured on the ellipsoid). | `wkb`, `srid`, `geodesic`, `unit` | job, workflow |
+| `geometry.length` | Planar or geodesic (WGS84 ellipsoid, any input CRS) length of a line (or polygon perimeter), in `unit` (default meters; planar length on a geographic CRS stays in degrees; Web Mercator is always measured on the ellipsoid). | `wkb`, `srid`, `geodesic`, `unit` | job, workflow |
 | `geometry.centroid` | Centroid point. | `wkb`, `srid` | job, workflow |
 | `geometry.convex-hull` | Convex hull (PostGIS `ST_ConvexHull` semantics). | `wkb`, `srid` | job, workflow |
 | `geometry.dissolve` | Union by optional group key, one feature per group. | `wkbs`, `srid`, `groupKeys` | job, workflow |
@@ -64,7 +64,7 @@ Single-geometry operations; inputs are base64-encoded WKB plus an SRID. Managed 
 
 ## Analytics (9)
 
-The layer-scoped cluster and density processes (`analytics.cluster`, `analytics.density`) run synchronously against PostGIS-backed layers and are **ProtocolOnly**; their `*-managed` counterparts run as managed jobs over inline FeatureCollections. `analytics.spatial-join` and `analytics.buffer-aggregate` have layer-aware job executors in addition to their inline `*-managed` counterparts. Layer-scoped processes accept the shared GeoServices filter parameters (`where`, `objectIds`, `geometry`, `geometryType`, `inSR`, `spatialRel`, `time`, `timeRelation`) on the target layer; `analytics.spatial-join` also takes `joinWhere`, which filters the join layer before its vertex and topology budgets are charged. For a geographic layer, cluster `eps`, density `cellSize`, and buffer `distance` are ground metres in an azimuthal equidistant plane. A request envelope centres that plane when its corner is within 1,500 km of the centre (a longitude span wider than 180° is the complementary short arc). Otherwise, and when filtered rows have no envelope, rows are centred on the short arc and split into planes of 400 km once one plane would put edge distances outside 1% of the spheroid. Projected layers, including feet and UTM, still convert through EPSG:3857. Managed-counterpart distances are evaluated in CRS units (no geodesic conversion).
+The layer-scoped cluster and density processes (`analytics.cluster`, `analytics.density`) run synchronously against PostGIS-backed layers and are **ProtocolOnly**; their `*-managed` counterparts run as managed jobs over inline FeatureCollections. `analytics.spatial-join` and `analytics.buffer-aggregate` have layer-aware job executors in addition to their inline `*-managed` counterparts. Layer-scoped processes accept the shared GeoServices filter parameters (`where`, `objectIds`, `geometry`, `geometryType`, `inSR`, `spatialRel`, `time`, `timeRelation`) on the target layer; `analytics.spatial-join` also takes `joinWhere`, which filters the join layer before its vertex and topology budgets are charged. For a geographic layer, cluster `eps`, density `cellSize`, and buffer `distance` are ground metres in an azimuthal equidistant plane. A request envelope centres that plane when its corner is within 1,500 km of the centre (a longitude span wider than 180° is the complementary short arc). Otherwise, and when filtered rows have no envelope, rows are centred on the short arc and split into planes of 400 km once one plane would put edge distances outside 1% of the spheroid. Buffer `distance` on a Web Mercator (EPSG:3857) layer is ground metres in the same way; cluster and density on Web Mercator stay in planar Mercator metres. Other projected layers, including feet and UTM, convert distances to their linear unit. Managed-counterpart distances are evaluated in CRS units (no geodesic conversion).
 
 | Process ID | Description | Key parameters | Entry points |
 | --- | --- | --- | --- |
@@ -99,7 +99,7 @@ Managed (NetTopologySuite) overlay ops over **two inline FeatureCollections** ad
 | --- | --- | --- | --- |
 | `overlay.clip` | Truncate input geometries to the clip layer's union (Clip tool; also layer-level Extract). | `input`, `clip` | job, workflow |
 | `overlay.intersect` | Pairwise intersection of input × overlay, merging attributes (Intersect tool). | `input`, `overlay` | job, workflow |
-| `overlay.union` | Planar union: input-only, overlay-only, and intersection pieces (Union tool). | `input`, `overlay` | job, workflow |
+| `overlay.union` | Planar union: input-only, overlay-only, and intersection pieces (Union tool); overlay attributes are always prefixed `OVERLAY_`. | `input`, `overlay` | job, workflow |
 | `overlay.erase` | Subtract the erase layer's union from each input geometry (Erase tool). | `input`, `erase` | job, workflow |
 | `overlay.merge` | Concatenate two FeatureCollections into a union-schema output (Merge tool). | `input`, `merge` | job, workflow |
 | `overlay.split` | Partition the input, tagging each output with `SPLIT_TARGET` (Split tool). | `input`, `split`, `splitField` | job, workflow |
@@ -220,7 +220,7 @@ GeoETL transform nodes: read a FeatureCollection data URI on `input`, emit a Fea
 | `transform.computed-field` | Derive a new attribute via a fixed op set (concat/add/…) or a sandboxed, AOT-safe expression engine. | `target`, `op`, `expression`, `fields`, `left`, `right`, `value` | job, workflow |
 | `transform.attribute-filter` | Keep features matching a comparison (eq/neq/gt/gte/lt/lte/contains/exists). | `field`, `op`, `value` | job, workflow |
 | `transform.attribute-join` | Hash-join to a right FeatureCollection on key columns, carrying selected fields (inner/left). | `input`, `right`, `leftKeys`, `rightKeys`, `fields`, `type`, `prefix` | job, workflow |
-| `transform.aggregate` | Group-by aggregate (count/sum/min/max/mean/stddev/first/collect) with optional geometry reduction. | `input`, `groupBy`, `aggregates`, `geometry` | job, workflow |
+| `transform.aggregate` | Group-by aggregate (count/sum/min/max/mean/stddev/first/collect; stddev is the sample standard deviation) with optional geometry reduction. | `input`, `groupBy`, `aggregates`, `geometry` | job, workflow |
 | `transform.pivot` | Reshape long → wide: `pivotField` values become columns sourced from `valueField`. | `groupBy`, `pivotField`, `valueField`, `prefix` | job, workflow |
 | `transform.unpivot` | Melt wide → long: one output feature per `fields` column. | `fields`, `keep`, `nameField`, `valueField`, `dropNulls` | job, workflow |
 | `transform.spatial-filter` | Keep features intersecting/within a bbox or WKT region. | `bbox` or `wkt`, `predicate` | job, workflow |

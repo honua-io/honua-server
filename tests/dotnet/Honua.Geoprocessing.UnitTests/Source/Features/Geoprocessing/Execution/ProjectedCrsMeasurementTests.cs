@@ -133,6 +133,93 @@ public sealed class ProjectedCrsMeasurementTests
         await context.DidNotReceiveWithAnyArgs().PublishArtifactAsync(default!, default);
     }
 
+    [UnitTest]
+    public async Task Area_DefaultModeOnWebMercator_ReturnsGroundSquareMeters()
+    {
+        var square = Square(0, MercatorY(45), 1000 / Math.Cos(Math.PI / 4));
+
+        var measure = await RunMeasureAsync(CreateArea(), MeasureJob(GeometryAreaJobExecutor.HandledProcessId, square, ("srid", "3857")));
+
+        measure.Unit.Should().Be("square-meters");
+        measure.Value.Should().BeApproximately(1_000_000, 10_000, "a 1 km ground square at 45N is about 1,000,000 m², not the 2,000,000 Mercator m² it spans");
+    }
+
+    [UnitTest]
+    public async Task Length_DefaultModeOnWebMercator_ReturnsGroundMeters()
+    {
+        var y = MercatorY(45);
+        var side = Factory.CreateLineString([new Coordinate(0, y), new Coordinate(1000 / Math.Cos(Math.PI / 4), y)]);
+
+        var measure = await RunMeasureAsync(CreateLength(), MeasureJob(GeometryLengthJobExecutor.HandledProcessId, side, ("srid", "3857")));
+
+        measure.Unit.Should().Be("meters");
+        measure.Value.Should().BeApproximately(1000, 10);
+    }
+
+    [UnitTest]
+    public async Task Buffer_FeetOnWebMercator_HasGeodesicRadius()
+    {
+        var center = GeodesicTestOracle.LonLatToWebMercator(-122, 45);
+        var point = Factory.CreatePoint(new Coordinate(center.X, center.Y));
+
+        var buffered = await RunBufferAsync(
+            CreateBuffer(),
+            MeasureJob(GeometryBufferJobExecutor.HandledProcessId, point, ("srid", "3857"), ("distance", "500"), ("unit", "feet")));
+
+        GroundRadii(buffered, GeodesicTestOracle.WebMercatorToLonLat, (-122, 45))
+            .Should().OnlyContain(radius => Math.Abs(radius - 152.4) <= 1.524, "500 ft is 152.4 m on the ground, not 152.4 Mercator units");
+    }
+
+    [UnitTest]
+    public async Task Buffer_FeetOnGeographic_HasGeodesicRadius()
+    {
+        var point = Factory.CreatePoint(new Coordinate(-122, 45));
+
+        var buffered = await RunBufferAsync(
+            CreateBuffer(),
+            MeasureJob(GeometryBufferJobExecutor.HandledProcessId, point, ("srid", "4326"), ("distance", "500"), ("unit", "feet")));
+
+        GroundRadii(buffered, static (lon, lat) => (lon, lat), (-122, 45))
+            .Should().OnlyContain(radius => Math.Abs(radius - 152.4) <= 1.524, "500 ft is 152.4 m, not 500 degrees");
+    }
+
+    [UnitTest]
+    public async Task Buffer_DegreesOnGeographic_BuffersInDegrees()
+    {
+        var point = Factory.CreatePoint(new Coordinate(-122, 45));
+
+        var buffered = await RunBufferAsync(
+            CreateBuffer(),
+            MeasureJob(GeometryBufferJobExecutor.HandledProcessId, point, ("srid", "4326"), ("distance", "0.5"), ("unit", "degrees")));
+
+        buffered.EnvelopeInternal.Width.Should().BeApproximately(1.0, 1e-9);
+    }
+
+    [UnitTest]
+    public async Task Buffer_DegreesOnProjected_IsRejectedAsInvalidInput()
+    {
+        var point = Factory.CreatePoint(new Coordinate(StatePlaneFeetTestTransform.OriginX, StatePlaneFeetTestTransform.OriginY));
+        var context = Substitute.For<IJobExecutionContext>();
+
+        var result = await CreateBuffer().ExecuteAsync(
+            MeasureJob(GeometryBufferJobExecutor.HandledProcessId, point, ("srid", "2227"), ("distance", "1"), ("unit", "degrees")),
+            context,
+            CancellationToken.None);
+
+        result.Status.Should().Be(ExecutionJobStatus.Failed);
+        result.IsRetryable.Should().BeFalse();
+        result.ErrorMessage.Should().Contain("degrees");
+        await context.DidNotReceiveWithAnyArgs().PublishArtifactAsync(default!, default);
+    }
+
+    private static List<double> GroundRadii(
+        Geometry buffered,
+        Func<double, double, (double Lon, double Lat)> toGeodetic,
+        (double Lon, double Lat) center)
+        => buffered.Coordinates
+            .Select(coordinate => GeodesicTestOracle.VincentyMeters(center, toGeodetic(coordinate.X, coordinate.Y)))
+            .ToList();
+
     private static double MercatorY(double latitudeDegrees)
         => WebMercatorRadius * Math.Log(Math.Tan((Math.PI / 4) + (latitudeDegrees * Math.PI / 360)));
 

@@ -90,10 +90,10 @@ internal sealed partial class GeometryBufferJobExecutor(
         cancellationToken.ThrowIfCancellationRequested();
         await context.ReportProgressAsync(40, "Computing buffer geometry", cancellationToken).ConfigureAwait(false);
 
-        Geometry? buffered;
+        BufferOutcome outcome;
         try
         {
-            buffered = await BufferInRequestedUnitAsync(geometry, inputs, cancellationToken).ConfigureAwait(false);
+            outcome = await BufferInRequestedUnitAsync(geometry, inputs, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -102,10 +102,10 @@ internal sealed partial class GeometryBufferJobExecutor(
                 $"Buffer computation failed: {ex.GetType().Name}.");
         }
 
-        if (buffered is null)
+        if (outcome.Geometry is not { } buffered)
         {
-            return JobExecutionResult.InvalidInput(
-                $"Invalid buffer inputs: {MeasureOutcome.Unprojectable(inputs.Srid).Error}.");
+            Log.InvalidInputs(_logger, job.OperationId, outcome.Error ?? string.Empty);
+            return JobExecutionResult.InvalidInput($"Invalid buffer inputs: {outcome.Error}.");
         }
 
         if (buffered.IsEmpty)
@@ -138,34 +138,61 @@ internal sealed partial class GeometryBufferJobExecutor(
         return JobExecutionResult.Succeeded();
     }
 
-    private async ValueTask<Geometry?> BufferInRequestedUnitAsync(
+    private async ValueTask<BufferOutcome> BufferInRequestedUnitAsync(
         Geometry geometry,
         BufferInputs inputs,
         CancellationToken cancellationToken)
     {
         var units = await _measurementFrame.ResolveUnitsAsync(inputs.Srid, cancellationToken).ConfigureAwait(false);
+        if (inputs.InDegrees)
+        {
+            return units.IsGeographic
+                ? BufferOutcome.Of(BufferCooperatively(geometry, inputs.Distance, cancellationToken))
+                : BufferOutcome.Invalid($"unit 'degrees' needs a geographic CRS, but SRID {inputs.Srid} is projected");
+        }
+
         var distanceMeters = inputs.Distance * inputs.MetersPerUnit;
-        if (!inputs.Geodesic)
+        if (!inputs.Geodesic && !units.IsGeographic && !units.IsWebMercator)
         {
-            var crsDistance = units.IsGeographic ? inputs.Distance : distanceMeters / units.MetersPerUnit;
-            return BufferCooperatively(geometry, crsDistance, cancellationToken);
+            return BufferOutcome.Of(BufferCooperatively(geometry, distanceMeters / units.MetersPerUnit, cancellationToken));
         }
 
-        if (units.IsGeographic)
+        if (GeodesicLimitError(distanceMeters) is { } limitError)
         {
-            return GeodesicGeometryOperations.BufferGeodesic(geometry, distanceMeters, cancellationToken);
+            return BufferOutcome.Invalid(limitError);
         }
 
+        return units.IsGeographic
+            ? BufferOutcome.Of(GeodesicGeometryOperations.BufferGeodesic(geometry, distanceMeters, cancellationToken))
+            : await BufferThroughGeodeticFrameAsync(geometry, distanceMeters, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async ValueTask<BufferOutcome> BufferThroughGeodeticFrameAsync(
+        Geometry geometry,
+        double distanceMeters,
+        CancellationToken cancellationToken)
+    {
         var geodetic = await _measurementFrame
             .ReprojectAsync(geometry, GeometryReprojector.GeodeticSrid, cancellationToken)
             .ConfigureAwait(false);
         if (geodetic is null)
         {
-            return null;
+            return BufferOutcome.Invalid(MeasureOutcome.Unprojectable(geometry.SRID).Error!);
         }
 
         var bufferedGeodetic = GeodesicGeometryOperations.BufferGeodesic(geodetic, distanceMeters, cancellationToken);
-        return await _measurementFrame.ReprojectAsync(bufferedGeodetic, inputs.Srid, cancellationToken).ConfigureAwait(false);
+        var buffered = await _measurementFrame.ReprojectAsync(bufferedGeodetic, geometry.SRID, cancellationToken).ConfigureAwait(false);
+        return buffered is null
+            ? BufferOutcome.Invalid(MeasureOutcome.Unprojectable(geometry.SRID).Error!)
+            : BufferOutcome.Of(buffered);
+    }
+
+    private static string? GeodesicLimitError(double distanceMeters)
+    {
+        var limit = GeodesicGeometryOperations.MaxGeodesicBufferMeters;
+        return distanceMeters > limit
+            ? $"invalid input 'distance'; geodesic buffer distance exceeds maximum supported physical limit ({limit.ToString("0", CultureInfo.InvariantCulture)} meters)"
+            : null;
     }
 
     internal sealed class BufferCooperativeRequest
@@ -309,16 +336,27 @@ internal sealed partial class GeometryBufferJobExecutor(
         }
 
         var unitRaw = TryGetPrefixed(parameters, prefix, "unit", out var rawUnit) ? rawUnit : null;
-        if (!GeodesicGeometryOperations.TryNormalizeLinearUnit(unitRaw, out _, out var metersPerUnit))
+        if (ReadDistanceUnit(unitRaw) is not { } unit)
         {
-            error = $"invalid input 'unit' '{unitRaw}'; expected meters, kilometers, feet, yards, miles, or nautical-miles";
+            error = $"invalid input 'unit' '{unitRaw}'; expected meters, kilometers, feet, yards, miles, nautical-miles, or degrees";
             return false;
         }
 
-        var maxGeodesicMeters = geodesic ? GeodesicGeometryOperations.MaxGeodesicBufferMeters : (double?)null;
-        if (ValidateScaledBufferDistance(distance, metersPerUnit, maxGeodesicMeters) is { } scaleError)
+        if (geodesic && unit.InDegrees)
         {
-            error = scaleError;
+            error = "invalid input 'unit' 'degrees'; a geodesic buffer takes a linear unit";
+            return false;
+        }
+
+        if (!unit.InDegrees && !double.IsFinite(distance * unit.MetersPerUnit))
+        {
+            error = "invalid input 'distance'; scaled distance overflows finite numeric range";
+            return false;
+        }
+
+        if (geodesic && GeodesicLimitError(distance * unit.MetersPerUnit) is { } limitError)
+        {
+            error = limitError;
             return false;
         }
 
@@ -329,20 +367,26 @@ internal sealed partial class GeometryBufferJobExecutor(
             return false;
         }
 
-        inputs = new BufferInputs(wkbBytes!, srid, distance, geodesic, metersPerUnit);
+        inputs = new BufferInputs
+        {
+            WkbBytes = wkbBytes!,
+            Srid = srid,
+            Distance = distance,
+            Geodesic = geodesic,
+            Unit = unit,
+        };
         return true;
     }
 
-    private static string? ValidateScaledBufferDistance(double distance, double metersPerUnit, double? maxMeters)
+    private static BufferDistanceUnit? ReadDistanceUnit(string? unitRaw)
     {
-        var scaledDistance = distance * metersPerUnit;
-        if (!double.IsFinite(scaledDistance))
+        if (unitRaw?.Trim().ToLowerInvariant() is "deg" or "degree" or "degrees")
         {
-            return "invalid input 'distance'; scaled distance overflows finite numeric range";
+            return BufferDistanceUnit.Degrees;
         }
 
-        return maxMeters is { } limit && scaledDistance > limit
-            ? $"invalid input 'distance'; geodesic buffer distance exceeds maximum supported physical limit ({limit.ToString("0", CultureInfo.InvariantCulture)} meters)"
+        return GeodesicGeometryOperations.TryNormalizeLinearUnit(unitRaw, out _, out var metersPerUnit)
+            ? BufferDistanceUnit.Linear(metersPerUnit)
             : null;
     }
 
@@ -412,7 +456,45 @@ internal sealed partial class GeometryBufferJobExecutor(
         return buffer.ToArray();
     }
 
-    private readonly record struct BufferInputs(byte[] WkbBytes, int Srid, double Distance, bool Geodesic, double MetersPerUnit);
+    private sealed class BufferDistanceUnit
+    {
+        private BufferDistanceUnit(double metersPerUnit)
+        {
+            MetersPerUnit = metersPerUnit;
+        }
+
+        public static BufferDistanceUnit Degrees { get; } = new(double.NaN) { InDegrees = true };
+
+        public bool InDegrees { get; private init; }
+
+        public double MetersPerUnit { get; }
+
+        public static BufferDistanceUnit Linear(double metersPerUnit) => new(metersPerUnit);
+    }
+
+    private readonly record struct BufferInputs
+    {
+        public required byte[] WkbBytes { get; init; }
+
+        public required int Srid { get; init; }
+
+        public required double Distance { get; init; }
+
+        public required bool Geodesic { get; init; }
+
+        public required BufferDistanceUnit Unit { get; init; }
+
+        public bool InDegrees => Unit.InDegrees;
+
+        public double MetersPerUnit => Unit.MetersPerUnit;
+    }
+
+    private readonly record struct BufferOutcome(Geometry? Geometry, string? Error)
+    {
+        public static BufferOutcome Of(Geometry geometry) => new(geometry, null);
+
+        public static BufferOutcome Invalid(string error) => new(null, error);
+    }
 
     private static partial class Log
     {
