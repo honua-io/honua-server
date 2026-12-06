@@ -43,6 +43,8 @@ public sealed partial class McpMapToolTests
         var response = await RenderWithInlineLimitAsync(png, 1048576);
 
         ShouldBeArtifactReference(response);
+        response.Result!.Value.GetProperty("content")[0].GetProperty("text").GetString()
+            .Should().Contain("too large to inline").And.NotContain("Pass maxInlineBytes");
     }
 
     [UnitTest]

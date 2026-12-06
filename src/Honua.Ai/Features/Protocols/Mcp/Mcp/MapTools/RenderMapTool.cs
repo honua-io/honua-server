@@ -213,13 +213,13 @@ internal sealed class RenderMapTool : IMcpTool
         // Default: hand back a fetchable artifact href instead of inlining a
         // multi-megabyte base64 PNG into the model context. Inline only when the
         // caller opts in via maxInlineBytes (clamped to the server ceiling), the
-        // encoded image fits under it, and the serialized result fits the view budget.
+        // encoded image fits under it, and its JSON-escaped form fits the ceiling.
         var maxInlineBytes = Math.Clamp(argument.MaxInlineBytes ?? 0, 0, MapToolSchemas.MaxInlineBytesCeiling);
         var encodedBytes = Base64EncodedLength(result.Data.Length);
-        var inlinable = encodedBytes <= MapToolSchemas.MaxInlineBytesCeiling;
-        if (maxInlineBytes > 0 && encodedBytes <= maxInlineBytes)
+        var base64 = encodedBytes <= MapToolSchemas.MaxInlineBytesCeiling ? Convert.ToBase64String(result.Data) : null;
+        var inlinable = base64 is not null && JsonEscapedLength(base64) <= MapToolSchemas.MaxInlineBytesCeiling;
+        if (inlinable && maxInlineBytes > 0 && encodedBytes <= maxInlineBytes)
         {
-            var base64 = Convert.ToBase64String(result.Data);
             // Carry the base64 payload once in the MCP image content block rather than duplicating it
             // across structuredContent and the JSON text mirror.
             var output = BuildRenderOutput(
@@ -263,7 +263,7 @@ internal sealed class RenderMapTool : IMcpTool
                     new McpContentBlock
                     {
                         Type = "image",
-                        Data = base64,
+                        Data = base64!,
                         MimeType = result.ContentType
                     }
                 ]
@@ -502,6 +502,9 @@ internal sealed class RenderMapTool : IMcpTool
     }
 
     private static long Base64EncodedLength(int rawBytes) => 4L * ((rawBytes + 2L) / 3);
+
+    // The default JSON encoder writes '+' as the six-character escape \u002B.
+    private static long JsonEscapedLength(string base64) => base64.Length + (5L * base64.Count(character => character == '+'));
 
     private const string TooLargeToInlineHint = "It is too large to inline; fetch it from the href.";
 
