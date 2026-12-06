@@ -173,6 +173,8 @@ public sealed class TemporalRollbackJobResponse
     public required TemporalCheckpointResponse TargetCheckpoint { get; init; }
 
     public required string Status { get; init; }
+
+    public required string StatusUrl { get; init; }
 }
 
 [JsonSourceGenerationOptions(
