@@ -860,11 +860,11 @@ public partial class StreamingImportTests : IAsyncLifetime
 
         // Assert
         var failure = await ImportFailureBody.ReadAsync(response, HttpStatusCode.UnprocessableEntity);
-        failure.Code.Should().Be(ImportValidationErrorCodes.GeometryUnknownType);
+        failure.Code.Should().Be(ImportValidationErrorCodes.AllRowsFailed);
         failure.Errors.Should().ContainSingle(issue =>
-            issue.Code == ImportValidationErrorCodes.GeometryUnknownType &&
-            issue.Path == "/features/1" &&
-            issue.FieldId == "geometry.type");
+            issue.Code == ImportValidationErrorCodes.SourceFeatureUnreadable &&
+            issue.Path == "/features/0" &&
+            issue.Message.Contains("\"InvalidType\" is not supported", StringComparison.Ordinal));
         (await ImportTableExistsAsync("invalid_test_table")).Should().BeFalse();
     }
 
@@ -898,11 +898,11 @@ public partial class StreamingImportTests : IAsyncLifetime
         using var response = await _client.PostAsync("/api/v1/admin/import/upload", content);
 
         var failure = await ImportFailureBody.ReadAsync(response, HttpStatusCode.UnprocessableEntity);
-        failure.Code.Should().Be(ImportValidationErrorCodes.GeometryMissing);
+        failure.Code.Should().Be(ImportValidationErrorCodes.AllRowsFailed);
         failure.Errors.Should().ContainSingle(issue =>
-            issue.Code == ImportValidationErrorCodes.GeometryMissing &&
-            issue.Path == "/features/1" &&
-            issue.FieldId == "geometry");
+            issue.Code == ImportValidationErrorCodes.SourceFeatureUnreadable &&
+            issue.Path == "/features/0" &&
+            issue.Message == "GeoJSON feature is missing geometry.");
         (await ImportTableExistsAsync("missing_geometry_table")).Should().BeFalse();
     }
 

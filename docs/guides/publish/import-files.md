@@ -148,9 +148,10 @@ than buffered; split the input or raise the limit.
 
 ## Source fields
 
-GeoJSON source attributes named `created_at` (case insensitive) are rejected
-before loading because that name is reserved for the ingestion audit timestamp.
-Rename the source field to `source_created_at` to preserve its business meaning.
+A source attribute named `created_at` (case insensitive) is kept in the stored
+properties document, but the published field of that name is the ingestion audit
+timestamp, so the import warns that the source values are hidden. Rename the source
+field (for example to `source_created_at`) and import again to publish its values.
 
 Source `objectid` attributes remain source attributes; the storage primary key
 and the published layer's primary identifier can be different fields.
@@ -159,10 +160,10 @@ and the published layer's primary identifier can be different fields.
 
 | Format | Extension | Notes |
 | --- | --- | --- |
-| GeoJSON | `.geojson`, `.json` | Assumed WGS 84 per the GeoJSON spec. |
+| GeoJSON | `.geojson`, `.json` | Assumed WGS 84 per the GeoJSON spec. A file holding a single Feature, a bare geometry or a top-level array of features is read as a collection, with a warning. A feature with unreadable geometry (an unclosed ring, empty coordinates, an unknown type, a missing `geometry` member, too many vertices) fails only its own row; create-only imports refuse the file instead. |
 | Esri JSON | `.esrijson` | An ArcGIS feature set (attributes and Esri geometry). CRS read from `spatialReference` (`latestWkid`, then `wkid`); without it, `sourceSrid` is required. |
-| Shapefile | `.zip` | Must be a zip containing `.shp`/`.dbf`/`.shx`/`.prj`; a raw `.shp` upload is rejected. CRS read from `.prj`, including ESRI-style projected definitions with no EPSG code (State Plane, national grids, Transverse Mercator, Lambert and Albers projections), which are matched to the EPSG CRS with the same projection parameters, unit and datum. A definition whose datum is not recognised is not matched; supply `sourceSrid`. Text is decoded in the encoding the `.cpg` file names, or else the one the `.dbf` language driver declares; an encoding the server cannot read fails the import. A shapefile that declares no encoding is read as UTF-8 when its text is valid UTF-8, and otherwise as Windows-1252 with a warning in the result. A zip with several shapefiles needs `sourceLayer` set to one of their names; without it the import fails with a message listing them. |
-| GeoPackage | `.gpkg` | CRS read from the GeoPackage metadata. Metadata and feature layers must be ordinary SQLite tables. A GeoPackage with several feature layers needs `sourceLayer` set to one layer's table name; without it the import fails with a message listing the layers. |
+| Shapefile | `.zip` | Must be a zip containing `.shp`/`.dbf`/`.shx`/`.prj`; a raw `.shp` upload is rejected. CRS read from `.prj`, including ESRI-style projected definitions with no EPSG code (State Plane, national grids, Transverse Mercator, Lambert and Albers projections), which are matched to the EPSG CRS with the same projection parameters, unit and datum. A definition whose datum is not recognised is not matched; supply `sourceSrid`. Text is decoded in the encoding the `.cpg` file names, or else the one the `.dbf` language driver declares; an encoding the server cannot read fails the import. A shapefile that declares no encoding is read as UTF-8 when its text is valid UTF-8, and otherwise as Windows-1252 with a warning in the result. A zip with several shapefiles needs `sourceLayer` set to one of their names; without it the import fails with a message listing them. The `__MACOSX/` folder, `._` resource forks and `.DS_Store` files that macOS adds to zips are ignored. |
+| GeoPackage | `.gpkg` | CRS read from the GeoPackage metadata. Metadata and feature layers must be ordinary SQLite tables. A GeoPackage with several feature layers needs `sourceLayer` set to one layer's table name; without it the import fails with a message listing the layers. BOOLEAN cells may hold `0`/`1` or `true`/`false`; DATETIME cells may use a space or `T` and omit the zone (read as UTC); an empty DATE or DATETIME is a missing value. Any other unreadable cell, or an unreadable geometry blob, fails only its own row, with the column and the expected value. |
 | GPX | `.gpx` | WGS 84 by definition. |
 | KML / KMZ | `.kml`, `.kmz` | WGS 84 by definition. A file that is not well-formed XML, for example with an unescaped `&`, fails the import with the line and position of the error. |
 | GML | `.gml` | Supply `sourceSrid` when the import reports `import.source_srid_required`. |
