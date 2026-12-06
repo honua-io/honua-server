@@ -29502,6 +29502,15 @@
             },
             "nullable": true,
             "description": "Changes the publication made that the caller should know about, such as a source column published under another name. Set on publish responses; null on listings."
+          },
+          "invalidGeometryCheck": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/LayerTablePublishValidationCheck"
+              }
+            ],
+            "nullable": true,
+            "description": "The invalid-geometry check for the storage mode the publish used, naming invalid rows and whether they are served as stored or stored repaired. When validation sampled the source, the message names the rows checked. Set on publish responses; omitted on listings."
           }
         }
       },
@@ -53605,6 +53614,16 @@
             "type": "boolean",
             "default": false,
             "description": "Preview the exact decimal and offset-timestamp field types."
+          },
+          "storageMode": {
+            "type": "string",
+            "enum": [
+              "source",
+              "managed"
+            ],
+            "default": "source",
+            "maxLength": 16,
+            "description": "Storage the layer will be published with. The checks describe the outcome for that storage, for example whether invalid geometry is served as stored or stored repaired."
           }
         }
       },

@@ -18,6 +18,7 @@ using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.FeatureStore.Services;
 using Honua.Db.Postgres.Features.Geoprocessing;
+using Honua.Db.Postgres.Features.Infrastructure;
 using Honua.Geoprocessing;
 using Honua.Geoprocessing.Execution;
 using Honua.TestKit;
@@ -269,7 +270,10 @@ public sealed partial class LayerSinkExecutionProofTests : IAsyncLifetime
         var options = Substitute.For<IOptionsMonitor<GeoprocessingExecutorOptions>>();
         options.CurrentValue.Returns(executorOptions ?? new GeoprocessingExecutorOptions());
         var executor = new HonuaLayerSinkExecutor(options, NullLogger<HonuaLayerSinkExecutor>.Instance,
-            new PostgresHonuaLayerSink(_fixture.Postgres.DataSource),
+            new PostgresHonuaLayerSink(
+                _fixture.Postgres.DataSource,
+                _fixture.GetService<IServiceScopeFactory>(),
+                _fixture.GetService<PostgresSchemaConfiguration>()),
             _fixture.GetService<IServiceScopeFactory>());
         var artifacts = new List<string>();
         var context = Substitute.For<IJobExecutionContext>();
