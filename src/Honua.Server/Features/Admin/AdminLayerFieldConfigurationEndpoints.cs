@@ -7,7 +7,6 @@ using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
 using Honua.Core.Features.Validation.Abstractions;
-using Honua.Db.Postgres.Features.Metadata;
 using Honua.Server.Features.Admin.Models;
 using Honua.Server.Features.Operations;
 using Honua.Infrastructure.Authentication;
@@ -251,9 +250,8 @@ internal static partial class AdminLayerFieldConfigurationEndpoints
             return AdminLayerFieldApplyResult.Ambiguous(preview.ConflictDetail!);
         }
 
-        var legacyConfigurations = await IsFirstGraphSaveAsync(graphStore, cancellationToken).ConfigureAwait(false)
-            ? await fieldConfigurationStore.GetFieldConfigurationsAsync(storageLayerId, cancellationToken).ConfigureAwait(false)
-            : [];
+        var legacyConfigurations = await fieldConfigurationStore.GetFieldConfigurationsAsync(storageLayerId, cancellationToken)
+            .ConfigureAwait(false);
         var written = await AdminLayerConfigurationTargets.WriteAsync(
             graphStore,
             storageLayerId,
@@ -272,14 +270,8 @@ internal static partial class AdminLayerFieldConfigurationEndpoints
         return new AdminLayerFieldApplyResult(false, null, stored);
     }
 
-    // A graph projected from the V1 catalog carries no alias, domain or visibility settings, so the save that first
-    // persists it copies them from the field store. Once a graph is persisted it is the only base the save reads.
-    private static async Task<bool> IsFirstGraphSaveAsync(
-        IMetadataV2GraphStore graphStore,
-        CancellationToken cancellationToken)
-        => graphStore is IMetadataV2GraphWriteBaseReader writeBaseReader &&
-            await writeBaseReader.TryGetPersistedCurrentAsync(cancellationToken).ConfigureAwait(false) is null;
-
+    // A graph projected from the V1 catalog carries no alias, domain or visibility settings, so a save copies the
+    // field store's settings into the fields the graph has not configured. Configured graph fields are never overwritten.
     private static MetadataV2Object CarryLegacyConfigurations(
         MetadataV2Object resource,
         IReadOnlyList<LayerFieldConfiguration> legacyConfigurations)

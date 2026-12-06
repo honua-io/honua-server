@@ -7,7 +7,6 @@ using Honua.Core.Features.Admin.Abstractions;
 using Honua.Core.Features.Admin.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
-using Honua.Db.Postgres.Features.Metadata;
 using Honua.Server.Features.Admin;
 using Honua.TestKit.Attributes;
 
@@ -112,9 +111,9 @@ public sealed class AdminLayerLegacyFieldConfigurationTests
     }
 
     [UnitTest]
-    public async Task ApplyFields_FirstSaveOfV1ProjectedGraph_CarriesStoredFieldSettings()
+    public async Task ApplyFields_V1ProjectedGraph_CarriesStoredSettingsOfUnconfiguredFields()
     {
-        var store = new RecordingGraphStore(LegacySnapshot(layerIndex: 4)) { HasPersistedGraph = false };
+        var store = new RecordingGraphStore(LegacySnapshot(layerIndex: 4));
         var fields = new RecordingFieldStore(store)
         {
             Existing =
@@ -262,14 +261,9 @@ public sealed class AdminLayerLegacyFieldConfigurationTests
             LayerIndex = layerIndex,
         };
 
-    private sealed class RecordingGraphStore(MetadataV2GraphSnapshot initial) : IMetadataV2GraphStore, IMetadataV2GraphWriteBaseReader
+    private sealed class RecordingGraphStore(MetadataV2GraphSnapshot initial) : IMetadataV2GraphStore
     {
         private MetadataV2GraphSnapshot _current = initial;
-
-        public bool HasPersistedGraph { get; set; } = true;
-
-        public Task<MetadataV2GraphSnapshot?> TryGetPersistedCurrentAsync(CancellationToken cancellationToken = default)
-            => Task.FromResult(HasPersistedGraph ? _current : null);
 
         public int SaveCount { get; private set; }
 
@@ -310,7 +304,6 @@ public sealed class AdminLayerLegacyFieldConfigurationTests
             }
 
             SaveCount++;
-            HasPersistedGraph = true;
             LastSaved = graph;
             _current = new MetadataV2GraphSnapshot(graph, "etag-2", DateTimeOffset.UnixEpoch);
             return Task.FromResult(_current);
