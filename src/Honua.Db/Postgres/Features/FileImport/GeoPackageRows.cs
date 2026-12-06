@@ -44,7 +44,8 @@ internal sealed class GeoPackageRows(int geometryOrdinal, int? layerSrid)
         var geometry = ReadGeometry(reader);
         if (geometry.IsUnreadable)
         {
-            return new UnreadableSourceFeature(rowIndex, "the geometry could not be read as a GeoPackage geometry blob");
+            var column = ImportMessageText.Excerpt(reader.GetName(geometryOrdinal), MaxQuotedValueLength);
+            return new UnreadableSourceFeature(rowIndex, $"column '{column}' does not hold a readable GeoPackage geometry blob");
         }
 
         var attributes = new AttributesTable();
@@ -117,7 +118,7 @@ internal sealed class GeoPackageRows(int geometryOrdinal, int? layerSrid)
             1L => Cell.Of(true),
             string text when text.Trim() is "0" || text.Trim().Equals("false", StringComparison.OrdinalIgnoreCase) => Cell.Of(false),
             string text when text.Trim() is "1" || text.Trim().Equals("true", StringComparison.OrdinalIgnoreCase) => Cell.Of(true),
-            var other => Problem(reader, ordinal, other, "a BOOLEAN must be 0, 1, true or false")
+            var other => Problem(reader.GetName(ordinal), other, "a BOOLEAN must be 0, 1, true or false")
         };
 
     private static Cell ReadDate(SqliteDataReader reader, int ordinal)
@@ -130,7 +131,7 @@ internal sealed class GeoPackageRows(int geometryOrdinal, int? layerSrid)
 
         return DateOnly.TryParseExact(text, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date)
             ? Cell.Of(date)
-            : Problem(reader, ordinal, text, "a DATE must be an ISO date such as 2024-05-31");
+            : Problem(reader.GetName(ordinal), text, "a DATE must be an ISO date such as 2024-05-31");
     }
 
     private static Cell ReadTimestamp(SqliteDataReader reader, int ordinal)
@@ -144,13 +145,13 @@ internal sealed class GeoPackageRows(int geometryOrdinal, int? layerSrid)
         return DateTimeOffset.TryParseExact(text, _timestampFormats, CultureInfo.InvariantCulture,
             DateTimeStyles.AssumeUniversal, out var timestamp)
             ? Cell.Of(timestamp)
-            : Problem(reader, ordinal, text, "a DATETIME must be an ISO timestamp such as 2024-05-31T14:30:00Z");
+            : Problem(reader.GetName(ordinal), text, "a DATETIME must be an ISO timestamp such as 2024-05-31T14:30:00Z");
     }
 
-    private static Cell Problem(SqliteDataReader reader, int ordinal, object? value, string expected)
+    private static Cell Problem(string columnName, object? value, string expected)
     {
         var shown = ImportMessageText.Excerpt(Convert.ToString(value, CultureInfo.InvariantCulture) ?? string.Empty, MaxQuotedValueLength);
-        var column = ImportMessageText.Excerpt(reader.GetName(ordinal), MaxQuotedValueLength);
+        var column = ImportMessageText.Excerpt(columnName, MaxQuotedValueLength);
         return new Cell(null, $"column '{column}' holds '{shown}', but {expected}");
     }
 }

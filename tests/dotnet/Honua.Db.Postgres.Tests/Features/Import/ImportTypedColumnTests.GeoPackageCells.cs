@@ -52,7 +52,7 @@ public sealed partial class ImportTypedColumnTests
             .Where(issue => issue.Code == ImportValidationErrorCodes.SourceFeatureUnreadable).ToList();
         issues.Select(issue => issue.FeatureIndex).Should().Equal(1, 2);
         issues[0].Message.Should().Be("column 'open' holds 'maybe', but a BOOLEAN must be 0, 1, true or false");
-        issues[1].Message.Should().Contain("geometry");
+        issues[1].Message.Should().Be("column 'geom' does not hold a readable GeoPackage geometry blob");
     }
 
     private async Task<ImportedTable> ImportGeoPackageAsync(string logicalName, string alterSql)
