@@ -242,12 +242,23 @@ internal static partial class WmsRequestHandlers
         }
     }
 
-    // A FILTER naming a field the caller's read policy withholds is a request error; any other
-    // failure at the dispatch boundary is a server fault.
+    // A FILTER naming a field the caller's read policy withholds is a request error, a layer source refusal keeps
+    // its mapped status and message, and any other failure at the dispatch boundary is a server fault.
     private static IResult CreateWmsFailure(HttpContext context, Exception exception)
-        => exception is MaskedFieldReferenceException
-            ? CreateWmsServiceException(context, "InvalidParameterValue", "WMS request includes an invalid FILTER.", StatusCodes.Status400BadRequest)
-            : CreateWmsServiceException(context, "NoApplicableCode", "WMS request failed.", StatusCodes.Status500InternalServerError);
+    {
+        if (exception is MaskedFieldReferenceException)
+        {
+            return CreateWmsServiceException(context, "InvalidParameterValue", "WMS request includes an invalid FILTER.", StatusCodes.Status400BadRequest);
+        }
+
+        if (ExceptionMapper.IsLayerSourceRefusal(exception))
+        {
+            var mapped = ExceptionMapper.Map(exception);
+            return CreateWmsServiceException(context, "NoApplicableCode", mapped.Detail, mapped.StatusCode);
+        }
+
+        return CreateWmsServiceException(context, "NoApplicableCode", "WMS request failed.", StatusCodes.Status500InternalServerError);
+    }
 
     private static WmsLayer[] ResolveWmsLayers(MetadataV2GraphSnapshot snapshot, MetadataV2Service service, HttpContext context)
     {
