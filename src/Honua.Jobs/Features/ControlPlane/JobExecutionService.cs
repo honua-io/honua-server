@@ -28,6 +28,8 @@ internal sealed partial class JobExecutionService(
 {
     private const string SafeExecutionFailureMessage = "Job execution failed.";
     private const string DrainDeadlineFailureMessage = "Worker drain deadline expired.";
+    private const string MaxDurationExceededFailureMessage =
+        "The job was stopped and handed back after running past its maximum duration.";
     private const int PreDispatchRecoveryAttempts = 2;
     private const int FinalizeCasAttempts = 3;
 
@@ -1178,7 +1180,14 @@ internal sealed partial class JobExecutionService(
 
         var retryPolicy = current.RetryPolicy ?? JobRetryPolicy.Default;
 
-        if (allowRetry && (forceRequeue || retryPolicy.ShouldRetry(current.AttemptCount)))
+        // A provider-stopped execution worker hands its attempt back without counting it, so without
+        // this bound a job the provider keeps stopping (an attempt limit shorter than the job) would
+        // be resubmitted forever.
+        var outlivedMaxDuration = forceRequeue && RequeueOnShutdown
+            && (current.TimeoutPolicy ?? JobTimeoutPolicy.Default).IsExpired(current.CreatedAt, DateTimeOffset.UtcNow);
+        var failureReason = outlivedMaxDuration ? MaxDurationExceededFailureMessage : reason;
+
+        if (allowRetry && !outlivedMaxDuration && (forceRequeue || retryPolicy.ShouldRetry(current.AttemptCount)))
         {
             Log.JobAbandoned(logger, current.OperationId, reason);
 
@@ -1299,7 +1308,7 @@ internal sealed partial class JobExecutionService(
                 // Persist the caller-supplied reason: a curated, client-safe
                 // executor failure detail or the generic safe message for
                 // unexpected thrown exceptions. Never a raw exception string.
-                ErrorMessage = reason,
+                ErrorMessage = failureReason,
                 Warnings = warnings ?? latestBeforeFail.Warnings,
                 CurrentPhase = allowRetry ? "Failed (abandoned)" : "Failed"
             };

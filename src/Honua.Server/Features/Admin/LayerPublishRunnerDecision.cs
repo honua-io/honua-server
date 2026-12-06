@@ -58,12 +58,11 @@ internal sealed class LayerPublishRunnerDecision
         IEnumerable<IBatchComputeBackend> backends)
     {
         var registered = backends.ToArray();
-        var candidates = definitions.Where(definition =>
-            !string.Equals(definition.Backend, LocalBatchComputeBackend.BackendId, StringComparison.Ordinal)
+        return definitions.FirstOrDefault(definition =>
+            definition.Kind == ExecutionJobKind.LayerPublish
+            && !string.Equals(definition.Backend, LocalBatchComputeBackend.BackendId, StringComparison.Ordinal)
             && registered.Resolve(definition.Backend, definition.TargetKind) is not null
-            && RuntimeProfiles.CanClaim(RuntimeProfiles.DefaultAccepted, definition.RuntimeProfile)).ToArray();
-        return candidates.FirstOrDefault(static definition => definition.Kind == ExecutionJobKind.LayerPublish)
-            ?? candidates.FirstOrDefault(static definition => definition.Kind == ExecutionJobKind.Geoprocessing);
+            && RuntimeProfiles.CanClaim(RuntimeProfiles.DefaultAccepted, definition.RuntimeProfile));
     }
 
     internal static LayerPublishRunnerDecision Resolve(IServiceProvider services)

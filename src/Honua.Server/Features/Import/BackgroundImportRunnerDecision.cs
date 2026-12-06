@@ -103,7 +103,8 @@ internal sealed class BackgroundImportRunnerDecision : IBackgroundImportRunnerIn
             || ControlPlaneLambdaConnectionRelease.IsEventHandlerProfile(configuration);
     }
 
-    // Custom-code and native profiles never qualify as the import workload.
+    // Only a workload declared for FileImport qualifies: a geoprocessing workload sized for tools
+    // must not capture every import. Custom-code and native profiles never qualify.
     public static ExecutionJobDefinition? SelectRemoteWorkload(
         IEnumerable<ExecutionJobDefinition> definitions,
         IEnumerable<IBatchComputeBackend> backends)
@@ -112,15 +113,11 @@ internal sealed class BackgroundImportRunnerDecision : IBackgroundImportRunnerIn
         ArgumentNullException.ThrowIfNull(backends);
 
         var registered = backends.ToArray();
-        var candidates = definitions
-            .Where(definition =>
-                !string.Equals(definition.Backend, LocalBatchComputeBackend.BackendId, StringComparison.Ordinal)
-                && registered.Resolve(definition.Backend, definition.TargetKind) is not null
-                && RuntimeProfiles.CanClaim(RuntimeProfiles.DefaultAccepted, definition.RuntimeProfile))
-            .ToArray();
-
-        return candidates.FirstOrDefault(static definition => definition.Kind == ExecutionJobKind.FileImport)
-            ?? candidates.FirstOrDefault(static definition => definition.Kind == ExecutionJobKind.Geoprocessing);
+        return definitions.FirstOrDefault(definition =>
+            definition.Kind == ExecutionJobKind.FileImport
+            && !string.Equals(definition.Backend, LocalBatchComputeBackend.BackendId, StringComparison.Ordinal)
+            && registered.Resolve(definition.Backend, definition.TargetKind) is not null
+            && RuntimeProfiles.CanClaim(RuntimeProfiles.DefaultAccepted, definition.RuntimeProfile));
     }
 
     public static BackgroundImportRunnerDecision Resolve(IServiceProvider services)

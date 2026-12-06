@@ -121,6 +121,37 @@ public sealed class AwsBatchComputeBackendTests
             .Contain(entry => entry.Name == "HONUA_CONTRACT_VERSION" && entry.Value == "1");
     }
 
+    [Theory]
+    [InlineData(null, 86400)]
+    [InlineData("7200", 7200)]
+    public async Task StartAsync_LongRunningJob_GetsAnAttemptLimitOfItsOwnDuration(string? configuredTimeout, int expected)
+    {
+        var client = new StubAwsBatchJobClient
+        {
+            NextSubmitResult = new AwsBatchSubmitResult
+            {
+                JobId = "aws-job-long",
+                JobArn = "arn:aws:batch:us-west-2:123:job/aws-job-long",
+                JobName = "honua-op-long"
+            }
+        };
+        var parameters = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            [AwsBatchParameterKeys.JobDefinitionArn] = DefaultJobDefinitionArn,
+            [AwsBatchParameterKeys.JobQueueArn] = "arn:aws:batch:us-west-2:123:job-queue/gp-heavy",
+        };
+        if (configuredTimeout is not null)
+        {
+            parameters[AwsBatchParameterKeys.TimeoutSeconds] = configuredTimeout;
+        }
+
+        var job = CreateJob(parameters: parameters) with { TimeoutPolicy = JobTimeoutPolicy.LongRunning };
+
+        await CreateBackend(client).StartAsync(job);
+
+        client.LastSubmission!.AttemptDurationSeconds.Should().Be(expected);
+    }
+
     [Fact]
     public async Task StartAsync_WorkloadCannotOverrideContractVersionGate()
     {

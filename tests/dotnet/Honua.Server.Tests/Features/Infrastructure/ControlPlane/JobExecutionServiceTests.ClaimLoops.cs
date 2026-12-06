@@ -85,6 +85,31 @@ public sealed partial class JobExecutionServiceTests
         }
     }
 
+    [UnitTheory]
+    [InlineData(2, ExecutionJobStatus.Failed)]
+    [InlineData(0, ExecutionJobStatus.Queued)]
+    public async Task StopAsync_ProviderStoppedWorker_FailsAJobOlderThanItsMaxDurationInsteadOfHandingItBack(
+        int ageHours, ExecutionJobStatus expected)
+    {
+        var store = new InMemoryExecutionJobStore();
+        var queue = new KindAwareJobQueue(store);
+        await queue.AddQueuedAsync("import-1", ExecutionJobKind.FileImport, TimeSpan.FromHours(ageHours));
+        var import = new SignallingExecutor(ExecutionJobKind.FileImport, holdUntilReleased: true);
+        var service = CreateClaimLoopService(queue, [import]);
+        service.RequeueOnShutdown = true;
+
+        await service.StartAsync(CancellationToken.None);
+        await import.FirstStarted.WaitAsync(TimeSpan.FromSeconds(10));
+        await service.StopAsync(CancellationToken.None);
+
+        var job = (await store.GetAsync("import-1"))!;
+        Assert.Equal(expected, job.Status);
+        if (expected == ExecutionJobStatus.Failed)
+        {
+            Assert.Contains("maximum duration", job.ErrorMessage, StringComparison.Ordinal);
+        }
+    }
+
     private static JobExecutionService CreateClaimLoopService(IJobQueue queue, IJobExecutor[] executors)
         => new(
             queue,
@@ -148,14 +173,14 @@ public sealed partial class JobExecutionServiceTests
 
         public InMemoryExecutionJobStore Store => store;
 
-        public async Task AddQueuedAsync(string operationId, ExecutionJobKind kind)
+        public async Task AddQueuedAsync(string operationId, ExecutionJobKind kind, TimeSpan? age = null)
         {
             var now = DateTimeOffset.UtcNow;
             await store.TryCreateAsync(new ExecutionJobRecord
             {
                 OperationId = operationId,
                 Status = ExecutionJobStatus.Queued,
-                CreatedAt = now,
+                CreatedAt = now - (age ?? TimeSpan.Zero),
                 UpdatedAt = now,
                 Spec = new ExecutionJobSpec
                 {
