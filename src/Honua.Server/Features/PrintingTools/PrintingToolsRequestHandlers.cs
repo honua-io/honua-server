@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Diagnostics;
+using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Infrastructure.Authentication;
 using System.Runtime.CompilerServices;
@@ -103,7 +104,7 @@ internal static class PrintingToolsRequestHandlers
             if (!template.IsMapOnly && template.Legend is not null
                 && webMap.LayoutOptions?.ShowLegend != false)
             {
-                legendEntries = BuildLegendEntries(resolvedLayers);
+                legendEntries = await BuildLegendEntriesAsync(resolvedLayers, authorizationServices, cancellationToken).ConfigureAwait(false);
             }
 
             // Get layout options
@@ -209,10 +210,16 @@ internal static class PrintingToolsRequestHandlers
             renderExtent = CoordinateTransformer.AdjustExtentForScale(
                 renderExtent, webMap.MapOptions.Scale.Value, imageWidth, imageHeight, dpi, extentSrid, linearUnitFactor);
         }
+        else
+        {
+            renderExtent = PrintFrameGeometry.FitToFrame(renderExtent, imageWidth, imageHeight);
+        }
 
         // Derived from the scale-adjusted extent so a mapOptions.scale request gates its styles at
         // the scale it actually renders at.
-        var renderZoom = RenderZoom.FromExtent(renderExtent, imageWidth, imageHeight, extentSrid);
+        var logicalFrame = PrintFrameGeometry.Logical(imageWidth, imageHeight, dpi);
+        var renderZoom = RenderZoom.FromExtent(renderExtent, logicalFrame.ZoomWidth, logicalFrame.ZoomHeight, extentSrid);
+        var transform = SkiaMapRenderer.BuildTransform(renderExtent, logicalFrame.Width, logicalFrame.Height);
 
         // Create a composite surface for all layers
         await using var frameLease = await AcquireRenderLeaseAsync(
@@ -220,6 +227,7 @@ internal static class PrintingToolsRequestHandlers
         using var surface = CreateSurface(imageWidth, imageHeight);
         var canvas = surface.Canvas;
         canvas.Clear(SKColors.White);
+        canvas.Scale(logicalFrame.CanvasScale);
 
         foreach (var resolved in resolvedLayers.Where(resolved => resolved.GeometryType is not MetadataV2GeometryType.None))
         {
@@ -239,7 +247,6 @@ internal static class PrintingToolsRequestHandlers
                 Limit = MaxFeaturesPerLayer
             };
             // Render this layer's features directly onto the composite canvas
-            using var renderer = new SkiaMapRenderer();
             using var opacityPaint = resolved.OperationalLayer.Opacity is double opacity and < 1.0
                 ? new SKPaint { Color = SKColors.White.WithAlpha((byte)(opacity * 255)) }
                 : null;
@@ -254,7 +261,10 @@ internal static class PrintingToolsRequestHandlers
             };
             await foreach (var features in RasterMapRenderingPipeline.ReadDrawBatchesAsync(source, styleLayers, cancellationToken))
             {
-                renderer.RenderFeaturesOnCanvas(canvas, features, styleLayers, renderExtent, imageWidth, imageHeight, renderGeometryType, renderZoom);
+                if (features.Count > 0)
+                {
+                    RasterMapRenderingPipeline.RenderLayerToCanvas(canvas, features, styleLayers, transform, renderGeometryType, renderZoom);
+                }
             }
 
             canvas.RestoreToCount(restoreCount);
@@ -266,46 +276,79 @@ internal static class PrintingToolsRequestHandlers
         return data.ToArray();
     }
 
-    private static List<LegendSwatchEntry> BuildLegendEntries(
-        IReadOnlyList<ResolvedLayer> resolvedLayers)
+    private static async Task<List<LegendSwatchEntry>> BuildLegendEntriesAsync(
+        IReadOnlyList<ResolvedLayer> resolvedLayers,
+        IServiceProvider? authorizationServices,
+        CancellationToken cancellationToken)
     {
         var entries = new List<LegendSwatchEntry>();
+        var masks = authorizationServices?.GetService<IFieldMaskSource>();
 
         foreach (var resolved in resolvedLayers)
         {
-            var styleLayers = resolved.StyleLayers;
-            var renderGeometryType = resolved.GeometryType;
             var label = resolved.OperationalLayer.Title
                 ?? resolved.Publication.TitleOverride
                 ?? resolved.Resource.Metadata.Title
                 ?? resolved.Resource.Metadata.Name;
-
-            if (styleLayers.Length == 0)
+            var withheld = new HashSet<string>(resolved.Resource.HiddenSchemaFieldNames(), StringComparer.OrdinalIgnoreCase);
+            if (masks is not null)
             {
-                var defaultSwatch = SkiaMapRenderer.RenderLegendSwatch(
-                    new MapLibreStyleLayer { Type = "default" }, renderGeometryType);
+                withheld.UnionWith(await masks.ResolveAsync(resolved.Resource, cancellationToken).ConfigureAwait(false));
+            }
+
+            entries.AddRange(LegendEntriesForLayer(resolved.StyleLayers, new LegendLayer(label, resolved.GeometryType), withheld));
+        }
+
+        return entries;
+    }
+
+    // One entry per legend class, as MapServer and WMS legends draw them; class values keyed on a
+    // hidden or caller-masked field collapse to the layer's single entry.
+    internal static List<LegendSwatchEntry> LegendEntriesForLayer(
+        MapLibreStyleLayer[] styleLayers,
+        LegendLayer layer,
+        IReadOnlySet<string> withheldFields)
+    {
+        var entries = new List<LegendSwatchEntry>();
+        var drawable = styleLayers.Where(sl => sl.Type is not (null or "background")).ToArray();
+        if (drawable.Length == 0)
+        {
+            entries.Add(new LegendSwatchEntry
+            {
+                Label = layer.Label,
+                SwatchBytes = SkiaMapRenderer.RenderLegendSwatch(new MapLibreStyleLayer { Type = "default" }, layer.GeometryType)
+            });
+            return entries;
+        }
+
+        var layerEntryAdded = false;
+        foreach (var styleLayer in drawable)
+        {
+            var classes = LegendClassifier.Classify(styleLayer, withheldFields);
+            if (classes.IsDataDriven)
+            {
+                entries.AddRange(classes.Classes.Select(legendClass => new LegendSwatchEntry
+                {
+                    Label = legendClass.Label,
+                    SwatchBytes = SkiaMapRenderer.RenderLegendSwatch(
+                        styleLayer, layer.GeometryType, properties: legendClass.Properties)
+                }));
+            }
+            else if (!layerEntryAdded)
+            {
                 entries.Add(new LegendSwatchEntry
                 {
-                    Label = label,
-                    SwatchBytes = defaultSwatch
+                    Label = layer.Label,
+                    SwatchBytes = SkiaMapRenderer.RenderLegendSwatch(styleLayer, layer.GeometryType)
                 });
-            }
-            else
-            {
-                foreach (var sl in styleLayers.Where(sl => sl.Type is not (null or "background")))
-                {
-                    var swatch = SkiaMapRenderer.RenderLegendSwatch(sl, renderGeometryType);
-                    entries.Add(new LegendSwatchEntry
-                    {
-                        Label = sl.Id ?? label,
-                        SwatchBytes = swatch
-                    });
-                }
+                layerEntryAdded = true;
             }
         }
 
         return entries;
     }
+
+    internal readonly record struct LegendLayer(string Label, MetadataV2GeometryType GeometryType);
 
     private static async Task<IReadOnlyList<ResolvedLayer>> MaterializeVisibleLayersAsync(
         WebMapDefinition webMap,
@@ -350,10 +393,11 @@ internal static class PrintingToolsRequestHandlers
         foreach (var opLayer in operationalLayers.Where(opLayer => opLayer.Visibility != false))
         {
             ResolveLayerFromUrl(opLayer);
-            if (opLayer.ResolvedServiceId is null) continue;
+            var serviceName = ResolveServiceName(snapshot, opLayer, tenantId);
+            if (serviceName is null) continue;
 
             var serviceResult = await resourceValidator.ValidateServiceV2Async(
-                opLayer.ResolvedServiceId, cancellationToken);
+                serviceName, cancellationToken);
             if (!serviceResult.IsValid || serviceResult.Resource is null) continue;
 
             var service = serviceResult.Resource;
@@ -518,35 +562,76 @@ internal static class PrintingToolsRequestHandlers
     {
         if (string.IsNullOrWhiteSpace(layer.Url)) return;
 
-        // Match patterns like:
-        // .../rest/services/{serviceId}/MapServer/{layerId}
-        // .../rest/services/{serviceId}/FeatureServer/{layerId}
-        // Note: folder-based service URLs ({folder}/{serviceId}/MapServer/...) are
-        // not yet supported; such layers will be silently skipped.
+        // .../rest/services/[{folder}/]{service}/MapServer|FeatureServer[/{layerId}]
         var url = layer.Url;
         var restIdx = url.IndexOf("/rest/services/", StringComparison.OrdinalIgnoreCase);
         if (restIdx < 0) return;
 
         var afterServices = url[(restIdx + "/rest/services/".Length)..];
-        var segments = afterServices.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        var segments = afterServices.Split(['/', '?'], StringSplitOptions.RemoveEmptyEntries)
+            .Select(Uri.UnescapeDataString)
+            .ToArray();
+        var typeIndex = Array.FindIndex(segments, segment =>
+            segment.Equals("MapServer", StringComparison.OrdinalIgnoreCase) ||
+            segment.Equals("FeatureServer", StringComparison.OrdinalIgnoreCase));
+        if (typeIndex is not (1 or 2)) return;
 
-        // Expect: serviceId/MapServer|FeatureServer/layerId
-        if (segments.Length >= 3 &&
-            (segments[1].Equals("MapServer", StringComparison.OrdinalIgnoreCase) ||
-             segments[1].Equals("FeatureServer", StringComparison.OrdinalIgnoreCase)) &&
-            int.TryParse(segments[2], out var layerId))
+        layer.ResolvedFolderName = typeIndex == 2 ? segments[0] : null;
+        layer.ResolvedServiceId = segments[typeIndex - 1];
+        // A service-level URL leaves ResolvedLayerId null: "all default-visible layers" per ExportWebMap spec.
+        layer.ResolvedLayerId = segments.Length > typeIndex + 1 && int.TryParse(segments[typeIndex + 1], out var layerId)
+            ? layerId
+            : null;
+    }
+
+    // Folder and renamed services resolve through their public path, as GeoServices routes do.
+    internal static string? ResolveServiceName(MetadataV2GraphSnapshot snapshot, WebMapOperationalLayer layer, string? tenantId)
+    {
+        if (layer.ResolvedServiceId is null)
         {
-            layer.ResolvedServiceId = segments[0];
-            layer.ResolvedLayerId = layerId;
+            return null;
         }
-        else if (segments.Length >= 2 &&
-                 (segments[1].Equals("MapServer", StringComparison.OrdinalIgnoreCase) ||
-                  segments[1].Equals("FeatureServer", StringComparison.OrdinalIgnoreCase)))
+
+        var names = MetadataV2ServicePaths.Resolve(snapshot.Graph, new MetadataV2ServicePathAlias
+            {
+                Tenant = tenantId,
+                FolderName = layer.ResolvedFolderName,
+                PublicName = layer.ResolvedServiceId
+            })
+            .Select(service => service.Metadata.Name)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        return names.Length switch
         {
-            // Service-level URL — ResolvedLayerId stays null to indicate
-            // "all default-visible layers" per ExportWebMap spec.
-            layer.ResolvedServiceId = segments[0];
+            1 => names[0],
+            0 when layer.ResolvedFolderName is null => layer.ResolvedServiceId,
+            _ => null
+        };
+    }
+
+    // A visible layer the print cannot place must not vanish from the output without a word.
+    internal static PrintJobMessage[] CollectUnresolvedLayerWarnings(WebMapDefinition webMap, MetadataV2GraphSnapshot snapshot, string? tenantId)
+    {
+        var warnings = new List<PrintJobMessage>();
+        foreach (var layer in (webMap.OperationalLayers ?? []).Where(layer => layer.Visibility != false))
+        {
+            ResolveLayerFromUrl(layer);
+            var serviceName = ResolveServiceName(snapshot, layer, tenantId);
+            if (serviceName is not null && snapshot.Graph.Services.Any(service =>
+                    string.Equals(service.Metadata.Name, serviceName, StringComparison.OrdinalIgnoreCase)
+                    && MetadataV2TenantVisibility.IsVisibleToTenant(service.Metadata.Tenant, tenantId)))
+            {
+                continue;
+            }
+
+            warnings.Add(new PrintJobMessage
+            {
+                Type = "esriJobMessageTypeWarning",
+                Description = $"Operational layer '{layer.Title ?? layer.Id ?? layer.Url}' does not resolve to a service on this server and was omitted from the output."
+            });
         }
+
+        return [.. warnings];
     }
 
     internal static WebMapDefinition? ParseWebMapJson(string? webMapJson)
@@ -608,25 +693,27 @@ internal static class PrintingToolsRequestHandlers
         ICrsRegistry? crsRegistry,
         CancellationToken cancellationToken)
     {
-        if (webMap.MapOptions?.Scale is > 0)
-        {
-            return webMap.MapOptions.Scale.Value;
-        }
-
         var extent = webMap.MapOptions?.Extent;
         if (extent is null) return 0;
 
         var renderExtent = new SkiaMapRenderer.RenderExtent(
             extent.Xmin, extent.Ymin, extent.Xmax, extent.Ymax);
-        var imageWidth = (int)(template.MapFrame.Width * dpi / 72f);
         // webMap.MapOptions is provably non-null here: extent above came from
         // webMap.MapOptions?.Extent and extent is not null. The compiler can't carry that
         // narrowing across statements, so the null-forgiving operator is safe.
         var srid = ResolveExtentSrid(extent.SpatialReference, webMap.MapOptions!.SpatialReference);
+        if (webMap.MapOptions.Scale is > 0)
+        {
+            return PrintFrameGeometry.GroundScaleDenominator(webMap.MapOptions.Scale.Value, renderExtent, srid);
+        }
 
+        var imageWidth = (int)(template.MapFrame.Width * dpi / 72f);
+        var imageHeight = (int)(template.MapFrame.Height * dpi / 72f);
+        renderExtent = PrintFrameGeometry.FitToFrame(renderExtent, imageWidth, imageHeight);
         var linearUnitFactor = await CoordinateTransformer.TryResolveLinearUnitFactorAsync(
             crsRegistry, srid, cancellationToken).ConfigureAwait(false);
-        return CoordinateTransformer.CalculateScaleDenominator(renderExtent, imageWidth, dpi, srid, linearUnitFactor);
+        var mapScale = CoordinateTransformer.CalculateScaleDenominator(renderExtent, imageWidth, dpi, srid, linearUnitFactor);
+        return PrintFrameGeometry.GroundScaleDenominator(mapScale, renderExtent, srid);
     }
 
     // The latest EPSG code is preferred over an Esri well-known id.
