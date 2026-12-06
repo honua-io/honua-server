@@ -7,6 +7,7 @@ using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.Shared.Models;
 using NetTopologySuite.Features;
 using NetTopologySuite.IO;
+using Npgsql;
 using FileGdb = Honua.Core.Features.FileImport.Services.FileGdb;
 using Honua.Core.Features.Migration.Abstractions;
 using Honua.Core.Features.Migration.Domain;
@@ -54,6 +55,7 @@ internal sealed partial class StreamingFileImportService
         ImportedDatasetSpatialMetadata.SessionLock? replaceLock = null;
         var dataCommitted = false;
         var appendUsesStaging = false;
+        var createdLiveTarget = false;
         try
         {
             replaceLock = await ImportedDatasetSpatialMetadata.AcquireImportSessionLockAsync(
@@ -75,6 +77,7 @@ internal sealed partial class StreamingFileImportService
             var requestedDatumSelection = target.RequestedDatumSelection;
             var loadTableName = target.LoadTableName;
             var hadExistingTarget = target.HadExistingTarget;
+            createdLiveTarget = !hadExistingTarget && !loadMode.SwapsInWholeTable();
             appendUsesStaging = target.AppendUsesStaging;
             var directGuard = loadMode.SwapsInWholeTable() || appendUsesStaging
                 ? null
@@ -353,6 +356,12 @@ internal sealed partial class StreamingFileImportService
                     dataCommitted = true;
                 }
 
+                var discardsCreatedTarget = createdLiveTarget && totalImported == 0;
+                if (discardsCreatedTarget)
+                {
+                    await DiscardCreatedTargetAsync(connection, (targetSchema, allowedTableName), CancellationToken.None);
+                }
+
                 var completionWarningsBuilder = new List<string>(warnings.Length + 2);
                 completionWarningsBuilder.AddRange(warnings);
                 completionWarningsBuilder.AddRange(hiddenSourceWarnings.Values);
@@ -401,7 +410,7 @@ internal sealed partial class StreamingFileImportService
 
                 // A newly created direct target receives inference after its batches.
                 // Existing contracts are preserved inside each batch transaction.
-                if (directBatchAttempted && !hadExistingTarget)
+                if (directBatchAttempted && !hadExistingTarget && !discardsCreatedTarget)
                 {
                     await RefreshImportedGeometryTypeAsync(
                         connection, targetSchema, allowedTableName, CancellationToken.None);
@@ -485,17 +494,18 @@ internal sealed partial class StreamingFileImportService
                 var targetChange = dataCommitted ? await TargetAfterLoadAsync(connection, target.Change, (targetSchema, allowedTableName)) : target.Change;
                 return (totalImported, totalFailed, repairTally.Repaired, completionWarnings, rowIssues, allowedTableName, replacementBlocked, typedColumns, request.TargetSrid!.Value, targetChange);
             }
+            catch when (directBatchAttempted && createdLiveTarget)
+            {
+                // Direct batches committed into a table this import created; the failed import removes it.
+                await DiscardCreatedTargetAfterFailureAsync(connection, (targetSchema, allowedTableName));
+                throw;
+            }
             catch when (directBatchAttempted)
             {
-                // A direct batch may have committed before cancellation or a reader/progress
-                // failure. Reconcile existing projections even when the import cannot finish.
+                // A direct batch may have committed into an existing table before cancellation or a
+                // reader/progress failure. Reconcile its projections even when the import cannot finish.
                 try
                 {
-                    if (!hadExistingTarget)
-                    {
-                        await RefreshImportedGeometryTypeAsync(
-                            connection, targetSchema, allowedTableName, CancellationToken.None);
-                    }
                     await PromoteTypedColumnsAsync(
                         connection, new TypedColumnPromotion(targetSchema, allowedTableName, []), CancellationToken.None);
                 }
@@ -518,6 +528,16 @@ internal sealed partial class StreamingFileImportService
                     ImportLog.StagingTableCleanupFailed(_logger, cleanupEx, targetSchema, allowedTableName);
                 }
 
+                if (createdLiveTarget)
+                {
+                    await DiscardCreatedTargetAfterFailureAsync(connection, (targetSchema, allowedTableName));
+                }
+
+                throw;
+            }
+            catch when (createdLiveTarget && !dataCommitted)
+            {
+                await DiscardCreatedTargetAfterFailureAsync(connection, (targetSchema, allowedTableName));
                 throw;
             }
         }
@@ -527,6 +547,20 @@ internal sealed partial class StreamingFileImportService
             {
                 await replaceLock.DisposeAsync();
             }
+        }
+    }
+
+    // Cleanup after a failure must not mask the import's own error, which the caller rethrows.
+    private async Task DiscardCreatedTargetAfterFailureAsync(NpgsqlConnection connection, (string Schema, string Table) target)
+    {
+        try
+        {
+            await DiscardCreatedTargetAsync(connection, target, CancellationToken.None);
+        }
+        // codeql[cs/catch-of-all-exceptions]: cleanup failure must not mask the original import error, which is rethrown
+        catch (Exception cleanupEx)
+        {
+            ImportLog.CreatedTargetCleanupFailed(_logger, cleanupEx, target.Schema, target.Table);
         }
     }
 

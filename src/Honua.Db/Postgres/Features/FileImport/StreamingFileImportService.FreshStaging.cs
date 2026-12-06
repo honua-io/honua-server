@@ -5,6 +5,7 @@ using System.Runtime.CompilerServices;
 using Honua.Core.Features.FileImport.Domain;
 using Honua.Core.Features.FileImport.Services;
 using Honua.Core.Features.Import.Domain;
+using Honua.Core.Queries.Filters;
 using Honua.Db.Postgres.Features.Infrastructure;
 using Microsoft.Extensions.Logging;
 using NetTopologySuite.Features;
@@ -65,6 +66,25 @@ internal sealed partial class StreamingFileImportService
         await using var drop = new NpgsqlCommand(sql, connection, transaction);
         await drop.ExecuteNonQueryAsync(cancellationToken);
         // Callers clean up with CancellationToken.None; never abandon a half-finished discard.
+        await transaction.CommitAsync(CancellationToken.None);
+    }
+
+    // An append or upsert that created its target and then failed leaves nothing behind: the table and its
+    // spatial facts are dropped together. The importer marked the table as its own when it created it.
+    private async Task DiscardCreatedTargetAsync(
+        NpgsqlConnection connection, (string Schema, string Table) target, CancellationToken cancellationToken)
+    {
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        if (!await ImportTableOwnership.AssertOwnedAsync(connection, target.Schema, target.Table, cancellationToken))
+        {
+            return;
+        }
+
+        var qualifiedTable = $"{SqlIdentifier.QuoteIdentifier(target.Schema)}.{SqlIdentifier.QuoteIdentifier(target.Table)}";
+        await using var drop = new NpgsqlCommand($"DROP TABLE {qualifiedTable}", connection, transaction);
+        await drop.ExecuteNonQueryAsync(cancellationToken);
+        await ImportedDatasetSpatialMetadata.DeleteAsync(
+            transaction, (_schemaConfiguration.MetadataSchema, target.Schema, target.Table), cancellationToken);
         await transaction.CommitAsync(CancellationToken.None);
     }
 
