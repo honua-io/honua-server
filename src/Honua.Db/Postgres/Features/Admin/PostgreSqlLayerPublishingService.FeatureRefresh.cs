@@ -139,14 +139,14 @@ internal sealed partial class PostgreSqlLayerPublishingService
 
         await using var connection = new NpgsqlConnection(connectionString);
         await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
-        await RequireUniqueSourceKeyAsync(
-                connection,
+        // Keep delete-and-copy atomic, with one source snapshot across the key check and all pages.
+        await using var transaction = await connection.BeginTransactionAsync(
+            System.Data.IsolationLevel.RepeatableRead, cancellationToken).ConfigureAwait(false);
+        await RequireUniqueSourceKeyInTransactionAsync(
+                transaction,
                 new SourceKeyCandidate(metadata.Schema, metadata.Table, metadata.PrimaryKeyColumn),
                 cancellationToken)
             .ConfigureAwait(false);
-        // Keep delete-and-copy atomic, with one source snapshot across all pages.
-        await using var transaction = await connection.BeginTransactionAsync(
-            System.Data.IsolationLevel.RepeatableRead, cancellationToken).ConfigureAwait(false);
 
         await DeleteLayerFeaturesAsync(connection, transaction, metadata.LayerId, cancellationToken)
             .ConfigureAwait(false);
