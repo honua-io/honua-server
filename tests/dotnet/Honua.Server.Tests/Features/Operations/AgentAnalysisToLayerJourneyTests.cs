@@ -183,7 +183,7 @@ public sealed class AgentAnalysisToLayerJourneyTests
     private static string PointCollectionGeoJson(int featureCount)
     {
         var features = Enumerable.Range(0, featureCount).Select(index => FormattableString.Invariant(
-            $$"""{"type":"Feature","properties":{"name":"Point {{index}}","note":"inline agent data"},"geometry":{"type":"Point","coordinates":[{{-157.86 + (index * 0.0001):F6}},{{21.31 + (index * 0.0001):F6}}]}}"""));
+            $$$"""{"type":"Feature","properties":{"name":"Point {{{index}}}","note":"inline agent data"},"geometry":{"type":"Point","coordinates":[{{{-157.86 + (index * 0.0001):F6}}},{{{21.31 + (index * 0.0001):F6}}}]}}"""));
         return """{"type":"FeatureCollection","features":[""" + string.Join(',', features) + "]}";
     }
 
