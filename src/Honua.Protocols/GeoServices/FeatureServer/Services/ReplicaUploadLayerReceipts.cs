@@ -1,0 +1,116 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using System.Collections.Immutable;
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Protocols.GeoServices.FeatureServer.Models;
+
+namespace Honua.Protocols.GeoServices.FeatureServer.Services;
+
+// Layers of one upload commit separately, so each committed layer is recorded under a key built from the
+// replica's upload cursor and that layer's own edits. A retry cut off after some layers committed, or a
+// resend that corrects only a rejected layer, replays the committed layers instead of inserting them again.
+internal sealed class ReplicaUploadLayerReceipts
+{
+    private readonly DistributedReplicaUploadIdempotencyStore _store;
+    private readonly Dictionary<int, LayerReceiptKey> _keys;
+
+    private ReplicaUploadLayerReceipts(
+        DistributedReplicaUploadIdempotencyStore store,
+        Dictionary<int, LayerReceiptKey> keys,
+        Dictionary<int, ReplicaUploadRecord> recorded)
+    {
+        _store = store;
+        _keys = keys;
+        Recorded = recorded;
+    }
+
+    internal IReadOnlyDictionary<int, ReplicaUploadRecord> Recorded { get; }
+
+    internal static async Task<ReplicaUploadLayerReceipts> LoadAsync(
+        DistributedReplicaUploadIdempotencyStore store,
+        ReplicaUploadLayerReceiptScope scope,
+        CancellationToken cancellationToken)
+    {
+        var keys = scope.LayerEdits.ToDictionary(
+            layer => layer.PublicLayerId,
+            layer => BuildKey(scope, layer));
+        var recorded = new Dictionary<int, ReplicaUploadRecord>();
+        foreach (var (layerId, key) in keys)
+        {
+            var record = await store.TryGetAsync(key.Scope, cancellationToken).ConfigureAwait(false);
+            if (record is not null && string.Equals(record.Fingerprint, key.Fingerprint, StringComparison.Ordinal))
+            {
+                recorded[layerId] = record;
+            }
+        }
+
+        return new ReplicaUploadLayerReceipts(store, keys, recorded);
+    }
+
+    internal ImmutableArray<ReplicaUploadLayerEdits> Unrecorded(ImmutableArray<ReplicaUploadLayerEdits> layerEdits)
+        => [.. layerEdits.Where(layer => !Recorded.ContainsKey(layer.PublicLayerId))];
+
+    internal async Task<string?> TryReserveAsync(int publicLayerId, CancellationToken cancellationToken)
+        => _keys.TryGetValue(publicLayerId, out var key)
+            ? await _store.TryReserveAsync(key.Scope, cancellationToken).ConfigureAwait(false)
+            : null;
+
+    internal Task RecordAsync(int publicLayerId, string reservationToken, LayerOutcome outcome)
+    {
+        var key = _keys[publicLayerId];
+        var result = outcome.Result;
+        return _store.RecordAsync(key.Scope, reservationToken, new ReplicaUploadRecord
+        {
+            Fingerprint = key.Fingerprint,
+            Failed = result.Failed,
+            FailureDetails = result.FailureDetails.IsDefaultOrEmpty ? null : [.. result.FailureDetails],
+            AppliedAdds = result.AppliedAdds,
+            AppliedUpdates = result.AppliedUpdates,
+            AppliedDeletes = result.AppliedDeletes,
+            AddResults = outcome.AddResults is { } addResults ? [addResults] : null
+        });
+    }
+
+    internal Task ReleaseAsync(int publicLayerId, string reservationToken)
+        => _store.ReleaseAsync(_keys[publicLayerId].Scope, reservationToken);
+
+    private static LayerReceiptKey BuildKey(ReplicaUploadLayerReceiptScope scope, ReplicaUploadLayerEdits layer)
+    {
+        var fingerprint = ComputeLayerFingerprint(scope.UploadOptions, layer);
+        var uploadKey = string.Create(CultureInfo.InvariantCulture,
+            $"layer:{layer.PublicLayerId}:{fingerprint}:{scope.UploadCursor}");
+        return new LayerReceiptKey(scope.Upload with { UploadKey = uploadKey }, fingerprint);
+    }
+
+    private static string ComputeLayerFingerprint(string uploadOptions, ReplicaUploadLayerEdits layer)
+    {
+        var material = new StringBuilder(uploadOptions).Append('\n').Append(layer.PublicLayerId);
+        foreach (var edit in layer.Edits.IsDefault ? [] : layer.Edits)
+        {
+            material.Append('\n').Append((int)edit.Kind).Append(':').Append(edit.ObjectId).Append(':');
+            if (edit.Payload is GeoServicesFeature feature)
+            {
+                material.Append(JsonSerializer.Serialize(feature, FeatureServerJsonContext.Default.GeoServicesFeature));
+            }
+        }
+
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(material.ToString())));
+    }
+
+    internal readonly record struct LayerOutcome(ReplicaLayerApplyResult Result, ServiceLayerEditResult? AddResults);
+
+    private readonly record struct LayerReceiptKey(ReplicaUploadIdempotencyScope Scope, string Fingerprint);
+}
+
+internal sealed record ReplicaUploadLayerReceiptScope(
+    ReplicaUploadIdempotencyScope Upload,
+    long UploadCursor,
+    string UploadOptions)
+{
+    internal ImmutableArray<ReplicaUploadLayerEdits> LayerEdits { get; init; } = [];
+}

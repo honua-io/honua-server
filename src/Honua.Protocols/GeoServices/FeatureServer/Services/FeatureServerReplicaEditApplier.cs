@@ -24,7 +24,7 @@ internal sealed class FeatureServerReplicaEditApplier : IReplicaEditApplier
 
     public IReadOnlyList<ServiceLayerEditResult> AddResults => _addResults;
 
-    public bool HasDispatchedEdits { get; private set; }
+    public bool LastApplyDispatched { get; private set; }
 
     public async Task<ReplicaLayerApplyResult> ApplyAsync(
         string serviceId,
@@ -34,6 +34,7 @@ internal sealed class FeatureServerReplicaEditApplier : IReplicaEditApplier
         ImmutableArray<FeatureEditPrecondition> preconditions = default,
         CancellationToken cancellationToken = default)
     {
+        LastApplyDispatched = false;
         if (edits.IsDefaultOrEmpty)
         {
             return new ReplicaLayerApplyResult(publicLayerId, 0, 0, 0, Failed: false, FailureMessage: null);
@@ -86,7 +87,7 @@ internal sealed class FeatureServerReplicaEditApplier : IReplicaEditApplier
         };
 
         using var evidenceScope = FeatureOperationEvidenceScope.Begin();
-        HasDispatchedEdits = true;
+        LastApplyDispatched = true;
         var editResult = await _editsHandler.HandleApplyEditsAsync(
             serviceId, publicLayerId, request, _editLimits, cancellationToken: cancellationToken).ConfigureAwait(false);
 
@@ -96,7 +97,10 @@ internal sealed class FeatureServerReplicaEditApplier : IReplicaEditApplier
             // failed; the synchronize adapter maps this to a bad-request without leaking internals.
             return new ReplicaLayerApplyResult(
                 publicLayerId, 0, 0, 0, Failed: true,
-                FailureMessage: "Uploaded replica edits failed to apply.");
+                FailureMessage: "Uploaded replica edits failed to apply.")
+            {
+                FailureDetails = ReplicaEditFailureDetails.FromErrorResult(editResult)
+            };
         }
 
         if (response.AddResults is { Length: > 0 } addResults)
@@ -128,7 +132,8 @@ internal sealed class FeatureServerReplicaEditApplier : IReplicaEditApplier
             CommittedEditIndexes: CollectEditIndexes(response, updateSlots, deleteSlots, committed: true),
             IndeterminateEditIndexes: CollectEditIndexes(response, updateSlots, deleteSlots, committed: false))
         {
-            OperationEvidence = evidence.ToImmutable()
+            OperationEvidence = evidence.ToImmutable(),
+            FailureDetails = failed ? ReplicaEditFailureDetails.FromResponse(response) : []
         };
     }
 

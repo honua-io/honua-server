@@ -238,11 +238,7 @@ internal static class GeoServicesRequestValueHelpers
         var limits = context.RequestServices.GetRequiredService<IOptions<LimitsOptions>>().Value;
         var queryTimeout = limits.Query.QueryTimeout;
 
-        var baseToken = context.RequestAborted;
-        if (context.Items.TryGetValue("LimitsTimeoutToken", out var tokenObj) && tokenObj is CancellationToken timeoutToken)
-        {
-            baseToken = timeoutToken;
-        }
+        var baseToken = GetRequestTimeoutCancellationToken(context);
 
         if (queryTimeout <= TimeSpan.Zero)
         {
@@ -261,6 +257,13 @@ internal static class GeoServicesRequestValueHelpers
         context.Items[QueryTimeoutTokenKey] = combinedCts.Token;
         return combinedCts.Token;
     }
+
+    // Bounded by the client connection and the request timeout only, for work that must not stop at the
+    // shorter query timeout once it has started committing.
+    internal static CancellationToken GetRequestTimeoutCancellationToken(HttpContext context)
+        => context.Items.TryGetValue("LimitsTimeoutToken", out var tokenObj) && tokenObj is CancellationToken timeoutToken
+            ? timeoutToken
+            : context.RequestAborted;
 
     private static CancellationTokenSource CreateTimeoutSource(TimeSpan timeout) => new(timeout);
 

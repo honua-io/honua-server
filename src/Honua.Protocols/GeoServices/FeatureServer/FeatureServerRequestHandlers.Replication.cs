@@ -455,7 +455,8 @@ internal static partial class FeatureServerEndpoints
                 now,
                 ResolveReplicaOwner(context))
             {
-                ScopeDefinition = SerializeReplicaScope(scope)
+                ScopeDefinition = SerializeReplicaScope(scope),
+                StorageLayerIds = BindReplicaStorageLayers(layerIds, createLayers)
             };
             registered = await replicaStore.RegisterAtCurrentGenerationAsync(
                 record,
@@ -616,6 +617,11 @@ internal static partial class FeatureServerEndpoints
         if (!TryResolveReplicaLayersV2(context, service, snapshot, replica, replicaAccess, out var replicaLayers, out var replicaLayerError))
         {
             return replicaLayerError ?? ReplicaNotFound(context, replicaId);
+        }
+
+        if (RefuseReassignedReplicaLayers(context, replica, replicaLayers) is { } reassignedLayerError)
+        {
+            return reassignedLayerError;
         }
 
         var syncCapabilityError = RequireServiceSyncCapability(context, service);
@@ -957,7 +963,8 @@ internal static partial class FeatureServerEndpoints
             return unsupportedBackend;
         }
 
-        var cancellationToken = GetTimeoutAwareCancellationToken(context);
+        // An upload commits layer by layer, so the shorter query timeout must not cut it off between layers.
+        var cancellationToken = GeoServicesRequestValueHelpers.GetRequestTimeoutCancellationToken(context);
         var serviceValidationResult = await ValidateReplicationServiceV2Async(serviceId, context, cancellationToken);
         if (serviceValidationResult.ErrorResult is not null)
         {
@@ -1028,6 +1035,11 @@ internal static partial class FeatureServerEndpoints
         if (!TryResolveReplicaLayersV2(context, service, snapshot, replica, replicaAccess, out var replicaLayers, out var replicaLayerError))
         {
             return replicaLayerError ?? ReplicaNotFound(context, replicaId);
+        }
+
+        if (RefuseReassignedReplicaLayers(context, replica, replicaLayers) is { } reassignedLayerError)
+        {
+            return reassignedLayerError;
         }
 
         var synchronizeRbacError = await RequireReplicaWriteAccessV2Async(
@@ -1201,15 +1213,6 @@ internal static partial class FeatureServerEndpoints
                             ["The upload key was already used for a different upload. Send new edits with a new key."]);
                     }
 
-                    if (recordedUpload.Failed)
-                    {
-                        // The original attempt failed after committing some rows; the retry gets the same
-                        // failure instead of inserting those rows a second time.
-                        return StandardErrorHelpers.CreateBadRequest(
-                            context,
-                            "Uploaded replica edits failed to apply.");
-                    }
-
                     replayedUpload = recordedUpload;
                 }
                 else
@@ -1247,7 +1250,7 @@ internal static partial class FeatureServerEndpoints
 
             if (!layerEdits.IsDefaultOrEmpty && replayedUpload is null)
             {
-                FeatureServerReplicaEditApplier? applier = null;
+                ReceiptedReplicaEditApplier? receiptedApplier = null;
                 try
                 {
                     var editLimits = context.RequestServices
@@ -1262,7 +1265,16 @@ internal static partial class FeatureServerEndpoints
 
                     var editsHandler = context.RequestServices.GetRequiredService<FeatureServerEditsHandler>();
                     var syncService = context.RequestServices.GetRequiredService<ReplicaSyncService>();
-                    applier = new FeatureServerReplicaEditApplier(editsHandler, editLimits);
+                    var applier = new FeatureServerReplicaEditApplier(editsHandler, editLimits);
+                    var layerReceipts = await ReplicaUploadLayerReceipts.LoadAsync(
+                        uploadStore!,
+                        new ReplicaUploadLayerReceiptScope(uploadScope!.Value, replica.UploadBaseGeneration,
+                            ReplicaUploadLayerOptions(rollbackOnFailure, lastWriteWins))
+                        {
+                            LayerEdits = layerEdits
+                        },
+                        cancellationToken);
+                    receiptedApplier = new ReceiptedReplicaEditApplier(applier, layerReceipts);
                     var serverStateCapturer = CreateReplicaServerStateCapturer(context, replicaLayers);
 
                     var syncRequest = new ReplicaSyncRequest(
@@ -1272,17 +1284,18 @@ internal static partial class FeatureServerEndpoints
                             ? ReplicaSyncDirection.Upload
                             : ReplicaSyncDirection.Bidirectional,
                         BaseGeneration: replica.LastSyncGeneration,
-                        LayerEdits: layerEdits,
+                        LayerEdits: layerReceipts.Unrecorded(layerEdits),
                         LastWriteWins: lastWriteWins,
                         SyncOperationId: context.TraceIdentifier,
                         RollbackOnFailure: rollbackOnFailure);
 
-                    var report = await syncService.ApplyUploadAsync(
+                    var serviceReport = await syncService.ApplyUploadAsync(
                         syncRequest,
-                        applier,
+                        receiptedApplier,
                         serverStateCapturer,
                         FeatureServerReplicaClientStateSerializer.Instance,
                         cancellationToken);
+                    var report = CombineWithRecordedLayers(serviceReport, layerReceipts.Recorded);
                     var serverConflictStates = report.ServerStates
                         ?? new Dictionary<(int PublicLayerId, long ObjectId), string>();
 
@@ -1327,31 +1340,13 @@ internal static partial class FeatureServerEndpoints
 
                     if (!report.Success)
                     {
-                        // A failed upload that provably committed nothing frees its key so the retry re-attempts
-                        // it. One that committed, or may have committed, rows records the failure instead, so a
-                        // retry replays this error rather than applying the rows that landed again.
-                        if (report.AppliedAdds + report.AppliedUpdates + report.AppliedDeletes == 0 &&
-                            (report.LayerResults.IsDefaultOrEmpty ||
-                             report.LayerResults.All(static result => result.IndeterminateEditIndexes.IsDefaultOrEmpty)))
-                        {
-                            await ReleaseReplicaUploadReservationAsync(uploadStore, uploadScope, uploadReservation);
-                        }
-                        else
-                        {
-                            await RecordReplicaUploadAsync(uploadStore, uploadScope, uploadReservation, new ReplicaUploadRecord
-                            {
-                                Fingerprint = uploadFingerprint!,
-                                Failed = true,
-                                AppliedAdds = report.AppliedAdds,
-                                AppliedUpdates = report.AppliedUpdates,
-                                AppliedDeletes = report.AppliedDeletes,
-                                ServerGeneration = report.ServerGeneration
-                            });
-                        }
-
+                        // Every layer that committed rows holds its own receipt, so the upload key is freed: an
+                        // identical retry or a corrected resend replays those layers and re-attempts the rest.
+                        await ReleaseReplicaUploadReservationAsync(uploadStore, uploadScope, uploadReservation);
                         return StandardErrorHelpers.CreateBadRequest(
                             context,
-                            "Uploaded replica edits failed to apply.");
+                            "Uploaded replica edits failed to apply.",
+                            DescribeUploadFailure(report));
                     }
 
                     // Record the applied upload before the cursor compare-and-set below: the edits are
@@ -1363,7 +1358,7 @@ internal static partial class FeatureServerEndpoints
                         AppliedAdds = report.AppliedAdds,
                         AppliedUpdates = report.AppliedUpdates,
                         AppliedDeletes = report.AppliedDeletes,
-                        AddResults = [.. applier.AddResults],
+                        AddResults = CombineAddResults(applier, layerReceipts.Recorded),
                         Conflicts = conflicts,
                         ServerGeneration = report.ServerGeneration
                     };
@@ -1385,14 +1380,14 @@ internal static partial class FeatureServerEndpoints
                     appliedDeletes = report.AppliedDeletes;
                     if (returnIdsForAdds)
                     {
-                        addEditResults = [.. applier.AddResults];
+                        addEditResults = uploadRecord.AddResults;
                     }
                     uploadServerGen = report.ServerGeneration;
                     didUpload = true;
                 }
                 catch
                 {
-                    if (applier is not { HasDispatchedEdits: true })
+                    if (receiptedApplier is not { HasUnrecordedDispatch: true })
                     {
                         await ReleaseReplicaUploadReservationAsync(uploadStore, uploadScope, uploadReservation);
                     }
