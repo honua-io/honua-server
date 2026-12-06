@@ -61,6 +61,35 @@ public sealed class FileGdbImportTests : IAsyncLifetime
 
     [IntegrationTest]
     [Endpoint("POST /api/v1/admin/import/upload")]
+    public async Task Upload_WithMultiLayerFileGdbArchiveAndSourceLayer_ImportsTheChosenFeatureClass()
+    {
+        var fileBytes = await File.ReadAllBytesAsync(Path.Join(AppContext.BaseDirectory, "TestData", "FileGdb", "testopenfilegdb.gdb.zip"));
+        using var content = new MultipartFormDataContent();
+        var fileContent = new ByteArrayContent(fileBytes);
+        fileContent.Headers.ContentType = new MediaTypeHeaderValue("application/zip");
+        fileContent.Headers.ContentDisposition = new ContentDispositionHeaderValue("form-data")
+        {
+            Name = "File",
+            FileName = "testopenfilegdb.gdb.zip"
+        };
+        content.Add(fileContent);
+        content.Add(new StringContent("filegdb_chosen_layer_test"), "TableName");
+        content.Add(new StringContent("point"), "SourceLayer");
+        content.Add(new StringContent("4326"), "SourceSrid");
+        content.Add(new StringContent("4326"), "TargetSrid");
+        content.AddLoadMode("Replace");
+
+        var response = await _client.PostAsync("/api/v1/admin/import/upload", content);
+
+        var responseContent = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, responseContent);
+        using var json = System.Text.Json.JsonDocument.Parse(responseContent);
+        json.RootElement.GetProperty("featureCount").GetInt32().Should().BePositive();
+        responseContent.Should().NotContain("multiple feature classes");
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/import/upload")]
     public async Task Upload_WithSparseFileGdb_ReturnsNoFeaturesFound()
     {
         // Arrange - sparse.gdb contains only system tables with no spatial features.

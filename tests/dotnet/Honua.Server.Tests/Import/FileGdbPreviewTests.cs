@@ -66,6 +66,31 @@ public sealed class FileGdbPreviewTests : IAsyncLifetime
 
     [IntegrationTest]
     [Endpoint("POST /api/v1/admin/import/preview")]
+    public async Task Preview_WithFileGdbArchiveAndSourceLayer_SamplesTheChosenFeatureClass()
+    {
+        var fileBytes = await File.ReadAllBytesAsync(Path.Join(AppContext.BaseDirectory, "TestData", "FileGdb", "testopenfilegdb.gdb.zip"));
+        using var content = new MultipartFormDataContent();
+        var fileContent = new ByteArrayContent(fileBytes);
+        fileContent.Headers.ContentType = new MediaTypeHeaderValue("application/zip");
+        fileContent.Headers.ContentDisposition = new ContentDispositionHeaderValue("form-data")
+        {
+            Name = "file",
+            FileName = "testopenfilegdb.gdb.zip"
+        };
+        content.Add(fileContent);
+        content.Add(new StringContent("linestring"), "SourceLayer");
+
+        var response = await _client.PostAsync("/api/v1/admin/import/preview", content);
+
+        var responseContent = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, responseContent);
+        responseContent.Should().NotContain("multiple feature classes");
+        using var json = System.Text.Json.JsonDocument.Parse(responseContent);
+        json.RootElement.GetProperty("availableLayers").EnumerateArray().Select(layer => layer.GetString()).Should().Contain("linestring");
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/import/preview")]
     public async Task Preview_WithSparseFileGdb_ReturnsPreviewWithFeatures()
     {
         // Arrange

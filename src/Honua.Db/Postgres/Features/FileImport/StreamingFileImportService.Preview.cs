@@ -19,11 +19,16 @@ namespace Honua.Db.Postgres.Features.FileImport;
 
 internal sealed partial class StreamingFileImportService
 {
-    public async Task<FilePreview> PreviewFileAsync(
+    public Task<FilePreview> PreviewFileAsync(
         Stream fileStream,
         string fileName,
         CancellationToken cancellationToken = default)
+        => PreviewFileAsync(new FilePreviewRequest(fileStream, fileName), cancellationToken);
+
+    public async Task<FilePreview> PreviewFileAsync(FilePreviewRequest request, CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(request);
+        var (fileStream, fileName) = request;
         var format = DetectFormat(fileName);
 
         if (!format.HasValue)
@@ -63,8 +68,10 @@ internal sealed partial class StreamingFileImportService
                 }
 
                 availableLayers = layers.Select(layer => layer.TableName).ToArray();
-                previewGeoPackageLayer = layers[0];
-                detectedSrid = layers[0].Srid;
+                previewGeoPackageLayer = string.IsNullOrWhiteSpace(request.SourceLayer)
+                    ? layers[0]
+                    : ResolveGeoPackageImportLayer(layers, request.SourceLayer.Trim());
+                detectedSrid = previewGeoPackageLayer.Srid;
                 coordinateSystem = ImportCoordinateSystem.FromDetection(detectedSrid, ImportCrsProvenance.FileMetadata);
             }
             else if (format.Value == SupportedFileFormat.Shapefile)
@@ -100,8 +107,12 @@ internal sealed partial class StreamingFileImportService
                 fileGdbScratch = await PrepareFileGdbScratchAsync(fileStream, cancellationToken);
                 var layers = FileGdb.FileGdbReader.DiscoverLayers(fileGdbScratch.GdbPath);
                 availableLayers = layers.Select(layer => layer.Name).ToArray();
-                previewFileGdbLayer = layers.Length > 0 ? layers[0] : null;
-                detectedSrid = await ResolveFileGdbSridAsync(layers, cancellationToken);
+                var chooseLayer = layers.Length > 1 && string.IsNullOrWhiteSpace(request.SourceLayer);
+                FileGdb.FileGdbReader.FileGdbLayerInfo? chosenLayer = layers.Length == 0 || chooseLayer
+                    ? null
+                    : FileGdb.FileGdbReader.ResolveImportLayer(layers, request.SourceLayer);
+                previewFileGdbLayer = chosenLayer ?? (layers.Length > 0 ? layers[0] : null);
+                detectedSrid = await ResolveFileGdbSridAsync(chosenLayer is { } chosen ? [chosen] : layers, cancellationToken);
                 coordinateSystem = ImportCoordinateSystem.FromDetection(
                     detectedSrid,
                     detectedSrid.HasValue || !string.IsNullOrWhiteSpace(previewFileGdbLayer?.SpatialReferenceWkt)
@@ -109,7 +120,7 @@ internal sealed partial class StreamingFileImportService
                         : ImportCrsProvenance.Unknown);
 
                 warnings = FileGdb.FileGdbAdvancedConstructs.DetectWarnings(fileGdbScratch.GdbPath);
-                if (layers.Length > 1)
+                if (chooseLayer)
                 {
                     warnings = warnings
                         .Append(FileGdb.FileGdbReader.BuildMultiLayerImportMessage(layers))

@@ -135,7 +135,7 @@ public sealed class ExternalFormatCorpusReaderTests
         Directory.Exists(gdbPath).Should().BeTrue();
 
         var features = new List<IFeature>();
-        await foreach (var feature in FileGdbReader.ReadStreamingAsync(gdbPath, CancellationToken.None))
+        await foreach (var feature in FileGdbReader.ReadStreamingAsync(gdbPath, sourceLayer: null, CancellationToken.None))
         {
             features.Add(feature);
         }

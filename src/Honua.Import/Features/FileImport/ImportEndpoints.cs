@@ -252,6 +252,9 @@ internal static partial class ImportEndpoints
         await result.ExecuteAsync(context);
     }
 
+    private static string? PreviewSourceLayer(IFormCollection form)
+        => form["SourceLayer"].ToString() is var layer && string.IsNullOrWhiteSpace(layer) ? null : layer.Trim();
+
     private static async Task HandlePreviewFile(HttpContext context)
     {
         IFormCollection? form = await TryReadPreviewFormAsync(context, context.RequestAborted);
@@ -283,7 +286,9 @@ internal static partial class ImportEndpoints
         try
         {
             using Stream stream = file.OpenReadStream();
-            FilePreview preview = await importService.PreviewFileAsync(stream, safeFileName, cancellationToken);
+            FilePreview preview = await importService.PreviewFileAsync(
+                new FilePreviewRequest(stream, safeFileName) { SourceLayer = PreviewSourceLayer(form) },
+                cancellationToken);
             preview = await EnrichPreviewCoordinateSystemAsync(context, preview, cancellationToken);
             IResult result = Results.Json(preview, ImportJsonContext.Default.FilePreview);
             await result.ExecuteAsync(context);

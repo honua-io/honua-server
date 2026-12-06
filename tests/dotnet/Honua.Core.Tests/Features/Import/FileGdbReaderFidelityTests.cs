@@ -129,6 +129,29 @@ public sealed class FileGdbReaderFidelityTests
     }
 
     [UnitTest]
+    public async Task ReadStreamingAsync_SourceLayerNamed_ReadsOnlyThatFeatureClass()
+    {
+        using var gdb = ExtractedGdb.Open();
+        var features = await FileGdbReader.ReadStreamingAsync(gdb.Path, "POINT", CancellationToken.None).ToListAsync();
+
+        features.Where(feature => feature.Geometry is not null).Should().NotBeEmpty()
+            .And.OnlyContain(feature => feature.Geometry is Point);
+    }
+
+    [UnitTest]
+    public void ResolveImportLayer_SeveralFeatureClassesWithoutOrWithAnUnknownSourceLayer_SaysHowToChoose()
+    {
+        using var gdb = ExtractedGdb.Open();
+        var layers = FileGdbReader.DiscoverLayers(gdb.Path);
+
+        var unchosen = () => FileGdbReader.ResolveImportLayer(layers, sourceLayer: null);
+        var unknown = () => FileGdbReader.ResolveImportLayer(layers, "roads");
+
+        unchosen.Should().Throw<InvalidDataException>().WithMessage("*multiple feature classes (*point*); choose one with sourceLayer.");
+        unknown.Should().Throw<InvalidDataException>().WithMessage("*no feature class named 'roads'*point*Choose one with sourceLayer.");
+    }
+
+    [UnitTest]
     public async Task ReadLayerStreamingAsync_MultipatchFeatureClass_FailsNamingTheGeometryAndFeatureClass()
     {
         using var gdb = ExtractedGdb.Open();

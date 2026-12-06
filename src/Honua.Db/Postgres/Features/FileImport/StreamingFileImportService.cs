@@ -384,9 +384,19 @@ internal sealed partial class StreamingFileImportService : IFileImportService
             {
                 fileGdbScratch = await PrepareFileGdbScratchAsync(fileStream, cancellationToken);
                 var layers = FileGdb.FileGdbReader.DiscoverLayers(fileGdbScratch.GdbPath);
-                if (layers.Length > 1)
+                if (layers.Length == 0)
                 {
-                    errorMessage = FileGdb.FileGdbReader.BuildMultiLayerImportMessage(layers);
+                    return ImportResult.CreateFailure(request.TableName, format.Value, "No features found in file", stopwatch.Elapsed);
+                }
+
+                FileGdb.FileGdbReader.FileGdbLayerInfo layer;
+                try
+                {
+                    layer = FileGdb.FileGdbReader.ResolveImportLayer(layers, request.SourceLayer);
+                }
+                catch (InvalidDataException ex)
+                {
+                    errorMessage = ex.Message;
                     result = ImportResult.CreateFailure(
                         request.TableName,
                         format.Value,
@@ -396,12 +406,7 @@ internal sealed partial class StreamingFileImportService : IFileImportService
                     return result;
                 }
 
-                if (layers.Length == 0)
-                {
-                    return ImportResult.CreateFailure(request.TableName, format.Value, "No features found in file", stopwatch.Elapsed);
-                }
-
-                detectedSrid = await ResolveFileGdbSridAsync(layers, cancellationToken);
+                detectedSrid = await ResolveFileGdbSridAsync([layer], cancellationToken);
                 warnings = FileGdb.FileGdbAdvancedConstructs.DetectWarnings(fileGdbScratch.GdbPath);
             }
             else if (format.Value == SupportedFileFormat.GeoParquet)
