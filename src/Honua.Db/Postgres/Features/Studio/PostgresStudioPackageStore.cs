@@ -424,6 +424,7 @@ internal sealed partial class PostgresStudioPackageStore : IStudioPackageStore
                 cancellationToken).ConfigureAwait(false);
 
             await LockItemAsync(connection, transaction, draft.ItemId, cancellationToken).ConfigureAwait(false);
+            await EnsureDraftBuildsOnCurrentVersionAsync(connection, transaction, draft, cancellationToken).ConfigureAwait(false);
             var versionNumber = await NextVersionNumberAsync(connection, transaction, draft.ItemId, cancellationToken).ConfigureAwait(false);
             var insertSql = $"""
                 INSERT INTO {_versionsTable}
@@ -481,6 +482,8 @@ internal sealed partial class PostgresStudioPackageStore : IStudioPackageStore
                 updatePublished: false,
                 expectedCurrentVersionId: null,
                 cancellationToken).ConfigureAwait(false);
+            await AdvanceDraftBaseVersionAsync(connection, transaction, draft.DraftId, versionId, cancellationToken)
+                .ConfigureAwait(false);
 
             await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
             committed = true;
@@ -1376,6 +1379,52 @@ internal sealed partial class PostgresStudioPackageStore : IStudioPackageStore
             // not create drafts under different owners for the same item id.
             throw new StudioCompositionConflictException("Studio content item is owned by another caller.");
         }
+    }
+
+    // Runs under the item lock. The current version must be the one this draft was opened from or one it saved.
+    private async Task EnsureDraftBuildsOnCurrentVersionAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        StudioPackageDraft draft,
+        CancellationToken cancellationToken)
+    {
+        var sql = $"""
+            SELECT item.current_version_id, draft.base_version_id, current_version.source_draft_id
+            FROM {_itemsTable} AS item
+            JOIN {_draftsTable} AS draft ON draft.draft_id = @draft_id
+            LEFT JOIN {_versionsTable} AS current_version ON current_version.version_id = item.current_version_id
+            WHERE item.item_id = @item_id
+            """;
+        await using var command = new NpgsqlCommand(sql, connection, transaction);
+        command.Parameters.AddWithValue("@item_id", draft.ItemId);
+        command.Parameters.AddWithValue("@draft_id", draft.DraftId);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false) || reader.IsDBNull(0))
+        {
+            return;
+        }
+
+        var currentVersionId = reader.GetGuid(0);
+        Guid? baseVersionId = reader.IsDBNull(1) ? null : reader.GetGuid(1);
+        Guid? currentSourceDraftId = reader.IsDBNull(2) ? null : reader.GetGuid(2);
+        if (currentVersionId != baseVersionId && currentSourceDraftId != draft.DraftId)
+        {
+            throw new StudioVersionBaseConflictException(draft.ItemId, baseVersionId, currentVersionId);
+        }
+    }
+
+    private async Task AdvanceDraftBaseVersionAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        Guid draftId,
+        Guid versionId,
+        CancellationToken cancellationToken)
+    {
+        var sql = $"UPDATE {_draftsTable} SET base_version_id = @version_id WHERE draft_id = @draft_id";
+        await using var command = new NpgsqlCommand(sql, connection, transaction);
+        command.Parameters.AddWithValue("@draft_id", draftId);
+        command.Parameters.AddWithValue("@version_id", versionId);
+        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
     private async Task LockItemAsync(

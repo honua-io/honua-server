@@ -219,13 +219,20 @@ public sealed partial class InMemoryStudioPackageStore : IStudioPackageStore
 
         lock (_gate)
         {
-            if (!_drafts.ContainsKey(draft.DraftId))
+            if (!_drafts.TryGetValue(draft.DraftId, out var storedDraft))
             {
                 throw new KeyNotFoundException("Studio package draft was not found.");
             }
 
             var item = GetOrCreateItem(draft.ItemId, draft.PackageKey, draft.WorkspaceId, draft.Family, draft.OwnerId, draft.TenantId, draft.CreatedBy, draft.CreatedAt);
             var versions = GetVersions(draft.ItemId);
+            if (item.CurrentVersionId is { } currentVersionId
+                && currentVersionId != storedDraft.BaseVersionId
+                && versions.FirstOrDefault(existing => existing.VersionId == currentVersionId)?.SourceDraftId != draft.DraftId)
+            {
+                throw new StudioVersionBaseConflictException(draft.ItemId, storedDraft.BaseVersionId, currentVersionId);
+            }
+
             var hashInput = StudioPackageHash.ComputeInput(draft.Envelope);
             var version = new StudioContentVersion
             {
@@ -260,6 +267,7 @@ public sealed partial class InMemoryStudioPackageStore : IStudioPackageStore
                 UpdatedBy = actorId,
                 UpdatedAt = version.CreatedAt,
             };
+            _drafts[draft.DraftId] = _drafts[draft.DraftId] with { BaseVersionId = version.VersionId };
             return Task.FromResult(version);
         }
     }

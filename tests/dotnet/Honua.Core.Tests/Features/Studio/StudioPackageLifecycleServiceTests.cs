@@ -174,6 +174,41 @@ public sealed partial class StudioPackageLifecycleServiceTests
     }
 
     [UnitTest]
+    public async Task SaveDraftAsVersion_FromDraftReopenedOnOlderVersion_RefusesAndKeepsNewerVersionCurrent()
+    {
+        var service = BuildServiceProvider().GetRequiredService<IStudioPackageLifecycleService>();
+        var first = await service.CreateDraftAsync(new CreateStudioPackageDraftCommand
+        {
+            PackageKey = "parcels-app",
+            WorkspaceId = "studio",
+            Envelope = BuildEnvelope("1=1", "content.parcels"),
+            ActorId = "author-a",
+        });
+        var v1 = (await service.SaveDraftAsVersionAsync(first.DraftId, "v1", "author-a"))!;
+        var reopened = (await service.ReopenVersionAsync(v1.ItemId, v1.VersionId, "author-b"))!;
+        var current = (await service.GetDraftAsync(first.DraftId))!;
+        await service.UpdateDraftAsync(first.DraftId, new UpdateStudioPackageDraftCommand
+        {
+            PackageKey = current.PackageKey,
+            WorkspaceId = current.WorkspaceId,
+            OwnerId = current.OwnerId,
+            Envelope = BuildEnvelope("POPULATION > 1000", "content.parcels"),
+            Generation = current.Generation,
+            ActorId = "author-a",
+        });
+        var v2 = (await service.SaveDraftAsVersionAsync(first.DraftId, "v2", "author-a"))!;
+
+        var conflict = await Assert.ThrowsAsync<StudioVersionBaseConflictException>(
+            () => service.SaveDraftAsVersionAsync(reopened.DraftId, "v3", "author-b"));
+
+        Assert.Equal(v2.VersionId, conflict.CurrentVersionId);
+        Assert.Equal(v2.VersionId, (await service.GetPointersAsync(v1.ItemId))!.CurrentVersionId);
+        Assert.Equal(2, (await service.ListVersionsAsync(v1.ItemId)).Count);
+        var v3 = await service.SaveDraftAsVersionAsync(first.DraftId, "v3", "author-a");
+        Assert.Equal(3, v3!.VersionNumber);
+    }
+
+    [UnitTest]
     public async Task SaveDraftAsVersion_ReopenAndRollback_PreservesImmutableVersions()
     {
         var service = BuildServiceProvider().GetRequiredService<IStudioPackageLifecycleService>();
