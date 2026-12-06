@@ -68,9 +68,8 @@ internal static partial class FeatureServerEndpoints
                 EditsHandler = editsHandler,
                 Transaction = transaction,
                 StageAsync = batches.StageAsync,
-                CommitOutcomeUnknown = () => DeleteResponse(
-                    FailEveryDelete(call.Request.Deletes!, DeleteCommitUnknownDescription, GeoServicesEditErrorCodes.CommitOutcomeUnknown),
-                    success: false),
+                CommitOutcomeUnknown = () => DeleteFailed(
+                    FailEveryDelete(call.Request.Deletes!, DeleteCommitUnknownDescription, GeoServicesEditErrorCodes.CommitOutcomeUnknown)),
             },
             cancellationToken).ConfigureAwait(false);
     }
@@ -83,13 +82,19 @@ internal static partial class FeatureServerEndpoints
                 errorCode))
             .ToArray();
 
-    private static IResult DeleteResponse(EditResult[] deleteResults, bool success, long? editMoment = null)
-        => Results.Json(
-            new ApplyEditsResponse { AddResults = [], UpdateResults = [], DeleteResults = deleteResults, Success = success, EditMoment = editMoment },
-            FeatureServerJsonContext.Default.ApplyEditsResponse,
-            contentType: "application/json");
+    private static IResult DeleteSucceeded(EditResult[] deleteResults, long? editMoment)
+        => DeleteResponse(new ApplyEditsResponse { AddResults = [], UpdateResults = [], DeleteResults = deleteResults, EditMoment = editMoment });
 
-    private sealed record DeleteFeaturesCall(string ServiceId, int LayerId, ApplyEditsRequest Request, EditLimits EditLimits);
+    private static IResult DeleteFailed(EditResult[] deleteResults)
+        => DeleteResponse(new ApplyEditsResponse { AddResults = [], UpdateResults = [], DeleteResults = deleteResults, Success = false });
+
+    private static IResult DeleteResponse(ApplyEditsResponse response)
+        => Results.Json(response, FeatureServerJsonContext.Default.ApplyEditsResponse, contentType: "application/json");
+
+    private sealed record DeleteFeaturesCall(string ServiceId, int LayerId, ApplyEditsRequest Request, EditLimits EditLimits)
+    {
+        public bool IdsFromFilter { get; init; }
+    }
 
     private sealed class DeleteBatches(FeatureServerEditsHandler editsHandler, DeleteFeaturesCall call)
     {
@@ -118,14 +123,14 @@ internal static partial class FeatureServerEndpoints
 
                 if (!response.Success)
                 {
-                    return SharedEditStage.ReturnWithoutCommit(DeleteResponse(RolledBackResults(offset, response), success: false));
+                    return SharedEditStage.ReturnWithoutCommit(DeleteFailed(RolledBackResults(offset, response)));
                 }
 
                 results.AddRange(response.DeleteResults ?? []);
                 editMoment = response.EditMoment ?? editMoment;
             }
 
-            return SharedEditStage.CommitThenReturn(DeleteResponse([.. results], success: true, editMoment));
+            return SharedEditStage.CommitThenReturn(DeleteSucceeded([.. results], editMoment));
         }
 
         private ApplyEditsRequest BatchRequest(object[] batch)

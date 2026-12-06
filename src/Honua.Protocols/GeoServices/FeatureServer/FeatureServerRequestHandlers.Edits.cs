@@ -290,8 +290,7 @@ internal static partial class FeatureServerEndpoints
 
         return await ExecuteDeleteRequestAsync(
             context,
-            new DeleteFeaturesCall(serviceId, layerId, request, limitsOptions.Value.Edits),
-            deletesFromFilter);
+            new DeleteFeaturesCall(serviceId, layerId, request, limitsOptions.Value.Edits) { IdsFromFilter = deletesFromFilter });
     }
 
     private static Dictionary<string, StringValues> MergeDeleteFilterValues(
@@ -455,10 +454,7 @@ internal static partial class FeatureServerEndpoints
         return (ids, null);
     }
 
-    private static async Task<IResult> ExecuteDeleteRequestAsync(
-        HttpContext context,
-        DeleteFeaturesCall call,
-        bool deletesFromFilter)
+    private static async Task<IResult> ExecuteDeleteRequestAsync(HttpContext context, DeleteFeaturesCall call)
     {
         var request = call.Request;
         if (!TryValidateOutputFormat(request.F, JsonOnlyFormats, out var normalizedFormat, out var formatError))
@@ -481,7 +477,7 @@ internal static partial class FeatureServerEndpoints
         // and Postgres-only.
 
         var cancellationToken = GetTimeoutAwareCancellationToken(context);
-        if (deletesFromFilter && request.Deletes!.Length > DeleteBatchSize(call.EditLimits))
+        if (call.IdsFromFilter && request.Deletes!.Length > DeleteBatchSize(call.EditLimits))
         {
             return StampEditMoment(context, request, await DeleteInSharedBatchesAsync(context, call, cancellationToken).ConfigureAwait(false));
         }

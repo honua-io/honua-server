@@ -191,8 +191,14 @@ internal static class FeatureQuantizer
     // dropped, and a ring left with fewer than three distinct vertices plus its closing one is removed.
     private static double[][][] QuantizePolygonRings(double[][][] rings, QuantizationTransform transform)
         => rings
-            .Select(ring => QuantizeRing(ring, transform, dropRepeatedVertices: true))
+            .Select(ring => WithoutRepeatedVertices(QuantizeRing(ring, transform)))
             .Where(ring => DistinctVertexCount(ring) >= MinimumDistinctRingVertices)
+            .ToArray();
+
+    // In a delta-encoded ring a zero delta after the first vertex repeats the previous vertex.
+    private static double[][] WithoutRepeatedVertices(double[][] deltaEncodedRing)
+        => deltaEncodedRing
+            .Where((delta, index) => index == 0 || delta.Length < 2 || delta[0] != 0 || delta[1] != 0)
             .ToArray();
 
     private static int DistinctVertexCount(double[][] deltaEncodedRing)
@@ -221,9 +227,9 @@ internal static class FeatureQuantizer
         return result;
     }
 
-    private static double[][] QuantizeRing(double[][] ring, QuantizationTransform transform, bool dropRepeatedVertices = false)
+    private static double[][] QuantizeRing(double[][] ring, QuantizationTransform transform)
     {
-        var result = new List<double[]>(ring.Length);
+        var result = new double[ring.Length][];
         long previousX = 0;
         long previousY = 0;
         for (var i = 0; i < ring.Length; i++)
@@ -231,19 +237,14 @@ internal static class FeatureQuantizer
             var point = ring[i];
             if (point.Length < 2)
             {
-                result.Add(point);
+                result[i] = point;
                 continue;
             }
 
             var quantizedX = transform.QuantizeX(point[0]);
             var quantizedY = transform.QuantizeY(point[1]);
-            var deltaX = result.Count == 0 ? quantizedX : quantizedX - previousX;
-            var deltaY = result.Count == 0 ? quantizedY : quantizedY - previousY;
-            if (dropRepeatedVertices && result.Count > 0 && deltaX == 0 && deltaY == 0)
-            {
-                continue;
-            }
-
+            var deltaX = i == 0 ? quantizedX : quantizedX - previousX;
+            var deltaY = i == 0 ? quantizedY : quantizedY - previousY;
             previousX = quantizedX;
             previousY = quantizedY;
 
@@ -256,10 +257,10 @@ internal static class FeatureQuantizer
                 encoded[ordinate] = point[ordinate];
             }
 
-            result.Add(encoded);
+            result[i] = encoded;
         }
 
-        return [.. result];
+        return result;
     }
 
     private static GeoServicesGeometry CloneWith(
