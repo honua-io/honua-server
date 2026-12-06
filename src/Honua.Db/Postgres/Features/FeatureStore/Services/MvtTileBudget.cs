@@ -49,14 +49,19 @@ internal static class MvtTileBudget
             return 0;
         }
 
-        var tileUnit = tileExtent > 0 ? tileSpan / tileExtent : tileSpan;
+        var tileUnit = TileUnit(tileSpan, tileExtent);
         var zoomTolerance = geographic || !useWebMercatorZoomFloor
             ? 0d
             : TileMath.GetSimplificationTolerance(zoom);
         return Math.Max(zoomTolerance, tileUnit) * step.SimplifyScale;
     }
 
-    // Historical zoom simplification, or topology-preserving retry simplification.
+    private static double TileUnit(double tileSpan, int tileExtent)
+        => tileExtent > 0 ? tileSpan / tileExtent : tileSpan;
+
+    // Each feature is simplified on its own, so the full pass never moves a vertex further than one
+    // tile grid cell: ST_AsMVTGeom then snaps the vertices of a shared polygon edge to the same cells
+    // in both neighbours instead of opening slivers between them. Retries trade that for size.
     internal static string ApplySimplification(
         string geometrySql,
         MvtTileBudgetStep step,
@@ -74,7 +79,9 @@ internal static class MvtTileBudget
                 return geometrySql;
             }
 
-            var tolerance = TileMath.GetSimplificationTolerance(zoom);
+            var tolerance = tileSpan > 0
+                ? Math.Min(TileMath.GetSimplificationTolerance(zoom), TileUnit(tileSpan, tileExtent))
+                : 0d;
             if (tolerance <= 0)
             {
                 return geometrySql;

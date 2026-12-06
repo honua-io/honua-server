@@ -133,81 +133,41 @@ public sealed class MvtTileDecodeTests : IAsyncLifetime
 
     [IntegrationTest]
     [Endpoint("GET /tiles/{layerId}/{z}/{x}/{y}.mvt")]
-    public async Task GetTile_AtLowZoom_SimplifiesTheGeometryWithoutDroppingTheFeature()
+    public async Task GetTile_AtLowZoom_KeepsSharedPolygonEdgesAligned()
     {
-        // TileOptions.SimplifyZoom defaults to 10 and TileMath.GetSimplificationTolerance(8) is
-        // 500 m. Only the scalar tolerance lookup was tested; nothing asserted that simplification
-        // actually reduces vertices, or that it preserves the feature and its attributes.
-        //
-        // Comparing z=14 with z=8 would not isolate it: one z=8 tile unit is ~38 m, so
-        // ST_AsMVTGeom's own quantization collapses nearby vertices whether or not simplification
-        // runs. Both sides of this comparison are therefore the SAME z=8 tile over the same
-        // geometry, differing only in whether SimplifyZoom is configured — so any vertex reduction
-        // is attributable to ST_SimplifyPreserveTopology alone.
-        //
-        // That same quantization constrains the source geometry: its excursions must be several
-        // tile units wide, or ST_AsMVTGeom flattens them on both sides of the A/B and the
-        // comparison degenerates to 2 vertices against 2. See TileGeometry.DenseZigZagWkt.
-        const double lon = -122.4194;
-        const double lat = 37.7749;
-        const int sourceVertices = 400;
-        var wkt = TileGeometry.DenseZigZagWkt(lon, lat, sourceVertices);
-        var (x, y) = TileGeometry.TileOf(lon, lat, 8);
-        var filter = "where=" + Uri.EscapeDataString("name='mvt-dense'");
+        // Neighbouring polygons are encoded one at a time. The east polygon shares only part of the
+        // west polygon's zig-zag edge, so any simplification coarser than the tile grid decides each
+        // side's vertices differently and opens slivers between them.
+        const int zoom = 8;
+        var edge = TileGeometry.ZigZagEdge(EdgeLongitude, EdgeStartLatitude, 81);
+        var sharedEdge = edge[..33];
+        await SeedAsync("edge-west", TileGeometry.PolygonWkt(
+            [(EdgeLongitude - 0.18d, edge[0].Lat), .. edge, (EdgeLongitude - 0.18d, edge[^1].Lat)]));
+        await SeedAsync("edge-east", TileGeometry.PolygonWkt(
+            [.. Enumerable.Reverse(sharedEdge), (EdgeLongitude + 0.18d, sharedEdge[0].Lat), (EdgeLongitude + 0.18d, sharedEdge[^1].Lat)]));
+        var (x, y) = TileGeometry.TileOf(EdgeLongitude, edge[40].Lat, zoom);
 
-        await SeedAsync("mvt-dense", wkt);
-        var simplified = await DecodeTileAsync(8, x, y, filter);
+        var tile = await DecodeTileAsync(zoom, x, y, "where=" + Uri.EscapeDataString("name='edge-west' OR name='edge-east'"));
 
-        await using var unsimplifiedFixture = new UnsimplifiedFixture();
-        await unsimplifiedFixture.InitializeAsync();
-        await unsimplifiedFixture.SeedAsync("mvt-dense", wkt);
-        var unsimplified = MvtTileDecoder.Decode(
-            await unsimplifiedFixture.GetTileAsync(8, x, y, filter));
-
-        var simplifiedFeature = simplified.Layer("layer").Features.Should().ContainSingle(
-            "simplification must not drop the feature").Subject;
-        var unsimplifiedFeature = unsimplified.Layer("layer").Features.Should().ContainSingle().Subject;
-
-        simplifiedFeature.Points.Count().Should().BeLessThan(
-            unsimplifiedFeature.Points.Count(),
-            "z=8 is at or below SimplifyZoom, so ST_SimplifyPreserveTopology must reduce the vertex " +
-            "count relative to the identical tile rendered with simplification disabled");
-        simplifiedFeature.Points.Should().HaveCountGreaterThanOrEqualTo(
-            2, "a simplified line must remain a line");
-        simplifiedFeature.Attributes.Should().ContainKey("name").WhoseValue.Should().Be(
-            "mvt-dense", "simplification must not disturb attributes");
+        var features = tile.Layer("layer").Features;
+        var west = EdgeVertices(features, "edge-west", x, y);
+        var east = EdgeVertices(features, "edge-east", x, y);
+        var (minY, maxY) = (east.Min(point => point.Y), east.Max(point => point.Y));
+        east.Should().HaveCount(sharedEdge.Length);
+        west.Where(point => point.Y >= minY && point.Y <= maxY).Should().BeEquivalentTo(
+            east, "both neighbours must draw the shared edge through the same tile cells");
     }
 
-    private sealed class UnsimplifiedFixture : IAsyncDisposable
+    private const double EdgeLongitude = -122.42d;
+    private const double EdgeStartLatitude = 37.70d;
+
+    private static HashSet<MvtPoint> EdgeVertices(IEnumerable<MvtFeature> features, string name, int tileX, int tileY)
     {
-        private readonly WebAppFixture _fixture = new WebAppFixture()
-            .ConfigureWebHost(builder => builder.UseSetting("TileOptions:SimplifyZoom", "-1"));
-
-        public Task InitializeAsync() => _fixture.InitializeAsync();
-
-        public async Task SeedAsync(string name, string wkt)
-        {
-            var schema = _fixture.CurrentSchema ?? throw new InvalidOperationException("Schema was not initialized.");
-            await using var connection = await _fixture.Postgres.GetConnectionAsync(schema);
-            await using var command = connection.CreateCommand();
-            command.CommandText = """
-                INSERT INTO features (layer_id, geometry, attributes)
-                VALUES (@layerId, ST_SetSRID(ST_GeomFromText(@wkt), 4326), jsonb_build_object('name', @name));
-                """;
-            command.Parameters.AddWithValue("layerId", LayerId);
-            command.Parameters.AddWithValue("wkt", wkt);
-            command.Parameters.AddWithValue("name", name);
-            (await command.ExecuteNonQueryAsync()).Should().Be(1);
-        }
-
-        public async Task<byte[]> GetTileAsync(int z, int x, int y, string query)
-        {
-            using var response = await _fixture.Client.GetAsync($"/tiles/{LayerId}/{z}/{x}/{y}.mvt?{query}");
-            response.Be200Ok();
-            return await response.Content.ReadAsByteArrayAsync();
-        }
-
-        public async ValueTask DisposeAsync() => await _fixture.DisposeAsync();
+        const int edgeBandUnits = 50;
+        var edgeX = TileGeometry.ToTileSpace(EdgeLongitude, EdgeStartLatitude, 8, tileX, tileY, Extent).X;
+        var feature = features.Should().ContainSingle(
+            candidate => Equals(candidate.Attributes.GetValueOrDefault("name"), name)).Subject;
+        return [.. feature.Points.Where(point => Math.Abs(point.X - edgeX) < edgeBandUnits)];
     }
 
     [IntegrationTest]
@@ -299,26 +259,21 @@ public sealed class MvtTileDecodeTests : IAsyncLifetime
             return ((mercatorX - originX) / tileSize * extent, (originY - mercatorY) / tileSize * extent);
         }
 
-        public static string DenseZigZagWkt(double lon, double lat, int vertices)
+        // Alternating offsets of 60-300 m: wider than one z=8 tile unit (~38 m), narrower than the
+        // old fixed 500 m low-zoom tolerance, so per-feature simplification would remove some of them.
+        public static (double Lon, double Lat)[] ZigZagEdge(double lon, double startLat, int vertices)
         {
-            // ~2.9 tile units of longitude per vertex at z=8, so no two vertices snap together.
-            const double stepDegrees = -0.001d;
-            const double fineDegrees = 0.0008d;
-            const double coarseDegrees = 0.02d;
-            const int coarsePeriod = 10;
-
-            var points = new List<string>(vertices);
-            for (var i = 0; i < vertices; i++)
+            const double metresPerDegreeLongitude = 88_000d;
+            const double latitudeStep = 0.00175d;
+            return [.. Enumerable.Range(0, vertices).Select(i =>
             {
-                var wobble = i % coarsePeriod == 0
-                    ? (i / coarsePeriod % 2 == 0 ? 1 : -1) * coarseDegrees
-                    : (i % 2 == 0 ? 1 : -1) * fineDegrees;
-                points.Add(
-                    $"{F(lon + (i * stepDegrees))} {F(lat + wobble)}");
-            }
-
-            return $"LINESTRING({string.Join(", ", points)})";
+                var offsetMetres = (60 + (i * 137 % 240)) * (i % 2 == 0 ? 1 : -1);
+                return (lon + (offsetMetres / metresPerDegreeLongitude), startLat + (i * latitudeStep));
+            })];
         }
+
+        public static string PolygonWkt((double Lon, double Lat)[] ring)
+            => $"POLYGON(({string.Join(", ", ring.Append(ring[0]).Select(point => $"{F(point.Lon)} {F(point.Lat)}"))}))";
 
         private static double LatitudeOf(int y, int n)
         {
