@@ -30,9 +30,9 @@ namespace Honua.Server.Tests.Infrastructure.Authentication;
 [Collection("Database")]
 [Protocol(TestProtocols.Admin, TestProtocols.Health, TestProtocols.FeatureServer)]
 [Operation(Operations.Security)]
-public class ApiKeyAuthenticationTests : IClassFixture<ApiKeyAuthenticationTests.SharedHosts>
+public class ApiKeyAuthenticationTests
+    : IClassFixture<ApiKeyAuthenticationTests.SharedHosts>, IClassFixture<PrivateDatabaseFixtureAdapter>
 {
-    private const string TestConnectionEncryptionMasterKey = "AuthTestsConnectionMasterKey-123456";
     private const string TestAdminPassword = "TestAdminPassword123!";
     private const string CorrectAdminPassword = "CorrectAdminPassword123!";
     private const string TestBasicPassword = "TestBasicPassword123!";
@@ -41,11 +41,11 @@ public class ApiKeyAuthenticationTests : IClassFixture<ApiKeyAuthenticationTests
     private static readonly string[] FeatureServerCapabilities = ["Query", "Extract"];
     private static readonly string[] FeatureServerSupportedFormats = ["JSON", "GeoJSON"];
     private readonly ITestOutputHelper _output;
-    private readonly DatabaseFixtureAdapter _database;
+    private readonly PrivateDatabaseFixtureAdapter _database;
     private readonly SharedHosts _sharedHosts;
 
     public ApiKeyAuthenticationTests(
-        DatabaseFixtureAdapter database,
+        PrivateDatabaseFixtureAdapter database,
         SharedHosts sharedHosts,
         ITestOutputHelper output)
     {
@@ -120,7 +120,9 @@ public class ApiKeyAuthenticationTests : IClassFixture<ApiKeyAuthenticationTests
             string environmentName,
             Action<IWebHostBuilder> configure)
         {
-            _baseFactory = TestWebApplicationFactory.CreateForEnvironment(environmentName);
+            _baseFactory = environmentName is "Test" or "Development"
+                ? TestWebApplicationFactory.CreateForEnvironment(environmentName)
+                : TestWebApplicationFactory.CreateWithInProcessTestKeyCustody(connectionString, environmentName: environmentName);
             try
             {
                 _configuredFactory = _baseFactory.WithWebHostBuilder(
@@ -154,7 +156,6 @@ public class ApiKeyAuthenticationTests : IClassFixture<ApiKeyAuthenticationTests
                 {
                     ["ConnectionStrings:DefaultConnection"] = connectionString,
                     ["ConnectionStrings:honua"] = connectionString,
-                    ["Security:ConnectionEncryption:MasterKey"] = TestConnectionEncryptionMasterKey,
                     ["HONUA_ADMIN_PASSWORD"] = builder.GetSetting("HONUA_ADMIN_PASSWORD"),
                     ["HONUA_DEV_AUTH"] = builder.GetSetting("HONUA_DEV_AUTH"),
                     ["HONUA_DEV_AUTH_ALLOW_BYPASS"] = builder.GetSetting("HONUA_DEV_AUTH_ALLOW_BYPASS"),

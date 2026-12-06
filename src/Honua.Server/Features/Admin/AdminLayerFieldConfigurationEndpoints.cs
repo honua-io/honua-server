@@ -102,11 +102,7 @@ internal static partial class AdminLayerFieldConfigurationEndpoints
 
         var layerFields = SchemaFieldsByName(layerResult.Resource);
         var updates = request.Fields
-            .Select(field => new LayerFieldConfigurationUpdate(
-                field.Name.Trim(),
-                NormalizeAlias(field.Alias),
-                LayerFieldDomainRules.Normalize(layerFields[field.Name.Trim()], field.Domain),
-                field.Hidden))
+            .Select(field => ToFieldUpdate(field, layerFields[field.Name.Trim()]))
             .ToArray();
 
         var applied = await ApplyUpdatedFieldConfigurationsAsync(
@@ -132,6 +128,19 @@ internal static partial class AdminLayerFieldConfigurationEndpoints
             ApiResponse<LayerFieldConfigurationResponse>.CreateSuccess(response),
             LayerFieldConfigurationJsonContext.Default.ApiResponseLayerFieldConfigurationResponse);
     }
+
+    private static LayerFieldConfigurationUpdate ToFieldUpdate(
+        LayerFieldConfigurationUpdateItem field,
+        MetadataV2Field layerField)
+        => new(
+            field.Name.Trim(),
+            field.AliasSpecified ? NormalizeAlias(field.Alias) : null,
+            field.DomainSpecified ? LayerFieldDomainRules.Normalize(layerField, field.Domain) : null,
+            field.Hidden)
+        {
+            KeepsAlias = !field.AliasSpecified,
+            KeepsDomain = !field.DomainSpecified,
+        };
 
     private static Dictionary<string, MetadataV2Field> SchemaFieldsByName(MetadataV2Object resource)
         => resource.SchemaFields.ToDictionary(field => field.Name, StringComparer.OrdinalIgnoreCase);
@@ -273,8 +282,8 @@ internal static partial class AdminLayerFieldConfigurationEndpoints
             .Select(field => updateMap.TryGetValue(field.Name, out var update)
                 ? field with
                 {
-                    Alias = update.Alias,
-                    Domain = update.Domain,
+                    Alias = update.KeepsAlias ? field.Alias : update.Alias,
+                    Domain = update.KeepsDomain ? field.Domain : update.Domain,
                     Hidden = update.Hidden ?? field.Hidden
                 }
                 : field)

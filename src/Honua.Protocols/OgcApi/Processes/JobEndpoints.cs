@@ -252,6 +252,11 @@ internal static class JobEndpoints
             return ProcessEndpoints.FormatOgcAuthError(authDecision);
         }
 
+        if (job.ReadStore == "postgresql")
+        {
+            context.Response.Headers["Honua-Job-Store"] = "postgresql";
+        }
+
         var baseUrl = BaseUrlResolver.GetBaseUrl(context);
         var statusInfo = OgcProcessesConversionHelpers.ToOgcStatusInfo(
             job, ResolveOgcProcessId(job), baseUrl);

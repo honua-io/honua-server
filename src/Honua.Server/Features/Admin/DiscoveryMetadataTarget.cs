@@ -49,14 +49,40 @@ internal sealed record DiscoveryMetadataTarget(
             Impact(snapshot, snapshot.Graph.Publications.Where(publication => serviceIds.Contains(publication.ServiceId)))));
     }
 
-    public MetadataV2Graph Apply(MetadataV2Graph graph, DiscoveryMetadataUpdateRequest request) => graph with
+    public MetadataV2Graph Apply(MetadataV2Graph graph, DiscoveryMetadataUpdateRequest request, DateTimeOffset editedAt) => graph with
     {
         Resources = graph.Resources.Select(resource => ResourceIds.Contains(resource.Metadata.Id)
-            ? resource with { Metadata = ApplyFields(resource.Metadata, request) } : resource).ToArray(),
+            ? resource with { Metadata = ApplyFields(resource.Metadata, request) with { UpdatedAt = editedAt } } : resource).ToArray(),
         Services = graph.Services.Select(service => ServiceIds.Contains(service.Metadata.Id)
-            ? service with { Metadata = ApplyFields(service.Metadata, request) } : service).ToArray(),
+            ? service with { Metadata = ApplyFields(service.Metadata, request) with { UpdatedAt = editedAt } } : service).ToArray(),
+        Publications = FollowDatasetTitles(graph, request, editedAt),
         Revision = graph.Revision + 1
     };
+
+    // A publication still carrying its dataset's title, or the dataset name publish gave it, has no title of its
+    // own, so it follows the dataset's new title; a publication titled differently keeps its own.
+    private MetadataV2Layer[] FollowDatasetTitles(MetadataV2Graph graph, DiscoveryMetadataUpdateRequest request,
+        DateTimeOffset editedAt)
+    {
+        if (!request.TitleSpecified)
+        {
+            return graph.Publications.ToArray();
+        }
+
+        var datasets = graph.Resources
+            .Where(resource => ResourceIds.Contains(resource.Metadata.Id))
+            .DistinctBy(resource => resource.Metadata.Id, StringComparer.Ordinal)
+            .ToDictionary(resource => resource.Metadata.Id, resource => resource.Metadata, StringComparer.Ordinal);
+        return graph.Publications.Select(publication =>
+            datasets.TryGetValue(publication.ResourceId, out var dataset) && CarriesDatasetTitle(publication.Metadata, dataset)
+                ? publication with { Metadata = publication.Metadata with { Title = request.Title, UpdatedAt = editedAt } }
+                : publication).ToArray();
+    }
+
+    private static bool CarriesDatasetTitle(MetadataV2ObjectMetadata publication, MetadataV2ObjectMetadata dataset)
+        => NormalizeText(publication.Title) is { } title &&
+           (string.Equals(title, NormalizeText(dataset.Title), StringComparison.Ordinal) ||
+            string.Equals(title, NormalizeText(dataset.Name), StringComparison.Ordinal));
 
     public static MetadataV2ObjectMetadata ToNormalizedGovernanceCandidate(DiscoveryMetadataUpdateRequest request) => new()
     {
@@ -84,9 +110,9 @@ internal sealed record DiscoveryMetadataTarget(
     private static MetadataV2ObjectMetadata ApplyFields(MetadataV2ObjectMetadata metadata,
         DiscoveryMetadataUpdateRequest request) => metadata with
         {
-            Title = request.Title,
-            Description = request.Description,
-            Keywords = request.Keywords,
+            Title = request.TitleSpecified ? request.Title : metadata.Title,
+            Description = request.DescriptionSpecified ? request.Description : metadata.Description,
+            Keywords = request.KeywordsSpecified ? request.Keywords ?? [] : metadata.Keywords,
             License = request.License is null ? metadata.License : NormalizeLicense(request.License),
             Attribution = request.Attribution is null ? metadata.Attribution : NormalizeText(request.Attribution),
             Publisher = request.Publisher is null ? metadata.Publisher : NormalizeText(request.Publisher),

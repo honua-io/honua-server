@@ -332,6 +332,8 @@ internal sealed partial class FeatureServerEditsHandler(
             // with that snapshot's token. After a confirmed precondition failure with nothing
             // committed, re-read, merge and validate again. Never retry an ambiguous commit or a
             // caller-supplied precondition, and never replay a request that also adds or deletes.
+            // Inside a caller's shared transaction the rows written before a failed row stay staged,
+            // so only a single-row update is replayed there.
             // Collaborative-editing lock enforcement. A lease handed out by
             // /collaboration/feature-locks is binding on this write path: an update or
             // delete of a feature another editor currently holds is rejected with the
@@ -346,7 +348,8 @@ internal sealed partial class FeatureServerEditsHandler(
             var updatesOnly = request.Adds is not { Length: > 0 } && request.Deletes is not { Length: > 0 };
             var guardUpdateSnapshot = guardableUpdates &&
                 ((updatesOnly && request.Updates!.Length == 1) || UpdatesReadStoredFields(resource));
-            var retryStaleUpdate = guardUpdateSnapshot && updatesOnly;
+            var retryStaleUpdate = guardUpdateSnapshot && updatesOnly &&
+                (ambientTransaction is null || request.Updates!.Length == 1);
             EditOperationContext editContext;
             FeatureEditResult editResult;
             for (var attempt = 0; ; attempt++)

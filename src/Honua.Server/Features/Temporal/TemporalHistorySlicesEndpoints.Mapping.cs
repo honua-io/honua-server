@@ -87,7 +87,8 @@ internal static partial class TemporalHistorySlicesEndpoints
             ServiceId = handle.ServiceId,
             LayerId = handle.LayerId,
             TargetCheckpoint = ToResponse(handle.TargetCheckpoint),
-            Status = handle.Status
+            Status = handle.Status,
+            StatusUrl = "/api/v1/admin/operations/" + Uri.EscapeDataString(handle.JobId)
         };
 
     private static TemporalCheckpointResponse ToResponse(ResolvedTemporalCheckpoint checkpoint)

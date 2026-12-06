@@ -2,16 +2,14 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Infrastructure.Authentication.ClientCertificates;
-using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Honua.Server.Features.Infrastructure.Configuration;
 
-internal sealed partial class ConfiguredClientCertificateTrustBootstrap(
-    PostgresConfigurationDocuments documents, ClientCertificateAuthenticationOptions? options, ILogger? logger)
+internal sealed class ConfiguredClientCertificateTrustBootstrap(
+    PostgresConfigurationDocuments documents, ClientCertificateAuthenticationOptions? options)
 {
     private const string ManifestKey = "CONFIGURED";
     private const int MaximumAttempts = 16;
-    private readonly ILogger _logger = logger ?? NullLogger.Instance;
     private static readonly ConfigurationCollection<ClientCertificateTrustProfile> _profiles =
         new("client-certificate-trust", SharedConfigurationJsonContext.Default.ClientCertificateTrustProfile);
     private static readonly ConfigurationCollection<ConfiguredTrustManifest> _manifests =
@@ -25,22 +23,8 @@ internal sealed partial class ConfiguredClientCertificateTrustBootstrap(
             var profiles = await documents.ReadAsync(_profiles, token).ConfigureAwait(false);
             var manifests = await documents.ReadAsync(_manifests, token).ConfigureAwait(false);
             if (profiles.Generation != manifests.Generation) { continue; }
-            if (manifests.UnreadableKeys.Contains(ManifestKey, StringComparer.Ordinal))
-            {
-                ConfiguredManifestUnreadable(_logger);
-                return false;
-            }
             var previous = manifests.Documents.FirstOrDefault(document => document.Key == ManifestKey);
             if (options.TrustProfilesRevision <= (previous?.Value.Revision ?? 0)) { return true; }
-            // Preserve ownership until every affected profile can be reconciled atomically.
-            var unreadable = profiles.UnreadableKeys.FirstOrDefault(key =>
-                options.TrustProfiles.Any(profile => string.Equals(profile.ProfileId, key, StringComparison.OrdinalIgnoreCase))
-                || previous?.Value.Profiles.ContainsKey(key) == true);
-            if (unreadable is not null)
-            {
-                ConfiguredProfileUnreadable(_logger, unreadable);
-                return false;
-            }
             var changes = BuildChanges(profiles, previous);
             if (await documents.WriteBatchAsync(profiles.Generation, changes, token).ConfigureAwait(false)) { return true; }
         }
@@ -80,10 +64,4 @@ internal sealed partial class ConfiguredClientCertificateTrustBootstrap(
                 new(key, current.Revision, profile with { Enabled = false, Revision = profile.Revision + 1 })));
         }
     }
-
-    [LoggerMessage(Level = LogLevel.Error, Message = "The configured client-certificate trust manifest is unreadable; configuration reconciliation requires its repair.")]
-    private static partial void ConfiguredManifestUnreadable(ILogger logger);
-
-    [LoggerMessage(Level = LogLevel.Error, Message = "Configured client-certificate trust profile {ProfileId} has an unreadable stored copy; it is not trusted until repaired.")]
-    private static partial void ConfiguredProfileUnreadable(ILogger logger, string profileId);
 }

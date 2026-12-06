@@ -4,7 +4,6 @@
 using System.Security.Cryptography;
 using Honua.Core.Features.Licensing.Domain;
 using Honua.TestKit.Helpers;
-using Org.BouncyCastle.Crypto.Parameters;
 
 namespace Honua.LoadTests;
 
@@ -12,7 +11,7 @@ internal static class CapacitySoakLicense
 {
     internal static string WriteLicenseAndReturnTrustedKey(string path)
     {
-        var seed = RandomNumberGenerator.GetBytes(Ed25519PrivateKeyParameters.KeySize);
+        var seed = RandomNumberGenerator.GetBytes(32);
         try
         {
             var license = LicenseTestSupport.CreateSignedLicenseWithOptions(

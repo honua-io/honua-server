@@ -12,6 +12,8 @@ using System.Text;
 using FluentAssertions;
 using Honua.Ai.Protocols.Mcp.Tools;
 using Honua.Ai.Protocols.Mcp;
+using Honua.Tests.Signing;
+using Honua.Ai.Signing;
 using Honua.Ai.StudioAiProxy.Abstractions;
 using Honua.Ai.StudioAiProxy.Domain;
 using Honua.Ai.StudioAiProxy;
@@ -38,8 +40,6 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
-using Org.BouncyCastle.Crypto.Parameters;
-using Org.BouncyCastle.Crypto.Signers;
 using Xunit.Abstractions;
 using LegacyExecutor = Honua.Core.Features.ControlPlane.Abstractions.IOperationExecutor;
 
@@ -55,8 +55,7 @@ public sealed class ProposalEvidenceSecurityJourneyTests(ITestOutputHelper outpu
     private const string Candidate = "candidate-a";
     private const string Provider = "proposal-evidence-deterministic";
     private const string SigningKeyId = "proposal-evidence-key-1";
-    private const string SigningReference = "test-secret://proposal-evidence-signing-seed";
-    private static readonly byte[] SigningSeed = Enumerable.Range(1, 32).Select(value => (byte)value).ToArray();
+    private static readonly LocalMlDsaSigningKey SigningKey = new();
     private static readonly JsonSerializerOptions WebJson = new(JsonSerializerDefaults.Web);
 
     private readonly MutableTimeProvider _clock = new(new DateTimeOffset(2026, 9, 2, 19, 45, 0, TimeSpan.Zero));
@@ -744,11 +743,7 @@ public sealed class ProposalEvidenceSecurityJourneyTests(ITestOutputHelper outpu
             selection.Provenance.TranscriptDigest,
             "the canonical consumer must verify the transcript digest before dispatch");
 
-        var privateKey = new Ed25519PrivateKeyParameters(SigningSeed, 0);
-        var verifier = new Ed25519Signer();
-        verifier.Init(false, privateKey.GeneratePublicKey());
-        verifier.BlockUpdate(transcript, 0, transcript.Length);
-        verifier.VerifySignature(Convert.FromBase64String(selection.Provenance.Signature)).Should().BeTrue(
+        LocalMlDsaSigningKey.Verify(SigningKey.PublicKey, transcript, Convert.FromBase64String(selection.Provenance.Signature)).Should().BeTrue(
             "the canonical consumer must verify the proxy signature before dispatch");
         return selection;
     }
@@ -1023,7 +1018,7 @@ public sealed class ProposalEvidenceSecurityJourneyTests(ITestOutputHelper outpu
                 [$"StudioAiProxy:Providers:{Provider}:ApiKey"] = "test-key",
                 [$"StudioAiProxy:Providers:{Provider}:SupportsTools"] = "true",
                 ["StudioAiProxy:TranscriptSigning:KeyId"] = SigningKeyId,
-                ["StudioAiProxy:TranscriptSigning:PrivateKeyReference"] = SigningReference,
+                ["StudioAiProxy:TranscriptSigning:KeyArn"] = LocalMlDsaSigningKey.KeyArn,
                 ["StudioAiProxy:TranscriptSigning:LifetimeSeconds"] = "30",
             }));
     }
@@ -1038,8 +1033,8 @@ public sealed class ProposalEvidenceSecurityJourneyTests(ITestOutputHelper outpu
 
         services.RemoveAll<TimeProvider>();
         services.AddSingleton<TimeProvider>(_clock);
-        services.RemoveAll<ISecretProvider>();
-        services.AddSingleton<ISecretProvider>(new SigningSecretProvider(SigningReference, SigningSeed));
+        services.RemoveAll<IManagedMlDsaSigningKey>();
+        services.AddSingleton<IManagedMlDsaSigningKey>(SigningKey);
         services.RemoveAll<IStudioAiProxyAdapter>();
         services.AddSingleton<IStudioAiProxyAdapter>(_adapter);
 
@@ -1181,23 +1176,6 @@ public sealed class ProposalEvidenceSecurityJourneyTests(ITestOutputHelper outpu
             string? actionDiscriminator,
             HonuaEdition edition)
             => Resolve(operationClass, edition);
-    }
-
-    private sealed class SigningSecretProvider(string reference, byte[] seed) : ISecretProvider
-    {
-        public string ProviderName => "proposal-evidence-test-secret";
-        public Task<string?> GetSecretAsync(string secretKey, CancellationToken cancellationToken = default)
-            => Task.FromResult<string?>(secretKey == reference ? Convert.ToBase64String(seed) : null);
-        public Task<string?> GetSecretOrDefaultAsync(
-            string secretKey,
-            string? defaultValue = null,
-            CancellationToken cancellationToken = default)
-            => Task.FromResult(secretKey == reference ? Convert.ToBase64String(seed) : defaultValue);
-        public bool CanProvideSecret(string secretKey) => secretKey == reference;
-        public Task<bool> CanResolveSecretAsync(string secretKey, CancellationToken cancellationToken = default)
-            => Task.FromResult(secretKey == reference);
-        public string[] GetSupportedProviders() => ["test-secret"];
-        public bool IsSecretReference(string? value) => value == reference;
     }
 
     private sealed class MutableTimeProvider(DateTimeOffset initial) : TimeProvider

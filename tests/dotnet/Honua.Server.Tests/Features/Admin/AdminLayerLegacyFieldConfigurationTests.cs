@@ -322,8 +322,8 @@ public sealed class AdminLayerLegacyFieldConfigurationTests
                     ? field
                     : field with
                     {
-                        Alias = update.Alias,
-                        Domain = update.Domain,
+                        Alias = update.KeepsAlias ? field.Alias : update.Alias,
+                        Domain = update.KeepsDomain ? field.Domain : update.Domain,
                         Hidden = update.Hidden ?? field.Hidden,
                     };
             }).ToArray();

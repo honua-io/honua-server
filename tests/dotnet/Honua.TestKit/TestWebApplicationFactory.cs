@@ -28,6 +28,7 @@ using Honua.Core.Queries.Filters;
 using Honua.TestKit.Infrastructure;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -39,29 +40,59 @@ public sealed class TestWebApplicationFactory : WebApplicationFactory<Program>
 {
     private const string StableTestGeocodingBaseUrl = "https://8.8.8.8/nominatim";
     private readonly string _environmentName;
+    private readonly Action<IWebHostBuilder>? _configure;
+    private readonly IReadOnlyDictionary<string, string?>? _bootstrapSettings;
 
     public TestWebApplicationFactory()
         : this("Test")
     {
     }
 
-    private TestWebApplicationFactory(string environmentName)
+    private TestWebApplicationFactory(string environmentName, IReadOnlyDictionary<string, string?>? bootstrapSettings = null,
+        Action<IWebHostBuilder>? configure = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(environmentName);
         _environmentName = environmentName;
+        _bootstrapSettings = bootstrapSettings;
+        _configure = configure;
     }
 
-    public static TestWebApplicationFactory CreateForEnvironment(string environmentName)
-        => new(environmentName);
+    public static TestWebApplicationFactory CreateForEnvironment(string environmentName, Action<IWebHostBuilder>? configure = null)
+        => new(environmentName, configure: configure);
+
+    internal static TestWebApplicationFactory CreateWithInProcessTestKeyCustody(string connectionString,
+        Action<IWebHostBuilder>? configure = null, string environmentName = "Production")
+        => new(environmentName, new Dictionary<string, string?>(ManagedKeyCustodyFixtureExtensions.BootstrapSettings)
+        {
+            ["ConnectionStrings:DefaultConnection"] = connectionString,
+            ["ConnectionStrings:honua"] = connectionString,
+            ["HONUA_SKIP_MIGRATIONS"] = "true",
+        }, configure);
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
-        => ConfigureForTests(builder, _environmentName);
+    {
+        ConfigureForTests(builder, _environmentName);
+        if (_bootstrapSettings is not null)
+        {
+            builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(_bootstrapSettings));
+            builder.ConfigureTestServices(ManagedKeyCustodyFixtureExtensions.ConfigureServices);
+        }
+
+        _configure?.Invoke(builder);
+    }
 
     protected override IHost CreateHost(IHostBuilder builder)
-        => ConfiguredWebApplicationFactory.StartInEnvironment(
+    {
+        if (_bootstrapSettings is not null)
+        {
+            builder.ConfigureHostConfiguration(configuration => configuration.AddInMemoryCollection(_bootstrapSettings));
+        }
+
+        return ConfiguredWebApplicationFactory.StartInEnvironment(
             () => base.CreateHost(builder),
             _environmentName,
             enableTestSchemaHeaders: string.Equals(_environmentName, "Test", StringComparison.OrdinalIgnoreCase));
+    }
 
     internal static void ConfigureForTests(IWebHostBuilder builder)
         => ConfigureForTests(builder, "Test");
@@ -126,9 +157,8 @@ public sealed class TestWebApplicationFactory : WebApplicationFactory<Program>
         });
         builder.ConfigureAppConfiguration((context, configBuilder) =>
         {
-            // "honua-test-storage" is a fixed literal, so this combine can't drop the
-            // temp path.
-            var attachmentsPath = Path.Join(Path.GetTempPath(), "honua-test-storage");
+            // Outside the temp directory, because a Production-environment host refuses local storage there.
+            var attachmentsPath = Path.Join(AppContext.BaseDirectory, "honua-test-storage");
             configBuilder.AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["Alerts:Enabled"] = "false",
@@ -138,6 +168,7 @@ public sealed class TestWebApplicationFactory : WebApplicationFactory<Program>
                 ["Geocoding:Nominatim:BaseUrl"] = StableTestGeocodingBaseUrl,
                 ["Geocoding:Providers:Nominatim:BaseUrl"] = StableTestGeocodingBaseUrl,
                 ["HONUA_SKIP_MIGRATIONS"] = "true",
+                ["Database:StartupResilience:DatabaseStartingWait"] = "00:00:00",
                 ["HONUA_SERVE_API_DOCS"] = "true",
                 // Non-Test environments (e.g. Development/Production startup tests) run the production
                 // Postgres data source factory whose default MinConnectionPoolSize=20 would pre-warm
@@ -232,10 +263,10 @@ public sealed class TestWebApplicationFactory : WebApplicationFactory<Program>
 
     private sealed class NullConnectionEncryptionService : IConnectionEncryptionService
     {
-        public Task<byte[]> EncryptConnectionStringAsync(string connectionString)
+        public Task<byte[]> EncryptConnectionStringAsync(Guid connectionId, string connectionString)
             => Task.FromResult(Encoding.UTF8.GetBytes(connectionString ?? string.Empty));
 
-        public Task<string> DecryptConnectionStringAsync(byte[] encryptedData, int keyVersion)
+        public Task<string> DecryptConnectionStringAsync(Guid connectionId, byte[] encryptedData, int keyVersion)
             => Task.FromResult(Encoding.UTF8.GetString(encryptedData ?? Array.Empty<byte>()));
 
         public Task<int> GetCurrentKeyVersionAsync() => Task.FromResult(1);

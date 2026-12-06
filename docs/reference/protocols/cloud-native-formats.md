@@ -42,8 +42,10 @@ closed rather than being reprojected. JPEG tiles serve with `format=jpg`: when t
 JPEGTables (TIFF tag 347, GDAL's default `JPEGTABLESMODE=1`), the tables are spliced into each tile so every
 response is a complete JPEG stream. 8-bit chunky grayscale, RGB and YCbCr (GDAL's default for three-band
 JPEG COGs) tiles are supported; other JPEG layouts are not served. DEFLATE, LZW, ZSTD and uncompressed
-chunky unsigned 8/16-bit grayscale or RGB samples serve as lossless PNG (`format=png`, the default), preserving sample depth and nodata transparency. For scientific data, `format=tiff` or `format=cog` preserves unsigned, signed and floating-point samples in a single-tile GeoTIFF with nodata and EPSG:3857 georeferencing. Palettes, separate planes and JPEG conversion from decoded samples are unsupported. The default
-`format=png` does not transcode JPEG. Unsupported grids and output formats return GeoServices error code 404 from the tile fallback (an HTTP 200 error envelope); a successful metadata refresh does not guarantee tile delivery. Workflow detail: [Publish rasters](../../guides/publish/publish-rasters.md).
+chunky unsigned 8-bit grayscale or RGB samples serve as lossless PNG (`format=png`, the default) with nodata transparency. 16-bit samples are display-stretched: each `png`, `jpg` or `webp` tile maps its own valid sample range to 8 bits, with nodata transparent in PNG. For scientific data, `format=tiff` or `format=cog` preserves unsigned, signed and floating-point samples in a single-tile GeoTIFF with nodata and EPSG:3857 georeferencing. Palettes, separate planes and JPEG conversion from decoded samples are unsupported. The default
+`format=png` does not transcode JPEG. When an object store reader is configured, registration reads the COG
+header and refuses a source no tile could serve (non-3857 CRS, off the WebMercatorQuad grid, untiled,
+unsupported codec or JPEG layout, unreadable header) with `422` and the support-matrix code below. Unsupported grids and output formats return GeoServices error code 404 from the tile fallback (an HTTP 200 error envelope); a successful metadata refresh does not guarantee tile delivery. Workflow detail: [Publish rasters](../../guides/publish/publish-rasters.md).
 
 TIFF floating-point predictor 3 is unsupported: prepare floating-point sources with predictor 1.
 Complex or undefined TIFF SampleFormat values and malformed JPEGTables are rejected
@@ -59,9 +61,9 @@ change in cloud storage invalidates the cached IFD and refreshes metadata automa
 
 | Source codec | Predictor | Pixel layout | Supported CRS / TMS | Direct output formats | Unsupported behavior |
 |---|---|---|---|---|---|
-| `NONE`, `DEFLATE`, `LZW`, `ZSTD` | `1` or `2` | Chunky `uint8` / `uint16` 1-band (MinIsBlack/MinIsWhite) or 3-band RGB | `EPSG:3857` (`WebMercatorQuad`, `GoogleMapsCompatible`) | `png`, `jpg`, `webp`, `tiff`/`cog` | `501 Not Implemented` with GDAL promotion hint |
-| `JPEG` (standalone or shared `JPEGTables`) | `1` | Chunky 8-bit 1-band grayscale or 3-band RGB / YCbCr | `EPSG:3857` (`WebMercatorQuad`, `GoogleMapsCompatible`) | `jpg` (zero-transcode pass-through) | `501 Not Implemented` with GDAL promotion hint |
-| Any non-3857 CRS, untiled TIFF, predictor `3`, planar `2`, float/palette display image | — | — | — | Not directly served | `501 Not Implemented` (`application/problem+json`) with promotion hint |
+| `NONE`, `DEFLATE`, `LZW`, `ZSTD` | `1` or `2` | Chunky `uint8` / `uint16` 1-band (MinIsBlack/MinIsWhite) or 3-band RGB | `EPSG:3857` (`WebMercatorQuad`, `GoogleMapsCompatible`) | `png`, `jpg`, `webp`, `tiff`/`cog` | `501 Not Implemented`; GDAL promotion hint when a native worker is registered |
+| `JPEG` (standalone or shared `JPEGTables`) | `1` | Chunky 8-bit 1-band grayscale or 3-band RGB / YCbCr | `EPSG:3857` (`WebMercatorQuad`, `GoogleMapsCompatible`) | `jpg` (zero-transcode pass-through) | `501 Not Implemented`; GDAL promotion hint when a native worker is registered |
+| Any non-3857 CRS, off-grid tiles, untiled TIFF, predictor `3`, planar `2`, float/palette display image | — | — | — | Not directly served | `422` at registration (`COG_UNSUPPORTED_CRS`, `COG_MISALIGNED_GRID`, …), otherwise `501 Not Implemented` (`application/problem+json`); GDAL promotion hint only when a native worker is registered |
 
 Imported rasters can be deleted (`DELETE /api/v1/admin/import/raster/{rasterId}`) and have their descriptive metadata updated (`PATCH /api/v1/admin/import/raster/{rasterId}` — `name`/`description`/`acquisitionDate`); cloud-registered COGs use `DELETE /api/v1/admin/cloud-rasters/{id}`. These admin operations are the canonical equivalents of GeoServices REST ImageServer's `deleteRasters`/`updateRaster` — see the [ImageServer admin-op mapping](../compatibility/imageserver-admin-mapping.md).
 

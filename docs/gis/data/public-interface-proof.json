@@ -3289,7 +3289,7 @@
       "proofs": [
         {
           "proofClass": "route-coverage",
-          "proofMechanism": "Preview lifecycle evidence: EndpointRegistry coverage plus endpoint integration tests for the OGC API - EDR surface. Functional query gaps are explicitly deferred to release/2026.2.",
+          "proofMechanism": "Preview lifecycle evidence: EndpointRegistry coverage plus endpoint integration tests for the OGC API - EDR surface. Functional query gaps are explicitly deferred to release/2027.1.",
           "executionLane": "ci:test-all+architecture",
           "evidenceLocations": [
             "src/Honua.Server/EndpointRegistry.cs",
@@ -3302,7 +3302,7 @@
         },
         {
           "proofClass": "scenario-depth",
-          "proofMechanism": "Preview lifecycle evidence: EDR position and cube integration coverage remains available for the Preview surface; CRS, coordinate, and temporal-selection corrections are explicitly deferred to release/2026.2.",
+          "proofMechanism": "Preview lifecycle evidence: EDR position and cube integration coverage remains available for the Preview surface; CRS, coordinate, and temporal-selection corrections are explicitly deferred to release/2027.1.",
           "executionLane": "ci:test-all",
           "evidenceLocations": [
             "tests/dotnet/Honua.Protocols.OgcApi.Tests/Source/Edr/EdrEndpointsTests.cs"

@@ -427,12 +427,19 @@ internal static class LayerPublishingEndpoints
             return TypedResults.BadRequest(ApiResponse<object>.Failure($"Validation failed: {errors}"));
         }
 
+        if (!TryParseStorageMode(request.StorageMode, out var storageMode))
+        {
+            return TypedResults.BadRequest(ApiResponse<object>.Failure(
+                "Validation failed: storageMode must be 'source' or 'managed'."));
+        }
+
         try
         {
             var connectionId = await ResolveConnectionIdAsync(id, context).ConfigureAwait(false);
             var connectionString = await resolver.ResolveConnectionStringAsync(connectionId, context.RequestAborted);
             var validationRequest = new TablePublishValidationRequest
             {
+                ManagedStore = storageMode == LayerStorageMode.Managed,
                 Schema = request.Schema,
                 Table = request.Table,
                 LayerName = request.LayerName,

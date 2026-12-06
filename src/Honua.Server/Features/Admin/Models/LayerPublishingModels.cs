@@ -172,6 +172,10 @@ public sealed class ValidateTablePublishRequest
     // Previews the field types a publish with ExactTypes would use.
     public bool ExactTypes { get; init; }
 
+    // The storage the layer will be published with; the checks describe the outcome for that storage.
+    [StringLength(16)]
+    public string? StorageMode { get; init; }
+
     public IReadOnlyList<string> Fields { get; init; } = Array.Empty<string>();
 }
 

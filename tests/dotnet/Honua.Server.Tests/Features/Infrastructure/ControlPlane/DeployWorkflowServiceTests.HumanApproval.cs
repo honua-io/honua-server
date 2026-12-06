@@ -3,6 +3,7 @@
 
 using FluentAssertions;
 using Honua.ControlPlane;
+using Honua.Core.Features.AuditLog.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.TestKit.Attributes;
 
@@ -108,6 +109,39 @@ public sealed partial class DeployWorkflowServiceTests
         await submit.Should().ThrowAsync<SecondApproverRequiredException>();
         backend.StartCount.Should().Be(0);
         host.AuditLog.ShouldHaveRecordedDenial(operation.OperationId, "second_approver_required");
+    }
+
+    [UnitTest]
+    public async Task SubmitAsync_ApproverWithoutActorIdentity_AuditsRefusal()
+    {
+        using var host = new OperationHumanApprovalTestHost();
+        var store = new TestWorkflowOperationStore();
+        var backend = new ImmediateDeployBackend();
+        var operation = CreateOperationRecord(WorkflowOperationStatus.AwaitingApproval);
+        operation = operation with { Deploy = operation.Deploy! with { RequiresApproval = true } };
+        await store.TryCreateAsync(operation);
+
+        var submit = () => CreateService(store, backend, humanApprovalAuthority: host.Authority)
+            .SubmitAsync(operation.OperationId, null, "Reviewed");
+
+        await submit.Should().ThrowAsync<HumanApprovalRequiredException>();
+        backend.StartCount.Should().Be(0);
+        host.AuditLog.ShouldHaveRecordedDenial(operation.OperationId, "actor_identity_missing")
+            .Actor.Should().Be(AuditEvent.AnonymousActor);
+    }
+
+    [UnitTest]
+    public async Task VerifyDeployAsync_OperationNotAwaitingApproval_AuditsRefusal()
+    {
+        using var host = new OperationHumanApprovalTestHost();
+        var human = await host.CreateHumanAsync();
+        var operation = CreateOperationRecord(WorkflowOperationStatus.Succeeded);
+
+        var verify = () => host.Authority.VerifyDeployAsync(
+            operation, "submit", OperationHumanApprovalTestHost.Approval(human), default);
+
+        await verify.Should().ThrowAsync<HumanApprovalRequiredException>();
+        host.AuditLog.ShouldHaveRecordedDenial(operation.OperationId, "not_awaiting_approval");
     }
 
     [UnitTest]

@@ -13,18 +13,74 @@ internal sealed partial class PostgreSqlLayerPublishingService
 {
     // The source layers a refresh read from one database. Storage layer ids are numbered per database, so
     // a binding is theirs only when it names the refresh's connection or, for a refresh of the server's own
-    // database, when it has no connection or reads the same table.
-    internal sealed record RefreshedSource(Guid? ConnectionId, IReadOnlyList<RefreshedSourceLayer> Layers);
+    // database, when it has no connection or reads the same table through a connection to that database.
+    internal sealed record RefreshedSource(Guid? ConnectionId, IReadOnlyList<RefreshedSourceLayer> Layers)
+    {
+        public IReadOnlySet<Guid> ConnectionsToServerDatabase { get; init; } = new HashSet<Guid>();
+    }
 
     internal sealed record RefreshedSourceLayer(int LayerId, string Schema, string Table);
 
     private sealed record SourceRefresh(string ConnectionString, IReadOnlyList<MaterializeRefreshMetadata> Layers, Guid? ConnectionId)
     {
+        public IReadOnlySet<Guid> ConnectionsToServerDatabase { get; init; } = new HashSet<Guid>();
+
         public int[] SourceLayerIds => [.. Layers.Where(static layer => !layer.IsManagedStore).Select(static layer => layer.LayerId)];
 
-        public RefreshedSource Source => new(
-            ConnectionId, [.. Layers.Select(static layer => new RefreshedSourceLayer(layer.LayerId, layer.Schema, layer.Table))]);
+        public RefreshedSource Source => SourceOf(Layers);
+
+        public RefreshedSource SourceOf(IEnumerable<MaterializeRefreshMetadata> layers) => new(
+            ConnectionId, [.. layers.Select(static layer => new RefreshedSourceLayer(layer.LayerId, layer.Schema, layer.Table))])
+        {
+            ConnectionsToServerDatabase = ConnectionsToServerDatabase,
+        };
     }
+
+    private async Task<SourceRefresh> DescribeSourceRefreshAsync(SourceRefresh refresh, CancellationToken cancellationToken)
+        => refresh.ConnectionId is null
+            ? refresh with
+            {
+                ConnectionsToServerDatabase = await ReadConnectionsToSameDatabaseAsync(refresh.ConnectionString, cancellationToken)
+                    .ConfigureAwait(false),
+            }
+            : refresh;
+
+    // Registered connections whose host, port and database are the ones this connection string reaches once opened.
+    private static async Task<IReadOnlySet<Guid>> ReadConnectionsToSameDatabaseAsync(
+        string connectionString, CancellationToken cancellationToken)
+    {
+        await using var connection = new NpgsqlConnection(connectionString);
+        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+        var reached = new RegisteredDatabase(connection.Host ?? string.Empty, connection.Port, connection.Database);
+        await using var command = new NpgsqlCommand(
+            $"SELECT connection_id, host, port, database_name FROM {PostgresSchemaConfiguration.DefaultMetadataSchema}.data_connections",
+            connection);
+        var matches = new HashSet<Guid>();
+        try
+        {
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                if (ReachesSameDatabase(reached, new RegisteredDatabase(reader.GetString(1), reader.GetInt32(2), reader.GetString(3))))
+                {
+                    matches.Add(reader.GetGuid(0));
+                }
+            }
+        }
+        catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UndefinedTable)
+        {
+            return matches;
+        }
+
+        return matches;
+    }
+
+    internal sealed record RegisteredDatabase(string Host, int Port, string Database);
+
+    internal static bool ReachesSameDatabase(RegisteredDatabase reached, RegisteredDatabase registered)
+        => string.Equals(reached.Host, registered.Host, StringComparison.OrdinalIgnoreCase)
+           && reached.Port == registered.Port
+           && string.Equals(reached.Database, registered.Database, StringComparison.Ordinal);
 
     private sealed record LayerFieldsChange(
         SourceRefresh Refresh,
@@ -84,7 +140,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
             .Where(binding => binding.StorageLayerId is { } layerId
                 && layerIds.Contains(layerId)
                 && layers.TryGetValue(layerId, out var layer)
-                && BindingReadsRefreshedSource(binding, layer, source.ConnectionId))
+                && BindingReadsRefreshedSource(binding, layer, source))
             .GroupBy(binding => binding.ResourceId, StringComparer.Ordinal)
             .ToDictionary(group => group.Key, group => group.First().StorageLayerId!.Value, StringComparer.Ordinal);
     }
@@ -98,10 +154,12 @@ internal sealed partial class PostgreSqlLayerPublishingService
         return graph.Resources.FirstOrDefault(resource => string.Equals(resource.Metadata.Id, resourceId, StringComparison.Ordinal));
     }
 
-    private static bool BindingReadsRefreshedSource(MetadataV2StorageBinding binding, RefreshedSourceLayer layer, Guid? connectionId)
-        => connectionId is not null
-            ? BindingMatchesStorageScope(binding, new LayerStorageScope(connectionId))
+    private static bool BindingReadsRefreshedSource(MetadataV2StorageBinding binding, RefreshedSourceLayer layer, RefreshedSource source)
+        => source.ConnectionId is not null
+            ? BindingMatchesStorageScope(binding, new LayerStorageScope(source.ConnectionId))
             : binding.ConnectionId is null
-              || string.Equals(binding.Locator, $"{layer.Schema}.{layer.Table}", StringComparison.Ordinal)
-              || string.Equals(binding.Locator, layer.Table, StringComparison.Ordinal);
+              || (Guid.TryParse(binding.ConnectionId, out var bindingConnection)
+                  && source.ConnectionsToServerDatabase.Contains(bindingConnection)
+                  && (string.Equals(binding.Locator, $"{layer.Schema}.{layer.Table}", StringComparison.Ordinal)
+                      || string.Equals(binding.Locator, layer.Table, StringComparison.Ordinal)));
 }

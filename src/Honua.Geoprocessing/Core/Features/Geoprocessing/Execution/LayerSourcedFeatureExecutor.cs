@@ -613,9 +613,12 @@ internal abstract partial class LayerSourcedFeatureExecutor : IProcessExecutor
         NtsGeometry? geometry = null;
         if (!string.IsNullOrWhiteSpace(sourceFeature.GeometryGeoJson))
         {
+            var geometryReader = sourceFeature.Srid is > 0 and var sourceSrid && sourceSrid != reader.Srid
+                ? GeoJsonArtifactCodec.CreateReader(sourceSrid)
+                : reader;
             try
             {
-                geometry = reader.Read<NtsGeometry>(sourceFeature.GeometryGeoJson);
+                geometry = geometryReader.Read<NtsGeometry>(sourceFeature.GeometryGeoJson);
             }
             catch (Exception ex) when (ex is System.Text.Json.JsonException or ArgumentException or FormatException)
             {

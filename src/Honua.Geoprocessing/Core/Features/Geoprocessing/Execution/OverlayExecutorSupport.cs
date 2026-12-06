@@ -177,8 +177,13 @@ internal static class OverlayExecutorSupport
 
         foreach (var name in other.Attributes.GetNames())
         {
-            var key = target.Exists(name) ? prefix + name : name;
-            Upsert(target, key, other.Attributes.GetOptionalValue(name));
+            var key = name;
+            while (target.Exists(key))
+            {
+                key = prefix + key;
+            }
+
+            target.Add(key, other.Attributes.GetOptionalValue(name));
         }
     }
 

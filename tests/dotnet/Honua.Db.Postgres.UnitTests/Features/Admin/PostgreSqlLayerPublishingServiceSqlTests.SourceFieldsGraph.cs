@@ -37,10 +37,41 @@ public sealed partial class PostgreSqlLayerPublishingServiceSqlTests
     {
         var selected = PostgreSqlLayerPublishingService.SelectChangedResources(
             _twoDatabasesSharingLayerId,
-            new(null, [new(7, "data", "parcels")]),
+            new(null, [new(7, "data", "parcels")]) { ConnectionsToServerDatabase = new HashSet<Guid> { _refreshedConnection, _otherConnection } },
             new HashSet<int> { 7 });
 
         selected.Keys.Should().Equal("resource-appended");
+    }
+
+    [UnitTest]
+    public void SelectChangedResources_RefreshOfTheServerDatabase_IgnoresSameNamedTableThroughAConnectionToAnotherDatabase()
+    {
+        var graph = new MetadataV2Graph
+        {
+            StorageBindings =
+            [
+                SharedIdBinding("server", _refreshedConnection, "data.parcels"),
+                SharedIdBinding("elsewhere", _otherConnection, "data.parcels"),
+            ]
+        };
+
+        var selected = PostgreSqlLayerPublishingService.SelectChangedResources(
+            graph,
+            new(null, [new(7, "data", "parcels")]) { ConnectionsToServerDatabase = new HashSet<Guid> { _refreshedConnection } },
+            new HashSet<int> { 7 });
+
+        selected.Keys.Should().Equal("resource-server");
+    }
+
+    [UnitTest]
+    public void ReachesSameDatabase_ComparesHostPortAndDatabase()
+    {
+        var server = new PostgreSqlLayerPublishingService.RegisteredDatabase("db.internal", 5432, "honua");
+
+        PostgreSqlLayerPublishingService.ReachesSameDatabase(server, new("DB.internal", 5432, "honua")).Should().BeTrue();
+        PostgreSqlLayerPublishingService.ReachesSameDatabase(server, new("db.internal", 5432, "customer")).Should().BeFalse();
+        PostgreSqlLayerPublishingService.ReachesSameDatabase(server, new("db.internal", 5433, "honua")).Should().BeFalse();
+        PostgreSqlLayerPublishingService.ReachesSameDatabase(server, new("other.internal", 5432, "honua")).Should().BeFalse();
     }
 
     private static MetadataV2StorageBinding SharedIdBinding(string name, Guid connectionId, string locator) => new()

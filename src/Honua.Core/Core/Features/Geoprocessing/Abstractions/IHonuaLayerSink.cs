@@ -40,6 +40,24 @@ public sealed class HonuaLayerSinkRejectedException : Exception
     }
 }
 
+// The destination is one the sink never writes: a server-owned table or a reserved schema.
+public sealed class HonuaLayerSinkTargetRefusedException : Exception
+{
+    public HonuaLayerSinkTargetRefusedException()
+    {
+    }
+
+    public HonuaLayerSinkTargetRefusedException(string message)
+        : base(message)
+    {
+    }
+
+    public HonuaLayerSinkTargetRefusedException(string message, Exception innerException)
+        : base(message, innerException)
+    {
+    }
+}
+
 public sealed record HonuaLayerSinkOutcome(
     long FeaturesWritten,
     string Schema,

@@ -22,6 +22,9 @@ namespace Honua.Geoprocessing.Execution;
 
 internal sealed partial class RemoteSourceExecutor : IProcessExecutor
 {
+    private const int Wgs84Srid = 4326;
+    private const int UnknownSrid = 0;
+
     private readonly string _processId;
     private readonly IReadOnlySet<string> _processIds;
     private readonly IServiceScopeFactory _serviceScopeFactory;
@@ -126,7 +129,7 @@ internal sealed partial class RemoteSourceExecutor : IProcessExecutor
         cancellationToken.ThrowIfCancellationRequested();
         await context.ReportProgressAsync(20, $"Streaming features from {_processId}", cancellationToken).ConfigureAwait(false);
 
-        var geoJsonReader = GeoJsonArtifactCodec.CreateReader();
+        var geoJsonReader = GeoJsonArtifactCodec.CreateReader(DefaultCoordinateSrid());
         var features = new List<IFeature>();
         var maxBytes = _options.CurrentValue.MaxArtifactBytes;
 
@@ -198,6 +201,10 @@ internal sealed partial class RemoteSourceExecutor : IProcessExecutor
 
         return JobExecutionResult.Succeeded();
     }
+
+    // OGC API Features and WFS default to CRS84; a feature from any other source without its own SRID is in an unknown CRS.
+    private int DefaultCoordinateSrid()
+        => _processId is "source.ogc-features" or "source.wfs" ? Wgs84Srid : UnknownSrid;
 
     private IDagFeatureSource? ResolveSource(IServiceProvider services) =>
         services.GetServices<IDagFeatureSource>()

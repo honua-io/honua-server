@@ -60,12 +60,17 @@ public sealed class ProductionWorkerContainerHandoffTests(ITestOutputHelper outp
             UnixFileMode.OtherRead | UnixFileMode.OtherWrite | UnixFileMode.OtherExecute);
 
         var postgres = new PostgresFixture();
-        await postgres.InitializeAsync();
         try
         {
+            await postgres.InitializePrivateDatabaseAsync(nameof(ProductionImage_ExecutesStagesAndReconcilesKilledWorker));
             var (store, queue, logStore) = await JobSubstrate.CreateEmptyAsync(postgres);
+            var networkName = $"honua-worker-cert-{Guid.NewGuid():N}";
+            await using var network = new NetworkBuilder().WithName(networkName).Build();
+            await network.CreateAsync();
+            await using var kms = await TestAwsKmsContainer.StartKeyRingAsync(networkName);
+            await kms.SeedServingKeyRingAsync(postgres);
 
-            await using var worker = BuildWorker(image, postgres.ConnectionString, hostOutputRoot);
+            await using var worker = BuildWorker(image, new WorkerFixture(postgres.ConnectionString, hostOutputRoot, networkName), kms);
             await worker.StartAsync();
             await RecordNativeVersionsAsync(worker);
 
@@ -223,13 +228,19 @@ public sealed class ProductionWorkerContainerHandoffTests(ITestOutputHelper outp
         }
     }
 
-    private static IContainer BuildWorker(string image, string hostConnectionString, string hostOutputRoot)
+    private sealed record WorkerFixture(string ConnectionString, string OutputRoot, string Network);
+
+    private static IContainer BuildWorker(string image, WorkerFixture fixture, TestAwsKmsContainer kms)
         => new ContainerBuilder()
             .WithImage(image)
+            .WithNetwork(fixture.Network)
             .WithExtraHost(DockerHostAlias, "host-gateway")
             .WithEnvironment(
                 "ConnectionStrings__DefaultConnection",
-                ConnectionStringReachableFromContainer(hostConnectionString))
+                ConnectionStringReachableFromContainer(fixture.ConnectionString))
+            .WithEnvironment(kms.Environment)
+            .WithEnvironment("Licensing__Mode", "Disabled")
+            .WithEnvironment("DOTNET_ENVIRONMENT", "Production")
             .WithEnvironment("Geoprocessing__OutputStaging__Enabled", "true")
             .WithEnvironment("Geoprocessing__OutputStaging__Provider", "local")
             .WithEnvironment("Geoprocessing__OutputStaging__StoreReference", "container-certification")
@@ -247,7 +258,7 @@ public sealed class ProductionWorkerContainerHandoffTests(ITestOutputHelper outp
                     BackupIdentity = "qualification-backup",
                     BackupStoreReferences = ["container-certification"],
                 }).ConfigurationDigest)
-            .WithBindMount(hostOutputRoot, ContainerOutputRoot)
+            .WithBindMount(fixture.OutputRoot, ContainerOutputRoot)
             .Build();
 
     private async Task RecordNativeVersionsAsync(IContainer worker)

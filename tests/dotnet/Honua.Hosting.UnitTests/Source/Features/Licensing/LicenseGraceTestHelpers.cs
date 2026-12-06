@@ -31,7 +31,7 @@ internal static class LicenseGraceTestHelpers
     public static FileBackedLicenseService CreateService(LicenseTestServiceSpec spec)
         => new(
             Options.Create(spec.Options),
-            new BouncyCastleEd25519Verifier(),
+            new MlDsaLicenseSignatureVerifier(),
             new LicenseServiceCollaborators
             {
                 Logger = spec.Logger ?? CreateMockLogger(),

@@ -5,14 +5,10 @@ using Honua.Core.Features.ControlPlane.Domain;
 
 namespace Honua.ControlPlane;
 
-// Protects credential-bearing job parameters in the stored execution record, so a database reader
-// or backup holder does not see a live job capability. A host without a protector keeps stored
-// values unchanged, which preserves a protected value it cannot read when it rewrites the record.
 internal interface IExecutionJobSecretProtector
 {
     string Protect(string value);
 
-    // Returns the stored value unchanged when it cannot be read, so no caller sees a usable capability.
     string Unprotect(string stored);
 
     string Seal(string digest);
@@ -21,17 +17,20 @@ internal interface IExecutionJobSecretProtector
     bool VerifySeal(string digest, string seal);
 }
 
-internal sealed class UnprotectedExecutionJobSecrets : IExecutionJobSecretProtector
+// Database-only callers can use records without credentials or submitters.
+internal sealed class MissingExecutionJobProtector : IExecutionJobSecretProtector
 {
-    public static readonly UnprotectedExecutionJobSecrets Instance = new();
+    public static readonly MissingExecutionJobProtector Instance = new();
 
-    public string Protect(string value) => value;
+    public string Protect(string value) => throw MissingProvider();
 
-    public string Unprotect(string stored) => stored;
+    public string Unprotect(string stored) => throw MissingProvider();
 
-    public string Seal(string digest) => digest;
+    public string Seal(string digest) => throw MissingProvider();
 
-    public bool VerifySeal(string digest, string seal) => string.Equals(digest, seal, StringComparison.Ordinal);
+    public bool VerifySeal(string digest, string seal) => false;
+
+    private static InvalidOperationException MissingProvider() => new("Job credentials and submitter seals require a data protection provider.");
 }
 
 internal static class ExecutionJobSecretParameters
@@ -55,8 +54,7 @@ internal static class ExecutionJobSecretParameters
         IExecutionJobSecretProtector protector,
         Func<IExecutionJobSecretProtector, string, string> transform)
     {
-        if (ReferenceEquals(protector, UnprotectedExecutionJobSecrets.Instance) ||
-            !SecretKeys.Any(key => job.Spec.Parameters.TryGetValue(key, out var value) && !string.IsNullOrEmpty(value)))
+        if (!SecretKeys.Any(key => job.Spec.Parameters.TryGetValue(key, out var value) && !string.IsNullOrEmpty(value)))
         {
             return job;
         }

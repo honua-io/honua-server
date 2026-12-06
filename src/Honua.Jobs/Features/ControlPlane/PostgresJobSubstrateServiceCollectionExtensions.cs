@@ -40,11 +40,12 @@ internal static class PostgresJobSubstrateServiceCollectionExtensions
             options.RetentionSweepBatchSize = ReadPositiveInteger(
                 configuration, nameof(JobStoreOptions.RetentionSweepBatchSize), options.RetentionSweepBatchSize);
         });
+        services.TryAddSingleton<IExecutionJobSecretProtector>(provider => new DataProtectionExecutionJobSecrets(provider));
         services.TryAddSingleton(provider => new JobStoreDatabase(
             provider.GetRequiredService<NpgsqlDataSource>(),
             configuration[SystemSchemaKey])
         {
-            Secrets = provider.GetService<IExecutionJobSecretProtector>() ?? UnprotectedExecutionJobSecrets.Instance,
+            Secrets = provider.GetRequiredService<IExecutionJobSecretProtector>(),
         });
         services.TryAddSingleton<JobStoreRetentionSweeper>();
         services.TryAddSingleton<SharedStateRetentionSweeper>();

@@ -4,6 +4,7 @@
 using Honua.ControlPlane;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Npgsql;
@@ -24,7 +25,10 @@ internal sealed class PostgresJobSubstrateHarness : IAsyncDisposable
         _fixture = fixture;
         DataSource = dataSource;
         Schema = schema;
-        Database = new JobStoreDatabase(dataSource, schema);
+        Database = new JobStoreDatabase(dataSource, schema)
+        {
+            Secrets = new DataProtectionExecutionJobSecrets(new EphemeralDataProtectionProvider()),
+        };
         _options = Options.Create(options);
         JobStore = CreateNodeJobStore();
         Queue = new PostgresJobQueue(Database, NullLogger<PostgresJobQueue>.Instance);

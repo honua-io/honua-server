@@ -22,6 +22,10 @@ IMAGE_ASSIGNMENT = re.compile(r"(?:HONUA_IMAGE=|\$Image\s*=\s*['\"])([^\s'\"\\]+
 # It is not published until release promotion, so the anonymous install proof
 # pulls serverImageProof instead of failing the pull with "manifest unknown".
 RELEASE_CHANNEL_IMAGE = "ghcr.io/honua-io/honua-server:2026.1-rc"
+HISTORICAL_PREVIEW_IMAGE = (
+    "ghcr.io/honua-io/honua-server@sha256:e5c72b9d88d8484fe11ae04b76efbf38bddd642282c69363e965a17a7cda7278"
+)
+HISTORICAL_PROCEDURE_SHA = "4dfeab6800dc96c8d753585d92093f38b2de1914"
 
 
 def _image_reference(image: str) -> bool:
@@ -39,6 +43,13 @@ def image_to_pull(manifest: dict) -> str:
     if image == RELEASE_CHANNEL_IMAGE and proof:
         return proof
     return image
+
+
+def historical_procedure_sha(manifest: dict) -> str | None:
+    """Bind the previous public preview to its exact installation procedure."""
+    if manifest["serverImage"] == RELEASE_CHANNEL_IMAGE and image_to_pull(manifest) == HISTORICAL_PREVIEW_IMAGE:
+        return HISTORICAL_PROCEDURE_SHA
+    return None
 
 
 # The GeoServices layer number is assigned at publish and is not always 0, so
@@ -124,12 +135,14 @@ def main() -> int:
         if problems:
             raise ValueError("\n".join(problems))
         print("Installation artifact references are consistent.")
+        manifest = json.loads((ROOT / MANIFEST).read_text())
+        result = f"historical_procedure_sha={historical_procedure_sha(manifest) or ''}\n"
         if args.smoke_base:
-            result = f"smoke={str(needs_smoke(args.smoke_base)).lower()}\n"
-            print(result, end="")
-            if args.github_output:
-                with args.github_output.open("a") as output:
-                    output.write(result)
+            result += f"smoke={str(needs_smoke(args.smoke_base)).lower()}\n"
+        print(result, end="")
+        if args.github_output:
+            with args.github_output.open("a") as output:
+                output.write(result)
         return 0
     except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
         print(f"::error::{error}")

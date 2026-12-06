@@ -8,6 +8,7 @@ using Honua.Core.Features.AnalysisContent.Domain;
 using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.FeatureStore.Abstractions;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
@@ -131,7 +132,7 @@ public sealed class AnalysisContentLayerAccessTests
                     Plan = new AnalysisPlan { PlanId = "plan", IntentId = "intent", Steps = [LayerStep(42), LayerStep(43)] }
                 } : null
             });
-            Service = new AnalysisContentService(Store, Graph, Substitute.For<IQueryProcessor>(), Reader,
+            Service = new AnalysisContentService(Store, Graph, Substitute.For<IQueryProcessor>(), new StorageLayerFeatureReaders(Reader),
                 Substitute.For<IGeoprocessingJobService>(), [], TimeProvider.System,
                 NullLogger<AnalysisContentService>.Instance, Authorizer);
         }

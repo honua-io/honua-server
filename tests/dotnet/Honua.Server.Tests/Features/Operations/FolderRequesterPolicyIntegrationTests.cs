@@ -258,7 +258,7 @@ public sealed partial class FolderOperationIntegrationTests
         {
             scheme = RlsClaimsTestAuthHandler.SchemeName;
             context.Request.Headers[RlsClaimsTestAuthHandler.UserHeader] = subject;
-            context.Request.Headers[RlsClaimsTestAuthHandler.RolesHeader] = "admin";
+            context.Request.Headers[RlsClaimsTestAuthHandler.RolesHeader] = string.Join(",", _memberships.Current?.Roles ?? []);
         }
         var authenticated = await context.AuthenticateAsync(scheme);
         authenticated.Succeeded.Should().BeTrue();

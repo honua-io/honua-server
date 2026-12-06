@@ -78,6 +78,35 @@ public sealed class AdminDiscoveryCapabilitiesMetadataTests : IAsyncLifetime
     }
 
     [IntegrationTest]
+    [Endpoint("GET /api/v1/admin/metadata/layers/{storageLayerId}/discovery")]
+    [Endpoint("PUT /api/v1/admin/metadata/layers/{storageLayerId}/discovery")]
+    public async Task UpdateLayerDiscovery_OmittedTitleAndKeywords_KeepsThemAndExplicitNullClearsDescription()
+    {
+        var client = _fixture.CreateAdminClient();
+        const string path = "/api/v1/admin/metadata/layers/0/discovery";
+        var initial = await ReadAsync(client, path);
+        var seeded = await PutAsync(client, path, new DiscoveryMetadataUpdateRequest
+        {
+            Etag = initial.Etag,
+            Title = "Parcels",
+            Description = "Tax parcels",
+            Keywords = ["parcels", "tax"],
+        });
+        seeded.StatusCode.Should().Be(HttpStatusCode.OK);
+        var stored = await ReadAsync(client, path);
+
+        using var partial = new StringContent(
+            $$"""{"etag":"{{JsonEncodedText.Encode(stored.Etag)}}","description":null}""", Encoding.UTF8, "application/json");
+        var response = await client.PutAsync(path, partial);
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var saved = await ReadAsync(client, path);
+        saved.Title.Should().Be("Parcels");
+        saved.Keywords.Should().Equal("parcels", "tax");
+        saved.Description.Should().BeNull();
+    }
+
+    [IntegrationTest]
     [Endpoint("GET /api/v1/admin/services/{serviceName}/discovery")]
     [Endpoint("PUT /api/v1/admin/services/{serviceName}/discovery")]
     public async Task UpdateServiceDiscovery_EmptyGovernanceAndContact_ClearsStoredValues()

@@ -216,7 +216,7 @@ public sealed class SqlServerProviderWebAppFixture : IAsyncLifetime
         };
         var rawConnectionString = builder.ConnectionString;
 
-        var encrypted = await encryption.EncryptConnectionStringAsync(rawConnectionString).ConfigureAwait(false);
+        var encrypted = await encryption.EncryptConnectionStringAsync(connectionId, rawConnectionString).ConfigureAwait(false);
         var keyVersion = await encryption.GetCurrentKeyVersionAsync().ConfigureAwait(false);
 
         var hostPort = builder.DataSource.Split(',', 2);

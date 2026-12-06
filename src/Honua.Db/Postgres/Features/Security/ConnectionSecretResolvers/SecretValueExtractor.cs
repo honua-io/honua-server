@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Globalization;
 using System.Text.Json;
 using Npgsql;
 
@@ -8,6 +9,10 @@ namespace Honua.Db.Postgres.Features.Security.ConnectionSecretResolvers;
 
 internal static class SecretValueExtractor
 {
+    private const string DefaultDatabase = "postgres";
+
+    private const int DefaultPort = 5432;
+
     public static string ExtractValue(string rawSecret)
     {
         if (string.IsNullOrWhiteSpace(rawSecret))
@@ -36,12 +41,7 @@ internal static class SecretValueExtractor
                 return connectionString!;
             }
 
-            if (TryBuildConnectionString(root, out connectionString))
-            {
-                return connectionString!;
-            }
-
-            return rawSecret;
+            return BuildConnectionString(root) ?? rawSecret;
         }
         catch (JsonException)
         {
@@ -63,28 +63,24 @@ internal static class SecretValueExtractor
         return false;
     }
 
-    private static bool TryBuildConnectionString(JsonElement root, out string? connectionString)
+    // AWS's JSON form for database secrets: {username, password, host, port, engine, dbname?}. RDS-created secrets
+    // omit dbname, and sslmode is optional; without it the connection's own SSL mode applies later.
+    private static string? BuildConnectionString(JsonElement root)
     {
-        connectionString = null;
-        if (root.ValueKind != JsonValueKind.Object)
-        {
-            return false;
-        }
-
-        if (!TryGetStringProperty(root, "username", out var username) ||
+        if (root.ValueKind != JsonValueKind.Object ||
+            !TryGetStringProperty(root, "username", out var username) ||
             !TryGetStringProperty(root, "password", out var password) ||
-            !TryGetStringProperty(root, "host", out var host))
+            !TryGetStringProperty(root, "host", out var host) ||
+            ReadPort(root) is not { } port)
         {
-            return false;
+            return null;
         }
 
         if (!TryGetStringProperty(root, "dbname", out var database) &&
             !TryGetStringProperty(root, "database", out database))
         {
-            return false;
+            database = DefaultDatabase;
         }
-
-        var port = TryGetIntProperty(root, "port") ?? 5432;
 
         // Build via NpgsqlConnectionStringBuilder so values containing ';' or '='
         // (Secrets Manager generated passwords can include both) are quoted/escaped
@@ -98,20 +94,46 @@ internal static class SecretValueExtractor
             Database = database
         };
 
-        connectionString = builder.ConnectionString;
+        return ApplySecretSslMode(root, builder) ? builder.ConnectionString : null;
+    }
+
+    // False when the secret names an SSL mode that is not one.
+    private static bool ApplySecretSslMode(JsonElement root, NpgsqlConnectionStringBuilder builder)
+    {
+        if (!TryGetStringProperty(root, "sslmode", out var sslMode))
+        {
+            return true;
+        }
+
+        if (ParseSslMode(sslMode!) is not { } parsedSslMode)
+        {
+            return false;
+        }
+
+        builder.SslMode = parsedSslMode;
         return true;
     }
 
-    private static int? TryGetIntProperty(JsonElement root, string propertyName)
+    // AWS writes the port as a number; hand-written secrets often quote it. Null when the port is unreadable.
+    private static int? ReadPort(JsonElement root)
     {
-        if (root.ValueKind == JsonValueKind.Object &&
-            root.TryGetProperty(propertyName, out var property) &&
-            property.ValueKind == JsonValueKind.Number &&
-            property.TryGetInt32(out var value))
+        if (!root.TryGetProperty("port", out var property))
         {
-            return value;
+            return DefaultPort;
         }
 
-        return null;
+        return property.ValueKind switch
+        {
+            JsonValueKind.Number when property.TryGetInt32(out var number) => number,
+            JsonValueKind.String when int.TryParse(property.GetString(), NumberStyles.None, CultureInfo.InvariantCulture, out var quoted) => quoted,
+            _ => null,
+        };
     }
+
+    // Accepts libpq spellings ("verify-full") as well as Npgsql's ("VerifyFull").
+    private static SslMode? ParseSslMode(string value)
+        => Enum.TryParse<SslMode>(value.Replace("-", string.Empty, StringComparison.Ordinal), ignoreCase: true, out var sslMode)
+            && Enum.IsDefined(sslMode)
+                ? sslMode
+                : null;
 }

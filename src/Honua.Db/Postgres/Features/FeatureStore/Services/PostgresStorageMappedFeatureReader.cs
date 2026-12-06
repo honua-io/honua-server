@@ -20,6 +20,7 @@ using Honua.Core.Features.Shared.Models;
 using Honua.Core.Queries.Filters;
 using Honua.Db.Postgres.Features.Infrastructure;
 using Honua.Db.Postgres.Features.Infrastructure.Caching;
+using Honua.Db.Postgres.Features.Security;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.ObjectPool;
@@ -37,6 +38,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
     private readonly PostgresBoundConnectionProvider? _boundConnectionProvider;
     private readonly ObjectPool<Dictionary<string, object?>> _dictionaryPool;
     private readonly MetadataV2Object _resource;
+    private readonly ImmutableArray<string>? _jsonFields;
     private readonly FeatureStorageMapping _mapping;
     private readonly DataConnection? _connection;
     private readonly IConnectionEncryptionService? _connectionEncryptionService;
@@ -90,6 +92,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         _connectionProvider = connectionProvider ?? throw new ArgumentNullException(nameof(connectionProvider));
         _dictionaryPool = dictionaryPool ?? throw new ArgumentNullException(nameof(dictionaryPool));
         _resource = resource ?? throw new ArgumentNullException(nameof(resource));
+        _jsonFields = FeatureQuery.JsonFieldsOf(_resource.SchemaFields);
         _mapping = mapping ?? throw new ArgumentNullException(nameof(mapping));
         _managedFeatureSchema = string.IsNullOrWhiteSpace(managedFeatureSchema) ? null : managedFeatureSchema.Trim();
         _preferSerialBoundedSpatialReads = preferSerialBoundedSpatialReads;
@@ -518,7 +521,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         var rowContext = new MappedFeatureRowContext
         {
             NativeAttributes = session.NativeAttributes,
-            AttributesReader = new FeatureAttributeReadContext(),
+            AttributesReader = new FeatureAttributeReadContext(_jsonFields),
             DistanceOrdinal = ResolveDistanceOrdinal(reader, session.NativeAttributes),
             IsDistinctRow = session.ReadsDistinctRows
         };
@@ -585,7 +588,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             var rowContext = new MappedFeatureRowContext
             {
                 NativeAttributes = session.NativeAttributes,
-                AttributesReader = new FeatureAttributeReadContext(),
+                AttributesReader = new FeatureAttributeReadContext(_jsonFields),
                 DistanceOrdinal = ResolveDistanceOrdinal(reader, session.NativeAttributes),
                 IsDistinctRow = session.ReadsDistinctRows
             };
@@ -1836,7 +1839,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         if (_connection.EncryptedConnectionString.Length > 0 && _connectionEncryptionService != null)
         {
             var decrypted = await _connectionEncryptionService
-                .DecryptConnectionStringAsync(_connection.EncryptedConnectionString, _connection.EncryptionKeyVersion)
+                .DecryptConnectionStringAsync(_connection.ConnectionId, _connection.EncryptedConnectionString, _connection.EncryptionKeyVersion)
                 .ConfigureAwait(false);
             if (!string.IsNullOrWhiteSpace(decrypted))
             {
@@ -1854,8 +1857,9 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         {
             try
             {
-                var resolved = await _secretReferenceResolver
-                    .ResolveAsync(_connection.SecretRef, cancellationToken).ConfigureAwait(false);
+                var resolved = StoredSslModeApplier.Apply(
+                    _connection,
+                    await _secretReferenceResolver.ResolveAsync(_connection.SecretRef, cancellationToken).ConfigureAwait(false));
                 if (!string.IsNullOrWhiteSpace(resolved))
                 {
                     // The referenced value can change after registration, so it gets the same
