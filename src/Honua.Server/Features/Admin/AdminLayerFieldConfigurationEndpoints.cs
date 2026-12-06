@@ -112,7 +112,7 @@ internal static partial class AdminLayerFieldConfigurationEndpoints
                 updates,
                 cancellationToken)
             .ConfigureAwait(false);
-        if (applied.IsAmbiguous)
+        if (applied.IsAmbiguous || applied.ConflictDetail is not null)
         {
             return ProblemDetailsHelpers.CreateAdminProblem(
                 context,
@@ -235,6 +235,8 @@ internal static partial class AdminLayerFieldConfigurationEndpoints
     }
 
     // The graph is written before the field store so a graph failure does not leave alias, domain, and hidden rows committed.
+    // Saves of one layer run one at a time: the settings carried from the field store must still be current when the graph
+    // is written, so a concurrent reset either finishes first and is read, or starts after and wins.
     internal static async Task<AdminLayerFieldApplyResult> ApplyUpdatedFieldConfigurationsAsync(
         IMetadataV2GraphStore graphStore,
         ILayerFieldConfigurationStore fieldConfigurationStore,
@@ -242,6 +244,30 @@ internal static partial class AdminLayerFieldConfigurationEndpoints
         IReadOnlyList<LayerFieldConfigurationUpdate> updates,
         CancellationToken cancellationToken)
     {
+        var saveLock = await fieldConfigurationStore.TryLockSaveAsync(storageLayerId, cancellationToken).ConfigureAwait(false);
+        if (saveLock is null)
+        {
+            return AdminLayerFieldApplyResult.Busy;
+        }
+
+        await using (saveLock.ConfigureAwait(false))
+        {
+            return await ApplyWhileLockedAsync(
+                    new FieldConfigurationStores(graphStore, fieldConfigurationStore),
+                    storageLayerId,
+                    updates,
+                    cancellationToken)
+                .ConfigureAwait(false);
+        }
+    }
+
+    private static async Task<AdminLayerFieldApplyResult> ApplyWhileLockedAsync(
+        FieldConfigurationStores stores,
+        int storageLayerId,
+        IReadOnlyList<LayerFieldConfigurationUpdate> updates,
+        CancellationToken cancellationToken)
+    {
+        var (graphStore, fieldConfigurationStore) = stores;
         var preview = AdminLayerConfigurationTargets.Resolve(
             await graphStore.GetCurrentAsync(cancellationToken).ConfigureAwait(false),
             storageLayerId);
@@ -328,6 +354,15 @@ internal readonly record struct AdminLayerFieldApplyResult(
     string? ConflictDetail,
     IReadOnlyList<LayerFieldConfiguration> Configurations)
 {
+    public static AdminLayerFieldApplyResult Busy { get; } = new(
+        false,
+        "Another field-configuration save for this layer is in progress. Reload and try again.",
+        Array.Empty<LayerFieldConfiguration>());
+
     public static AdminLayerFieldApplyResult Ambiguous(string detail)
         => new(true, detail, Array.Empty<LayerFieldConfiguration>());
 }
+
+internal sealed record FieldConfigurationStores(
+    IMetadataV2GraphStore GraphStore,
+    ILayerFieldConfigurationStore FieldConfigurationStore);

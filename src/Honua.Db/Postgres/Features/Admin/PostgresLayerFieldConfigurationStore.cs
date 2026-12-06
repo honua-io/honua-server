@@ -17,12 +17,19 @@ internal sealed class PostgresLayerFieldConfigurationStore : ILayerFieldConfigur
 {
     private readonly IAdoNetDatabaseConnectionProvider _connectionProvider;
     private readonly string _fieldsTable;
+    private readonly PostgresAdvisorySaveLock _saveLock;
 
     public PostgresLayerFieldConfigurationStore(IAdoNetDatabaseConnectionProvider connectionProvider, string? schemaName = null)
     {
         _connectionProvider = connectionProvider.ThrowIfNull();
         _fieldsTable = Infrastructure.SchemaSearchPath.QualifyTable("layer_fields", schemaName);
+        _saveLock = new PostgresAdvisorySaveLock(
+            connectionProvider,
+            new AdvisorySaveLockScope(PostgresAdvisorySaveLock.LayerFieldSaveScope, schemaName));
     }
+
+    public Task<IAsyncDisposable?> TryLockSaveAsync(int layerId, CancellationToken cancellationToken = default)
+        => _saveLock.TryAcquireAsync(layerId.ToString(System.Globalization.CultureInfo.InvariantCulture), cancellationToken);
 
     public async Task<IReadOnlyList<LayerFieldConfiguration>> GetFieldConfigurationsAsync(
         int layerId,

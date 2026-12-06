@@ -5,22 +5,29 @@ using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Styling.Abstractions;
 using Npgsql;
 
-namespace Honua.Db.Postgres.Features.Styling;
+namespace Honua.Db.Postgres.Features.Infrastructure;
 
 // A transaction-scoped advisory lock: it is released when the transaction ends, so a crashed
-// request cannot leave the target held on a pooled connection.
-internal sealed class PostgresStyleSaveLock : IStyleSaveLock
+// request cannot leave the target held on a pooled connection. The scope keeps one kind of save
+// from contending with another for the same key.
+internal sealed class PostgresAdvisorySaveLock : IStyleSaveLock
 {
     private readonly IAdoNetDatabaseConnectionProvider _connectionProvider;
     private readonly string _scope;
     private readonly string _lockTimeout;
 
+    internal const string StyleSaveScope = "style-save";
+
+    internal const string LayerFieldSaveScope = "layer-field-save";
+
     // A short default wait: every waiter holds a pooled connection, and the holder needs several more to save.
-    public PostgresStyleSaveLock(IAdoNetDatabaseConnectionProvider connectionProvider, string? schemaName = null, int waitMilliseconds = 2000)
+    public PostgresAdvisorySaveLock(IAdoNetDatabaseConnectionProvider connectionProvider, AdvisorySaveLockScope scope)
     {
         _connectionProvider = connectionProvider ?? throw new ArgumentNullException(nameof(connectionProvider));
+        ArgumentNullException.ThrowIfNull(scope);
+        var waitMilliseconds = scope.WaitMilliseconds;
         ArgumentOutOfRangeException.ThrowIfLessThan(waitMilliseconds, 1);
-        _scope = "honua:style-save|" + (string.IsNullOrWhiteSpace(schemaName) ? "honua" : schemaName) + "|";
+        _scope = "honua:" + scope.Name + "|" + (string.IsNullOrWhiteSpace(scope.SchemaName) ? "honua" : scope.SchemaName) + "|";
         _lockTimeout = waitMilliseconds.ToString(System.Globalization.CultureInfo.InvariantCulture) + "ms";
     }
 
@@ -32,7 +39,7 @@ internal sealed class PostgresStyleSaveLock : IStyleSaveLock
         if (lease.Transaction is not null)
         {
             // Borrowing a caller's transaction would change its lock timeout and abort it on a wait timeout.
-            throw new InvalidOperationException("A style save lock cannot be taken inside a mutation transaction.");
+            throw new InvalidOperationException("A save lock cannot be taken inside a mutation transaction.");
         }
 
         NpgsqlTransaction? transaction = null;
@@ -85,3 +92,5 @@ internal sealed class PostgresStyleSaveLock : IStyleSaveLock
         public ValueTask DisposeAsync() => ReleaseAsync(_lease, _transaction);
     }
 }
+
+internal sealed record AdvisorySaveLockScope(string Name, string? SchemaName, int WaitMilliseconds = 2000);

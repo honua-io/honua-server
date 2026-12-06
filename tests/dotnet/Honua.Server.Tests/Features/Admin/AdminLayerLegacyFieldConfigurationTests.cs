@@ -111,6 +111,29 @@ public sealed class AdminLayerLegacyFieldConfigurationTests
     }
 
     [UnitTest]
+    public async Task ApplyFields_AnotherSaveHoldsTheLayer_WritesNothingAndReportsAConflict()
+    {
+        var store = new RecordingGraphStore(LegacySnapshot(layerIndex: 4));
+        var fields = new RecordingFieldStore(store)
+        {
+            SaveLocked = true,
+            Existing = [new LayerFieldConfiguration("name", "Parcel name", null, false)],
+        };
+
+        var applied = await AdminLayerFieldConfigurationEndpoints.ApplyUpdatedFieldConfigurationsAsync(
+            store,
+            fields,
+            4,
+            [new LayerFieldConfigurationUpdate("notes", "Field notes", null, null)],
+            CancellationToken.None);
+
+        applied.ConflictDetail.Should().NotBeNull();
+        fields.GetCount.Should().Be(0, "the carried settings are read only under the layer's save lock");
+        store.SaveCount.Should().Be(0);
+        fields.UpdateCount.Should().Be(0);
+    }
+
+    [UnitTest]
     public async Task ApplyFields_V1ProjectedGraph_CarriesStoredSettingsOfUnconfiguredFields()
     {
         var store = new RecordingGraphStore(LegacySnapshot(layerIndex: 4));
@@ -355,6 +378,16 @@ public sealed class AdminLayerLegacyFieldConfigurationTests
                     };
             }).ToArray();
             return Task.FromResult<IReadOnlyList<LayerFieldConfiguration>>(updated);
+        }
+
+        public bool SaveLocked { get; init; }
+
+        public Task<IAsyncDisposable?> TryLockSaveAsync(int layerId, CancellationToken cancellationToken = default)
+            => Task.FromResult<IAsyncDisposable?>(SaveLocked ? null : new NoLock());
+
+        private sealed class NoLock : IAsyncDisposable
+        {
+            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
         }
     }
 }

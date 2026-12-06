@@ -90,7 +90,7 @@ public sealed partial class PostgresStorageMappedFeatureReaderVersionIntegration
             ObjectId = 1,
             ExpectedStateToken = FeatureStateToken.FromReadSnapshot(visible)
         };
-        var validated = FeatureDataAccess.ValidatePreconditionAgainstRow(1, 1, rawStored, precondition);
+        var validated = FeatureDataAccess.ValidatePreconditionAgainstRow(1, rawStored, precondition);
         validated.Should().Be(rawStored);
     }
 
