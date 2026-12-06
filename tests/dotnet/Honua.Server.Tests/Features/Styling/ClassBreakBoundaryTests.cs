@@ -51,7 +51,9 @@ public class ClassBreakBoundaryTests
     public void GeoServicesToMapLibre_FractionalClassMaximum_DrawsTheBoundaryValueInThatClass()
     {
         using var drawingInfo = JsonDocument.Parse(
-            ClassBreaksDrawingInfo.Replace("\"classMaxValue\": 5,", "\"classMaxValue\": 0.1,", StringComparison.Ordinal));
+            ClassBreaksDrawingInfo
+                .Replace("\"minValue\": 1,", "\"minValue\": 0,", StringComparison.Ordinal)
+                .Replace("\"classMaxValue\": 5,", "\"classMaxValue\": 0.1,", StringComparison.Ordinal));
         string styleJson = GeoServicesToMapLibreConverter.Convert(drawingInfo.RootElement, Polygons);
 
         EvaluateFillColor(styleJson, 0.1).Should().Be(new SKColor(255, 0, 0), "0.1 must not be narrowed past the stop");
