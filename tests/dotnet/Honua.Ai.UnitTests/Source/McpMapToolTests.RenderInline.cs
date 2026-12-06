@@ -40,10 +40,11 @@ public sealed partial class McpMapToolTests
         byte[] encodesToFourPlusSigns = [0xFB, 0xEF, 0xBE];
         var png = Enumerable.Range(0, 30000).Select(index => encodesToFourPlusSigns[index % 3]).ToArray();
 
-        var response = await RenderWithInlineLimitAsync(png, 1048576);
+        var inlineRequested = await RenderWithInlineLimitAsync(png, 1048576);
+        var byDefault = await RenderWithInlineLimitAsync(png, 0);
 
-        ShouldBeArtifactReference(response);
-        response.Result!.Value.GetProperty("content")[0].GetProperty("text").GetString()
+        ShouldBeArtifactReference(inlineRequested);
+        byDefault.Result!.Value.GetProperty("content")[0].GetProperty("text").GetString()
             .Should().Contain("too large to inline").And.NotContain("Pass maxInlineBytes");
     }
 

@@ -213,12 +213,13 @@ internal sealed class RenderMapTool : IMcpTool
         // Default: hand back a fetchable artifact href instead of inlining a
         // multi-megabyte base64 PNG into the model context. Inline only when the
         // caller opts in via maxInlineBytes (clamped to the server ceiling), the
-        // encoded image fits under it, and its JSON-escaped form fits the ceiling.
+        // encoded image fits under it, and the serialized result fits the view budget.
+        // A retry is suggested only when the JSON-escaped image fits the ceiling.
         var maxInlineBytes = Math.Clamp(argument.MaxInlineBytes ?? 0, 0, MapToolSchemas.MaxInlineBytesCeiling);
         var encodedBytes = Base64EncodedLength(result.Data.Length);
         var base64 = encodedBytes <= MapToolSchemas.MaxInlineBytesCeiling ? Convert.ToBase64String(result.Data) : null;
         var inlinable = base64 is not null && JsonEscapedLength(base64) <= MapToolSchemas.MaxInlineBytesCeiling;
-        if (inlinable && maxInlineBytes > 0 && encodedBytes <= maxInlineBytes)
+        if (base64 is not null && maxInlineBytes > 0 && encodedBytes <= maxInlineBytes)
         {
             // Carry the base64 payload once in the MCP image content block rather than duplicating it
             // across structuredContent and the JSON text mirror.
@@ -263,7 +264,7 @@ internal sealed class RenderMapTool : IMcpTool
                     new McpContentBlock
                     {
                         Type = "image",
-                        Data = base64!,
+                        Data = base64,
                         MimeType = result.ContentType
                     }
                 ]
