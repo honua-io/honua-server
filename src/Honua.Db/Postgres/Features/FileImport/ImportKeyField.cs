@@ -4,6 +4,7 @@
 using System.Globalization;
 using Honua.Core.Features.FileImport.Services;
 using Honua.Core.Features.Import.Domain;
+using Honua.Core.Queries.Filters;
 using Honua.Db.Postgres.Features.Infrastructure;
 using Npgsql;
 
@@ -118,7 +119,7 @@ internal static class ImportKeyFields
             """, transaction.Connection, transaction);
         AddTarget(command, target);
         command.Parameters.AddWithValue("key_field", key.Name);
-        command.Parameters.AddWithValue("key_type", key.Type is { } type ? StoredName(type) : DBNull.Value);
+        command.Parameters.AddWithValue("key_type", key.Type is { } type ? ImportKeyField.StoredName(type) : DBNull.Value);
         return await command.ExecuteNonQueryAsync(cancellationToken) > 0;
     }
 

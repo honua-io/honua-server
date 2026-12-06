@@ -135,8 +135,8 @@ internal sealed partial class StreamingFileImportService
             _ => null,
         };
 
-        private static object? WholeNumber(double value)
-            => double.IsFinite(value) && Math.Floor(value) == value && value >= long.MinValue && value < long.MaxValue ? (long)value : null;
+        private static long? WholeNumber(double value)
+            => double.IsInteger(value) && value >= long.MinValue && value < long.MaxValue ? (long)value : null;
 
         private static object? Unwrap(object? value) => value switch
         {
