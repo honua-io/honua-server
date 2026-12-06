@@ -187,6 +187,25 @@ internal static class OverlayExecutorSupport
         }
     }
 
+    public static void MergePrefixedAttributes(AttributesTable target, IFeature other, string prefix)
+    {
+        if (other.Attributes is null)
+        {
+            return;
+        }
+
+        foreach (var name in other.Attributes.GetNames())
+        {
+            var key = prefix + name;
+            while (target.Exists(key))
+            {
+                key = prefix + key;
+            }
+
+            target.Add(key, other.Attributes.GetOptionalValue(name));
+        }
+    }
+
     public static void Upsert(AttributesTable table, string name, object? value)
     {
         if (table.Exists(name))

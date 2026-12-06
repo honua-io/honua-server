@@ -60,7 +60,7 @@ internal sealed class OverlayUnionExecutor(
             var remainder = inputUnion is null ? geometry : geometry.Difference(inputUnion);
             if (remainder is not null && !remainder.IsEmpty)
             {
-                output.Add(new Feature(remainder, OverlayExecutorSupport.CopyAttributes(feature)));
+                output.Add(new Feature(remainder, OverlayExecutorSupport.CopyAttributes(feature, OverlayPrefix)));
             }
         }
 
@@ -104,7 +104,7 @@ internal sealed class OverlayUnionExecutor(
             }
 
             var attributes = OverlayExecutorSupport.CopyAttributes(inputFeature);
-            OverlayExecutorSupport.MergeAttributes(attributes, other, OverlayPrefix);
+            OverlayExecutorSupport.MergePrefixedAttributes(attributes, other, OverlayPrefix);
             output.Add(new Feature(piece, attributes));
         }
     }
