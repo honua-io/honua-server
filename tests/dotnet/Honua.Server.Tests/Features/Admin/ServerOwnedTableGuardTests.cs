@@ -149,6 +149,7 @@ public sealed class ServerOwnedTableGuardTests : IAsyncLifetime
 
     [IntegrationTest]
     [Operation(Operations.Create)]
+    [Endpoint("POST /ogc/processes/processes/{processId}/execution")]
     public async Task HonuaLayerSink_DefaultInstallServerFeaturesTable_RefusedAsInvalidInputAndUnchanged()
     {
         var before = await _database.CountAsync("public.features");
@@ -163,6 +164,7 @@ public sealed class ServerOwnedTableGuardTests : IAsyncLifetime
 
     [IntegrationTest]
     [Operation(Operations.Create)]
+    [Endpoint("POST /ogc/processes/processes/{processId}/execution")]
     public async Task HonuaLayerSink_CustomerTableNamedFeatures_IsAppended()
     {
         await _database.ExecuteAsync(
@@ -176,6 +178,7 @@ public sealed class ServerOwnedTableGuardTests : IAsyncLifetime
 
     [IntegrationTest]
     [Operation(Operations.Create)]
+    [Endpoint("POST /ogc/processes/processes/{processId}/execution")]
     public async Task HonuaLayerSink_SingleConnectionPool_ChecksOwnershipWithoutWaitingOnItsOwnWriter()
     {
         await _database.ExecuteAsync(
