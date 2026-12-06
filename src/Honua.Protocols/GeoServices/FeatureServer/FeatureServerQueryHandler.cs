@@ -3026,6 +3026,26 @@ internal sealed partial class FeatureServerQueryHandler(
     // aggregate must already be declared in outStatistics. Count and the numeric
     // aggregates compare a number. Min/max compare a literal of the statistic
     // field's type, so a string or date is not sent to the provider as a double.
+    // count(*) counts rows, so it maps to the object-id field as the row-count statistic does.
+    private static (string Field, string? Error) ResolveHavingField(
+        string field,
+        StatisticType statisticType,
+        MetadataV2Object resource,
+        IReadOnlyDictionary<string, MetadataV2FieldType> fieldTypes)
+    {
+        if (field == "*")
+        {
+            return statisticType == StatisticType.Count
+                ? (StatisticsObjectIdField(resource), null)
+                : (field, "having may use * only with count.");
+        }
+
+        return fieldTypes.ContainsKey(field)
+            || string.Equals(field, AggregatableObjectIdField(resource), StringComparison.OrdinalIgnoreCase)
+            ? (field, null)
+            : (field, $"Field '{field}' referenced in having does not exist on the layer.");
+    }
+
     internal static bool TryParseHavingConditions(
         string having,
         ImmutableArray<StatisticDefinition> statistics,
@@ -3066,21 +3086,10 @@ internal sealed partial class FeatureServerQueryHandler(
                 return false;
             }
 
-            var field = match.Groups["field"].Value;
-            if (field == "*")
+            var (field, fieldError) = ResolveHavingField(match.Groups["field"].Value, statisticType, resource, fieldTypes);
+            if (fieldError is not null)
             {
-                if (statisticType != StatisticType.Count)
-                {
-                    error = $"having condition '{term}' may use * only with count.";
-                    return false;
-                }
-
-                field = StatisticsObjectIdField(resource);
-            }
-            else if (!fieldTypes.ContainsKey(field) &&
-                !string.Equals(field, AggregatableObjectIdField(resource), StringComparison.OrdinalIgnoreCase))
-            {
-                error = $"Field '{field}' referenced in having does not exist on the layer.";
+                error = fieldError;
                 return false;
             }
 
