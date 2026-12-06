@@ -32,6 +32,7 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
     internal const string TargetConfigCacheMaxAge = "cacheMaxAgeSeconds";
     internal const string TargetConfigCreatedBy = "createdBy";
     internal const string TargetConfigEditionGate = "editionGate";
+    internal const string TargetConfigVerticalUnit = "verticalUnit";
 
     private readonly ISceneFeatureSource _featureSource;
     private readonly ISceneRegistrationService? _registration;
@@ -157,7 +158,9 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
             var symbology = resource.Symbology3D;
             var attributeSchemas = BuildAttributeSchemas(resource, includeAttributes);
             var collected = await CollectFeaturesAsync(
-                source, includeAttributes, maxFeatures, cancellationToken).ConfigureAwait(false);
+                source,
+                generationOptions with { MaxFeatureCount = maxFeatures },
+                cancellationToken).ConfigureAwait(false);
 
             var bounds = collected.Bounds;
             var minHeight = collected.MinHeight;
@@ -582,13 +585,14 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
 
     private async Task<CollectedFeatures> CollectFeaturesAsync(
         SceneSourceLayer source,
-        IReadOnlyList<string> includeAttributes,
-        int maxFeatures,
+        SceneGenerationOptions options,
         CancellationToken cancellationToken)
     {
         var collected = new CollectedFeatures();
         SceneGeometryKind? expectedKind = null;
         var nonDegenerateCount = 0;
+        var featuresWithHoles = 0;
+        var maxFeatures = options.MaxFeatureCount;
 
         // Track raw vertex count to catch pathological high-vertex polygon layers
         // before GeometryTileBuilder buffers them. The builder allocates positions
@@ -602,11 +606,12 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
         var totalVertexCount = 0L;
         const long MaxTotalVertices = 50_000_000L;
 
-        await foreach (var feature in _featureSource
-            .StreamAsync(source, includeAttributes, cancellationToken)
+        await foreach (var streamedFeature in _featureSource
+            .StreamAsync(source, options.IncludeAttributes, cancellationToken)
             .ConfigureAwait(false))
         {
             cancellationToken.ThrowIfCancellationRequested();
+            var feature = SceneVertexHeightConverter.ToMeters(streamedFeature, options.VerticalUnit);
             if (collected.Features.Count >= maxFeatures)
             {
                 throw new ValidationException(
@@ -638,6 +643,11 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
             if (WillProduceVertices(feature))
             {
                 nonDegenerateCount++;
+            }
+
+            if (feature.Geometry.InteriorRingCount > 0)
+            {
+                featuresWithHoles++;
             }
 
             totalVertexCount += feature.Geometry.Vertices.Count;
@@ -681,6 +691,14 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
             throw new ValidationException(
                 $"{SceneGenerationErrorCodes.OptionsInvalid}: Layer {source.StorageLayerId} contains only degenerate features; " +
                 "no feature has enough vertices to produce geometry.");
+        }
+
+        if (featuresWithHoles > 0)
+        {
+            collected.Warnings.Add(string.Format(
+                CultureInfo.InvariantCulture,
+                "{0} polygon feature(s) have interior rings (holes); holes are not cut, so those footprints render filled.",
+                featuresWithHoles));
         }
 
         return collected;
@@ -800,11 +818,20 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
             cacheMaxAge = parsedCache;
         }
 
+        var verticalUnitText = TryGetTargetConfig(intent, TargetConfigVerticalUnit);
+        if (!MetadataV2VerticalUnits.TryNormalize(verticalUnitText, out var verticalUnit))
+        {
+            throw new ValidationException(
+                $"{SceneGenerationErrorCodes.OptionsInvalid}: verticalUnit must be '{MetadataV2VerticalUnits.Meters}', " +
+                $"'{MetadataV2VerticalUnits.Feet}' or '{MetadataV2VerticalUnits.UsSurveyFeet}'.");
+        }
+
         return new SceneGenerationOptions
         {
             IncludeAttributes = includeList,
             MaxFeatureCount = maxFeatures,
-            CacheMaxAgeSeconds = cacheMaxAge
+            CacheMaxAgeSeconds = cacheMaxAge,
+            VerticalUnit = verticalUnit
         };
     }
 
