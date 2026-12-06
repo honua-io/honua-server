@@ -16,7 +16,7 @@ internal sealed class PostgresRasterMapRenderer : IRasterMapRenderer
 {
     private readonly IAdoNetDatabaseConnectionProvider _connectionProvider;
     private readonly ILogger<PostgresRasterMapRenderer> _logger;
-    private readonly string _rasterDataTable;
+    private readonly MapRenderTables _tables;
 
     public PostgresRasterMapRenderer(
         IAdoNetDatabaseConnectionProvider connectionProvider,
@@ -26,7 +26,7 @@ internal sealed class PostgresRasterMapRenderer : IRasterMapRenderer
         _connectionProvider = connectionProvider ?? throw new ArgumentNullException(nameof(connectionProvider));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
 
-        _rasterDataTable = SchemaSearchPath.QualifyTable("raster_data", schemaName);
+        _tables = new MapRenderTables(SchemaSearchPath.QualifyTable("raster_data", schemaName), new RasterBlockSql(schemaName));
     }
 
     public async Task<RasterResult> RenderCollectionMapAsync(int layerId, MapRenderRequest request, CancellationToken cancellationToken = default)
@@ -46,8 +46,8 @@ internal sealed class PostgresRasterMapRenderer : IRasterMapRenderer
         throw new NotSupportedException("Style-based rendering is not currently supported for raster map output.");
     }
 
-    internal static MapRenderSql BuildRenderSql(string rasterDataTable, int[] layerIds, MapRenderRequest request)
-        => PostgresRasterMapSqlBuilder.BuildRenderSql(rasterDataTable, layerIds, request);
+    internal static MapRenderSql BuildRenderSql(MapRenderTables tables, int[] layerIds, MapRenderRequest request)
+        => PostgresRasterMapSqlBuilder.BuildRenderSql(tables, layerIds, request);
 
     private async Task<RasterResult> RenderMapAsync(int[] layerIds, MapRenderRequest request, CancellationToken cancellationToken)
     {
@@ -57,7 +57,7 @@ internal sealed class PostgresRasterMapRenderer : IRasterMapRenderer
             return CreateEmptyResult(request, contentType, request.Crs);
         }
 
-        var renderSql = PostgresRasterMapSqlBuilder.BuildRenderSql(_rasterDataTable, layerIds, request);
+        var renderSql = PostgresRasterMapSqlBuilder.BuildRenderSql(_tables, layerIds, request);
         await using var connection = await _connectionProvider.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var command = connection.CreateCommand();
         command.CommandText = renderSql.CommandText;
@@ -80,7 +80,7 @@ internal sealed class PostgresRasterMapRenderer : IRasterMapRenderer
                 throw;
             }
 
-            PostgresRasterLog.RasterStorageUnavailable(_logger, ex, _rasterDataTable);
+            PostgresRasterLog.RasterStorageUnavailable(_logger, ex, _tables.RasterData);
             return CreateEmptyResult(request, contentType, renderSql.EffectiveOutputSrid);
         }
     }

@@ -29673,6 +29673,35 @@
             ],
             "nullable": true,
             "description": "The invalid-geometry check for the storage mode the publish used, naming invalid rows and whether they are served as stored or stored repaired. When validation sampled the source, the message names the rows checked. Set on publish responses; omitted on listings."
+          },
+          "extent": {
+            "type": "object",
+            "nullable": true,
+            "required": [
+              "minX",
+              "minY",
+              "maxX",
+              "maxY"
+            ],
+            "properties": {
+              "minX": {
+                "type": "number",
+                "format": "double"
+              },
+              "minY": {
+                "type": "number",
+                "format": "double"
+              },
+              "maxX": {
+                "type": "number",
+                "format": "double"
+              },
+              "maxY": {
+                "type": "number",
+                "format": "double"
+              }
+            },
+            "description": "Stored layer extent in EPSG:4326 longitude/latitude; null when the layer has no geometry extent."
           }
         }
       },

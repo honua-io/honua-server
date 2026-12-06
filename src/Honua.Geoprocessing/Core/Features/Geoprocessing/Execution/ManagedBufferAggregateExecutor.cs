@@ -35,6 +35,8 @@ internal sealed class ManagedBufferAggregateExecutor(
         var effectiveDistance = useGeodesicBuffer || sourceSrid is not { } projectedSrid
             ? distanceMeters
             : distanceMeters / CrsLinearUnitFactor.LinearUnitToMeters(projectedSrid);
+        var mode = useGeodesicBuffer ? BufferMode.Geodesic : BufferMode.Planar;
+        var buffer = SelectBuffer(new BufferPlan(mode, sourceSrid, effectiveDistance), cancellationToken);
         var dissolve = inputs.ReadBoolDefaultTrue("dissolve");
         var groupByFields = ReadGroupByFields(inputs);
 
@@ -48,9 +50,7 @@ internal sealed class ManagedBufferAggregateExecutor(
                 continue;
             }
 
-            var bufferedGeometry = useGeodesicBuffer
-                ? GeodesicGeometryOperations.BufferGeodesic(geometry, effectiveDistance, cancellationToken)
-                : geometry.Buffer(effectiveDistance);
+            var bufferedGeometry = buffer(geometry);
             if (bufferedGeometry is null || bufferedGeometry.IsEmpty)
             {
                 continue;
@@ -143,6 +143,30 @@ internal sealed class ManagedBufferAggregateExecutor(
         return string.Join("\u001f", parts);
     }
 
+    private static Func<NtsGeometry, NtsGeometry> SelectBuffer(BufferPlan plan, CancellationToken cancellationToken)
+    {
+        if (plan.Mode == BufferMode.Planar)
+        {
+            return geometry => geometry.Buffer(plan.Distance);
+        }
+
+        if (plan.Srid is { } srid && IsWebMercator(srid))
+        {
+            return geometry => ManagedGeometryReprojection.Reproject(
+                GeodesicGeometryOperations.BufferGeodesic(
+                    ManagedGeometryReprojection.Reproject(geometry, srid, GeometryReprojector.GeodeticSrid),
+                    plan.Distance,
+                    cancellationToken),
+                GeometryReprojector.GeodeticSrid,
+                srid);
+        }
+
+        return geometry => GeodesicGeometryOperations.BufferGeodesic(geometry, plan.Distance, cancellationToken);
+    }
+
+    private static bool IsWebMercator(int srid)
+        => Honua.Core.Features.Shared.Models.SpatialReferenceExtensions.IsWebMercatorSrid(srid);
+
     private static bool ShouldUseGeodesicBuffer(StepInputReader inputs, double distance, int? sourceSrid)
     {
         if (distance <= 0d)
@@ -150,16 +174,17 @@ internal sealed class ManagedBufferAggregateExecutor(
             return false;
         }
 
-        var isGeographicSource = sourceSrid is { } srid && Honua.Core.Features.Shared.Models.SpatialReference.Create(srid).IsGeographic;
+        var isGroundFrameSource = sourceSrid is { } srid
+            && (Honua.Core.Features.Shared.Models.SpatialReference.Create(srid).IsGeographic || IsWebMercator(srid));
         if (!inputs.ReadBoolDefaultFalse("geodesic"))
         {
-            return isGeographicSource;
+            return isGroundFrameSource;
         }
 
-        if (sourceSrid is not null && !isGeographicSource)
+        if (sourceSrid is not null && !isGroundFrameSource)
         {
             throw new TransformInputException(
-                $"'geodesic' buffering needs longitude/latitude input, but the input CRS EPSG:{sourceSrid} is projected; "
+                $"'geodesic' buffering needs longitude/latitude or Web Mercator input, but the input CRS EPSG:{sourceSrid} is projected; "
                 + "omit 'geodesic' to buffer in that CRS's linear unit");
         }
 
@@ -250,6 +275,14 @@ internal sealed class ManagedBufferAggregateExecutor(
 
         return fields;
     }
+
+    private enum BufferMode
+    {
+        Planar,
+        Geodesic,
+    }
+
+    private readonly record struct BufferPlan(BufferMode Mode, int? Srid, double Distance);
 
     private readonly record struct BufferedInput(IFeature SourceFeature, NtsGeometry Geometry, string GroupKey);
 

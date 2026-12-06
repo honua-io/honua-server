@@ -31,6 +31,26 @@ internal static class StatisticsSupport
         CountValues,
     }
 
+    // Welford's update: the sum-of-squares form cancels to zero for large values with a small spread.
+    public struct RunningVariance
+    {
+        private long _count;
+        private double _mean;
+        private double _squaredDeviations;
+
+        public void Add(double value)
+        {
+            _count++;
+            var delta = value - _mean;
+            _mean += delta / _count;
+            _squaredDeviations += delta * (value - _mean);
+        }
+
+        public readonly double? SampleVariance => _count < 2 ? null : _squaredDeviations / (_count - 1);
+
+        public readonly double? SampleStandardDeviation => SampleVariance is { } variance ? Math.Sqrt(variance) : null;
+    }
+
     public static List<StatSpec> ParseOutStatistics(string? raw)
     {
         if (string.IsNullOrWhiteSpace(raw))
@@ -320,7 +340,7 @@ internal static class StatisticsSupport
         private long _count;
         private long _presentCount;
         private double _sum;
-        private double _sumSquares;
+        private RunningVariance _variance;
         private double _min = double.PositiveInfinity;
         private double _max = double.NegativeInfinity;
 
@@ -328,7 +348,7 @@ internal static class StatisticsSupport
         {
             _count++;
             _sum += value;
-            _sumSquares += value * value;
+            _variance.Add(value);
             if (value < _min)
             {
                 _min = value;
@@ -356,9 +376,9 @@ internal static class StatisticsSupport
                     return _count > 0 ? _max : null;
                 case StatKind.StdDev:
                     // Sample standard deviation is undefined for n < 2.
-                    return SampleVariance() is { } variance ? Math.Sqrt(variance) : null;
+                    return _variance.SampleStandardDeviation;
                 case StatKind.Variance:
-                    return SampleVariance();
+                    return _variance.SampleVariance;
                 case StatKind.CountValues:
                     return _presentCount;
                 default:
@@ -366,17 +386,5 @@ internal static class StatisticsSupport
             }
         }
 
-        private double? SampleVariance()
-        {
-            if (_count < 2)
-            {
-                return null;
-            }
-
-            var mean = _sum / _count;
-            var variance = (_sumSquares - (_count * mean * mean)) / (_count - 1);
-            // Guard tiny negative from floating-point cancellation.
-            return variance < 0d ? 0d : variance;
-        }
     }
 }
