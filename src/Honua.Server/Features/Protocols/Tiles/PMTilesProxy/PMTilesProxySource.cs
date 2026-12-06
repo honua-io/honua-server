@@ -21,6 +21,7 @@ internal static class PMTilesProxySourceResolver
     internal const string ResourceIdMetadataKey = "resourceId";
     internal const string StorageBindingIdMetadataKey = "storageBindingId";
 
+    // With a service, layerId is that service's layer index and nothing else; without one it is the storage layer id.
     internal static PMTilesPublishedSource? ResolveForPublish(
         MetadataV2GraphSnapshot snapshot,
         string? serviceName,
@@ -28,16 +29,17 @@ internal static class PMTilesProxySourceResolver
     {
         ArgumentNullException.ThrowIfNull(snapshot);
 
-        if (!string.IsNullOrWhiteSpace(serviceName) &&
-            snapshot.FindService(serviceName) is { } named &&
-            named.IsRoutable())
+        if (!string.IsNullOrWhiteSpace(serviceName))
         {
-            var publication = FindLayerPublication(snapshot, named.Metadata.Id, layerId);
-            if (publication is not null &&
-                snapshot.ResolveResource(publication) is { } resource)
+            if (snapshot.FindService(serviceName) is not { } named || !named.IsRoutable())
             {
-                return new PMTilesPublishedSource(resource, named, publication);
+                return null;
             }
+
+            var publication = FindServiceLayer(snapshot, named.Metadata.Id, layerId);
+            return publication is not null && snapshot.ResolveResource(publication) is { } resource
+                ? new PMTilesPublishedSource(resource, named, publication)
+                : null;
         }
 
         if (!snapshot.Index.ResourcesByStorageLayerId.TryGetValue(layerId, out var resourceByStorage))
@@ -47,9 +49,7 @@ internal static class PMTilesProxySourceResolver
 
         foreach (var publication in snapshot.Index.PublicationsByResource[resourceByStorage.Metadata.Id])
         {
-            if (!snapshot.IsRoutable(publication) ||
-                (publication.LayerIndex != layerId &&
-                 snapshot.ResolveStorageLayerId(publication) != layerId))
+            if (!snapshot.IsRoutable(publication) || snapshot.ResolveStorageLayerId(publication) != layerId)
             {
                 continue;
             }
@@ -65,6 +65,17 @@ internal static class PMTilesProxySourceResolver
 
         return null;
     }
+
+    // The routable publication at a service layer index; a publication published without an index is
+    // addressed by its storage layer id, and an explicit index wins over it.
+    internal static MetadataV2Layer? FindServiceLayer(
+        MetadataV2GraphSnapshot snapshot,
+        string serviceId,
+        int layerId)
+        => snapshot.FindPublicationByLayerIndex(serviceId, layerId)
+            ?? snapshot.Index.PublicationsByService[serviceId].FirstOrDefault(candidate =>
+                candidate.LayerIndex is null && snapshot.IsRoutable(candidate)
+                && snapshot.ResolveStorageLayerId(candidate) == layerId);
 
     internal static PMTilesPublishedSource? Resolve(
         MetadataV2GraphSnapshot snapshot,
@@ -268,29 +279,6 @@ internal static class PMTilesProxySourceResolver
         }
 
         return source;
-    }
-
-    private static MetadataV2Layer? FindLayerPublication(
-        MetadataV2GraphSnapshot snapshot,
-        string serviceId,
-        int layerId)
-    {
-        var byIndex = snapshot.FindPublicationByLayerIndex(serviceId, layerId);
-        if (byIndex is not null)
-        {
-            return byIndex;
-        }
-
-        foreach (var publication in snapshot.Index.PublicationsByService[serviceId])
-        {
-            if (snapshot.IsRoutable(publication) &&
-                snapshot.ResolveStorageLayerId(publication) == layerId)
-            {
-                return publication;
-            }
-        }
-
-        return null;
     }
 
     private static bool TryReadMetadata(

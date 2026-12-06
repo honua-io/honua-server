@@ -24,7 +24,12 @@ internal sealed class CrsUnits
 
     public static CrsUnits Geographic { get; } = new();
 
+    public static CrsUnits WebMercator { get; } = new(1.0) { IsWebMercator = true };
+
     public bool IsGeographic { get; }
+
+    // Web Mercator metres stretch by sec(latitude) on the ground, so its distances and areas are always measured on the ellipsoid.
+    public bool IsWebMercator { get; private init; }
 
     public double MetersPerUnit { get; }
 
@@ -73,7 +78,7 @@ internal sealed record MeasureOutcome(double Value, string Unit, string? Error)
         => new(double.NaN, string.Empty, $"SRID {srid} cannot be transformed to geographic coordinates for a geodesic calculation");
 }
 
-// Geodesic work runs on WGS 84 longitude/latitude whatever the input CRS; planar work reports the CRS's own linear unit converted to the requested unit.
+// Geodesic work runs on WGS 84 longitude/latitude whatever the input CRS; planar work reports the CRS's own linear unit converted to the requested unit, except on Web Mercator, which always measures geodesically.
 internal sealed class CrsMeasurementFrame(IServiceScopeFactory? scopes = null)
 {
     public async ValueTask<CrsUnits> ResolveUnitsAsync(int srid, CancellationToken cancellationToken)
@@ -92,6 +97,11 @@ internal sealed class CrsMeasurementFrame(IServiceScopeFactory? scopes = null)
         int srid,
         CancellationToken cancellationToken)
     {
+        if (SpatialReferenceExtensions.IsWebMercatorSrid(srid))
+        {
+            return CrsUnits.WebMercator;
+        }
+
         var classifier = services.GetService<IGeographicSridClassifier>();
         if (classifier is null)
         {
@@ -124,7 +134,7 @@ internal sealed class CrsMeasurementFrame(IServiceScopeFactory? scopes = null)
     {
         var inputs = request.Inputs;
         var units = await ResolveUnitsAsync(inputs.Srid, cancellationToken).ConfigureAwait(false);
-        if (inputs.IsGeodesic)
+        if (inputs.IsGeodesic || units.IsWebMercator)
         {
             var geodetic = units.IsGeographic
                 ? request.Geometry
@@ -145,7 +155,14 @@ internal sealed class CrsMeasurementFrame(IServiceScopeFactory? scopes = null)
     }
 
     private static CrsUnits StaticUnits(int srid)
-        => GeodesicGeometryOperations.IsGeographicSrid(srid)
+    {
+        if (SpatialReferenceExtensions.IsWebMercatorSrid(srid))
+        {
+            return CrsUnits.WebMercator;
+        }
+
+        return GeodesicGeometryOperations.IsGeographicSrid(srid)
             ? CrsUnits.Geographic
             : CrsUnits.Projected(CrsLinearUnitFactor.LinearUnitToMeters(srid));
+    }
 }

@@ -14,6 +14,7 @@ using Honua.Core.Features.Shared.Models;
 using Honua.Core.Features.Validation.Abstractions;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Caching;
+using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Validation;
 using Honua.Protocols.OData.Models;
 
@@ -574,9 +575,20 @@ internal sealed partial class ODataCrudService
     }
 
     private static ODataCrudResult<T> MapRequestFailure<T>(Exception exception, string fallback)
-        => exception is ResourceAccessDeniedException
-            ? ODataCrudResult<T>.Forbidden("The operation is not permitted for this resource.")
-            : ODataCrudResult<T>.Error(fallback);
+    {
+        if (exception is ResourceAccessDeniedException)
+        {
+            return ODataCrudResult<T>.Forbidden("The operation is not permitted for this resource.");
+        }
+
+        if (ExceptionMapper.IsLayerSourceRefusal(exception))
+        {
+            var mapped = ExceptionMapper.Map(exception);
+            return ODataCrudResult<T>.Failed(mapped.StatusCode, mapped.Detail);
+        }
+
+        return ODataCrudResult<T>.Error(fallback);
+    }
 
     private static ODataCrudResult<T> CreateLayerErrorResult<T>(
         ResourceValidationResult<MetadataV2Object> result,

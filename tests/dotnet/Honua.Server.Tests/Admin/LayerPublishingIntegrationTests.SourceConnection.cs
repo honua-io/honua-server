@@ -93,6 +93,46 @@ public sealed partial class LayerPublishingIntegrationTests
     }
 
     [IntegrationTest]
+    [Operation(Operations.Query)]
+    [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
+    [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/query")]
+    [Endpoint("GET /wfs")]
+    [Endpoint("GET /odata/Layers({layerId})/Features")]
+    public async Task DeactivatedConnection_PublicProtocolsAnswerServiceUnavailable()
+    {
+        var layer = await PublishLayerAsync(SourceRequest(new SourceShape(_tableName) { PrimaryKey = "id" }));
+        TrackPublishedLayer(layer);
+        var typeName = await GetAdvertisedWfsTypeNameAsync(layer.StorageLayerId);
+        try
+        {
+            await PutConnectionAsync(new { isActive = false });
+
+            string[] statusPaths =
+            [
+                $"/ogc/features/collections/{layer.StorageLayerId}/items?f=json",
+                $"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES={Uri.EscapeDataString(typeName)}",
+                $"/odata/Layers({layer.StorageLayerId})/Features"
+            ];
+            foreach (var path in statusPaths)
+            {
+                using var response = await _client.GetAsync(path);
+                var payload = await response.Content.ReadAsStringAsync();
+                response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable, $"{path}: {payload}");
+                payload.Should().Contain("inactive", path);
+            }
+
+            using var query = await _client.GetAsync(
+                $"/rest/services/{_serviceName}/FeatureServer/{_layerIndex}/query?f=json&where=1%3D1&outFields=*");
+            var queryPayload = await query.Content.ReadAsStringAsync();
+            queryPayload.Should().Contain("503").And.Contain("inactive").And.NotContain("features");
+        }
+        finally
+        {
+            await PutConnectionAsync(new { isActive = true });
+        }
+    }
+
+    [IntegrationTest]
     [Operation(Operations.ContractTesting)]
     public async Task ValidateTable_SlowAndLargeSources_WarnInsteadOfFailing()
     {

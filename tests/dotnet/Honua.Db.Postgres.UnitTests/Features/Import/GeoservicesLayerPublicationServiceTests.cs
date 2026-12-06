@@ -442,6 +442,49 @@ public sealed class GeoservicesLayerPublicationServiceTests
         Fields = []
     };
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TryPublishImportedLayerAsync_Republish_PurgesEveryCommittedLayer(bool laterLayerFails)
+    {
+        var committed = new MaterializedFeatureRefreshResult { StorageLayerId = 27, LayerName = "Parcels", Schema = "honua_data", Table = "parcels" };
+        var publishing = new Mock<ILayerPublishingService>();
+        publishing.Setup(service => service.PublishLayerAsync("Host=unused", It.IsAny<LayerPublishRequest>(), CancellationToken.None))
+            .ThrowsAsync(new LayerPublishingException(LayerPublishingErrorKind.Conflict, "Already published.", 27));
+        publishing.Setup(service => service.RewritePublishedLayerFieldsAsync("Host=unused", 27, It.IsAny<LayerPublishRequest>(), CancellationToken.None))
+            .ReturnsAsync(PublishedParcels());
+        var refresh = publishing.Setup(service => service.RefreshMaterializedFeaturesForSourceTableAsync(
+            "Host=unused", "honua_data", "parcels", CancellationToken.None));
+        if (laterLayerFails)
+            refresh.ThrowsAsync(SnapshotRefreshIncompleteException.ForFailures([committed], [new TimeoutException("budget")]));
+        else
+            refresh.ReturnsAsync([committed]);
+        var caches = new Mock<Honua.Core.Features.Caching.Abstractions.IEditedLayerCacheInvalidator>();
+        var sut = new GeoservicesLayerPublicationService(
+            NullLogger<GeoservicesLayerPublicationService>.Instance, publishing.Object, cacheInvalidator: caches.Object);
+        var warnings = new List<string>();
+
+        var result = await sut.TryPublishImportedLayerAsync(new()
+        {
+            ServiceUrl = "https://example.com/rest/services/Planning/FeatureServer",
+            LayerId = 0,
+            TableName = "parcels",
+            ServiceName = "planning",
+        }, "honua_data", new() { Id = 0, Name = "Parcels", Fields = [] }, warnings, null, "job", DateTimeOffset.UtcNow,
+            1, "Host=unused", CancellationToken.None, replacingExistingTarget: true);
+
+        caches.Verify(cache => cache.InvalidateEditedStorageLayerAsync(27, CancellationToken.None), Times.Once);
+        if (laterLayerFails)
+        {
+            result.Should().BeNull();
+            warnings.Should().ContainSingle().Which.Should().Be("AutoPublish was requested, but publishing did not complete.");
+        }
+        else
+        {
+            result.Should().NotBeNull();
+        }
+    }
+
     private static PublishedLayerSummary PublishedParcels() => new()
     {
         StorageLayerId = 27,

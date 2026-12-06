@@ -627,6 +627,8 @@ internal static partial class ServiceSettingsEndpoints
         return new LayerMetadataResponse
         {
             ServiceLayerIndex = serviceLayerIndex,
+            ServiceName = target.Service?.Metadata.Name,
+            StorageLayerId = target.StorageLayerId,
             LayerName = metadata.Name,
             Editing = resource.Editing,
             EditingPolicy = BuildEditingPolicy(target),
