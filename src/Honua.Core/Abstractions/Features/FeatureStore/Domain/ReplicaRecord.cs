@@ -27,4 +27,7 @@ public readonly record struct ReplicaRecord
     public long UploadBaseGeneration { get; init; }
 
     public string? ScopeDefinition { get; init; }
+
+    // Storage layer of each entry in LayerIds, so a public index later reassigned to another layer is detected.
+    public int[]? StorageLayerIds { get; init; }
 }

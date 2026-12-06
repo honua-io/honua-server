@@ -197,6 +197,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
             });
         var serviceLayerIndex = ResolvePublishedLayerIndex(
             graph, (service.Metadata.Id, serviceName, request.ServiceLayerIndex, request.PreferredServiceLayerIndex), (resource.Metadata.Id, binding.Metadata.Id));
+        service = WithLayerIndexHighWater(service, serviceLayerIndex);
         var layerIndexText = serviceLayerIndex.ToString(CultureInfo.InvariantCulture);
         var featurePublication = BuildPublishedPublication(
             service,
@@ -575,6 +576,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         {
             var serviceLayerIndex = ResolvePublishedLayerIndex(
                 graph, (service.Metadata.Id, serviceName, null, null), (resource.Metadata.Id, binding.Metadata.Id));
+            service = WithLayerIndexHighWater(service, serviceLayerIndex);
             var layerIndexText = serviceLayerIndex.ToString(CultureInfo.InvariantCulture);
             featurePublication = BuildPublishedPublication(
                 service,
