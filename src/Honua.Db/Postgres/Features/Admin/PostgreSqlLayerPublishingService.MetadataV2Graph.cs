@@ -597,14 +597,14 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 .Distinct(StringComparer.Ordinal)
                 .ToArray()
         };
-        var resourcesById = graph.Resources.ToDictionary(item => item.Metadata.Id, StringComparer.Ordinal);
+        var bindingLookup = PublicationBindingLookup.For(graph);
         var targetServiceId = service.Metadata.Id;
         var bindingId = binding.Metadata.Id;
         var publications = UpsertPublication(
             graph.Publications
                 .Select(publication =>
                     string.Equals(publication.ServiceId, targetServiceId, StringComparison.Ordinal) &&
-                    string.Equals(ResolvePublicationBindingId(publication, resourcesById), bindingId, StringComparison.Ordinal)
+                    string.Equals(bindingLookup.Resolve(publication), bindingId, StringComparison.Ordinal)
                         ? publication with { Status = WithReadyStatus(publication.Status, readyStatus) }
                         : publication)
                 .ToArray(),
@@ -613,7 +613,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         {
             Status = WithReadyStatus(binding.Status, readyStatus with
             {
-                Lifecycle = DeriveBindingLifecycleFromPublications(publications, bindingId, resourcesById)
+                Lifecycle = DeriveBindingLifecycleFromPublications(publications, bindingId, bindingLookup)
                             ?? readyStatus.Lifecycle
             })
         };
@@ -667,14 +667,14 @@ internal sealed partial class PostgreSqlLayerPublishingService
 
         var targetServiceIds = change.ServiceName is null
             ? null
-            : ResolveServiceIdsByName(graph, change.ServiceName);
+            : ResolveLifecycleServiceIds(graph, change.ServiceName);
         var readyStatus = LayerReadyStatus(change.Enabled, now);
-        var resourcesById = graph.Resources.ToDictionary(resource => resource.Metadata.Id, StringComparer.Ordinal);
+        var bindingLookup = PublicationBindingLookup.For(graph);
         var publicationChanged = false;
         var publications = graph.Publications
             .Select(publication =>
             {
-                var storageBindingId = ResolvePublicationBindingId(publication, resourcesById);
+                var storageBindingId = bindingLookup.Resolve(publication);
                 if (storageBindingId is null || !affectedBindingIds.Contains(storageBindingId) ||
                     targetServiceIds?.Contains(publication.ServiceId) == false)
                 {
@@ -697,7 +697,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
                     Status = WithReadyStatus(binding.Status, readyStatus with
                     {
                         Lifecycle = DeriveBindingLifecycleFromPublications(
-                            publications, binding.Metadata.Id, resourcesById) ?? readyStatus.Lifecycle
+                            publications, binding.Metadata.Id, bindingLookup) ?? readyStatus.Lifecycle
                     })
                 }
                 : binding)
@@ -728,30 +728,67 @@ internal sealed partial class PostgreSqlLayerPublishingService
         };
     }
 
-    private static HashSet<string> ResolveServiceIdsByName(MetadataV2Graph graph, string serviceName)
-        => graph.Services
+    // The service the admin surface addresses: the unique FeatureServer service of that name or ID, else every
+    // service carrying the name.
+    private static HashSet<string> ResolveLifecycleServiceIds(MetadataV2Graph graph, string serviceName)
+    {
+        if (ResolveUniquePublishedFeatureService(graph, serviceName, layerId: null) is { } featureService)
+        {
+            return new HashSet<string>(StringComparer.Ordinal) { featureService.Metadata.Id };
+        }
+
+        return graph.Services
             .Where(service =>
                 string.Equals(service.Metadata.Name, serviceName, StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(service.Metadata.Id, serviceName, StringComparison.Ordinal))
             .Select(service => service.Metadata.Id)
             .ToHashSet(StringComparer.Ordinal);
+    }
 
-    private static string? ResolvePublicationBindingId(
-        MetadataV2Layer publication,
-        IReadOnlyDictionary<string, MetadataV2Object> resourcesById)
-        => publication.StorageBindingId ??
-           (resourcesById.TryGetValue(publication.ResourceId, out var resource)
-               ? resource.PrimaryStorageBindingId
-               : null);
+    // Resolves a publication's storage binding the way routing does: explicit binding, then the resource's
+    // primary binding, then the resource's first binding.
+    private sealed record PublicationBindingLookup(
+        IReadOnlyDictionary<string, MetadataV2Object> ResourcesById,
+        IReadOnlyDictionary<string, string> FirstBindingIdByResource)
+    {
+        public static PublicationBindingLookup For(MetadataV2Graph graph)
+        {
+            var firstBindingIdByResource = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var binding in graph.StorageBindings)
+            {
+                firstBindingIdByResource.TryAdd(binding.ResourceId, binding.Metadata.Id);
+            }
+
+            return new PublicationBindingLookup(
+                graph.Resources.ToDictionary(resource => resource.Metadata.Id, StringComparer.Ordinal),
+                firstBindingIdByResource);
+        }
+
+        public string? Resolve(MetadataV2Layer publication)
+        {
+            if (!string.IsNullOrEmpty(publication.StorageBindingId))
+            {
+                return publication.StorageBindingId;
+            }
+
+            if (!ResourcesById.TryGetValue(publication.ResourceId, out var resource))
+            {
+                return null;
+            }
+
+            return !string.IsNullOrEmpty(resource.PrimaryStorageBindingId)
+                ? resource.PrimaryStorageBindingId
+                : FirstBindingIdByResource.GetValueOrDefault(resource.Metadata.Id);
+        }
+    }
 
     private static MetadataV2LifecycleStatus? DeriveBindingLifecycleFromPublications(
         IEnumerable<MetadataV2Layer> publications,
         string bindingId,
-        IReadOnlyDictionary<string, MetadataV2Object> resourcesById)
+        PublicationBindingLookup bindingLookup)
     {
         var lifecycles = publications
-            .Where(publication => string.Equals(
-                ResolvePublicationBindingId(publication, resourcesById), bindingId, StringComparison.Ordinal))
+            .Where(publication => string.Equals(bindingLookup.Resolve(publication), bindingId, StringComparison.Ordinal))
             .Select(publication => publication.Status.Lifecycle)
             .ToHashSet();
         return lifecycles.Count == 0 ? null : MostLiveLifecycle(lifecycles);
