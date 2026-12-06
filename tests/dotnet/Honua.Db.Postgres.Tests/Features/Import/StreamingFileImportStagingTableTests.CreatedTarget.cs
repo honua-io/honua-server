@@ -77,16 +77,16 @@ public sealed partial class StreamingFileImportStagingTableTests
 
     private static ImportRequest CreatedTargetRequest(
         string schema, Stream stream, (ImportLoadMode Mode, string FileName) source) => new()
-    {
-        FileStream = stream,
-        FileName = source.FileName,
-        TableName = CreatedTargetLogicalTable,
-        TargetSchema = schema,
-        SourceSrid = 4326,
-        TargetSrid = 4326,
-        LoadMode = source.Mode,
-        KeyColumns = source.Mode == ImportLoadMode.Upsert ? ["name"] : []
-    };
+        {
+            FileStream = stream,
+            FileName = source.FileName,
+            TableName = CreatedTargetLogicalTable,
+            TargetSchema = schema,
+            SourceSrid = 4326,
+            TargetSrid = 4326,
+            LoadMode = source.Mode,
+            KeyColumns = source.Mode == ImportLoadMode.Upsert ? ["name"] : []
+        };
 
     private async Task AssertCreatedTargetRemovedAsync(string schema)
     {
