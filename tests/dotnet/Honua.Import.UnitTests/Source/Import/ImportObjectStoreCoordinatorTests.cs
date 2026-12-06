@@ -247,6 +247,7 @@ public sealed class ImportObjectStoreCoordinatorTests
             SourceSrid = 7912,
             DatumTransformationWkid = 108574,
             CoordinateEpoch = 2020.25,
+            CsvOptions = new CsvImportOptions { Encoding = "windows-1252", LongitudeColumn = "POINT_X", LatitudeColumn = "POINT_Y" },
         };
 
         var parameters = FileImportJobParameters.Build(request, 42);

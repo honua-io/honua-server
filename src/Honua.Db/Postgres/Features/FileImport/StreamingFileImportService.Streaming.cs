@@ -363,6 +363,11 @@ internal sealed partial class StreamingFileImportService
                         null, _csvUnparseableGeometryWarningFormat, csvGeometryDiagnostics.UnparseableGeometryRows));
                 }
 
+                if (csvGeometryDiagnostics is { GeometrySourceMapped: false })
+                {
+                    completionWarningsBuilder.Add(CsvWithoutGeometryWarning);
+                }
+
                 if (csvGeometryDiagnostics is { FallbackEncodingName: { } fallbackEncoding })
                 {
                     completionWarningsBuilder.Add(string.Format(null, _csvFallbackEncodingWarningFormat, fallbackEncoding));

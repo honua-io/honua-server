@@ -57,6 +57,10 @@ internal sealed partial class StreamingFileImportService : IFileImportService
     private const long DefaultMaxArchiveEntryBytes = 500L * 1024 * 1024;
     private const long DefaultMaxArchiveExtractedBytes = 1024L * 1024 * 1024;
     private const double DefaultMaxArchiveCompressionRatio = 200d;
+    private const string CsvWithoutGeometryWarning =
+        "No geometry column was found, so the CSV was imported as a table without locations. To place points, name the "
+        + "coordinate columns with longitudeColumn and latitudeColumn (for example POINT_X and POINT_Y) or add a WKT column "
+        + "(wkt, geom, geometry or shape), and import again.";
 
     private static readonly CompositeFormat _partialImportWarningFormat =
         CompositeFormat.Parse("{0} row(s) failed while continue-on-error was enabled; previously imported rows were retained.");
