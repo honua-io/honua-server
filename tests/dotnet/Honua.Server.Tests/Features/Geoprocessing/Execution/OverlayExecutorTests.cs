@@ -191,6 +191,26 @@ public sealed class OverlayExecutorTests
     }
 
     [UnitTest]
+    public async Task Union_OverlayHoldsBothNameAndPrefixedName_EachOverlayFieldKeepsItsOwnColumn()
+    {
+        var input = Uri(Feature(Box(0, 0, 10, 10), ("OVERLAY_NAME", "input")));
+        var overlay = Uri(Feature(Box(5, 0, 15, 10), ("NAME", "flood"), ("OVERLAY_NAME", "zone-a")));
+
+        var (status, uri) = await RunAsync(
+            new OverlayUnionExecutor(Options()),
+            OverlayUnionExecutor.HandledProcessId,
+            ("input", input),
+            ("overlay", overlay));
+
+        status.Should().Be(ExecutionJobStatus.Succeeded);
+        var withOverlay = ReadFeatures(uri!).Where(f => f.Geometry.EnvelopeInternal.MaxX > 10 - 1e-9 || f.Geometry.EnvelopeInternal.MinX >= 5 - 1e-9).ToList();
+        withOverlay.Should().HaveCount(2, "the intersection and the overlay-only piece");
+        withOverlay.Should().OnlyContain(f =>
+            Equals(f.Attributes.GetOptionalValue("OVERLAY_OVERLAY_NAME"), "flood")
+            && Equals(f.Attributes.GetOptionalValue("OVERLAY_OVERLAY_OVERLAY_NAME"), "zone-a"));
+    }
+
+    [UnitTest]
     public async Task Merge_CombinesBothLayers()
     {
         var input = Uri(Feature(Point(0, 0), ("src", "a")));

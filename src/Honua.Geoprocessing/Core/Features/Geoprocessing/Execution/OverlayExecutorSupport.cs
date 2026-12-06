@@ -187,10 +187,10 @@ internal static class OverlayExecutorSupport
         }
     }
 
-    // One overlay field name per source field for the whole operation, prefixed and kept clear of every input field name.
+    // One overlay field name per source field for the whole operation, prefixed and unique across input and overlay fields.
     public static Dictionary<string, string> PrefixedOverlayNames(FeatureCollection overlay, FeatureCollection input, string prefix)
     {
-        var inputNames = input
+        var reservedNames = input
             .Where(feature => feature.Attributes is not null)
             .SelectMany(feature => feature.Attributes.GetNames())
             .ToHashSet(StringComparer.Ordinal);
@@ -203,7 +203,7 @@ internal static class OverlayExecutorSupport
             }
 
             var key = prefix + name;
-            while (inputNames.Contains(key))
+            while (!reservedNames.Add(key))
             {
                 key = prefix + key;
             }
