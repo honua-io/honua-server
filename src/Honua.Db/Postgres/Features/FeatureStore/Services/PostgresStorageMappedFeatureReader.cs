@@ -383,7 +383,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         {
             sql.Append(CultureInfo.InvariantCulture, $" {BuildWhereJoiner(sql)} {geometryExpression} IS NOT NULL");
         }
-        sql.Append(") AS extent_query");
+        sql.Append(CultureInfo.InvariantCulture, ") AS extent_query");
 
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         var readRequest = CreateCachedPlanReadRequest(connection, sql, includeCount ? "storage_mapped_estimates" : "storage_mapped_extent");
