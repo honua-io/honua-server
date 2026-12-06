@@ -243,6 +243,9 @@ public sealed class OpsDatabaseView
     [JsonPropertyName("cacheHitRatio")]
     public required double CacheHitRatio { get; init; }
 
+    [JsonPropertyName("cacheLookups")]
+    public required long CacheLookups { get; init; }
+
     [JsonPropertyName("errorRate")]
     public required double ErrorRate { get; init; }
 }

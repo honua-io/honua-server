@@ -8,11 +8,6 @@ namespace Honua.TestKit.Providers;
 internal static class ProviderSmokeHostConfiguration
 {
     private const string StableTestGeocodingBaseUrl = "https://8.8.8.8/nominatim";
-    private const string TestEncryptionMasterKey =
-        "test-master-key-that-is-at-least-32-characters-long-for-security";
-    private const string TestEncryptionSalt =
-        "dGVzdC1zYWx0LWZvci1lbmNyeXB0aW9uLXRlc3RpbmctcHVycG9zZXM=";
-
     internal static void ApplySettings(IWebHostBuilder builder, IDictionary<string, string?> providerSettings)
     {
         foreach (var (key, value) in Build(providerSettings))
@@ -42,8 +37,6 @@ internal static class ProviderSmokeHostConfiguration
             ["Limits:Query:QueryTimeout"] = "00:02:00",
             ["FileStorage:Provider"] = "Local",
             ["FileStorage:LocalStorage:BasePath"] = attachmentsPath,
-            ["Security:ConnectionEncryption:MasterKey"] = TestEncryptionMasterKey,
-            ["Security:ConnectionEncryption:Salt"] = TestEncryptionSalt,
             ["Observability:OpsHealthRollup:Enabled"] = "false",
             // No secondary-provider connections are configured for these standalone
             // fixtures; keep the always-registered secondary providers (SqlServer/

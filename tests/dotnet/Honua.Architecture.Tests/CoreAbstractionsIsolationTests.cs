@@ -28,6 +28,8 @@ public sealed class CoreAbstractionsIsolationTests
         "Honua.Core.Features.Infrastructure.Events.Outbox.FeatureChangeOutboxEntry",
         "Honua.Core.Features.Infrastructure.Events.Outbox.OutboxBacklogMetrics",
         "Honua.Core.Features.Infrastructure.Events.Outbox.OutboxStatuses",
+        // Names of the routing tables the server creates, shared by routing and table discovery.
+        "Honua.Core.Features.Infrastructure.Abstractions.RoutingTopologyTables",
     };
 
     [ArchitectureTest]

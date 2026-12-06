@@ -189,7 +189,7 @@ internal sealed record DurableFeatureStream
 
         verified.Position = 0;
         using var lines = new StreamReader(verified, Encoding.UTF8, leaveOpen: true);
-        var reader = GeoJsonArtifactCodec.CreateReader();
+        var reader = GeoJsonArtifactCodec.CreateProducerRowReader();
         while (await lines.ReadLineAsync(cancellationToken).ConfigureAwait(false) is { } line)
         {
             var feature = FeatureStreamArtifact.DeserializeLine(reader, line, out var hasProducerSpatialReference)

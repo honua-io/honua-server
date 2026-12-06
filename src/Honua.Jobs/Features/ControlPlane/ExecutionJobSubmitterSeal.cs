@@ -11,7 +11,7 @@ namespace Honua.ControlPlane;
 // over it, bound to that record and the work it authorizes. A snapshot whose seal does not verify is
 // not used: the work then has no submitter context and every reader refuses it. The unverified
 // snapshot is kept and written back unchanged, so a node without the key ring does not erase what it
-// cannot check. A host with no protector neither seals nor checks.
+// cannot check.
 internal static class ExecutionJobSubmitterSeal
 {
     // Sealed before job secrets are protected and verified after they are read back, so the spec is bound in plain form.
@@ -23,11 +23,6 @@ internal static class ExecutionJobSubmitterSeal
 
     public static OperationAuditInfo SealAudit(OperationAuditInfo audit, string binding, IExecutionJobSecretProtector protector)
     {
-        if (Bypassed(protector))
-        {
-            return audit;
-        }
-
         if (audit.SubmitterSecurityContext is { } submitter)
         {
             return audit with { SubmitterSecurityContextSeal = SealSnapshot(protector, binding, submitter) };
@@ -41,7 +36,7 @@ internal static class ExecutionJobSubmitterSeal
     // A verified seal is dropped from the record read back: it is recomputed on every write.
     public static OperationAuditInfo VerifyAudit(OperationAuditInfo audit, string binding, IExecutionJobSecretProtector protector)
     {
-        if (Bypassed(protector) || audit.SubmitterSecurityContext is not { } submitter)
+        if (audit.SubmitterSecurityContext is not { } submitter)
         {
             return audit;
         }
@@ -50,9 +45,6 @@ internal static class ExecutionJobSubmitterSeal
             ? audit with { SubmitterSecurityContextSeal = null }
             : audit with { SubmitterSecurityContext = null, UnverifiedSubmitterSecurityContext = submitter };
     }
-
-    public static bool Bypassed(IExecutionJobSecretProtector protector)
-        => ReferenceEquals(protector, UnprotectedExecutionJobSecrets.Instance);
 
     public static string SealSnapshot(IExecutionJobSecretProtector protector, string binding, JobSecurityContext snapshot)
         => protector.Seal(JobSecurityContextDigest.Compute(binding, snapshot));

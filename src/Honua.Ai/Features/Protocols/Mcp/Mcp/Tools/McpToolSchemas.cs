@@ -168,7 +168,7 @@ internal static class McpToolSchemas
             "visibility": {
               "type": "string",
               "enum": ["workspace_shared", "public"],
-              "description": "Requested visibility; effective scope governed by publish operator gate / RBAC."
+              "description": "Published results are for signed-in users (workspace_shared); 'public' is refused, an administrator grants public access afterwards."
             },
             "routePrefix": {
               "type": "string",

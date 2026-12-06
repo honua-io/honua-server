@@ -9,6 +9,8 @@ internal sealed class SignedLicenseEnvelope
 {
     public int Version { get; init; }
 
+    public string? SignatureAlgorithm { get; init; }
+
     public string? KeyId { get; init; }
 
     public string? Payload { get; init; }

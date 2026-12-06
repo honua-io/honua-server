@@ -14,6 +14,7 @@ using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.FeatureStore.Abstractions;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Core.Features.Geoprocessing.Raster;
 using Honua.Core.Features.Infrastructure.Abstractions;
@@ -116,7 +117,7 @@ public sealed class AnalysisContentServiceTests
             store,
             Substitute.For<IMetadataV2GraphProvider>(),
             Substitute.For<IQueryProcessor>(),
-            Substitute.For<IFeatureReader>(),
+            new StorageLayerFeatureReaders(Substitute.For<IFeatureReader>()),
             Substitute.For<IGeoprocessingJobService>(),
             Array.Empty<IExecutionLogStore>(),
             TimeProvider.System,
@@ -148,7 +149,7 @@ public sealed class AnalysisContentServiceTests
             store,
             Substitute.For<IMetadataV2GraphProvider>(),
             Substitute.For<IQueryProcessor>(),
-            Substitute.For<IFeatureReader>(),
+            new StorageLayerFeatureReaders(Substitute.For<IFeatureReader>()),
             Substitute.For<IGeoprocessingJobService>(),
             Array.Empty<IExecutionLogStore>(),
             TimeProvider.System,
@@ -190,7 +191,7 @@ public sealed class AnalysisContentServiceTests
             store,
             Substitute.For<IMetadataV2GraphProvider>(),
             Substitute.For<IQueryProcessor>(),
-            Substitute.For<IFeatureReader>(),
+            new StorageLayerFeatureReaders(Substitute.For<IFeatureReader>()),
             Substitute.For<IGeoprocessingJobService>(),
             Array.Empty<IExecutionLogStore>(),
             TimeProvider.System,
@@ -532,7 +533,7 @@ public sealed class AnalysisContentServiceTests
             store,
             Substitute.For<IMetadataV2GraphProvider>(),
             Substitute.For<IQueryProcessor>(),
-            Substitute.For<IFeatureReader>(),
+            new StorageLayerFeatureReaders(Substitute.For<IFeatureReader>()),
             jobService,
             Array.Empty<IExecutionLogStore>(),
             TimeProvider.System,
@@ -687,7 +688,7 @@ public sealed class AnalysisContentServiceTests
             store,
             Substitute.For<IMetadataV2GraphProvider>(),
             Substitute.For<IQueryProcessor>(),
-            Substitute.For<IFeatureReader>(),
+            new StorageLayerFeatureReaders(Substitute.For<IFeatureReader>()),
             jobs,
             Array.Empty<IExecutionLogStore>(),
             TimeProvider.System,
@@ -757,7 +758,7 @@ public sealed class AnalysisContentServiceTests
             Substitute.For<IAnalysisContentStore>(),
             Substitute.For<IMetadataV2GraphProvider>(),
             Substitute.For<IQueryProcessor>(),
-            Substitute.For<IFeatureReader>(),
+            new StorageLayerFeatureReaders(Substitute.For<IFeatureReader>()),
             jobService ?? Substitute.For<IGeoprocessingJobService>(),
             logStores ?? Array.Empty<IExecutionLogStore>(),
             TimeProvider.System,

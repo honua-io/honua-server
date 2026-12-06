@@ -32,7 +32,7 @@ internal static class AwsAlertDeliveryServiceCollectionExtensions
         if (!string.IsNullOrWhiteSpace(topicArn))
         {
             var region = snsSection.GetValue<string>("Region");
-            services.AddSingleton<ISnsPublisher>(_ =>
+            AmazonSimpleNotificationServiceClient CreateClient()
             {
                 var config = new AmazonSimpleNotificationServiceConfig();
                 if (!string.IsNullOrWhiteSpace(region))
@@ -40,8 +40,12 @@ internal static class AwsAlertDeliveryServiceCollectionExtensions
                     config.RegionEndpoint = RegionEndpoint.GetBySystemName(region);
                 }
 
-                return new AwsSnsPublisher(new AmazonSimpleNotificationServiceClient(config));
-            });
+                return new AmazonSimpleNotificationServiceClient(config);
+            }
+
+            services.AddSingleton<ISnsPublisher>(_ => new AwsSnsPublisher(CreateClient()));
+            services.AddSingleton<IAlertSubscriptionHealthReader>(_ =>
+                new AwsSnsTopicSubscriptionReader(CreateClient().GetTopicAttributesAsync, topicArn));
             services.AddSingleton<IAlertDeliverySink, AwsSnsAlertDeliverySink>();
         }
         else

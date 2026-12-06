@@ -5,6 +5,7 @@ using System.Globalization;
 using System.Net;
 using System.Text.Json;
 using FluentAssertions;
+using Honua.TestKit;
 using Xunit;
 using Xunit.Abstractions;
 using ImageIdentity = Honua.CloudIntegration.Tests.CandidateImageIdentity;
@@ -87,10 +88,12 @@ public sealed class CandidateImageServerPixelSizeCertificationTests
         var port = LoopbackTcpPort.GetFree();
         var baseUrl = $"http://127.0.0.1:{port.ToString(CultureInfo.InvariantCulture)}";
         var passed = false;
+        TestAwsKmsContainer? kms = null;
 
         try
         {
             await Docker.RunCheckedAsync(["network", "create", network]);
+            kms = await TestAwsKmsContainer.StartAsync(network);
             await Docker.RunCheckedAsync(
             [
                 "run", "-d", "--name", postgres, "--network", network,
@@ -109,9 +112,7 @@ public sealed class CandidateImageServerPixelSizeCertificationTests
                 "-p", $"127.0.0.1:{port.ToString(CultureInfo.InvariantCulture)}:{ReplicaContainerPort.ToString(CultureInfo.InvariantCulture)}",
                 "-e", $"PUBLIC_BASE_URL={baseUrl}",
                 .. CandidateServer.ProductionSettings(
-                    $"Host={postgres};Database=honua;Username=postgres;Password={DatabasePassword}", AdminPassword),
-                "-e", "Security__ConnectionEncryption__MasterKey=pixelsize-4562-candidate-master-key-0123456789abcdef",
-                "-e", "Security__ConnectionEncryption__Salt=cGl4ZWxzaXplLTQ1NjItY2FuZGlkYXRlLXNhbHQ=",
+                    $"Host={postgres};Database=honua;Username=postgres;Password={DatabasePassword}", AdminPassword, kms),
                 image.Reference
             ]);
 
@@ -159,6 +160,11 @@ public sealed class CandidateImageServerPixelSizeCertificationTests
             foreach (var container in new[] { server, postgres })
             {
                 await Docker.RunAsync(["rm", "-f", container]);
+            }
+
+            if (kms is not null)
+            {
+                await kms.DisposeAsync();
             }
 
             await Docker.RunAsync(["network", "rm", network]);

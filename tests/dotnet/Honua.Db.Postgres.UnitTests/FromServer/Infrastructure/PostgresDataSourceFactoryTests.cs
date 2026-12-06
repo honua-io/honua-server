@@ -75,6 +75,46 @@ public sealed class PostgresDataSourceFactoryTests
         limits.MinConnectionPoolSize.Should().Be(0);
     }
 
+    [UnitTheory]
+    [InlineData("IdleInTransactionTimeout", "00:00:00.5")]
+    [InlineData("IdleInTransactionTimeout", "00:00:00")]
+    [InlineData("StatementTimeout", "0")]
+    [InlineData("StatementTimeout", "30")]
+    [InlineData("LockTimeout", "30s")]
+    [InlineData("LockTimeout", "01:00:01")]
+    [Operation(Operations.TestInfrastructure)]
+    public void ResolveConnectionLimits_SessionTimeoutOutsideOneSecondToOneHourOrUnparseable_RefusesToStart(
+        string setting, string value)
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { [$"Limits:Connections:{setting}"] = value })
+            .Build();
+
+        var resolve = () => PostgresDataSourceFactory.ResolveConnectionLimits(configuration);
+
+        resolve.Should().Throw<InvalidOperationException>().WithMessage($"*{setting}*");
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public void ResolveConnectionLimits_SessionTimeoutsWithinRange_AreApplied()
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Limits:Connections:StatementTimeout"] = "00:00:01",
+                ["Limits:Connections:LockTimeout"] = "00:00:45",
+                ["Limits:Connections:IdleInTransactionTimeout"] = "01:00:00",
+            })
+            .Build();
+
+        var limits = PostgresDataSourceFactory.ResolveConnectionLimits(configuration);
+
+        limits.StatementTimeout.Should().Be(TimeSpan.FromSeconds(1));
+        limits.LockTimeout.Should().Be(TimeSpan.FromSeconds(45));
+        limits.IdleInTransactionTimeout.Should().Be(TimeSpan.FromHours(1));
+    }
+
     [UnitTest]
     [Operation(Operations.TestInfrastructure)]
     public void ResolveConnectionLimits_SingleJobExecutionWorkerWithExplicitPool_KeepsTheOperatorValues()

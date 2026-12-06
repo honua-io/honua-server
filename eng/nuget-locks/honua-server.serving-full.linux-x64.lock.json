@@ -209,8 +209,8 @@
       },
       "AWSSDK.Core": {
         "type": "Transitive",
-        "resolved": "4.0.102.17",
-        "contentHash": "GgPhSG8GB0ZkQptRifKaHxEDq7quS4frFW4G9y5fMWv1IwNhWIgLeKeekz6s0+KS9Hpm/niwU60Dwuya9PeeTg=="
+        "resolved": "4.0.103",
+        "contentHash": "DCOotOZU/uuGTJHyhdzDaISArck4hYC6Y9OzZM8/PI+G4AhtNaD1hszFG1Giwdpod0Sn7gxxlx6xUfcPKNeQ8Q=="
       },
       "AWSSDK.Extensions.CborProtocol": {
         "type": "Transitive",
@@ -977,6 +977,7 @@
         "type": "Project",
         "dependencies": {
           "AWSSDK.BedrockRuntime": "[4.0.21.1, )",
+          "AWSSDK.KeyManagementService": "[4.0.101.5, )",
           "Asp.Versioning.Http": "[8.1.1, )",
           "BouncyCastle.Cryptography": "[2.7.0, )",
           "Honua.Core": "[2026.1.1, )",
@@ -999,6 +1000,7 @@
           "AWSSDK.CloudWatch": "[4.0.11.2, )",
           "AWSSDK.ECS": "[4.0.9, )",
           "AWSSDK.ElasticLoadBalancingV2": "[4.0.5, )",
+          "AWSSDK.KeyManagementService": "[4.0.101.5, )",
           "AWSSDK.Lambda": "[4.0.14.1, )",
           "AWSSDK.RDS": "[4.0.9, )",
           "AWSSDK.S3": "[4.0.21.2, )",
@@ -1402,6 +1404,15 @@
         "contentHash": "wWybK9rdxJhX19LFtuivwCT4zJYOaTffs/M5v/5T3op+4TJZMDGuUbqOaKEuShIa0t8LJLrUEPEDJDE68J57zA==",
         "dependencies": {
           "AWSSDK.Core": "[4.0.3.1, 5.0.0)"
+        }
+      },
+      "AWSSDK.KeyManagementService": {
+        "type": "CentralTransitive",
+        "requested": "[4.0.101.5, )",
+        "resolved": "4.0.101.5",
+        "contentHash": "hHReVwW/3MN3pw4ELXooWAyaKZ0abOnra2iscgMiy3LTZ2gfqke6LF9+zRJfHSgEjYw4k7lg1u3s8d7ULIr4zQ==",
+        "dependencies": {
+          "AWSSDK.Core": "[4.0.103, 5.0.0)"
         }
       },
       "AWSSDK.Lambda": {

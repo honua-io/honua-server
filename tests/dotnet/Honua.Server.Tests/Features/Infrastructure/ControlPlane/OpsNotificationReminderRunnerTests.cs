@@ -59,6 +59,41 @@ public sealed class OpsNotificationReminderRunnerTests(DatabaseFixtureAdapter da
     }
 
     [IntegrationTest]
+    public async Task SustainedFlappingBreach_NotifiesOnceAndClosesOnRecovery()
+    {
+        await using var harness = await ControlPlaneStateHarness.CreateAsync(database, nameof(OpsNotificationReminderRunnerTests));
+        var start = DateTimeOffset.UtcNow;
+        var clock = new ReminderClock(start);
+        var findings = CreateFindings();
+        var breach = Finding(start, OpsFindingSeverity.Warning);
+        var breaching = true;
+        findings.EvaluateAsync(Arg.Any<CancellationToken>())
+            .Returns(_ => breaching ? new[] { breach } : Array.Empty<OpsFinding>());
+        var outbox = Substitute.For<IAlertOutboxWriter>();
+        var notifications = CreateNotifications(outbox, new AlertOptions
+        {
+            Enabled = true,
+            Ops = new AlertOpsOptions { Enabled = true, Channels = ["webhook"] }
+        });
+        var runner = new OpsNotificationReminderRunner(harness.CreateNotificationStore(), findings,
+            harness.CreateProposalStore(), notifications, clock, Substitute.For<IAlertDispatchHealth>());
+
+        for (var minute = 0; minute <= 180; minute += 5)
+        {
+            clock.Now = start.AddMinutes(minute);
+            breaching = minute % 60 < 40;
+            await runner.RunAsync(CancellationToken.None);
+        }
+
+        await outbox.Received(1).CommitEvaluationAsync(Arg.Any<IReadOnlyCollection<AlertStateSnapshot>>(),
+            Arg.Any<IReadOnlyList<AlertOutboxEntry>>(), Arg.Any<CancellationToken>());
+        breaching = false;
+        clock.Now = start.AddMinutes(200);
+        await runner.RunAsync(CancellationToken.None);
+        (await harness.CreateNotificationStore().ListDueAsync(clock.Now.AddDays(2), 100)).Should().BeEmpty();
+    }
+
+    [IntegrationTest]
     public async Task ExpiredApproval_EmitsOneTerminalNoticeWithoutClosingFindingOrExecuting()
     {
         await using var harness = await ControlPlaneStateHarness.CreateAsync(database, nameof(OpsNotificationReminderRunnerTests));
@@ -347,41 +382,25 @@ public sealed class OpsNotificationReminderRunnerTests(DatabaseFixtureAdapter da
         (await store.ListDueAsync(clock.Now.AddMinutes(1), 100)).Should().BeEmpty();
     }
 
-    [UnitTheory]
-    [InlineData("finding", 1, "finding finding-1, open since 2026-11-21 17:45 UTC; notice 2.")]
-    [InlineData("proposal", 0, "proposal finding-1, awaiting approval since 2026-11-21 17:45 UTC; notice 1.")]
-    public void BuildNotification_BodyStatesStartAndNoticeNumber(string source, int noticeNumber, string expected)
+    [UnitTest]
+    public void ForFinding_Reminder_UsesTheFindingWordsAndNamesTheReminder()
     {
-        var schedule = new OpsNotificationSchedule
-        {
-            Source = source,
-            SubjectId = "finding-1",
-            EpisodeId = Guid.NewGuid(),
-            FirstSeenAt = new DateTimeOffset(2026, 11, 21, 7, 45, 30, TimeSpan.FromHours(-10)),
-            Severity = OpsFindingSeverity.Critical,
-            NoticeNumber = noticeNumber,
-            Revision = 1,
-        };
+        var finding = Finding(DateTimeOffset.UtcNow, OpsFindingSeverity.Critical);
+        var schedule = Schedule("finding", finding.Id, noticeNumber: 2);
 
-        var body = OpsNotificationReminderRunner.BuildNotification(schedule, null).Body;
+        var notification = OpsReminderNotices.ForFinding(schedule, finding);
 
-        body.Should().StartWith(expected).And.EndWith("/operate/copilot.");
+        notification.Title.Should().Be(finding.Title);
+        notification.Body.Should().Be($"{finding.Explanation} This is reminder 2 of an unresolved notice.");
+        notification.OpenSince.Should().Be(schedule.FirstSeenAt);
+        notification.ConsolePage!.Path.Should().Be($"operate/copilot#finding-{finding.Id}");
+        notification.ConsolePage.Name.Should().NotContain("copilot");
     }
 
     [UnitTest]
-    public void BuildNotification_ExpiredProposal_StatesRequestTime()
+    public void ForProposal_Expired_SaysNothingChangedAndLinksTheInbox()
     {
         var created = new DateTimeOffset(2026, 11, 21, 17, 10, 0, TimeSpan.Zero);
-        var schedule = new OpsNotificationSchedule
-        {
-            Source = "proposal",
-            SubjectId = "proposal-1",
-            EpisodeId = Guid.NewGuid(),
-            FirstSeenAt = created,
-            Severity = OpsFindingSeverity.Warning,
-            NoticeNumber = 1,
-            Revision = 1,
-        };
         var proposal = new OperationProposal
         {
             ProposalId = "proposal-1",
@@ -394,11 +413,23 @@ public sealed class OpsNotificationReminderRunnerTests(DatabaseFixtureAdapter da
             UpdatedAt = created,
         };
 
-        var notification = OpsNotificationReminderRunner.BuildNotification(schedule, proposal);
+        var notification = OpsReminderNotices.ForProposal(Schedule("proposal", "proposal-1", noticeNumber: 1), proposal);
 
         notification.Title.Should().Be("Approval expired without execution");
-        notification.Body.Should().StartWith("proposal proposal-1, requested 2026-11-21 17:10 UTC; notice 2.");
+        notification.Body.Should().Be("\"Change a setting\" was not approved in time, so nothing was changed.");
+        notification.ConsolePage!.Path.Should().Be("inbox?proposalId=proposal-1");
     }
+
+    private static OpsNotificationSchedule Schedule(string source, string subjectId, int noticeNumber) => new()
+    {
+        Source = source,
+        SubjectId = subjectId,
+        EpisodeId = Guid.NewGuid(),
+        FirstSeenAt = new DateTimeOffset(2026, 11, 21, 17, 45, 0, TimeSpan.Zero),
+        Severity = OpsFindingSeverity.Warning,
+        NoticeNumber = noticeNumber,
+        Revision = 1,
+    };
 
     private static async Task<EvidencePosture> FailedSelfCheckPostureAsync(TimeProvider clock)
     {

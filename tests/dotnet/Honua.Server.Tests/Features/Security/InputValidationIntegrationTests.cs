@@ -35,6 +35,7 @@ public sealed class InputValidationIntegrationTests : IClassFixture<InputValidat
         public WebAppFixture Fixture { get; } = new WebAppFixture().WithTestLicense(HonuaEdition.Pro)
             .UseSeed("tests/seed/server.yaml")
             .UseEnvironment(Environments.Production)
+            .UseInProcessTestKeyCustody()
             .ConfigureWebHost(builder =>
             {
                 builder.UseSetting("HONUA_ADMIN_PASSWORD", AdminPassword);
@@ -432,6 +433,7 @@ public sealed class InputValidationODataIntegrationTests : IAsyncLifetime
         _fixture = new WebAppFixture().WithTestLicense(HonuaEdition.Pro)
             .UseSeed("tests/seed/odata.yaml")
             .UseEnvironment(Environments.Production)
+            .UseInProcessTestKeyCustody()
             .ConfigureWebHost(builder =>
             {
                 builder.UseSetting("HONUA_ADMIN_PASSWORD", AdminPassword);

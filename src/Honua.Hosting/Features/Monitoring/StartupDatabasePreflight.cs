@@ -1,15 +1,36 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Data.Common;
 using Honua.Core.Configuration;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
 
 namespace Honua.Infrastructure.Monitoring;
 
-// A transient preflight is retried a bounded number of times, because an unbounded retry on Lambda holds a connection slot while the pool is already exhausted.
+internal sealed record StartupPreflightAttempt(int Attempt, TimeSpan Delay, string Cause);
+
+internal sealed record StartupPreflightRetry(
+    IReadOnlyList<TimeSpan> TransientRetryDelays,
+    TimeSpan DatabaseStartingWait,
+    Func<TimeSpan, CancellationToken, Task> Delay)
+{
+    internal static readonly TimeSpan DatabaseStartingMaxDelay = TimeSpan.FromSeconds(5);
+
+    internal Action<StartupPreflightAttempt> OnRetry { get; init; } = static _ => { };
+
+    internal TimeProvider Clock { get; init; } = TimeProvider.System;
+}
+
+// A busy database (no free slots, timeouts) is retried a bounded number of times, because an unbounded retry on Lambda
+// holds a connection slot while the pool is already exhausted. A database that refuses connections or is still starting
+// up holds no slot, so it is first retried with backoff for the configured starting wait.
 internal static class StartupDatabasePreflight
 {
+    private const string CannotConnectNowSqlState = "57P03";
+
+    private static readonly TimeSpan DatabaseStartingFirstDelay = TimeSpan.FromMilliseconds(500);
+
     internal const string DegradedStartKey = StartupResilienceOptions.SectionName + ":DegradedStartEnabled";
 
     internal const string DegradedStartEnvironmentKey = "HONUA_DB_DEGRADED_START";
@@ -65,30 +86,78 @@ internal static class StartupDatabasePreflight
         => !isDevelopment || options.DegradedStartEnabled || IsExplicitlyConfigured(configuration);
 
     public static async Task<DatabaseCompatibilityResult> CheckWithBoundedRetryAsync(
-        IDatabaseCompatibilityChecker checker,
-        string connectionString,
-        IReadOnlyList<TimeSpan> retryDelays,
-        Func<TimeSpan, CancellationToken, Task> delay,
+        Func<CancellationToken, Task<DatabaseCompatibilityResult>> check,
+        StartupPreflightRetry retry,
         CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(checker);
-        ArgumentNullException.ThrowIfNull(retryDelays);
-        ArgumentNullException.ThrowIfNull(delay);
+        ArgumentNullException.ThrowIfNull(check);
+        ArgumentNullException.ThrowIfNull(retry);
 
-        var result = await checker.CheckCompatibilityAsync(connectionString, cancellationToken).ConfigureAwait(false);
-        foreach (var retryDelay in retryDelays)
+        var result = await check(cancellationToken).ConfigureAwait(false);
+        var budget = new RetryBudget(retry);
+        while (result.IsTransientFailure && budget.Next(result) is { } delay)
         {
-            if (!result.IsTransientFailure)
-            {
-                break;
-            }
-
-            await delay(retryDelay, cancellationToken).ConfigureAwait(false);
-            result = await checker.CheckCompatibilityAsync(connectionString, cancellationToken).ConfigureAwait(false);
+            retry.OnRetry(new StartupPreflightAttempt(budget.Attempts, delay, DescribeCause(result)));
+            await retry.Delay(delay, cancellationToken).ConfigureAwait(false);
+            result = await check(cancellationToken).ConfigureAwait(false);
         }
 
         return result;
     }
+
+    public static bool IsDatabaseStarting(DatabaseCompatibilityResult result)
+    {
+        ArgumentNullException.ThrowIfNull(result);
+        if (result.CauseClass == DatabasePreflightCauseClasses.ConnectionRefused)
+        {
+            return true;
+        }
+
+        for (var current = result.Error; current is not null; current = current.InnerException)
+        {
+            if (current is DbException { SqlState: CannotConnectNowSqlState })
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // Once the starting wait is spent, the database gets the same short retries as a busy one.
+    private sealed class RetryBudget(StartupPreflightRetry retry)
+    {
+        private readonly long _startedAt = retry.Clock.GetTimestamp();
+        private int _busyRetries;
+        private int _startingRetries;
+        private TimeSpan _waitedForStart;
+
+        public int Attempts => _busyRetries + _startingRetries;
+
+        public TimeSpan? Next(DatabaseCompatibilityResult result)
+        {
+            var waited = Max(_waitedForStart, retry.Clock.GetElapsedTime(_startedAt));
+            var remaining = retry.DatabaseStartingWait - waited;
+            if (IsDatabaseStarting(result) && remaining > TimeSpan.Zero)
+            {
+                var delay = Min(StartingBackoff(_startingRetries++), remaining);
+                _waitedForStart += delay;
+                return delay;
+            }
+
+            return _busyRetries < retry.TransientRetryDelays.Count ? retry.TransientRetryDelays[_busyRetries++] : null;
+        }
+    }
+
+    private static TimeSpan StartingBackoff(int retry)
+    {
+        var delay = DatabaseStartingFirstDelay * Math.Pow(2, Math.Min(retry, 8));
+        return Min(delay, StartupPreflightRetry.DatabaseStartingMaxDelay);
+    }
+
+    private static TimeSpan Min(TimeSpan left, TimeSpan right) => left < right ? left : right;
+
+    private static TimeSpan Max(TimeSpan left, TimeSpan right) => left > right ? left : right;
 
     public static string BuildReason(string phase, string failureClass) => phase + ": " + failureClass;
 

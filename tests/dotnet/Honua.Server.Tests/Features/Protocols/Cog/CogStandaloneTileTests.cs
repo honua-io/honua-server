@@ -332,7 +332,7 @@ public sealed class CogStandaloneTileEndpointTests : IAsyncLifetime
 
     [IntegrationTest]
     [Endpoint("GET /api/v1/cloud-rasters/{id}/tiles/{tms}/{z}/{x}/{y}.{format}")]
-    public async Task GetCogTile_UnsupportedTileMatrixSet_Returns501WithPromotionHint()
+    public async Task GetCogTile_UnsupportedTileMatrixSetOnManagedOnlyInstall_Returns501WithoutGdalPromotion()
     {
         var response = await _client.GetAsync("/api/v1/cloud-rasters/1/tiles/WorldCRS84Quad/8/0/0.png");
 
@@ -340,8 +340,8 @@ public sealed class CogStandaloneTileEndpointTests : IAsyncLifetime
         response.Content.Headers.ContentType?.MediaType.Should().Be("application/problem+json");
         using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         doc.RootElement.GetProperty("code").GetString().Should().Be("COG_UNSUPPORTED_TMS");
-        doc.RootElement.GetProperty("promotion").GetProperty("submitUrl").GetString()
-            .Should().Be("/ogc/processes/processes/raster.resample/execution");
+        doc.RootElement.TryGetProperty("promotion", out _).Should().BeFalse(
+            "the GDAL promotion needs a native worker, which a managed-only install does not register");
     }
 
     [IntegrationTest]

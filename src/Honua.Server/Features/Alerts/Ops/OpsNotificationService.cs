@@ -73,7 +73,7 @@ internal sealed partial class OpsNotificationService
     private async Task PersistNotificationAsync(OpsNotification notification, ImmutableArray<AlertChannelType> channels,
         CancellationToken cancellationToken)
     {
-        var envelope = BuildEnvelope(notification);
+        var envelope = BuildEnvelope(notification, OpsConsoleAddress.Parse(_options.Ops.ConsoleBaseUrl));
         await _dispatchWriter
             .PersistAsync([], [new PendingAlertDispatch(envelope, channels)], cancellationToken)
             .ConfigureAwait(false);
@@ -118,7 +118,7 @@ internal sealed partial class OpsNotificationService
         return builder.ToImmutable();
     }
 
-    private static AlertEventEnvelope BuildEnvelope(OpsNotification notification)
+    private static AlertEventEnvelope BuildEnvelope(OpsNotification notification, OpsConsoleAddress? console)
     {
         var payload = new OpsAlertPayload
         {
@@ -126,6 +126,11 @@ internal sealed partial class OpsNotificationService
             Severity = notification.Severity.ToString(),
             Title = notification.Title,
             Body = notification.Body,
+            InstallName = console?.InstallName,
+            OpenSince = notification.OpenSince,
+            WhatToDo = notification.WhatToDo,
+            ConsoleUrl = notification.ConsolePage is { } page ? console?.Link(page) : null,
+            ConsolePage = notification.ConsolePage?.Name,
             Attributes = notification.Attributes,
             JobId = notification.JobId,
             OperationInstanceId = notification.OperationInstanceId,

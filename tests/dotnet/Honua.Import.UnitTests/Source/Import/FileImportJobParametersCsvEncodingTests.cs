@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using FluentAssertions;
+using Honua.Core.Features.AuditLog.Abstractions;
 using Honua.Core.Features.Import.Domain;
 using Honua.Import.FileImport.Durable;
 using Honua.TestKit.Attributes;
@@ -19,6 +20,21 @@ public sealed class FileImportJobParametersCsvEncodingTests
 
         FileImportJobParameters.TryParse(parameters, out var parsed, out _, out var error).Should().BeTrue(error);
         parsed!.CsvOptions.Should().Be(new CsvImportOptions { Encoding = "windows-1252" });
+    }
+
+    [UnitTest]
+    public void JobParameters_CarryTheRequesterCredentialTypeToTheWorker()
+    {
+        var request = CloudRequest(new CsvImportOptions { Encoding = "utf-8" }) with
+        {
+            RequestedBy = "api-key:7f3a",
+            RequestedByType = AuditActorType.ApiKey,
+        };
+
+        var parameters = FileImportJobParameters.Build(request, 42);
+
+        FileImportJobParameters.TryParse(parameters, out var parsed, out _, out var error).Should().BeTrue(error);
+        parsed!.RequestedByType.Should().Be(AuditActorType.ApiKey);
     }
 
     [UnitTest]

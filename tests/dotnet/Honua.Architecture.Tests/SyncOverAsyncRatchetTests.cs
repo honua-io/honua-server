@@ -12,13 +12,26 @@ public sealed partial class SyncOverAsyncRatchetTests
 {
     private const string RelativeBaseline = "tests/dotnet/Honua.Architecture.Tests/sync-over-async-baseline.txt";
 
+    private static readonly string[] _requiredSynchronousBoundaries =
+    [
+        // ASP.NET Data Protection's synchronous IXmlEncryptor and IXmlDecryptor interfaces
+        // delegate to managed wrapping providers with asynchronous transports.
+        "src/Honua.Jobs/Features/Security/ManagedKeyRingProtection.cs\t"
+        + "=> new(EncryptAsync(plaintextElement).GetAwaiter().GetResult(), typeof(ManagedKeyRingDecryptor));",
+        "src/Honua.Jobs/Features/Security/ManagedKeyRingProtection.cs\t"
+        + "=> services.GetRequiredService<ManagedKeyRingProtection>().DecryptAsync(encryptedElement).GetAwaiter().GetResult();",
+        // Synchronous approval mapping requires a live custody check before it stores or releases a secret.
+        "src/Honua.Server/Features/Operations/PostgresOperationSecretStore.cs\t"
+        + "private void VerifyCustody() => protection.VerifyCustodyAsync(CancellationToken.None).GetAwaiter().GetResult();",
+    ];
+
     [ArchitectureTest]
     public void BlockingTaskWaits_MustMatchTheBaseline()
     {
         var actual = Scan();
-        var baseline = SourceTextRatchet.ReadEntries(BaselinePath());
-        var added = actual.Except(baseline, StringComparer.Ordinal).OrderBy(line => line, StringComparer.Ordinal).ToArray();
-        var stale = baseline.Except(actual, StringComparer.Ordinal).OrderBy(line => line, StringComparer.Ordinal).ToArray();
+        var expected = SourceTextRatchet.ReadEntries(BaselinePath()).Concat(_requiredSynchronousBoundaries).ToArray();
+        var added = actual.Except(expected, StringComparer.Ordinal).OrderBy(line => line, StringComparer.Ordinal).ToArray();
+        var stale = expected.Except(actual, StringComparer.Ordinal).OrderBy(line => line, StringComparer.Ordinal).ToArray();
 
         string.Join('\n', added).Should().BeEmpty();
         string.Join('\n', stale).Should().BeEmpty();

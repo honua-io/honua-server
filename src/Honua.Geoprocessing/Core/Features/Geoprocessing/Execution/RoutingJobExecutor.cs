@@ -102,7 +102,7 @@ internal sealed class RoutingJobExecutor(
                         ? ClosestFacilityTravelDirection.ToFacility : ClosestFacilityTravelDirection.FromFacility, outSrid)
                 { InSrid = inSrid, Barriers = barriers, TravelMode = mode };
                 var result = await routing.SolveClosestFacilityAsync(request, cancellationToken).ConfigureAwait(false);
-                solution = result.Routes.Select(route => Feature(route.RouteGeometryGeoJson,
+                solution = result.Routes.Select(route => Feature(route.RouteGeometryGeoJson, outSrid,
                     ("IncidentID", Identity(first, route.IncidentId)), ("FacilityID", Identity(second, route.FacilityId)),
                     ("FacilityRank", route.Rank), ("Name", request.Direction == ClosestFacilityTravelDirection.ToFacility
                         ? $"{Name(first, route.IncidentId)} - {Name(second, route.FacilityId)}"
@@ -137,7 +137,7 @@ internal sealed class RoutingJobExecutor(
                     TravelMode = mode,
                 };
                 var result = await routing.SolveOdCostMatrixAsync(request, cancellationToken).ConfigureAwait(false);
-                solution = result.Lines.Select(line => Feature(line.GeometryGeoJson,
+                solution = result.Lines.Select(line => Feature(line.GeometryGeoJson, outSrid,
                     ("OriginID", Identity(first, line.OriginId)), ("DestinationID", Identity(second, line.DestinationId)),
                     ("DestinationRank", line.DestinationRank), ("OriginName", Name(first, line.OriginId)), ("DestinationName", Name(second, line.DestinationId)),
                     ("OriginOID", ObjectId(first, line.OriginId)), ("DestinationOID", ObjectId(second, line.DestinationId)),
@@ -177,7 +177,7 @@ internal sealed class RoutingJobExecutor(
                     }
                     var demand = await ProjectPointAsync(second[allocation.DemandPointId], inSrid, outSrid, transforms, cancellationToken).ConfigureAwait(false);
                     var facility = await ProjectPointAsync(first[allocation.AllocatedFacilityId], inSrid, outSrid, transforms, cancellationToken).ConfigureAwait(false);
-                    var geometry = new LineString([facility.Coordinate.Copy(), demand.Coordinate.Copy()]);
+                    var geometry = new LineString([facility.Coordinate.Copy(), demand.Coordinate.Copy()]) { SRID = outSrid };
                     var feature = new Feature(geometry, Attributes(("DemandID", Identity(second, allocation.DemandPointId)),
                         ("FacilityID", Identity(first, allocation.AllocatedFacilityId)), ("Weight", allocation.Weight),
                         ("DemandOID", ObjectId(second, allocation.DemandPointId)), ("FacilityOID", ObjectId(first, allocation.AllocatedFacilityId)),
@@ -354,7 +354,9 @@ internal sealed class RoutingJobExecutor(
         var point = (Point)feature.Geometry;
         if (fromSrid == toSrid)
         {
-            return (Point)point.Copy();
+            var copy = (Point)point.Copy();
+            copy.SRID = toSrid;
+            return copy;
         }
         var coordinate = transforms is null ? CoordinateTransformer.TransformPoint(point.X, point.Y, fromSrid, toSrid)
             : await transforms.TransformPointAsync(point.X, point.Y, fromSrid, toSrid, ct).ConfigureAwait(false)
@@ -364,8 +366,9 @@ internal sealed class RoutingJobExecutor(
 
     private static RoutePoint Point(IFeature feature) => new(((Point)feature.Geometry).X, ((Point)feature.Geometry).Y);
     private static RoutePoint[] Points(FeatureCollection features) => features.Select(Point).ToArray();
-    private static Feature Feature(string? geometry, params (string Name, object Value)[] properties)
-        => new Feature(string.IsNullOrWhiteSpace(geometry) ? null : GeoJsonArtifactCodec.CreateReader().Read<Geometry>(geometry), Attributes(properties));
+    // Provider geometry is already in the requested output CRS, so it is labelled with that CRS rather than WGS 84.
+    private static Feature Feature(string? geometry, int outSrid, params (string Name, object Value)[] properties)
+        => new Feature(string.IsNullOrWhiteSpace(geometry) ? null : GeoJsonArtifactCodec.CreateReader(outSrid).Read<Geometry>(geometry), Attributes(properties));
     private static AttributesTable Attributes(params (string Name, object Value)[] properties)
     {
         var result = new AttributesTable();

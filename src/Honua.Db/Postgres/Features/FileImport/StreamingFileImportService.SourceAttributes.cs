@@ -58,10 +58,16 @@ internal sealed partial class StreamingFileImportService
         private int _duplicateRows;
         private string? _alias;
         private string? _movedOwnAlias;
+        private readonly SortedSet<string> _movedPropertyIds = new(StringComparer.Ordinal);
 
         public void Preserve(IFeature feature, int sourceRow, ImportTypedColumnInference inference)
         {
             var sourceName = feature.Attributes?.GetNames().FirstOrDefault(static name => name.Equals("id", StringComparison.OrdinalIgnoreCase));
+            if (feature is GeoJsonPropertyIdFeature moved && _movedPropertyIds.Count < MaxListedDuplicates)
+            {
+                _movedPropertyIds.Add(moved.MovedPropertyName);
+            }
+
             _alias ??= ResolveAlias(feature, sourceName);
             if (_alias is null || feature.Attributes is null)
             {
@@ -121,6 +127,12 @@ internal sealed partial class StreamingFileImportService
             yield return columns.Any(column => column.Name.Equals(_alias, StringComparison.OrdinalIgnoreCase))
                 ? $"The {source} is available as '{_alias}'; 'id' is the generated feature key."
                 : $"The {source} values were preserved in properties as '{_alias}', but the column could not be promoted; 'id' is the generated feature key.";
+            if (_movedPropertyIds.Count > 0)
+            {
+                yield return $"Some features carry both a top-level 'id' and a 'properties.id'; the top-level id is in '{_alias}' "
+                    + $"and the property was kept as {string.Join(", ", _movedPropertyIds.Select(static name => $"'{name}'"))}.";
+            }
+
             if (_movedOwnAlias is not null)
             {
                 yield return $"Some features carry their own '{_alias}' property; it was kept as '{_movedOwnAlias}' because '{_alias}' holds the {source} values.";
