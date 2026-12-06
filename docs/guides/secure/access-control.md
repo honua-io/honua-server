@@ -101,6 +101,11 @@ RLS controls which *rows* a role sees. Field-mask policies control which attribu
 fields a role can read. Matching field masks remove the named fields, with
 case-insensitive matching, even when the client explicitly requests them.
 
+Creating either kind of policy checks its scope against the catalog. A concrete `service`
+or `layer` that does not exist, or an `attribute` that no targeted layer has, is rejected
+with `400` naming what was not found, so a typo is never saved as a policy that applies
+to nothing.
+
 Row-level security and field-mask policies are enforced by the PostgreSQL provider.
 Layers served by another provider (DuckDB, MySQL/MariaDB, SQL Server, Oracle,
 Redshift, Snowflake, Databricks, GeoServices REST) cannot apply them. Creating a policy

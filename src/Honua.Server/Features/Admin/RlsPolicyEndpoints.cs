@@ -173,11 +173,13 @@ internal static partial class RlsPolicyEndpoints
                     "Policy restrictions must contain a valid filter and a nonempty WGS84 polygon or multipolygon."));
             }
 
+            var target = new FieldMaskTarget(request.Service.Trim(), request.Layer.Trim(), request.Attribute.Trim());
+
             // Refuse a policy that a targeted layer's provider cannot enforce; accepting it would
             // only surface later as refused reads of that layer.
             var unenforceable = await enforceability.FindUnenforceableTargetAsync(
-                request.Service.Trim(),
-                request.Layer.Trim(),
+                target.Service,
+                target.Layer,
                 context.RequestAborted);
             if (unenforceable is not null)
             {
@@ -186,12 +188,17 @@ internal static partial class RlsPolicyEndpoints
                     "That provider cannot enforce row-level security policies. Scope the policy to layers served by a provider that enforces them."));
             }
 
+            if (await enforceability.FindUnknownTargetAsync(target, context.RequestAborted) is { } unknownTarget)
+            {
+                return TypedResults.BadRequest(ApiResponse<object>.Failure(unknownTarget));
+            }
+
             var policy = new RlsPolicy
             {
                 Role = request.Role.Trim(),
-                Service = request.Service.Trim(),
-                Layer = request.Layer.Trim(),
-                Attribute = request.Attribute.Trim(),
+                Service = target.Service,
+                Layer = target.Layer,
+                Attribute = target.Attribute,
                 ClaimType = request.ClaimType.Trim(),
                 Comparison = comparison,
                 FilterExpression = request.FilterExpression,
