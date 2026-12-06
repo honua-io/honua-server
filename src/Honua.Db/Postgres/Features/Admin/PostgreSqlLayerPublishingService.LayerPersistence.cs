@@ -278,16 +278,24 @@ internal sealed partial class PostgreSqlLayerPublishingService
         return (long)(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false))!;
     }
 
+    // The planner estimate also covers views and never-analyzed tables, which pg_class.reltuples does not;
+    // a publication job sizes its budget from it.
     private static async Task<long> EstimateRowsAsync(
         NpgsqlConnection connection,
         string sourceTable,
         CancellationToken cancellationToken)
     {
-        await using var command = new NpgsqlCommand(
-            "SELECT GREATEST(reltuples, 0)::bigint FROM pg_class WHERE oid = to_regclass(@relation);",
-            connection);
-        command.Parameters.AddWithValue("relation", sourceTable);
-        return await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is long estimate ? estimate : 0;
+        await using var command = new NpgsqlCommand($"EXPLAIN (FORMAT JSON) SELECT 1 FROM {sourceTable} AS src;", connection)
+        {
+            CommandTimeout = 30
+        };
+        if (await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is not string plan)
+        {
+            return 0;
+        }
+
+        using var document = System.Text.Json.JsonDocument.Parse(plan);
+        return (long)Math.Max(0, document.RootElement[0].GetProperty("Plan").GetProperty("Plan Rows").GetDouble());
     }
 
     private async Task<int> MaterializeLayerFeaturesAsync(
@@ -589,9 +597,9 @@ internal sealed partial class PostgreSqlLayerPublishingService
         Func<CancellationToken, int, Task<T>> action,
         CancellationToken cancellationToken)
     {
-        var commandTimeout = _materializationTimeoutSeconds + SnapshotCommandTimeoutGraceSeconds;
+        var commandTimeout = MaterializationTimeoutSeconds + SnapshotCommandTimeoutGraceSeconds;
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        budget.CancelAfter(TimeSpan.FromSeconds(_materializationTimeoutSeconds));
+        budget.CancelAfter(TimeSpan.FromSeconds(MaterializationTimeoutSeconds));
         try
         {
             await using var serverTimeout = new NpgsqlCommand(
@@ -607,13 +615,15 @@ internal sealed partial class PostgreSqlLayerPublishingService
         catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested && budget.IsCancellationRequested)
         {
             throw new TimeoutException(
-                $"Layer snapshot materialization exceeded its {_materializationTimeoutSeconds}-second budget "
+                $"Layer snapshot materialization exceeded its {MaterializationTimeoutSeconds}-second budget "
                 + $"({LayerPublishingOptions.SectionName}:MaterializationTimeoutSeconds). The publication transaction "
                 + "rolls back; the source table is retained.", exception);
         }
     }
 
     internal const int SnapshotCommandTimeoutGraceSeconds = 30;
+
+    private int MaterializationTimeoutSeconds => LayerMaterializationBudget.CurrentSeconds ?? _materializationTimeoutSeconds;
 
     internal async Task<object?> ExecuteSnapshotCommandAsync(NpgsqlCommand command, CancellationToken cancellationToken)
     {
@@ -625,9 +635,9 @@ internal sealed partial class PostgreSqlLayerPublishingService
         // The wall-clock budget below is the bound. The driver's read timeout is only a backstop,
         // set past the budget so expiry surfaces as a cooperative cancellation (connection stays
         // usable for the rollback) rather than a driver timeout that may break the connection.
-        command.CommandTimeout = _materializationTimeoutSeconds + SnapshotCommandTimeoutGraceSeconds;
+        command.CommandTimeout = MaterializationTimeoutSeconds + SnapshotCommandTimeoutGraceSeconds;
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        budget.CancelAfter(TimeSpan.FromSeconds(_materializationTimeoutSeconds));
+        budget.CancelAfter(TimeSpan.FromSeconds(MaterializationTimeoutSeconds));
 
         try
         {
@@ -646,7 +656,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested && budget.IsCancellationRequested)
         {
             throw new TimeoutException(
-                $"Layer snapshot materialization exceeded its {_materializationTimeoutSeconds}-second budget "
+                $"Layer snapshot materialization exceeded its {MaterializationTimeoutSeconds}-second budget "
                 + $"({LayerPublishingOptions.SectionName}:MaterializationTimeoutSeconds). The publication transaction "
                 + "rolls back; the source table is retained.", exception);
         }
@@ -879,16 +889,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
     {
         var sql = $"""
             SELECT
-                l.layer_id,
-                l.layer_name,
-                l.description,
-                l.table_schema,
-                l.table_name,
-                l.primary_key_column,
-                l.geometry_type,
-                l.srid,
-                l.enabled,
-                COUNT(f.field_name)::int AS field_count
+                {PublishedLayerSelect}
             FROM {LayersTable} l
             INNER JOIN {ServiceLayersTable} sl
                 ON sl.layer_id = l.layer_id
@@ -897,15 +898,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
             WHERE sl.service_name = @serviceName
                 AND l.layer_id = @layerId
             GROUP BY
-                l.layer_id,
-                l.layer_name,
-                l.description,
-                l.table_schema,
-                l.table_name,
-                l.primary_key_column,
-                l.geometry_type,
-                l.srid,
-                l.enabled;
+                {PublishedLayerColumns};
             """;
 
         await using var command = new NpgsqlCommand(sql, connection, transaction);
@@ -929,30 +922,13 @@ internal sealed partial class PostgreSqlLayerPublishingService
     {
         var sql = $"""
             SELECT
-                l.layer_id,
-                l.layer_name,
-                l.description,
-                l.table_schema,
-                l.table_name,
-                l.primary_key_column,
-                l.geometry_type,
-                l.srid,
-                l.enabled,
-                COUNT(f.field_name)::int AS field_count
+                {PublishedLayerSelect}
             FROM {LayersTable} l
             LEFT JOIN {LayerFieldsTable} f
                 ON f.layer_id = l.layer_id
             WHERE l.layer_id = @layerId
             GROUP BY
-                l.layer_id,
-                l.layer_name,
-                l.description,
-                l.table_schema,
-                l.table_name,
-                l.primary_key_column,
-                l.geometry_type,
-                l.srid,
-                l.enabled;
+                {PublishedLayerColumns};
             """;
 
         await using var command = new NpgsqlCommand(sql, connection, transaction);
@@ -1001,6 +977,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
             FieldCount = layer.FieldCount,
             Enabled = enabled,
             ServiceName = layer.ServiceName,
+            Extent = layer.Extent,
             License = layer.License,
             Attribution = layer.Attribution,
             Publisher = layer.Publisher,

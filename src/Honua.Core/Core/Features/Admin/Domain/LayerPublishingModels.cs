@@ -276,6 +276,21 @@ public sealed class PublishedLayerSummary
     // What the publish found and did with invalid source geometry under the storage mode it used.
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public TablePublishValidationCheck? InvalidGeometryCheck { get; init; }
+
+    // Stored layer extent in EPSG:4326, or null when the layer has none.
+    public PublishedLayerExtent? Extent { get; init; }
+}
+
+// Axis-aligned bounding box in EPSG:4326 longitude/latitude.
+public sealed class PublishedLayerExtent
+{
+    public required double MinX { get; init; }
+
+    public required double MinY { get; init; }
+
+    public required double MaxX { get; init; }
+
+    public required double MaxY { get; init; }
 }
 
 public sealed class LayerExtentRefreshResult

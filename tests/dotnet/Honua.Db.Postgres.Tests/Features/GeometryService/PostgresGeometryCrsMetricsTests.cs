@@ -4,6 +4,7 @@
 using Honua.Db.Postgres.Features.GeometryService;
 using Honua.Db.Postgres.Features.Infrastructure;
 using Honua.TestKit;
+using Honua.TestKit.Helpers;
 using Microsoft.Extensions.Logging.Abstractions;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.IO;
@@ -94,6 +95,38 @@ public sealed class PostgresGeometryCrsMetricsTests : IAsyncLifetime
         double.IsFinite(result.Y).Should().BeTrue();
         result.X.Should().BeApproximately(0, 1e-4);
         result.Y.Should().BeApproximately(-20037508.34, 0.05);
+    }
+
+    [Fact]
+    public async Task BufferAsync_PlanarOnWebMercator_BuffersGroundMetres()
+    {
+        var center = GeodesicTestOracle.LonLatToWebMercator(-122, 45);
+        var wkb = new WKBWriter().Write(new Point(center.X, center.Y));
+
+        var buffered = new WKBReader().Read(await _service!.BufferAsync(wkb, 3857, 152.4, geodesic: false));
+
+        buffered.Coordinates
+            .Select(coordinate => GeodesicTestOracle.VincentyMeters((-122, 45), GeodesicTestOracle.WebMercatorToLonLat(coordinate.X, coordinate.Y)))
+            .Should().OnlyContain(radius => Math.Abs(radius - 152.4) <= 1.524, "500 ft is 152.4 m on the ground at 45N, not 152.4 Mercator metres");
+    }
+
+    [Fact]
+    public async Task AreaAsync_WebMercatorSquareOfOneGroundKilometre_IsOneMillionSquareMetres()
+    {
+        var south = GeodesicTestOracle.LonLatToWebMercator(0, 45);
+        var side = 1000 / Math.Cos(Math.PI / 4);
+        var square = new Polygon(new LinearRing(
+        [
+            new Coordinate(south.X, south.Y),
+            new Coordinate(south.X + side, south.Y),
+            new Coordinate(south.X + side, south.Y + side),
+            new Coordinate(south.X, south.Y + side),
+            new Coordinate(south.X, south.Y),
+        ]));
+
+        var area = await _service!.AreaAsync(new WKBWriter().Write(square), 3857);
+
+        area.Should().BeApproximately(1_000_000, 10_000, "planar Mercator area at 45N would be about 2,000,000 m²");
     }
 
     private async Task InsertAsync(int srid, string srtext, string proj4text)

@@ -4,8 +4,11 @@
 using System.Net;
 using System.Text.Json;
 using FluentAssertions;
+using Honua.Core.Features.Admin.Abstractions;
+using Honua.Core.Features.Admin.Domain;
 using Honua.Server.Features.Admin.Models;
 using Honua.TestKit.Attributes;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Honua.Server.Tests.Admin;
 
@@ -50,6 +53,48 @@ public sealed partial class LayerPublishingIntegrationTests
                 DROP VIEW IF EXISTS public.{table}__honua_pt;
                 DROP VIEW IF EXISTS public.{table}__honua_ln;
                 DROP VIEW IF EXISTS public.{table}__honua_pg;
+                DROP TABLE IF EXISTS public.{table};
+                """);
+        }
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Update)]
+    [Endpoint("POST /api/v1/admin/connections/{id}/layers")]
+    [Endpoint("POST /api/v1/admin/import/upload")]
+    public async Task RefreshSourceTable_FamilyViewDropped_RefreshesTheOtherLayerAndReportsTheDroppedOne()
+    {
+        var table = $"mixed_family_{Guid.NewGuid():N}";
+        try
+        {
+            await _fixture.Postgres.ExecuteDdlUnderLockAsync($"""
+                CREATE TABLE public.{table} (id integer PRIMARY KEY, name text NOT NULL, geom geometry(Geometry, 4326));
+                INSERT INTO public.{table} (id, name, geom) VALUES
+                    (1, 'point', ST_SetSRID(ST_Point(1, 2), 4326)),
+                    (2, 'line', ST_SetSRID(ST_MakeLine(ST_Point(0, 0), ST_Point(3, 4)), 4326));
+                """);
+            var points = await PublishLayerAsync(MixedFamilyRequest(table, "Point"));
+            var lines = await PublishLayerAsync(MixedFamilyRequest(table, "LineString"));
+            await _fixture.Postgres.ExecuteDdlUnderLockAsync($"""
+                DROP VIEW public.{table}__honua_ln;
+                INSERT INTO public.{table} (id, name, geom) VALUES (3, 'second point', ST_SetSRID(ST_Point(5, 6), 4326));
+                """);
+
+            await using var scope = _fixture.Services.CreateAsyncScope();
+            var refresh = () => scope.ServiceProvider.GetRequiredService<ILayerPublishingService>()
+                .RefreshMaterializedFeaturesForSourceTableAsync(_fixture.Postgres.ConnectionString, "public", table);
+
+            var partial = (await refresh.Should().ThrowAsync<SnapshotRefreshIncompleteException>()).Which;
+            partial.Committed.Should().ContainSingle().Which.StorageLayerId.Should().Be(points.StorageLayerId);
+            partial.InnerException.Should().BeOfType<LayerPublishingException>()
+                .Which.LayerId.Should().Be(lines.StorageLayerId);
+            (await GetCanonicalSnapshotCountAsync(points.StorageLayerId)).Should().Be(2);
+        }
+        finally
+        {
+            await _fixture.Postgres.ExecuteDdlUnderLockAsync($"""
+                DROP VIEW IF EXISTS public.{table}__honua_pt;
+                DROP VIEW IF EXISTS public.{table}__honua_ln;
                 DROP TABLE IF EXISTS public.{table};
                 """);
         }

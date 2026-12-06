@@ -203,6 +203,7 @@ internal sealed partial class EnrichmentJobExecutor : IProcessExecutor
         await context.ReportProgressAsync(20, "Reading source features", cancellationToken).ConfigureAwait(false);
 
         List<IFeature> targets;
+        List<IFeature> joinTargets;
         List<IFeature> joinFeatures;
         try
         {
@@ -211,6 +212,9 @@ internal sealed partial class EnrichmentJobExecutor : IProcessExecutor
                 : await ReadSourceLayerAsync(
                         source, inputs, plan, _maxVerticesPerGeometry, _maxGeometryBytes, _maxInputBytes, _options.CurrentValue.MaxLayerVertices, cancellationToken)
                     .ConfigureAwait(false);
+            joinTargets = hasInline
+                ? await AlignToJoinSridAsync(targets, services, cancellationToken).ConfigureAwait(false)
+                : targets;
 
             cancellationToken.ThrowIfCancellationRequested();
             await context.ReportProgressAsync(45, "Reading enrichment dataset layer", cancellationToken).ConfigureAwait(false);
@@ -263,7 +267,8 @@ internal sealed partial class EnrichmentJobExecutor : IProcessExecutor
                 LayerComputationBudget.CountVertices(targets),
                 LayerComputationBudget.CountVertices(joinFeatures),
                 _options.CurrentValue.MaxTopologyWork);
-            output = Enrich(targets, joinFeatures, plan, cancellationToken);
+            output = Enrich(joinTargets, joinFeatures, plan, cancellationToken);
+            RestoreSourceGeometries(output, targets);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -400,6 +405,53 @@ internal sealed partial class EnrichmentJobExecutor : IProcessExecutor
         }
 
         return [.. collection];
+    }
+
+    // A staged collection keeps its own CRS; the join runs in JoinSrid like the dataset layer, and the output keeps the caller's geometry.
+    private static async Task<List<IFeature>> AlignToJoinSridAsync(
+        List<IFeature> features,
+        IServiceProvider services,
+        CancellationToken cancellationToken)
+    {
+        var reprojector = GeometryReprojector.From(services);
+        var aligned = new List<IFeature>(features.Count);
+        foreach (var feature in features)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var geometry = await AlignGeometryAsync(feature.Geometry, reprojector, cancellationToken).ConfigureAwait(false);
+            aligned.Add(new Feature(geometry, feature.Attributes));
+        }
+
+        return aligned;
+    }
+
+    private static async ValueTask<NetTopologySuite.Geometries.Geometry?> AlignGeometryAsync(
+        NetTopologySuite.Geometries.Geometry? geometry,
+        GeometryReprojector reprojector,
+        CancellationToken cancellationToken)
+    {
+        if (geometry is not { SRID: > 0 } || geometry.IsEmpty || geometry.SRID == JoinSrid)
+        {
+            return geometry;
+        }
+
+        if (ManagedReprojectFastPath.IsManagedFastPath(geometry.SRID, JoinSrid))
+        {
+            return ManagedGeometryReprojection.Reproject(geometry, geometry.SRID, JoinSrid);
+        }
+
+        return await reprojector.ReprojectAsync(geometry, JoinSrid, cancellationToken).ConfigureAwait(false)
+            ?? throw new TransformInputException(
+                $"staged 'input' is in SRID {geometry.SRID}, which cannot be transformed to EPSG:{JoinSrid} for the join; "
+                + "reproject the staged collection first.");
+    }
+
+    private static void RestoreSourceGeometries(List<IFeature> output, List<IFeature> targets)
+    {
+        for (var i = 0; i < output.Count; i++)
+        {
+            output[i].Geometry = targets[i].Geometry;
+        }
     }
 
     private static Task<List<IFeature>> ReadSourceLayerAsync(
