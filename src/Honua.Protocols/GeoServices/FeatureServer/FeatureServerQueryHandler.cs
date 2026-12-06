@@ -3030,8 +3030,7 @@ internal sealed partial class FeatureServerQueryHandler(
     private static (string Field, string? Error) ResolveHavingField(
         string field,
         StatisticType statisticType,
-        MetadataV2Object resource,
-        IReadOnlyDictionary<string, MetadataV2FieldType> fieldTypes)
+        MetadataV2Object resource)
     {
         if (field == "*")
         {
@@ -3040,7 +3039,7 @@ internal sealed partial class FeatureServerQueryHandler(
                 : (field, "having may use * only with count.");
         }
 
-        return fieldTypes.ContainsKey(field)
+        return resource.VisibleSchemaFields().Any(candidate => string.Equals(candidate.Name, field, StringComparison.OrdinalIgnoreCase))
             || string.Equals(field, AggregatableObjectIdField(resource), StringComparison.OrdinalIgnoreCase)
             ? (field, null)
             : (field, $"Field '{field}' referenced in having does not exist on the layer.");
@@ -3086,7 +3085,7 @@ internal sealed partial class FeatureServerQueryHandler(
                 return false;
             }
 
-            var (field, fieldError) = ResolveHavingField(match.Groups["field"].Value, statisticType, resource, fieldTypes);
+            var (field, fieldError) = ResolveHavingField(match.Groups["field"].Value, statisticType, resource);
             if (fieldError is not null)
             {
                 error = fieldError;
