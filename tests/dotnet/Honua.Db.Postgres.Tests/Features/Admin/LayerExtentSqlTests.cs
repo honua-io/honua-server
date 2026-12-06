@@ -20,7 +20,7 @@ public sealed class LayerExtentSqlTests(PostgresFixture fixture)
             CREATE TEMP TABLE extent_parcels (id integer, geom geometry) ON COMMIT DROP;
             INSERT INTO extent_parcels
             SELECT g, ST_Buffer(ST_SetSRID(ST_Point(6000000 + (g % 40) * 2500.0, 1900000 + (g / 40) * 2500.0), 2227), 300)
-            FROM generate_series(1, 1600) AS g;
+            FROM generate_series(0, 1599) AS g;
             INSERT INTO extent_parcels VALUES (0, NULL), (-1, ST_SetSRID('POLYGON EMPTY'::geometry, 2227));
             """, connection, transaction))
         {
@@ -43,7 +43,7 @@ public sealed class LayerExtentSqlTests(PostgresFixture fixture)
         stored.MinX.Should().BeApproximately(5_999_700, 1);
         stored.MinY.Should().BeApproximately(1_899_700, 1);
         stored.MaxX.Should().BeApproximately(6_097_800, 1);
-        stored.MaxY.Should().BeApproximately(2_000_300, 1);
+        stored.MaxY.Should().BeApproximately(1_997_800, 1);
     }
 
     [IntegrationTest]

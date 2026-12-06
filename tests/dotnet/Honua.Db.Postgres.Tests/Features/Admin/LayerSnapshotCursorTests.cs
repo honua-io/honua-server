@@ -132,19 +132,22 @@ public sealed class LayerSnapshotCursorTests(PostgresFixture fixture)
     [IntegrationTest]
     public async Task SnapshotLoad_WritesNoChangeLogEntriesWhileOtherWritesAreStillLogged()
     {
-        const int layerId = 990_251;
         await using var connection = await fixture.GetConnectionAsync();
         await using var transaction = await connection.BeginTransactionAsync();
         var migration = await File.ReadAllTextAsync(
             RepositoryPaths.Resolve("src", "Honua.Server", "Migrations", "251_SkipChangeLogForSnapshotLoads.sql"));
         await ExecuteAsync(connection, transaction, """
+            CREATE SCHEMA IF NOT EXISTS honua;
+            CREATE TEMP TABLE snapshot_load_changes (operation TEXT NOT NULL) ON COMMIT DROP;
+            CREATE OR REPLACE FUNCTION honua.track_feature_changes() RETURNS TRIGGER AS $$
+            BEGIN
+                INSERT INTO snapshot_load_changes VALUES (TG_OP);
+                RETURN NULL;
+            END;
+            $$ LANGUAGE plpgsql;
             CREATE TEMP TABLE snapshot_load_features (
                 objectid BIGSERIAL PRIMARY KEY,
-                layer_id INT NOT NULL,
-                geometry GEOMETRY,
-                attributes JSONB,
-                created_at TIMESTAMPTZ DEFAULT NOW(),
-                updated_at TIMESTAMPTZ DEFAULT NOW()) ON COMMIT DROP;
+                attributes JSONB) ON COMMIT DROP;
             CREATE TRIGGER trigger_track_feature_changes
                 AFTER INSERT OR UPDATE OR DELETE ON snapshot_load_features
                 FOR EACH ROW EXECUTE FUNCTION honua.track_feature_changes();
@@ -152,7 +155,7 @@ public sealed class LayerSnapshotCursorTests(PostgresFixture fixture)
 
         await ExecuteAsync(connection, transaction, $$"""
             SELECT set_config('{{PostgreSqlLayerPublishingService.SnapshotLoadSetting}}', 'on', true);
-            INSERT INTO snapshot_load_features (layer_id, attributes) SELECT {{layerId}}, '{}' FROM generate_series(1, 3);
+            INSERT INTO snapshot_load_features (attributes) SELECT '{}' FROM generate_series(1, 3);
             DELETE FROM snapshot_load_features WHERE objectid = (SELECT min(objectid) FROM snapshot_load_features);
             SELECT set_config('{{PostgreSqlLayerPublishingService.SnapshotLoadSetting}}', '', true);
             UPDATE snapshot_load_features SET attributes = '{"edited": true}'
@@ -160,11 +163,10 @@ public sealed class LayerSnapshotCursorTests(PostgresFixture fixture)
             """);
 
         await using var changes = new NpgsqlCommand(
-            "SELECT array_agg(operation ORDER BY generation) FROM honua.feature_changes WHERE layer_id = @layer",
-            connection, transaction);
-        changes.Parameters.AddWithValue("layer", layerId);
-        ((short[])(await changes.ExecuteScalarAsync())!).Should().Equal([2],
+            "SELECT array_agg(operation) FROM snapshot_load_changes", connection, transaction);
+        ((string[])(await changes.ExecuteScalarAsync())!).Should().Equal(["UPDATE"],
             "only the edit made after the snapshot load is logged");
+        await transaction.RollbackAsync();
     }
 
     private static async Task ExecuteAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string sql)
