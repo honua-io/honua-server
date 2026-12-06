@@ -82,6 +82,41 @@ public sealed partial class LayerPublishingIntegrationTests
 
     [IntegrationTest]
     [Operation(Operations.Create)]
+    [Operation(Operations.Update)]
+    [Endpoint("POST /api/v1/admin/connections/{id}/layers")]
+    [Endpoint("POST /api/v1/admin/connections/{id}/layers/{storageLayerId}/features/refresh")]
+    public async Task RefreshSnapshot_KeyRepeatedAfterPublish_IsRefusedAndKeepsTheSnapshot()
+    {
+        var table = $"unkeyed_{Guid.NewGuid():N}";
+        try
+        {
+            await _fixture.Postgres.ExecuteDdlUnderLockAsync($"""
+                CREATE TABLE public.{table} (id integer, name text, geom geometry(Point, 4326));
+                INSERT INTO public.{table} VALUES
+                    (1, 'a', ST_SetSRID(ST_Point(1, 1), 4326)),
+                    (2, 'b', ST_SetSRID(ST_Point(2, 2), 4326));
+                """);
+            var layer = await PublishLayerAsync(SourceRequest(new SourceShape(table) { PrimaryKey = "id" }));
+            _layerId = layer.StorageLayerId;
+            await _fixture.Postgres.ExecuteDdlUnderLockAsync(
+                $"INSERT INTO public.{table} VALUES (2, 'c', ST_SetSRID(ST_Point(3, 3), 4326));");
+
+            using var refresh = await _client.PostAsync(
+                $"/api/v1/admin/connections/{_connectionId}/layers/{layer.StorageLayerId}/features/refresh", content: null);
+
+            var payload = await refresh.Content.ReadAsStringAsync();
+            refresh.StatusCode.Should().Be(HttpStatusCode.BadRequest, payload);
+            payload.Should().Contain("primary-key-unique").And.Contain("'id' repeats");
+            (await CountSnapshotRowsAsync(layer.StorageLayerId)).Should().Be(2);
+        }
+        finally
+        {
+            await _fixture.Postgres.ExecuteDdlUnderLockAsync($"DROP TABLE IF EXISTS public.{table};");
+        }
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Create)]
     [Endpoint("POST /api/v1/admin/connections/{id}/layers")]
     public async Task PublishSourceLayer_UndeclaredSrid_UsesRowSridOrRequestedSrid()
     {
@@ -185,4 +220,13 @@ public sealed partial class LayerPublishingIntegrationTests
         Fields = shape.Fields,
         Enabled = true
     };
+
+    private async Task<long> CountSnapshotRowsAsync(int layerId)
+    {
+        await using var connection = await _fixture.Postgres.GetConnectionAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT count(*) FROM features WHERE layer_id = @layerId;";
+        command.Parameters.AddWithValue("layerId", layerId);
+        return (long)(await command.ExecuteScalarAsync())!;
+    }
 }

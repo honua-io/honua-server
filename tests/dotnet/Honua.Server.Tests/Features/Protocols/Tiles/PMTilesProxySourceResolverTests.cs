@@ -225,6 +225,70 @@ public sealed class PMTilesProxySourceResolverTests
         source.Publication.Metadata.Id.Should().Be("pub-parcels");
     }
 
+    [UnitTest]
+    public async Task ResolveForPublish_NamedServiceWithoutThatIndex_DoesNotFallBackToAStorageLayerId()
+    {
+        var snapshot = await SnapshotAsync(CrossServiceGraph());
+
+        PMTilesProxySourceResolver.ResolveForPublish(snapshot, "parcels", 7).Should().BeNull(
+            "7 is a storage layer id, and the parcels service has no layer index 7");
+        PMTilesProxySourceResolver.ResolveForPublish(snapshot, "roads", 7).Should().BeNull(
+            "7 is the roads resource's storage layer id, not a roads layer index");
+        PMTilesProxySourceResolver.ResolveForPublish(snapshot, "missing-service", 0).Should().BeNull();
+    }
+
+    [UnitTest]
+    public async Task ResolveForPublish_NamedService_UsesOnlyThatServicesLayerIndex()
+    {
+        var snapshot = await SnapshotAsync(CrossServiceGraph());
+
+        var roads = PMTilesProxySourceResolver.ResolveForPublish(snapshot, "roads", 0);
+
+        roads.Should().NotBeNull();
+        roads!.Publication.Metadata.Id.Should().Be("pub-roads");
+    }
+
+    [UnitTest]
+    public async Task ResolveForPublish_NoService_MatchesOnlyTheStorageLayerId()
+    {
+        var snapshot = await SnapshotAsync(CrossServiceGraph());
+
+        PMTilesProxySourceResolver.ResolveForPublish(snapshot, null, 7)!
+            .Publication.Metadata.Id.Should().Be("pub-roads");
+        PMTilesProxySourceResolver.ResolveForPublish(snapshot, null, 3).Should().BeNull(
+            "3 is no storage layer id, only a parcels layer index");
+    }
+
+    [UnitTest]
+    public async Task ResolveForPublish_PublicationWithoutIndex_IsAddressedByStorageIdUnlessAnIndexTakesIt()
+    {
+        var snapshot = await SnapshotAsync(new TestMetadataV2GraphBuilder()
+            .AddResource("res-parcels", "parcels")
+            .AddStorageBinding("binding-parcels", "res-parcels", "features", storageLayerId: 0)
+            .AddResource("res-roads", "roads")
+            .AddStorageBinding("binding-roads", "res-roads", "features", storageLayerId: 5)
+            .AddService("svc-mixed", "mixed")
+            .AddPublication("pub-parcels", "svc-mixed", "res-parcels", layerIndex: 5)
+            .AddPublication("pub-roads", "svc-mixed", "res-roads")
+            .Build());
+
+        PMTilesProxySourceResolver.ResolveForPublish(snapshot, "mixed", 5)!
+            .Publication.Metadata.Id.Should().Be("pub-parcels", "an explicit layer index wins");
+    }
+
+    // Parcels: storage layer 0, published at index 3. Roads: storage layer 7, published at index 0.
+    private static MetadataV2Graph CrossServiceGraph()
+        => new TestMetadataV2GraphBuilder()
+            .AddResource("res-parcels", "parcels")
+            .AddStorageBinding("binding-parcels", "res-parcels", "features", storageLayerId: 0)
+            .AddResource("res-roads", "roads")
+            .AddStorageBinding("binding-roads", "res-roads", "features", storageLayerId: 7)
+            .AddService("svc-parcels", "parcels")
+            .AddService("svc-roads", "roads")
+            .AddPublication("pub-parcels", "svc-parcels", "res-parcels", layerIndex: 3)
+            .AddPublication("pub-roads", "svc-roads", "res-roads", layerIndex: 0)
+            .Build();
+
     private static Dictionary<string, string> StampedMetadata() => new()
     {
         ["layerId"] = "0",
