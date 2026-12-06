@@ -60,6 +60,8 @@ public sealed partial class LayerPublishingIntegrationTests
 
     [IntegrationTest]
     [Operation(Operations.Update)]
+    [Endpoint("POST /api/v1/admin/connections/{id}/layers")]
+    [Endpoint("POST /api/v1/admin/import/upload")]
     public async Task RefreshSourceTable_FamilyViewDropped_RefreshesTheOtherLayerAndReportsTheDroppedOne()
     {
         var table = $"mixed_family_{Guid.NewGuid():N}";
