@@ -60,14 +60,14 @@ public sealed class OgcFeaturesBatchOperationTests : IClassFixture<OgcFeaturesBa
     [IntegrationTest]
     [Operation(Operations.BulkCreate)]
     [Endpoint("POST /ogc/features/collections/{collectionId}/items/batch")]
-    public async Task Batch_WithNullOperationType_ReturnsPerOperationBadRequest()
+    public async Task Batch_WithNullOperationType_ReturnsUnprocessableEntityWithPerOperationBadRequest()
     {
         using var requestContent = new StringContent("""{"operations":[{"id":"missing-type","type":null}]}""", Encoding.UTF8, MediaTypes.Json);
         var response = await _fixture.Client.PostAsync(
             $"/ogc/features/collections/{TestLayerId}/items/batch",
             requestContent);
 
-        response.StatusCode.Should().Be(HttpStatusCode.MultiStatus);
+        response.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
         var responseContent = await response.Content.ReadAsStringAsync();
         var batchResponse = JsonSerializer.Deserialize(responseContent, OgcJsonContext.Default.BatchOperationResponse);
 
@@ -135,7 +135,7 @@ public sealed class OgcFeaturesBatchOperationTests : IClassFixture<OgcFeaturesBa
     [IntegrationTest]
     [Operation(Operations.BulkCreate, Operations.BulkUpdate)]
     [Endpoint("POST /ogc/features/collections/{collectionId}/items/batch")]
-    public async Task Batch_WithPartialFailure_ReturnsMultiStatus()
+    public async Task Batch_WithUpdateOfMissingFeature_ReturnsConflictAndSavesNothing()
     {
         var initialCount = await CountFeaturesAsync();
 
@@ -165,7 +165,7 @@ public sealed class OgcFeaturesBatchOperationTests : IClassFixture<OgcFeaturesBa
             $"/ogc/features/collections/{TestLayerId}/items/batch",
             requestContent);
 
-        response.StatusCode.Should().Be(HttpStatusCode.MultiStatus);
+        response.StatusCode.Should().Be(HttpStatusCode.Conflict);
         var responseContent = await response.Content.ReadAsStringAsync();
         var batchResponse = JsonSerializer.Deserialize(responseContent, OgcJsonContext.Default.BatchOperationResponse);
 
@@ -183,6 +183,51 @@ public sealed class OgcFeaturesBatchOperationTests : IClassFixture<OgcFeaturesBa
         rolledBackResult.IsSuccess.Should().BeFalse();
         rolledBackResult.StatusCode.Should().Be(424);
         rolledBackResult.ErrorMessage.Should().Be("Operation rolled back.");
+
+        var finalCount = await CountFeaturesAsync();
+        finalCount.Should().Be(initialCount);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.BulkCreate)]
+    [Endpoint("POST /ogc/features/collections/{collectionId}/items/batch")]
+    public async Task Batch_WithValidCreateAndInvalidOperation_ReturnsUnprocessableEntityAndSavesNothing()
+    {
+        var initialCount = await CountFeaturesAsync();
+
+        var batchRequest = new BatchRequest
+        {
+            Operations =
+            [
+                new BatchOperation
+                {
+                    Id = "valid-create",
+                    Type = "CREATE",
+                    Feature = CreatePointFeature("Must Not Persist", "[-122.2, 37.5]")
+                },
+                new BatchOperation
+                {
+                    Id = "invalid-op",
+                    Type = "UPSERT"
+                }
+            ]
+        };
+
+        var json = JsonSerializer.Serialize(batchRequest, OgcJsonContext.Default.BatchRequest);
+        using var requestContent = new StringContent(json, Encoding.UTF8, MediaTypes.Json);
+        var response = await _fixture.Client.PostAsync(
+            $"/ogc/features/collections/{TestLayerId}/items/batch",
+            requestContent);
+
+        response.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
+        var batchResponse = JsonSerializer.Deserialize(
+            await response.Content.ReadAsStringAsync(),
+            OgcJsonContext.Default.BatchOperationResponse);
+
+        batchResponse.Should().NotBeNull();
+        batchResponse!.HasErrors.Should().BeTrue();
+        batchResponse.SuccessCount.Should().Be(0);
+        batchResponse.Results.Should().Contain(result => result.OperationId == "invalid-op" && result.StatusCode == 400);
 
         var finalCount = await CountFeaturesAsync();
         finalCount.Should().Be(initialCount);
@@ -220,7 +265,7 @@ public sealed class OgcFeaturesBatchOperationTests : IClassFixture<OgcFeaturesBa
             $"/ogc/features/collections/{TestLayerId}/items/batch",
             requestContent);
 
-        response.StatusCode.Should().Be(HttpStatusCode.MultiStatus);
+        response.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
         var responseContent = await response.Content.ReadAsStringAsync();
         var batchResponse = JsonSerializer.Deserialize(responseContent, OgcJsonContext.Default.BatchOperationResponse);
 
@@ -272,7 +317,7 @@ public sealed class OgcFeaturesBatchOperationTests : IClassFixture<OgcFeaturesBa
             $"/ogc/features/collections/{TestLayerId}/items/batch",
             requestContent);
 
-        response.StatusCode.Should().Be(HttpStatusCode.MultiStatus);
+        response.StatusCode.Should().Be(HttpStatusCode.Conflict);
         var responseContent = await response.Content.ReadAsStringAsync();
         var batchResponse = JsonSerializer.Deserialize(responseContent, OgcJsonContext.Default.BatchOperationResponse);
 

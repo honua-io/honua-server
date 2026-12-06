@@ -114,9 +114,10 @@ internal static partial class FeaturesEndpoints
             .WithTags("OGC API Features", "Transactions", "Batch")
             .Accepts<BatchRequest>(MediaTypes.Json)
             .Produces<BatchOperationResponse>(200, MediaTypes.Json)
-            .Produces<BatchOperationResponse>(207, MediaTypes.Json) // Multi-Status
             .Produces(400)
             .Produces(404)
+            .Produces<BatchOperationResponse>(409, MediaTypes.Json)
+            .Produces<BatchOperationResponse>(422, MediaTypes.Json)
             .AllowAnonymous();
 
         return endpoints;

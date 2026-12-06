@@ -864,16 +864,6 @@
               }
             }
           },
-          "207": {
-            "description": "Batch operation completed with mixed results",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/BatchOperationResponse"
-                }
-              }
-            }
-          },
           "400": {
             "description": "Invalid request"
           },
@@ -885,6 +875,26 @@
           },
           "404": {
             "description": "Collection not found"
+          },
+          "409": {
+            "description": "Nothing was saved: an operation targets a missing or changed feature",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchOperationResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Nothing was saved: an operation failed validation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchOperationResponse"
+                }
+              }
+            }
           }
         }
       }
