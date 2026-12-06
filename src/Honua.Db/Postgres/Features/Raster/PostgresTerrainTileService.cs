@@ -41,6 +41,7 @@ internal sealed partial class PostgresTerrainTileService : ITerrainTileService
     private readonly IRasterStore _rasterStore;
     private readonly ILogger<PostgresTerrainTileService> _logger;
     private readonly string _rasterDataTable;
+    private readonly RasterBlockSql _blocks;
 
     public PostgresTerrainTileService(
         IAdoNetDatabaseConnectionProvider connectionProvider,
@@ -54,6 +55,7 @@ internal sealed partial class PostgresTerrainTileService : ITerrainTileService
         _rasterStore = rasterStore ?? throw new ArgumentNullException(nameof(rasterStore));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _rasterDataTable = SchemaSearchPath.QualifyTable("raster_data", schemaName);
+        _blocks = new RasterBlockSql(schemaName);
     }
 
     public async Task<TerrainDatasetMetadata?> GetDatasetMetadataAsync(
@@ -210,6 +212,71 @@ internal sealed partial class PostgresTerrainTileService : ITerrainTileService
         return [.. rasterIds];
     }
 
+    // RasterPoint places point p in the CRS of raster r; NULL skips the point.
+    private readonly record struct SampleGrid(string PointsCte, string[] KeyColumns, string RasterPoint);
+
+    // Samples band 1 of every requested raster at the grid points it covers. Each raster reads only
+    // the native blocks around its own reprojected sample points, so no sampled pixel is missed.
+    private string SampleCtes(SampleGrid grid)
+        => $"""
+            {CoveredPointCtes(grid)},
+            {WindowedSampleCtes(grid)}
+            """;
+
+    private static string SampleKeys(SampleGrid grid, string alias)
+        => string.Join(", ", grid.KeyColumns.Select(key => $"{alias}.{key}"));
+
+    // The requested rasters, and each grid point placed in every raster whose hull covers it.
+    private string CoveredPointCtes(SampleGrid grid)
+        => $"""
+            sources AS MATERIALIZED (
+                SELECT r.id,
+                       r.created_at,
+                       COALESCE(r.acquisition_date, r.created_at) AS effective_acquisition,
+                       r.srid,
+                       r.raster,
+                       ST_ConvexHull(r.raster) AS hull
+                FROM {_rasterDataTable} r
+                WHERE r.layer_id = @layerId
+                  AND r.id = ANY(@rasterIds)
+            ),
+            covered AS MATERIALIZED (
+                SELECT {SampleKeys(grid, "sampled")}, sampled.id, sampled.geom
+                FROM (
+                    SELECT {SampleKeys(grid, "p")}, r.id, r.hull, {grid.RasterPoint} AS geom
+                    FROM {grid.PointsCte} p
+                    JOIN sources r ON TRUE
+                ) AS sampled
+                WHERE ST_Intersects(sampled.hull, sampled.geom)
+            )
+            """;
+
+    private string WindowedSampleCtes(SampleGrid grid)
+        => $"""
+            sample_bounds AS MATERIALIZED (
+                SELECT c.id, ST_Envelope(ST_Collect(c.geom)) AS geom
+                FROM covered c
+                GROUP BY c.id
+            ),
+            windows AS MATERIALIZED (
+                SELECT r.id,
+                       r.created_at,
+                       r.effective_acquisition,
+                       {_blocks.NativeWindow("r", "sample_extent.geom")} AS pixels
+                FROM sources r
+                JOIN sample_bounds sample_extent ON sample_extent.id = r.id
+            ),
+            samples AS MATERIALIZED (
+                SELECT {SampleKeys(grid, "c")},
+                       w.id,
+                       w.created_at,
+                       w.effective_acquisition,
+                       ST_Value(w.pixels, 1, c.geom, true) AS value
+                FROM covered c
+                JOIN windows w ON w.id = c.id
+            )
+            """;
+
     private async Task<bool> PopulateTerrainRgbAsync(
         TerrainTileRequest request,
         long[] rasterIds,
@@ -243,32 +310,10 @@ internal sealed partial class PostgresTerrainTileService : ITerrainTileService
                      generate_series(0, @tileSize - 1) AS px,
                      generate_series(0, @tileSize - 1) AS py
             ),
-            samples AS (
-                SELECT p.px,
-                       p.py,
-                       r.id,
-                       r.created_at,
-                       COALESCE(r.acquisition_date, r.created_at) AS effective_acquisition,
-                       ST_Value(
-                           r.raster,
-                           1,
-                           CASE
-                               WHEN r.srid = 3857 THEN p.geom
-                               ELSE ST_Transform(p.geom, r.srid)
-                           END,
-                           true
-                       ) AS value
-                FROM pixels p
-                JOIN {_rasterDataTable} r
-                  ON r.layer_id = @layerId
-                 AND r.id = ANY(@rasterIds)
-                WHERE ST_Intersects(
-                    ST_ConvexHull(r.raster),
-                    CASE
-                        WHEN r.srid = 3857 THEN p.geom
-                        ELSE ST_Transform(p.geom, r.srid)
-                    END)
-            )
+            {SampleCtes(new SampleGrid(
+                "pixels",
+                ["px", "py"],
+                "CASE WHEN r.srid = 3857 THEN p.geom ELSE ST_Transform(p.geom, r.srid) END"))}
             SELECT p.px,
                    p.py,
                    CASE @mergeStrategy
