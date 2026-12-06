@@ -33,6 +33,8 @@ internal static partial class ServiceSettingsEndpoints
 
         public MetadataV2Layer? Publication { get; init; }
 
+        public int? StorageLayerId { get; init; }
+
         public IResult? Error { get; init; }
     }
 
@@ -66,7 +68,13 @@ internal static partial class ServiceSettingsEndpoints
             var publication = publications[0];
             var service = services.FirstOrDefault(candidate =>
                 string.Equals(candidate.Metadata.Id, publication.ServiceId, StringComparison.Ordinal));
-            return new() { Resource = resource, Service = service, Publication = publication };
+            return new()
+            {
+                Resource = resource,
+                Service = service,
+                Publication = publication,
+                StorageLayerId = snapshot.ResolveStorageLayerId(publication, resource),
+            };
         }
 
         return new() { Error = TypedResults.NotFound(ApiResponse<object>.Failure($"Layer {serviceLayerIndex} not found in service '{serviceName}'.")) };

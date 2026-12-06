@@ -321,6 +321,7 @@ public sealed class PostgresRasterMapRendererTests(PostgresFixture fixture)
             );
             """;
         await command.ExecuteNonQueryAsync();
+        await fixture.InstallRasterBlocksAsync(schemaName);
     }
 
     private async Task InsertRasterAsync(

@@ -23,4 +23,7 @@ public sealed record PortalCredentialPrincipal(
 {
     // Roles flagged by RolesRequireClaimsMappingEntitlement that differ from the fallback only through the configured role claim types are revalidated against identity.oidc instead of identity.claims-mapping.
     public bool RolesDependOnlyOnRoleClaimSelection { get; init; }
+
+    // Resource grants carried beside the roles, such as a layer-scoped write key's write grants.
+    public IReadOnlyList<string> Permissions { get; init; } = [];
 }
