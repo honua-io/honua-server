@@ -356,6 +356,8 @@ internal sealed partial class IngestDatasetTool : IMcpApprovedReplayTool
             {
                 Success = false,
                 DatasetName = validated.DatasetName,
+                FailedRowCount = importResult.FailedFeatureCount,
+                WarningCount = importResult.Warnings.Count,
                 Warnings = importResult.Warnings,
                 RowErrors = rowErrors,
                 ErrorCode = importResult.ErrorCode,
@@ -379,6 +381,8 @@ internal sealed partial class IngestDatasetTool : IMcpApprovedReplayTool
             Success = true,
             DatasetName = validated.DatasetName,
             RowCount = importResult.FeatureCount,
+            FailedRowCount = importResult.FailedFeatureCount,
+            WarningCount = warnings.Count,
             ConnectionId = catalogConnection.ConnectionId,
             Schema = importResult.Schema,
             Table = importResult.PhysicalTableName ?? importResult.TableName,

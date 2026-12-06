@@ -663,6 +663,7 @@ internal sealed partial class StreamingFileImportService : IFileImportService
                 schema: ResolveTargetSchema(request.TargetSchema),
                 repairedGeometryCount: repairedCount) with
             {
+                FailedFeatureCount = failedCount,
                 SourceSrid = sourceSrid.Value,
                 StoredSrid = targetSrid,
                 Reprojected = sourceSrid.Value != targetSrid,
