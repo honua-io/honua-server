@@ -75,7 +75,7 @@ public sealed class ODataDynamicPropertyTypesTests
         var typed = Types.Convert(field, Element(json));
 
         typed.TypeName.Should().BeNull();
-        typed.Value.Should().Be(JsonDocument.Parse(json).RootElement.GetString());
+        typed.Value.Should().Be(JsonElement.Parse(json).GetString());
     }
 
     [Theory]
@@ -88,5 +88,5 @@ public sealed class ODataDynamicPropertyTypesTests
             .Should().Be(expected);
     }
 
-    private static JsonElement Element(string json) => JsonDocument.Parse(json).RootElement.Clone();
+    private static JsonElement Element(string json) => JsonElement.Parse(json);
 }
