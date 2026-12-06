@@ -245,7 +245,10 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
             var fullPage = CreatePage(page.Features, layer, queryContext, pkField, isFirstPage, isLastPage: false);
             await responseStream.WriteAsync(fullPage, context.CancellationToken).ConfigureAwait(false);
             isFirstPage = false;
-            page.Clear();
+            page = new GrpcFeaturePageBuffer(
+                _maxSendMessageSize,
+                _streamBatchSize,
+                CreatePage([], layer, queryContext, pkField, isFirstPage: false, isLastPage: false));
             _ = page.TryAdd(feature);
         }
 

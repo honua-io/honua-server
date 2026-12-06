@@ -12,7 +12,8 @@ namespace Honua.Server.Features.Protocols.Grpc;
 // is reached, so a page of detailed geometries never exceeds the transport limit.
 internal sealed class GrpcFeaturePageBuffer
 {
-    private const int MessageHeadroomBytes = 4 * 1024;
+    private const int MaxMessageHeadroomBytes = 4 * 1024;
+    private const int MinimumHeadroomDivisor = 16;
     private const int RepeatedFieldTagBytes = 2;
 
     private readonly int _featureByteBudget;
@@ -21,7 +22,8 @@ internal sealed class GrpcFeaturePageBuffer
 
     internal GrpcFeaturePageBuffer(int maxMessageBytes, int maxFeatures, IMessage envelope)
     {
-        _featureByteBudget = maxMessageBytes - envelope.CalculateSize() - MessageHeadroomBytes;
+        var headroom = Math.Min(MaxMessageHeadroomBytes, maxMessageBytes / MinimumHeadroomDivisor);
+        _featureByteBudget = maxMessageBytes - envelope.CalculateSize() - headroom;
         _maxFeatures = maxFeatures;
     }
 
@@ -43,12 +45,6 @@ internal sealed class GrpcFeaturePageBuffer
         Features.Add(feature);
         _featureBytes += size;
         return true;
-    }
-
-    internal void Clear()
-    {
-        Features.Clear();
-        _featureBytes = 0;
     }
 
     private static int WireSize(Proto.Feature feature)
