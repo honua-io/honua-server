@@ -881,6 +881,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore
                    ST_XMax(ST_Envelope(rast)) AS xmax,
                    ST_YMax(ST_Envelope(rast)) AS ymax
             FROM transformed
+            WHERE rast IS NOT NULL
             """;
         AddParameter(command, "@layerId", layerId);
         AddParameter(command, "@rasterId", rasterId);

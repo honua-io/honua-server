@@ -83,6 +83,21 @@ public sealed class PostgresRasterBlockReaderTests(PostgresFixture fixture)
                 var tiledHistograms = await store.GetClippedHistogramsAsync(TiledLayer, rasters.Tiled[0], aoi.Wkb, aoi.Srid);
                 var wholeHistograms = await store.GetClippedHistogramsAsync(WholeLayer, rasters.Whole[0], aoi.Wkb, aoi.Srid);
                 tiledHistograms.Should().BeEquivalentTo(wholeHistograms, options => options.WithStrictOrdering(), aoi.Name);
+
+                var query = new RasterQuery
+                {
+                    OutputFormat = RasterFormat.TIFF,
+                    ClipRegion = new RasterClipRegion { Geometry = aoi.Wkb, Srid = aoi.Srid }
+                };
+                var tiledExport = await store.ExportImageAsync(TiledLayer, rasters.Tiled[0], query);
+                if (aoi.Name == "outside")
+                {
+                    tiledExport.Data.Should().BeEmpty("a clip that misses the raster reads no blocks");
+                    continue;
+                }
+
+                var wholeExport = await store.ExportImageAsync(WholeLayer, rasters.Whole[0], query);
+                tiledExport.Data.Should().Equal(wholeExport.Data, aoi.Name);
             }
         }
         finally
@@ -231,12 +246,10 @@ public sealed class PostgresRasterBlockReaderTests(PostgresFixture fixture)
         {
             var rasters = await StoreAsync(schemaName, [Fine, West, East]);
             var store = CreateStore(schemaName);
-            var aois = Aois().Where(static aoi => aoi.Srid == 3857).ToArray();
-
-            foreach (var aoi in aois)
+            foreach (var aoi in Aois())
             {
                 // Clipping every source raster away used to fail inside PostGIS; it is now an empty result.
-                var meetsMosaic = aoi.Name is "triangle" or "straddle";
+                var meetsMosaic = aoi.Name is "triangle" or "straddle" or "geographic";
                 foreach (var mosaic in MosaicCases().Where(_ => meetsMosaic))
                 {
                     foreach (var coverClipExtent in new[] { false, true })

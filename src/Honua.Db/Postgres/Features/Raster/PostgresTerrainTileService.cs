@@ -212,17 +212,14 @@ internal sealed partial class PostgresTerrainTileService : ITerrainTileService
         return [.. rasterIds];
     }
 
-    private readonly record struct SampleGrid(string PointsCte, string[] KeyColumns, string RasterPoint)
-    {
-        public string? PointFilter { get; init; }
-    }
+    // RasterPoint places point p in the CRS of raster r; NULL skips the point.
+    private readonly record struct SampleGrid(string PointsCte, string[] KeyColumns, string RasterPoint);
 
     // Samples band 1 of every requested raster at the grid points it covers. Each raster reads only
     // the native blocks around its own reprojected sample points, so no sampled pixel is missed.
     private string SampleCtes(SampleGrid grid)
     {
         string Keys(string alias) => string.Join(", ", grid.KeyColumns.Select(key => $"{alias}.{key}"));
-        var pointFilter = grid.PointFilter is null ? string.Empty : $"\n                WHERE {grid.PointFilter}";
         return $"""
             sources AS MATERIALIZED (
                 SELECT r.id,
@@ -240,7 +237,7 @@ internal sealed partial class PostgresTerrainTileService : ITerrainTileService
                 FROM (
                     SELECT {Keys("p")}, r.id, r.hull, {grid.RasterPoint} AS geom
                     FROM {grid.PointsCte} p
-                    JOIN sources r ON TRUE{pointFilter}
+                    JOIN sources r ON TRUE
                 ) AS sampled
                 WHERE ST_Intersects(sampled.hull, sampled.geom)
             ),

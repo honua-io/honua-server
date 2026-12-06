@@ -190,6 +190,14 @@ internal sealed partial class PostgresTerrainTileService
             ORDER BY COALESCE(acquisition_date, created_at) DESC, created_at DESC, id DESC
             """;
 
+    // Web Mercator cannot place points beyond its latitude limit, so they are skipped untransformed.
+    private const string GeographicPointInRasterCrs = """
+        CASE WHEN r.srid = 4326 THEN p.geom
+             WHEN r.srid = 3857 AND ABS(p.lat) > @mercatorMaxLat THEN NULL
+             ELSE ST_Transform(p.geom, r.srid)
+        END
+        """;
+
     private string GeographicElevationGridSql => $"""
             WITH points AS (
                 SELECT gx,
@@ -209,10 +217,7 @@ internal sealed partial class PostgresTerrainTileService
             {SampleCtes(new SampleGrid(
                 "projected",
                 ["gx", "gy"],
-                "CASE WHEN r.srid = 4326 THEN p.geom ELSE ST_Transform(p.geom, r.srid) END")
-            {
-                PointFilter = "r.srid <> 3857 OR ABS(p.lat) <= @mercatorMaxLat"
-            })}
+                GeographicPointInRasterCrs))}
             SELECT p.gx,
                    p.gy,
                    CASE @mergeStrategy
