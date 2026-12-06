@@ -2063,10 +2063,14 @@ internal sealed partial class Wfs20Handler
             return result.Items;
         }
 
-        var features = await reader.QueryAsync(plan.Descriptor.StorageLayerId, query, cancellationToken)
-            .ConfigureAwait(false);
-        var builder = ImmutableArray.CreateBuilder<GmlFeature>(features.Items.Length);
-        foreach (var feature in features.Items)
+        // Only page rows are used here. Finish reading before converting geometries to GML.
+        var layerId = plan.Descriptor.StorageLayerId;
+        IReadOnlyList<Feature> features = reader is IStreamingFeatureStore streaming
+            ? await streaming.StreamFeaturesAsync(layerId, query, cancellationToken)
+                .ToArrayAsync(cancellationToken).ConfigureAwait(false)
+            : (await reader.QueryAsync(layerId, query, cancellationToken).ConfigureAwait(false)).Items;
+        var builder = ImmutableArray.CreateBuilder<GmlFeature>(features.Count);
+        foreach (var feature in features)
         {
             builder.Add(GmlFeature.Create(
                 feature.Id,

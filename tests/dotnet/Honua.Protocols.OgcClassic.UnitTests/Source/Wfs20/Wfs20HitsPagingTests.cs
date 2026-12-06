@@ -38,7 +38,8 @@ public sealed class Wfs20HitsPagingTests
     private sealed record HitsPagingQuery(
         string? Count = null,
         string? StartIndex = null,
-        string? ResultType = null);
+        string? ResultType = null,
+        string TypeNames = FeatureTypeName);
 
     [UnitTheory]
     [InlineData(1L, 1)]
@@ -95,6 +96,83 @@ public sealed class Wfs20HitsPagingTests
         root.Attribute("previous").Should().BeNull();
     }
 
+    [UnitTheory]
+    [InlineData("0", "2", "svc-alpha-layer-1.1,svc-alpha-layer-1.2")]
+    [InlineData("2", "8", "svc-alpha-layer-1.3")]
+    public async Task HandleGetFeatureAsync_StreamingReader_ReturnsOnlyPlannedRows(
+        string offset, string count, string expectedIds)
+    {
+        var reader = CreateStreamingReader();
+        using var services = CreateServiceProvider();
+        var xml = await ExecuteGetFeatureXmlAsync(CreateHandler(reader), services,
+            new HitsPagingQuery(Count: count, StartIndex: offset));
+
+        AssertPage(xml, "3", expectedIds);
+        await reader.Received(1).CountAsync(1, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>());
+        await reader.DidNotReceiveWithAnyArgs().QueryAsync(default, default!, default);
+    }
+
+    [UnitTest]
+    public async Task HandleGetFeatureAsync_PageSpanningTypes_StreamsInRequestedOrder()
+    {
+        var reader = CreateStreamingReader();
+        using var services = CreateServiceProvider();
+        var xml = await ExecuteGetFeatureXmlAsync(CreateHandler(reader), services,
+            new HitsPagingQuery(Count: "3", StartIndex: "1",
+                TypeNames: $"honua:svc-alpha-layer-2,{FeatureTypeName}"));
+
+        AssertPage(xml, "5", "svc-alpha-layer-2.2,svc-alpha-layer-1.1,svc-alpha-layer-1.2");
+        await reader.Received(1).CountAsync(1, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>());
+        await reader.Received(1).CountAsync(2, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>());
+        await reader.DidNotReceiveWithAnyArgs().QueryAsync(default, default!, default);
+    }
+
+    [UnitTest]
+    public async Task HandleGetFeatureAsync_NativeAndStreamingReader_UsesNativeGml()
+    {
+        var reader = Substitute.For<IFeatureReader, IGmlFeatureStore, IStreamingFeatureStore>();
+        reader.CountAsync(1, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>()).Returns(1L);
+        var native = (IGmlFeatureStore)reader;
+        var feature = GmlFeature.Create(42, null, ImmutableDictionary<string, object?>.Empty);
+        native.QueryGmlAsync(1, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
+            .Returns(QueryResult<GmlFeature>.Create(1, [feature]));
+        using var services = CreateServiceProvider();
+
+        var xml = await ExecuteGetFeatureXmlAsync(CreateHandler(reader), services, new HitsPagingQuery(Count: "1"));
+
+        AssertPage(xml, "1", "svc-alpha-layer-1.42");
+        await native.Received(1).QueryGmlAsync(1, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>());
+    }
+
+    private static void AssertPage(XDocument xml, string matched, string expectedIds)
+    {
+        var ids = expectedIds.Split(',');
+        var root = xml.Root!;
+        ((string?)root.Attribute("numberMatched")).Should().Be(matched);
+        ((string?)root.Attribute("numberReturned")).Should().Be(ids.Length.ToString(CultureInfo.InvariantCulture));
+        xml.Descendants().Attributes(XName.Get("id", Wfs20Utilities.GmlNamespace))
+            .Select(attribute => attribute.Value).Should().Equal(ids);
+    }
+
+    private static IFeatureReader CreateStreamingReader()
+    {
+        var reader = Substitute.For<IFeatureReader, IStreamingFeatureStore>();
+        var layerSizes = new Dictionary<int, int> { [1] = 3, [2] = 2 };
+        reader.CountAsync(Arg.Any<int>(), Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
+            .Returns(call => (long)layerSizes[call.Arg<int>()]);
+        ((IStreamingFeatureStore)reader).StreamFeaturesAsync(Arg.Any<int>(), Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                var query = call.Arg<FeatureQuery>();
+                return Enumerable.Range(1, layerSizes[call.Arg<int>()])
+                    .Skip(query.Offset!.Value)
+                    .Take(query.Limit!.Value)
+                    .Select(id => Feature.Create(id, null, ImmutableDictionary<string, object?>.Empty))
+                    .ToAsyncEnumerable();
+            });
+        return reader;
+    }
+
     private static async Task<XDocument> ExecuteGetFeatureXmlAsync(
         Wfs20Handler handler,
         IServiceProvider services,
@@ -108,7 +186,7 @@ public sealed class Wfs20HitsPagingTests
 
         var result = await handler.HandleGetFeatureAsync(
             context,
-            typeNames: FeatureTypeName,
+            typeNames: query.TypeNames,
             outputFormat: null,
             count: query.Count,
             startIndex: query.StartIndex,
@@ -134,8 +212,10 @@ public sealed class Wfs20HitsPagingTests
             .BuildServiceProvider();
 
     private static Wfs20Handler CreateHandler(long totalMatched, int pageSize)
+        => CreateHandler(CreateFeatureReader(totalMatched, pageSize));
+
+    private static Wfs20Handler CreateHandler(IFeatureReader reader)
     {
-        var reader = CreateFeatureReader(totalMatched, pageSize);
         var queryServices = new Wfs20QueryServices(
             reader,
             Substitute.For<IGmlFeatureStore>(),
@@ -172,10 +252,14 @@ public sealed class Wfs20HitsPagingTests
         => new TestMetadataV2GraphBuilder()
             .AddResource("res-layer-1", "Layer1", accessPolicy: new AccessPolicy { AllowAnonymous = true })
             .AddStorageBinding("binding-layer-1", "res-layer-1", "test.layers.1", storageLayerId: 1)
+            .AddResource("res-layer-2", "Layer2", accessPolicy: new AccessPolicy { AllowAnonymous = true })
+            .AddStorageBinding("binding-layer-2", "res-layer-2", "test.layers.2", storageLayerId: 2)
             .AddService("svc-alpha", "alpha", protocols: [MetadataV2ServiceProtocols.Wfs20],
                 accessPolicy: new AccessPolicy { AllowAnonymous = true })
             .AddPublication("svc-alpha-layer-1", "svc-alpha", "res-layer-1", layerIndex: 1,
                 storageBindingId: "binding-layer-1", publicationType: MetadataV2LayerType.OgcCollection)
+            .AddPublication("svc-alpha-layer-2", "svc-alpha", "res-layer-2", layerIndex: 2,
+                storageBindingId: "binding-layer-2", publicationType: MetadataV2LayerType.OgcCollection)
             .Build();
 
     private static IQueryProcessor CreateQueryProcessor()
