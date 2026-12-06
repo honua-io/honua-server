@@ -25,15 +25,19 @@ internal sealed class CsvOutputFormat : IFeatureOutputFormat
     {
         ArgumentNullException.ThrowIfNull(context);
 
-        // CsvExportWriter only reads ExportField.Name (it looks values up by name from the feature's
-        // attribute bag), so the field type/nullability carried on ExportField is immaterial here.
         var fields = new ExportField[context.Fields.Length];
         for (var i = 0; i < fields.Length; i++)
         {
-            fields[i] = new ExportField(context.Fields[i].Name, ExportFieldType.Unknown, context.Fields[i].Nullable);
+            var field = context.Fields[i];
+            fields[i] = new ExportField(field.Name, ParseFieldType(field.TypeName), field.Nullable);
         }
 
         var written = await CsvExportWriter.WriteAsync(output, features, fields, cancellationToken).ConfigureAwait(false);
         return written;
     }
+
+    private static ExportFieldType ParseFieldType(string? typeName) =>
+        Enum.TryParse<ExportFieldType>(typeName, ignoreCase: true, out var fieldType)
+            ? fieldType
+            : ExportFieldType.Unknown;
 }
