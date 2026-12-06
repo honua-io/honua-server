@@ -132,12 +132,23 @@ internal static class ODataUtilityService
         string? format = null,
         bool trackChanges = false,
         ODataDeltaService.DeltaQueryState? trackChangesState = null,
-        string? search = null)
+        string? search = null,
+        long? keysetAfterObjectId = null)
     {
         var baseUrl = BaseUrlResolver.GetBaseUrl(request);
         var queryParams = new List<string>();
 
-        if (useSkipToken)
+        if (keysetAfterObjectId is { } afterObjectId)
+        {
+            var keysetToken = ODataSkipTokenService.EncodeKeyset(
+                afterObjectId,
+                new ODataSkipTokenScope(
+                    filter,
+                    ODataRequestValidation.ResolveSkipTokenDiscriminator(request.HttpContext),
+                    request.Query["bbox"].ToString()));
+            queryParams.Add($"$skiptoken={Uri.EscapeDataString(keysetToken)}");
+        }
+        else if (useSkipToken)
         {
             var opaqueToken = ODataSkipTokenService.Encode(
                 nextSkip,
@@ -178,7 +189,9 @@ internal static class ODataUtilityService
             queryParams.Add($"$orderby={Uri.EscapeDataString(orderby)}");
         }
 
-        if (count == true)
+        // A keyset continuation reads only the rows after its cursor, so it cannot report the
+        // collection total; the first page carries @odata.count.
+        if (count == true && !keysetAfterObjectId.HasValue)
         {
             queryParams.Add("$count=true");
         }

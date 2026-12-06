@@ -45,6 +45,7 @@ internal sealed partial class ODataStreamingQueryHandler
     {
         public int StreamedCount { get; init; }
         public bool HasMoreResults { get; init; }
+        public long? LastObjectId { get; init; }
     }
 
     private static async Task StreamODataFeaturesAsync(
@@ -114,6 +115,7 @@ internal sealed partial class ODataStreamingQueryHandler
         };
         var streamedCount = 0;
         var hasMoreResults = false;
+        long? lastObjectId = null;
         var featuresSinceFlush = 0;
         await foreach (var feature in features.WithCancellation(cancellationToken))
         {
@@ -124,6 +126,7 @@ internal sealed partial class ODataStreamingQueryHandler
             }
 
             WriteODataFeature(writer, feature, writeContext);
+            lastObjectId = feature.Id;
             streamedCount++;
             if (++featuresSinceFlush >= FlushInterval)
             {
@@ -133,7 +136,12 @@ internal sealed partial class ODataStreamingQueryHandler
             }
         }
 
-        return new StreamedPageSummary { StreamedCount = streamedCount, HasMoreResults = hasMoreResults };
+        return new StreamedPageSummary
+        {
+            StreamedCount = streamedCount,
+            HasMoreResults = hasMoreResults,
+            LastObjectId = lastObjectId
+        };
     }
 
     private static void WriteStreamedContinuationLink(
@@ -152,7 +160,7 @@ internal sealed partial class ODataStreamingQueryHandler
 
         if (shouldPaginate)
         {
-            writer.WriteString("@odata.nextLink", BuildNextLink(request, continuationTop));
+            writer.WriteString("@odata.nextLink", BuildNextLink(request, continuationTop, page));
             return;
         }
 
@@ -171,8 +179,11 @@ internal sealed partial class ODataStreamingQueryHandler
         }
     }
 
-    private static string BuildNextLink(ODataFeatureStreamRequest request, int? continuationTop)
+    private static string BuildNextLink(ODataFeatureStreamRequest request, int? continuationTop, StreamedPageSummary page)
     {
+        var keysetAfterObjectId = ODataKeysetPaging.AppliesTo(request.OrderBy, request.TrackChangesRequested)
+            ? page.LastObjectId
+            : null;
         var nextSkip = ODataUtilityService.CalculateNextSkip(request.Pagination.Offset, request.Pagination.Limit);
         return !string.IsNullOrWhiteSpace(request.DeltaToken)
             ? ODataUtilityService.GenerateDeltaNextLink(
@@ -196,6 +207,7 @@ internal sealed partial class ODataStreamingQueryHandler
                 request.Compute,
                 request.Format,
                 request.TrackChangesRequested,
-                request.TrackChangesRequested ? request.DeltaState : null);
+                request.TrackChangesRequested ? request.DeltaState : null,
+                keysetAfterObjectId: keysetAfterObjectId);
     }
 }

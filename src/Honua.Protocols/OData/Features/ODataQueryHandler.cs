@@ -388,7 +388,7 @@ internal sealed partial class ODataQueryHandler(
         [FromQuery(Name = "$skip")] int? skip = null,
         [FromQuery(Name = "$count")] bool? count = null,
         [FromQuery(Name = "$expand")] string? expand = null,
-        bool useSkipToken = false,
+        ODataPageCursor pageCursor = default,
         [FromQuery(Name = "$compute")] string? compute = null,
         [FromQuery(Name = "$format")] string? format = null,
         DateTimeOffset? deltaSince = null,
@@ -496,9 +496,11 @@ internal sealed partial class ODataQueryHandler(
                 publicLayerId.ToString(CultureInfo.InvariantCulture),
                 context.TraceIdentifier);
 
-            var effectiveFilter = deltaSince.HasValue
-                ? ODataDeltaService.BuildDeltaFilter(filter, deltaSince.Value, deltaState?.UpperBoundTimestamp)
-                : filter;
+            var effectiveFilter = ODataKeysetPaging.ApplyCursor(
+                deltaSince.HasValue
+                    ? ODataDeltaService.BuildDeltaFilter(filter, deltaSince.Value, deltaState?.UpperBoundTimestamp)
+                    : filter,
+                pageCursor.AfterObjectId);
 
             // OData v4 allows $top=0: a deliberately empty page. Short-circuit before
             // building/executing the data query so the empty page never emits an
@@ -686,7 +688,7 @@ internal sealed partial class ODataQueryHandler(
                         deltaState ?? throw new InvalidOperationException("Delta state is required for delta paging."),
                         nextSkip,
                         pagination.Limit,
-                        useSkipToken,
+                        pageCursor.UseSkipToken,
                         deltaState.Filter,
                         deltaState.OrderBy)
                     : ODataUtilityService.GenerateNextLink(
@@ -698,11 +700,14 @@ internal sealed partial class ODataQueryHandler(
                         orderby,
                         count,
                         expand,
-                        useSkipToken,
+                        pageCursor.UseSkipToken,
                         compute,
                         format,
                         trackChangesRequested,
-                        trackChangesRequested ? deltaState : null);
+                        trackChangesRequested ? deltaState : null,
+                        keysetAfterObjectId: ODataKeysetPaging.AppliesTo(orderby, isDeltaPaging)
+                            ? queryResult.Items[^1].Id
+                            : null);
             }
 
             string? deltaLink = null;

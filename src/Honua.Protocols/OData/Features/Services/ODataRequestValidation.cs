@@ -14,7 +14,10 @@ internal sealed record ODataPagingParameters(
     int? Skip,
     bool? Count,
     PaginationValues Pagination,
-    bool UseSkipToken);
+    bool UseSkipToken)
+{
+    public long? AfterObjectId { get; init; }
+}
 
 internal static class ODataRequestValidation
 {
@@ -114,9 +117,26 @@ internal static class ODataRequestValidation
             return false;
         }
 
-        // Decode opaque $skiptoken (supports both legacy integer and Base64Url-encoded cursor)
+        // Decode opaque $skiptoken: a keyset cursor, a Base64Url-encoded offset or a legacy integer.
         int? skipTokenValue = null;
-        if (!string.IsNullOrWhiteSpace(skiptoken))
+        long? afterObjectId = null;
+        if (!string.IsNullOrWhiteSpace(skiptoken) && ODataSkipTokenService.IsKeysetToken(skiptoken))
+        {
+            if (!string.IsNullOrWhiteSpace(orderby) || !ODataSkipTokenService.TryDecodeKeyset(
+                    skiptoken,
+                    new ODataSkipTokenScope(filter, ResolveSkipTokenDiscriminator(context), context.Request.Query["bbox"].ToString()),
+                    out var decodedAfterObjectId))
+            {
+                error = ODataUtilityService.CreateODataError(
+                    context,
+                    "InvalidQueryOption",
+                    "$skiptoken is not valid for this request. The token may have been generated for a different filter, orderby clause, bbox, tenant, or principal.");
+                return false;
+            }
+
+            afterObjectId = decodedAfterObjectId;
+        }
+        else if (!string.IsNullOrWhiteSpace(skiptoken))
         {
             if (!ODataSkipTokenService.TryDecode(
                     skiptoken,
@@ -134,7 +154,7 @@ internal static class ODataRequestValidation
             skipTokenValue = decodedOffset;
         }
 
-        if (skipValue.HasValue && skipTokenValue.HasValue)
+        if (skipValue.HasValue && (skipTokenValue.HasValue || afterObjectId.HasValue))
         {
             error = ODataUtilityService.CreateODataError(
                 context,
@@ -163,9 +183,12 @@ internal static class ODataRequestValidation
         paging = new ODataPagingParameters(
             topValue,
             resolvedSkip,
-            countValue,
+            afterObjectId.HasValue ? null : countValue,
             paginationResult.Value!,
-            skipTokenValue.HasValue && !skipValue.HasValue);
+            (skipTokenValue.HasValue || afterObjectId.HasValue) && !skipValue.HasValue)
+        {
+            AfterObjectId = afterObjectId
+        };
         return true;
     }
 
