@@ -75,6 +75,7 @@ internal sealed record ShareExportRunResponse
     public string? TargetSummary { get; init; }
     public required string[] ResultArtifacts { get; init; }
     public string? LastError { get; init; }
+    public required string StatusUrl { get; init; }
 }
 
 internal sealed record ShareTrafficSummaryResponse

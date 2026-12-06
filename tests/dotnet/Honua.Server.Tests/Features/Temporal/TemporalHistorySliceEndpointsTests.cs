@@ -211,6 +211,8 @@ public sealed partial class TemporalHistorySliceEndpointsTests : IAsyncLifetime
         var root = (await ReadJsonAsync(response)).RootElement;
         root.GetProperty("jobId").GetString().Should().Be("fake-job-1");
         root.GetProperty("status").GetString().Should().Be("Queued");
+        root.GetProperty("statusUrl").GetString().Should().Be("/api/v1/admin/operations/fake-job-1");
+        response.Headers.Location!.OriginalString.Should().Be("/api/v1/admin/operations/fake-job-1");
         _rollbackRunner.SubmittedTargetGeneration.Should().Be(5);
         _rollbackRunner.SubmittedReason.Should().Be("bad import");
     }

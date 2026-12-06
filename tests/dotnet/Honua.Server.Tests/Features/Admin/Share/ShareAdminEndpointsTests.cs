@@ -257,6 +257,10 @@ public sealed partial class ShareAdminEndpointsTests : IAsyncLifetime
         var jobRunId = run.GetProperty("jobRunId").GetString();
         run.GetProperty("status").GetString().Should().Be("Queued");
         jobRunId.Should().NotBeNullOrWhiteSpace();
+        var statusUrl = run.GetProperty("statusUrl").GetString();
+        statusUrl.Should().Be($"/api/v1/admin/share/exports/{exportId}/runs/{runId}");
+        trigger.Headers.Location!.OriginalString.Should().Be(statusUrl);
+        (await _client.GetAsync(statusUrl)).StatusCode.Should().Be(HttpStatusCode.OK);
 
         var job = await _jobStore.GetAsync(jobRunId!);
         job.Should().NotBeNull();

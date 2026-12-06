@@ -23,7 +23,8 @@ public static class TemporalServiceCollectionExtensions
         services.TryAddScoped<ITemporalHistoryStore, NoOpTemporalHistoryStore>();
         services.TryAddScoped<ITemporalCheckpointResolver, TemporalCheckpointResolver>();
         services.TryAddSingleton<ITemporalMaskingPolicy, PassthroughTemporalMaskingPolicy>();
-        services.TryAddSingleton<ITemporalCorrectiveJobSink, InProcessTemporalCorrectiveJobSink>();
+        services.TryAddSingleton<InProcessTemporalCorrectiveJobSink>();
+        services.TryAddScoped<ITemporalCorrectiveJobSink, TenantOwnedTemporalCorrectiveJobSink>();
         services.TryAddScoped<ITemporalRollbackRunner, TemporalRollbackRunner>();
         return services;
     }
