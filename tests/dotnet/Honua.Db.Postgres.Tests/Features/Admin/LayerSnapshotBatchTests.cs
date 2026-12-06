@@ -65,6 +65,83 @@ public sealed class LayerSnapshotBatchTests
     }
 
     [Fact]
+    public void PlanSnapshotBlockRanges_CoversEveryBlockOnceAndLeavesTheLastRangeOpen()
+    {
+        var ranges = PostgreSqlLayerPublishingService.PlanSnapshotBlockRanges(
+            new PostgreSqlLayerPublishingService.SnapshotSourceSize(Rows: 10_000, Blocks: 95), batchSize: 1_000).ToList();
+
+        ranges.Should().HaveCount(10);
+        ranges[0].FirstBlock.Should().Be(0);
+        ranges.Zip(ranges.Skip(1)).Should().OnlyContain(pair => pair.First.EndBlock == pair.Second.FirstBlock);
+        ranges.Take(9).Should().OnlyContain(range => range.EndBlock - range.FirstBlock == 10);
+        ranges[^1].Should().Be(new PostgreSqlLayerPublishingService.SnapshotBlockRange(90, null));
+    }
+
+    [Theory]
+    [InlineData(0, 0)]
+    [InlineData(0, 40)]
+    [InlineData(3, 1)]
+    public void PlanSnapshotBlockRanges_SmallOrEmptySource_IsOneOpenRange(long rows, long blocks)
+    {
+        var ranges = PostgreSqlLayerPublishingService.PlanSnapshotBlockRanges(
+            new PostgreSqlLayerPublishingService.SnapshotSourceSize(rows, blocks), batchSize: 5_000);
+
+        ranges.Should().Equal(new PostgreSqlLayerPublishingService.SnapshotBlockRange(0, null));
+    }
+
+    [Fact]
+    public void PlanSnapshotBlockRanges_RowsWiderThanABlock_StepsOneBlockAtATime()
+    {
+        var ranges = PostgreSqlLayerPublishingService.PlanSnapshotBlockRanges(
+            new PostgreSqlLayerPublishingService.SnapshotSourceSize(Rows: 4, Blocks: 400), batchSize: 1).ToList();
+
+        ranges.Should().HaveCount(4);
+        ranges.Take(3).Should().OnlyContain(range => range.EndBlock - range.FirstBlock == 100);
+    }
+
+    [Fact]
+    public async Task CopySnapshotBlockRanges_ReportsRunningTotalsForEveryRange()
+    {
+        var reported = new List<(long Done, long Total)>();
+        var copied = await PostgreSqlLayerPublishingService.CopySnapshotBlockRangesAsync(
+            new PostgreSqlLayerPublishingService.SnapshotBlockCopy(
+                new PostgreSqlLayerPublishingService.SnapshotSourceSize(Rows: 5, Blocks: 5),
+                BatchSize: 2,
+                (range, _) => Task.FromResult(range.EndBlock is null ? 1 : 2))
+            {
+                Report = (done, total, _) =>
+                {
+                    reported.Add((done, total));
+                    return Task.CompletedTask;
+                }
+            },
+            CancellationToken.None);
+
+        copied.Should().Be(5);
+        reported.Should().Equal((2L, 5L), (4L, 5L), (5L, 5L));
+    }
+
+    [Fact]
+    public void BlockRangeSql_BoundsThePageByTupleIdentityWithoutSortingOrLimiting()
+    {
+        var projection = new PostgreSqlLayerPublishingService.SnapshotProjection("\"honua\".\"features\"", "\"public\".\"roads\"")
+        {
+            CanonicalGeometry = "src.\"geom\"",
+            AttributesExpression = "'{}'::jsonb"
+        };
+
+        var bounded = PostgreSqlLayerPublishingService.BuildSnapshotBlockRangeSql(projection, lastRange: false);
+        var last = PostgreSqlLayerPublishingService.BuildSnapshotBlockRangeSql(projection, lastRange: true);
+
+        bounded.Should().Contain("src.ctid >= @firstTid::tid AND src.ctid < @endTid::tid");
+        last.Should().Contain("src.ctid >= @firstTid::tid").And.NotContain("@endTid");
+        foreach (var sql in new[] { bounded, last })
+        {
+            sql.Should().NotContain("ORDER BY").And.NotContain("LIMIT").And.NotContain(" OR ").And.NotContain("tableoid");
+        }
+    }
+
+    [Fact]
     public void UnboundedSql_StaysASingleInsertSelect()
     {
         var sql = PostgreSqlLayerPublishingService.BuildUnboundedSnapshotSql(

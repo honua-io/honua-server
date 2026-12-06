@@ -304,10 +304,10 @@ internal sealed partial class PostgreSqlLayerPublishingService
     {
         // TODO: replace this snapshot copy with the settled
         // publish refresh/CDC path once source-of-truth policy is finalized.
-        // The copy stays inside the publication transaction. Tables, partitioned
-        // tables, and materialized views page by (tableoid, ctid) so a gateway
-        // timeout is not what bounds the statement. Views have
-        // no ctid and keep the single INSERT...SELECT.
+        // The copy stays inside the publication transaction. Tables and materialized views page
+        // by physical block range, which a TID range scan reads without scanning or sorting the
+        // rest of the source. Partitioned tables page by (tableoid, ctid). Views have no ctid and
+        // keep the single INSERT...SELECT.
         var sourceTable = $"{SqlIdentifier.QuoteIdentifier(schema)}.{SqlIdentifier.QuoteIdentifier(table)}";
         // A managed or editable copy stores invalid rows repaired by the structure rule, as its publish check
         // reports; a snapshot of a source-backed layer keeps them as stored.
@@ -324,8 +324,14 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 .ConfigureAwait(false)
             : $"{SqlIdentifier.QuoteIdentifier(featuresSchema)}.{SqlIdentifier.QuoteIdentifier(ManagedFeaturesTableName)}";
 
-        if (!await SourceSupportsKeysetAsync(connection, transaction, schema, table, cancellationToken)
-                .ConfigureAwait(false))
+        if (featuresSchema is null)
+        {
+            await SkipChangeLogForSnapshotLoadAsync(transaction, cancellationToken).ConfigureAwait(false);
+        }
+
+        var layout = await ResolveSnapshotSourceLayoutAsync(connection, transaction, schema, table, cancellationToken)
+            .ConfigureAwait(false);
+        if (layout == SnapshotSourceLayout.View)
         {
             var unbounded = BuildUnboundedSnapshotSql(
                 featuresTable, sourceTable, canonicalGeometry, attributesExpression);
@@ -338,6 +344,22 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 : Convert.ToInt32(result, CultureInfo.InvariantCulture);
             await ReportSnapshotProgressAsync(inserted, inserted, layerId, cancellationToken).ConfigureAwait(false);
             return inserted;
+        }
+
+        if (layout == SnapshotSourceLayout.Heap)
+        {
+            var projection = new SnapshotProjection(featuresTable, sourceTable)
+            {
+                CanonicalGeometry = canonicalGeometry,
+                AttributesExpression = attributesExpression
+            };
+            return await ExecuteUnderSnapshotBudgetAsync(
+                connection,
+                transaction,
+                (budgetToken, commandTimeout) => CopyHeapSnapshotAsync(
+                    new SnapshotPageCommand(transaction, projection, layerId) { Srid = srid, CommandTimeout = commandTimeout },
+                    budgetToken),
+                cancellationToken).ConfigureAwait(false);
         }
 
         var pageSql = BuildSnapshotPageSql(
@@ -365,16 +387,177 @@ internal sealed partial class PostgreSqlLayerPublishingService
                     (done, rowsTotal, reportToken) => ReportSnapshotProgressAsync(done, rowsTotal, layerId, reportToken),
                     total,
                     budgetToken).ConfigureAwait(false);
-                if (materialized > int.MaxValue)
-                {
-                    throw new LayerPublishingException(
-                        LayerPublishingErrorKind.Unknown,
-                        "Layer snapshot exceeds the supported feature count.");
-                }
-
-                return (int)materialized;
+                return ToSnapshotFeatureCount(materialized);
             },
             cancellationToken).ConfigureAwait(false);
+    }
+
+    private static int ToSnapshotFeatureCount(long materialized)
+        => materialized <= int.MaxValue
+            ? (int)materialized
+            : throw new LayerPublishingException(
+                LayerPublishingErrorKind.Unknown,
+                "Layer snapshot exceeds the supported feature count.");
+
+    private enum SnapshotSourceLayout
+    {
+        View,
+        Heap,
+        Partitioned
+    }
+
+    internal sealed record SnapshotProjection(string FeaturesTable, string SourceTable)
+    {
+        public required string CanonicalGeometry { get; init; }
+
+        public required string AttributesExpression { get; init; }
+    }
+
+    private sealed record SnapshotPageCommand(NpgsqlTransaction Transaction, SnapshotProjection Projection, int LayerId)
+    {
+        public required int Srid { get; init; }
+
+        public required int CommandTimeout { get; init; }
+    }
+
+    internal readonly record struct SnapshotSourceSize(long Rows, long Blocks);
+
+    // EndBlock is null for the last range, which reads to the end of the relation.
+    internal readonly record struct SnapshotBlockRange(long FirstBlock, long? EndBlock);
+
+    internal sealed record SnapshotBlockCopy(
+        SnapshotSourceSize Size,
+        int BatchSize,
+        Func<SnapshotBlockRange, CancellationToken, Task<int>> CopyRange)
+    {
+        public Func<long, long, CancellationToken, Task>? Report { get; init; }
+    }
+
+    // Each range spans about BatchSize rows at the relation's average density.
+    internal static IEnumerable<SnapshotBlockRange> PlanSnapshotBlockRanges(SnapshotSourceSize size, int batchSize)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(batchSize, 1);
+        ArgumentOutOfRangeException.ThrowIfNegative(size.Rows);
+        ArgumentOutOfRangeException.ThrowIfNegative(size.Blocks);
+
+        var blocksPerRange = Math.Max(1L, (long)Math.Ceiling((double)batchSize * size.Blocks / Math.Max(size.Rows, 1L)));
+        var firstBlock = 0L;
+        while (size.Blocks - firstBlock > blocksPerRange)
+        {
+            yield return new SnapshotBlockRange(firstBlock, firstBlock + blocksPerRange);
+            firstBlock += blocksPerRange;
+        }
+
+        yield return new SnapshotBlockRange(firstBlock, null);
+    }
+
+    internal static async Task<long> CopySnapshotBlockRangesAsync(SnapshotBlockCopy copy, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(copy);
+
+        long materialized = 0;
+        foreach (var range in PlanSnapshotBlockRanges(copy.Size, copy.BatchSize))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var inserted = await copy.CopyRange(range, cancellationToken).ConfigureAwait(false);
+            if (inserted < 0)
+            {
+                throw new InvalidOperationException("Snapshot block range returned a negative row count.");
+            }
+
+            materialized += inserted;
+            if (copy.Report is not null)
+            {
+                await copy.Report(materialized, Math.Max(copy.Size.Rows, materialized), cancellationToken).ConfigureAwait(false);
+            }
+        }
+
+        return materialized;
+    }
+
+    // A row inserted into a block past the measured end is still copied: the last range has no upper bound.
+    internal static string BuildSnapshotBlockRangeSql(SnapshotProjection projection, bool lastRange)
+        => $"""
+            WITH inserted AS (
+                INSERT INTO {projection.FeaturesTable} (layer_id, geometry, attributes)
+                SELECT
+                    @layerId,
+                    {projection.CanonicalGeometry},
+                    {projection.AttributesExpression}
+                FROM {projection.SourceTable} AS src
+                WHERE src.ctid >= @firstTid::tid{(lastRange ? string.Empty : " AND src.ctid < @endTid::tid")}
+                RETURNING 1
+            )
+            SELECT COUNT(*)::int
+            FROM inserted;
+            """;
+
+    internal static string BuildSourceSizeSql(string sourceTable)
+        => $"""
+            SELECT
+                COUNT(*)::bigint,
+                pg_relation_size(@sourceTable::text::regclass) / current_setting('block_size')::bigint
+            FROM {sourceTable} AS src;
+            """;
+
+    private async Task<int> CopyHeapSnapshotAsync(SnapshotPageCommand page, CancellationToken cancellationToken)
+    {
+        var size = await ReadSourceSizeAsync(page, cancellationToken).ConfigureAwait(false);
+        var materialized = await CopySnapshotBlockRangesAsync(
+            new SnapshotBlockCopy(size, _materializationBatchSize, (range, token) => ExecuteSnapshotBlockRangeAsync(page, range, token))
+            {
+                Report = (done, rowsTotal, token) => ReportSnapshotProgressAsync(done, rowsTotal, page.LayerId, token)
+            },
+            cancellationToken).ConfigureAwait(false);
+        return ToSnapshotFeatureCount(materialized);
+    }
+
+    private static async Task<SnapshotSourceSize> ReadSourceSizeAsync(SnapshotPageCommand page, CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand(
+            BuildSourceSizeSql(page.Projection.SourceTable), page.Transaction.Connection, page.Transaction)
+        {
+            CommandTimeout = page.CommandTimeout
+        };
+        command.Parameters.AddWithValue("sourceTable", page.Projection.SourceTable);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        await reader.ReadAsync(cancellationToken).ConfigureAwait(false);
+        return new SnapshotSourceSize(reader.GetInt64(0), reader.GetInt64(1));
+    }
+
+    private static async Task<int> ExecuteSnapshotBlockRangeAsync(
+        SnapshotPageCommand page,
+        SnapshotBlockRange range,
+        CancellationToken cancellationToken)
+    {
+        var lastRange = range.EndBlock is null;
+        await using var command = new NpgsqlCommand(
+            BuildSnapshotBlockRangeSql(page.Projection, lastRange), page.Transaction.Connection, page.Transaction)
+        {
+            CommandTimeout = page.CommandTimeout
+        };
+        command.Parameters.AddWithValue("layerId", page.LayerId);
+        command.Parameters.AddWithValue("srid", page.Srid);
+        command.Parameters.AddWithValue("firstTid", NpgsqlDbType.Text, BlockStart(range.FirstBlock));
+        if (range.EndBlock is { } endBlock)
+        {
+            command.Parameters.AddWithValue("endTid", NpgsqlDbType.Text, BlockStart(endBlock));
+        }
+
+        var result = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
+        return result is int count ? count : Convert.ToInt32(result, CultureInfo.InvariantCulture);
+    }
+
+    private static string BlockStart(long block) => string.Create(CultureInfo.InvariantCulture, $"({block},0)");
+
+    internal const string SnapshotLoadSetting = "honua.snapshot_load";
+
+    // Source-backed snapshot rows feed only the tile path, so their copy writes no per-row change log.
+    private static async Task SkipChangeLogForSnapshotLoadAsync(NpgsqlTransaction transaction, CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand(
+            $"SELECT set_config('{SnapshotLoadSetting}', 'on', true)", transaction.Connection, transaction);
+        await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
     }
 
     internal readonly record struct SnapshotPage(int Inserted, uint? TableOid, string? Ctid);
@@ -515,7 +698,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         }
     }
 
-    private static async Task<bool> SourceSupportsKeysetAsync(
+    private static async Task<SnapshotSourceLayout> ResolveSnapshotSourceLayoutAsync(
         NpgsqlConnection connection,
         NpgsqlTransaction transaction,
         string schema,
@@ -537,7 +720,12 @@ internal sealed partial class PostgreSqlLayerPublishingService
         command.Parameters.AddWithValue("schema", schema);
         command.Parameters.AddWithValue("table", table);
         var relkind = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) as string;
-        return relkind is "r" or "p" or "m";
+        return relkind switch
+        {
+            "r" or "m" => SnapshotSourceLayout.Heap,
+            "p" => SnapshotSourceLayout.Partitioned,
+            _ => SnapshotSourceLayout.View
+        };
     }
 
     private static async Task<long> ExecuteSourceCountAsync(
