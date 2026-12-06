@@ -311,7 +311,8 @@ public sealed class HonuaAuthorizationMiddlewareResultHandlerTests
     private static string ReadBody(HttpContext context)
     {
         context.Response.Body.Position = 0;
-        return new StreamReader(context.Response.Body).ReadToEnd();
+        using var reader = new StreamReader(context.Response.Body);
+        return reader.ReadToEnd();
     }
 
     [Fact]

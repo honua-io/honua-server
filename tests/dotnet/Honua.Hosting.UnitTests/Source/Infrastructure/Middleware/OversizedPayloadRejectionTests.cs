@@ -28,7 +28,8 @@ public sealed class OversizedPayloadRejectionTests
         await using var app = await StartAsync();
         using var client = new HttpClient { BaseAddress = ServerAddress(app) };
 
-        using var response = await client.PostAsync("/upload", new ByteArrayContent(new byte[4 * 1024 * 1024]));
+        using var body = new ByteArrayContent(new byte[4 * 1024 * 1024]);
+        using var response = await client.PostAsync("/upload", body);
 
         response.StatusCode.Should().Be(HttpStatusCode.RequestEntityTooLarge);
         response.Headers.ConnectionClose.Should().BeTrue();
@@ -65,6 +66,5 @@ public sealed class OversizedPayloadRejectionTests
     }
 
     private static Uri ServerAddress(WebApplication app)
-        => new(app.Services.GetRequiredService<IServer>().Features.GetRequiredFeature<IServerAddressesFeature>()
-            .Addresses.First());
+        => new(app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First());
 }

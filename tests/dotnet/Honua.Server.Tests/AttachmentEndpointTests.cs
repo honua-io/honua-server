@@ -1333,16 +1333,18 @@ public sealed class AttachmentEndpointTests : IAsyncLifetime
 
     private async Task<HttpResponseMessage> PostAttachmentAsync(AttachmentUpload upload)
     {
-        var body = new ByteArrayContent(upload.Payload);
+        using var objectId = new StringContent(TestFeatureId.ToString(CultureInfo.InvariantCulture));
+        using var body = new ByteArrayContent(upload.Payload);
         body.Headers.ContentType = System.Net.Http.Headers.MediaTypeHeaderValue.Parse(upload.ContentType);
+        using var keywords = new StringContent(upload.Keywords ?? string.Empty);
         using var form = new MultipartFormDataContent
         {
-            { new StringContent(TestFeatureId.ToString(CultureInfo.InvariantCulture)), "objectId" },
+            { objectId, "objectId" },
             { body, "attachment", "upload.png" }
         };
         if (upload.Keywords is not null)
         {
-            form.Add(new StringContent(upload.Keywords), "keywords");
+            form.Add(keywords, "keywords");
         }
 
         return await _fixture.Client.PostAsync(
