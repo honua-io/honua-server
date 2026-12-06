@@ -110,8 +110,8 @@ Nearest-feature and Euclidean-distance tools.
 
 | Process ID | Description | Key parameters | Profile | Entry points |
 | --- | --- | --- | --- | --- |
-| `proximity.near` | Append `NEAR_FID`/`NEAR_DIST` for the closest near-layer feature (Near tool). Planar CRS units. | `input`, `near`, `nearIdField`, `searchRadius` | managed | job, workflow |
-| `proximity.near-table` | Emit a table of `IN_FID`/`NEAR_FID`/`NEAR_DIST` rows (GenerateNearTable tool). | `input`, `near`, `inputIdField`, `nearIdField`, `searchRadius` | managed | job, workflow |
+| `proximity.near` | Append `NEAR_FID`/`NEAR_DIST` for the closest near-layer feature (Near tool). Planar CRS units; on a geographic CRS, nearest by ellipsoidal distance with `NEAR_DIST` and `searchRadius` in metres. | `input`, `near`, `nearIdField`, `searchRadius` | managed | job, workflow |
+| `proximity.near-table` | Emit a table of `IN_FID`/`NEAR_FID`/`NEAR_DIST` rows (GenerateNearTable tool). Same distance units as `proximity.near`. | `input`, `near`, `inputIdField`, `nearIdField`, `searchRadius` | managed | job, workflow |
 | `proximity.euclidean-distance` | Raster of distance from each cell to the nearest source cell (`gdal_proximity.py`). | `source` (base64 GeoTIFF), `maxDistance`, `distUnits`, `values` | **native** | job, workflow |
 | `proximity.euclidean-allocation` | Nearest-source allocation raster (discrete Voronoi): each cell takes the value/id of its nearest source cell. Custom worker step (`gdal_euclidean_allocation.py`, GDAL bindings + SciPy distance transform) since stock `gdal_proximity` computes distance only. | `source` (base64 GeoTIFF), `maxDistance`, `distUnits`, `values` | **native** | job, workflow |
 
