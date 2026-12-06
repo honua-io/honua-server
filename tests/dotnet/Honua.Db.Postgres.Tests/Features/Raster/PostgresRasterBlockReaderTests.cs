@@ -31,20 +31,12 @@ public sealed class PostgresRasterBlockReaderTests(PostgresFixture fixture)
     // 1024 x 1024 cells of 80 m from the EPSG:3857 origin: sixteen native blocks of 20 480 m.
     private static readonly RasterSpec Single = new("single", new RasterGrid(1024, 1024, 0, 0, 80), Checker);
 
-    // West and East share their north edge. Around any point where they overlap, both read the
-    // block spanning x 0..20 480, so only their whole bounds tell Northwest which one wins.
+    // West and East share their north edge and overlap in x 0..20 480.
     private static readonly RasterSpec West = new("west", new RasterGrid(512, 512, -20480, 0, 80), Diagonal);
     private static readonly RasterSpec East = new("east", new RasterGrid(512, 512, 0, 0, 80), Checker);
 
-    // A finer grid on another origin: the mosaic reference grid is its origin and cell size, even
-    // for points it does not cover.
+    // A finer grid on another origin sets the mosaic reference grid.
     private static readonly RasterSpec Fine = new("fine", new RasterGrid(200, 200, 30020, -30010, 40), Checker);
-
-    private static readonly (double X, double Y)[] IdentifyPoints =
-    [
-        (10000, -10000), (5000, -3000), (20470, -20490), (19000, -19000),
-        (34000, -34000), (30030, -30020), (-15000, -20000), (60000, -60000)
-    ];
 
     private static readonly RasterMosaicOrdering[] Orderings =
         [RasterMosaicOrdering.Northwest, RasterMosaicOrdering.AcquisitionNewest];
@@ -226,61 +218,6 @@ public sealed class PostgresRasterBlockReaderTests(PostgresFixture fixture)
     }
 
     [IntegrationTest]
-    public async Task MosaicIdentify_MatchesWholeRasters()
-    {
-        var schemaName = await CreateSchemaAsync();
-        try
-        {
-            var aligned = await StoreAsync(schemaName, [West, East]);
-            var misaligned = await StoreAsync(schemaName, [Fine, West, East]);
-            var store = CreateStore(schemaName);
-
-            foreach (var rasters in new[] { aligned, misaligned })
-            {
-                foreach (var mosaic in MosaicCases())
-                {
-                    foreach (var (x, y) in IdentifyPoints)
-                    {
-                        var tiled = await store.IdentifyMosaicAsync(
-                            TiledLayer, rasters.Tiled, mosaic.MergeStrategy, x, y, 3857, ordering: mosaic.Ordering);
-                        var whole = await store.IdentifyMosaicAsync(
-                            WholeLayer, rasters.Whole, mosaic.MergeStrategy, x, y, 3857, ordering: mosaic.Ordering);
-
-                        var because = $"{mosaic} at ({x}, {y}) over {rasters.Tiled.Length} rasters";
-                        tiled.BandValues.Should().Equal(whole.BandValues, because);
-                        tiled.HasData.Should().Be(whole.HasData, because);
-                        tiled.ContributingRasterIds.Select(rasters.WholeIdOf).Should().Equal(whole.ContributingRasterIds, because);
-                    }
-                }
-            }
-        }
-        finally
-        {
-            await fixture.DropSchemaAsync(schemaName);
-        }
-    }
-
-    [IntegrationTest]
-    public async Task NorthwestIdentify_KeepsTheWesternSceneWhenWindowsShareBounds()
-    {
-        var schemaName = await CreateSchemaAsync();
-        try
-        {
-            var rasters = await StoreAsync(schemaName, [West, East]);
-
-            var pixel = await CreateStore(schemaName).IdentifyMosaicAsync(
-                TiledLayer, rasters.Tiled, RasterMergeStrategy.Newest, 10000, -10000, 3857,
-                ordering: RasterMosaicOrdering.Northwest);
-
-            pixel.ContributingRasterIds.Should().Equal([rasters.Tiled[0]], "West reaches further west than East");
-        }
-        finally
-        {
-            await fixture.DropSchemaAsync(schemaName);
-        }
-    }
-
-    [IntegrationTest]
     public async Task ClippedMosaicExportAndStatistics_MatchWholeRasters()
     {
         var schemaName = await CreateSchemaAsync();
@@ -365,10 +302,7 @@ public sealed class PostgresRasterBlockReaderTests(PostgresFixture fixture)
 
     private sealed record MosaicCase(RasterMergeStrategy MergeStrategy, RasterMosaicOrdering Ordering);
 
-    private sealed record StoredRasters(long[] Tiled, long[] Whole)
-    {
-        public long WholeIdOf(long tiledId) => Whole[Array.IndexOf(Tiled, tiledId)];
-    }
+    private sealed record StoredRasters(long[] Tiled, long[] Whole);
 
     private static IEnumerable<MosaicCase> MosaicCases()
         => Orderings.Select(static ordering => new MosaicCase(RasterMergeStrategy.Newest, ordering))

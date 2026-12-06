@@ -20,6 +20,10 @@ internal sealed class RasterBlockSql
     // Densifying the window before reprojection keeps curved edges inside the envelope.
     private const int WindowEdgeSegments = 32;
 
+    // A reprojected edge still bows between its densified vertices; this share of the reprojected
+    // window's size covers that bow, so independently reprojected points never fall outside it.
+    private const double ReprojectedWindowSlack = 0.01;
+
     private readonly string _blocksTable;
     private readonly string _restoreNoDataFunction;
 
@@ -35,11 +39,6 @@ internal sealed class RasterBlockSql
              FROM {_blocksTable} b
              WHERE b.raster_data_id = {row}.id AND b.overview_factor = 1)
             """;
-
-    // The raster's full grid and bounds without pixels. Mosaic ordering and the shared reference
-    // grid depend on each raster's whole extent even when only a window of its pixels is read.
-    public static string Header(string row)
-        => $"ST_MakeEmptyRaster({row}.raster)";
 
     // One block of the coarsest level: the raster's band layout without reading its pixels.
     public string Coarsest(string row)
@@ -78,6 +77,7 @@ internal sealed class RasterBlockSql
         var rasterSrid = $"ST_SRID({row}.raster)";
         var margin = WindowMarginCells.ToString(CultureInfo.InvariantCulture);
         var segments = WindowEdgeSegments.ToString(CultureInfo.InvariantCulture);
+        var slack = ReprojectedWindowSlack.ToString(CultureInfo.InvariantCulture);
         return $"""
             (WITH window_envelope AS (
                  SELECT ST_Envelope({geometry}) AS geom
@@ -87,22 +87,30 @@ internal sealed class RasterBlockSql
                             GREATEST(ST_XMax(s.geom) - ST_XMin(s.geom), ST_YMax(s.geom) - ST_YMin(s.geom), 1e-9) / {segments}) AS geom
                  FROM window_envelope s
              ),
+             window_projected AS (
+                 SELECT ST_Envelope(CASE WHEN p.reprojected THEN ST_Transform(d.geom, {rasterSrid})
+                                         ELSE ST_SetSRID(d.geom, {rasterSrid}) END) AS geom,
+                        p.reprojected
+                 FROM window_densified d
+                 CROSS JOIN LATERAL (SELECT ST_SRID(d.geom) NOT IN (0, {rasterSrid}) AND {rasterSrid} <> 0 AS reprojected) AS p
+             ),
              window_request AS (
-                 SELECT ST_Envelope(CASE WHEN ST_SRID(d.geom) IN (0, {rasterSrid}) OR {rasterSrid} = 0
-                                         THEN ST_SetSRID(d.geom, {rasterSrid})
-                                         ELSE ST_Transform(d.geom, {rasterSrid}) END) AS geom,
+                 SELECT w.geom,
+                        CASE WHEN w.reprojected
+                             THEN {slack} * GREATEST(ST_XMax(w.geom) - ST_XMin(w.geom), ST_YMax(w.geom) - ST_YMin(w.geom))
+                             ELSE 0 END AS slack,
                         GREATEST(abs(ST_ScaleX({row}.raster)) + abs(ST_SkewX({row}.raster)),
                                  abs(ST_ScaleY({row}.raster)) + abs(ST_SkewY({row}.raster))) AS cell
-                 FROM window_densified d
+                 FROM window_projected w
              ),
              window_level AS (
-                 SELECT {factor} AS factor, window_request.geom, window_request.cell
+                 SELECT {factor} AS factor, window_request.geom, window_request.cell, window_request.slack
                  FROM window_request
              )
              SELECT {_restoreNoDataFunction}(ST_Union(b.rast), max(b.band_nodata))
              FROM window_level
              JOIN {_blocksTable} b ON b.raster_data_id = {row}.id AND b.overview_factor = window_level.factor
-             WHERE b.extent && ST_SetSRID(ST_Expand(window_level.geom, {margin} * window_level.cell * window_level.factor), 0))
+             WHERE b.extent && ST_SetSRID(ST_Expand(window_level.geom, {margin} * window_level.cell * window_level.factor + window_level.slack), 0))
             """;
     }
 }

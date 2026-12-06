@@ -37,10 +37,6 @@ internal sealed partial class PostgresRasterStore
         RasterMosaicOrdering Ordering)
     {
         public RasterMosaicAttributeSort? AttributeSort { get; init; }
-
-        // Projects each raster's full header as `header`, for sources that read a window of pixels
-        // but must still order and align by whole rasters.
-        public bool ProjectHeader { get; init; }
     }
 
     private const string MosaicSourcePixels = "mosaic_source.pixels";

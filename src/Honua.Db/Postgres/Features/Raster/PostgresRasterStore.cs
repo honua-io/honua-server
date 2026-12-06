@@ -2263,28 +2263,16 @@ internal sealed partial class PostgresRasterStore : IRasterStore
         }
 
         // Resolve a contested pixel with the ordering exportImage renders for the same mosaic rule:
-        // seamline clips, nadir/attribute projections and the ordered union are shared. Each source
-        // reads only the blocks around the point; ordering and the reference grid use its header.
-        var windowPoint = rasterSrid is int ? samplePoint : "ST_SetSRID(ST_MakePoint(@x, @y), @pointSrid)";
+        // seamline clips, nadir/attribute projections and the ordered union are shared.
         var mosaicSource = BuildMosaicSourceSelect(
-            new MosaicSourceRequest(MosaicSourcePixels, _blocks.NativeWindow("rd", windowPoint), ordering)
-            {
-                AttributeSort = attributeSort,
-                ProjectHeader = true
-            });
-        var mosaicOptions = new RasterMosaicExpressionOptions
-        {
-            Ordering = ordering,
-            AttributeSort = attributeSort,
-            GridColumn = MosaicHeaderColumn
-        };
+            new MosaicSourceRequest(MosaicSourcePixels, _blocks.All("rd"), ordering) { AttributeSort = attributeSort });
         // The contributor probe uses the same point as the merged sample. Mixed raster SRIDs
         // transform onto each aligned raster; a uniform SRID reuses the merged sample point.
         var contributorPoint = rasterSrid is int
             ? samplePoint
             : "ST_Transform(ST_SetSRID(ST_MakePoint(@x, @y), @pointSrid), ST_SRID(candidate.aligned_rast))";
         var contributorsSql = RasterMosaicSql.CreateIdentifyContributorArraySql(
-            mergeStrategy, mosaicOptions, contributorPoint);
+            mergeStrategy, ordering, attributeSort, contributorPoint);
 
         await using var command = connection.CreateCommand();
         command.CommandText = $"""
@@ -2295,15 +2283,9 @@ internal sealed partial class PostgresRasterStore : IRasterStore
                 {mosaicSource}
             ),
             merged AS (
-                -- No source covers the point: one block of the raster with the most bands stands in
-                -- for the union, so every band still reports its NoData value.
-                SELECT COALESCE(
-                    (SELECT {CreateMosaicAggregateExpression(mergeStrategy, mosaicOptions)} FROM source WHERE rast IS NOT NULL),
-                    (SELECT {_blocks.Coarsest("rd")}
-                     FROM {_rasterDataTable} rd
-                     WHERE rd.layer_id = @layerId AND rd.id IN (SELECT raster_id FROM requested)
-                     ORDER BY ST_NumBands(rd.raster) DESC, rd.id
-                     LIMIT 1)) AS rast
+                SELECT {CreateMosaicAggregateExpression(mergeStrategy, ordering, attributeSort)} AS rast
+                FROM source
+                WHERE rast IS NOT NULL
             ),
             rendered AS (
                 SELECT {renderedExpr} AS rast, rast AS src
@@ -4486,7 +4468,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore
                   AND geometry IS NOT NULL
                   AND ST_SRID(geometry) > 0
             ),
-            zone_stats AS (
+            zone_stats AS MATERIALIZED (
                 SELECT z.objectid AS zone_id,
                        CASE WHEN NOT ST_Intersects(r.raster, z.geometry)
                             THEN NULL
@@ -4822,15 +4804,11 @@ internal sealed partial class PostgresRasterStore : IRasterStore
             ? ",\n                       NULLIF(COALESCE(sm.exterior_orientation->>'offNadirAngle', sm.exterior_orientation->>'off_nadir_angle'), '')::double precision AS off_nadir"
             : string.Empty;
 
-        var headerProjection = request.ProjectHeader
-            ? $",\n                       {RasterBlockSql.Header("rd")} AS {MosaicHeaderColumn}"
-            : string.Empty;
-
         return $"""
             SELECT {sourceSelectExpr} AS rast,
                    rd.id AS id,
                    rd.created_at AS created_at,
-                   COALESCE(rd.acquisition_date, rd.created_at) AS effective_acquisition{attributeProjection}{nadirProjection}{headerProjection}
+                   COALESCE(rd.acquisition_date, rd.created_at) AS effective_acquisition{attributeProjection}{nadirProjection}
             FROM {_rasterDataTable} rd
             {joins},
                  LATERAL (SELECT {request.Pixels} AS pixels) AS mosaic_source
@@ -4838,8 +4816,6 @@ internal sealed partial class PostgresRasterStore : IRasterStore
               AND rd.id IN (SELECT raster_id FROM requested)
             """;
     }
-
-    private const string MosaicHeaderColumn = "header";
 
     private static string CreateMosaicAggregateExpression(
         RasterMergeStrategy mergeStrategy,
