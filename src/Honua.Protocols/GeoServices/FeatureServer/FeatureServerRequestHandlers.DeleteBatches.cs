@@ -5,6 +5,7 @@ using Honua.Core.Configuration;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Protocols.GeoServices.FeatureServer.Models;
 using Honua.Protocols.GeoServices.FeatureServer.Services;
+using Honua.Infrastructure.Models;
 using Microsoft.AspNetCore.Http.HttpResults;
 
 namespace Honua.Protocols.GeoServices.FeatureServer;
