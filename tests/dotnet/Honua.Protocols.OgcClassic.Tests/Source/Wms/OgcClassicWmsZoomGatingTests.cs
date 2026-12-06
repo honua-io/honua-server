@@ -18,6 +18,7 @@ public sealed class OgcClassicWmsZoomGatingTests : IAsyncLifetime
     private const string Bbox3857 = "-13692297.3676,4439106.7873,-13580977.8768,4579425.8129";
     private const int ZoomedOutPixels = 256;   // derived MapLibre zoom ~7.158
     private const int ZoomedInPixels = 1024;   // derived MapLibre zoom ~9.158
+    private const int CircleRadiusPixels = 10;
 
     private readonly WebAppFixture _fixture = new();
 
@@ -105,6 +106,58 @@ public sealed class OgcClassicWmsZoomGatingTests : IAsyncLifetime
             .BeTrue("derived zoom ~7.16 is below the layer's maxzoom of 8");
         HasStyledPixel(await GetMapAsync(ZoomedInPixels)).Should()
             .BeFalse("derived zoom ~9.16 is at or above the layer's exclusive maxzoom of 8");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Wms)]
+    [InterfaceOperation(TestProtocols.Wms13, "GetFeatureInfo")]
+    [Endpoint("GET /rest/services/{serviceId}/MapServer/WMS")]
+    public async Task Wms_GetFeatureInfo_MinZoomScopedStyle_ReturnsNothingWhereGetMapDrawsNothing()
+    {
+        var catalog = _fixture.GetService<ILayerStyleCatalog>();
+        await catalog.SetMapLibreStyleAsync(WebAppFixture.TestLayerId, CircleStyle(null));
+        var (pixelX, pixelY) = FindTopmostCircleCentre(await GetMapAsync(ZoomedInPixels));
+
+        await catalog.SetMapLibreStyleAsync(WebAppFixture.TestLayerId, CircleStyle("\"minzoom\": 8,"));
+
+        (await GetFeatureInfoCountAsync(ZoomedInPixels, pixelX, pixelY)).Should()
+            .BeGreaterThan(0, "GetMap draws the layer at derived zoom ~9.16");
+        var scale = ZoomedInPixels / ZoomedOutPixels;
+        (await GetFeatureInfoCountAsync(ZoomedOutPixels, pixelX / scale, pixelY / scale)).Should()
+            .Be(0, "GetMap omits the layer at derived zoom ~7.16, below its minzoom of 8");
+    }
+
+    private async Task<int> GetFeatureInfoCountAsync(int pixels, int pixelX, int pixelY)
+    {
+        var response = await _fixture.Client.GetAsync(
+            $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/WMS" +
+            $"?SERVICE=WMS&REQUEST=GetFeatureInfo&VERSION=1.3.0&BBOX={Bbox3857}" +
+            $"&WIDTH={pixels}&HEIGHT={pixels}&CRS=EPSG:3857&LAYERS={WebAppFixture.TestLayerId}" +
+            $"&QUERY_LAYERS={WebAppFixture.TestLayerId}&STYLES=&I={pixelX}&J={pixelY}" +
+            "&INFO_FORMAT=application/json&FEATURE_COUNT=10");
+        var body = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, body);
+        using var document = System.Text.Json.JsonDocument.Parse(body);
+        return document.RootElement.GetProperty("features").GetArrayLength();
+    }
+
+    // The first styled pixel in scan order is the top of a circle; its centre is one radius below.
+    private static (int X, int Y) FindTopmostCircleCentre(byte[] pngBytes)
+    {
+        using var bitmap = SKBitmap.Decode(pngBytes);
+        for (var y = 0; y < bitmap.Height; y++)
+        {
+            for (var x = 0; x < bitmap.Width; x++)
+            {
+                var pixel = bitmap.GetPixel(x, y);
+                if (pixel.Alpha > 0 && pixel.Red > 150 && pixel.Green < 80 && pixel.Blue < 80)
+                {
+                    return (x, y + CircleRadiusPixels);
+                }
+            }
+        }
+
+        throw new InvalidOperationException("GetMap drew no styled pixel to identify.");
     }
 
     private static bool HasStyledPixel(byte[] pngBytes)

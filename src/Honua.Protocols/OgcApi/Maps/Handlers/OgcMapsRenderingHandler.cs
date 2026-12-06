@@ -1114,8 +1114,7 @@ internal sealed class OgcMapsRenderingHandler
             }
 
             // Parse and validate dimensions (prevent DoS via oversized images)
-            var width = request.Width ?? DefaultImageDimension;
-            var height = request.Height ?? DefaultImageDimension;
+            var (width, height) = ResolveImageSize(request.Width, request.Height, bbox);
             if (width < 1 || width > MaxImageDimension || height < 1 || height > MaxImageDimension)
             {
                 OgcMapsLog.MapDimensionsExceeded(_logger, width, height, MaxImageDimension, MaxImageDimension);
@@ -1178,4 +1177,33 @@ internal sealed class OgcMapsRenderingHandler
         }
     }
 
+    // conf/scaling: a missing width or height follows the bbox aspect ratio so the map is not
+    // stretched; with neither, the longer side gets the default size.
+    internal static (int Width, int Height) ResolveImageSize(int? width, int? height, double[] bbox)
+    {
+        if (width.HasValue && height.HasValue)
+        {
+            return (width.Value, height.Value);
+        }
+
+        var spanX = bbox[2] - bbox[0];
+        var spanY = bbox[3] - bbox[1];
+        if (!(spanX > 0 && spanY > 0))
+        {
+            return (width ?? DefaultImageDimension, height ?? DefaultImageDimension);
+        }
+
+        var aspect = spanX / spanY;
+        return (width, height) switch
+        {
+            ({ } fixedWidth, null) => (fixedWidth, ScaleDimension(fixedWidth / aspect)),
+            (null, { } fixedHeight) => (ScaleDimension(fixedHeight * aspect), fixedHeight),
+            _ => aspect >= 1
+                ? (DefaultImageDimension, ScaleDimension(DefaultImageDimension / aspect))
+                : (ScaleDimension(DefaultImageDimension * aspect), DefaultImageDimension)
+        };
+    }
+
+    private static int ScaleDimension(double pixels)
+        => (int)Math.Clamp(Math.Round(pixels, MidpointRounding.AwayFromZero), 1, MaxImageDimension);
 }

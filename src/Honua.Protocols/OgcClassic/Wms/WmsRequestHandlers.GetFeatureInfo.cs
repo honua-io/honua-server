@@ -7,6 +7,7 @@ using System.Text;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Styling.Abstractions;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Monitoring;
 using Honua.Infrastructure.Rendering;
@@ -49,6 +50,25 @@ internal static partial class WmsRequestHandlers
         }
 
         return null;
+    }
+
+    // Identify answers only for what GetMap draws at the same scale: a layer whose style is out of
+    // zoom range at this BBOX and size returns no features.
+    private static async Task<bool> IsWmsLayerDrawnAtZoomAsync(
+        HttpContext context,
+        WmsLayer layer,
+        RenderZoom renderZoom,
+        CancellationToken cancellationToken)
+    {
+        var styleSources = new RasterStyleSources(
+            context.RequestServices.GetRequiredService<ILayerStyleCatalog>(),
+            context.RequestServices.GetService<IGeoServicesStyleConverter>());
+        var stylePlan = await GetRasterStylePlanAsync(
+            styleSources,
+            layer.Resource,
+            layer.StorageLayerId,
+            cancellationToken).ConfigureAwait(false);
+        return StyleTranslator.IsAnyLayerInZoomRange(stylePlan.StyleLayers, renderZoom);
     }
 
     private static async Task<IResult> HandleWmsGetFeatureInfo(
@@ -292,6 +312,13 @@ internal static partial class WmsRequestHandlers
             mapY + toleranceY);
 
         var remaining = Math.Min(featureCount, 1000);
+        var renderZoom = await DeriveRenderZoomAsync(
+            context,
+            requestedExtent,
+            requestSrid,
+            imageWidth,
+            imageHeight,
+            cancellationToken).ConfigureAwait(false);
 
         var plainText = new StringBuilder();
         var jsonFeatures = new List<OgcClassicFeatureInfoFeature>();
@@ -303,6 +330,11 @@ internal static partial class WmsRequestHandlers
             if (remaining <= 0)
             {
                 break;
+            }
+
+            if (!await IsWmsLayerDrawnAtZoomAsync(context, layer, renderZoom, cancellationToken).ConfigureAwait(false))
+            {
+                continue;
             }
 
             // Per-layer source SRID — see ResolveServiceSrid for the resolution order.
