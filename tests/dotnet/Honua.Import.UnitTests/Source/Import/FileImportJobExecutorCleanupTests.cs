@@ -38,7 +38,7 @@ public sealed class FileImportJobExecutorCleanupTests
             Status = ImportStatus.Completed,
             FeaturesProcessed = 3
         }));
-        var execution = ExecuteAsync(new RecordingStorage(), importer, SixGiB, progress);
+        var execution = ExecuteAsync(new(new RecordingStorage(), importer, SixGiB) { Progress = progress });
         try
         {
             using var budget = new CancellationTokenSource(TimeSpan.FromSeconds(10));
@@ -69,7 +69,7 @@ public sealed class FileImportJobExecutorCleanupTests
         var published = new List<string>();
         PublishedReferences.Value = published;
 
-        var result = await ExecuteAsync(new RecordingStorage(), importer, SixGiB);
+        var result = await ExecuteAsync(new(new RecordingStorage(), importer, SixGiB));
 
         result.Status.Should().Be(ExecutionJobStatus.Succeeded);
         result.CompletedWithCommittedEffects.Should().BeTrue();
@@ -83,7 +83,7 @@ public sealed class FileImportJobExecutorCleanupTests
         var importer = new ScriptedImporter((_, _) => Task.FromResult(ImportResult.CreateSuccess(
             "roads", SupportedFileFormat.GeoPackage, 3, physicalTableName: "imp_roads_123", schema: "imports")));
 
-        var result = await ExecuteAsync(new RecordingStorage(), importer, SixGiB, progress: progress);
+        var result = await ExecuteAsync(new(new RecordingStorage(), importer, SixGiB) { Progress = progress });
 
         result.Status.Should().Be(ExecutionJobStatus.Succeeded);
         var terminal = progress.Last.Should().BeOfType<ImportProgress>().Subject;
@@ -103,7 +103,7 @@ public sealed class FileImportJobExecutorCleanupTests
         var importer = new ScriptedImporter((_, _) => Task.FromResult(
             ImportResult.CreateSuccess("roads", SupportedFileFormat.GeoPackage, 3, detectedSrid: 2193) with { SourceSrid = 2193, StoredSrid = 4326, Reprojected = true }));
 
-        await ExecuteAsync(new RecordingStorage(), importer, SixGiB, progress: progress);
+        await ExecuteAsync(new(new RecordingStorage(), importer, SixGiB) { Progress = progress });
 
         var receipt = JsonSerializer.SerializeToElement(
             progress.Last.Should().BeOfType<ImportProgress>().Subject,
@@ -120,7 +120,7 @@ public sealed class FileImportJobExecutorCleanupTests
         var storage = new RecordingStorage();
         var importer = new ScriptedImporter((_, _) => Task.FromResult(ImportResult.CreateSuccess("roads", SupportedFileFormat.GeoPackage, 1)));
 
-        var result = await ExecuteAsync(storage, importer, fileSize: SixGiB);
+        var result = await ExecuteAsync(new(storage, importer, SixGiB));
 
         result.Status.Should().Be(ExecutionJobStatus.Succeeded);
         storage.Upload!.SizeBytes.Should().Be(SixGiB);
@@ -137,7 +137,7 @@ public sealed class FileImportJobExecutorCleanupTests
         var importer = new ScriptedImporter((_, _) =>
             Task.FromResult(ImportResult.CreateFailure("roads", SupportedFileFormat.GeoPackage, "bad file")));
 
-        var result = await ExecuteAsync(storage, importer, fileSize: SixGiB);
+        var result = await ExecuteAsync(new(storage, importer, SixGiB));
 
         result.Status.Should().Be(ExecutionJobStatus.Failed);
         storage.Deletes.Should().ContainSingle()
@@ -156,7 +156,7 @@ public sealed class FileImportJobExecutorCleanupTests
             throw new OperationCanceledException(token);
         });
 
-        var act = () => ExecuteAsync(storage, importer, fileSize: SixGiB, cancellationToken: cancelled.Token);
+        var act = () => ExecuteAsync(new(storage, importer, SixGiB) { CancellationToken = cancelled.Token });
 
         await act.Should().ThrowAsync<OperationCanceledException>();
         storage.Deletes.Should().ContainSingle()
@@ -171,7 +171,7 @@ public sealed class FileImportJobExecutorCleanupTests
         var importer = new ScriptedImporter((_, _) =>
             Task.FromResult(ImportResult.CreateFailure("roads", SupportedFileFormat.GeoPackage, "bad file")));
 
-        await ExecuteAsync(storage, importer, fileSize: 1, cancellationToken: default, request: StagedUpload);
+        await ExecuteAsync(new(storage, importer, 1) { Request = StagedUpload });
 
         storage.Deletes.Should().ContainSingle().Which.Should().Be(("upload-copy", CancellationToken.None));
     }
@@ -187,7 +187,7 @@ public sealed class FileImportJobExecutorCleanupTests
             throw new OperationCanceledException(token);
         });
 
-        var act = () => ExecuteAsync(storage, importer, fileSize: 1, cancellationToken: cancelled.Token, request: StagedUpload);
+        var act = () => ExecuteAsync(new(storage, importer, 1) { Request = StagedUpload, CancellationToken = cancelled.Token });
 
         await act.Should().ThrowAsync<OperationCanceledException>();
         storage.Deletes.Should().BeEmpty();
@@ -201,15 +201,21 @@ public sealed class FileImportJobExecutorCleanupTests
         SourceKind = "cloud-file",
     };
 
-    private static Task<JobExecutionResult> ExecuteAsync(
-        RecordingStorage storage,
-        ScriptedImporter importer,
-        long fileSize,
-        MemoryProgress? progress = null,
-        CancellationToken cancellationToken = default,
-        ImportRequest? request = null)
+    private sealed record Execution(RecordingStorage Storage, ScriptedImporter Importer, long FileSize)
     {
-        request ??= new ImportRequest
+        public MemoryProgress? Progress { get; init; }
+
+        public CancellationToken CancellationToken { get; init; }
+
+        public ImportRequest? Request { get; init; }
+    }
+
+    private static Task<JobExecutionResult> ExecuteAsync(Execution execution)
+    {
+        var (storage, importer, fileSize) = execution;
+        var progress = execution.Progress;
+        var cancellationToken = execution.CancellationToken;
+        var request = execution.Request ?? new ImportRequest
         {
             ObjectStoreUri = "s3://bucket/layers/roads.gpkg",
             ObjectStoreETag = "\"pin\"",

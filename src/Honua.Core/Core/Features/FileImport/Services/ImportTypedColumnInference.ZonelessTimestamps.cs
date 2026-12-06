@@ -6,7 +6,7 @@ using System.Text.Json;
 
 namespace Honua.Core.Features.FileImport.Services;
 
-// A date-time written without a UTC offset, such as 2024-03-15 08:30:00, is stored as that clock time in UTC.
+// A date-time written without a UTC offset is stored as that clock time in UTC.
 // When the source meant local time, every value shifts, so the import names each such column.
 internal sealed partial class ImportTypedColumnInference
 {
