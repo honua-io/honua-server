@@ -35,7 +35,7 @@ internal sealed class ManagedBufferAggregateExecutor(
         var sourceUnits = sourceSrid is { } srid
             ? await _measurementFrame.ResolveUnitsAsync(srid, cancellationToken).ConfigureAwait(false)
             : null;
-        return Buffer(source, new BufferFrame(inputs, declaredSrid, sourceSrid, sourceUnits), cancellationToken);
+        return Buffer(source, new BufferFrame { Inputs = inputs, DeclaredSrid = declaredSrid, SourceSrid = sourceSrid, SourceUnits = sourceUnits }, cancellationToken);
     }
 
     private static List<IFeature> Buffer(
@@ -267,7 +267,16 @@ internal sealed class ManagedBufferAggregateExecutor(
         return fields;
     }
 
-    private sealed record BufferFrame(StepInputReader Inputs, int? DeclaredSrid, int? SourceSrid, CrsUnits? SourceUnits);
+    private sealed record BufferFrame
+    {
+        public required StepInputReader Inputs { get; init; }
+
+        public required int? DeclaredSrid { get; init; }
+
+        public required int? SourceSrid { get; init; }
+
+        public required CrsUnits? SourceUnits { get; init; }
+    }
 
     private readonly record struct BufferedInput(IFeature SourceFeature, NtsGeometry Geometry, string GroupKey);
 

@@ -1000,11 +1000,11 @@ internal sealed partial class PgRoutingProvider : IRoutingProvider
         // graph SRID (4326); when @in_srid = 4326 the transform is an identity no-op.
         // The vertex table name is a validated schema-qualified identifier (not a user
         // value), safe to embed. A nearest vertex beyond the snap tolerance leaves the
-        // point unlocated.
+        // point unlocated; the distance is spherical, like the KNN ordering, so both agree.
         var sql = $"""
             SELECT id,
                 ST_Distance(the_geom::geography, ST_Transform(
-                    ST_SetSRID(ST_MakePoint(@lon, @lat), @in_srid), 4326)::geography) AS snap_distance_m
+                    ST_SetSRID(ST_MakePoint(@lon, @lat), @in_srid), 4326)::geography, false) AS snap_distance_m
             FROM {dataset.VertexTable}
             ORDER BY the_geom::geography <-> ST_Transform(
                 ST_SetSRID(ST_MakePoint(@lon, @lat), @in_srid), 4326)::geography

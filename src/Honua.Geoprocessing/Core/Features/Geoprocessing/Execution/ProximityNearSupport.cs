@@ -67,11 +67,12 @@ internal static class ProximityNearSupport
         private readonly STRtree<IFeature>? _groundIndex;
         private readonly Dictionary<IFeature, long>? _groundIds;
 
-        private NearSearch(FeatureCollection nearLayer, long[] nearIds, double searchRadius, CancellationToken cancellationToken)
+        private NearSearch(FeatureCollection nearLayer, StepInputReader inputs, CancellationToken cancellationToken)
         {
+            var idField = inputs.GetOrDefault("nearIdField", string.Empty);
             _nearLayer = nearLayer;
-            _nearIds = nearIds;
-            SearchRadius = searchRadius;
+            _nearIds = ResolveIds(nearLayer, string.IsNullOrWhiteSpace(idField) ? null : idField);
+            SearchRadius = ReadSearchRadius(inputs);
             if (!IsGeographic(nearLayer))
             {
                 return;
@@ -81,7 +82,7 @@ internal static class ProximityNearSupport
             _groundIds = new Dictionary<IFeature, long>(ReferenceEqualityComparer.Instance);
             for (var i = 0; i < nearLayer.Count; i++)
             {
-                _groundIds[nearLayer[i]] = nearIds[i];
+                _groundIds[nearLayer[i]] = _nearIds[i];
             }
         }
 
@@ -90,11 +91,7 @@ internal static class ProximityNearSupport
         public bool IsOnGround => _groundIndex is not null;
 
         public static NearSearch Create(FeatureCollection nearLayer, StepInputReader inputs, CancellationToken cancellationToken)
-        {
-            var idField = inputs.GetOrDefault("nearIdField", string.Empty);
-            var nearIds = ResolveIds(nearLayer, string.IsNullOrWhiteSpace(idField) ? null : idField);
-            return new NearSearch(nearLayer, nearIds, ReadSearchRadius(inputs), cancellationToken);
-        }
+            => new(nearLayer, inputs, cancellationToken);
 
         public NearResult FindNearest(NetTopologySuite.Geometries.Geometry? inputGeometry)
         {

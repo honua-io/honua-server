@@ -40,7 +40,7 @@ public sealed class EditRingClosureTests
             3857);
 
         result.IsSuccess.Should().BeTrue();
-        new WKBReader().Read(result.Wkb!).EqualsExact(ClosedSquare).Should().BeTrue();
+        new WKBReader { IsStrict = true }.Read(result.Wkb!).EqualsExact(ClosedSquare).Should().BeTrue();
     }
 
     [UnitTest]
@@ -54,7 +54,7 @@ public sealed class EditRingClosureTests
             UnclosedPolygonWkb(UnclosedSquare), MetadataV2GeometryType.Polygon, CancellationToken.None);
 
         result.IsValid.Should().BeTrue();
-        new WKBReader().Read(result.Geometry!).EqualsExact(ClosedSquare).Should().BeTrue();
+        new WKBReader { IsStrict = true }.Read(result.Geometry!).EqualsExact(ClosedSquare).Should().BeTrue();
     }
 
     [UnitTest]
