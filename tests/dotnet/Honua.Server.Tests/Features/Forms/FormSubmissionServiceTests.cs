@@ -683,6 +683,8 @@ public sealed partial class FormSubmissionServiceTests
         public MetadataV2OwnerEditPolicy? OwnerPolicy { get; init; }
 
         public MetadataV2ObjectEditing? Editing { get; init; }
+
+        public MetadataV2FieldDomain? NameDomain { get; init; }
     }
 
     private static FormSubmissionService CreateService(
@@ -691,7 +693,7 @@ public sealed partial class FormSubmissionServiceTests
         ServiceDependencies? dependencies = null)
     {
         var targetMetadataResolver = new FormTargetMetadataResolver(
-            CreateMetadataProvider(dependencies?.OwnerPolicy, dependencies?.Editing));
+            CreateMetadataProvider(dependencies?.OwnerPolicy, dependencies?.Editing, dependencies?.NameDomain));
         return new FormSubmissionService(
             store,
             new FormPackageValidator(targetMetadataResolver, Options.Create(CreateLimitsOptions())),
@@ -720,7 +722,8 @@ public sealed partial class FormSubmissionServiceTests
 
     private static TestMetadataV2GraphProvider CreateMetadataProvider(
         MetadataV2OwnerEditPolicy? ownerPolicy = null,
-        MetadataV2ObjectEditing? editing = null)
+        MetadataV2ObjectEditing? editing = null,
+        MetadataV2FieldDomain? nameDomain = null)
     {
         var builder = new TestMetadataV2GraphBuilder()
             .AddConnection("managed", "Managed")
@@ -730,7 +733,7 @@ public sealed partial class FormSubmissionServiceTests
                 fields:
                 [
                     new MetadataV2Field { Name = "objectid", Type = MetadataV2FieldType.Integer, Nullable = false, Editable = true },
-                    new MetadataV2Field { Name = "name", Type = MetadataV2FieldType.String, Length = 255, Editable = true },
+                    new MetadataV2Field { Name = "name", Type = MetadataV2FieldType.String, Length = 255, Editable = true, Domain = nameDomain },
                     new MetadataV2Field { Name = "owner", Type = MetadataV2FieldType.String, Length = 255, Editable = true },
                     new MetadataV2Field { Name = "shape", Type = MetadataV2FieldType.Geometry, Editable = false }
                 ],

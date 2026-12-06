@@ -74,6 +74,7 @@ internal static class ProtocolEditGate
         var needsEffectiveSnapshots = target.AlwaysLoadUpdateSnapshots
             || target.Resource.AttributeRules.Count > 0
             || target.Resource.ContingentValueGroups.Count > 0
+            || target.Resource.Subtypes is not null
             || hooks.HasHooks;
 
         EffectiveEdits effective;

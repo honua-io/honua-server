@@ -1,0 +1,54 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using System.Globalization;
+using Honua.Core.Features.Metadata.Domain.V2;
+
+namespace Honua.Core.Features.Edit;
+
+// A subtype's field override replaces the field's own domain for rows of that subtype.
+public static class SubtypeDomainValidator
+{
+    // A partial update must already be merged with the stored row so the row's subtype is known.
+    public static string? Validate(MetadataV2Object resource, IReadOnlyDictionary<string, object?> attributes)
+    {
+        ArgumentNullException.ThrowIfNull(resource);
+        ArgumentNullException.ThrowIfNull(attributes);
+        if (resource.Subtypes is not { SubtypeField.Length: > 0, Subtypes.Count: > 0 } subtypes ||
+            ReadAttribute(attributes, subtypes.SubtypeField) is not { } code)
+        {
+            return null;
+        }
+
+        var subtype = subtypes.Subtypes.FirstOrDefault(candidate => ContingentValueValidator.JsonElementMatches(code, candidate.Code));
+        if (subtype is null)
+        {
+            return string.Create(
+                CultureInfo.InvariantCulture,
+                $"Field '{subtypes.SubtypeField}' value '{code}' is not a declared subtype code.");
+        }
+
+        var fields = CompiledResourceFieldIndex.For(resource).FieldsByName;
+        foreach (var (fieldName, fieldOverride) in subtype.FieldOverrides)
+        {
+            if (fieldOverride.Domain is { } domain &&
+                fields.TryGetValue(fieldName, out var field) &&
+                FeatureAttributeValidator.ValidateAgainstOverrideDomain(field, domain, ReadAttribute(attributes, fieldName)) is { } error)
+            {
+                return $"{error} Subtype '{subtype.Name}' restricts this field.";
+            }
+        }
+
+        return null;
+    }
+
+    private static object? ReadAttribute(IReadOnlyDictionary<string, object?> attributes, string name)
+    {
+        if (attributes.TryGetValue(name, out var value))
+        {
+            return value;
+        }
+
+        return attributes.FirstOrDefault(pair => string.Equals(pair.Key, name, StringComparison.OrdinalIgnoreCase)).Value;
+    }
+}

@@ -1,0 +1,120 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using System.Collections.Immutable;
+using System.Text.Json;
+using FluentAssertions;
+using Honua.Core.Features.Edit;
+using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.TestKit.Attributes;
+
+namespace Honua.Core.Tests.Features.Edit;
+
+public sealed class SubtypeDomainValidatorTests
+{
+    [UnitTheory]
+    [InlineData(1L, "X")]
+    [InlineData(2L, "Y")]
+    public void Validate_ValueInTheRowsSubtypeDomain_IsAccepted(long subtype, string material)
+        => SubtypeDomainValidator.Validate(PipeResource(), Row(subtype, material)).Should().BeNull();
+
+    [UnitTest]
+    public void Validate_ValueFromAnotherSubtypesDomain_IsRejectedNamingTheSubtype()
+    {
+        var error = SubtypeDomainValidator.Validate(PipeResource(), Row(1, "Y"));
+
+        error.Should().Be("Field 'material' value is not in the coded-value domain. Subtype 'Main' restricts this field.");
+    }
+
+    [UnitTest]
+    public void Validate_UndeclaredSubtypeCode_IsRejected()
+        => SubtypeDomainValidator.Validate(PipeResource(), Row(9, "X"))
+            .Should().Be("Field 'pipe_type' value '9' is not a declared subtype code.");
+
+    [UnitTest]
+    public void Validate_RangeOverride_RejectsAValueTheFieldItselfAllows()
+    {
+        var error = SubtypeDomainValidator.Validate(PipeResource(), Row(2, "Y", diameter: 50));
+
+        error.Should().Be("Field 'diameter' value 50 is outside the allowed range [0, 10]. Subtype 'Service' restricts this field.");
+    }
+
+    [UnitTest]
+    public void Validate_RowWithoutASubtype_IsNotChecked()
+        => SubtypeDomainValidator.Validate(PipeResource(), new Dictionary<string, object?> { ["material"] = "Z" })
+            .Should().BeNull();
+
+    [UnitTest]
+    public void ValidateSubtypeDomains_PartialUpdate_UsesTheStoredSubtype()
+    {
+        var partial = Feature.Create(7, null, ImmutableDictionary<string, object?>.Empty.Add("material", "Y"));
+        var batch = FeatureEditBatch.Create(updates: [partial]);
+
+        var rejections = FeatureEditGate.ValidateSubtypeDomains(
+            PipeResource(),
+            batch,
+            row => new Dictionary<string, object?>(Row(1, "X"), StringComparer.OrdinalIgnoreCase)
+            {
+                ["material"] = row.Feature!.Value.Attributes["material"],
+            });
+
+        rejections.Should().ContainSingle().Which.Kind.Should().Be(FeatureEditOperationKind.Update);
+    }
+
+    private static Dictionary<string, object?> Row(long subtype, string material, double? diameter = null)
+    {
+        var row = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["pipe_type"] = subtype,
+            ["material"] = material,
+        };
+        if (diameter is { } value)
+        {
+            row["diameter"] = value;
+        }
+
+        return row;
+    }
+
+    private static MetadataV2Object PipeResource() => new()
+    {
+        Metadata = new MetadataV2ObjectMetadata { Id = "pipes", Name = "pipes" },
+        SchemaFields =
+        [
+            new MetadataV2Field { Name = "pipe_type", Type = MetadataV2FieldType.BigInteger },
+            new MetadataV2Field { Name = "material", Type = MetadataV2FieldType.String },
+            new MetadataV2Field { Name = "diameter", Type = MetadataV2FieldType.Double },
+        ],
+        Subtypes = new MetadataV2Subtypes
+        {
+            SubtypeField = "pipe_type",
+            Subtypes =
+            [
+                Subtype(1, "Main", ("material", CodedValues("X"))),
+                Subtype(2, "Service", ("material", CodedValues("Y")), ("diameter", RangeOf(0, 10))),
+            ],
+        },
+    };
+
+    private static MetadataV2Subtype Subtype(int code, string name, params (string Field, MetadataV2FieldDomain Domain)[] overrides)
+        => new()
+        {
+            Code = JsonSerializer.SerializeToElement(code),
+            Name = name,
+            FieldOverrides = overrides.ToDictionary(
+                static entry => entry.Field,
+                static entry => new MetadataV2SubtypeFieldOverride { Domain = entry.Domain },
+                StringComparer.OrdinalIgnoreCase),
+        };
+
+    private static MetadataV2FieldDomain CodedValues(params string[] codes)
+        => new()
+        {
+            Type = "codedValue",
+            CodedValues = [.. codes.Select(static code => new MetadataV2CodedValue { Code = JsonSerializer.SerializeToElement(code), Name = code })],
+        };
+
+    private static MetadataV2FieldDomain RangeOf(int min, int max)
+        => new() { Type = "range", Range = [JsonSerializer.SerializeToElement(min), JsonSerializer.SerializeToElement(max)] };
+}

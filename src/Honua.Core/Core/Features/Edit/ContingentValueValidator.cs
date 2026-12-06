@@ -127,7 +127,7 @@ public static class ContingentValueValidator
         }
     }
 
-    private static bool JsonElementMatches(object? value, JsonElement element)
+    internal static bool JsonElementMatches(object? value, JsonElement element)
     {
         switch (element.ValueKind)
         {

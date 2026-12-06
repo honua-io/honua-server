@@ -69,4 +69,17 @@ internal static partial class WorkflowPackageLog
         string publicationId,
         string workflowDefinitionId,
         Exception exception);
+
+    [LoggerMessage(118512, LogLevel.Information, "Workflow schedule publication {PublicationId} was disabled because publication {SupersedingPublicationId} now schedules the same package")]
+    public static partial void SchedulePublicationSuperseded(
+        ILogger logger,
+        string publicationId,
+        string supersedingPublicationId);
+
+    [LoggerMessage(118513, LogLevel.Warning, "Workflow schedule publication {PublicationId} could not be disabled after publication {SupersedingPublicationId} scheduled the same package; both may fire until it is disabled")]
+    public static partial void SchedulePublicationSupersedeFailed(
+        ILogger logger,
+        string publicationId,
+        string supersedingPublicationId,
+        Exception exception);
 }

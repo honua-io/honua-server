@@ -375,10 +375,38 @@ internal sealed class WorkflowPackageService(
             }
         }
 
+        if (scheduleDefinition is not null && saved.Status == WorkflowPublicationStatus.Active)
+        {
+            await SupersedeEarlierSchedulesAsync(saved, cancellationToken).ConfigureAwait(false);
+        }
+
         WorkflowPackageLog.PackagePublished(logger, packageId, version, publicationId, request.Target.ToString());
 
         await EmitMetadataReleaseArtifactAsync(saved, principal, cancellationToken).ConfigureAwait(false);
         return saved;
+    }
+
+    // A package keeps one armed schedule, so a republished workflow fires once per occurrence. The new
+    // publication is already armed; a failure here leaves the earlier one running and is logged.
+    private async Task SupersedeEarlierSchedulesAsync(WorkflowPublication current, CancellationToken cancellationToken)
+    {
+        var publications = await store.ListPublicationsAsync(current.PackageId, cancellationToken).ConfigureAwait(false);
+        foreach (var earlier in publications.Where(publication =>
+                     publication.Target == WorkflowPublicationTarget.Schedule
+                     && publication.Status == WorkflowPublicationStatus.Active
+                     && !string.Equals(publication.PublicationId, current.PublicationId, StringComparison.Ordinal)))
+        {
+            try
+            {
+                await SetPublicationStatusAsync(earlier.PublicationId, WorkflowPublicationStatus.Disabled, cancellationToken)
+                    .ConfigureAwait(false);
+                WorkflowPackageLog.SchedulePublicationSuperseded(logger, earlier.PublicationId, current.PublicationId);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
+            {
+                WorkflowPackageLog.SchedulePublicationSupersedeFailed(logger, earlier.PublicationId, current.PublicationId, ex);
+            }
+        }
     }
 
     // A metadata-release failure must not fail a publication that is already saved.

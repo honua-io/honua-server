@@ -2,6 +2,9 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Concurrent;
+using System.Globalization;
+using Honua.Core.Features.Alerts.Abstractions;
+using Honua.Core.Features.Alerts.Domain;
 using Honua.Core.Features.Orchestration.Abstractions;
 using Honua.Core.Features.Orchestration.Domain;
 using Honua.Server.Features.Infrastructure;
@@ -25,7 +28,11 @@ internal sealed class WorkflowSchedulerBackgroundService(
     TimeProvider clock,
     ILogger<WorkflowSchedulerBackgroundService> logger) : BackgroundService
 {
+    // At the 30-second tick, a firing that keeps failing is given up after about five minutes.
+    internal const int MaxFiringAttempts = 10;
     private static readonly TimeSpan TickInterval = TimeSpan.FromSeconds(30);
+
+    public IOpsNoticeSink? Notices { get; init; }
     private static readonly TimeSpan ScheduleClaimRetention = TimeSpan.FromHours(24);
 
     // Compiled cron expressions, keyed by workflow id. Recomputed lazily when the
@@ -164,89 +171,10 @@ internal sealed class WorkflowSchedulerBackgroundService(
                 continue;
             }
 
-            // Winner path: create the run first so the durable cursor only moves past the
-            // occurrence when the firing has actually been materialised (or the definition
-            // is permanently invalid). A transient CreateRunAsync failure must release the
-            // claim and leave the cursor untouched so the next tick can retry the same
-            // occurrence — otherwise a one-off store outage would silently drop the run.
-            var runCreated = false;
-            var permanentFailure = false;
-            var durablePendingWritten = false;
-            try
-            {
-                var principal = OrchestrationSystemPrincipal.Create(null);
-                var metadata = new Dictionary<string, string>(StringComparer.Ordinal)
-                {
-                    ["scheduler.fire_time"] = next.Value.ToString("O", System.Globalization.CultureInfo.InvariantCulture)
-                };
-
-                await engine.CreateRunAsync(
-                    definition,
-                    WorkflowTriggerKind.Cron,
-                    principal,
-                    metadata,
-                    cancellationToken).ConfigureAwait(false);
-
-                OrchestrationLog.SchedulerTriggered(logger, definition.WorkflowId, next.Value);
-                runCreated = true;
-
-                try
-                {
-                    await definitionStore
-                        .SetPendingScheduleCursorAsync(definition.WorkflowId, next.Value, cancellationToken)
-                        .ConfigureAwait(false);
-                    durablePendingWritten = true;
-                }
-                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-                {
-                    throw;
-                }
-                // Intentional catch-all: the pending-cursor write is best-effort here; a failure
-                // just means the cursor advance is retried (or reconciled) on a later tick.
-                catch (Exception ex) when (ex is not OutOfMemoryException)
-                {
-                    OrchestrationLog.SchedulerTickFailed(logger, ex);
-                }
-            }
-            catch (WorkflowDefinitionValidationException ex)
-            {
-                OrchestrationLog.SchedulerTickFailed(logger, ex);
-                permanentFailure = true;
-
-                try
-                {
-                    await definitionStore
-                        .SetPendingScheduleCursorAsync(definition.WorkflowId, next.Value, cancellationToken)
-                        .ConfigureAwait(false);
-                    durablePendingWritten = true;
-                }
-                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-                {
-                    throw;
-                }
-                // Intentional catch-all: same best-effort pending-cursor write as the success
-                // path above; a failure here is retried on a later tick.
-                catch (Exception pendingEx) when (pendingEx is not OutOfMemoryException)
-                {
-                    OrchestrationLog.SchedulerTickFailed(logger, pendingEx);
-                }
-            }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-            {
-                await TryReleaseScheduleClaimAsync(definition.WorkflowId, next.Value).ConfigureAwait(false);
-                throw;
-            }
-            catch (Exception ex) when (ex is not OutOfMemoryException)
-            {
-                // Transient: release the claim so another tick (on this replica or a peer)
-                // can retry the occurrence. Do not advance cursors; the retry depends on
-                // them still pointing at this firing.
-                OrchestrationLog.SchedulerTickFailed(logger, ex);
-                await TryReleaseScheduleClaimAsync(definition.WorkflowId, next.Value).ConfigureAwait(false);
-                continue;
-            }
-
-            if (!runCreated && !permanentFailure)
+            var durablePendingWritten = await FireClaimedOccurrenceAsync(
+                new ClaimedFiring(definition, cached, next.Value),
+                cancellationToken).ConfigureAwait(false);
+            if (durablePendingWritten is null)
             {
                 continue;
             }
@@ -257,8 +185,9 @@ internal sealed class WorkflowSchedulerBackgroundService(
             // occurrence to replay after the claim TTL expires.
             var advanced = cached with
             {
-                LastFireAt = durablePendingWritten ? next : cached.LastFireAt,
-                PendingCursorAt = next
+                LastFireAt = durablePendingWritten.Value ? next : cached.LastFireAt,
+                PendingCursorAt = next,
+                FailedAttempts = 0
             };
             _compiled[definition.WorkflowId] = advanced;
 
@@ -280,6 +209,134 @@ internal sealed class WorkflowSchedulerBackgroundService(
             {
                 OrchestrationLog.SchedulerTickFailed(logger, ex);
             }
+        }
+    }
+
+    // Winner path: create the run first so the durable cursor only moves past the occurrence when the
+    // firing has been materialised or refused. A refusal (the definition or its author can no longer
+    // run) is permanent and leaves a Failed run and an ops notice. Any other failure releases the claim
+    // and leaves the cursor so the next tick retries the same occurrence, until MaxFiringAttempts turns it
+    // into a refusal. Returns null when the occurrence is left for a retry; otherwise whether the
+    // pending durable cursor was written.
+    private async Task<bool?> FireClaimedOccurrenceAsync(ClaimedFiring firing, CancellationToken cancellationToken)
+    {
+        var (definition, _, fireTime) = firing;
+        try
+        {
+            await engine.CreateRunAsync(
+                definition,
+                WorkflowTriggerKind.Cron,
+                OrchestrationSystemPrincipal.Create(null),
+                FiringMetadata(fireTime),
+                cancellationToken).ConfigureAwait(false);
+            OrchestrationLog.SchedulerTriggered(logger, definition.WorkflowId, fireTime);
+        }
+        catch (WorkflowDefinitionValidationException ex)
+        {
+            await RecordRefusalAsync(firing, ex.Message, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            await TryReleaseScheduleClaimAsync(definition.WorkflowId, fireTime).ConfigureAwait(false);
+            throw;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            if (await ReleaseForRetryAsync(firing, ex).ConfigureAwait(false))
+            {
+                return null;
+            }
+
+            var reason = string.Create(
+                CultureInfo.InvariantCulture,
+                $"The scheduled firing could not start after {MaxFiringAttempts} attempts; the server log for workflow '{definition.WorkflowId}' has each failure.");
+            await RecordRefusalAsync(firing, reason, cancellationToken).ConfigureAwait(false);
+        }
+
+        return await TryWritePendingCursorAsync(definition.WorkflowId, fireTime, cancellationToken).ConfigureAwait(false);
+    }
+
+    // Returns false once the occurrence has used up its attempts.
+    private async Task<bool> ReleaseForRetryAsync(ClaimedFiring firing, Exception failure)
+    {
+        var (definition, cached, fireTime) = firing;
+        var attempts = cached.FailedAttempts + 1;
+        OrchestrationLog.SchedulerFiringFailed(logger, definition.WorkflowId, fireTime, attempts, failure);
+        if (attempts >= MaxFiringAttempts)
+        {
+            return false;
+        }
+
+        _compiled[definition.WorkflowId] = cached with { FailedAttempts = attempts };
+        await TryReleaseScheduleClaimAsync(definition.WorkflowId, fireTime).ConfigureAwait(false);
+        return true;
+    }
+
+    private async Task RecordRefusalAsync(ClaimedFiring firing, string reason, CancellationToken cancellationToken)
+    {
+        var (definition, _, fireTime) = firing;
+        OrchestrationLog.SchedulerFiringRefused(logger, definition.WorkflowId, fireTime, reason);
+        try
+        {
+            await engine.RecordRefusedFiringAsync(
+                definition,
+                new RefusedFiring(WorkflowTriggerKind.Cron, reason, FiringMetadata(fireTime)),
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
+        {
+            OrchestrationLog.SchedulerTickFailed(logger, ex);
+        }
+
+        if (Notices is not null)
+        {
+            await Notices.RaiseAsync(RefusedFiringNotice(definition, fireTime, reason), cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    internal static OpsNotice RefusedFiringNotice(WorkflowDefinition definition, DateTimeOffset fireTime, string reason)
+    {
+        var firedAt = fireTime.ToString("O", CultureInfo.InvariantCulture);
+        return new OpsNotice
+        {
+            Source = "workflow-schedule",
+            Severity = AlertSeverity.Warning,
+            Title = $"Scheduled workflow '{definition.Name}' did not run",
+            Body = $"The firing of '{definition.Name}' due at {firedAt} was refused: {reason}",
+            WhatToDo = "Open the workflow's failed run for the reason. If its author lost access or left, republish the workflow as someone who holds the roles it needs; later firings are refused the same way until then.",
+            DedupeIdentifier = $"{definition.WorkflowId}:{firedAt}",
+            Attributes = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["workflowId"] = definition.WorkflowId,
+                ["fireTime"] = firedAt,
+            },
+        };
+    }
+
+    private static Dictionary<string, string> FiringMetadata(DateTimeOffset fireTime)
+        => new(StringComparer.Ordinal)
+        {
+            ["scheduler.fire_time"] = fireTime.ToString("O", CultureInfo.InvariantCulture)
+        };
+
+    // Best effort: a failed write leaves the cursor advance to be retried or reconciled on a later tick.
+    private async Task<bool> TryWritePendingCursorAsync(string workflowId, DateTimeOffset fireTime, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await definitionStore
+                .SetPendingScheduleCursorAsync(workflowId, fireTime, cancellationToken)
+                .ConfigureAwait(false);
+            return true;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            OrchestrationLog.SchedulerTickFailed(logger, ex);
+            return false;
         }
     }
 
@@ -374,5 +431,13 @@ internal sealed class WorkflowSchedulerBackgroundService(
         TimeZoneInfo? TimeZone,
         DateTimeOffset? LastFireAt,
         bool InvalidLogged,
-        DateTimeOffset? PendingCursorAt);
+        DateTimeOffset? PendingCursorAt)
+    {
+        public int FailedAttempts { get; init; }
+    }
+
+    private readonly record struct ClaimedFiring(
+        WorkflowDefinition Definition,
+        CachedCron Cached,
+        DateTimeOffset FireTime);
 }
