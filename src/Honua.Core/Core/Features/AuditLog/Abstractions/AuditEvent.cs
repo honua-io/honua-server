@@ -44,9 +44,6 @@ public sealed record AuditEvent
 
     public string Details { get; init; } = string.Empty;
 
-    /// <summary>
-    /// Adds a non-blank string detail to a structured audit payload.
-    /// </summary>
     public static void AddDetailIfPresent(JsonObject details, string key, string? value)
     {
         if (!string.IsNullOrWhiteSpace(value))
