@@ -7,6 +7,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using FluentAssertions;
+using Honua.TestKit;
 using Xunit;
 using Xunit.Abstractions;
 
@@ -49,10 +50,14 @@ public sealed class CandidatePackageCoverageAotCertificationTests(ITestOutputHel
         var failures = new List<string>();
 
         await RecordAsync(failures, "geoparquet-import-and-export", () => ImportThenExportGeoParquetAsync(api, server));
+        await RecordAsync(failures, "geoparquet-v2-native-import", () => ImportGeoParquet2NativeAndRefuseGeographyAsync(api));
         await RecordAsync(failures, "geoprocessing-geojson-output", () => ConvertPointToGeoJsonAsync(api));
         await RecordAsync(failures, "workflow-geometry-binding", () => RunWiredWorkflowAsync(api, server));
         await RecordAsync(failures, "planar-measures-projected", () => MeasurePlanarAsync(api, PlanarExpectation.ProjectedMeters));
+        await RecordAsync(failures, "planar-measures-utm", () => MeasurePlanarAsync(api, PlanarExpectation.UtmMeters));
         await RecordAsync(failures, "planar-measures-geographic", () => MeasurePlanarAsync(api, PlanarExpectation.GeographicDegrees));
+        await RecordAsync(failures, "geodesic-measures-exact", () => MeasureGeodesicExactAsync(api));
+        await RecordAsync(failures, "geometry-server-exact", () => AssertGeometryServerMeasuresAsync(api));
         await RecordAsync(failures, "centroid-exact", () => AssertRectangleCentroidAsync(api));
         await RecordAsync(failures, "reprojection-exact", () => AssertWebMercatorProjectionAsync(api));
 
@@ -208,6 +213,101 @@ public sealed class CandidatePackageCoverageAotCertificationTests(ITestOutputHel
         var (x, y) = PointCoordinates(projected);
         x.Should().BeApproximately(WebMercatorXAtTenDegreesEast, ProjectedToleranceMeters, "10 degrees east in EPSG:3857: {0}", projected);
         y.Should().BeApproximately(WebMercatorYAtTwentyDegreesNorth, ProjectedToleranceMeters, "20 degrees north in EPSG:3857: {0}", projected);
+    }
+
+    private static async Task ImportGeoParquet2NativeAndRefuseGeographyAsync(AdminApi api)
+    {
+        await ImportGeoParquet2NativeAsync(api, "aot_gp2_geo", new()
+        {
+            IncludeGeoMetadata = true,
+            ParquetCrs = "EPSG:3857",
+            X = -14000d,
+            Y = 6711000d
+        });
+        await ImportGeoParquet2NativeAsync(api, "aot_gp2_native", new()
+        {
+            IncludeGeoMetadata = false,
+            ParquetCrs = "EPSG:3857",
+            X = -14000d,
+            Y = 6711000d
+        });
+        await RefuseGeoParquet2GeographyAsync(api);
+    }
+
+    private static async Task ImportGeoParquet2NativeAsync(
+        AdminApi api,
+        string tableName,
+        GeoParquetTestFactory.GeoParquet2Options options)
+    {
+        await using var stream = await GeoParquetTestFactory.CreateGeoParquet2StreamAsync(options);
+        using var upload = new MultipartFormDataContent();
+        using var file = new ByteArrayContent(stream.ToArray());
+        using var table = new StringContent(tableName);
+        using var targetSrid = new StringContent("3857");
+        using var overwrite = new StringContent("Replace");
+        file.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
+        upload.Add(file, "File", "aot-v2.parquet");
+        upload.Add(table, "TableName");
+        upload.Add(targetSrid, "TargetSrid");
+        upload.Add(overwrite, "LoadMode");
+
+        var body = await api.PostAsync("/api/v1/admin/import/upload", upload, HttpStatusCode.OK);
+        var result = JsonNode.Parse(body)!;
+        result["success"]!.GetValue<bool>().Should().BeTrue(body);
+        result["featureCount"]!.GetValue<int>().Should().Be(1, body);
+    }
+
+    private static async Task RefuseGeoParquet2GeographyAsync(AdminApi api)
+    {
+        await using var geogStream = await GeoParquetTestFactory.CreateGeoParquet2StreamAsync(new()
+        {
+            IsGeography = true,
+            GeographyAlgorithm = 4,
+            IncludeGeoMetadata = false
+        });
+        using var geogUpload = new MultipartFormDataContent();
+        using var geogFile = new ByteArrayContent(geogStream.ToArray());
+        using var geogTable = new StringContent("aot_gp2_geog");
+        using var geogSrid = new StringContent("4326");
+        geogFile.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
+        geogUpload.Add(geogFile, "File", "aot-v2-geog.parquet");
+        geogUpload.Add(geogTable, "TableName");
+        geogUpload.Add(geogSrid, "TargetSrid");
+
+        var refused = await api.PostAsync("/api/v1/admin/import/upload", geogUpload, HttpStatusCode.UnprocessableEntity);
+        refused.Should().Contain("karney").And.Contain("planar");
+    }
+
+    private static async Task MeasureGeodesicExactAsync(AdminApi api)
+    {
+        var length = await ExecuteProcessAsync(
+            api,
+            "geometry.length",
+            new JsonObject { ["wkb"] = LineWkbBase64, ["srid"] = "4326", ["geodesic"] = "true" });
+        MeasuredValue(length).Should().BeApproximately(WebMercatorXAtTenDegreesEast, 50d, "10 degrees along the equator is ~1,113.195 km: {0}", length);
+        MeasuredUnit(length).Should().Be("meters");
+    }
+
+    private static async Task AssertGeometryServerMeasuresAsync(AdminApi api)
+    {
+        const string LengthsBody = """{"polylines":[{"paths":[[[0,0],[3,4]]]}],"sr":"3857","lengthUnit":"esriMeters"}""";
+        using var lengthsContent = new StringContent(LengthsBody, Encoding.UTF8, "application/json");
+        var lengthsResponse = await api.PostAsync(
+            "/rest/services/Utilities/Geometry/GeometryServer/lengths",
+            lengthsContent,
+            HttpStatusCode.OK);
+        var lengths = JsonNode.Parse(lengthsResponse)!["lengths"]!.AsArray();
+        lengths[0]!.GetValue<double>().Should().BeApproximately(5d, 1e-6, lengthsResponse);
+
+        const string AreasBody = """{"polygons":[{"rings":[[[0,0],[0,10],[10,10],[10,0],[0,0]]]}],"sr":"3857","lengthUnit":"esriMeters","areaUnit":"esriSquareMeters"}""";
+        using var areasContent = new StringContent(AreasBody, Encoding.UTF8, "application/json");
+        var areasResponse = await api.PostAsync(
+            "/rest/services/Utilities/Geometry/GeometryServer/areasAndLengths",
+            areasContent,
+            HttpStatusCode.OK);
+        var areasNode = JsonNode.Parse(areasResponse)!;
+        areasNode["areas"]![0]!.GetValue<double>().Should().BeApproximately(100d, 1e-6, areasResponse);
+        areasNode["lengths"]![0]!.GetValue<double>().Should().BeApproximately(40d, 1e-6, areasResponse);
     }
 
     private static (double X, double Y) PointCoordinates(JsonNode results)
@@ -384,6 +484,8 @@ public sealed class CandidatePackageCoverageAotCertificationTests(ITestOutputHel
     private sealed record PlanarExpectation(string Srid, string LengthUnit, string AreaUnit)
     {
         public static PlanarExpectation ProjectedMeters { get; } = new("3857", "meters", "square-meters");
+
+        public static PlanarExpectation UtmMeters { get; } = new("32633", "meters", "square-meters");
 
         public static PlanarExpectation GeographicDegrees { get; } = new("4326", "input-crs-units", "input-crs-units-squared");
     }

@@ -47,7 +47,8 @@ internal static class GeoParquetReader
 
         stream.Position = 0;
         using var reader = await CreateReaderAsync(stream, cancellationToken);
-        var geoMeta = ParseGeoMetadata(reader.CustomMetadata);
+        var nativeColumns = ParquetGeospatialSchemaReader.Read(stream);
+        var geoMeta = ParseGeoMetadata(reader.CustomMetadata, nativeColumns);
         ThrowIfUnsupported(geoMeta);
         var primaryColumn = geoMeta.PrimaryColumn;
         var wkbReader = new WKBReader();
@@ -191,7 +192,8 @@ internal static class GeoParquetReader
 
         stream.Position = 0;
         using var reader = await CreateReaderAsync(stream, cancellationToken);
-        var geoMeta = ParseGeoMetadata(reader.CustomMetadata);
+        var nativeColumns = ParquetGeospatialSchemaReader.Read(stream);
+        var geoMeta = ParseGeoMetadata(reader.CustomMetadata, nativeColumns);
         var isWkbEncoding = string.Equals(geoMeta.Encoding, "WKB", StringComparison.Ordinal);
 
         var warnings = new List<string>();
@@ -222,7 +224,7 @@ internal static class GeoParquetReader
 
         if (!geoMeta.IsPlanar)
         {
-            warnings.Add(UnsupportedEdgesMessage);
+            warnings.Add(FormatUnsupportedEdgesMessage(geoMeta.EdgeAlgorithm));
         }
 
         var schema = reader.Schema;
@@ -293,13 +295,16 @@ internal static class GeoParquetReader
         }
     }
 
-    private static GeoParquetMetadata ParseGeoMetadata(Dictionary<string, string>? customMetadata)
+    private static GeoParquetMetadata ParseGeoMetadata(
+        Dictionary<string, string>? customMetadata,
+        IReadOnlyList<ParquetGeospatialColumn> nativeColumns)
     {
         if (customMetadata == null || !customMetadata.TryGetValue("geo", out var geoJson))
         {
-            throw new InvalidDataException(
-                "GeoParquet file is missing required 'geo' metadata key. A file that carries only native Parquet GEOMETRY or "
-                + "GEOGRAPHY columns (GeoParquet 2.0 without metadata) is not supported yet; write it as GeoParquet 1.1 and import again.");
+            return nativeColumns.Count > 0
+                ? BuildNativeOnlyMetadata(nativeColumns, customMetadata)
+                : throw new InvalidDataException(
+                    "GeoParquet file is missing required 'geo' metadata key and contains no native Parquet GEOMETRY or GEOGRAPHY columns.");
         }
 
         if (Encoding.UTF8.GetByteCount(geoJson) > 1048576)
@@ -307,44 +312,73 @@ internal static class GeoParquetReader
             throw new InvalidDataException("GeoParquet 'geo' metadata exceeds the supported byte budget.");
         }
 
-        JsonDocument doc;
+        using var doc = ParseGeoJsonDocument(geoJson);
         try
         {
-            doc = JsonDocument.Parse(geoJson, new JsonDocumentOptions { MaxDepth = 32 });
+            return ParseGeoDocument(doc, customMetadata, nativeColumns);
+        }
+        catch (InvalidOperationException ex)
+        {
+            throw new InvalidDataException(
+                "GeoParquet 'geo' metadata has unexpected structure (wrong JSON value types).", ex);
+        }
+    }
+
+    private static JsonDocument ParseGeoJsonDocument(string geoJson)
+    {
+        try
+        {
+            return JsonDocument.Parse(geoJson, new JsonDocumentOptions { MaxDepth = 32 });
         }
         catch (JsonException ex)
         {
             throw new InvalidDataException("GeoParquet file contains malformed 'geo' metadata JSON.", ex);
         }
-
-        using (doc)
-        {
-            try
-            {
-                return ParseGeoDocument(doc);
-            }
-            catch (InvalidOperationException ex)
-            {
-                throw new InvalidDataException(
-                    "GeoParquet 'geo' metadata has unexpected structure (wrong JSON value types).", ex);
-            }
-        }
     }
 
-    private static GeoParquetMetadata ParseGeoDocument(JsonDocument doc)
+    private static GeoParquetMetadata BuildNativeOnlyMetadata(
+        IReadOnlyList<ParquetGeospatialColumn> nativeColumns,
+        Dictionary<string, string>? customMetadata)
+    {
+        var primary = nativeColumns[0];
+        if (primary.PhysicalType != ParquetGeospatialSchemaReader.ByteArrayPhysicalType)
+        {
+            throw new InvalidDataException(
+                $"Parquet geospatial column '{primary.Name}' must use BYTE_ARRAY (WKB) physical storage.");
+        }
+
+        var names = new HashSet<string>(nativeColumns.Select(static column => column.Name), StringComparer.Ordinal);
+        var resolvedCrs = GeoParquetCrsResolver.ResolveParquetCrs(primary.Crs, customMetadata);
+        var isPlanar = primary.Kind == ParquetGeospatialKind.Geometry;
+        var edgeAlgorithm = primary.Kind == ParquetGeospatialKind.Geography
+            ? primary.EdgeAlgorithm ?? "spherical"
+            : "planar";
+        return new GeoParquetMetadata
+        {
+            PrimaryColumn = primary.Name,
+            Encoding = "WKB",
+            Srid = resolvedCrs.Srid,
+            GeometryColumnCount = names.Count,
+            GeometryColumnNames = names,
+            Crs84Implied = resolvedCrs.Crs84Implied,
+            IsPlanar = isPlanar,
+            CoordinateEpoch = null,
+            EdgeAlgorithm = edgeAlgorithm
+        };
+    }
+
+    private static GeoParquetMetadata ParseGeoDocument(
+        JsonDocument doc,
+        Dictionary<string, string> customMetadata,
+        IReadOnlyList<ParquetGeospatialColumn> nativeColumns)
     {
         var root = doc.RootElement;
         ValidateUniqueMetadataProperties(root, ["version", "primary_column", "columns"]);
         var version = RequiredString(root, "version");
-        if (version.StartsWith("2.", StringComparison.Ordinal))
+        var isVersion2 = version == "2.0.0";
+        if (!isVersion2 && version is not ("1.0.0" or "1.1.0"))
         {
-            throw new NotSupportedException(
-                "GeoParquet 2.0 files are not supported yet; write the file as GeoParquet 1.1 (WKB geometry with 'geo' metadata) and import again.");
-        }
-
-        if (version is not ("1.0.0" or "1.1.0"))
-        {
-            throw new NotSupportedException("GeoParquet metadata version is not supported; expected 1.0.0 or 1.1.0.");
+            throw new NotSupportedException("GeoParquet metadata version is not supported; expected 1.0.0, 1.1.0, or 2.0.0.");
         }
 
         var primaryColumn = RequiredString(root, "primary_column");
@@ -355,11 +389,13 @@ internal static class GeoParquetReader
 
         ValidateUniqueMetadataProperties(columns);
 
+        var nativeByName = nativeColumns.ToDictionary(static column => column.Name, StringComparer.Ordinal);
         string? encoding = null;
         int? srid = null;
         var geometryColumnNames = new HashSet<string>(StringComparer.Ordinal);
         var crs84Implied = false;
         var isPlanar = true;
+        string? edgeAlgorithm = null;
         double? coordinateEpoch = null;
         foreach (var column in columns.EnumerateObject())
         {
@@ -370,36 +406,28 @@ internal static class GeoParquetReader
 
             ValidateUniqueMetadataProperties(column.Value,
                 ["encoding", "geometry_types", "crs", "edges", "orientation", "bbox", "epoch", "covering"]);
-            var columnEncoding = RequiredString(column.Value, "encoding");
-            if (columnEncoding is not ("WKB" or "point" or "linestring" or "polygon" or "multipoint" or "multilinestring" or "multipolygon") ||
-                (version == "1.0.0" && columnEncoding != "WKB"))
-            {
-                throw new InvalidDataException("GeoParquet geometry encoding is invalid for the declared version.");
-            }
-
+            var columnEncoding = isVersion2
+                ? ReadVersion2Encoding(column.Value)
+                : ReadVersion1Encoding(column.Value, version);
             ValidateGeometryTypes(column.Value);
-            var edges = column.Value.TryGetProperty("edges"u8, out _) ? RequiredString(column.Value, "edges") : "planar";
-            if (edges is not ("planar" or "spherical"))
+            var edges = isVersion2
+                ? ReadVersion2Edges(column.Value)
+                : ReadVersion1Edges(column.Value);
+            var columnEpoch = ReadAndValidateEpoch(column.Value);
+            ParquetGeospatialColumn? nativeColumn = null;
+            if (isVersion2)
             {
-                throw new InvalidDataException("GeoParquet 'edges' must be 'planar' or 'spherical'.");
-            }
-
-            double? columnEpoch = null;
-            if (column.Value.TryGetProperty("epoch"u8, out var epoch))
-            {
-                if (epoch.ValueKind != JsonValueKind.Number || !epoch.TryGetDouble(out var value) || !double.IsFinite(value))
-                {
-                    throw new InvalidDataException("GeoParquet coordinate epoch must be a finite decimal-year number.");
-                }
-                columnEpoch = value;
+                nativeColumn = RequireNativeGeospatialColumn(column.Name, nativeByName);
             }
 
             if (column.Name == primaryColumn)
             {
                 coordinateEpoch = columnEpoch;
                 encoding = columnEncoding;
-                isPlanar = edges == "planar";
-                srid = ExtractSrid(column.Value, out crs84Implied);
+                (isPlanar, edgeAlgorithm) = ResolvePrimaryEdges(column.Name, edges, nativeColumn);
+                var resolvedCrs = ResolvePrimaryCrs(column.Value, nativeColumn, customMetadata);
+                srid = resolvedCrs.Srid;
+                crs84Implied = resolvedCrs.Crs84Implied;
             }
         }
 
@@ -408,8 +436,164 @@ internal static class GeoParquetReader
             throw new InvalidDataException("GeoParquet primary_column must exactly match an entry in columns.");
         }
 
-        return new GeoParquetMetadata(primaryColumn, encoding, srid, geometryColumnNames.Count,
-            geometryColumnNames, crs84Implied, isPlanar, coordinateEpoch);
+        foreach (var native in nativeColumns)
+        {
+            geometryColumnNames.Add(native.Name);
+        }
+
+        return new GeoParquetMetadata
+        {
+            PrimaryColumn = primaryColumn,
+            Encoding = encoding,
+            Srid = srid,
+            GeometryColumnCount = geometryColumnNames.Count,
+            GeometryColumnNames = geometryColumnNames,
+            Crs84Implied = crs84Implied,
+            IsPlanar = isPlanar,
+            CoordinateEpoch = coordinateEpoch,
+            EdgeAlgorithm = edgeAlgorithm
+        };
+    }
+
+    private static string ReadVersion2Encoding(JsonElement column)
+    {
+        if (!column.TryGetProperty("encoding"u8, out _))
+        {
+            return "WKB";
+        }
+
+        var columnEncoding = RequiredString(column, "encoding");
+        if (columnEncoding != "WKB")
+        {
+            throw new InvalidDataException(
+                "GeoParquet 2.0 supports only WKB geometry encoding; GeoArrow native encodings were removed in 2.0.");
+        }
+
+        return columnEncoding;
+    }
+
+    private static string ReadVersion1Encoding(JsonElement column, string version)
+    {
+        var columnEncoding = RequiredString(column, "encoding");
+        if (columnEncoding is not ("WKB" or "point" or "linestring" or "polygon" or "multipoint" or "multilinestring" or "multipolygon") ||
+            (version == "1.0.0" && columnEncoding != "WKB"))
+        {
+            throw new InvalidDataException("GeoParquet geometry encoding is invalid for the declared version.");
+        }
+
+        return columnEncoding;
+    }
+
+    private static string? ReadVersion2Edges(JsonElement column)
+    {
+        if (!column.TryGetProperty("edges"u8, out _))
+        {
+            return null;
+        }
+
+        var edges = RequiredString(column, "edges");
+        if (edges is not ("planar" or "spherical" or "vincenty" or "thomas" or "andoyer" or "karney"))
+        {
+            throw new InvalidDataException(
+                "GeoParquet 2.0 'edges' must be 'planar', 'spherical', 'vincenty', 'thomas', 'andoyer', or 'karney'.");
+        }
+
+        return edges;
+    }
+
+    private static string? ReadVersion1Edges(JsonElement column)
+    {
+        if (!column.TryGetProperty("edges"u8, out _))
+        {
+            return null;
+        }
+
+        var edges = RequiredString(column, "edges");
+        if (edges is not ("planar" or "spherical"))
+        {
+            throw new InvalidDataException("GeoParquet 'edges' must be 'planar' or 'spherical'.");
+        }
+
+        return edges;
+    }
+
+    private static double? ReadAndValidateEpoch(JsonElement column)
+    {
+        if (!column.TryGetProperty("epoch"u8, out var epoch))
+        {
+            return null;
+        }
+
+        if (epoch.ValueKind != JsonValueKind.Number || !epoch.TryGetDouble(out var value) || !double.IsFinite(value))
+        {
+            throw new InvalidDataException("GeoParquet coordinate epoch must be a finite decimal-year number.");
+        }
+
+        return value;
+    }
+
+    private static ParquetGeospatialColumn RequireNativeGeospatialColumn(
+        string columnName,
+        Dictionary<string, ParquetGeospatialColumn> nativeByName)
+    {
+        if (!nativeByName.TryGetValue(columnName, out var nativeColumn))
+        {
+            throw new InvalidDataException(
+                $"GeoParquet 2.0 geometry column '{columnName}' must use the native Parquet GEOMETRY or GEOGRAPHY logical type.");
+        }
+
+        if (nativeColumn.PhysicalType != ParquetGeospatialSchemaReader.ByteArrayPhysicalType)
+        {
+            throw new InvalidDataException(
+                $"GeoParquet 2.0 geometry column '{columnName}' must use BYTE_ARRAY (WKB) physical storage.");
+        }
+
+        return nativeColumn;
+    }
+
+    private static (bool IsPlanar, string EdgeAlgorithm) ResolvePrimaryEdges(
+        string columnName,
+        string? metadataEdges,
+        ParquetGeospatialColumn? nativeColumn)
+    {
+        if (nativeColumn?.Kind == ParquetGeospatialKind.Geography)
+        {
+            if (metadataEdges == "planar")
+            {
+                throw new InvalidDataException(
+                    $"GeoParquet 2.0 column '{columnName}' uses Parquet GEOGRAPHY logical type, which conflicts with planar edges metadata.");
+            }
+
+            return (false, nativeColumn.EdgeAlgorithm ?? metadataEdges ?? "spherical");
+        }
+
+        var effectiveEdges = metadataEdges ?? "planar";
+        return (effectiveEdges == "planar", effectiveEdges);
+    }
+
+    private static ResolvedGeoParquetCrs ResolvePrimaryCrs(
+        JsonElement column,
+        ParquetGeospatialColumn? nativeColumn,
+        Dictionary<string, string> customMetadata)
+    {
+        if (nativeColumn is null)
+        {
+            var legacySrid = ExtractSrid(column, out var legacyImplied);
+            return new ResolvedGeoParquetCrs { Srid = legacySrid, Crs84Implied = legacyImplied };
+        }
+
+        var parquetCrs = GeoParquetCrsResolver.ResolveParquetCrs(nativeColumn.Crs, customMetadata);
+        if (column.TryGetProperty("crs"u8, out var geoCrs))
+        {
+            int? geoSrid = geoCrs.ValueKind == JsonValueKind.Null ? null : GeoParquetCrsResolver.Resolve(geoCrs);
+            if (geoSrid != parquetCrs.Srid)
+            {
+                throw new InvalidDataException(
+                    "GeoParquet 2.0 column 'crs' metadata conflicts with the Parquet logical type 'crs' property.");
+            }
+        }
+
+        return parquetCrs;
     }
 
     private static void ValidateUniqueMetadataProperties(JsonElement element, string[]? knownProperties = null)
@@ -468,8 +652,13 @@ internal static class GeoParquetReader
 
     private static string? GetUnsupportedReason(GeoParquetMetadata metadata) =>
         metadata.Encoding != "WKB" ? UnsupportedEncodingMessage :
-        !metadata.IsPlanar ? UnsupportedEdgesMessage :
+        !metadata.IsPlanar ? FormatUnsupportedEdgesMessage(metadata.EdgeAlgorithm) :
         metadata.GeometryColumnCount > 1 ? UnsupportedMultipleGeometryMessage : null;
+
+    private static string FormatUnsupportedEdgesMessage(string? algorithm) =>
+        string.IsNullOrEmpty(algorithm) || string.Equals(algorithm, "spherical", StringComparison.Ordinal)
+            ? UnsupportedEdgesMessage
+            : $"GeoParquet '{algorithm}' edges are not supported; this importer preserves planar edges only.";
 
     private static void ThrowIfUnsupported(GeoParquetMetadata metadata)
     {
@@ -501,13 +690,16 @@ internal static class GeoParquetReader
         return GeoParquetCrsResolver.Resolve(crs);
     }
 
-    private sealed record GeoParquetMetadata(
-        string PrimaryColumn,
-        string Encoding,
-        int? Srid,
-        int GeometryColumnCount,
-        HashSet<string> GeometryColumnNames,
-        bool Crs84Implied,
-        bool IsPlanar,
-        double? CoordinateEpoch);
+    private sealed record GeoParquetMetadata
+    {
+        public required string PrimaryColumn { get; init; }
+        public required string Encoding { get; init; }
+        public int? Srid { get; init; }
+        public int GeometryColumnCount { get; init; }
+        public required HashSet<string> GeometryColumnNames { get; init; }
+        public bool Crs84Implied { get; init; }
+        public bool IsPlanar { get; init; }
+        public double? CoordinateEpoch { get; init; }
+        public string? EdgeAlgorithm { get; init; }
+    }
 }
