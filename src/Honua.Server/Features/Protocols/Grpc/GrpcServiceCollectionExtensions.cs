@@ -14,7 +14,11 @@ namespace Honua.Server.Features.Protocols.Grpc;
 
 internal sealed class GrpcOptions
 {
+    internal const int DefaultMessageSize = 16 * 1024 * 1024;
+
     public int StreamBatchSize { get; set; } = 1000;
+
+    public int MaxSendMessageSize { get; set; } = DefaultMessageSize;
 }
 
 internal static class GrpcServiceCollectionExtensions
@@ -27,11 +31,10 @@ internal static class GrpcServiceCollectionExtensions
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(configuration);
 
-        const int defaultMessageSize = 16 * 1024 * 1024;
         var maxReceiveMessageSize = configuration.GetValue<int?>("Grpc:MaxReceiveMessageSize")
-            ?? defaultMessageSize;
+            ?? GrpcOptions.DefaultMessageSize;
         var maxSendMessageSize = configuration.GetValue<int?>("Grpc:MaxSendMessageSize")
-            ?? defaultMessageSize;
+            ?? GrpcOptions.DefaultMessageSize;
         var responseCompressionAlgorithm = configuration.GetValue<string>("Grpc:ResponseCompressionAlgorithm");
         if (string.IsNullOrWhiteSpace(responseCompressionAlgorithm))
         {
@@ -55,6 +58,7 @@ internal static class GrpcServiceCollectionExtensions
         services.Configure<GrpcOptions>(options =>
         {
             options.StreamBatchSize = configuration.GetValue<int?>("Grpc:StreamBatchSize") ?? 1000;
+            options.MaxSendMessageSize = maxSendMessageSize;
         });
 
         services.TryAddSingleton<GrpcExceptionInterceptor>();

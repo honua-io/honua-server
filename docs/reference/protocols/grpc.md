@@ -160,7 +160,8 @@ with a download can reappear on the next refresh, so these operations should
 be idempotent.
 
 The default page size is 100 and the maximum is 500. Data Protection binds
-tokens to the layer, metadata revision, tenant, and caller. Page tokens
+tokens to the layer, its visible fields and output spatial reference, the
+tenant, and the caller, so catalog changes elsewhere leave them valid. Page tokens
 expire after 24 hours and checkpoints after 90 days. An invalid or expired
 page token returns `INVALID_ARGUMENT`. A rejected checkpoint returns
 `FAILED_PRECONDITION`; discard it and initialize a new local replica.

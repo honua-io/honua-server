@@ -35,6 +35,24 @@ public sealed partial class GrpcIntegrationTests
         }
     }
 
+    [IntegrationTest]
+    [Operation(Operations.Query)]
+    [Endpoint("POST /geospatial.v1.FeatureService/DownloadReplicaPage")]
+    [InterfaceOperation(TestProtocols.Grpc, "geospatial.v1.FeatureService/DownloadReplicaPage")]
+    public async Task DownloadReplicaPage_AfterUnrelatedCatalogRevision_AcceptsCheckpoint()
+    {
+        var (checkpoint, _) = await ReadInitialReplicaAsync();
+        _fixture.MutateV2Graph(graph => graph);
+
+        var request = ReplicaRequest();
+        request.Checkpoint = checkpoint;
+        var page = await _client.DownloadReplicaPageAsync(request, _headers);
+
+        page.Upserts.Should().BeEmpty();
+        page.DeletedObjectIds.Should().BeEmpty();
+        page.HasCheckpoint.Should().BeTrue();
+    }
+
     private async Task<(string Checkpoint, long FirstObjectId)> ReadInitialReplicaAsync()
     {
         var request = ReplicaRequest();
