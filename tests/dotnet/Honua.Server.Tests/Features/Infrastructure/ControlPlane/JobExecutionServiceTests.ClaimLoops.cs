@@ -7,6 +7,7 @@ using Honua.ControlPlane;
 using Honua.TestKit.Helpers;
 using Honua.TestKit.Attributes;
 using Microsoft.Extensions.Logging.Abstractions;
+using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Infrastructure.ControlPlane;
 
@@ -15,7 +16,8 @@ public sealed partial class JobExecutionServiceTests
     [UnitTest]
     public void BuildClaimLoopKinds_WithoutOptions_RunsOneLoopForEveryKind()
     {
-        using var service = CreateClaimLoopService(new KindAwareJobQueue(new InMemoryExecutionJobStore()), [
+        var store = new InMemoryExecutionJobStore();
+        using var service = CreateClaimLoopService(new KindAwareJobQueue(store), [
             new SignallingExecutor(ExecutionJobKind.FileImport),
             new SignallingExecutor(ExecutionJobKind.LayerPublish),
         ]);
@@ -27,7 +29,8 @@ public sealed partial class JobExecutionServiceTests
     [UnitTest]
     public void BuildClaimLoopKinds_WithRoomForThree_KeepsTheLastLoopForShortKinds()
     {
-        using var service = CreateClaimLoopService(new KindAwareJobQueue(new InMemoryExecutionJobStore()), [
+        var store = new InMemoryExecutionJobStore();
+        using var service = CreateClaimLoopService(new KindAwareJobQueue(store), [
             new SignallingExecutor(ExecutionJobKind.FileImport),
             new SignallingExecutor(ExecutionJobKind.LayerPublish),
             new SignallingExecutor(ExecutionJobKind.Export),
@@ -44,7 +47,8 @@ public sealed partial class JobExecutionServiceTests
     [UnitTest]
     public void BuildClaimLoopKinds_WorkerWithoutShortKinds_KeepsEveryLoopGeneral()
     {
-        using var service = CreateClaimLoopService(new KindAwareJobQueue(new InMemoryExecutionJobStore()), [
+        var store = new InMemoryExecutionJobStore();
+        using var service = CreateClaimLoopService(new KindAwareJobQueue(store), [
             new SignallingExecutor(ExecutionJobKind.Geoprocessing),
         ]);
         service.MaxConcurrentJobs = 2;
@@ -114,10 +118,10 @@ public sealed partial class JobExecutionServiceTests
         }
     }
 
-    private static JobExecutionService CreateClaimLoopService(IJobQueue queue, IJobExecutor[] executors)
+    private static JobExecutionService CreateClaimLoopService(KindAwareJobQueue queue, IJobExecutor[] executors)
         => new(
-            queue,
-            ((KindAwareJobQueue)queue).Store,
+            queue.Queue,
+            queue.Store,
             executors,
             new ExecutionJobCancellationTokens(),
             Array.Empty<IJobTerminalCallback>(),
@@ -170,17 +174,42 @@ public sealed partial class JobExecutionServiceTests
         "Naming",
         "CA1711:Identifiers should not have incorrect suffix",
         Justification = "Test double for IJobQueue.")]
-    private sealed class KindAwareJobQueue(InMemoryExecutionJobStore store) : IJobQueue
+    private sealed class KindAwareJobQueue
     {
         private readonly List<string> _queued = [];
         private readonly Lock _gate = new();
 
-        public InMemoryExecutionJobStore Store => store;
+        public KindAwareJobQueue(InMemoryExecutionJobStore store)
+        {
+            Store = store;
+            Queue = Substitute.For<IJobQueue>();
+            Queue.EnqueueAsync(Arg.Any<string>(), Arg.Any<OperationPriority>(), Arg.Any<CancellationToken>())
+                .Returns(call => EnqueueInternal(call.ArgAt<string>(0)));
+            Queue.RequeueAsync(Arg.Any<string>(), Arg.Any<OperationPriority>(), Arg.Any<TimeSpan?>(), Arg.Any<CancellationToken>())
+                .Returns(call => EnqueueInternal(call.ArgAt<string>(0)));
+            Queue.TryClaimAsync(
+                    Arg.Any<string>(),
+                    Arg.Any<IReadOnlySet<ExecutionJobKind>?>(),
+                    Arg.Any<IReadOnlySet<string>?>(),
+                    Arg.Any<CancellationToken>())
+                .Returns(call => ClaimInternalAsync(
+                    call.ArgAt<string>(0),
+                    call.ArgAt<IReadOnlySet<ExecutionJobKind>?>(1),
+                    call.ArgAt<CancellationToken>(3)));
+            Queue.RemoveAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
+                .Returns(call => RemoveInternal(call.ArgAt<string>(0)));
+            Queue.GetQueueDepthAsync(Arg.Any<CancellationToken>())
+                .Returns(_ => GetDepthInternal());
+        }
+
+        public InMemoryExecutionJobStore Store { get; }
+
+        public IJobQueue Queue { get; }
 
         public async Task AddQueuedAsync(string operationId, ExecutionJobKind kind, TimeSpan? age = null)
         {
             var now = DateTimeOffset.UtcNow;
-            await store.TryCreateAsync(new ExecutionJobRecord
+            await Store.TryCreateAsync(new ExecutionJobRecord
             {
                 OperationId = operationId,
                 Status = ExecutionJobStatus.Queued,
@@ -194,11 +223,10 @@ public sealed partial class JobExecutionServiceTests
                     WorkloadName = "test",
                 },
             });
-            await EnqueueAsync(operationId);
+            await EnqueueInternal(operationId);
         }
 
-        public Task EnqueueAsync(
-            string operationId, OperationPriority priority = OperationPriority.Normal, CancellationToken cancellationToken = default)
+        private Task EnqueueInternal(string operationId)
         {
             lock (_gate)
             {
@@ -211,18 +239,17 @@ public sealed partial class JobExecutionServiceTests
             return Task.CompletedTask;
         }
 
-        public async Task<string?> TryClaimAsync(
+        private async Task<string?> ClaimInternalAsync(
             string workerId,
-            IReadOnlySet<ExecutionJobKind>? acceptedKinds = null,
-            IReadOnlySet<string>? acceptedRuntimeProfiles = null,
-            CancellationToken cancellationToken = default)
+            IReadOnlySet<ExecutionJobKind>? acceptedKinds,
+            CancellationToken cancellationToken)
         {
             ExecutionJobRecord? claimed = null;
             lock (_gate)
             {
                 foreach (var operationId in _queued)
                 {
-                    var job = store.GetAsync(operationId, cancellationToken).GetAwaiter().GetResult();
+                    var job = Store.GetAsync(operationId, cancellationToken).GetAwaiter().GetResult();
                     if (job is not null && (acceptedKinds is null || acceptedKinds.Contains(job.Spec.Kind)))
                     {
                         _queued.Remove(operationId);
@@ -244,18 +271,11 @@ public sealed partial class JobExecutionServiceTests
                 return null;
             }
 
-            await store.SetAsync(claimed, cancellationToken: cancellationToken);
+            await Store.SetAsync(claimed, cancellationToken: cancellationToken);
             return claimed.OperationId;
         }
 
-        public Task RequeueAsync(
-            string operationId,
-            OperationPriority priority = OperationPriority.Normal,
-            TimeSpan? visibleAfter = null,
-            CancellationToken cancellationToken = default)
-            => EnqueueAsync(operationId, priority, cancellationToken);
-
-        public Task RemoveAsync(string operationId, CancellationToken cancellationToken = default)
+        private Task RemoveInternal(string operationId)
         {
             lock (_gate)
             {
@@ -265,7 +285,7 @@ public sealed partial class JobExecutionServiceTests
             return Task.CompletedTask;
         }
 
-        public Task<long> GetQueueDepthAsync(CancellationToken cancellationToken = default)
+        private Task<long> GetDepthInternal()
         {
             lock (_gate)
             {

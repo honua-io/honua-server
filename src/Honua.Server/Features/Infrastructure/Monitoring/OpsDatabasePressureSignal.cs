@@ -11,13 +11,26 @@ internal interface IOpsDatabasePressureSignal
     DatabasePressureSnapshot GetSnapshot();
 }
 
-internal readonly record struct DatabasePressureSnapshot(
-    bool HasConnectionPoolUtilization,
-    double ConnectionPoolUtilization,
-    long ConnectionAcquisitionTimeouts,
-    long ConnectionAcquisitionFailures,
-    int QueuedWaiters = 0,
-    bool MeasuredAgainstAdmissionLimit = false);
+internal enum DatabasePressureBasis
+{
+    ConnectionPool,
+    AdmissionLimit,
+}
+
+internal readonly record struct DatabasePressureSnapshot
+{
+    public bool HasConnectionPoolUtilization { get; init; }
+
+    public double ConnectionPoolUtilization { get; init; }
+
+    public long ConnectionAcquisitionTimeouts { get; init; }
+
+    public long ConnectionAcquisitionFailures { get; init; }
+
+    public int QueuedWaiters { get; init; }
+
+    public DatabasePressureBasis Basis { get; init; }
+}
 
 internal sealed class ProductionMetricsDatabasePressureSignal(ProductionMetricsCollector metricsCollector)
     : IOpsDatabasePressureSignal
@@ -25,11 +38,14 @@ internal sealed class ProductionMetricsDatabasePressureSignal(ProductionMetricsC
     public DatabasePressureSnapshot GetSnapshot()
     {
         var metrics = metricsCollector.GetHealthMetrics();
-        return new DatabasePressureSnapshot(
-            metrics.HasDatabaseConnectionPoolUtilization,
-            metrics.DatabaseConnectionPoolUtilization,
-            metrics.ConnectionAcquisitionTimeouts,
-            metrics.ConnectionAcquisitionFailures);
+        return new DatabasePressureSnapshot
+        {
+            HasConnectionPoolUtilization = metrics.HasDatabaseConnectionPoolUtilization,
+            ConnectionPoolUtilization = metrics.DatabaseConnectionPoolUtilization,
+            ConnectionAcquisitionTimeouts = metrics.ConnectionAcquisitionTimeouts,
+            ConnectionAcquisitionFailures = metrics.ConnectionAcquisitionFailures,
+            Basis = DatabasePressureBasis.ConnectionPool,
+        };
     }
 }
 
@@ -40,13 +56,14 @@ internal sealed class AdmissionGateDatabasePressureSignal(IRuntimeTunableAdmissi
     public DatabasePressureSnapshot GetSnapshot()
     {
         var pressure = admissionGate.GetPressure();
-        return new DatabasePressureSnapshot(
-            pressure.HasUtilization,
-            pressure.Utilization,
-            pressure.WindowedAcquisitionTimeouts,
-            0,
-            pressure.QueuedWaiters,
-            MeasuredAgainstAdmissionLimit: true);
+        return new DatabasePressureSnapshot
+        {
+            HasConnectionPoolUtilization = pressure.HasUtilization,
+            ConnectionPoolUtilization = pressure.Utilization,
+            ConnectionAcquisitionTimeouts = pressure.WindowedAcquisitionTimeouts,
+            QueuedWaiters = pressure.QueuedWaiters,
+            Basis = DatabasePressureBasis.AdmissionLimit,
+        };
     }
 }
 

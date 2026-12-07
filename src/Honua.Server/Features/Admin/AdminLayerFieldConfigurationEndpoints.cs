@@ -106,10 +106,8 @@ internal static partial class AdminLayerFieldConfigurationEndpoints
             .ToArray();
 
         var applied = await ApplyUpdatedFieldConfigurationsAsync(
-                graphStore,
-                fieldConfigurationStore,
-                storageLayerId,
-                updates,
+                new FieldConfigurationStores(graphStore, fieldConfigurationStore),
+                new FieldConfigurationSave(storageLayerId, updates),
                 cancellationToken)
             .ConfigureAwait(false);
         if (applied.IsAmbiguous || applied.ConflictDetail is not null)
@@ -238,13 +236,11 @@ internal static partial class AdminLayerFieldConfigurationEndpoints
     // Saves of one layer run one at a time: the settings carried from the field store must still be current when the graph
     // is written, so a concurrent reset either finishes first and is read, or starts after and wins.
     internal static async Task<AdminLayerFieldApplyResult> ApplyUpdatedFieldConfigurationsAsync(
-        IMetadataV2GraphStore graphStore,
-        ILayerFieldConfigurationStore fieldConfigurationStore,
-        int storageLayerId,
-        IReadOnlyList<LayerFieldConfigurationUpdate> updates,
+        FieldConfigurationStores stores,
+        FieldConfigurationSave save,
         CancellationToken cancellationToken)
     {
-        var saveLock = await fieldConfigurationStore.TryLockSaveAsync(storageLayerId, cancellationToken).ConfigureAwait(false);
+        var saveLock = await stores.FieldConfigurationStore.TryLockSaveAsync(save.StorageLayerId, cancellationToken).ConfigureAwait(false);
         if (saveLock is null)
         {
             return AdminLayerFieldApplyResult.Busy;
@@ -252,10 +248,7 @@ internal static partial class AdminLayerFieldConfigurationEndpoints
 
         await using (saveLock.ConfigureAwait(false))
         {
-            return await ApplyWhileLockedAsync(
-                    new FieldConfigurationStores(graphStore, fieldConfigurationStore),
-                    new FieldConfigurationSave(storageLayerId, updates),
-                    cancellationToken)
+            return await ApplyWhileLockedAsync(stores, save, cancellationToken)
                 .ConfigureAwait(false);
         }
     }

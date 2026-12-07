@@ -39,6 +39,7 @@ internal static class ExecutionWorkerHostExtensions
         services.AddSingleton<AssignedExecutionJobQueue>();
         services.AddSingleton<IJobQueue>(static sp => sp.GetRequiredService<AssignedExecutionJobQueue>());
         services.TryAddSingleton<ExecutionJobCancellationTokens>();
+        services.AddJobExecutionDependencies();
         services.AddHostedService(static sp =>
         {
             var loop = ActivatorUtilities.CreateInstance<JobExecutionService>(sp);

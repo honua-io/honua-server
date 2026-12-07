@@ -692,11 +692,13 @@ public sealed partial class OpsFindingsServiceTests
     {
         var pressureSignal = new FakeDatabasePressureSignal
         {
-            Snapshot = new DatabasePressureSnapshot(
-                HasConnectionPoolUtilization: true,
-                ConnectionPoolUtilization: 0.95,
-                ConnectionAcquisitionTimeouts: 10,
-                ConnectionAcquisitionFailures: 1),
+            Snapshot = new DatabasePressureSnapshot
+            {
+                HasConnectionPoolUtilization = true,
+                ConnectionPoolUtilization = 0.95,
+                ConnectionAcquisitionTimeouts = 10,
+                ConnectionAcquisitionFailures = 1,
+            },
         };
         var admissionGate = new FakeAdmissionGate { CurrentLimit = 40, MinLimit = 5, MaxLimit = 100 };
         var service = CreateService(databasePressureSignal: pressureSignal, admissionGate: admissionGate);
@@ -718,11 +720,13 @@ public sealed partial class OpsFindingsServiceTests
     {
         var pressureSignal = new FakeDatabasePressureSignal
         {
-            Snapshot = new DatabasePressureSnapshot(
-                HasConnectionPoolUtilization: true,
-                ConnectionPoolUtilization: 0.95,
-                ConnectionAcquisitionTimeouts: 10,
-                ConnectionAcquisitionFailures: 1),
+            Snapshot = new DatabasePressureSnapshot
+            {
+                HasConnectionPoolUtilization = true,
+                ConnectionPoolUtilization = 0.95,
+                ConnectionAcquisitionTimeouts = 10,
+                ConnectionAcquisitionFailures = 1,
+            },
         };
         var service = CreateService(databasePressureSignal: pressureSignal);
 
@@ -739,11 +743,13 @@ public sealed partial class OpsFindingsServiceTests
     {
         var pressureSignal = new FakeDatabasePressureSignal
         {
-            Snapshot = new DatabasePressureSnapshot(
-                HasConnectionPoolUtilization: true,
-                ConnectionPoolUtilization: 0.10,
-                ConnectionAcquisitionTimeouts: 0,
-                ConnectionAcquisitionFailures: 0),
+            Snapshot = new DatabasePressureSnapshot
+            {
+                HasConnectionPoolUtilization = true,
+                ConnectionPoolUtilization = 0.10,
+                ConnectionAcquisitionTimeouts = 0,
+                ConnectionAcquisitionFailures = 0,
+            },
         };
         var service = CreateService(databasePressureSignal: pressureSignal);
 
@@ -1489,11 +1495,13 @@ public sealed partial class OpsFindingsServiceTests
     {
         var pressureSignal = new FakeDatabasePressureSignal
         {
-            Snapshot = new DatabasePressureSnapshot(
-                HasConnectionPoolUtilization: true,
-                ConnectionPoolUtilization: 0.95,
-                ConnectionAcquisitionTimeouts: 10,
-                ConnectionAcquisitionFailures: 1),
+            Snapshot = new DatabasePressureSnapshot
+            {
+                HasConnectionPoolUtilization = true,
+                ConnectionPoolUtilization = 0.95,
+                ConnectionAcquisitionTimeouts = 10,
+                ConnectionAcquisitionFailures = 1,
+            },
         };
         var admissionGate = new FakeAdmissionGate { CurrentLimit = 40, MinLimit = 5, MaxLimit = 100 };
         var gateway = CreateProposalGateway(OperationClass.AdminConfigChange, "proposal-db-tune");

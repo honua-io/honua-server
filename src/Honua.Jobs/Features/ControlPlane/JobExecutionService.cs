@@ -23,8 +23,7 @@ internal sealed partial class JobExecutionService(
     IExecutionLogStore? logStore,
     ILogger<JobExecutionService> logger,
     ILicenseOperationPolicy? licensePolicy = null,
-    PollWakeSignal<IJobQueue>? wake = null,
-    IOptions<JobWorkerOptions>? workerOptions = null) : BackgroundService
+    PollWakeSignal<IJobQueue>? wake = null) : BackgroundService
 {
     private const string SafeExecutionFailureMessage = "Job execution failed.";
     private const string DrainDeadlineFailureMessage = "Worker drain deadline expired.";
@@ -118,7 +117,26 @@ internal sealed partial class JobExecutionService(
     internal bool RequeueOnShutdown { get; set; }
 
     // Constructed without options (tests, tools) the service claims one job at a time.
-    internal int MaxConcurrentJobs { get; set; } = workerOptions?.Value.MaxConcurrentJobs ?? 1;
+    internal int MaxConcurrentJobs { get; set; } = 1;
+
+    [ActivatorUtilitiesConstructor]
+    public JobExecutionService(
+        JobExecutionStorage storage,
+        JobExecutionCallbacks callbacks,
+        JobExecutionRuntime runtime)
+        : this(
+            storage.JobQueue,
+            storage.JobStore,
+            callbacks.Executors,
+            runtime.Coordination.CancellationTokens,
+            callbacks.TerminalCallbacks,
+            storage.LogStore,
+            runtime.Logger,
+            callbacks.LicensePolicy,
+            runtime.Coordination.Wake)
+    {
+        MaxConcurrentJobs = runtime.Coordination.WorkerOptions?.Value.MaxConcurrentJobs ?? 1;
+    }
 
     internal JobExecutionService(
         IJobQueue jobQueue,

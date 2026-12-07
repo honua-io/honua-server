@@ -34,7 +34,9 @@ public sealed class AdminLayerLegacyFieldConfigurationTests
         };
 
         var applied = await AdminLayerFieldConfigurationEndpoints.ApplyUpdatedFieldConfigurationsAsync(
-            store, fields, 4, updates, CancellationToken.None);
+            new FieldConfigurationStores(store, fields),
+            new FieldConfigurationSave(4, updates),
+            CancellationToken.None);
 
         applied.IsAmbiguous.Should().BeFalse();
         store.SaveCount.Should().Be(1);
@@ -63,10 +65,8 @@ public sealed class AdminLayerLegacyFieldConfigurationTests
         };
 
         var apply = () => AdminLayerFieldConfigurationEndpoints.ApplyUpdatedFieldConfigurationsAsync(
-            store,
-            fields,
-            4,
-            [new LayerFieldConfigurationUpdate("name", "Display name", null, true)],
+            new FieldConfigurationStores(store, fields),
+            new FieldConfigurationSave(4, [new LayerFieldConfigurationUpdate("name", "Display name", null, true)]),
             CancellationToken.None);
 
         await apply.Should().ThrowAsync<InvalidOperationException>().WithMessage("graph failed");
@@ -99,10 +99,8 @@ public sealed class AdminLayerLegacyFieldConfigurationTests
         };
 
         await AdminLayerFieldConfigurationEndpoints.ApplyUpdatedFieldConfigurationsAsync(
-            store,
-            fields,
-            4,
-            [new LayerFieldConfigurationUpdate("name", "Display name", null, null)],
+            new FieldConfigurationStores(store, fields),
+            new FieldConfigurationSave(4, [new LayerFieldConfigurationUpdate("name", "Display name", null, null)]),
             CancellationToken.None);
 
         var saved = store.LastSaved!.Resources.Single().SchemaFields;
@@ -121,10 +119,8 @@ public sealed class AdminLayerLegacyFieldConfigurationTests
         };
 
         var applied = await AdminLayerFieldConfigurationEndpoints.ApplyUpdatedFieldConfigurationsAsync(
-            store,
-            fields,
-            4,
-            [new LayerFieldConfigurationUpdate("notes", "Field notes", null, null)],
+            new FieldConfigurationStores(store, fields),
+            new FieldConfigurationSave(4, [new LayerFieldConfigurationUpdate("notes", "Field notes", null, null)]),
             CancellationToken.None);
 
         applied.ConflictDetail.Should().NotBeNull();
@@ -147,10 +143,8 @@ public sealed class AdminLayerLegacyFieldConfigurationTests
         };
 
         await AdminLayerFieldConfigurationEndpoints.ApplyUpdatedFieldConfigurationsAsync(
-            store,
-            fields,
-            4,
-            [new LayerFieldConfigurationUpdate("notes", "Field notes", null, null)],
+            new FieldConfigurationStores(store, fields),
+            new FieldConfigurationSave(4, [new LayerFieldConfigurationUpdate("notes", "Field notes", null, null)]),
             CancellationToken.None);
 
         var saved = store.LastSaved!.Resources.Single().SchemaFields;
@@ -188,10 +182,8 @@ public sealed class AdminLayerLegacyFieldConfigurationTests
         var fields = new RecordingFieldStore(store);
 
         var applied = await AdminLayerFieldConfigurationEndpoints.ApplyUpdatedFieldConfigurationsAsync(
-            store,
-            fields,
-            0,
-            [new LayerFieldConfigurationUpdate("name", "Display name", null, false)],
+            new FieldConfigurationStores(store, fields),
+            new FieldConfigurationSave(0, [new LayerFieldConfigurationUpdate("name", "Display name", null, false)]),
             CancellationToken.None);
 
         applied.IsAmbiguous.Should().BeTrue();

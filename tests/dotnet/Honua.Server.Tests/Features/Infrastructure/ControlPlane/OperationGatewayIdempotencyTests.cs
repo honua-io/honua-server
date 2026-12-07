@@ -15,6 +15,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using Xunit;
 using IOperationEnvelopeFactory = Honua.Core.Features.Operations.Abstractions.IOperationEnvelopeFactory;
+using OperationEnvelopeFactory = Honua.Core.Features.Operations.Services.OperationEnvelopeFactory;
 using OperationHandle = Honua.Core.Features.Operations.Domain.OperationHandle;
 using OperationHandleStatus = Honua.Core.Features.Operations.Domain.OperationHandleStatus;
 using OperationPolicyContext = Honua.Core.Features.Operations.Domain.OperationPolicyContext;
@@ -186,12 +187,30 @@ public sealed class OperationGatewayIdempotencyTests
     public async Task RouteAsync_ApprovalTier_FindingWhoseInvocationFailed_StartsAFreshInvocation()
     {
         var store = new MultiProposalStore();
-        var envelopes = new FailingFirstEnvelopeFactory();
+        var keys = new List<string?>();
+        var envelopes = Substitute.For<IOperationEnvelopeFactory>();
+        envelopes.CreateAcceptedAsync(Arg.Any<string>(), Arg.Any<OperationPolicyContext>(), Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                var operationId = call.ArgAt<string>(0);
+                var context = call.ArgAt<OperationPolicyContext>(1);
+                keys.Add(context.IdempotencyKey);
+                var now = DateTimeOffset.UtcNow;
+                return Task.FromResult(new OperationHandle
+                {
+                    OperationInstanceId = "instance-" + keys.Count.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    OperationId = operationId,
+                    Status = keys.Count == 1 ? OperationHandleStatus.Failed : OperationHandleStatus.Accepted,
+                    CorrelationId = "correlation",
+                    CreatedAt = now,
+                    UpdatedAt = now,
+                });
+            });
         var sut = CanonicalOperationGatewayTestComposition.Build(
             store,
             ApprovalLadder(),
             [CanonicalOperationGatewayTestComposition.PlanningOnly(OperationClass.Deploy)],
-            services => services.AddSingleton<IOperationEnvelopeFactory>(envelopes));
+            services => services.AddSingleton(envelopes));
         var request = new OperationGatewayRequest
         {
             Kind = OperationClass.Deploy,
@@ -208,38 +227,9 @@ public sealed class OperationGatewayIdempotencyTests
         var result = await sut.RouteAsync(request);
 
         result.Outcome.Should().Be(OperationGatewayOutcome.ProposalCreated, result.Message);
-        envelopes.Keys.Should().HaveCount(2);
-        envelopes.Keys[0].Should().Be("finding-5");
-        envelopes.Keys[1].Should().StartWith("finding-5:renewal:");
-    }
-
-    private sealed class FailingFirstEnvelopeFactory : IOperationEnvelopeFactory
-    {
-        public List<string?> Keys { get; } = [];
-
-        public Task<OperationHandle> CreateAcceptedAsync(
-            string operationId, OperationPolicyContext context, CancellationToken cancellationToken = default)
-        {
-            Keys.Add(context.IdempotencyKey);
-            var now = DateTimeOffset.UtcNow;
-            return Task.FromResult(new OperationHandle
-            {
-                OperationInstanceId = "instance-" + Keys.Count.ToString(System.Globalization.CultureInfo.InvariantCulture),
-                OperationId = operationId,
-                Status = Keys.Count == 1 ? OperationHandleStatus.Failed : OperationHandleStatus.Accepted,
-                CorrelationId = "correlation",
-                CreatedAt = now,
-                UpdatedAt = now,
-            });
-        }
-
-        public Task<OperationHandle> CompleteCacheHitAsync(
-            string operationId,
-            OperationPolicyContext context,
-            string sourceOperationInstanceId,
-            string? sourceAuditId,
-            CancellationToken cancellationToken = default)
-            => throw new NotSupportedException();
+        keys.Should().HaveCount(2);
+        keys[0].Should().Be("finding-5");
+        keys[1].Should().StartWith("finding-5:renewal:");
     }
 
     [Fact]
@@ -389,7 +379,15 @@ public sealed class OperationGatewayIdempotencyTests
             store,
             ladder,
             [CanonicalOperationGatewayTestComposition.PlanningOnly(OperationClass.Deploy)],
-            auditLog is null ? null : services => services.AddSingleton(auditLog));
+            services =>
+            {
+                services.AddSingleton(TimeProvider.System);
+                services.AddScoped<IOperationEnvelopeFactory, OperationEnvelopeFactory>();
+                if (auditLog is not null)
+                {
+                    services.AddSingleton(auditLog);
+                }
+            });
 
     private sealed class CancelingOnceAuditLog : IAuditLog
     {

@@ -649,7 +649,7 @@ internal sealed partial class OpsFindingsService : IOpsFindingsEvidenceSource
         {
             noActionReason = " No automatic action is offered because the bounded database admission gate is unavailable for the active data provider.";
         }
-        else if (snapshot.MeasuredAgainstAdmissionLimit)
+        else if (snapshot.Basis == DatabasePressureBasis.AdmissionLimit)
         {
             noActionReason = " No automatic action is offered because this pressure is measured against the admission limit itself, so lowering the limit would only raise it. Check database capacity and slow queries.";
         }
