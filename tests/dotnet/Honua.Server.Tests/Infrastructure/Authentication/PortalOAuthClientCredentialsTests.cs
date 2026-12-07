@@ -312,7 +312,7 @@ public sealed class PortalOAuthClientCredentialsTests
     [UnitTest]
     public async Task Exchange_FirstClassClient_WhenEnableClientCredentialsIsFalse_MintsTokenWithoutEnablingApiKeyOrFederationFallback()
     {
-        var handler = new RecordingHandler(_ => HtmlOk());
+        using var handler = new RecordingHandler(_ => HtmlOk());
         var (service, clientId, secret) = await CreateFlagOffFirstClassServiceAsync(handler);
 
         var ok = await service.ExchangeAsync(

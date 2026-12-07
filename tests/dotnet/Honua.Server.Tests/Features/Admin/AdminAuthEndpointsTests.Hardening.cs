@@ -247,7 +247,7 @@ public sealed partial class AdminAuthEndpointsTests
         {
             using var oidcClient = host.CreateBrowser();
             var sessionCookie = await SignInAndGetSessionCookieAsync(oidcClient, stubFactory);
-            await ExpireAdminSessionCredentialAsync(host.Services, sessionCookie);
+            await ExpireAdminSessionCredentialAsync(host.Fixture.Services, sessionCookie);
 
             var refreshedExpiry = DateTimeOffset.UtcNow.AddMinutes(60);
             stubFactory.RefreshIdTokenOverride = CreateIdToken(new IdTokenSpec { Expires = refreshedExpiry });
@@ -256,7 +256,7 @@ public sealed partial class AdminAuthEndpointsTests
             activeSession.ExpiresAt!.Value.Should().BeCloseTo(refreshedExpiry, TimeSpan.FromSeconds(5));
             stubFactory.LastTokenFormValues["grant_type"].Should().Be("refresh_token");
 
-            await ExpireAdminSessionCredentialAsync(host.Services, sessionCookie);
+            await ExpireAdminSessionCredentialAsync(host.Fixture.Services, sessionCookie);
             stubFactory.RejectRefreshGrant = true;
             var disabledSession = await FetchAdminSessionAsync(oidcClient);
             disabledSession.IsAuthenticated.Should().BeFalse();
