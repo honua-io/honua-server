@@ -3,6 +3,7 @@
 
 using System.Globalization;
 using System.Text;
+using Honua.Core.Features.Admin.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Migration.Domain;
 using Honua.Core.Features.Shared.Models;
@@ -46,6 +47,74 @@ internal static class GeoservicesImportColumns
 
         return new GeoservicesImportColumnMap(columns, spatial);
     }
+
+    internal static GeoservicesEditorTrackingResolution ResolveEditorTracking(
+        GeoservicesLayerInfo layerInfo,
+        GeoservicesImportColumnMap map)
+    {
+        if (layerInfo.EditFieldsInfo is not { HasAny: true } source)
+        {
+            return GeoservicesEditorTrackingResolution.Empty;
+        }
+
+        var missing = new List<string>();
+        var context = new TrackingResolutionContext(layerInfo, map, missing);
+        var creator = ResolveTrackingColumn(context, new TrackingSlotSpec("creatorField", source.CreatorField, IsCompatibleUserTrackingField));
+        var createdAt = ResolveTrackingColumn(context, new TrackingSlotSpec("creationDateField", source.CreationDateField, IsCompatibleTimeTrackingField));
+        var editor = ResolveTrackingColumn(context, new TrackingSlotSpec("editorField", source.EditorField, IsCompatibleUserTrackingField));
+        var updatedAt = ResolveTrackingColumn(context, new TrackingSlotSpec("editDateField", source.EditDateField, IsCompatibleTimeTrackingField));
+
+        var tracking = new LayerEditorTracking
+        {
+            CreatorField = creator,
+            CreatedAtField = createdAt,
+            EditorField = editor,
+            UpdatedAtField = updatedAt
+        };
+        return new GeoservicesEditorTrackingResolution(
+            tracking.HasAny ? tracking : null,
+            missing.ToArray());
+    }
+
+    private readonly record struct TrackingSlotSpec(string SlotName, string? SourceFieldName, Func<string, bool> IsCompatibleType);
+
+    private readonly record struct TrackingResolutionContext(
+        GeoservicesLayerInfo LayerInfo,
+        GeoservicesImportColumnMap Map,
+        List<string> Missing);
+
+    private static string? ResolveTrackingColumn(
+        TrackingResolutionContext context,
+        TrackingSlotSpec spec)
+    {
+        if (string.IsNullOrWhiteSpace(spec.SourceFieldName))
+        {
+            return null;
+        }
+
+        var field = context.LayerInfo.Fields.FirstOrDefault(candidate =>
+            !candidate.IsObjectId &&
+            !GeoservicesImportService.IsGeometryField(candidate) &&
+            candidate.Name.Equals(spec.SourceFieldName, StringComparison.OrdinalIgnoreCase));
+        if (field is null || !spec.IsCompatibleType(field.Type))
+        {
+            context.Missing.Add($"{spec.SlotName} ({spec.SourceFieldName})");
+            return null;
+        }
+
+        return context.Map.MapReference(field.Name);
+    }
+
+    private static bool IsCompatibleUserTrackingField(string esriFieldType)
+        => esriFieldType.Equals("esriFieldTypeString", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsCompatibleTimeTrackingField(string esriFieldType)
+        => esriFieldType.Equals("esriFieldTypeDate", StringComparison.OrdinalIgnoreCase)
+            || esriFieldType.Equals("esriFieldTypeDateOnly", StringComparison.OrdinalIgnoreCase)
+            || esriFieldType.Equals("esriFieldTypeTimestampOffset", StringComparison.OrdinalIgnoreCase)
+            || esriFieldType.Equals("esriFieldTypeString", StringComparison.OrdinalIgnoreCase)
+            || esriFieldType.Equals("esriFieldTypeBigInteger", StringComparison.OrdinalIgnoreCase)
+            || esriFieldType.Equals("esriFieldTypeDouble", StringComparison.OrdinalIgnoreCase);
 
     internal static Dictionary<string, MetadataV2FieldDomain> BuildFieldDomainMap(GeoservicesLayerInfo layerInfo)
     {
@@ -334,6 +403,13 @@ internal static class GeoservicesImportColumns
 
         return stem + suffix;
     }
+}
+
+internal sealed record GeoservicesEditorTrackingResolution(
+    LayerEditorTracking? Tracking,
+    string[] MissingFields)
+{
+    internal static readonly GeoservicesEditorTrackingResolution Empty = new(null, []);
 }
 
 internal sealed record GeoservicesImportColumn(

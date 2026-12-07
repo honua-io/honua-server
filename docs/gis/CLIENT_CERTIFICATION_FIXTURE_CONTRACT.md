@@ -18,7 +18,7 @@ Expansion (explicitly out of scope here):
 
 | Revision | Value |
 |---|---|
-| `fixtureRevision` | `sha256:ff88ab12075b10b4085ab15476641bc08b6b4da2f7039614fb81747770a5a453` |
+| `fixtureRevision` | `sha256:843149a6810796ab5fbbf0d2446c9ea89181cd28e8d6444dffa4ae1876732e68` |
 | `serverConfigRevision` | `sha256:86d998ea03183b92f43a4f207e94498806c02aa50acdcb685618d6baf1eb71cf` |
 | `authPolicyRevision` | `sha256:9068f9d255f917b14ba5cff7c9a9defc268f69892e7605923f9d3f5dc3f5fea9` |
 
@@ -49,7 +49,7 @@ $ LC_ALL=C sha256sum docker/client-compat/seed/publish-attachments.py \
     tests/seed/browser-compat.yaml tests/seed/client-compat-auth-wave1.yaml \
     tests/seed/client-compat-v1.sql tests/seed/portal-compat.yaml \
     | sha256sum
-ff88ab12075b10b4085ab15476641bc08b6b4da2f7039614fb81747770a5a453  -
+0a7b21c007ed1b6d82e9081d81565f3de563d822164331239f6530d812a9942d  -
 $ LC_ALL=C sha256sum tests/config/client-compat-server-v1.json | sha256sum
 f48cc5a6ac26320a7d181a32ce7a67aa14a627542c13db595fc9b1a6e053bf32  -
 ```

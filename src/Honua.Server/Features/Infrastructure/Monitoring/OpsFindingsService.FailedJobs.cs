@@ -37,6 +37,11 @@ internal sealed partial class OpsFindingsService
                 Cursor = cursor,
                 Limit = FailedJobPageSize,
             }, cancellationToken).ConfigureAwait(false);
+            if (page?.Items is null)
+            {
+                break;
+            }
+
             recentFailures.AddRange(page.Items.Where(job => job.UpdatedAt >= now - FailedJobWindow));
             cursor = page.NextCursor;
             if (cursor is null)

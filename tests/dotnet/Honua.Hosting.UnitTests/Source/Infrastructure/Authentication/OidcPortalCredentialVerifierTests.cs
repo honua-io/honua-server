@@ -51,6 +51,54 @@ public sealed class OidcPortalCredentialVerifierTests
     }
 
     [UnitTest]
+    public async Task VerifyAndIssue_UuidSubWithEmail_KeepsSubjectReferenceAndProjectsReadableUsername()
+    {
+        const string subjectUuid = "8418b428-90b1-701b-1234-567890abcdef";
+        var verifier = CreateVerifier(enabled: true);
+        var token = CreateToken(
+            subject: subjectUuid,
+            name: string.Empty,
+            roles: ["editor"],
+            tenantId: null,
+            additionalClaims: [new Claim("email", "a@b")]);
+
+        var verified = await verifier.VerifyAsync(string.Empty, token, CancellationToken.None);
+
+        verified.Should().NotBeNull();
+        verified!.PrincipalId.Should().Be(subjectUuid);
+        verified.Username.Should().Be("a@b");
+        verified.DisplayName.Should().Be("a@b");
+        verified.Source!.Reference.Should().Be($"{Issuer}|{subjectUuid}");
+
+        var validated = await IssueAndValidateBearerAsync(verified);
+        validated.Should().NotBeNull();
+        validated!.Principal.FindFirstValue(ClaimTypes.NameIdentifier).Should().Be(subjectUuid);
+        validated.Principal.FindFirstValue(ClaimTypes.Name).Should().Be("a@b");
+        ServiceDataEditorAuthorization.ResolveOwnerSubject(validated.Principal).Should().Be("a@b");
+    }
+
+    private static async Task<PortalTokenValidation?> IssueAndValidateBearerAsync(PortalCredentialPrincipal verified)
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton<ILicenseEntitlementService>(new MutableLicenseEntitlementService(HonuaEdition.Enterprise));
+        services.AddSingleton<IPortalTokenSourceValidator>(sp => new PortalTokenSourceValidator(sp));
+        var issuer = new PortalTokenIssuer(
+            new Honua.Infrastructure.Security.InMemorySecurityTokenStore(),
+            NullLogger<PortalTokenIssuer>.Instance,
+            serviceProvider: services.BuildServiceProvider());
+        var issuance = await issuer.IssueAsync(
+            new PortalTokenIssueRequest(
+                verified.PrincipalId, verified.DisplayName, verified.TenantId, verified.Roles,
+                PortalTokenClientType.Bearer, string.Empty, DateTimeOffset.UtcNow.AddMinutes(10),
+                Source: verified.Source)
+            {
+                Username = verified.Username,
+            },
+            CancellationToken.None);
+        return await issuer.ValidateAsync(issuance.Token, new PortalTokenBinding(null, null), CancellationToken.None);
+    }
+
+    [UnitTest]
     public async Task VerifyAsync_ValidOidcToken_RecordsBridgedTokenAsSourceWithItsOwnExpiry()
     {
         var verifier = CreateVerifier(enabled: true);

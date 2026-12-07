@@ -1112,7 +1112,8 @@ internal sealed partial class PostgreSqlLayerPublishingService
     private static MetadataV2ObjectEditing? ResolveEditingForPublish(
         LayerPublishRequest request, IReadOnlyList<LayerFieldInsert> fields)
     {
-        if (string.IsNullOrWhiteSpace(request.GlobalIdField) && !request.SupportsAttachments && !request.CreateEditableCopy)
+        var hasEditorTracking = request.EditorTracking is { HasAny: true };
+        if (string.IsNullOrWhiteSpace(request.GlobalIdField) && !request.SupportsAttachments && !request.CreateEditableCopy && !hasEditorTracking)
         {
             return null;
         }
@@ -1124,6 +1125,8 @@ internal sealed partial class PostgreSqlLayerPublishingService
             throw new LayerPublishingException(LayerPublishingErrorKind.Validation,
                 "GlobalIdField must reference a published UUID column.");
         }
+
+        var tracking = ResolvePublishedEditorTracking(request.EditorTracking, fields);
 
         var isManagedStore = request.StorageMode == LayerStorageMode.Managed || request.CreateEditableCopy;
         var hasEditCapabilities = request.Capabilities is { Count: > 0 }
@@ -1137,7 +1140,11 @@ internal sealed partial class PostgreSqlLayerPublishingService
             GlobalIdField = globalId?.Name,
             SupportsAttachments = request.SupportsAttachments,
             CanModify = isManagedStore && hasEditCapabilities,
-            SupportsRelatedRecords = false
+            SupportsRelatedRecords = false,
+            CreatorField = tracking.CreatorField,
+            CreatedAtField = tracking.CreatedAtField,
+            EditorField = tracking.EditorField,
+            UpdatedAtField = tracking.UpdatedAtField
         };
     }
 

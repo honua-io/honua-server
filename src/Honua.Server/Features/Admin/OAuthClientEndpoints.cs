@@ -291,7 +291,8 @@ internal static partial class OAuthClientEndpoints
         }
 
         return (uri.Scheme == Uri.UriSchemeHttps || uri.Scheme == Uri.UriSchemeHttp)
-            && string.IsNullOrEmpty(uri.Fragment);
+            && string.IsNullOrEmpty(uri.Fragment)
+            && string.IsNullOrEmpty(uri.UserInfo);
     }
 
     private static bool IsValidScopeToken(string? scope)

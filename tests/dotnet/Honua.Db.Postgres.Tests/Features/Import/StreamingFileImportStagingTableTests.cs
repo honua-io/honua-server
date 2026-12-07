@@ -41,9 +41,13 @@ public sealed partial class StreamingFileImportStagingTableTests(PostgresFixture
         AS $$
         BEGIN
             EXECUTE format('CREATE SCHEMA IF NOT EXISTS %I', schema_name);
+            IF to_regclass(format('%I.%I', schema_name, table_name)) IS NOT NULL THEN
+                RETURN;
+            END IF;
             EXECUTE format(
-                'CREATE TABLE IF NOT EXISTS %I.%I (id SERIAL PRIMARY KEY, geometry GEOMETRY(Geometry, %s), properties JSONB, created_at TIMESTAMPTZ DEFAULT NOW())',
+                'CREATE TABLE %I.%I (id SERIAL PRIMARY KEY, geometry GEOMETRY(Geometry, %s), properties JSONB, created_at TIMESTAMPTZ DEFAULT NOW())',
                 schema_name, table_name, target_srid);
+            EXECUTE format('COMMENT ON TABLE %I.%I IS %L', schema_name, table_name, 'honua:import-owned:v1');
         END;
         $$;
 

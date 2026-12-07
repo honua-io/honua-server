@@ -32,6 +32,8 @@ public static class GeoservicesAuthenticationModes
 
     public const string OAuth = "oauth";
 
+    public const string ArcGisToken = "arcgis-token";
+
     public const string Denied = "denied";
 
     public const string ExpiredToken = "expired-token";
@@ -59,19 +61,38 @@ public sealed record GeoservicesCredentialDescriptor
 
     public string? OAuthTokenEndpoint { get; init; }
 
+    public string? TokenUrl { get; init; }
+
+    public string? Referer { get; init; }
+
+    // Server-assigned references into IOperationSecretStore for queued imports; never accepted from HTTP clients.
+    public string? AccessTokenOperationSecretId { get; init; }
+
+    public string? PasswordOperationSecretId { get; init; }
+
+    public string? SecretPrincipalId { get; init; }
+
     [JsonIgnore]
     public bool HasCredentialMaterial =>
         !string.IsNullOrWhiteSpace(AccessToken) ||
         !string.IsNullOrWhiteSpace(AccessTokenSecretReference) ||
+        !string.IsNullOrWhiteSpace(AccessTokenOperationSecretId) ||
         !string.IsNullOrWhiteSpace(Username) ||
         !string.IsNullOrWhiteSpace(Password) ||
         !string.IsNullOrWhiteSpace(PasswordSecretReference) ||
+        !string.IsNullOrWhiteSpace(PasswordOperationSecretId) ||
         !string.IsNullOrWhiteSpace(OAuthClientId);
 
     [JsonIgnore]
     public bool HasPlaintextSecret =>
         !string.IsNullOrWhiteSpace(AccessToken) ||
         !string.IsNullOrWhiteSpace(Password);
+
+    [JsonIgnore]
+    public bool HasOperationSecretReference =>
+        !string.IsNullOrWhiteSpace(AccessTokenOperationSecretId) ||
+        !string.IsNullOrWhiteSpace(PasswordOperationSecretId) ||
+        !string.IsNullOrWhiteSpace(SecretPrincipalId);
 
     public string GetNormalizedMode()
     {
@@ -91,14 +112,16 @@ public sealed record GeoservicesCredentialDescriptor
         }
 
         if (!string.IsNullOrWhiteSpace(AccessToken) ||
-            !string.IsNullOrWhiteSpace(AccessTokenSecretReference))
+            !string.IsNullOrWhiteSpace(AccessTokenSecretReference) ||
+            !string.IsNullOrWhiteSpace(AccessTokenOperationSecretId))
         {
             return GeoservicesAuthenticationModes.Token;
         }
 
         if (!string.IsNullOrWhiteSpace(Username) ||
             !string.IsNullOrWhiteSpace(Password) ||
-            !string.IsNullOrWhiteSpace(PasswordSecretReference))
+            !string.IsNullOrWhiteSpace(PasswordSecretReference) ||
+            !string.IsNullOrWhiteSpace(PasswordOperationSecretId))
         {
             return GeoservicesAuthenticationModes.Basic;
         }
@@ -112,6 +135,7 @@ public sealed record GeoservicesCredentialDescriptor
             GeoservicesAuthenticationModes.Token => GeoservicesAuthenticationModes.Token,
             GeoservicesAuthenticationModes.Basic => GeoservicesAuthenticationModes.Basic,
             GeoservicesAuthenticationModes.OAuth => GeoservicesAuthenticationModes.OAuth,
+            GeoservicesAuthenticationModes.ArcGisToken => GeoservicesAuthenticationModes.ArcGisToken,
             GeoservicesAuthenticationModes.Denied => GeoservicesAuthenticationModes.Denied,
             GeoservicesAuthenticationModes.ExpiredToken => GeoservicesAuthenticationModes.ExpiredToken,
             GeoservicesAuthenticationModes.AuthRequired => GeoservicesAuthenticationModes.AuthRequired,

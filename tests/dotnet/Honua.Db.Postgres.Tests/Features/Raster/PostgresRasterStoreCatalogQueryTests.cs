@@ -281,13 +281,13 @@ public sealed class PostgresRasterStoreCatalogQueryTests(PostgresFixture fixture
         await using var command = connection.CreateCommand();
         // One INSERT ... SELECT generating grid*grid tiny 1x1 rasters via generate_series.
         command.CommandText = """
-            INSERT INTO raster_data (layer_id, name, raster, created_at)
-            SELECT @layerId,
-                   'tile-' || gx || '-' || gy,
-                   ST_AddBand(
-                       ST_MakeEmptyRaster(1, 1, gx * @cell, (gy * @cell) + @cell, @cell, -@cell, 0, 0, 4326),
-                       '8BUI'::text, 1, NULL),
-                   NOW()
+            SELECT insert_raster_data(
+                @layerId,
+                'tile-' || gx || '-' || gy,
+                ST_AddBand(
+                    ST_MakeEmptyRaster(1, 1, gx * @cell, (gy * @cell) + @cell, @cell, -@cell, 0, 0, 4326),
+                    '8BUI'::text, 1, NULL),
+                NULL, NULL, FALSE, NOW())
             FROM generate_series(0, @grid - 1) AS gx,
                  generate_series(0, @grid - 1) AS gy;
             """;
@@ -311,14 +311,13 @@ public sealed class PostgresRasterStoreCatalogQueryTests(PostgresFixture fixture
         await using var command = connection.CreateCommand();
         // A single-cell raster spanning [minX,maxX] x [0,10]; scale derived from the span.
         command.CommandText = """
-            INSERT INTO raster_data (layer_id, name, raster, created_at)
-            SELECT @layerId,
-                   @name,
-                   ST_AddBand(
-                       ST_MakeEmptyRaster(1, 1, @minX, 10, @maxX - @minX, -10, 0, 0, 4326),
-                       '8BUI'::text, 1, NULL),
-                   NOW()
-            RETURNING id;
+            SELECT insert_raster_data(
+                @layerId,
+                @name,
+                ST_AddBand(
+                    ST_MakeEmptyRaster(1, 1, @minX, 10, @maxX - @minX, -10, 0, 0, 4326),
+                    '8BUI'::text, 1, NULL),
+                NULL, NULL, FALSE, NOW());
             """;
         command.Parameters.AddWithValue("layerId", LayerId);
         command.Parameters.AddWithValue("name", name);
@@ -329,27 +328,10 @@ public sealed class PostgresRasterStoreCatalogQueryTests(PostgresFixture fixture
 
     private async Task CreateIndexedRasterTableAsync(string schema)
     {
+        await fixture.CreateRasterDataTableAsync(schema);
         await using var connection = await fixture.GetConnectionAsync(schema);
         await using var command = connection.CreateCommand();
-        // Mirrors migration 001 including the GiST envelope expression index the pushdown relies on.
-        command.CommandText = """
-            CREATE TABLE IF NOT EXISTS raster_data (
-                id BIGSERIAL PRIMARY KEY,
-                layer_id INTEGER NOT NULL,
-                name VARCHAR(255) NOT NULL,
-                raster raster NOT NULL,
-                acquisition_date TIMESTAMPTZ,
-                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-                updated_at TIMESTAMPTZ,
-                width INTEGER GENERATED ALWAYS AS (ST_Width(raster)) STORED,
-                height INTEGER GENERATED ALWAYS AS (ST_Height(raster)) STORED,
-                band_count INTEGER GENERATED ALWAYS AS (ST_NumBands(raster)) STORED,
-                pixel_type VARCHAR(10) GENERATED ALWAYS AS (ST_BandPixelType(raster, 1)) STORED,
-                srid INTEGER GENERATED ALWAYS AS (ST_SRID(raster)) STORED
-            );
-            CREATE INDEX IF NOT EXISTS idx_raster_data_layer_id ON raster_data(layer_id);
-            CREATE INDEX IF NOT EXISTS idx_raster_data_envelope ON raster_data USING GIST (ST_Envelope(raster));
-            """;
+        command.CommandText = "CREATE INDEX IF NOT EXISTS idx_raster_data_layer_id ON raster_data(layer_id);";
         await command.ExecuteNonQueryAsync();
     }
 

@@ -191,7 +191,7 @@ public sealed class GeoservicesImportReconciliationGateTests(PostgresFixture fix
             layer.SourceGeometry.UnconvertedTargetFeatureIds.Should().BeEquivalentTo(
                 new[] { stored["unconverted"].Id });
             layer.SourceGeometry.InvalidTargetFeatureIds.Should().BeEmpty();
-            stored.Values.Select(row => row.Id).Should().NotIntersectWith(new long[] { 8536, 10590, 11252, 11323 });
+            stored.Values.Select(row => row.Id).Should().BeEquivalentTo(new long[] { 8536, 10590, 11252, 11323 });
         }
         finally
         {

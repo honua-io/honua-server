@@ -92,6 +92,157 @@ public sealed class GeoServicesRestClientSecurityTests
 
     [Trait("Tier", "Fast")]
     [Fact]
+    public async Task DiscoverServiceAsync_WithArcGisTokenCredentials_MintsTokenOnceAndSendsHeader()
+    {
+        var tokenRequests = 0;
+        var seenHeaders = new List<(string? Auth, string? Referer)>();
+        using var handler = CreateArcGisTokenHandler(() => tokenRequests++, seenHeaders);
+        var client = CreateClient(handler, (_, _) => Task.FromResult(new[] { IPAddress.Parse("93.184.216.34") }));
+        var credentials = new GeoservicesCredentialDescriptor
+        {
+            Mode = GeoservicesAuthenticationModes.ArcGisToken,
+            Username = "gis-editor",
+            Password = "secret-pass",
+            Referer = "https://console.example.com"
+        };
+
+        var first = await client.DiscoverServiceAsync(
+            "https://example.com/arcgis/rest/services/Secured/FeatureServer", 5, 0, CancellationToken.None, credentials);
+        var second = await client.DiscoverServiceAsync(
+            "https://example.com/arcgis/rest/services/Secured/FeatureServer", 5, 0, CancellationToken.None, credentials);
+
+        first.ServiceName.Should().Be("Secured Service");
+        second.ServiceName.Should().Be("Secured Service");
+        tokenRequests.Should().Be(1, "minted tokens should be cached across requests within their lifetime");
+        seenHeaders.Should().HaveCount(2)
+            .And.OnlyContain(h => h.Auth == "Bearer minted-arcgis-token" && h.Referer == "https://console.example.com/");
+    }
+
+    private static DelegateHandler CreateArcGisTokenHandler(
+        Action onTokenRequest,
+        List<(string? Auth, string? Referer)> seenHeaders)
+        => new((request, _) =>
+        {
+            var url = request.RequestUri!.ToString();
+            if (url.EndsWith("/arcgis/tokens/generateToken", StringComparison.Ordinal))
+            {
+                onTokenRequest();
+                request.Method.Should().Be(HttpMethod.Post);
+                return Task.FromResult<HttpResponseMessage>(new Honua.TestKit.CallerOwnedHttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("""{"token":"minted-arcgis-token","expires":4102444800000}""", Encoding.UTF8, "application/json")
+                });
+            }
+
+            var auth = request.Headers.TryGetValues("X-Esri-Authorization", out var authValues) ? authValues.SingleOrDefault() : null;
+            var referer = request.Headers.TryGetValues("Referer", out var refValues) ? refValues.SingleOrDefault() : null;
+            seenHeaders.Add((auth, referer));
+            url.Should().NotContain("minted-arcgis-token").And.NotContain("secret-pass");
+            return Task.FromResult<HttpResponseMessage>(new Honua.TestKit.CallerOwnedHttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("""{"serviceDescription":"Secured Service","layers":[]}""", Encoding.UTF8, "application/json")
+            });
+        });
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task DiscoverServiceAsync_WithArcGisTokenPointingAtPrivateTokenUrl_ThrowsBeforeSendingCredentials()
+    {
+        using var handler = new CountingHandler();
+        var client = CreateClient(handler, (host, _) => Task.FromResult(
+            host == "internal.example.com"
+                ? new[] { IPAddress.Parse("10.0.0.5") }
+                : new[] { IPAddress.Parse("93.184.216.34") }));
+
+        await Assert.ThrowsAsync<HttpRequestException>(() =>
+            client.DiscoverServiceAsync(
+                "https://example.com/arcgis/rest/services/Secured/FeatureServer",
+                timeoutSeconds: 5,
+                maxRetries: 0,
+                CancellationToken.None,
+                new GeoservicesCredentialDescriptor
+                {
+                    Mode = GeoservicesAuthenticationModes.ArcGisToken,
+                    Username = "gis-editor",
+                    Password = "secret-pass",
+                    TokenUrl = "https://internal.example.com/tokens/generateToken"
+                }));
+
+        handler.RequestCount.Should().Be(0);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task GetLayerInfoAsync_ParsesEditFieldsInfoAndTruncatedDomainFlags()
+    {
+        var layerJson = BuildTrackedLayerWithOversizedDomainJson();
+        using var handler = new DelegateHandler((request, _) =>
+        {
+            var body = request.RequestUri!.ToString().Contains("/query", StringComparison.Ordinal) ? """{"count":5}""" : layerJson;
+            return Task.FromResult<HttpResponseMessage>(new Honua.TestKit.CallerOwnedHttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(body, Encoding.UTF8, "application/json")
+            });
+        });
+
+        var client = CreateClient(handler, (_, _) => Task.FromResult(new[] { IPAddress.Parse("93.184.216.34") }));
+        var info = await client.GetLayerInfoAsync(
+            "https://example.com/arcgis/rest/services/Parcels/FeatureServer", 0, 5, 0, CancellationToken.None);
+
+        info.EditFieldsInfo.Should().BeEquivalentTo(new GeoservicesEditFieldsInfo
+        {
+            CreatorField = "Created_User",
+            CreationDateField = "Created_Date",
+            EditorField = "Last_Edited_User",
+            EditDateField = "Last_Edited_Date"
+        });
+        var bigCode = info.Fields.Single(f => f.Name == "BIG_CODE");
+        bigCode.Domain.Should().BeNull();
+        bigCode.DomainTruncated.Should().BeTrue();
+        bigCode.TruncatedDomainName.Should().Be("HugeLookup");
+    }
+
+    private static string BuildTrackedLayerWithOversizedDomainJson()
+    {
+        var overCapEntries = string.Join(',',
+            Enumerable.Range(1, GeoServicesFieldDomainParser.CodedValueDomainCap + 1)
+                .Select(i => $"{{\"name\":\"V{i}\",\"code\":{i}}}"));
+        return $$"""
+            {
+              "id": 0,
+              "name": "Parcels",
+              "geometryType": "esriGeometryPolygon",
+              "editFieldsInfo": {
+                "creationDateField": "Created_Date",
+                "creatorField": "Created_User",
+                "editDateField": "Last_Edited_Date",
+                "editorField": "Last_Edited_User"
+              },
+              "fields": [
+                { "name": "OBJECTID", "type": "esriFieldTypeOID" },
+                { "name": "Created_User", "type": "esriFieldTypeString" },
+                { "name": "Created_Date", "type": "esriFieldTypeDate" },
+                { "name": "Last_Edited_User", "type": "esriFieldTypeString" },
+                { "name": "Last_Edited_Date", "type": "esriFieldTypeDate" },
+                {
+                  "name": "BIG_CODE",
+                  "type": "esriFieldTypeInteger",
+                  "domain": { "type": "codedValue", "name": "HugeLookup", "codedValues": [{{overCapEntries}}] }
+                }
+              ]
+            }
+            """;
+    }
+
+    private sealed class DelegateHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send)
+        : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            => send(request, cancellationToken);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
     public async Task GetServiceMetadataAsync_WithBasicCredentials_SendsAuthorizationHeaderWithoutQuerySecret()
     {
         var handler = new RecordingHandler("{}");

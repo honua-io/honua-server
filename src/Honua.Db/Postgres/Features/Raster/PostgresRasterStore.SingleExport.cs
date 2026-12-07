@@ -71,7 +71,7 @@ internal sealed partial class PostgresRasterStore
         referenceCommand.CommandText = $"""
             SELECT id
             FROM {_rasterDataTable}
-            WHERE layer_id = @layerId AND raster IS NOT NULL
+            WHERE layer_id = @layerId AND band_count > 0
             LIMIT 1
             """;
         AddParameter(referenceCommand, "@layerId", layerId);

@@ -8,7 +8,7 @@
   "matrixSource": "docs/gis/data/client-certification-matrix.v1.json",
   "proseContract": "docs/gis/CLIENT_CERTIFICATION_FIXTURE_CONTRACT.md",
   "evidenceSchema": "docs/gis/CROSS_CLIENT_CERTIFICATION_EVIDENCE.md",
-  "fixtureRevision": "sha256:ff88ab12075b10b4085ab15476641bc08b6b4da2f7039614fb81747770a5a453",
+  "fixtureRevision": "sha256:843149a6810796ab5fbbf0d2446c9ea89181cd28e8d6444dffa4ae1876732e68",
   "serverConfigRevision": "sha256:86d998ea03183b92f43a4f207e94498806c02aa50acdcb685618d6baf1eb71cf",
   "authPolicyRevision": "sha256:9068f9d255f917b14ba5cff7c9a9defc268f69892e7605923f9d3f5dc3f5fea9",
   "digestAlgorithms": {
@@ -41,13 +41,13 @@
     {
       "path": "tests/seed/client-compat-v1.sql",
       "role": "fixture",
-      "sha256": "sha256:de984ca5ed628cac368578ba63a80e86f3233aab69148c5097367fa02ad3b82b",
+      "sha256": "sha256:2dedbbe19f96ee6b8e457c500ea01891944988397aeb0f8f511085460b113530",
       "purpose": "Canonical vector and raster seed: base schema, honua.seed_metadata_v2_compat_snapshot, service test_service, canonical Point layer 0 with a deterministic 64x64 single-band raster and statistics, ten read fixtures, and isolated WFS-T mutation layers 10-12. Additive cert_relations service with attachment parents and bidirectional asset/inspection relationships."
     },
     {
       "path": "tests/seed/browser-compat.yaml",
       "role": "fixture",
-      "sha256": "sha256:fab0f965fe27d52397cf488b94812c3dc64b5feae048513dd6e3ac1cc63bddb6",
+      "sha256": "sha256:7924d944c6758a02ae59ec8dbb7b16cd9bb21542176eabc2cabaee73181f3c85",
       "purpose": "Render/raster seed: service browser_compat with Point/LineString/Polygon layers 2000/2001/2002 and one deterministic 64x64 single-band raster on layer 2000."
     },
     {
@@ -4088,7 +4088,7 @@
     "producer": "tests/python/shared/cert_envelope.py::build_lane_runtime",
     "currentValues": {
       "fixture_revision": {
-        "value": "sha256:de984ca5ed628cac368578ba63a80e86f3233aab69148c5097367fa02ad3b82b",
+        "value": "sha256:2dedbbe19f96ee6b8e457c500ea01891944988397aeb0f8f511085460b113530",
         "boundTo": "inputs[tests/seed/client-compat-v1.sql].sha256",
         "convergenceTarget": "fixtureRevision",
         "gapId": "receipt-binding-uses-per-file-digests"

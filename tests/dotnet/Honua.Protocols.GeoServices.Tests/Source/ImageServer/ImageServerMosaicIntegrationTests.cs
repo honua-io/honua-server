@@ -239,17 +239,19 @@ public sealed class ImageServerMosaicIntegrationTests : IClassFixture<WebAppFixt
 
                 await using var insert = connection.CreateCommand();
                 insert.CommandText = """
-                    INSERT INTO honua.raster_data (layer_id, name, raster, acquisition_date, created_at)
-                    SELECT @layerId,
-                           'four-band',
-                           ST_AddBand(ST_AddBand(ST_AddBand(ST_AddBand(
-                               ST_MakeEmptyRaster(2, 2, 0, 2, 1, -1, 0, 0, 4326),
-                               '32BF'::text, 17, NULL),
-                               '32BF'::text, 22.5, NULL),
-                               '32BF'::text, 39, NULL),
-                               '32BF'::text, 45, NULL),
-                           @acquired,
-                           @acquired;
+                    SELECT honua.insert_raster_data(
+                        @layerId,
+                        'four-band',
+                        ST_AddBand(ST_AddBand(ST_AddBand(ST_AddBand(
+                            ST_MakeEmptyRaster(2, 2, 0, 2, 1, -1, 0, 0, 4326),
+                            '32BF'::text, 17, NULL),
+                            '32BF'::text, 22.5, NULL),
+                            '32BF'::text, 39, NULL),
+                            '32BF'::text, 45, NULL),
+                        NULL,
+                        @acquired,
+                        FALSE,
+                        @acquired);
                     """;
                 insert.Parameters.AddWithValue("layerId", WebAppFixture.TestLayerId);
                 insert.Parameters.AddWithValue("acquired", RasterIntegrationTestData.WestAcquisition.UtcDateTime);

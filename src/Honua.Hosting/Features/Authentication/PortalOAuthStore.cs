@@ -13,8 +13,10 @@ namespace Honua.Infrastructure.Authentication;
 
 internal sealed partial class PortalOAuthStore(
     ISecurityTokenStore tokens,
-    ILogger<PortalOAuthStore> logger)
+    ILogger<PortalOAuthStore> logger,
+    TimeProvider? timeProvider = null)
 {
+    private readonly TimeProvider _timeProvider = timeProvider ?? TimeProvider.System;
     public async Task<string> CreateBrokerSessionAsync(
         PortalOAuthBrokerSession session,
         CancellationToken cancellationToken)
@@ -68,7 +70,7 @@ internal sealed partial class PortalOAuthStore(
             return Task.CompletedTask;
         }
 
-        var now = DateTimeOffset.UtcNow;
+        var now = _timeProvider.GetUtcNow();
         var marker = new PortalOAuthRefreshRevocation
         {
             RevokedAt = now,
@@ -110,7 +112,7 @@ internal sealed partial class PortalOAuthStore(
 
         var marker = JsonSerializer.Deserialize(stored.Payload, PortalOAuthStoreJsonContext.Default.PortalOAuthRefreshRevocation)
             ?? throw new JsonException("The stored principal revocation marker is missing its payload.");
-        return marker.ExpiresAt > DateTimeOffset.UtcNow && issuedAt <= marker.RevokedAt;
+        return marker.ExpiresAt > _timeProvider.GetUtcNow() && issuedAt <= marker.RevokedAt;
     }
 
     public async Task<string> CreateRefreshTokenAsync(
@@ -175,6 +177,17 @@ internal sealed partial class PortalOAuthStore(
             PortalOAuthStoreJsonContext.Default.PortalOAuthRefreshToken,
             cancellationToken);
 
+    // Updates an in-place non-rotating refresh token after IdP re-verification (e.g. rotated IdP refresh token and advanced source expiry).
+    public Task UpdateRefreshTokenAsync(
+        string tokenValue,
+        PortalOAuthRefreshToken record,
+        CancellationToken cancellationToken)
+        => SetAsync(
+            new SecurityTokenKey(SecurityTokenKind.PortalRefreshToken, tokenValue),
+            record,
+            PortalOAuthStoreJsonContext.Default.PortalOAuthRefreshToken,
+            cancellationToken);
+
     // A credential another node will not see must not look issued, so a store failure reaches the caller.
     private async Task SetAsync<T>(
         SecurityTokenKey key,
@@ -188,7 +201,7 @@ internal sealed partial class PortalOAuthStore(
             await tokens.StoreAsync(
                 key,
                 JsonSerializer.SerializeToUtf8Bytes(value, typeInfo),
-                value.ExpiresAt - DateTimeOffset.UtcNow,
+                value.ExpiresAt - _timeProvider.GetUtcNow(),
                 cancellationToken).ConfigureAwait(false);
         }
         catch (Exception storeFailure) when (storeFailure is not OutOfMemoryException and not OperationCanceledException)
@@ -233,7 +246,7 @@ internal sealed partial class PortalOAuthStore(
         }
 
         var value = JsonSerializer.Deserialize(stored.Payload, typeInfo);
-        return value is null || value.ExpiresAt <= DateTimeOffset.UtcNow ? null : value;
+        return value is null || value.ExpiresAt <= _timeProvider.GetUtcNow() ? null : value;
     }
 
     private static string CreateValue()
@@ -282,6 +295,10 @@ internal sealed class PortalOAuthAuthorizationCode : PortalOAuthRecord
     public int? ExpirationMinutes { get; init; }
 
     public required PortalOAuthPrincipal Principal { get; init; }
+
+    public string? ProviderKey { get; init; }
+
+    public string? IdpRefreshToken { get; init; }
 }
 
 internal sealed class PortalOAuthRefreshToken : PortalOAuthRecord
@@ -296,6 +313,10 @@ internal sealed class PortalOAuthRefreshToken : PortalOAuthRecord
     public required PortalOAuthPrincipal Principal { get; init; }
 
     public DateTimeOffset IssuedAt { get; init; }
+
+    public string? ProviderKey { get; init; }
+
+    public string? IdpRefreshToken { get; init; }
 }
 
 internal sealed class PortalOAuthRefreshRevocation : PortalOAuthRecord
@@ -306,6 +327,8 @@ internal sealed class PortalOAuthRefreshRevocation : PortalOAuthRecord
 internal sealed class PortalOAuthPrincipal
 {
     public required string PrincipalId { get; init; }
+
+    public string? Username { get; init; }
 
     public string? DisplayName { get; init; }
 
@@ -330,6 +353,7 @@ internal sealed class PortalOAuthPrincipal
         => new()
         {
             PrincipalId = principal.PrincipalId,
+            Username = principal.Username,
             DisplayName = principal.DisplayName,
             TenantId = principal.TenantId,
             Roles = principal.Roles.ToArray(),

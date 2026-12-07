@@ -88,7 +88,7 @@ Open `http://localhost:8080/ogc/features/collections` in a browser and confirm t
 
 ## Authenticated sources
 
-For secured GeoServices REST services, send a `credentials` object instead of embedding credentials in the URL. Discovery accepts inline tokens; queued imports must use secret references — plaintext `accessToken`/`password` values are rejected so job state never persists secrets:
+For secured GeoServices REST services, send a `credentials` object instead of embedding credentials in the URL. Queued imports accept either allowlisted secret references (`accessTokenSecretReference`/`passwordSecretReference`) or inline credentials (`accessToken`/`password`), which the server writes to the encrypted operation secret store bound to the job and strips before enqueueing so plaintext secrets are never stored in job records:
 
 For a token stored in an environment-backed secret, run `POST /api/v1/admin/import/geoservices/start` with this body:
 
@@ -104,7 +104,7 @@ For a token stored in an environment-backed secret, run `POST /api/v1/admin/impo
 }
 ```
 
-Supported modes are `token`, `oauth`, and `basic` (`username` + `passwordSecretReference`).
+Supported modes are `token`, `oauth`, `basic` (`username` + `password`/`passwordSecretReference`), and `arcgis-token` (`username` + `password`/`passwordSecretReference`, with optional `tokenUrl` and `referer`).
 
 ## Troubleshoot
 
@@ -112,7 +112,7 @@ Supported modes are `token`, `oauth`, and `basic` (`username` + `passwordSecretR
 - **`Failed to connect to source service` (502)** — the source is unreachable or timing out; raise `timeoutSeconds` on discovery or `requestTimeoutSeconds` on the import.
 - **Source authentication required/expired (401) or denied (403)** — supply or refresh source credentials; discovery preserves these statuses and does not misreport them as a connectivity failure.
 - **`Durable import storage is unavailable. Configure the system database and job worker.` (503)** — queued GeoServices imports are stored as durable jobs in the system PostgreSQL database, and this server has no job store or queue; check that its system database is configured.
-- **Plaintext credential rejected on start** — queued jobs only accept `accessTokenSecretReference`/`passwordSecretReference`; store the secret and reference it.
+- **Plaintext credential rejected on start** — inline credentials on queued jobs require an active operation secret store; configure managed key-ring storage or supply allowlisted `accessTokenSecretReference`/`passwordSecretReference` values.
 - **Secret reference refused (400) or not resolved** — a reference must be a whole `provider:identifier` value permitted under `Security__RequestSecretReferences__*` ([References supplied in a request](../deploy/configuration.md#references-supplied-in-a-request)). Nothing is permitted by default.
 - **Import completed but the layer is missing** — confirm `autoPublish` was not set to `false`; otherwise publish the imported table manually ([Publish layers](publish-layers.md)).
 

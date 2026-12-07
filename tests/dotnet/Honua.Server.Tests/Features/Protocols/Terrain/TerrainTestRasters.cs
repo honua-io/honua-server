@@ -125,13 +125,14 @@ internal static class TerrainTestRasters
 
         await using var insert = connection.CreateCommand();
         insert.CommandText = $"""
-            INSERT INTO honua.raster_data (layer_id, name, description, raster, acquisition_date, created_at)
-            SELECT @layerId,
-                   'unsupported-dem',
-                   'Unsupported raster for terrain validation tests',
-                   {rasterSql},
-                   @acquisitionDate,
-                   @createdAt;
+            SELECT honua.insert_raster_data(
+                @layerId,
+                'unsupported-dem',
+                {rasterSql},
+                'Unsupported raster for terrain validation tests',
+                @acquisitionDate,
+                FALSE,
+                @createdAt);
             """;
         insert.Parameters.AddWithValue("layerId", WebAppFixture.TestLayerId);
         insert.Parameters.AddWithValue("upperLeftX", -WebMercatorExtent);
