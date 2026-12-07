@@ -100,7 +100,7 @@ public static class RingClosure
     }
 
     private static bool IsClosed(double[] first, double[] last)
-        => first.Length >= 2 && last.Length >= 2 && first[0].Equals(last[0]) && first[1].Equals(last[1]);
+        => first.Length >= 2 && last.Length >= 2 && new Coordinate(first[0], first[1]).Equals2D(new Coordinate(last[0], last[1]));
 
     private static bool CloseGeometry(JsonObject geometry)
     {
@@ -154,14 +154,11 @@ public static class RingClosure
     private static bool IsClosed(JsonNode? first, JsonNode? last)
         => first is JsonArray { Count: >= 2 } firstPosition
             && last is JsonArray { Count: >= 2 } lastPosition
-            && TryReadOrdinate(firstPosition[0], out var firstX) && TryReadOrdinate(lastPosition[0], out var lastX)
-            && TryReadOrdinate(firstPosition[1], out var firstY) && TryReadOrdinate(lastPosition[1], out var lastY)
-            ? firstX.Equals(lastX) && firstY.Equals(lastY)
+            && ReadOrdinate(firstPosition[0]) is { } firstX && ReadOrdinate(lastPosition[0]) is { } lastX
+            && ReadOrdinate(firstPosition[1]) is { } firstY && ReadOrdinate(lastPosition[1]) is { } lastY
+            ? new Coordinate(firstX, firstY).Equals2D(new Coordinate(lastX, lastY))
             : true;
 
-    private static bool TryReadOrdinate(JsonNode? node, out double value)
-    {
-        value = 0;
-        return node is JsonValue ordinate && ordinate.TryGetValue(out value);
-    }
+    private static double? ReadOrdinate(JsonNode? node)
+        => node is JsonValue ordinate && ordinate.TryGetValue(out double value) ? value : null;
 }

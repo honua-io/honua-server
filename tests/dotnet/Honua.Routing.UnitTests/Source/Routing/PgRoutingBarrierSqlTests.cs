@@ -2,7 +2,6 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Data;
-using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Routing.Features.Routing.Domain;
@@ -82,15 +81,9 @@ public sealed partial class PgRoutingBarrierSqlTests
             => throw new NotSupportedException();
     }
 
-    private sealed class BarrierSqlSession(int blockedRowCount) : IDatabaseSession
+    private sealed class BarrierSqlSession(int blockedRowCount) : ScriptedRoutingSqlSession
     {
-        public List<string> Sql { get; } = [];
-
-        public string ConnectionString => "scripted";
-
-        public bool IsTransactional => false;
-
-        public Task<int> ExecuteAsync(string sql, object? parameters = null, CancellationToken cancellationToken = default)
+        public override Task<int> ExecuteAsync(string sql, object? parameters = null, CancellationToken cancellationToken = default)
         {
             Sql.Add(sql);
             if (sql.Contains("INSERT INTO pg_temp.honua_blocked_edges", StringComparison.Ordinal))
@@ -107,63 +100,12 @@ public sealed partial class PgRoutingBarrierSqlTests
             throw new InvalidOperationException("Unexpected routing SQL: " + sql);
         }
 
-        public Task<T?> QuerySingleOrDefaultAsync<T>(string sql, object? parameters = null, CancellationToken cancellationToken = default)
-            => throw new NotSupportedException(sql);
-
-        public IAsyncEnumerable<T> QueryAsync<T>(string sql, object? parameters = null, CancellationToken cancellationToken = default)
-            => throw new NotSupportedException(sql);
-
-        public Task<T?> QuerySingleOrDefaultAsync<T>(
-            string sql,
-            Func<IDatabaseRow, T> rowMapper,
-            object? parameters = null,
-            CancellationToken cancellationToken = default)
-        {
-            Sql.Add(sql);
-            var rows = RowsFor(sql, parameters);
-            if (rows.Count == 0)
-            {
-                return Task.FromResult<T?>(default);
-            }
-
-            return Task.FromResult<T?>(rowMapper(new ScriptedRow(rows[0])));
-        }
-
-        public async IAsyncEnumerable<T> QueryAsync<T>(
-            string sql,
-            Func<IDatabaseRow, T> rowMapper,
-            object? parameters = null,
-            [EnumeratorCancellation] CancellationToken cancellationToken = default)
-        {
-            Sql.Add(sql);
-            foreach (var values in RowsFor(sql, parameters))
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                yield return rowMapper(new ScriptedRow(values));
-            }
-
-            await Task.CompletedTask;
-        }
-
-        public Task<IDatabaseSession> BeginTransactionAsync(
-            IsolationLevel isolationLevel = IsolationLevel.RepeatableRead,
-            CancellationToken cancellationToken = default)
-            => throw new NotSupportedException();
-
-        public Task CommitAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
-
-        public Task RollbackAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
-
-        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
-
-        private static List<object?[]> RowsFor(string sql, object? parameters)
+        protected override List<object?[]> RowsFor(string sql, object? parameters)
         {
             var args = parameters as IReadOnlyDictionary<string, object?>;
             if (sql.Contains("ways_vertices_pgr", StringComparison.Ordinal))
             {
-                var lon = Convert.ToDouble(args!["lon"], System.Globalization.CultureInfo.InvariantCulture);
-                var lat = Convert.ToDouble(args["lat"], System.Globalization.CultureInfo.InvariantCulture);
-                return [[VertexFor(lon, lat), 0d]];
+                return [SnappedVertexRow(args!)];
             }
 
             if (sql.Contains("pgr_dijkstra", StringComparison.Ordinal))
@@ -179,36 +121,5 @@ public sealed partial class PgRoutingBarrierSqlTests
 
             throw new InvalidOperationException("Unexpected routing SQL: " + sql);
         }
-
-        private static long VertexFor(double lon, double lat)
-        {
-            if (Math.Abs(lat) < 1e-9 && Math.Abs(lon) < 1e-9)
-            {
-                return 1;
-            }
-
-            if (Math.Abs(lat) < 1e-9 && Math.Abs(lon - 0.01) < 1e-9)
-            {
-                return 2;
-            }
-
-            if (Math.Abs(lat - 0.02) < 1e-9 && Math.Abs(lon - 0.02) < 1e-9)
-            {
-                return 9;
-            }
-
-            return 1;
-        }
-    }
-
-    private sealed class ScriptedRow(object?[] values) : IDatabaseRow
-    {
-        public int FieldCount => values.Length;
-
-        public bool IsNull(int ordinal) => values[ordinal] is null;
-
-        public T GetFieldValue<T>(int ordinal) => (T)values[ordinal]!;
-
-        public int GetOrdinal(string name) => throw new NotSupportedException(name);
     }
 }

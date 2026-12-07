@@ -200,6 +200,22 @@ internal static class GeoprocessingOutputArtifactEndpoints
                 detail: "The staged output store for this artifact is not configured on this host.");
         }
 
+        var spool = await SpoolFeatureStreamAsGeoJsonAsync(context, job, reference).ConfigureAwait(false);
+        if (spool is null)
+        {
+            return ArtifactNotAvailable(job.OperationId, artifactIndex);
+        }
+
+        context.Response.Headers.CacheControl = "no-store";
+        context.Response.Headers.XContentTypeOptions = "nosniff";
+        return Results.Stream(spool, GeoprocessingFeatureStreamResults.MediaType, enableRangeProcessing: true);
+    }
+
+    private static async Task<Stream?> SpoolFeatureStreamAsGeoJsonAsync(
+        HttpContext context,
+        ExecutionJobRecord job,
+        string reference)
+    {
         var spool = CreateDeleteOnCloseSpool();
         try
         {
@@ -215,7 +231,7 @@ internal static class GeoprocessingOutputArtifactEndpoints
         catch (Exception exception) when (exception is InvalidDataException or InvalidOperationException)
         {
             await spool.DisposeAsync().ConfigureAwait(false);
-            return ArtifactNotAvailable(job.OperationId, artifactIndex);
+            return null;
         }
         catch
         {
@@ -224,9 +240,7 @@ internal static class GeoprocessingOutputArtifactEndpoints
         }
 
         spool.Position = 0;
-        context.Response.Headers.CacheControl = "no-store";
-        context.Response.Headers.XContentTypeOptions = "nosniff";
-        return Results.Stream(spool, GeoprocessingFeatureStreamResults.MediaType, enableRangeProcessing: true);
+        return spool;
     }
 
     private static async Task<IResult> ServeVerifiedArtifactAsync(

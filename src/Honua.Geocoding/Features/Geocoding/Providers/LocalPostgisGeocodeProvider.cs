@@ -91,22 +91,8 @@ internal sealed partial class LocalPostgisGeocodeProvider : BaseGeocodeProvider,
         // Each token must appear in the normalized search text (AND semantics); a number must appear as a
         // whole word, so a house number does not match inside a ZIP code. The SQL order only bounds the
         // ranking window: candidates are ranked by match score in code, then trimmed to the limit.
-        var conditions = new List<string>(tokens.Count);
         await using var command = _dataSource.CreateCommand();
-        for (var i = 0; i < tokens.Count; i++)
-        {
-            var token = EscapeLike(tokens[i]);
-            if (IsNumberToken(tokens[i]))
-            {
-                conditions.Add($"(' ' || search_text || ' ') LIKE @t{i}");
-                command.Parameters.AddWithValue($"t{i}", "% " + token + " %");
-            }
-            else
-            {
-                conditions.Add($"search_text LIKE @t{i}");
-                command.Parameters.AddWithValue($"t{i}", "%" + token + "%");
-            }
-        }
+        var conditions = AddTokenConditions(command, tokens);
 
         if (countryCodes is not null)
         {
@@ -138,15 +124,7 @@ internal sealed partial class LocalPostgisGeocodeProvider : BaseGeocodeProvider,
             ranked.Add(new RankedCandidate(MapCandidate(reader, score, request.SpatialReferenceWkid), searchValue.Length));
         }
 
-        var candidates = ranked
-            .OrderByDescending(entry => entry.Candidate.Score)
-            .ThenBy(entry => entry.SearchTextLength)
-            .ThenBy(entry => entry.Candidate.Address, StringComparer.Ordinal)
-            .Take(limit)
-            .Select(entry => entry.Candidate)
-            .ToList();
-
-        return candidates;
+        return TopByScore(ranked, limit);
     }
 
     public override async Task<ReverseGeocodeMatch?> ReverseGeocodeAsync(
@@ -359,6 +337,36 @@ internal sealed partial class LocalPostgisGeocodeProvider : BaseGeocodeProvider,
 
         return Math.Clamp(50.0 + (ratio * 35.0), 50.0, 85.0);
     }
+
+    private static List<string> AddTokenConditions(NpgsqlCommand command, List<string> tokens)
+    {
+        var conditions = new List<string>(tokens.Count);
+        for (var i = 0; i < tokens.Count; i++)
+        {
+            var token = EscapeLike(tokens[i]);
+            if (IsNumberToken(tokens[i]))
+            {
+                conditions.Add($"(' ' || search_text || ' ') LIKE @t{i}");
+                command.Parameters.AddWithValue($"t{i}", "% " + token + " %");
+            }
+            else
+            {
+                conditions.Add($"search_text LIKE @t{i}");
+                command.Parameters.AddWithValue($"t{i}", "%" + token + "%");
+            }
+        }
+
+        return conditions;
+    }
+
+    private static List<GeocodeCandidate> TopByScore(List<RankedCandidate> ranked, int limit)
+        => ranked
+            .OrderByDescending(entry => entry.Candidate.Score)
+            .ThenBy(entry => entry.SearchTextLength)
+            .ThenBy(entry => entry.Candidate.Address, StringComparer.Ordinal)
+            .Take(limit)
+            .Select(entry => entry.Candidate)
+            .ToList();
 
     private static bool IsNumberToken(string token)
         => token.All(char.IsAsciiDigit);
