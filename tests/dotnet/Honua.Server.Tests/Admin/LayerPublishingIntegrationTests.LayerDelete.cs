@@ -30,7 +30,7 @@ public sealed partial class LayerPublishingIntegrationTests
 
         // Seed a mirrored style-layer-{storageId} catalog style and associate it with the layer.
         var mirroredStyleId = $"style-layer-{layer.StorageLayerId}";
-        await using (var styleConn = new Npgsql.NpgsqlConnection(_fixture.ConnectionString))
+        await using (var styleConn = new Npgsql.NpgsqlConnection(_fixture.Postgres.ConnectionString))
         {
             await styleConn.OpenAsync();
             await using var seedStyle = new Npgsql.NpgsqlCommand("""
@@ -54,7 +54,7 @@ public sealed partial class LayerPublishingIntegrationTests
         deleted.DeletedStorageLayerIds.Should().Equal(layer.StorageLayerId);
         deleted.ServiceNames.Should().Equal(_serviceName);
 
-        await using (var verifyConn = new Npgsql.NpgsqlConnection(_fixture.ConnectionString))
+        await using (var verifyConn = new Npgsql.NpgsqlConnection(_fixture.Postgres.ConnectionString))
         {
             await verifyConn.OpenAsync();
             await using var checkStyle = new Npgsql.NpgsqlCommand(
@@ -183,7 +183,7 @@ public sealed partial class LayerPublishingIntegrationTests
         var layer = await PublishLayerAsync(BuildDeleteGuardPublishRequest("Large service delete"));
         _layerId = layer.StorageLayerId;
 
-        await using (var connection = new Npgsql.NpgsqlConnection(_fixture.ConnectionString))
+        await using (var connection = new Npgsql.NpgsqlConnection(_fixture.Postgres.ConnectionString))
         {
             await connection.OpenAsync();
             await using var seed = new Npgsql.NpgsqlCommand("""

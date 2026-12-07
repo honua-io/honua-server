@@ -69,12 +69,10 @@ public sealed class VectorTileSizeLimitTests
         context.Request.Path = path;
         context.Response.Body = new MemoryStream();
 
-        var error = new Honua.Infrastructure.Models.StandardErrorResponse
-        {
-            StatusCode = statusCode,
-            Title = "Database unavailable",
-            Detail = "Database query timed out."
-        };
+        var error = new Honua.Infrastructure.Models.StandardErrorResponse(
+            statusCode,
+            "Database unavailable",
+            "Database query timed out.");
         var result = Honua.Infrastructure.Models.StandardErrorResponseFormatter.FormatError(context, error);
         await result.ExecuteAsync(context);
 
