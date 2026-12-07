@@ -422,8 +422,18 @@ internal static partial class LayerValidationHelpers
                     StandardErrorHelpers.CreateNotFound(context, $"Collection '{collectionId}' not found."));
         }
 
+        var isNumericCollectionId = int.TryParse(
+            collectionId, NumberStyles.Integer, CultureInfo.InvariantCulture, out var numericCollectionId);
+
         bool MatchesCollectionId(MetadataV2Layer p)
         {
+            if (isNumericCollectionId &&
+                snapshot.ResolveStorageLayerId(p) is int boundStorageLayerId &&
+                boundStorageLayerId != numericCollectionId)
+            {
+                return false;
+            }
+
             if (string.Equals(p.ServiceLocalId, collectionId, StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(p.Path, collectionId, StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(p.Metadata.Name, collectionId, StringComparison.OrdinalIgnoreCase) ||

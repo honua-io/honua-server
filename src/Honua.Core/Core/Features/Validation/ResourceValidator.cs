@@ -122,13 +122,15 @@ public sealed class ResourceValidator : IResourceValidator
             }
         }
 
-        // Fall back to integer layer index, mirroring v1.
-        if (int.TryParse(collectionId, NumberStyles.Integer, CultureInfo.InvariantCulture, out var layerIndex))
+        // A numeric collection id resolves strictly as the storage layer id published in the
+        // collections list; falling back to per-service layer indexes across services would
+        // silently serve a different layer after a delete or disable.
+        if (int.TryParse(collectionId, NumberStyles.Integer, CultureInfo.InvariantCulture, out var storageLayerId))
         {
-            var byIndex = await ValidateLayerV2Async(layerIndex, cancellationToken).ConfigureAwait(false);
-            if (byIndex.IsValid || byIndex.ErrorCode == ResourceValidationError.AmbiguousIdentifier)
+            var byStorage = await ValidateStorageLayerV2Async(storageLayerId, cancellationToken).ConfigureAwait(false);
+            if (byStorage.IsValid || byStorage.ErrorCode == ResourceValidationError.AmbiguousIdentifier)
             {
-                return byIndex;
+                return byStorage;
             }
         }
 
