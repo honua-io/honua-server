@@ -1,3 +1,8 @@
+---
+type: runbook
+title: "RDS SQL Server edit qualification"
+description: "Protected ARM64 Native AOT qualification contract for opt-in transactional edits on external AWS RDS SQL Server publications."
+---
 # RDS SQL Server edit qualification
 
 Qualify an exact release candidate in the **RDS SQL Server ARM64 qualification**
