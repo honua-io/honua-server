@@ -93,6 +93,11 @@ internal static class StandardErrorResponseFormatter
             return FormatAdminError(context, errorResponse, options);
         }
 
+        if (ProtocolRequestClassifier.IsVectorTileRoute(path))
+        {
+            return FormatGenericError(context, errorResponse, options);
+        }
+
         if (ProtocolRequestClassifier.IsGeoServices(path))
         {
             return FormatGeoServicesError(context, errorResponse, options);
@@ -563,6 +568,11 @@ internal static class StandardErrorResponseFormatter
         if (ProtocolRequestClassifier.IsAdmin(path))
         {
             return ("Admin", false);
+        }
+
+        if (ProtocolRequestClassifier.IsVectorTileRoute(path))
+        {
+            return ("VectorTileServer", false);
         }
 
         if (ProtocolRequestClassifier.IsGeoServices(path))

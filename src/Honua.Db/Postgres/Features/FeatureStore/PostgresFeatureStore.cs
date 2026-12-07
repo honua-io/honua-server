@@ -665,7 +665,8 @@ internal sealed partial class PostgresFeatureStoreRefactored : IFeatureDataProvi
                 step => postgresBuilder.BuildMvtTileQuery(
                     layerId, x, y, z, query, tileOptions, tileLimits, geometryStorageType, gridGeometry, step),
                 (tileQuery, maxTileSize, token) => _dataAccess.GetMvtTileAsync(layerId, tileQuery, maxTileSize, token),
-                cancellationToken).ConfigureAwait(false);
+                cancellationToken,
+                token => IsManagedPointLayerAsync(layerId, token)).ConfigureAwait(false);
         }
 
         var tileQuery = _queryBuilder.BuildMvtTileQuery(layerId, x, y, z, query, tileOptions, tileLimits, geometryStorageType, gridGeometry);
@@ -696,7 +697,10 @@ internal sealed partial class PostgresFeatureStoreRefactored : IFeatureDataProvi
                     step => postgresBuilder.BuildMvtTileQuery(
                         request.LayerId, request.X, request.Y, request.Z, effectiveQuery,
                         request.TileOptions, request.TileLimits, geometryStorageType, request.GridGeometry, step),
-                    (tileQuery, maxTileSize, token) => postgresDataAccess.GetMvtTilePooledAsync(tileQuery, maxTileSize, token)),
+                    (tileQuery, maxTileSize, token) => postgresDataAccess.GetMvtTilePooledAsync(tileQuery, maxTileSize, token))
+                {
+                    HasPointTypmod = token => IsManagedPointLayerAsync(request.LayerId, token)
+                },
                 cancellationToken).ConfigureAwait(false);
         }
 
@@ -704,6 +708,18 @@ internal sealed partial class PostgresFeatureStoreRefactored : IFeatureDataProvi
             request.LayerId, request.X, request.Y, request.Z, effectiveQuery,
             request.TileOptions, request.TileLimits, geometryStorageType, request.GridGeometry);
         return await postgresDataAccess.GetMvtTilePooledAsync(tileQuery, request.TileLimits.MaxTileSize, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<bool> IsManagedPointLayerAsync(int layerId, CancellationToken cancellationToken)
+    {
+        if (_v2Provider is null)
+        {
+            return false;
+        }
+
+        var snapshot = await _v2Provider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
+        var resource = snapshot.ResolveStorageResource(layerId).Resource;
+        return resource?.ReadGeometryType() is MetadataV2GeometryType.Point or MetadataV2GeometryType.MultiPoint;
     }
 
     public async Task<byte[]?> GetH3MvtTileAsync(

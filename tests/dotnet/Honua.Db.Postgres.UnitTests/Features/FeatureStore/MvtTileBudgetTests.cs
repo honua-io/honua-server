@@ -363,6 +363,79 @@ public sealed class MvtTileBudgetTests
         }
     }
 
+    [Fact]
+    public void NextPointStep_WalksPointThinningLadderThenStops()
+    {
+        var step = MvtTileBudgetStep.Full;
+        var seen = new List<(int Index, bool Omit, int? Cap, int? Grid)>();
+        while (true)
+        {
+            seen.Add((step.Index, step.OmitAttributes, step.PointFeatureCap, step.PointGridCells));
+            if (step.NextPointStep() is not { } next)
+            {
+                break;
+            }
+
+            step = next;
+        }
+
+        seen.Should().Equal(
+            (0, false, null, null),
+            (1, true, null, null),
+            (2, true, 16_384, 128),
+            (3, true, 4_096, 64),
+            (4, true, 1_024, 32),
+            (5, true, 256, 16),
+            (6, true, 64, 8));
+    }
+
+    [Fact]
+    public async Task ReadAsync_DensePointTile_SwitchesToPointThinningLadderInsteadOfThrowingAtStepOne()
+    {
+        var seen = new List<(int Index, int? Cap, int? Grid)>();
+        var tile = await MvtTileBudgetFitter.ReadAsync(
+            10,
+            step =>
+            {
+                seen.Add((step.Index, step.PointFeatureCap, step.PointGridCells));
+                return step;
+            },
+            (step, max, _) => step.PointFeatureCap is null or > 4_096
+                ? throw new TileSizeLimitExceededException(100, max)
+                : Task.FromResult<byte[]?>([1, 2, 3]),
+            CancellationToken.None,
+            _ => Task.FromResult(true));
+
+        seen.Should().Equal(
+            (0, null, null),
+            (1, null, null),
+            (2, 16_384, 128),
+            (3, 4_096, 64));
+        tile.Should().Equal(new byte[] { 1, 2, 3 });
+    }
+
+    [Fact]
+    public void BuildMvtTileQuery_PointThinningStep_AppliesGridDeduplicationAndFeatureCap()
+    {
+        var builder = CreateBuilder();
+        var step = MvtTileBudgetStep.Full.NextPointStep()!.Value.NextPointStep()!.Value;
+        var result = builder.BuildMvtTileQuery(
+            1, 0, 0, 9,
+            new FeatureQuery { SpatialReferenceSrid = 3857 },
+            new TileOptions { SimplifyZoom = 12, TileBuffer = 0, TileExtent = 4096 },
+            new TileLimits { MaxFeaturesPerTile = 50_000 },
+            CoreGeometryStorageType.Geometry,
+            gridGeometry: null,
+            step);
+
+        result.Sql.Should().Contain("DISTINCT ON");
+        result.Sql.Should().Contain("ST_XMin");
+        result.Sql.Should().Contain("ST_YMin");
+        result.Sql.Should().Contain("LIMIT");
+        result.Sql.Should().NotContain(DatabaseSchema.AttributesColumn);
+        result.WhereParameters.Should().Contain(16_384);
+    }
+
     private static FeatureQueryBuilder CreateBuilder()
     {
         var pool = new DefaultObjectPoolProvider().Create<StringBuilder>(new FeatureStoreStringBuilderPooledObjectPolicy());

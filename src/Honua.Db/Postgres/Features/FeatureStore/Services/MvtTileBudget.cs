@@ -7,11 +7,18 @@ using Honua.Core.Features.Tiles;
 namespace Honua.Db.Postgres.Features.FeatureStore.Services;
 
 // A bounded tile encoding retry. Retries remove optional attributes before increasing
-// topology-preserving simplification; they never impose an adaptive feature limit.
+// topology-preserving simplification for lines/polygons, or applying spatial grid thinning
+// and bounded sampling for dense point tiles.
 internal readonly record struct MvtTileBudgetStep(int Index, double SimplifyScale, bool OmitAttributes)
 {
     public static MvtTileBudgetStep Full { get; } = new(0, 1d, false);
     public bool IsFull => Index == 0;
+
+    public int? PointFeatureCap { get; init; }
+
+    public int? PointGridCells { get; init; }
+
+    public bool HasPointThinning => PointFeatureCap is > 0 || PointGridCells is > 0;
 
     public MvtTileBudgetStep? Next() => Index switch
     {
@@ -23,9 +30,24 @@ internal readonly record struct MvtTileBudgetStep(int Index, double SimplifyScal
         5 => new MvtTileBudgetStep(6, 64d, true),
         _ => null
     };
+
+    // Simplification cannot shrink a point tile, so dense point tiles thin progressively
+    // by screen-space grid resolution and deterministic feature cap after omitting attributes.
+    public MvtTileBudgetStep? NextPointStep() => Index switch
+    {
+        0 => new MvtTileBudgetStep(1, 0d, true),
+        1 => new MvtTileBudgetStep(2, 0d, true) { PointFeatureCap = 16_384, PointGridCells = 128 },
+        2 => new MvtTileBudgetStep(3, 0d, true) { PointFeatureCap = 4_096, PointGridCells = 64 },
+        3 => new MvtTileBudgetStep(4, 0d, true) { PointFeatureCap = 1_024, PointGridCells = 32 },
+        4 => new MvtTileBudgetStep(5, 0d, true) { PointFeatureCap = 256, PointGridCells = 16 },
+        5 => new MvtTileBudgetStep(6, 0d, true) { PointFeatureCap = 64, PointGridCells = 8 },
+        _ => null
+    };
 }
 
 internal readonly record struct MvtGeometryEncoding(string Envelope, string Extent, string Buffer);
+
+internal readonly record struct MvtPointGridSpec(string GeometryExpression, TileBounds Bounds, int GridCells);
 
 // SQL fragments for a budget pass. The full pass reproduces the existing simplification
 // rule so a tile that already fits retains its geometry and attributes.
@@ -36,6 +58,38 @@ internal static class MvtTileBudget
     // The id's hash orders the sample independently of import order and is the same on every request.
     internal static string ThinningOrder(string objectIdExpression)
         => $"hashint8(({objectIdExpression})::bigint), {objectIdExpression}";
+
+    internal static int EffectiveFeatureLimit(int configuredMaxFeatures, MvtTileBudgetStep step)
+    {
+        if (step.PointFeatureCap is int pointCap && pointCap > 0)
+        {
+            return configuredMaxFeatures > 0
+                ? Math.Min(configuredMaxFeatures, pointCap)
+                : pointCap;
+        }
+
+        return configuredMaxFeatures;
+    }
+
+    internal static (string CellX, string CellY)? BuildPointGridCellExpressions(
+        MvtPointGridSpec grid,
+        Func<double, string> parameter)
+    {
+        var width = grid.Bounds.XMax - grid.Bounds.XMin;
+        var height = grid.Bounds.YMax - grid.Bounds.YMin;
+        if (grid.GridCells <= 0 || width <= 0 || height <= 0)
+        {
+            return null;
+        }
+
+        var minX = parameter(grid.Bounds.XMin);
+        var minY = parameter(grid.Bounds.YMin);
+        var cellX = parameter(width / grid.GridCells);
+        var cellY = parameter(height / grid.GridCells);
+        return (
+            $"floor((ST_XMin({grid.GeometryExpression}) - {minX}) / {cellX})::bigint",
+            $"floor((ST_YMin({grid.GeometryExpression}) - {minY}) / {cellY})::bigint");
+    }
 
     // Map-unit simplification distance for a pass. Full fidelity, and a pass with no
     // simplify scale, return 0 and the caller keeps the geometry it already had.
@@ -129,12 +183,6 @@ internal readonly record struct MvtTileBudgetRead<TQuery>(
     Func<TQuery, long, CancellationToken, Task<PooledTileData?>> Execute)
 {
     internal Func<CancellationToken, Task<bool>>? HasPointTypmod { get; init; }
-
-    // Simplification cannot shrink a point tile once its optional attributes have been removed.
-    internal Task<bool> IsUnsimplifiablePointTileAsync(MvtTileBudgetStep step, CancellationToken cancellationToken)
-        => step.Index == 1 && HasPointTypmod is { } hasPointTypmod
-            ? hasPointTypmod(cancellationToken)
-            : Task.FromResult(false);
 }
 
 internal static class MvtTileBudgetFitter
@@ -143,7 +191,8 @@ internal static class MvtTileBudgetFitter
         long maxTileSize,
         Func<MvtTileBudgetStep, TQuery> build,
         Func<TQuery, long, CancellationToken, Task<byte[]?>> execute,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Func<CancellationToken, Task<bool>>? hasPointTypmod = null)
     {
         ArgumentNullException.ThrowIfNull(execute);
         var read = new MvtTileBudgetRead<TQuery>(
@@ -153,7 +202,10 @@ internal static class MvtTileBudgetFitter
             {
                 var bytes = await execute(q, limit, token).ConfigureAwait(false);
                 return bytes is null ? null : PooledTileData.FromOwnedArray(bytes);
-            });
+            })
+        {
+            HasPointTypmod = hasPointTypmod
+        };
         using var pooled = await ReadPooledAsync(read, cancellationToken).ConfigureAwait(false);
         return pooled is null ? null : pooled.Span.ToArray();
     }
@@ -167,6 +219,7 @@ internal static class MvtTileBudgetFitter
 
         var step = MvtTileBudgetStep.Full;
         TileSizeLimitExceededException? refusal = null;
+        bool? isPointLayer = null;
         while (true)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -175,15 +228,21 @@ internal static class MvtTileBudgetFitter
             {
                 tile = await read.Execute(read.Build(step), read.MaxTileSize, cancellationToken).ConfigureAwait(false);
             }
-            catch (TileSizeLimitExceededException ex) when (step.Next() is { } next)
+            catch (TileSizeLimitExceededException ex)
             {
-                if (await read.IsUnsimplifiablePointTileAsync(step, cancellationToken).ConfigureAwait(false))
+                if (step.Index == 1 && isPointLayer is null && read.HasPointTypmod is { } hasPointTypmod)
+                {
+                    isPointLayer = await hasPointTypmod(cancellationToken).ConfigureAwait(false);
+                }
+
+                var next = isPointLayer == true ? step.NextPointStep() : step.Next();
+                if (next is not { } nextStep)
                 {
                     throw;
                 }
 
                 refusal = ex;
-                step = next;
+                step = nextStep;
                 continue;
             }
 
@@ -193,7 +252,8 @@ internal static class MvtTileBudgetFitter
             }
 
             tile?.Dispose();
-            step = step.Next() ?? throw (refusal ?? new TileSizeLimitExceededException(-1, read.MaxTileSize));
+            var fallbackNext = isPointLayer == true ? step.NextPointStep() : step.Next();
+            step = fallbackNext ?? throw (refusal ?? new TileSizeLimitExceededException(-1, read.MaxTileSize));
         }
     }
 }

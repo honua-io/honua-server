@@ -29,6 +29,9 @@ public sealed class VectorTileSizeLimitTests
     [Theory]
     [InlineData("/ogc/tiles/collections/test/tiles/WebMercatorQuad/0/0/0", 413, false)]
     [InlineData("/ogc/tiles/collections/test/tiles/WebMercatorQuad/0/0/0", 413, true)]
+    [InlineData("/rest/services/test/VectorTileServer/tile/9/0/0.pbf", 413, false)]
+    [InlineData("/rest/services/test/VectorTileServer/tile/9/0/0.pbf", 413, true)]
+    [InlineData("/tiles/1/9/0/0.mvt", 413, true)]
     [InlineData("/rest/services/test/FeatureServer/0/tiles/0/0/0.pbf", 200, false)]
     [InlineData("/rest/services/test/FeatureServer/0/tiles/0/0/0.pbf", 200, true)]
     public async Task ExecuteAsync_OverBudget_UsesProtocolErrorWithoutCacheHeaders(string path, int status, bool providerRejects)
@@ -44,7 +47,7 @@ public sealed class VectorTileSizeLimitTests
         context.Response.Headers.CacheControl.ToString().Should().NotContain("max-age");
         context.Response.Body.Position = 0;
         using var body = await JsonDocument.ParseAsync(context.Response.Body);
-        if (path.StartsWith("/rest", StringComparison.Ordinal))
+        if (status == 200)
         {
             body.RootElement.GetProperty("error").GetProperty("code").GetInt32().Should().Be(413);
         }
@@ -53,6 +56,33 @@ public sealed class VectorTileSizeLimitTests
             context.Response.ContentType.Should().StartWith("application/problem+json");
             body.RootElement.GetProperty("status").GetInt32().Should().Be(413);
         }
+    }
+
+    [Theory]
+    [InlineData("/rest/services/test/VectorTileServer/tile/9/0/0.pbf", 503)]
+    [InlineData("/rest/services/test/VectorTileServer/tile/9/0/0.pbf", 504)]
+    [InlineData("/tiles/1/9/0/0.mvt", 503)]
+    public async Task FormatError_VectorTileRouteTimeout_ReturnsRealHttpStatusNeverHttp200(string path, int statusCode)
+    {
+        using var services = new ServiceCollection().AddLogging().BuildServiceProvider();
+        var context = new DefaultHttpContext { RequestServices = services };
+        context.Request.Path = path;
+        context.Response.Body = new MemoryStream();
+
+        var error = new Honua.Infrastructure.Models.StandardErrorResponse
+        {
+            StatusCode = statusCode,
+            Title = "Database unavailable",
+            Detail = "Database query timed out."
+        };
+        var result = Honua.Infrastructure.Models.StandardErrorResponseFormatter.FormatError(context, error);
+        await result.ExecuteAsync(context);
+
+        context.Response.StatusCode.Should().Be(statusCode);
+        context.Response.ContentType.Should().StartWith("application/problem+json");
+        context.Response.Body.Position = 0;
+        using var body = await JsonDocument.ParseAsync(context.Response.Body);
+        body.RootElement.GetProperty("status").GetInt32().Should().Be(statusCode);
     }
 
     [Theory]
