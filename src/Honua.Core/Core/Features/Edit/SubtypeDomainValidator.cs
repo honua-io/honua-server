@@ -64,29 +64,18 @@ public static class SubtypeDomainValidator
 
     // Integer codes compare exactly; large BigInteger codes would collide as doubles.
     private static bool CodeMatches(object code, JsonElement declared)
-        => declared.ValueKind == JsonValueKind.Number && declared.TryGetInt64(out var declaredInteger) && TryReadInteger(code, out var integer)
+        => declared.ValueKind == JsonValueKind.Number && declared.TryGetInt64(out var declaredInteger) && ReadInteger(code) is { } integer
             ? integer == declaredInteger
             : ContingentValueValidator.JsonElementMatches(code, declared);
 
-    private static bool TryReadInteger(object value, out long integer)
+    private static long? ReadInteger(object value) => value switch
     {
-        switch (value)
-        {
-            case long or int or short or byte or sbyte or ushort or uint:
-                integer = Convert.ToInt64(value, CultureInfo.InvariantCulture);
-                return true;
-            case decimal number when number == decimal.Truncate(number) && number is >= long.MinValue and <= long.MaxValue:
-                integer = (long)number;
-                return true;
-            case string text:
-                return long.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out integer);
-            case JsonElement { ValueKind: JsonValueKind.Number } element:
-                return element.TryGetInt64(out integer);
-            default:
-                integer = 0;
-                return false;
-        }
-    }
+        long or int or short or byte or sbyte or ushort or uint => Convert.ToInt64(value, CultureInfo.InvariantCulture),
+        decimal number when number == decimal.Truncate(number) && number is >= long.MinValue and <= long.MaxValue => (long)number,
+        string text when long.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) => parsed,
+        JsonElement { ValueKind: JsonValueKind.Number } element when element.TryGetInt64(out var parsed) => parsed,
+        _ => null,
+    };
 
     private static object? ReadAttribute(IReadOnlyDictionary<string, object?> attributes, string name)
     {
