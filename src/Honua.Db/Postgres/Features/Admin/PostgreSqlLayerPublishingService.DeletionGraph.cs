@@ -41,7 +41,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
             .Where(group => group.All(binding => bindingIds.Contains(binding.Metadata.Id)))
             .Select(group => group.Key)
             .ToHashSet(StringComparer.Ordinal);
-        AddOrphanedMirroredStyleResourceIds(graph, scope.DeletedLayerIds, resourceIds);
+        AddOrphanedMirroredStyleObjects(graph, scope.DeletedLayerIds, resourceIds);
         var service = scope.ServiceName is { } serviceName ? FindService(graph, serviceName) : null;
         var resourcesById = graph.Resources.ToDictionary(resource => resource.Metadata.Id, StringComparer.Ordinal);
         var publications = graph.Publications.Where(publication =>
@@ -156,32 +156,31 @@ internal sealed partial class PostgreSqlLayerPublishingService
         return new StudioSourceReferenceQuery { SourceIds = sourceIds, Locators = locators.Distinct().ToArray() };
     }
 
-    private static void AddOrphanedMirroredStyleResourceIds(
+    private static void AddOrphanedMirroredStyleObjects(
         MetadataV2Graph graph,
         IReadOnlySet<int> deletedLayerIds,
-        HashSet<string> deletedResourceIds)
+        HashSet<string> deletedObjectIds)
     {
         if (deletedLayerIds.Count == 0)
         {
             return;
         }
 
-        var candidateStyleResourceIds = deletedLayerIds
-            .Select(id => MetadataV2StyleResourceFactory.BuildStyleResourceId(
-                FormattableString.Invariant($"style-layer-{id}")))
+        var candidateStyleIds = deletedLayerIds
+            .Select(id => FormattableString.Invariant($"{MetadataV2StyleResourceFactory.StyleResourceIdPrefix}style-layer-{id}"))
             .ToHashSet(StringComparer.Ordinal);
-        var retainedStyleResourceIds = graph.Resources
-            .Where(resource => !deletedResourceIds.Contains(resource.Metadata.Id))
-            .SelectMany(resource => resource.StyleResourceIds)
+        var retainedStyleIds = graph.Resources
+            .Where(obj => !deletedObjectIds.Contains(obj.Metadata.Id))
+            .SelectMany(obj => obj.StyleObjectIds)
             .ToHashSet(StringComparer.Ordinal);
 
-        foreach (var resource in graph.Resources)
+        foreach (var obj in graph.Resources)
         {
-            if (resource.Type == MetadataV2ObjectType.Style
-                && candidateStyleResourceIds.Contains(resource.Metadata.Id)
-                && !retainedStyleResourceIds.Contains(resource.Metadata.Id))
+            if (obj.Type == MetadataV2ObjectType.Style
+                && candidateStyleIds.Contains(obj.Metadata.Id)
+                && !retainedStyleIds.Contains(obj.Metadata.Id))
             {
-                deletedResourceIds.Add(resource.Metadata.Id);
+                deletedObjectIds.Add(obj.Metadata.Id);
             }
         }
     }

@@ -15,46 +15,53 @@ internal sealed partial class PostgresStudioPackageStore
         await using var lease = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
         var connection = lease.Connection;
         await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken).ConfigureAwait(false);
+        var transactionCompleted = false;
         try
         {
-            var target = await LockContentItemForDeletionAsync(transaction, itemId, cancellationToken).ConfigureAwait(false);
-            if (target is null)
+            var deleted = await DeleteWithinTransactionAsync(transaction, itemId, cancellationToken).ConfigureAwait(false);
+            if (!deleted)
             {
                 await transaction.RollbackAsync(cancellationToken).ConfigureAwait(false);
+                transactionCompleted = true;
                 return false;
             }
 
-            var references = await FindReferencingContentItemsAsync(
-                transaction, target.Value, cancellationToken).ConfigureAwait(false);
-            if (references.Count > 0)
-            {
-                await transaction.RollbackAsync(cancellationToken).ConfigureAwait(false);
-                throw new StudioContentItemInUseException(references);
-            }
-
-            await using (var deleteCommand = new NpgsqlCommand(
-                $"DELETE FROM {_itemsTable} WHERE item_id = @item_id", connection, transaction))
-            {
-                deleteCommand.Parameters.AddWithValue("@item_id", itemId);
-                var deleted = await deleteCommand.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
-                if (deleted == 0)
-                {
-                    await transaction.RollbackAsync(cancellationToken).ConfigureAwait(false);
-                    return false;
-                }
-            }
-
             await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
+            transactionCompleted = true;
             return true;
         }
         catch
         {
-            if (transaction.Connection is not null)
+            if (!transactionCompleted && transaction.Connection is not null)
             {
                 await transaction.RollbackAsync(cancellationToken).ConfigureAwait(false);
             }
             throw;
         }
+    }
+
+    private async Task<bool> DeleteWithinTransactionAsync(
+        NpgsqlTransaction transaction,
+        Guid itemId,
+        CancellationToken cancellationToken)
+    {
+        var target = await LockContentItemForDeletionAsync(transaction, itemId, cancellationToken).ConfigureAwait(false);
+        if (target is null)
+        {
+            return false;
+        }
+
+        var references = await FindReferencingContentItemsAsync(
+            transaction, target.Value, cancellationToken).ConfigureAwait(false);
+        if (references.Count > 0)
+        {
+            throw new StudioContentItemInUseException(references);
+        }
+
+        await using var deleteCommand = new NpgsqlCommand(
+            $"DELETE FROM {_itemsTable} WHERE item_id = @item_id", transaction.Connection!, transaction);
+        deleteCommand.Parameters.AddWithValue("@item_id", itemId);
+        return await deleteCommand.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) > 0;
     }
 
     private readonly record struct StudioItemDeletionTarget(Guid ItemId, string PackageKey);

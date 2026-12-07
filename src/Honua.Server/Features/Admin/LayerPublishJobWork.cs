@@ -184,9 +184,21 @@ internal static partial class LayerPublishJobWork
         {
             try
             {
+                if (summary.ServiceLayerIndex is >= 0)
+                {
+                    await context.RecordCommittedEffectAsync(
+                        LayerPublishCompletionReceipt.CreateServiceLayerIndexReference(summary.ServiceLayerIndex.Value),
+                        CancellationToken.None).ConfigureAwait(false);
+                }
+
                 await context.RecordCommittedEffectAsync(
-                    LayerPublishCompletionReceipt.Create(new LayerPublishReceiptData(
-                        summary.StorageLayerId, observedProgress.LastSnapshot, summary.MetadataRevision, summary.ServiceLayerIndex)),
+                    LayerPublishCompletionReceipt.Create(new LayerPublishReceiptData
+                    {
+                        LayerId = summary.StorageLayerId,
+                        Snapshot = observedProgress.LastSnapshot,
+                        MetadataRevision = summary.MetadataRevision,
+                        ServiceLayerIndex = summary.ServiceLayerIndex,
+                    }),
                     CancellationToken.None).ConfigureAwait(false);
             }
             catch (Exception exception) when (exception is not OutOfMemoryException)
@@ -204,8 +216,13 @@ internal static partial class LayerPublishJobWork
             await WriteCompletedAsync(
                 progressStore,
                 jobId,
-                new LayerPublishReceiptData(
-                    summary.StorageLayerId, observedProgress.LastSnapshot, summary.MetadataRevision, summary.ServiceLayerIndex))
+                new LayerPublishReceiptData
+                {
+                    LayerId = summary.StorageLayerId,
+                    Snapshot = observedProgress.LastSnapshot,
+                    MetadataRevision = summary.MetadataRevision,
+                    ServiceLayerIndex = summary.ServiceLayerIndex,
+                })
                 .ConfigureAwait(false);
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)

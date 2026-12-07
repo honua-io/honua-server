@@ -160,6 +160,7 @@ internal static class ImportExportTileOperationsRegistration
 
         Honua.Server.Features.Import.DurableImportServiceCollectionExtensions.AddDurableBackgroundImports(services);
         Honua.Server.Features.Admin.LayerPublishServiceCollectionExtensions.AddLayerPublishJobs(services);
+        Honua.Server.Features.Admin.LayerPublishServiceCollectionExtensions.AddLayerFeatureCleanupJobs(services);
         return services;
     }
 }

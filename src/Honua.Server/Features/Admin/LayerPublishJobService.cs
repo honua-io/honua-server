@@ -284,10 +284,16 @@ internal static class LayerPublishServiceCollectionExtensions
         }
 
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IJobExecutor, LayerPublishJobExecutor>());
-        services.TryAddEnumerable(ServiceDescriptor.Singleton<IJobExecutor, LayerFeatureCleanupJobExecutor>());
         services.AddSingleton(static provider => LayerPublishRunnerDecision.Resolve(provider));
         services.AddScoped<LayerPublishJobDispatcher>();
         services.AddScoped<ILayerPublishJobs, LayerPublishJobService>();
+        return services;
+    }
+
+    internal static IServiceCollection AddLayerFeatureCleanupJobs(this IServiceCollection services)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IJobExecutor, LayerFeatureCleanupJobExecutor>());
         return services;
     }
 }

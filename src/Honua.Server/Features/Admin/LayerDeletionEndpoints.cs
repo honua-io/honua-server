@@ -154,8 +154,13 @@ internal static partial class LayerDeletionEndpoints
         try
         {
             var dispatch = await LayerFeatureCleanupDispatcher.EnqueueAsync(
-                new LayerFeatureCleanupEnqueueRequest(
-                    committed.ConnectionId, committed.Call.ConnectionKey, committed.Call.Target, committed.Result),
+                new LayerFeatureCleanupEnqueueRequest
+                {
+                    ConnectionId = committed.ConnectionId,
+                    ConnectionKey = committed.Call.ConnectionKey,
+                    Target = committed.Call.Target,
+                    Result = committed.Result,
+                },
                 context,
                 logger).ConfigureAwait(false);
             return committed.Result with

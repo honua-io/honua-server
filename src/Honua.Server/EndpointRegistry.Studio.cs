@@ -33,7 +33,6 @@ public static partial class EndpointRegistry
         new("POST", "/api/v1/studio/package-drafts"),
         // v1 Studio content-item and draft enumeration endpoints
         new("GET", "/api/v1/studio/content-items"),
-        new("DELETE", "/api/v1/studio/content-items/{itemId}"),
         new("GET", "/api/v1/studio/package-drafts"),
         new("GET", "/api/v1/studio/package-drafts/{draftId}"),
         new("GET", "/api/v1/studio/drafts/{draftId}/revisions"),
@@ -58,6 +57,7 @@ public static partial class EndpointRegistry
         new("POST", "/api/v1/studio/maps/generate"),
         // Studio deliverable export: render a map/dashboard/report content item to PDF/PNG.
         new("POST", "/api/v1/studio/{kind}/{id}/export"),
+        new("DELETE", "/api/v1/studio/{kind}/{id}"),
 
         // v1 Studio map collaboration: comment threads + activity feed
         new("GET", "/api/v1/console/maps/{mapId}/collab/comments"),

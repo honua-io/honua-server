@@ -94,11 +94,6 @@ internal static partial class StudioPackageEndpoints
             .WithSummary("Lists Studio content items with filters (family, workspace, owner, state), cursor pagination, and publication-registry lifecycle badges.")
             .WithMetadata(new HttpMethodMetadata(new[] { HttpMethods.Get }));
 
-        group.MapDelete("/content-items/{itemId:guid}", HandleDeleteContentItem)
-            .WithDisplayName("Delete Studio Content Item")
-            .WithSummary("Deletes a Studio content item along with its drafts, versions, and publication pointers when no other Studio item references it.")
-            .WithMetadata(new HttpMethodMetadata(new[] { HttpMethods.Delete }));
-
         group.MapGet("/content-items/{itemId:guid}/versions", HandleListVersions)
             .WithDisplayName("List Studio Content Versions")
             .WithMetadata(new HttpMethodMetadata(new[] { HttpMethods.Get }));
@@ -158,6 +153,11 @@ internal static partial class StudioPackageEndpoints
             .WithDisplayName("Export Studio Deliverable")
             .WithSummary("Render a Studio map, dashboard, or report content item to a shareable PDF or PNG deliverable.")
             .WithMetadata(new HttpMethodMetadata(new[] { HttpMethods.Post }));
+
+        group.MapDelete("/{kind}/{id:guid}", HandleDeleteStudioArtifact)
+            .WithDisplayName("Delete Studio Artifact")
+            .WithSummary("Deletes a saved Studio map, app, dashboard, report, form, query, analysis, workflow, gp, or etl artifact when no other Studio artifact depends on it.")
+            .WithMetadata(new HttpMethodMetadata(new[] { HttpMethods.Delete }));
     }
 
     private static async Task<IResult> HandleExportDeliverable(

@@ -628,36 +628,7 @@ public sealed class ResourceValidatorTests
     [Operation(Operations.Metadata)]
     public async Task ValidateCollectionV2Async_DeletedOrDisabledStorageLayer_DoesNotFallBackToAnotherLayersServiceIndex()
     {
-        var graph = new MetadataV2Graph
-        {
-            Resources =
-            [
-                FeatureResource("res-retired", "old_layer", "storage-1") with
-                {
-                    Status = new MetadataV2Status { Lifecycle = MetadataV2LifecycleStatus.Retired }
-                },
-                FeatureResource("res-other", "other_layer", "storage-4"),
-            ],
-            StorageBindings =
-            [
-                RelationalBinding("storage-1", "res-retired", 1),
-                RelationalBinding("storage-4", "res-other", 4),
-            ],
-            Services = [ProtocolService("svc-a"), ProtocolService("svc-b")],
-            Publications =
-            [
-                FeaturePub("pub-retired-0", ("svc-a", "res-retired", "storage-1")) with
-                {
-                    Status = new MetadataV2Status { Lifecycle = MetadataV2LifecycleStatus.Retired }
-                },
-                FeaturePub("pub-other-1", ("svc-b", "res-other", "storage-4")) with
-                {
-                    Metadata = new MetadataV2ObjectMetadata { Id = "pub-other-1", Name = "1" },
-                    Identifier = new MetadataV2LayerIdentifier { Value = "1", IsNumeric = true }
-                },
-            ],
-        };
-        var validator = new ResourceValidator(new TestMetadataV2GraphProvider(graph));
+        var validator = new ResourceValidator(new TestMetadataV2GraphProvider(RetiredAndActiveNumericGraph()));
 
         var disabledLookup = await validator.ValidateCollectionV2Async("1");
         disabledLookup.IsValid.Should().BeFalse();
@@ -667,6 +638,36 @@ public sealed class ResourceValidatorTests
         activeLookup.IsValid.Should().BeTrue();
         activeLookup.Resource!.Metadata.Id.Should().Be("res-other");
     }
+
+    private static MetadataV2Graph RetiredAndActiveNumericGraph() => new()
+    {
+        Resources =
+        [
+            FeatureResource("res-retired", "old_layer", "storage-1") with
+            {
+                Status = new MetadataV2Status { Lifecycle = MetadataV2LifecycleStatus.Retired }
+            },
+            FeatureResource("res-other", "other_layer", "storage-4"),
+        ],
+        StorageBindings =
+        [
+            RelationalBinding("storage-1", "res-retired", 1),
+            RelationalBinding("storage-4", "res-other", 4),
+        ],
+        Services = [ProtocolService("svc-a"), ProtocolService("svc-b")],
+        Publications =
+        [
+            FeaturePub("pub-retired-0", ("svc-a", "res-retired", "storage-1")) with
+            {
+                Status = new MetadataV2Status { Lifecycle = MetadataV2LifecycleStatus.Retired }
+            },
+            FeaturePub("pub-other-1", ("svc-b", "res-other", "storage-4")) with
+            {
+                Metadata = new MetadataV2ObjectMetadata { Id = "pub-other-1", Name = "1" },
+                Identifier = new MetadataV2LayerIdentifier { Value = "1", IsNumeric = true }
+            },
+        ],
+    };
 
     private static MetadataV2Graph TwoServicesWithLayerZeroGraph()
         => new()

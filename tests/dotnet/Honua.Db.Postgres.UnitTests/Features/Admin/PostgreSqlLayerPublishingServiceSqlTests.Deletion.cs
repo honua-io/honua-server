@@ -103,17 +103,16 @@ public sealed partial class PostgreSqlLayerPublishingServiceSqlTests
     [Fact]
     public void LayerDeletion_OrphanedMirroredStyleResource_IsRemovedWithItsLayer()
     {
-        var styleId = MetadataV2StyleResourceFactory.BuildStyleResourceId("style-layer-7");
-        var styleResource = MetadataV2StyleResourceFactory.BuildStyleResource(
+        var styleObject = MetadataV2StyleResourceFactory.BuildStyleResource(
             "style-layer-7", "{}", "Parcels Style", null, null, 1, DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch);
         var graph = CreateTwoServiceDeletionGraph();
         graph = graph with
         {
             Resources =
             [
-                graph.Resources[0] with { StyleResourceIds = [styleId] },
+                graph.Resources[0] with { StyleObjectIds = [styleObject.Metadata.Id] },
                 graph.Resources[1],
-                styleResource,
+                styleObject,
             ],
         };
         var scope = new PostgreSqlLayerPublishingService.LayerDeletionScope(new HashSet<int> { 7 }, _sourceScope);
