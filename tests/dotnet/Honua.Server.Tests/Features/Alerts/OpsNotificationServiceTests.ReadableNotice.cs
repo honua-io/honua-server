@@ -110,7 +110,7 @@ public sealed partial class OpsNotificationServiceTests
 
     private static async Task<string> DeliverToSlackAsync(AlertEventEnvelope envelope)
     {
-        var handler = new CaptureWebhookHandler();
+        using var handler = new CaptureWebhookHandler();
         using var client = new HttpClient(handler);
         var factory = Substitute.For<IHttpClientFactory>();
         factory.CreateClient("alerts-slack").Returns(client);
@@ -129,7 +129,7 @@ public sealed partial class OpsNotificationServiceTests
 
     private static async Task<string> DeliverToTeamsAsync(AlertEventEnvelope envelope)
     {
-        var handler = new CaptureWebhookHandler();
+        using var handler = new CaptureWebhookHandler();
         using var client = new HttpClient(handler);
         var factory = Substitute.For<IHttpClientFactory>();
         factory.CreateClient("alerts-teams").Returns(client);

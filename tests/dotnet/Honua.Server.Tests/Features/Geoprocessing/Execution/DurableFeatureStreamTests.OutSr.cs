@@ -93,8 +93,10 @@ public sealed partial class DurableFeatureStreamTests
             .OfType<RouteEndpoint>()
             .Single(item => item.RoutePattern.RawText!.Contains("/results/{paramName}", StringComparison.Ordinal));
         var context = CreateGpServerResultContext(app.Services);
+        await using var body = new MemoryStream();
+        context.Response.Body = body;
         await endpoint.RequestDelegate!(context);
-        return (context.Response.StatusCode, Encoding.UTF8.GetString(((MemoryStream)context.Response.Body).ToArray()));
+        return (context.Response.StatusCode, Encoding.UTF8.GetString(body.ToArray()));
     }
 
     private WebApplication BuildGpServerResultApp(
@@ -121,7 +123,7 @@ public sealed partial class DurableFeatureStreamTests
 
     private static DefaultHttpContext CreateGpServerResultContext(IServiceProvider services)
     {
-        var context = new DefaultHttpContext { RequestServices = services, Response = { Body = new MemoryStream() } };
+        var context = new DefaultHttpContext { RequestServices = services };
         context.Request.Scheme = "https";
         context.Request.Host = new HostString("gis.example");
         context.Request.Method = HttpMethods.Get;
@@ -140,7 +142,8 @@ public sealed partial class DurableFeatureStreamTests
     {
         await using var app = BuildContentApp(job, store);
         var endpoint = ((IEndpointRouteBuilder)app).DataSources.SelectMany(source => source.Endpoints).OfType<RouteEndpoint>().Single();
-        var context = new DefaultHttpContext { RequestServices = app.Services, Response = { Body = new MemoryStream() } };
+        await using var body = new MemoryStream();
+        var context = new DefaultHttpContext { RequestServices = app.Services, Response = { Body = body } };
         context.Request.Method = HttpMethods.Get;
         context.Request.Path = "/api/geoprocessing/jobs/producer/artifacts/0/content";
         context.Request.QueryString = new QueryString(queryString);
@@ -148,7 +151,7 @@ public sealed partial class DurableFeatureStreamTests
         context.Request.RouteValues["artifactIndex"] = "0";
 
         await endpoint.RequestDelegate!(context);
-        return (context.Response.StatusCode, Encoding.UTF8.GetString(((MemoryStream)context.Response.Body).ToArray()));
+        return (context.Response.StatusCode, Encoding.UTF8.GetString(body.ToArray()));
     }
 
     private void AssertDownloadedEpsg3857Feature(string body)
