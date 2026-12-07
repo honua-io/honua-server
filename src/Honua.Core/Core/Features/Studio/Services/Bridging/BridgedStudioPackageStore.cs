@@ -66,7 +66,11 @@ public sealed class BridgedStudioPackageStore : IStudioPackageStore
             throw new InvalidOperationException("Stale draft generation; refresh and retry.");
         }
 
-        var authoritativeDraft = draft with { BaseVersionId = storedDraft.BaseVersionId };
+        var authoritativeDraft = draft with
+        {
+            BaseVersionId = storedDraft.BaseVersionId,
+            ExpectedCurrentVersionId = storedDraft.ExpectedCurrentVersionId,
+        };
         var version = await bridge
             .SaveVersionAsync(authoritativeDraft, changeNote, actorId, cancellationToken)
             .ConfigureAwait(false);

@@ -61,4 +61,39 @@ internal static class PublishedImportLayers
 
         return layers;
     }
+
+    public static async Task<List<string>> ReadManagedLayerNamesAsync(
+        NpgsqlConnection connection, Table table, CancellationToken cancellationToken)
+    {
+        var layersTable = SchemaSearchPath.QualifyTable("layers", table.MetadataSchema);
+        var names = new List<string>();
+        await using (var exists = new NpgsqlCommand("SELECT to_regclass(@layers) IS NOT NULL", connection))
+        {
+            exists.Parameters.AddWithValue("@layers", layersTable);
+            if (await exists.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is not true)
+            {
+                return names;
+            }
+        }
+
+        await using var command = new NpgsqlCommand($"""
+            SELECT layer_name
+            FROM {layersTable}
+            WHERE COALESCE(storage_options ->> 'managedStore', 'false') = 'true'
+              AND (
+                (table_schema = @schema AND table_name = ANY(@tables))
+                OR (storage_options ->> 'sourceSchema' = @schema AND storage_options ->> 'sourceTable' = ANY(@tables))
+              )
+            ORDER BY layer_name;
+            """, connection);
+        command.Parameters.AddWithValue("@schema", table.Schema);
+        command.Parameters.AddWithValue("@tables", BoundTables(table.Name));
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            names.Add(reader.GetString(0));
+        }
+
+        return names;
+    }
 }

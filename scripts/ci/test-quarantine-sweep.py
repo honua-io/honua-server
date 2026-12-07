@@ -476,6 +476,72 @@ class CheckpointTests(unittest.TestCase):
             with patch.object(sweep, 'MAX_EXPANDED_BYTES', 1), self.assertRaisesRegex(ValueError, 'extraction limit'):
                 sweep.extract_proof(archive, Path(directory))
 
+    def test_download_retries_transient_eof_timeout_and_truncated_zip(self):
+        payload = io.BytesIO()
+        with zipfile.ZipFile(payload, 'w') as archive:
+            archive.writestr('quarantine-cursor.json', json.dumps(cursor([7])))
+        valid_bytes = payload.getvalue()
+
+        attempts = [0]
+        truncated_attempt = 2
+
+        def fake_run(_cmd, *, stdout, stderr, timeout):
+            attempts[0] += 1
+            if attempts[0] == 1:
+                return sweep.subprocess.CompletedProcess(_cmd, 1, b'', b'unexpected EOF')
+            if attempts[0] == truncated_attempt:
+                stdout.write(valid_bytes[:10])
+                return sweep.subprocess.CompletedProcess(_cmd, 0, b'', b'')
+            stdout.write(valid_bytes)
+            return sweep.subprocess.CompletedProcess(_cmd, 0, b'', b'')
+
+        output = io.StringIO()
+        with patch.dict(os.environ, {'GITHUB_REPOSITORY': REPOSITORY}), \
+                tempfile.TemporaryDirectory() as directory, \
+                patch.object(sweep.subprocess, 'run', side_effect=fake_run), \
+                patch.object(sweep.time, 'sleep') as sleep, \
+                redirect_stdout(output):
+            sweep.download(artifact(99), Path(directory))
+            extracted = json.loads((Path(directory) / 'quarantine-cursor.json').read_text())
+        self.assertEqual(cursor([7]), extracted)
+        self.assertEqual(3, attempts[0])
+        self.assertEqual([10, 20], [call.args[0] for call in sleep.call_args_list])
+        self.assertIn('retrying (attempt 2 of 3)', output.getvalue())
+
+    def test_download_fails_closed_after_exhausting_retries_and_sanitizes_tokens(self):
+        def fake_run(_cmd, *, stdout, stderr, timeout):
+            return sweep.subprocess.CompletedProcess(_cmd, 1, b'', b'ghp_secret123456 unexpected EOF')
+
+        with patch.dict(os.environ, {'GITHUB_REPOSITORY': REPOSITORY}), \
+                tempfile.TemporaryDirectory() as directory, \
+                patch.object(sweep.subprocess, 'run', side_effect=fake_run) as run, \
+                patch.object(sweep.time, 'sleep') as sleep:
+            with self.assertRaises(sweep.PUBLISHER.GitHubApiError) as raised:
+                sweep.download(artifact(101), Path(directory))
+            self.assertFalse((Path(directory) / 'evidence.zip').exists())
+        self.assertEqual(3, run.call_count)
+        self.assertEqual(2, sleep.call_count)
+        self.assertIn('[redacted]', str(raised.exception))
+        self.assertNotIn('ghp_secret123456', str(raised.exception))
+
+    def test_download_does_not_retry_timeout_past_budget_or_size_limit(self):
+        with patch.dict(os.environ, {'GITHUB_REPOSITORY': REPOSITORY}), \
+                tempfile.TemporaryDirectory() as directory, \
+                patch.object(sweep.subprocess, 'run', side_effect=sweep.subprocess.TimeoutExpired(['gh'], 120)) as run, \
+                patch.object(sweep.time, 'sleep') as sleep:
+            with self.assertRaisesRegex(sweep.PUBLISHER.GitHubApiError, 'timed out'):
+                sweep.download(artifact(102), Path(directory))
+        self.assertEqual(3, run.call_count)
+        self.assertEqual(2, sleep.call_count)
+
+        oversized = dict(artifact(103), size_in_bytes=sweep.MAX_ZIP_BYTES + 1)
+        with patch.dict(os.environ, {'GITHUB_REPOSITORY': REPOSITORY}), \
+                tempfile.TemporaryDirectory() as directory, \
+                patch.object(sweep.subprocess, 'run') as run:
+            with self.assertRaisesRegex(ValueError, 'download limit'):
+                sweep.download(oversized, Path(directory))
+        run.assert_not_called()
+
 
 if __name__ == '__main__':
     unittest.main()

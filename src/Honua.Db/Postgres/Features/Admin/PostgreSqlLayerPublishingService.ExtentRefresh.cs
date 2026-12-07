@@ -181,7 +181,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
     // by the driver's 30-second default.
     private const int LayerExtentCommandTimeoutSeconds = 300;
 
-    private async Task<(LayerExtentRefreshLayerResult Public, LayerExtentInsert? Extent, LayerExtentRefreshMetadata Source)?> RefreshLayerExtentAsync(
+    private async Task<(LayerExtentRefreshLayerResult Public, LayerExtentInsert? Extent, LayerExtentRefreshMetadata Source, bool ExtentChanged)?> RefreshLayerExtentAsync(
         NpgsqlConnection connection,
         NpgsqlTransaction transaction,
         int layerId,
@@ -230,7 +230,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         AddNullableDouble(command, "@extentMaxX", extent?.MaxX);
         AddNullableDouble(command, "@extentMaxY", extent?.MaxY);
         command.Parameters.AddWithValue("@extentSrid", extent?.Srid ?? CatalogExtentSrid);
-        await command.ExecuteNonQueryAsync(cancellationToken);
+        var extentChanged = await command.ExecuteNonQueryAsync(cancellationToken) > 0;
 
         var publicResult = new LayerExtentRefreshLayerResult
         {
@@ -254,10 +254,10 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 metadata.IsManagedStore ? metadata.LayerId : null,
                 cancellationToken,
                 metadata.PublishedSrid).ConfigureAwait(false);
-        return (publicResult, resourceExtent, metadata);
+        return (publicResult, resourceExtent, metadata, extentChanged);
     }
 
-    private async Task UpdateServiceExtentAsync(
+    private async Task<bool> UpdateServiceExtentAsync(
         NpgsqlConnection connection,
         NpgsqlTransaction transaction,
         string serviceName,
@@ -297,7 +297,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         await using var command = new NpgsqlCommand(sql, connection, transaction);
         command.Parameters.AddWithValue("@serviceName", serviceName);
         command.Parameters.AddWithValue("@catalogSrid", CatalogExtentSrid);
-        await command.ExecuteNonQueryAsync(cancellationToken);
+        return await command.ExecuteNonQueryAsync(cancellationToken) > 0;
     }
 
     private async Task<LayerExtentRefreshMetadata?> GetLayerExtentRefreshMetadataAsync(

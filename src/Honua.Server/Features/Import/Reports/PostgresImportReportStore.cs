@@ -63,6 +63,17 @@ internal sealed partial class PostgresImportReportStore(JobStoreDatabase databas
         }, StatementRepeat.SafeToRepeat, cancellationToken);
     }
 
+    public Task DeleteAsync(string reportId, CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(reportId);
+        return database.ExecuteAsync(async (connection, _, token) =>
+        {
+            await using var command = new NpgsqlCommand($"DELETE FROM {_reports} WHERE report_id = @report_id", connection);
+            command.Parameters.Add(Text("report_id", reportId));
+            return await command.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+        }, StatementRepeat.SafeToRepeat, cancellationToken);
+    }
+
     public Task<ImportReport?> GetAsync(string reportId, CancellationToken cancellationToken)
         => database.ExecuteAsync(async (connection, _, token) =>
         {

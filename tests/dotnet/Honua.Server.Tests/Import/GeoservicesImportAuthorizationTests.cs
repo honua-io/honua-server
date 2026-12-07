@@ -14,7 +14,7 @@ using Microsoft.AspNetCore.Hosting;
 
 namespace Honua.Server.Tests.Import;
 
-[Collection("Database")]
+[Collection(WebAppFixtureJobSubstrateExtensions.JobSubstrateCollection)]
 [Protocol(TestProtocols.Admin)]
 [Operation(Operations.Import)]
 [SecurityTest]
@@ -23,6 +23,7 @@ public sealed class GeoservicesImportAuthorizationTests : IAsyncLifetime
     private readonly WebAppFixture _fixture = new WebAppFixture()
         .WithProductionJobSubstrate()
         .WithTestLicense(HonuaEdition.Enterprise)
+        .ConfigureServices(ImportWorkerTestServices.RemoveHostedImportWorkers)
         .ConfigureWebHost(builder =>
         {
             builder.UseSetting("HONUA_DEV_AUTH", "false");

@@ -41,7 +41,14 @@ internal static partial class MapLibreToGeoServicesConverter
             var downgrades = new List<UnsupportedSymbolizerInfo>();
             var foldedLayer = FoldFilteredLayers(new FilteredLayerScan(layersElement, primaryLayer, layer), downgrades);
             RecordUnrepresentableColor(foldedLayer.Layer, layer, downgrades);
-            return new DrawingInfoConversion(BuildDrawingInfo(foldedLayer, outlineLayer, layer, metadata), downgrades);
+            var target = new DrawingInfoBuildTarget
+            {
+                FoldedLayer = foldedLayer,
+                OutlineLayer = outlineLayer,
+                Layer = layer,
+                Metadata = metadata
+            };
+            return new DrawingInfoConversion(BuildDrawingInfo(target, downgrades), downgrades);
         }
         catch (JsonException)
         {
@@ -50,16 +57,15 @@ internal static partial class MapLibreToGeoServicesConverter
     }
 
     private static string BuildDrawingInfo(
-        FoldedLayer foldedLayer,
-        JsonElement? outlineLayer,
-        StyleLayerDescriptor layer,
-        JsonElement? metadata)
+        DrawingInfoBuildTarget target,
+        List<UnsupportedSymbolizerInfo> downgrades)
     {
-        var primaryLayer = foldedLayer.Layer;
+        var primaryLayer = target.FoldedLayer.Layer;
+        var layer = target.Layer;
         if (layer.GeometryType is GeometryType.Point or GeometryType.MultiPoint
             && TryGetLayerType(primaryLayer, out var layerType)
             && string.Equals(layerType, "symbol", StringComparison.OrdinalIgnoreCase)
-            && TryBuildPictureMarkerDrawingInfo(primaryLayer, metadata, out var pictureDrawingInfo))
+            && TryBuildPictureMarkerDrawingInfo(primaryLayer, target.Metadata, out var pictureDrawingInfo))
         {
             return pictureDrawingInfo;
         }
@@ -69,55 +75,43 @@ internal static partial class MapLibreToGeoServicesConverter
             return StyleJsonUtilities.Serialize(StyleDefaults.BuildDefaultDrawingInfo(layer));
         }
 
-        var colorProperty = layer.GeometryType switch
-        {
-            GeometryType.Point or GeometryType.MultiPoint => "circle-color",
-            GeometryType.LineString or GeometryType.MultiLineString => "line-color",
-            _ => "fill-color"
-        };
-
+        var colorProperty = PrimaryColorProperty(layer.GeometryType);
         if (!paint.TryGetProperty(colorProperty, out var colorElement))
         {
             return StyleJsonUtilities.Serialize(StyleDefaults.BuildDefaultDrawingInfo(layer));
         }
 
         var opacity = GetOpacity(paint, layer.GeometryType);
-        var outline = ResolveOutline(paint, outlineLayer, layer.GeometryType);
+        var outline = ResolveOutline(paint, target.OutlineLayer, layer.GeometryType);
         var lineWidth = GetLineWidth(paint, layer.GeometryType);
         var size = GetPointSize(paint, layer.GeometryType);
-        var lineStyle = ResolveLineStyle(paint, outlineLayer, layer.GeometryType);
+        var lineStyle = ResolveLineStyle(paint, target.OutlineLayer, layer.GeometryType);
 
         if (colorElement.ValueKind == JsonValueKind.Array)
         {
             if (TryParseMatchExpression(colorElement, out var matchField, out var matchStops, out var fallbackColor))
             {
-                return StyleJsonUtilities.Serialize(BuildUniqueValueDrawingInfo(
-                    layer.GeometryType,
-                    matchField,
-                    matchStops,
-                    foldedLayer.OmitDefaultSymbol ? null : fallbackColor,
-                    opacity,
-                    outline,
-                    lineWidth,
-                    size,
-                    lineStyle));
+                var uniqueValueDrawingInfo = BuildUniqueValueDrawingInfo(
+                    layer.GeometryType, matchField, matchStops,
+                    target.FoldedLayer.OmitDefaultSymbol ? null : fallbackColor,
+                    opacity, outline, lineWidth, size, lineStyle);
+                return FinalizePerClassDrawingInfo(
+                    uniqueValueDrawingInfo,
+                    new PerClassExtractionInput { Paint = paint, OutlineLayer = target.OutlineLayer, GeometryType = layer.GeometryType, Field = matchField, Mode = "match" },
+                    downgrades);
             }
 
             if (TryParseStepExpression(colorElement, out var stepField, out var baseColor, out var stepStops, out var caseFallback))
             {
                 var classBreakDrawingInfo = BuildClassBreakDrawingInfo(
-                    layer.GeometryType,
-                    stepField,
-                    baseColor,
-                    stepStops,
-                    foldedLayer.OmitDefaultSymbol ? null : caseFallback,
-                    opacity,
-                    outline,
-                    lineWidth,
-                    size,
-                    lineStyle);
+                    layer.GeometryType, stepField, baseColor, stepStops,
+                    target.FoldedLayer.OmitDefaultSymbol ? null : caseFallback,
+                    opacity, outline, lineWidth, size, lineStyle);
                 ApplyClassRange(classBreakDrawingInfo, colorElement);
-                return StyleJsonUtilities.Serialize(classBreakDrawingInfo);
+                return FinalizePerClassDrawingInfo(
+                    classBreakDrawingInfo,
+                    new PerClassExtractionInput { Paint = paint, OutlineLayer = target.OutlineLayer, GeometryType = layer.GeometryType, Field = stepField, Mode = "step" },
+                    downgrades);
             }
         }
 
@@ -208,16 +202,9 @@ internal static partial class MapLibreToGeoServicesConverter
                 return false;
             }
 
-            if (TryParseStepImageExpression(iconImage, out var stepField, out var baseImage, out var stepStops) &&
-                TryBuildPictureMarkerClassBreakRenderer(
-                    stepField,
-                    baseImage,
-                    stepStops,
-                    metadata,
-                    markerLayout,
-                    out var renderer))
+            if (BuildGuardedPictureMarkerClassBreaks(iconImage, metadata, markerLayout) is { } classBreakJson)
             {
-                drawingInfoJson = StyleJsonUtilities.Serialize(new Dictionary<string, object?> { ["renderer"] = renderer });
+                drawingInfoJson = classBreakJson;
                 return true;
             }
         }
@@ -1107,8 +1094,8 @@ internal static partial class MapLibreToGeoServicesConverter
             {
                 var width = paint.TryGetProperty("circle-stroke-width", out var widthElement)
                     && StyleParsingHelpers.TryGetDouble(widthElement, out var widthValue)
-                    ? widthValue
-                    : (double?)StyleDefaults.DefaultOutlineWidth;
+                    ? StyleUnitConversions.PixelsToPoints(widthValue)
+                    : (double?)StyleDefaults.DefaultOutlineWidthPoints;
 
                 // circle-stroke-opacity is a first-class MapLibre paint property and the
                 // SLD import path emits it separately from circle-stroke-color (so the
@@ -1139,8 +1126,8 @@ internal static partial class MapLibreToGeoServicesConverter
         {
             var width = outlinePaint.TryGetProperty("line-width", out var widthElement)
                 && StyleParsingHelpers.TryGetDouble(widthElement, out var widthValue)
-                ? widthValue
-                : (double?)StyleDefaults.DefaultOutlineWidth;
+                ? StyleUnitConversions.PixelsToPoints(widthValue)
+                : (double?)StyleDefaults.DefaultOutlineWidthPoints;
 
             var outlineOpacity = outlinePaint.TryGetProperty("line-opacity", out var opacityElement)
                 && StyleParsingHelpers.TryGetDouble(opacityElement, out var opacity)
@@ -1158,7 +1145,7 @@ internal static partial class MapLibreToGeoServicesConverter
         if (paint.TryGetProperty("fill-outline-color", out var fillOutline)
             && StyleJsonUtilities.TryParseMapLibreColor(fillOutline, out var fallbackColor))
         {
-            return new OutlineStyle(fallbackColor, StyleDefaults.DefaultOutlineWidth);
+            return new OutlineStyle(fallbackColor, StyleDefaults.DefaultOutlineWidthPoints);
         }
 
         return null;
@@ -1260,8 +1247,8 @@ internal static partial class MapLibreToGeoServicesConverter
         }
 
         return paint.TryGetProperty("line-width", out var element) && StyleParsingHelpers.TryGetDouble(element, out var value)
-            ? value
-            : (double?)StyleDefaults.DefaultLineWidth;
+            ? StyleUnitConversions.PixelsToPoints(value)
+            : (double?)StyleDefaults.DefaultLineWidthPoints;
     }
 
     private static double? GetPointSize(JsonElement paint, GeometryType geometryType)
@@ -1273,12 +1260,12 @@ internal static partial class MapLibreToGeoServicesConverter
 
         if (!paint.TryGetProperty("circle-radius", out var element))
         {
-            return StyleDefaults.DefaultPointSize;
+            return StyleDefaults.DefaultPointSizePoints;
         }
 
         return StyleParsingHelpers.TryGetDouble(element, out var value)
-            ? value * 2d
-            : (double?)StyleDefaults.DefaultPointSize;
+            ? StyleUnitConversions.PixelsToPoints(value * 2d)
+            : (double?)StyleDefaults.DefaultPointSizePoints;
     }
 
     private static bool TryParseMatchExpression(

@@ -9,6 +9,7 @@ using Honua.ControlPlane;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Licensing.Domain;
 using Honua.Core.Features.Migration.Abstractions;
+using Honua.Server.Tests.Infrastructure;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
@@ -22,11 +23,15 @@ namespace Honua.Server.Tests.Import;
 
 // A queued import cancelled through the operation-level route, before any worker claims it, must read
 // as cancelled through that route too: no worker remains to end its progress snapshot.
-[Collection("Database")]
+[Collection(WebAppFixtureJobSubstrateExtensions.JobSubstrateCollection)]
 [Protocol(TestProtocols.Admin)]
 [Operation(Operations.Import)]
-public sealed class GeoServerImportUniversalCancelTests
+public sealed class GeoServerImportUniversalCancelTests(DatabaseFixtureAdapter database) : IAsyncLifetime
 {
+    public Task InitializeAsync() => database.DataSource.ClearJobSubstrateAsync();
+
+    public Task DisposeAsync() => database.DataSource.ClearJobSubstrateAsync();
+
     [IntegrationTest]
     [Endpoint("POST /api/v1/admin/operations/{operationId}/cancel")]
     [Endpoint("GET /api/v1/admin/operations/{operationId}")]

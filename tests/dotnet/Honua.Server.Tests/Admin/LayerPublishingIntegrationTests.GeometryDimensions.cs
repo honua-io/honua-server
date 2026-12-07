@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Net;
+using System.Net.Http.Json;
 using System.Text.Json;
 using FluentAssertions;
 using Honua.Server.Features.Admin.Models;
@@ -102,6 +103,53 @@ public sealed partial class LayerPublishingIntegrationTests
 
         echoed.GetProperty("success").GetBoolean().Should().BeTrue(echoed.GetRawText());
         (await ReadManagedOrdinatesAsync(objectId)).Should().Be(((double?)StoredElevation, (double?)StoredMeasure));
+    }
+
+    [IntegrationTest]
+    [Protocol(TestProtocols.Admin, TestProtocols.FeatureServer)]
+    [Operation(Operations.Create)]
+    [Endpoint("POST /api/v1/admin/connections/{id}/layers")]
+    [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}")]
+    public async Task PublishLayer_TwoDimensionalSourceWithHasZAndHasM_ManagedKeepsFlagsAndSourceBackedRefuses()
+    {
+        var sourceBackedRequest = TwoDimensionalPointRequest($"Source2D {_serviceName}", "source");
+        using var sourceResponse = await _client.PostAsJsonAsync(
+            $"/api/v1/admin/connections/{_connectionId}/layers",
+            sourceBackedRequest);
+        sourceResponse.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+
+        var managedRequest = TwoDimensionalPointRequest(
+            $"ManagedZM {_serviceName}",
+            "managed",
+            ["Query", "Create", "Update", "Delete"]);
+        TrackPublishedLayer(await PublishLayerAsync(managedRequest));
+
+        var layer = await ReadLayerDocumentAsync();
+        HasDimension(layer, "hasZ").Should().BeTrue();
+        HasDimension(layer, "hasM").Should().BeTrue();
+    }
+
+    private PublishLayerRequest TwoDimensionalPointRequest(
+        string layerName,
+        string storageMode,
+        string[]? capabilities = null)
+    {
+        return new()
+        {
+            Schema = _schema,
+            Table = _tableName,
+            LayerName = layerName,
+            ServiceName = _serviceName,
+            GeometryColumn = "geom",
+            GeometryType = "Point",
+            Srid = 4326,
+            PrimaryKey = "id",
+            Fields = _idNamePopulationFields,
+            StorageMode = storageMode,
+            Capabilities = capabilities,
+            HasZ = true,
+            HasM = true
+        };
     }
 
     private static bool HasDimension(JsonElement layer, string flag)

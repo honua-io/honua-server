@@ -255,9 +255,10 @@ public sealed class AnalysisStudioPackageBridge : IStudioFamilyPersistenceBridge
             var latest = await _store.GetVersionAsync(existing.ItemId, version: null, cancellationToken).ConfigureAwait(false)
                 ?? throw new KeyNotFoundException("Analysis content item has no versions.");
             var latestVersionId = VersionGuid(latest.VersionId);
-            if (latestVersionId != draft.BaseVersionId)
+            var expectedCurrentVersionId = draft.ExpectedCurrentVersionId ?? draft.BaseVersionId;
+            if (latestVersionId != expectedCurrentVersionId)
             {
-                throw new StudioVersionBaseConflictException(draft.ItemId, draft.BaseVersionId, latestVersionId);
+                throw new StudioVersionBaseConflictException(draft.ItemId, expectedCurrentVersionId, latestVersionId);
             }
 
             var next = BuildVersion(existing.ItemId, latest.Version + 1, save.Content, latest.VersionId, save.JobId, save.ArtifactIds, save.ActorId, save.Now);

@@ -4,6 +4,7 @@
 using System.Collections.Immutable;
 using System.Globalization;
 using System.Text;
+using System.Text.Json;
 using System.Xml.Linq;
 using FluentAssertions;
 using Honua.Core.Features.FeatureStore.Abstractions;
@@ -93,6 +94,78 @@ public sealed class Wfs20HitsPagingTests
         root.Attribute("numberReturned")?.Value.Should().Be("0");
         root.Attribute("next").Should().BeNull();
         root.Attribute("previous").Should().BeNull();
+    }
+
+    [UnitTest]
+    public async Task HandleGetFeatureAsync_GeoJsonCountAboveCap_IncludesNextLinkAtCapAndCapabilitiesAdvertisesCountMax()
+    {
+        var handler = CreateHandler(totalMatched: 12_000, pageSize: 2);
+        using var services = CreateServiceProvider();
+
+        using var firstPage = await ExecuteGetFeatureJsonAsync(
+            handler,
+            services,
+            new HitsPagingQuery(Count: "20000", StartIndex: "0"));
+        var links = firstPage.RootElement.GetProperty("links").EnumerateArray().ToArray();
+        var nextHref = links.Single(link => link.GetProperty("rel").GetString() == "next")
+            .GetProperty("href").GetString();
+        nextHref.Should().NotBeNullOrWhiteSpace();
+        var nextQuery = QueryHelpers.ParseQuery(new Uri(nextHref!).Query);
+        nextQuery["COUNT"].ToString().Should().Be("10000");
+        nextQuery["STARTINDEX"].ToString().Should().Be("10000");
+        nextQuery["OUTPUTFORMAT"].ToString().Should().Be(Wfs20Utilities.OutputFormats.GeoJson);
+
+        using var secondPage = await ExecuteGetFeatureJsonAsync(
+            handler,
+            services,
+            new HitsPagingQuery(Count: nextQuery["COUNT"].ToString(), StartIndex: nextQuery["STARTINDEX"].ToString()));
+        var secondLinks = secondPage.RootElement.GetProperty("links").EnumerateArray().ToArray();
+        secondLinks.Should().NotContain(link => link.GetProperty("rel").GetString() == "next");
+        var prevHref = secondLinks.Single(link => link.GetProperty("rel").GetString() == "prev")
+            .GetProperty("href").GetString();
+        QueryHelpers.ParseQuery(new Uri(prevHref!).Query)["STARTINDEX"].ToString().Should().Be("0");
+
+        var capContext = new DefaultHttpContext { RequestServices = services };
+        capContext.Request.Scheme = "http";
+        capContext.Request.Host = new HostString("localhost", 8080);
+        var capabilities = await handler.HandleGetCapabilitiesAsync(
+            capContext,
+            acceptVersions: null,
+            requestedSections: null,
+            baseUrl: "http://localhost:8080");
+        capabilities.OperationsMetadata!.Constraints!.Single(c => c.Name == "CountDefault").DefaultValue.Should().Be("1000");
+        capabilities.OperationsMetadata!.Constraints!.Single(c => c.Name == "CountMax").DefaultValue.Should().Be("10000");
+    }
+
+    private static async Task<JsonDocument> ExecuteGetFeatureJsonAsync(
+        Wfs20Handler handler,
+        IServiceProvider services,
+        HitsPagingQuery query)
+    {
+        var context = new DefaultHttpContext { RequestServices = services };
+        context.Request.Scheme = "http";
+        context.Request.Host = new HostString("localhost", 8080);
+        using var body = new MemoryStream();
+        context.Response.Body = body;
+
+        var result = await handler.HandleGetFeatureAsync(
+            context,
+            FeatureTypeName,
+            Wfs20Utilities.OutputFormats.GeoJson,
+            query.Count,
+            query.StartIndex,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            query.ResultType);
+        await result.ExecuteAsync(context);
+
+        var bodyText = Encoding.UTF8.GetString(body.ToArray());
+        context.Response.StatusCode.Should().Be(StatusCodes.Status200OK, bodyText);
+        return JsonDocument.Parse(bodyText);
     }
 
     private static async Task<XDocument> ExecuteGetFeatureXmlAsync(

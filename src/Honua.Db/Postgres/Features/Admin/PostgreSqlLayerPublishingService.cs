@@ -393,7 +393,14 @@ internal sealed partial class PostgreSqlLayerPublishingService(
         }
 
         var geometryType = string.IsNullOrWhiteSpace(geometryColumn) ? "None" : NormalizeGeometryType(geometryTypeRaw!);
-        var sourceGeometry = new SourceGeometryColumn { Connection = connection, Schema = schema, Table = table, Column = geometryColumn };
+        var sourceGeometry = new SourceGeometryColumn
+        {
+            Connection = connection,
+            Schema = schema,
+            Table = table,
+            Column = geometryColumn,
+            IsManagedStore = isManagedStore
+        };
         await ApplySourceDimensionsAsync(request, sourceGeometry, cancellationToken).ConfigureAwait(false);
 
         // A legacy client may request the single-part spelling for a source that
@@ -557,10 +564,10 @@ internal sealed partial class PostgreSqlLayerPublishingService(
                 }
 
                 var storage = isManagedStore
-                    ? PublishedLayerStorage.ForManagedStore(
+                    ? BuildManagedStoreStorage(
                         ConfiguredFeatureSchema,
-                        ConfiguredFeatureSchema,
-                        srid)
+                        srid,
+                        (schema, effectiveTable))
                     : PublishedLayerStorage.ForSourceTable(schema, effectiveTable, primaryKeyColumn!.Name, geometryColumn, storageSrid,
                         SmallintFieldNames(selectedColumns, fields));
 

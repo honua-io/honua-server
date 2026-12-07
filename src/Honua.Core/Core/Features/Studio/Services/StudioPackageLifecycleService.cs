@@ -78,6 +78,7 @@ public sealed partial class StudioPackageLifecycleService : IStudioPackageLifecy
             Envelope = envelope with { Validation = validation },
             Validation = validation,
             BaseVersionId = command.BaseVersionId,
+            ExpectedCurrentVersionId = command.ExpectedCurrentVersionId,
             Generation = 1,
             CreatedBy = command.ActorId,
             UpdatedBy = command.ActorId,
@@ -556,6 +557,7 @@ public sealed partial class StudioPackageLifecycleService : IStudioPackageLifecy
                 Envelope = NormalizeVersionForReopen(version.Envelope),
                 ActorId = actorId,
                 BaseVersionId = versionId,
+                ExpectedCurrentVersionId = pointers?.CurrentVersionId ?? versionId,
             },
             cancellationToken).ConfigureAwait(false);
     }

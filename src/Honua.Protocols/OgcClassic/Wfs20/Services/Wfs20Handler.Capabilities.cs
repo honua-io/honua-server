@@ -111,7 +111,7 @@ internal sealed partial class Wfs20Handler
                 ? CreateCatalogServiceProvider(metadata)
                 : null,
             OperationsMetadata = ShouldIncludeCapabilitiesSection(input.RequestedSections, "OperationsMetadata")
-                ? BuildOperationsMetadata(wfsUrl, Wfs20Utilities.ResolveDefaultFeatures(Wfs20Utilities.ResolveLimits(context)))
+                ? BuildOperationsMetadata(wfsUrl, ResolveCountLimits(context))
                 : null,
             FeatureTypeList = builtTypes.Length > 0
                 ? new FeatureTypeList { FeatureTypes = builtTypes }
@@ -127,6 +127,14 @@ internal sealed partial class Wfs20Handler
         }
 
         return capabilities;
+    }
+
+    private static WfsFeatureCountLimits ResolveCountLimits(HttpContext context)
+    {
+        var limits = Wfs20Utilities.ResolveLimits(context);
+        return new WfsFeatureCountLimits(
+            Wfs20Utilities.ResolveDefaultFeatures(limits),
+            Wfs20Utilities.ResolveMaxFeatures(limits));
     }
 
 
@@ -586,7 +594,9 @@ internal sealed partial class Wfs20Handler
             ? Crs84Urn
             : FormatCrs(srid);
 
-    private static OperationsMetadata BuildOperationsMetadata(string wfsUrl, int defaultMaxFeatures)
+    private readonly record struct WfsFeatureCountLimits(int DefaultCount, int MaxCount);
+
+    private static OperationsMetadata BuildOperationsMetadata(string wfsUrl, WfsFeatureCountLimits countLimits)
     {
         return new OperationsMetadata
         {
@@ -674,8 +684,9 @@ internal sealed partial class Wfs20Handler
                 CreateBooleanConstraint("KVPEncoding", true),
                 CreateBooleanConstraint("XMLEncoding", true),
                 CreateBooleanConstraint("SOAPEncoding", false),
-                CreateOpenConstraint("DefaultMaxFeatures", defaultMaxFeatures.ToString(CultureInfo.InvariantCulture)),
-                CreateOpenConstraint("CountDefault", defaultMaxFeatures.ToString(CultureInfo.InvariantCulture))
+                CreateOpenConstraint("DefaultMaxFeatures", countLimits.DefaultCount.ToString(CultureInfo.InvariantCulture)),
+                CreateOpenConstraint("CountDefault", countLimits.DefaultCount.ToString(CultureInfo.InvariantCulture)),
+                CreateOpenConstraint("CountMax", countLimits.MaxCount.ToString(CultureInfo.InvariantCulture))
             ]
         };
     }

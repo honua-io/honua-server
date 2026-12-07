@@ -819,6 +819,11 @@ internal static partial class ImportEndpoints
                 if (!await RefreshPublishedSnapshotAsync(context, snapshotSchema, snapshotTable, CancellationToken.None))
                 {
                     importResult = ImportFailureCodes.WithPublishedLayerNotRefreshed(importResult);
+                    var logger = context.RequestServices.GetRequiredService<ILogger<ImportEndpointsLog>>();
+                    await ImportedSnapshotRefresher.RecordPublishedLayerNotRefreshedAsync(
+                        new(context.RequestServices, exception => Log.SnapshotRefreshFailed(logger, snapshotTable, exception)),
+                        importResult,
+                        CancellationToken.None);
                 }
             }
 

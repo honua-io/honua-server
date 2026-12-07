@@ -196,11 +196,31 @@ internal sealed partial class Wfs20Handler
                         Limit = maxFeatures
                     };
 
+                    var pagingRequest = new WfsPagingRequest
+                    {
+                        WfsUrl = wfsUrl,
+                        SelectedTypes = selectedTypes,
+                        OutputFormat = outputFormat,
+                        SortBy = sortBy,
+                        Bbox = bbox,
+                        Filter = filter,
+                        ResourceId = resourceId,
+                        PropertyName = propertyName,
+                        SrsName = srsName,
+                        ResultType = normalizedResultType,
+                        Offset = offset,
+                        PageSize = maxFeatures,
+                        TotalMatched = 0
+                    };
                     var pagedResult = await BuildPagedGetFeatureResultAsync(
-                        descriptor,
-                        query,
-                        normalizedFormat,
-                        resolvedReader,
+                        new PagedGetFeatureInput
+                        {
+                            Descriptor = descriptor,
+                            Query = query,
+                            NormalizedFormat = normalizedFormat,
+                            Reader = resolvedReader,
+                            PagingRequest = pagingRequest
+                        },
                         cancellationToken);
 
                     Wfs20Log.GetFeatureReturned(
@@ -294,28 +314,7 @@ internal sealed partial class Wfs20Handler
                 planSet.TotalMatched,
                 expectedReturnedCount);
 
-            var (result, returnedCount) = normalizedFormat switch
-            {
-                Wfs20Utilities.OutputFormats.Csv => await BuildCsvResultAsync(planSet, cancellationToken),
-                Wfs20Utilities.OutputFormats.GeoJson or Wfs20Utilities.OutputFormats.Json => await BuildJsonResultAsync(planSet, normalizedFormat, cancellationToken),
-                _ => await BuildGmlResultAsync(
-                    planSet,
-                    responseMetadata.SchemaLocation,
-                    responseMetadata.PagingLinks.Next,
-                    responseMetadata.PagingLinks.Previous,
-                    cancellationToken)
-            };
-
-            if (_logger.IsEnabled(LogLevel.Information))
-            {
-                var matchedSummary = planSet.TotalMatched.ToString(CultureInfo.InvariantCulture);
-                Wfs20Log.GetFeatureReturned(
-                    _logger,
-                    returnedCount,
-                    matchedSummary);
-            }
-
-            return result;
+            return await FormatPlanSetResultAsync(planSet, new PlanFormatOptions(normalizedFormat, responseMetadata), cancellationToken);
         }
         catch (WfsQueryException ex)
         {
@@ -477,25 +476,35 @@ internal sealed partial class Wfs20Handler
                 responseMetadata.PagingLinks.Next);
         }
 
-        var (result, returnedCount) = normalizedFormat switch
+        return await FormatPlanSetResultAsync(planSet, new PlanFormatOptions(normalizedFormat, responseMetadata), cancellationToken);
+    }
+
+    private readonly record struct PlanFormatOptions(string NormalizedFormat, FeatureCollectionResponseMetadata ResponseMetadata);
+
+    private async Task<IResult> FormatPlanSetResultAsync(
+        LayerQueryPlanSet planSet,
+        PlanFormatOptions options,
+        CancellationToken cancellationToken)
+    {
+        var (result, returnedCount) = options.NormalizedFormat switch
         {
             Wfs20Utilities.OutputFormats.Csv => await BuildCsvResultAsync(planSet, cancellationToken),
-            Wfs20Utilities.OutputFormats.GeoJson or Wfs20Utilities.OutputFormats.Json => await BuildJsonResultAsync(planSet, normalizedFormat, cancellationToken),
+            Wfs20Utilities.OutputFormats.GeoJson or Wfs20Utilities.OutputFormats.Json => await BuildJsonResultAsync(
+                planSet,
+                new JsonResultFormat(options.NormalizedFormat, options.ResponseMetadata.PagingLinks),
+                cancellationToken),
             _ => await BuildGmlResultAsync(
                 planSet,
-                responseMetadata.SchemaLocation,
-                responseMetadata.PagingLinks.Next,
-                responseMetadata.PagingLinks.Previous,
+                options.ResponseMetadata.SchemaLocation,
+                options.ResponseMetadata.PagingLinks.Next,
+                options.ResponseMetadata.PagingLinks.Previous,
                 cancellationToken)
         };
 
         if (_logger.IsEnabled(LogLevel.Information))
         {
             var matchedSummary = planSet.TotalMatched.ToString(CultureInfo.InvariantCulture);
-            Wfs20Log.GetFeatureReturned(
-                _logger,
-                returnedCount,
-                matchedSummary);
+            Wfs20Log.GetFeatureReturned(_logger, returnedCount, matchedSummary);
         }
 
         return result;

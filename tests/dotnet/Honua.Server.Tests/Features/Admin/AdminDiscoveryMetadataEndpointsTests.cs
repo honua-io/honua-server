@@ -270,6 +270,34 @@ public sealed partial class AdminDiscoveryMetadataEndpointsTests : IAsyncLifetim
         result.AffectedPublications.Single(impact => impact.PublicationId == retired.Metadata.Id).PreviewStorageLayerId.Should().BeNull();
     }
 
+    [IntegrationTest]
+    [Endpoint("GET /api/v1/admin/metadata/layers/{storageLayerId}/discovery")]
+    [Endpoint("PUT /api/v1/admin/metadata/layers/{storageLayerId}/discovery")]
+    [Endpoint("GET /api/v1/admin/services/{serviceName}/discovery")]
+    [Endpoint("PUT /api/v1/admin/services/{serviceName}/discovery")]
+    public async Task UpdateDiscovery_AfterUnrelatedCatalogChange_SucceedsWithOriginalLayerEtag()
+    {
+        var client = _fixture.CreateAdminClient();
+        var layerPath = "/api/v1/admin/metadata/layers/0/discovery";
+        var servicePath = "/api/v1/admin/services/test/discovery";
+
+        var layerBefore = await ReadAsync(client, layerPath);
+        var serviceBefore = await ReadAsync(client, servicePath);
+        var graphEtagBefore = _fixture.GetCurrentV2GraphSnapshot().Etag;
+
+        (await UpdateAsync(client, servicePath, serviceBefore.Etag)).StatusCode.Should().Be(HttpStatusCode.OK);
+        _fixture.GetCurrentV2GraphSnapshot().Etag.Should().NotBe(graphEtagBefore);
+
+        var layerUpdate = await UpdateAsync(client, layerPath, layerBefore.Etag);
+        layerUpdate.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var layerAfter = await ReadAsync(client, layerPath);
+        layerAfter.Title.Should().Be("Road survey");
+        layerAfter.Etag.Should().NotBe(layerBefore.Etag);
+
+        (await UpdateAsync(client, layerPath, layerBefore.Etag)).StatusCode.Should().Be(HttpStatusCode.Conflict);
+    }
+
     private static async Task AssertLayerKeywordsAsync(HttpClient client)
     {
         using var response = await client.GetAsync("/ogc/services/test/wms?SERVICE=WMS&REQUEST=GetCapabilities");

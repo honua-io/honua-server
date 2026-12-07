@@ -3246,6 +3246,12 @@
       "rule": "map-envelope",
       "line": "        var oldId = family == StudioPackageFamily.App ? \"appPackageId\" : \"mapPackageId\";",
       "reason": "Regression fixture asserts legacy immutable history reopens with canonical identities, rejects conflicting identities and preserves historical bytes."
+    },
+    {
+      "path": "src/Honua.Protocols/OgcClassic/Wfs20/Services/Wfs20Handler.GetFeature.cs",
+      "rule": "dataset-reference",
+      "line": "                        ResourceId = resourceId,",
+      "reason": "WFS/FES ResourceId and RESOURCEID are standards-defined feature identifiers, including the variables that carry those identifiers; they are not Honua Dataset references."
     }
   ]
 }

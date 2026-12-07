@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Data;
+using System.Runtime.CompilerServices;
 using Honua.Core.Features.Import.Abstractions;
 using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.Shared.Models;
@@ -22,19 +23,32 @@ namespace Honua.Db.Postgres.Features.FileImport;
 
 internal sealed partial class StreamingFileImportService
 {
-    private async Task<(int imported, int failed, int repaired, string[] warnings, IReadOnlyList<ImportValidationIssue> rowIssues, string physicalTableName, bool replacementBlocked, IReadOnlyList<ImportTypedColumn> typedColumns, int storedSrid, ImportTargetChange? targetChange, string? keyField)> ImportStreamingAsync(
-        ImportRequest request,
-        Stream fileStream,
-        SupportedFileFormat format,
-        int sourceSrid,
-        string[] warnings,
-        IProgress<ImportProgress>? progress,
-        string jobId,
-        CancellationToken cancellationToken,
-        ShapefileScratch? shapefileScratch = null,
-        FileGdbScratch? fileGdbScratch = null,
-        double? coordinateEpoch = null)
+    private sealed record StreamingImportPlan(ImportRequest Request, Stream FileStream, SupportedFileFormat Format)
     {
+        public required int SourceSrid { get; init; }
+
+        public required string[] Warnings { get; init; }
+
+        public IProgress<ImportProgress>? Progress { get; init; }
+
+        public required string JobId { get; init; }
+
+        public ShapefileScratch? ShapefileScratch { get; init; }
+
+        public FileGdbScratch? FileGdbScratch { get; init; }
+
+        public double? CoordinateEpoch { get; init; }
+
+        public bool ChecksUndeclaredCrsInPass { get; init; }
+    }
+
+    private async Task<(int imported, int failed, int repaired, string[] warnings, IReadOnlyList<ImportValidationIssue> rowIssues, string physicalTableName, bool replacementBlocked, IReadOnlyList<ImportTypedColumn> typedColumns, int storedSrid, ImportTargetChange? targetChange, string? keyField)> ImportStreamingAsync(
+        StreamingImportPlan plan,
+        CancellationToken cancellationToken)
+    {
+        var (request, fileStream, format) = (plan.Request, plan.FileStream, plan.Format);
+        var (sourceSrid, warnings, progress, jobId) = (plan.SourceSrid, plan.Warnings, plan.Progress, plan.JobId);
+        var (shapefileScratch, fileGdbScratch, coordinateEpoch) = (plan.ShapefileScratch, plan.FileGdbScratch, plan.CoordinateEpoch);
         await using var lease = await OpenConnectionAsync(cancellationToken);
         // The whole import holds the replace session lock below. On Lambda it runs on an unpooled
         // connection, so closing it ends the RDS Proxy-pinned session.
@@ -84,6 +98,9 @@ internal sealed partial class StreamingFileImportService
                 : new DirectImportGuard(target.LiveIdentity!.Value, coordinateEpoch);
             var directBatchAttempted = false;
             var directFitWarnings = new List<string>();
+            (warnings, var undeclaredScan, var checksMixedSourceCrsInPass) = directGuard is not null && hadExistingTarget
+                ? (await PrepareDirectTargetCrsAsync(plan, cancellationToken), null, false)
+                : CreateSinglePassCrsState(plan);
 
             // A Replace load streams into a <table>__staging sibling (loadTableName) rather than
             // the live table. Before this try, the only path that ever reclaimed that sibling on
@@ -115,12 +132,9 @@ internal sealed partial class StreamingFileImportService
                 // Collects WKT records that could not be parsed (bad WKT/EWKT, stray header lines, a
                 // truncated multi-line tail). Surfaced as a completion warning so the loss is never silent.
                 var wktGeometryDiagnostics = format == SupportedFileFormat.Wkt ? new WktGeometryDiagnostics() : null;
+                Func<int> skippedRows = () => (wktGeometryDiagnostics?.UnparseableRecords ?? 0) + unreadableFeatures.Count;
                 var rowScreen = new SourceRowScreen(
-                    new(request, format, sourceSrid)
-                    {
-                        Limits = _limits,
-                        SkippedRows = () => (wktGeometryDiagnostics?.UnparseableRecords ?? 0) + unreadableFeatures.Count,
-                    },
+                    new(request, format, sourceSrid) { Limits = _limits, SkippedRows = skippedRows, UndeclaredScan = undeclaredScan },
                     typedColumnInference);
                 var keyScreen = target.KeyField is { } keyField ? new KeyScreen(new(keyField, format, request) { Limits = _limits, Inference = typedColumnInference }) : null;
                 var startTime = DateTimeOffset.UtcNow;
@@ -150,8 +164,9 @@ internal sealed partial class StreamingFileImportService
                     FileGdbPath = fileGdbScratch?.GdbPath,
                 }, cancellationToken);
                 var columnNames = new ImportColumnNames(request.KeyColumns);
-                var readable = columnNames.Publish(unreadableFeatures.Readable(featureStream), cancellationToken);
-                await foreach (var feature in rowScreen.Screen(readable).WithCancellation(cancellationToken))
+                var readable = columnNames.Publish(unreadableFeatures.Readable(featureStream, cancellationToken), cancellationToken);
+                var inspected = ObserveSourceCrsPassAsync(readable, new SourceCrsPassCheck(sourceSrid, skippedRows) { ChecksMixedSourceCrs = checksMixedSourceCrsInPass, UndeclaredScan = undeclaredScan }, cancellationToken);
+                await foreach (var feature in rowScreen.Screen(inspected, cancellationToken).WithCancellation(cancellationToken))
                 {
                     // FileGDB included: the resolved/explicit source SRID must win over whatever the
                     // reader's geometry factory carried. CSV is the exception: an EWKT/EWKB
@@ -277,6 +292,8 @@ internal sealed partial class StreamingFileImportService
                 totalFailed += unreadableFeatures.Count + rowScreen.Rejected + (keyScreen?.Rejected ?? 0);
                 ReportReaderRows(request, sourceRows + rowScreen.Rejected, unreadableFeatures.Count + (wktGeometryDiagnostics?.UnparseableRecords ?? 0));
 
+                var undeclaredCrsWarning = EvaluateUndeclaredCrsScan(undeclaredScan);
+
                 if (loadMode == ImportLoadMode.CreateValidated && csvGeometryDiagnostics is not null)
                 {
                     ThrowIfCreateOnlyCsvIncomplete(csvGeometryDiagnostics);
@@ -369,9 +386,13 @@ internal sealed partial class StreamingFileImportService
                     dataCommitted = true;
                 }
 
-                var discardsCreatedTarget = totalImported == 0 && await DiscardIfCreatedAsync(connection, createdTarget);
+                var discardsCreatedTarget = totalImported == 0 && await DiscardIfCreatedAsync(connection, createdTarget, request.RowRecorder);
                 var completionWarningsBuilder = new List<string>(warnings.Length + 2);
                 completionWarningsBuilder.AddRange(warnings);
+                if (undeclaredCrsWarning is not null)
+                {
+                    completionWarningsBuilder.Add(undeclaredCrsWarning);
+                }
                 completionWarningsBuilder.AddRange(hiddenSourceWarnings.Values);
                 completionWarningsBuilder.AddRange(columnNames.Warnings());
                 completionWarningsBuilder.AddRange(appendFitWarnings);
@@ -467,6 +488,10 @@ internal sealed partial class StreamingFileImportService
                 {
                     completionWarningsBuilder.AddRange(sourceIds.Warnings(typedColumns));
                     completionWarningsBuilder.AddRange(typedColumnInference.ValueWarnings(typedColumns));
+                    if (hadExistingTarget)
+                    {
+                        await AppendManagedLayerWarningAsync(connection, (targetSchema, allowedTableName), completionWarningsBuilder);
+                    }
                 }
 
                 if (dataCommitted && cancellationToken.IsCancellationRequested)
@@ -516,7 +541,7 @@ internal sealed partial class StreamingFileImportService
             catch when (createdTarget is not null && !appendUsesStaging && (directBatchAttempted || !dataCommitted))
             {
                 // A direct load into a table this import created; the failed import removes the table.
-                await DiscardIfCreatedAsync(connection, createdTarget);
+                await DiscardIfCreatedAsync(connection, createdTarget, request.RowRecorder);
                 throw;
             }
             catch when (directBatchAttempted)
@@ -536,7 +561,7 @@ internal sealed partial class StreamingFileImportService
                     ImportLog.StagingTableCleanupFailed(_logger, cleanupEx, targetSchema, allowedTableName);
                 }
 
-                await DiscardIfCreatedAsync(connection, createdTarget);
+                await DiscardIfCreatedAsync(connection, createdTarget, request.RowRecorder);
                 throw;
             }
         }
@@ -549,6 +574,112 @@ internal sealed partial class StreamingFileImportService
         }
     }
 
+    private sealed record DirectExistingTargetCrsPreflight(Stream Stream, SupportedFileFormat Format, int SourceSrid)
+    {
+        public int? RequestedSourceSrid { get; init; }
+
+        public CsvImportOptions? CsvOptions { get; init; }
+
+        public required string[] Warnings { get; init; }
+
+        public bool ChecksUndeclaredCrs { get; init; }
+    }
+
+    private sealed record SourceCrsPassCheck(int SourceSrid, Func<int> SkippedRows)
+    {
+        public bool ChecksMixedSourceCrs { get; init; }
+
+        public CoordinateScan? UndeclaredScan { get; init; }
+    }
+
+    private static async Task<string[]> PreflightDirectExistingTargetCrsAsync(
+        DirectExistingTargetCrsPreflight preflight,
+        CancellationToken cancellationToken)
+    {
+        var warnings = preflight.Warnings;
+        if (preflight.ChecksUndeclaredCrs)
+        {
+            var decision = await DecideUndeclaredCrsAsync(
+                new(preflight.Stream, preflight.Format, preflight.CsvOptions), cancellationToken);
+            if (!decision.Srid.HasValue)
+            {
+                throw new ImportSridValidationException(SourceSridRequiredIssues(decision.RefusalMessage!));
+            }
+
+            if (decision.Warning is not null)
+            {
+                warnings = [.. warnings, decision.Warning];
+            }
+        }
+
+        if (preflight.Format is SupportedFileFormat.Csv or SupportedFileFormat.Wkt
+            && !preflight.RequestedSourceSrid.HasValue
+            && await FindMixedSourceCrsAsync(
+                preflight.Stream,
+                new SourceCrsUniformityCheck(preflight.Format, preflight.SourceSrid, preflight.CsvOptions),
+                cancellationToken) is { } mixedSourceCrs)
+        {
+            throw new ImportSridValidationException(
+                [ImportValidationIssue.Create(ImportValidationErrorCodes.SourceSridHeterogeneous, mixedSourceCrs)]);
+        }
+
+        return warnings;
+    }
+
+    private static async IAsyncEnumerable<IFeature> ObserveSourceCrsPassAsync(
+        IAsyncEnumerable<IFeature> features,
+        SourceCrsPassCheck check,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        var read = 0;
+        await foreach (var feature in features.WithCancellation(cancellationToken))
+        {
+            var row = ++read + check.SkippedRows();
+            if (check.ChecksMixedSourceCrs && HasConflictingSourceSrid(feature, check.SourceSrid))
+            {
+                var message = FormattableString.Invariant(
+                    $"Row {row} is in EPSG:{feature.Geometry!.SRID}, but the file is read as EPSG:{check.SourceSrid}. ")
+                    + "Import each coordinate system separately or supply a source SRID override.";
+                throw new ImportSridValidationException(
+                    [ImportValidationIssue.Create(ImportValidationErrorCodes.SourceSridHeterogeneous, message)]);
+            }
+
+            check.UndeclaredScan?.Add(feature);
+            yield return feature;
+        }
+    }
+
+    private static Task<string[]> PrepareDirectTargetCrsAsync(StreamingImportPlan plan, CancellationToken cancellationToken)
+        => PreflightDirectExistingTargetCrsAsync(
+            new(plan.FileStream, plan.Format, plan.SourceSrid)
+            {
+                RequestedSourceSrid = plan.Request.SourceSrid,
+                CsvOptions = plan.Request.CsvOptions,
+                Warnings = plan.Warnings,
+                ChecksUndeclaredCrs = plan.ChecksUndeclaredCrsInPass,
+            },
+            cancellationToken);
+
+    private static (string[] Warnings, CoordinateScan? UndeclaredScan, bool ChecksMixedSourceCrsInPass) CreateSinglePassCrsState(
+        StreamingImportPlan plan)
+        => (
+            plan.Warnings,
+            plan.ChecksUndeclaredCrsInPass ? new CoordinateScan() : null,
+            plan.Format is SupportedFileFormat.Csv or SupportedFileFormat.Wkt && !plan.Request.SourceSrid.HasValue);
+
+    private static string? EvaluateUndeclaredCrsScan(CoordinateScan? undeclaredScan)
+    {
+        if (undeclaredScan is null)
+        {
+            return null;
+        }
+
+        var decision = DecideUndeclaredCrs(undeclaredScan);
+        return decision.Srid.HasValue
+            ? decision.Warning
+            : throw new ImportSridValidationException(SourceSridRequiredIssues(decision.RefusalMessage!));
+    }
+
     // An append or upsert that found no table creates the live table itself; replace and create modes swap theirs in.
     private static CreatedTarget? CreatedTargetOf(
         ImportTargetPreparation target, ImportLoadMode loadMode, (string Schema, string Table) name)
@@ -557,7 +688,8 @@ internal sealed partial class StreamingFileImportService
             : null;
 
     // Cleanup must not mask the import's own outcome: its error, or its no-rows result.
-    private async Task<bool> DiscardIfCreatedAsync(NpgsqlConnection connection, CreatedTarget? target)
+    private async Task<bool> DiscardIfCreatedAsync(
+        NpgsqlConnection connection, CreatedTarget? target, Honua.Core.Features.Import.Reports.ImportReportRecorder? rowRecorder)
     {
         if (target is null)
         {
@@ -566,7 +698,10 @@ internal sealed partial class StreamingFileImportService
 
         try
         {
-            await DiscardCreatedTargetAsync(connection, target, CancellationToken.None);
+            if (await DiscardCreatedTargetAsync(connection, target, CancellationToken.None))
+            {
+                rowRecorder?.ClearRowsKept();
+            }
         }
         // codeql[cs/catch-of-all-exceptions]: cleanup failure must not mask the import's own outcome
         catch (Exception cleanupEx)
@@ -634,5 +769,28 @@ internal sealed partial class StreamingFileImportService
         {
             _performanceMonitor.RecordCounter("honua_import_failures_total", failedCount, tags);
         }
+    }
+
+    private async Task AppendManagedLayerWarningAsync(
+        NpgsqlConnection connection,
+        (string Schema, string Table) target,
+        List<string> warnings)
+    {
+        var managedLayers = await PublishedImportLayers.ReadManagedLayerNamesAsync(
+            connection,
+            new(_schemaConfiguration.MetadataSchema, target.Schema, target.Table),
+            CancellationToken.None);
+        if (managedLayers.Count > 0)
+        {
+            warnings.Add(FormatManagedLayersNotUpdatedWarning(managedLayers));
+        }
+    }
+
+    private static string FormatManagedLayersNotUpdatedWarning(List<string> managedLayers)
+    {
+        var listed = string.Join(", ", managedLayers.Select(static name => $"'{name}'"));
+        return managedLayers.Count == 1
+            ? $"Published editable layer {listed} keeps its own managed copy and was not updated by this import; edit the layer's features directly or republish it from the updated table."
+            : $"Published editable layers {listed} keep their own managed copies and were not updated by this import; edit each layer's features directly or republish it from the updated table.";
     }
 }

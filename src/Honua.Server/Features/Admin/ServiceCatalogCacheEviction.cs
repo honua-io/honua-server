@@ -28,4 +28,21 @@ internal static class ServiceCatalogCacheEviction
             await cacheInvalidator.InvalidateServiceCatalogAsync(change.ServiceName, layerIds, cancellationToken).ConfigureAwait(false);
         }
     }
+
+    public static async Task EvictAfterEditAsync(IServiceProvider services, ServiceCatalogChange change, CancellationToken cancellationToken)
+    {
+        var layerIds = change.LayerIds.Where(layerId => layerId > 0).Distinct().ToArray();
+        if (services.GetService<IFeatureCacheManager>() is { } featureCacheManager)
+        {
+            foreach (var layerId in layerIds)
+            {
+                featureCacheManager.InvalidateLayerCache(layerId);
+            }
+        }
+
+        if (services.GetService<OutputCacheInvalidationService>() is { } cacheInvalidator)
+        {
+            await cacheInvalidator.InvalidateEditedServiceCatalogAsync(change.ServiceName, layerIds, cancellationToken).ConfigureAwait(false);
+        }
+    }
 }

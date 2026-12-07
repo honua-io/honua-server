@@ -8,15 +8,21 @@ using FluentAssertions;
 using Honua.ControlPlane;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
+using Honua.Core.Features.Guardrails.Abstractions;
 using Honua.Core.Features.Licensing.Domain;
 using Honua.Core.Features.Operations.Abstractions;
 using Honua.Core.Features.Operations.Domain;
+using Honua.Core.Features.Operations.Policy;
+using Honua.Core.Features.Operations.Services;
+using Honua.Server.Features.Operations;
 using Honua.TestKit;
 using Honua.TestKit.Extensions;
 using Honua.TestKit.Helpers;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
 using Npgsql;
 
 namespace Honua.Server.Tests.Features.OperationsToolset;
@@ -48,7 +54,28 @@ internal sealed class AgentJourneyHost : IAsyncDisposable
 
     public static Task<AgentJourneyHost> StartAsync() => StartAsync(new Dictionary<string, string>());
 
-    public static async Task<AgentJourneyHost> StartAsync(IReadOnlyDictionary<string, string> settings)
+    public static Task<AgentJourneyHost> StartAsync(IReadOnlyDictionary<string, string> settings)
+        => StartCoreAsync(settings, configureServices: null);
+
+    public static Task<AgentJourneyHost> StartWithProductionPolicyAsync(IReadOnlyDictionary<string, string> settings)
+        => StartCoreAsync(settings, ConfigureProductionOperationPolicy);
+
+    private static void ConfigureProductionOperationPolicy(IServiceCollection services)
+    {
+        services.RemoveAll<IOperationPolicyDecisionPoint>();
+        services.AddSingleton<IOperationPolicyDecisionPoint>(sp =>
+        {
+            var initiation = sp.GetService<OperationInitiationResolver>();
+            return new CanonicalOperationPolicyDecisionPoint(
+                new CanonicalOperationPolicyConfiguration(sp.GetRequiredService<IOptions<OperationPolicyOptions>>(), true),
+                sp.GetRequiredService<IGuardrailLadder>(),
+                initiation is null ? null : initiation.ResolveAsync);
+        });
+    }
+
+    private static async Task<AgentJourneyHost> StartCoreAsync(
+        IReadOnlyDictionary<string, string> settings,
+        Action<IServiceCollection>? configureServices)
     {
         var fixture = new WebAppFixture().WithProductionJobSubstrate()
             .WithTestLicense(HonuaEdition.Pro)
@@ -65,7 +92,11 @@ internal sealed class AgentJourneyHost : IAsyncDisposable
                 builder.UseSetting("HONUA_DEV_AUTH_ALLOW_BYPASS", "false");
                 builder.UseSetting("HONUA_ADMIN_PASSWORD", WebAppFixture.SharedAdminPassword);
             })
-            .ConfigureServices(services => services.AddJobWorker());
+            .ConfigureServices(services =>
+            {
+                services.AddJobWorker();
+                configureServices?.Invoke(services);
+            });
         await PostgresJobHost.StartAsync(fixture);
         await JobArtifactImportReceipts.InstallAsync(fixture);
         await Honua.Server.Tests.Admin.McpPublicationFixtureSetup.InstallPromotionStoresAsync(fixture);

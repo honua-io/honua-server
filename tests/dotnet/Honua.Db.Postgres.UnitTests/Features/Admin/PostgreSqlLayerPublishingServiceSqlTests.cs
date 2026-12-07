@@ -69,7 +69,7 @@ public sealed partial class PostgreSqlLayerPublishingServiceSqlTests
         var serviceType = typeof(PostgreSqlLayerPublishingService);
         var storageType = serviceType.GetNestedType("PublishedLayerStorage", BindingFlags.NonPublic)!;
         var storage = managed
-            ? storageType.GetMethod("ForManagedStore")!.Invoke(null, ["honua", "honua", 4326])
+            ? storageType.GetMethod("ForManagedStore")!.Invoke(null, [CreateManagedStoreSpec(serviceType)])
             : storageType.GetMethod("ForSourceTable")!.Invoke(null, ["public", "source", "objectid", "geometry", 4326, null]);
         var fieldType = serviceType.GetNestedType("LayerFieldInsert", BindingFlags.NonPublic)!;
         var fields = Array.CreateInstance(fieldType, 2);
@@ -104,6 +104,18 @@ public sealed partial class PostgreSqlLayerPublishingServiceSqlTests
         });
         saved.Connections.Select(connection => connection.Metadata.Id)
             .Should().BeEquivalentTo(managed ? [] : new[] { connectionId.ToString("D") });
+    }
+
+    private static object CreateManagedStoreSpec(Type serviceType)
+    {
+        var specType = serviceType.GetNestedType("ManagedStoreSpec", BindingFlags.NonPublic)!;
+        var spec = Activator.CreateInstance(specType)!;
+        specType.GetProperty("FeaturesSchema")!.SetValue(spec, "honua");
+        specType.GetProperty("WriterSchema")!.SetValue(spec, "honua");
+        specType.GetProperty("LayerSrid")!.SetValue(spec, 4326);
+        specType.GetProperty("SourceSchema")!.SetValue(spec, "public");
+        specType.GetProperty("SourceTable")!.SetValue(spec, "source");
+        return spec;
     }
 
     [global::Xunit.Trait("Tier", "Fast")]

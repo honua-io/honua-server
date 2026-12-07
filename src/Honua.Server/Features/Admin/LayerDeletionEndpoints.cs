@@ -56,7 +56,7 @@ internal static partial class LayerDeletionEndpoints
     private static async Task<IResult> DeleteAsync(DeletionCall call, HttpContext context)
     {
         var approvalResult = context.RequestServices.GetRequiredService<OperatorApprovalGate>()
-            .EvaluateApproval(context, OperatorResourceType.Catalog, OperatorOperation.Delete);
+            .EvaluateApproval(context, OperatorResourceType.Catalog, OperatorOperation.Delete, isDestructive: true);
         if (approvalResult != null)
         {
             return approvalResult;

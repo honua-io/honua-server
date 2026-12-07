@@ -70,6 +70,9 @@ public sealed record ImportResult
 
     public string? ReportUrl { get; init; }
 
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? ReportId { get; init; }
+
     public ImportTargetChange? TargetChange { get; init; }
 
     public string? KeyField { get; init; }

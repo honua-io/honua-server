@@ -341,7 +341,7 @@ public sealed class OgcClassicConformance8725Tests
     }
 
     [UnitTest]
-    public async Task Wmts_UnknownRequest_Returns501OperationNotSupported()
+    public async Task Wmts_UnknownRequest_Returns400InvalidParameterValue()
     {
         var graph = BuildMinimalWmtsGraph();
         var graphProvider = new TestMetadataV2GraphProvider(graph);
@@ -372,8 +372,9 @@ public sealed class OgcClassicConformance8725Tests
         await result.ExecuteAsync(context);
         var body = await ReadBodyAsync(context);
 
-        context.Response.StatusCode.Should().Be(StatusCodes.Status501NotImplemented);
-        body.Should().Contain("exceptionCode=\"OperationNotSupported\"");
+        context.Response.StatusCode.Should().Be(StatusCodes.Status400BadRequest);
+        body.Should().Contain("exceptionCode=\"InvalidParameterValue\"");
+        body.Should().Contain("locator=\"request\"");
     }
 
     private static MetadataV2Graph BuildMinimalWmtsGraph()

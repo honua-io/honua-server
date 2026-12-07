@@ -77,6 +77,7 @@ public sealed class StudioDashboardMcpIntegrationTests : IAsyncLifetime
                      "120_AddStudioTenantOwnership.sql",
                      "126_AddStudioContentHashInput.sql",
                      "134_VersionCanonicalDeployments.sql",
+                     "259_AddStudioDraftExpectedCurrentVersion.sql",
                  })
         {
             var sql = await File.ReadAllTextAsync(Path.Join(root!.FullName, "src", "Honua.Server", "Migrations", migration));

@@ -32,6 +32,8 @@ internal interface IAuthenticationFailureLimiter
     AuthenticationAttemptAdmission TryBeginAttempt(AuthenticationAttemptKey key);
 
     void EndAttempt(AuthenticationAttemptKey key, AuthenticationAttemptOutcome outcome);
+
+    int ActiveRefusalCount() => 0;
 }
 
 // Counts in process; with a system database the shared view adds the refusals and totals of every instance.
@@ -63,6 +65,32 @@ internal sealed class AuthenticationFailureLimiter(
         var now = Now;
         var until = Later(LocalRefusal(source, now), SharedRefusal(source, now));
         return until > now ? until - now : null;
+    }
+
+    public int ActiveRefusalCount()
+    {
+        var now = Now;
+        if (Shared is null)
+        {
+            lock (_gate)
+            {
+                return _sources.Values.Count(window => window.IsRefused(now));
+            }
+        }
+
+        var refusedKeys = new HashSet<string>(Shared.ActiveRefusalKeys(now), StringComparer.Ordinal);
+        lock (_gate)
+        {
+            foreach (var (source, window) in _sources)
+            {
+                if (window.IsRefused(now))
+                {
+                    refusedKeys.Add(SharedAuthenticationFailures.KeyFor(source));
+                }
+            }
+        }
+
+        return refusedKeys.Count;
     }
 
     // An in-flight credential holds a slot, so a parallel burst of distinct guesses cannot pass the threshold; the same credential in flight shares one slot.

@@ -268,6 +268,8 @@ public sealed record CreateStudioPackageDraftCommand
     public string? ActorId { get; init; }
 
     public Guid? BaseVersionId { get; init; }
+
+    public Guid? ExpectedCurrentVersionId { get; init; }
 }
 
 public sealed record UpdateStudioPackageDraftCommand

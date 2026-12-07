@@ -4,7 +4,7 @@
 namespace Honua.Server.Features.Styling;
 
 // One class of a classBreaks renderer: values above ExclusiveLowerBound (when set) up to and including MaxValue.
-internal readonly record struct ClassRange(double? ExclusiveLowerBound, double MaxValue, string Color);
+internal readonly record struct ClassRange(double? ExclusiveLowerBound, double MaxValue, object Value);
 
 internal sealed record ClassBreakLayout
 {
@@ -14,12 +14,12 @@ internal sealed record ClassBreakLayout
 
     public double? MinValue { get; init; }
 
-    public required string FallbackColor { get; init; }
+    public required object FallbackValue { get; init; }
 }
 
-// Builds the MapLibre colour for a classBreaks renderer as GeoServices clients draw it: only native
+// Builds the MapLibre expression for a classBreaks renderer as GeoServices clients draw it: only native
 // numbers from minValue to the last classMaxValue reach the step, and a value outside every class
-// (below, above, or in a gap between two classes) takes the default symbol.
+// (below, above, or in a gap between two classes) takes the fallback value.
 internal static class ClassBreakExpression
 {
     // True for a feature some class draws: a native number in the renderer range and outside every gap.
@@ -47,27 +47,27 @@ internal static class ClassBreakExpression
         var classes = layout.Classes;
         if (classes.Count == 1)
         {
-            return ["case", BuildRangeGuard(layout), classes[0].Color, layout.FallbackColor];
+            return ["case", BuildRangeGuard(layout), classes[0].Value, layout.FallbackValue];
         }
 
         var fieldValue = new object?[] { "get", layout.Field };
 
         // to-number keeps parity with StyleSuggestionGenerator for tiles that encode numbers as text.
-        var step = new List<object?> { "step", new object?[] { "to-number", fieldValue }, classes[0].Color };
+        var step = new List<object?> { "step", new object?[] { "to-number", fieldValue }, classes[0].Value };
         for (var i = 1; i < classes.Count; i++)
         {
             var previousMax = classes[i - 1].MaxValue;
             step.Add(ClassBreakBoundary.ToStepStop(previousMax));
             if (classes[i].ExclusiveLowerBound is { } lowerBound && lowerBound > previousMax)
             {
-                step.Add(layout.FallbackColor);
+                step.Add(layout.FallbackValue);
                 step.Add(ClassBreakBoundary.ToStepStop(lowerBound));
             }
 
-            step.Add(classes[i].Color);
+            step.Add(classes[i].Value);
         }
 
-        return ["case", BuildRangeGuard(layout), step, layout.FallbackColor];
+        return ["case", BuildRangeGuard(layout), step, layout.FallbackValue];
     }
 
     private static List<object?> BuildRangeGuard(ClassBreakLayout layout)

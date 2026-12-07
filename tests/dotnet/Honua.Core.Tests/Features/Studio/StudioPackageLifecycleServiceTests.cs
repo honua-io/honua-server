@@ -209,6 +209,50 @@ public sealed partial class StudioPackageLifecycleServiceTests
     }
 
     [UnitTest]
+    public async Task SaveDraftAsVersion_ReopenOlderVersionWhenNewerIsCurrent_SucceedsAsNextVersion()
+    {
+        var service = BuildServiceProvider().GetRequiredService<IStudioPackageLifecycleService>();
+        var first = await service.CreateDraftAsync(new CreateStudioPackageDraftCommand
+        {
+            PackageKey = "reopen-older-app",
+            WorkspaceId = "studio",
+            Envelope = BuildEnvelope("1=1", "content.parcels"),
+            ActorId = "author-a",
+        });
+        var v1 = (await service.SaveDraftAsVersionAsync(first.DraftId, "v1", "author-a"))!;
+        var current = (await service.GetDraftAsync(first.DraftId))!;
+        await UpdateDraftWhereAsync(service, current, ("POPULATION > 1000", "author-a"));
+        var v2 = (await service.SaveDraftAsVersionAsync(first.DraftId, "v2", "author-a"))!;
+
+        var reopened = (await service.ReopenVersionAsync(v1.ItemId, v1.VersionId, "author-b"))!;
+        Assert.Equal(v1.VersionId, reopened.BaseVersionId);
+        Assert.Equal(v2.VersionId, reopened.ExpectedCurrentVersionId);
+
+        var edited = await UpdateDraftWhereAsync(service, reopened, ("POPULATION > 500", "author-b"));
+        var v3 = await service.SaveDraftAsVersionAsync(edited.DraftId, "restored from v1", "author-b");
+
+        Assert.NotNull(v3);
+        Assert.Equal(3, v3!.VersionNumber);
+        Assert.Equal(v1.VersionId, v3.BaseVersionId);
+        Assert.Equal("POPULATION > 500", v3.Envelope.Body!.Value.GetProperty("where").GetString());
+        Assert.Equal(v3.VersionId, (await service.GetPointersAsync(v1.ItemId))!.CurrentVersionId);
+    }
+
+    private static async Task<StudioPackageDraft> UpdateDraftWhereAsync(
+        IStudioPackageLifecycleService service,
+        StudioPackageDraft draft,
+        (string Where, string ActorId) change)
+        => (await service.UpdateDraftAsync(draft.DraftId, new UpdateStudioPackageDraftCommand
+        {
+            PackageKey = draft.PackageKey,
+            WorkspaceId = draft.WorkspaceId,
+            OwnerId = draft.OwnerId,
+            Envelope = BuildEnvelope(change.Where, "content.parcels"),
+            Generation = draft.Generation,
+            ActorId = change.ActorId,
+        }))!;
+
+    [UnitTest]
     public async Task SaveDraftAsVersion_ReopenAndRollback_PreservesImmutableVersions()
     {
         var service = BuildServiceProvider().GetRequiredService<IStudioPackageLifecycleService>();

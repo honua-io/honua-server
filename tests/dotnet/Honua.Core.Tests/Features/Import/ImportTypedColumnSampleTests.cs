@@ -34,7 +34,22 @@ public sealed class ImportTypedColumnSampleTests
         var columns = inference.Resolve();
         columns.Should().ContainSingle().Which.PostgresType.Should().Be("text");
         inference.ValueWarnings(columns).Should().ContainSingle().Which.Should()
-            .Contain("Column 'score' was kept as text").And.Contain("3 of 5").And.Contain("'high' (row 4)").And.Contain("'low' (row 5)");
+            .Contain("Column 'score' was kept as text").And.Contain("3 of 5").And.Contain("'high' (row 4)").And.Contain("'low' (row 5)")
+            .And.Contain("below the 80% a number column needs").And.NotContain("a a ");
+    }
+
+    [UnitTest]
+    [Operation(Operations.Import)]
+    public void ValueWarnings_OneOfTwoNonEmptyValuesIsNumeric_UsesSingularAndNoDoubledArticle()
+    {
+        var inference = Sampled("score", "91", "N/A", "high");
+        Observe(inference, "score", "91", "N/A", "high");
+
+        var columns = inference.Resolve();
+        inference.ValueWarnings(columns).Should().ContainSingle().Which.Should()
+            .Contain("only 1 of 2 non-empty values in the first rows is a number")
+            .And.Contain("below the 80% a number column needs")
+            .And.NotContain("a a ");
     }
 
     [UnitTest]

@@ -232,10 +232,9 @@ internal static partial class WmtsRequestHandlers
             if (!string.Equals(requestType, "GetCapabilities", StringComparison.OrdinalIgnoreCase))
             {
                 return CreateWmtsExceptionReport(context,
-                    "OperationNotSupported",
+                    "InvalidParameterValue",
                     "request",
-                    $"Unsupported REQUEST value '{requestType}'.",
-                    StatusCodes.Status501NotImplemented);
+                    $"Unsupported REQUEST value '{requestType}'.");
             }
 
             if (!IsWmtsCapabilitiesAcceptable(context.Request.Headers.Accept.ToString()))
