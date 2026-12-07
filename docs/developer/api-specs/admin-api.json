@@ -39766,7 +39766,12 @@
         ],
         "properties": {
           "success": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "True only when every selected feature type was imported."
+          },
+          "partiallySucceeded": {
+            "type": "boolean",
+            "description": "True when some selected feature types were imported and others were skipped or need review."
           },
           "wasDryRun": {
             "type": "boolean"

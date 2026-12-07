@@ -24,6 +24,8 @@ public sealed record ImportResult
 
     public int FeatureCount { get; init; }
 
+    public int FailedFeatureCount { get; init; }
+
     public required string TableName { get; init; }
 
     // Callers must use the physical staging name rather than reconstructing the provider prefix.

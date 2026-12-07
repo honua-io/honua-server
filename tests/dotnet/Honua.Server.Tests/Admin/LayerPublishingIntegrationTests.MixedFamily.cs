@@ -19,7 +19,7 @@ public sealed partial class LayerPublishingIntegrationTests
     [Operation(Operations.Query)]
     [Endpoint("POST /api/v1/admin/connections/{id}/layers")]
     [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
-    public async Task PublishMixedGeometry_ChosenFamily_ServesOnlyThatFamily()
+    public async Task PublishMixedGeometry_ChosenFamily_ServesThatFamilyAndRowsWithoutGeometry()
     {
         var table = $"mixed_family_{Guid.NewGuid():N}";
         try
@@ -36,9 +36,9 @@ public sealed partial class LayerPublishingIntegrationTests
                     (4, 'lines', ST_GeomFromText('MULTILINESTRING((5 5, 6 6), (7 7, 8 8))', 4326));
                 """);
 
-            await PublishMixedFamilyAndAssertFeaturesAsync(MixedFamilyRequest(table, "Point"), "Point", ["point"]);
+            await PublishMixedFamilyAndAssertFeaturesAsync(MixedFamilyRequest(table, "Point"), "Point", ["point", "empty"]);
             await PublishMixedFamilyAndAssertFeaturesAsync(
-                MixedFamilyRequest(table, "LineString"), "MultiLineString", ["line", "lines"]);
+                MixedFamilyRequest(table, "LineString"), "MultiLineString", ["line", "lines", "empty"]);
 
             var repeated = await PostPublishLayerAsync(MixedFamilyRequest(table, "Point"));
             repeated.StatusCode.Should().Be(HttpStatusCode.Conflict, repeated.Payload);
@@ -127,7 +127,9 @@ public sealed partial class LayerPublishingIntegrationTests
         var features = items.RootElement.GetProperty("features").EnumerateArray().ToList();
         features.Select(feature => feature.GetProperty("properties").GetProperty("name").GetString())
             .Should().BeEquivalentTo(names);
-        features.Select(feature => feature.GetProperty("geometry").GetProperty("type").GetString())
+        features.Select(feature => feature.GetProperty("geometry"))
+            .Where(geometry => geometry.ValueKind != JsonValueKind.Null)
+            .Select(geometry => geometry.GetProperty("type").GetString())
             .Should().OnlyContain(type => type!.EndsWith(family, StringComparison.Ordinal));
     }
 }

@@ -310,6 +310,7 @@ internal sealed partial class PostgreSqlLayerPublishingService(
         var publicationScope = ResolvePublicationScope(request.Namespace, _tenantContext?.TenantId);
         var (scopeGraph, _) = await LoadCurrentOrEmptyGraphAsync(cancellationToken).ConfigureAwait(false);
         ValidatePublicationScope(scopeGraph, serviceName, publicationScope);
+        PublishedServiceOrganization.RequirePublicNameForNewService(scopeGraph, serviceName, request);
         var isManagedStore = request.StorageMode == LayerStorageMode.Managed || request.CreateEditableCopy;
         var publicationCapabilities = ResolvePublicationCapabilities(
             request.Capabilities ?? (request.CreateEditableCopy ? _editableCapabilities : null), isManagedStore);
@@ -871,6 +872,13 @@ internal sealed partial class PostgreSqlLayerPublishingService(
             return BuildValidationResult(request, serviceName, null, null, null, checks);
         }
 
+        // The publish path checks the name itself, with the target folder this request lacks.
+        if (existingConnection is null &&
+            await NewServiceNameErrorAsync(serviceName, request.PublicName, cancellationToken).ConfigureAwait(false) is { } nameError)
+        {
+            return BuildValidationResult(request, serviceName, null, null, null, [.. checks, nameError]);
+        }
+
         await using var ownedConnection = existingConnection is null ? new NpgsqlConnection(connectionString) : null;
         var connection = existingConnection ?? ownedConnection!;
         if (ownedConnection is not null)
@@ -967,6 +975,15 @@ internal sealed partial class PostgreSqlLayerPublishingService(
             geometryHealth,
             checks,
             nonSpatialRowCount);
+    }
+
+    private async Task<TablePublishValidationCheck?> NewServiceNameErrorAsync(
+        string serviceName, string? publicName, CancellationToken cancellationToken)
+    {
+        var (graph, _) = await LoadCurrentOrEmptyGraphAsync(cancellationToken).ConfigureAwait(false);
+        return PublishedServiceOrganization.NewServiceNameProblem(graph, serviceName, publicName) is { } problem
+            ? Error("service-name", problem, null, publicName ?? serviceName)
+            : null;
     }
 
     public Task<PublishedLayerSummary?> SetLayerEnabledAsync(

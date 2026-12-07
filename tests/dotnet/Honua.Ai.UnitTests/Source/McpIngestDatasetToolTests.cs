@@ -76,6 +76,38 @@ public sealed class McpIngestDatasetToolTests
 
     }
 
+    [UnitTest]
+    [Operation(Operations.Create)]
+    [Endpoint("POST /mcp tools/call honua_ingest_dataset")]
+    [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
+    public async Task ToolsCall_IngestWithRejectedRow_ReportsFailedRowCount()
+    {
+        var importService = Substitute.For<IFileImportService>();
+        importService.ImportFileAsync(Arg.Any<ImportRequest>(), Arg.Any<CancellationToken>())
+            .Returns(ImportResult.CreateSuccess(
+                "sites",
+                SupportedFileFormat.Csv,
+                featureCount: 2,
+                detectedSrid: 4326,
+                warnings: ["1 feature(s) were skipped."],
+                physicalTableName: "imported_sites",
+                schema: "honua_data") with
+            {
+                FailedFeatureCount = 1
+            });
+
+        var response = await DispatchAsync(
+            BuildServices(importService),
+            """
+            {"format":"csv","data":"name,lon,lat\nA,1,1\nB,2,2\nC,3,95\n","datasetName":"sites","longitudeColumn":"lon","latitudeColumn":"lat"}
+            """);
+
+        var structured = AssertToolSucceeded(response);
+        structured.GetProperty("rowCount").GetInt32().Should().Be(2);
+        structured.GetProperty("failedRowCount").GetInt32().Should().Be(1);
+        structured.GetProperty("warnings").GetArrayLength().Should().BeGreaterThan(0);
+    }
+
     [UnitTheory]
     [InlineData("geojson", 2193, null, 2193)]
     [InlineData("geojson", 2193, 4326, 4326)]
