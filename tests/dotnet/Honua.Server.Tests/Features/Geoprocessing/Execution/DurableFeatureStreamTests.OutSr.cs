@@ -108,7 +108,8 @@ public sealed partial class DurableFeatureStreamTests
         validator.ValidateServiceV2Async("analytics", "GPServer", Arg.Any<CancellationToken>())
             .Returns(ResourceValidationResult.Success(new MetadataV2Service
             {
-                ServiceName = "analytics",
+                PublicName = "analytics",
+                Metadata = new MetadataV2ObjectMetadata { Name = "analytics" },
                 EnabledProtocols = ["GPServer"],
             }));
         var builder = WebApplication.CreateBuilder();
@@ -159,7 +160,8 @@ public sealed partial class DurableFeatureStreamTests
         using var json = JsonDocument.Parse(body);
         var root = json.RootElement;
         var spatialReference = FeatureArtifactSpatialReference.ReadOrUnknown(root);
-        spatialReference.State.Should().Be("known");
+        spatialReference.Should().NotBeNull();
+        spatialReference!.State.Should().Be("known");
         spatialReference.Srid.Should().Be(3857);
 
         var feature = root.GetProperty("features")[0];
