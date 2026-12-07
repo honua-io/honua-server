@@ -234,7 +234,8 @@ internal sealed class FeatureServerRelatedRecordsHandler(
                 relationship,
                 relatedStorageLayerId.Value,
                 sqlFilter)
-                with { OrderBy = relatedOrderBy };
+                with
+            { OrderBy = relatedOrderBy };
 
             // Execute related query (skip storage call when globalIds matched no visible source rows)
             QueryResult<Feature> result = objectIds.Length == 0
