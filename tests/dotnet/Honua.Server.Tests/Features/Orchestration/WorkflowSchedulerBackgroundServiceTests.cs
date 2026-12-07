@@ -10,7 +10,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Honua.Server.Tests.Features.Orchestration;
 
-public sealed class WorkflowSchedulerBackgroundServiceTests
+public sealed partial class WorkflowSchedulerBackgroundServiceTests
 {
     [Fact]
     public async Task TickAsync_CreatesRun_WhenCronFireTimeElapsed()
@@ -550,7 +550,9 @@ public sealed class WorkflowSchedulerBackgroundServiceTests
         clock.Advance(TimeSpan.FromMinutes(65));
         await scheduler.TickAsync(CancellationToken.None);
 
-        Assert.Empty(runStore.Snapshot);
+        var refused = Assert.Single(runStore.Snapshot);
+        Assert.Equal(WorkflowRunStatus.Failed, refused.Status);
+        Assert.False(string.IsNullOrWhiteSpace(refused.ErrorMessage));
         var cursor = await definitionStore.GetScheduleCursorAsync(definition.WorkflowId);
         Assert.NotNull(cursor);
         Assert.True(cursor >= start.AddMinutes(60));
@@ -563,7 +565,7 @@ public sealed class WorkflowSchedulerBackgroundServiceTests
             definitionStore, engine2, clock, NullLogger<WorkflowSchedulerBackgroundService>.Instance);
 
         await scheduler2.TickAsync(CancellationToken.None);
-        Assert.Empty(runStore.Snapshot);
+        Assert.Single(runStore.Snapshot);
     }
 
     [Fact]
