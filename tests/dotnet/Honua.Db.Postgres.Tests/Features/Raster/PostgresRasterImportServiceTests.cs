@@ -372,6 +372,77 @@ public sealed class PostgresRasterImportServiceTests(PostgresFixture fixture)
         PostgresRasterImportService.ReaderDriver(SupportedRasterFormat.JpegWorldFile).Should().Be(PostgresRasterGdalDriverProbe.Jpeg);
     }
 
+    [IntegrationTest]
+    public async Task ImportAsync_FiveBandGeoTiffWithDefaults_SucceedsAndServesThreeBandPngAndFiveBandIdentify()
+    {
+        var schemaName = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresRasterImportServiceTests));
+        var filePath = await CreateFiveBandGeoTiffFileAsync();
+        try
+        {
+            await CreateRasterImportSchemaAsync(schemaName);
+            await InsertLayerAsync(schemaName);
+
+            var service = CreateService(schemaName);
+            var importResult = await service.ImportAsync(new RasterImportRequest
+            {
+                LayerId = LayerId,
+                Name = "five-band-multispectral",
+                FilePath = filePath,
+                FileName = Path.GetFileName(filePath),
+                Format = SupportedRasterFormat.GeoTiff,
+                Srid = 4326
+            });
+
+            importResult.Success.Should().BeTrue(importResult.ErrorMessage);
+            importResult.BandCount.Should().Be(5);
+            importResult.RasterId.Should().BeGreaterThan(0);
+            importResult.TilesGenerated.Should().BeGreaterThan(0);
+
+            var store = new PostgresRasterStore(
+                new FixtureConnectionProvider(fixture.DataSource),
+                NullLogger<PostgresRasterStore>.Instance,
+                FixtureBypassDatabaseSchemaGuard.Instance,
+                schemaName);
+
+            var pngTile = await store.GetImageTileAsync(LayerId, importResult.RasterId, 0, 0, 0, RasterFormat.PNG);
+            pngTile.Should().NotBeNull();
+            pngTile!.Data.Should().NotBeEmpty();
+            pngTile.Data.Take(8).Should().Equal([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
+            pngTile.Data[25].Should().Be(2, "PNG IHDR color type 2 is 3-channel RGB");
+
+            // Zoom 9 is outside the default pre-generated [0..8] levels, exercising dynamic tile generation.
+            var dynamicPngTile = await store.GetImageTileAsync(LayerId, importResult.RasterId, 9, 197, 81, RasterFormat.PNG);
+            dynamicPngTile.Should().NotBeNull();
+            dynamicPngTile!.Data.Should().NotBeEmpty();
+            dynamicPngTile.Data.Take(8).Should().Equal([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
+            dynamicPngTile.Data[25].Should().Be(2);
+
+            var pngExport = await store.ExportImageAsync(LayerId, importResult.RasterId, new RasterQuery
+            {
+                OutputFormat = RasterFormat.PNG
+            });
+            pngExport.Data.Should().NotBeEmpty();
+            pngExport.BandCount.Should().Be(3);
+            pngExport.Data[25].Should().Be(2);
+
+            var tiffExport = await store.ExportImageAsync(LayerId, importResult.RasterId, new RasterQuery
+            {
+                OutputFormat = RasterFormat.GeoTIFF
+            });
+            tiffExport.Data.Should().NotBeEmpty();
+            tiffExport.BandCount.Should().Be(5);
+
+            var identify = await store.IdentifyPixelAsync(LayerId, importResult.RasterId, -122.4, 37.8, 4326);
+            identify.HasData.Should().BeTrue();
+            identify.Values.Should().Equal([200d, 100d, 50d, 150d, 220d]);
+        }
+        finally
+        {
+            TryDeleteFile(filePath);
+            await fixture.DropSchemaAsync(schemaName);
+        }
+    }
+
     private NpgsqlDataSource CreateDataSourceWithGdalDrivers(string enabledDrivers)
         => NpgsqlDataSource.Create(new NpgsqlConnectionStringBuilder(fixture.ConnectionString)
         {
@@ -583,6 +654,33 @@ public sealed class PostgresRasterImportServiceTests(PostgresFixture fixture)
         // The filename segment is a fixed literal + GUID token and can never be rooted, so
         // Path.Combine cannot drop the temp-path segment here (cs/path-combine false positive).
         var filePath = Path.Join(Path.GetTempPath(), $"honua-raster-import-{Guid.NewGuid():N}.png");
+        await File.WriteAllBytesAsync(filePath, bytes);
+        return filePath;
+    }
+
+    private async Task<string> CreateFiveBandGeoTiffFileAsync()
+    {
+        await using var connection = await fixture.GetConnectionAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT ST_AsGDALRaster(
+                ST_AddBand(
+                    ST_AddBand(
+                        ST_AddBand(
+                            ST_AddBand(
+                                ST_AddBand(
+                                    ST_MakeEmptyRaster(4, 4, -122.5, 37.9, 0.05, -0.05, 0, 0, 4326),
+                                    '8BUI'::text, 200, NULL),
+                                '8BUI'::text, 100, NULL),
+                            '8BUI'::text, 50, NULL),
+                        '8BUI'::text, 150, NULL),
+                    '8BUI'::text, 220, NULL),
+                'GTiff'
+            );
+            """;
+
+        var bytes = (byte[])(await command.ExecuteScalarAsync())!;
+        var filePath = Path.Join(Path.GetTempPath(), $"honua-raster-five-band-{Guid.NewGuid():N}.tif");
         await File.WriteAllBytesAsync(filePath, bytes);
         return filePath;
     }

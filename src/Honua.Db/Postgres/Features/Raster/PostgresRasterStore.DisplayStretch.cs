@@ -29,6 +29,11 @@ internal sealed partial class PostgresRasterStore
         CancellationToken cancellationToken)
     {
         var stats = await ReadSourceRangeAsync(source, cancellationToken).ConfigureAwait(false);
+        if (source.Bands is null && stats.Length > 4)
+        {
+            stats = stats[..3];
+        }
+
         var bounds = BuildAutoTileStretchBounds(stats);
         return bounds is { Count: > 0 } ? BuildStretchedRasterExpression(rasterExpr, bounds) : rasterExpr;
     }

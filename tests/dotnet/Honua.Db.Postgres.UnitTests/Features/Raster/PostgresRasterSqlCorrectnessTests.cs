@@ -139,6 +139,26 @@ public sealed class PostgresRasterSqlCorrectnessTests
         sql.CommandText.Should().Contain("frame_grid AS (");
         sql.CommandText.Should().Contain("ST_SetBandNoDataValue(ST_Band(c.rast, n), 1, ST_BandNoDataValue(i.rast, n))");
         sql.CommandText.Should().Contain("ST_XMin(ST_Envelope(rast)) AS xmin");
+        sql.CommandText.Should().Contain("CASE WHEN ST_NumBands(rast) > 4 THEN ST_Band(rast, ARRAY[1,2,3]) ELSE rast END");
         sql.Parameters.Should().Contain(p => p.Name == "@layerIds" && ((int[])p.Value).SequenceEqual(new[] { 20, 10 }));
+    }
+
+    [UnitTest]
+    public void BuildTileDisplayRasterExpression_CapsOverFourBandsToRgbForPngAndJpegOnly()
+    {
+        var fiveBandStretch = Enumerable.Range(1, 5)
+            .Select(i => new PostgresRasterStore.StretchBounds(0, i * 1000))
+            .ToArray();
+
+        var pngSql = PostgresRasterStore.BuildTileDisplayRasterExpression("src.rast", "tile_ref.rast", RasterFormat.PNG, fiveBandStretch);
+        var jpegSql = PostgresRasterStore.BuildTileDisplayRasterExpression("src.rast", "tile_ref.rast", RasterFormat.JPEG, fiveBandStretch);
+        var tiffSql = PostgresRasterStore.BuildTileDisplayRasterExpression("src.rast", "tile_ref.rast", RasterFormat.GeoTIFF, fiveBandStretch);
+
+        pngSql.Should().Contain("WHEN ST_NumBands(i.rast) > 4 THEN ST_Band(i.rast, ARRAY[1,2,3])");
+        pngSql.Should().NotContain("ST_MapAlgebra(stretch_input.rast, 4,");
+        jpegSql.Should().Contain("WHEN ST_NumBands(rast) > 4 THEN ST_Band(rast, ARRAY[1,2,3])");
+        jpegSql.Should().NotContain("ST_MapAlgebra(stretch_input.rast, 4,");
+        tiffSql.Should().NotContain("ARRAY[1,2,3]");
+        tiffSql.Should().Contain("ST_MapAlgebra(stretch_input.rast, 5,");
     }
 }

@@ -57,7 +57,7 @@ internal static class PostgresRasterMapSqlBuilder
         string rasterDataTable,
         (string TimeAndWindowCtes, string OutputCtes) ctes,
         (string FormatName, string GdalOptionsExpr) encoding)
-        => $"""
+        => $$"""
             WITH requested_layers AS (
                 SELECT layer_id, MIN(layer_order) AS layer_order
                 FROM unnest(@layerIds) WITH ORDINALITY AS u(layer_id, layer_order)
@@ -69,12 +69,12 @@ internal static class PostgresRasterMapSqlBuilder
                        r.created_at,
                        COALESCE(r.acquisition_date, r.created_at) AS effective_acquisition,
                        rl.layer_order
-                FROM {rasterDataTable} r
+                FROM {{rasterDataTable}} r
                 INNER JOIN requested_layers rl ON rl.layer_id = r.layer_id
             ),
-            {ctes.TimeAndWindowCtes},
-            {ctes.OutputCtes}
-            SELECT ST_AsGDALRaster(rast, '{encoding.FormatName}', {encoding.GdalOptionsExpr}) AS data,
+            {{ctes.TimeAndWindowCtes}},
+            {{ctes.OutputCtes}}
+            SELECT ST_AsGDALRaster({{FormatEncodedRasterExpression(encoding.FormatName)}}, '{{encoding.FormatName}}', {{encoding.GdalOptionsExpr}}) AS data,
                    ST_SRID(rast) AS srid,
                    ST_XMin(ST_Envelope(rast)) AS xmin,
                    ST_YMin(ST_Envelope(rast)) AS ymin,
@@ -83,6 +83,11 @@ internal static class PostgresRasterMapSqlBuilder
             FROM resized
             WHERE rast IS NOT NULL
             """;
+
+    private static string FormatEncodedRasterExpression(string formatName)
+        => formatName is "PNG" or "JPEG"
+            ? "CASE WHEN ST_NumBands(rast) > 4 THEN ST_Band(rast, ARRAY[1,2,3]) ELSE rast END"
+            : "rast";
 
     // The window CTEs read the rows of `filtered`: each raster's header and the blocks it needs.
     private static (string SelectionPredicate, string RasterExpr) BuildClipAndProjectionExpressions(
