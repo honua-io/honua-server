@@ -78,6 +78,47 @@ public sealed class ODataDynamicPropertyTypesTests
         typed.Value.Should().Be(JsonElement.Parse(json).GetString());
     }
 
+    [Theory]
+    [InlineData("999999999999999999")]
+    [InlineData("-999999999999999999")]
+    public void Convert_OutOfRangeEpochTimestamp_FallsBackToUntypedNumber(string json)
+    {
+        var typed = Types.Convert("inspected", Element(json));
+
+        typed.TypeName.Should().BeNull();
+        typed.Value.Should().Be(long.Parse(json, System.Globalization.CultureInfo.InvariantCulture));
+    }
+
+    [Fact]
+    public void ApplyComputeOverStoredValues_AliasCollidingWithTypedField_RemovesStaleTypeAnnotation()
+    {
+        var feature = new Honua.Core.Features.FeatureStore.Domain.Feature
+        {
+            Id = 1,
+            Geometry = null,
+            Attributes = System.Collections.Immutable.ImmutableDictionary<string, object?>.Empty
+                .Add("opened", "2026-01-31")
+                .Add("population", 42L)
+        };
+        var payloadRequest = new Honua.Protocols.OData.Services.ODataUtilityService.ODataFeaturePayloadRequest
+        {
+            LayerId = 0,
+            Feature = feature,
+            Geometry = null,
+            HiddenFields = new HashSet<string>(),
+            PropertyTypes = Types
+        };
+        var payload = Honua.Protocols.OData.Services.ODataUtilityService.BuildFeaturePayload(payloadRequest);
+        payload.Should().ContainKey("opened@odata.type");
+
+        Honua.Protocols.OData.Services.ODataComputeService.TryParse("population as opened", out var compute, out _)
+            .Should().BeTrue();
+        ODataQueryHandler.ApplyComputeOverStoredValues(payload, payloadRequest, compute);
+
+        payload["opened"].Should().Be(42L);
+        payload.Should().NotContainKey("opened@odata.type");
+    }
+
     [Fact]
     public void IsAnnotationOf_SelectedPropertyAnnotation_ReturnsTrue()
     {

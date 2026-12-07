@@ -799,7 +799,7 @@ internal sealed partial class ODataQueryHandler(
 
     // $compute evaluates over the stored values, as the streaming writer does; the typed
     // representation (decimal, ISO dates) is only for the wire.
-    private static void ApplyComputeOverStoredValues(
+    internal static void ApplyComputeOverStoredValues(
         Dictionary<string, object?> payload,
         ODataUtilityService.ODataFeaturePayloadRequest payloadRequest,
         ImmutableArray<ODataComputeExpression> computeExpressions)
@@ -819,6 +819,7 @@ internal sealed partial class ODataQueryHandler(
         ODataComputeService.ApplyCompute(computeSource, computeExpressions);
         foreach (var expression in computeExpressions)
         {
+            payload.Remove(ODataDynamicPropertyTypes.AnnotationName(expression.Alias));
             payload[expression.Alias] = computeSource[expression.Alias];
         }
     }

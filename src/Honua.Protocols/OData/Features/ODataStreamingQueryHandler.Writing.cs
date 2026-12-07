@@ -173,17 +173,17 @@ internal sealed partial class ODataStreamingQueryHandler
     private static ODataFeatureWriteContext CreateFeatureWriteContext(
         ODataFeatureStreamRequest request,
         CancellationToken cancellationToken) => new()
-    {
-        LayerId = request.LayerId,
-        LayerSrid = request.LayerSrid,
-        AxisOrder = request.AxisOrder,
-        Select = request.SelectedFields,
-        HiddenFields = request.HiddenFields,
-        ComputeExpressions = request.ComputeExpressions,
-        GeometryService = request.GeometryService,
-        PropertyTypes = request.PropertyTypes,
-        CancellationToken = cancellationToken
-    };
+        {
+            LayerId = request.LayerId,
+            LayerSrid = request.LayerSrid,
+            AxisOrder = request.AxisOrder,
+            Select = request.SelectedFields,
+            HiddenFields = request.HiddenFields,
+            ComputeExpressions = request.ComputeExpressions,
+            GeometryService = request.GeometryService,
+            PropertyTypes = request.PropertyTypes,
+            CancellationToken = cancellationToken
+        };
 
     private static string BuildNextLink(ODataFeatureStreamRequest request, int? continuationTop, StreamedPageSummary page)
     {

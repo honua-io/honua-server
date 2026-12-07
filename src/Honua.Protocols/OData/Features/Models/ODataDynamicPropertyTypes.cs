@@ -22,6 +22,8 @@ internal sealed class ODataDynamicPropertyTypes
     private const string DecimalType = "#Decimal";
     private const string Int64Type = "#Int64";
     private const string IsoDateFormat = "yyyy-MM-dd";
+    private static readonly long MinUnixTimeMilliseconds = DateTimeOffset.MinValue.ToUnixTimeMilliseconds();
+    private static readonly long MaxUnixTimeMilliseconds = DateTimeOffset.MaxValue.ToUnixTimeMilliseconds();
 
     private readonly Dictionary<string, string> _typeNames;
 
@@ -101,14 +103,19 @@ internal sealed class ODataDynamicPropertyTypes
         DateTime dateTime => dateTime.Kind == DateTimeKind.Unspecified
             ? new DateTimeOffset(dateTime, TimeSpan.Zero)
             : new DateTimeOffset(dateTime.ToUniversalTime()),
-        long epochMilliseconds => DateTimeOffset.FromUnixTimeMilliseconds(epochMilliseconds),
+        long epochMilliseconds => FromUnixTimeMillisecondsOrNull(epochMilliseconds),
         JsonElement { ValueKind: JsonValueKind.Number } number when number.TryGetInt64(out var epochMilliseconds)
-            => DateTimeOffset.FromUnixTimeMilliseconds(epochMilliseconds),
+            => FromUnixTimeMillisecondsOrNull(epochMilliseconds),
         _ => ReadText(rawValue) is { } text &&
              DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var parsed)
             ? parsed
             : null
     };
+
+    private static DateTimeOffset? FromUnixTimeMillisecondsOrNull(long epochMilliseconds)
+        => epochMilliseconds >= MinUnixTimeMilliseconds && epochMilliseconds <= MaxUnixTimeMilliseconds
+            ? DateTimeOffset.FromUnixTimeMilliseconds(epochMilliseconds)
+            : null;
 
     private static decimal? ReadDecimal(object rawValue) => rawValue switch
     {
