@@ -146,7 +146,7 @@ public sealed partial class ImportTypedColumnTests(PostgresFixture fixture)
         await using var command = connection.CreateCommand();
         command.CommandText = $"""
             SELECT id, name, population, active, founded, observed,
-                   properties->>'id', properties->>'name', properties->'notes'->>'kind', properties->>'a b'
+                   properties->>'id', properties->>'name', properties->'notes'->>'kind', a_b
             FROM "{imported.Schema}"."{imported.Table}"
             ORDER BY population
             """;
