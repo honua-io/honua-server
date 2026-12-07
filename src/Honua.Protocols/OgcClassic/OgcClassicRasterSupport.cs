@@ -21,11 +21,15 @@ internal static partial class OgcClassicRasterSupport
     internal readonly record struct RasterMapRenderInput
     {
         public required int StorageLayerId { get; init; }
+        public string? PublicationId { get; init; }
+        public MetadataV2GraphSnapshot? Snapshot { get; init; }
         public required SkiaMapRenderer.RenderExtent Extent { get; init; }
         public required int RequestSrid { get; init; }
         public required int Width { get; init; }
         public required int Height { get; init; }
     }
+
+    internal readonly record struct RasterMapRenderResult(byte[]? ImageBytes, IResult? ErrorResult);
 
     internal readonly record struct ResolvedExtent
     {
@@ -64,56 +68,59 @@ internal static partial class OgcClassicRasterSupport
             };
         }
 
-        if (!IsRasterResource(lookup.Resource) ||
-            context.RequestServices.GetService<IRasterStore>() is not { } rasterStore)
+        if (!IsRasterResource(lookup.Resource))
         {
             return null;
         }
 
-        var info = await rasterStore.GetPrimaryRasterInfoAsync(lookup.StorageLayerId, cancellationToken)
-            .ConfigureAwait(false);
-        return info?.Extent is { } extent
-            ? new ResolvedExtent
+        if (context.RequestServices.GetService<IRasterStore>() is { } rasterStore)
+        {
+            var info = await rasterStore.GetPrimaryRasterInfoAsync(lookup.StorageLayerId, cancellationToken)
+                .ConfigureAwait(false);
+            if (info?.Extent is { } extent)
             {
-                West = extent.XMin,
-                South = extent.YMin,
-                East = extent.XMax,
-                North = extent.YMax,
-                Srid = extent.Srid ?? lookup.Resource.ReadSrid() ?? 4326
+                return new ResolvedExtent
+                {
+                    West = extent.XMin,
+                    South = extent.YMin,
+                    East = extent.XMax,
+                    North = extent.YMax,
+                    Srid = extent.Srid ?? lookup.Resource.ReadSrid() ?? 4326
+                };
             }
-            : null;
+        }
+
+        return await TryResolveCogExtentAsync(context, lookup.StorageLayerId, cancellationToken).ConfigureAwait(false);
     }
 
-    internal static async Task<byte[]?> TryRenderRasterMapLayerAsync(
+    internal static async Task<RasterMapRenderResult> TryRenderRasterMapLayerAsync(
         HttpContext context,
         RasterMapRenderInput input,
         CancellationToken cancellationToken)
     {
         var rasterStore = context.RequestServices.GetService<IRasterStore>();
-        if (rasterStore is null)
+        if (rasterStore is not null)
         {
-            return null;
+            var envelopeWkb = CreateEnvelopeWkb(new Envelope(
+                input.Extent.MinX, input.Extent.MaxX, input.Extent.MinY, input.Extent.MaxY));
+            var selectedRasters = await rasterStore.QueryRastersAsync(
+                input.StorageLayerId,
+                new RasterSelectionQuery { Geometry = envelopeWkb, GeometrySrid = input.RequestSrid },
+                cancellationToken).ConfigureAwait(false);
+
+            if (selectedRasters.Length > 0)
+            {
+                var rasterQuery = BuildMapExportQuery(input, envelopeWkb);
+                var result = await ExportSelectedRastersAsync(
+                    rasterStore,
+                    (input.StorageLayerId, selectedRasters, rasterQuery),
+                    cancellationToken).ConfigureAwait(false);
+
+                return new RasterMapRenderResult(result.Data.Length > 0 ? result.Data : null, null);
+            }
         }
 
-        var envelopeWkb = CreateEnvelopeWkb(new Envelope(
-            input.Extent.MinX, input.Extent.MaxX, input.Extent.MinY, input.Extent.MaxY));
-        var selectedRasters = await rasterStore.QueryRastersAsync(
-            input.StorageLayerId,
-            new RasterSelectionQuery { Geometry = envelopeWkb, GeometrySrid = input.RequestSrid },
-            cancellationToken).ConfigureAwait(false);
-
-        if (selectedRasters.Length == 0)
-        {
-            return null;
-        }
-
-        var rasterQuery = BuildMapExportQuery(input, envelopeWkb);
-        var result = await ExportSelectedRastersAsync(
-            rasterStore,
-            (input.StorageLayerId, selectedRasters, rasterQuery),
-            cancellationToken).ConfigureAwait(false);
-
-        return result.Data.Length > 0 ? result.Data : null;
+        return await TryRenderCogMapLayerAsync(context, input, cancellationToken).ConfigureAwait(false);
     }
 
     internal static void DrawEncodedRaster(SKCanvas canvas, byte[] imageBytes, SKRect destination)

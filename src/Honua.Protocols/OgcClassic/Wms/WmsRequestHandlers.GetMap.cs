@@ -265,10 +265,25 @@ internal static partial class WmsRequestHandlers
 
             if (OgcClassicRasterSupport.IsRasterResource(layer.Resource))
             {
-                var rasterTarget = (canvas, (layer.StorageLayerId, requestedExtent, requestSrid, imageWidth, imageHeight));
-                totalFeatureCount += requestedDpi.HasValue
-                    ? await DrawWmsRasterLayerUnscaledAsync(context, rasterTarget, cancellationToken).ConfigureAwait(false)
-                    : await TryDrawWmsRasterLayerAsync(context, rasterTarget, cancellationToken).ConfigureAwait(false);
+                var rasterInput = new OgcClassicRasterSupport.RasterMapRenderInput
+                {
+                    StorageLayerId = layer.StorageLayerId,
+                    PublicationId = layer.Publication.Metadata.Id,
+                    Snapshot = layer.Snapshot,
+                    Extent = requestedExtent,
+                    RequestSrid = requestSrid,
+                    Width = imageWidth,
+                    Height = imageHeight
+                };
+                var (drawn, rasterError) = requestedDpi.HasValue
+                    ? await DrawWmsRasterLayerUnscaledAsync(context, (canvas, rasterInput), cancellationToken).ConfigureAwait(false)
+                    : await TryDrawWmsRasterLayerAsync(context, (canvas, rasterInput), cancellationToken).ConfigureAwait(false);
+                if (rasterError is not null)
+                {
+                    return rasterError;
+                }
+
+                totalFeatureCount += drawn;
                 continue;
             }
 
@@ -356,29 +371,26 @@ internal static partial class WmsRequestHandlers
         return Results.Bytes(imageBytes, contentType);
     }
 
-    private static async Task<int> TryDrawWmsRasterLayerAsync(
+    private static async Task<(int Drawn, IResult? Error)> TryDrawWmsRasterLayerAsync(
         HttpContext context,
-        (SKCanvas Canvas, (int StorageLayerId, SkiaMapRenderer.RenderExtent Extent, int RequestSrid, int Width, int Height) Input) target,
+        (SKCanvas Canvas, OgcClassicRasterSupport.RasterMapRenderInput Input) target,
         CancellationToken cancellationToken)
     {
-        var input = new OgcClassicRasterSupport.RasterMapRenderInput
+        var result = await OgcClassicRasterSupport.TryRenderRasterMapLayerAsync(
+            context, target.Input, cancellationToken).ConfigureAwait(false);
+        if (result.ErrorResult is not null)
         {
-            StorageLayerId = target.Input.StorageLayerId,
-            Extent = target.Input.Extent,
-            RequestSrid = target.Input.RequestSrid,
-            Width = target.Input.Width,
-            Height = target.Input.Height
-        };
-        var rasterBytes = await OgcClassicRasterSupport.TryRenderRasterMapLayerAsync(
-            context, input, cancellationToken).ConfigureAwait(false);
-        if (rasterBytes is not { Length: > 0 })
+            return (0, result.ErrorResult);
+        }
+
+        if (result.ImageBytes is not { Length: > 0 })
         {
-            return 0;
+            return (0, null);
         }
 
         OgcClassicRasterSupport.DrawEncodedRaster(
-            target.Canvas, rasterBytes, new SKRect(0, 0, input.Width, input.Height));
-        return 1;
+            target.Canvas, result.ImageBytes, new SKRect(0, 0, target.Input.Width, target.Input.Height));
+        return (1, null);
     }
 
     private static async Task<(RasterAdmissionLeaseScope? Lease, IResult? Error)> TryAcquireWmsRenderLeaseAsync(

@@ -1,0 +1,73 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using System.Globalization;
+using Honua.Core.Features.Infrastructure.Crs;
+using Honua.Core.Features.Shared.Models;
+
+namespace Honua.Db.Postgres.Features.FeatureStore.Services;
+
+internal readonly record struct MvtTileFilterContext
+{
+    public required int LayerSrid { get; init; }
+    public required int TargetTileSrid { get; init; }
+    public required bool IsGeographicTile { get; init; }
+    public required int Zoom { get; init; }
+    public required bool IsCustomGrid { get; init; }
+}
+
+internal readonly record struct MvtTileEnvelopeTransform
+{
+    public required string BufferedEnvelope { get; init; }
+    public required double TileWidth { get; init; }
+    public required int LayerSrid { get; init; }
+    public required int TargetTileSrid { get; init; }
+    public DatumTransformationSelection? Selection { get; init; }
+}
+
+// Transforming a world-scale tile envelope (z0..z4 in Web Mercator, z0..z3 in CRS:84) into a local
+// projected CRS (such as State Plane or UTM) collapses or folds across the projection's singular
+// meridians and drops valid features. At those coarse zooms, filter the already-transformed tile
+// geometry in tile CRS; at finer zooms, densify the tile envelope before transforming into the
+// layer CRS so curved edges still capture features while keeping the storage GiST index scan.
+internal static class MvtTileFilterSql
+{
+    private const int ProjectedTileFilterMaxWebMercatorZoom = 4;
+    private const int ProjectedTileFilterMaxGeographicZoom = 3;
+    private const int EnvelopeEdgeSegments = 16;
+
+    internal static bool ShouldFilterInTileCrs(MvtTileFilterContext context)
+        => !context.IsCustomGrid
+            && context.LayerSrid != context.TargetTileSrid
+            && !GeographicSridClassifier.IsGeographicSrid(context.LayerSrid)
+            && !SpatialReferenceExtensions.IsWebMercatorSrid(context.LayerSrid)
+            && context.Zoom <= (context.IsGeographicTile
+                ? ProjectedTileFilterMaxGeographicZoom
+                : ProjectedTileFilterMaxWebMercatorZoom);
+
+    internal static string BuildTransformedFilterEnvelope(MvtTileEnvelopeTransform input)
+    {
+        var envelope = ShouldDensify(input)
+            ? DensifyEnvelope(input.BufferedEnvelope, input.TileWidth)
+            : input.BufferedEnvelope;
+        return input.Selection is null
+            ? $"ST_Transform({envelope}, {input.LayerSrid})"
+            : DatumTransformSql.BuildTransformExpression(
+                envelope,
+                input.LayerSrid,
+                DatumOutputSelection.Inverse(input.Selection),
+                input.TargetTileSrid);
+    }
+
+    private static bool ShouldDensify(MvtTileEnvelopeTransform input)
+        => input.TileWidth > 0
+            && double.IsFinite(input.TileWidth)
+            && !GeographicSridClassifier.IsGeographicSrid(input.LayerSrid)
+            && !SpatialReferenceExtensions.IsWebMercatorSrid(input.LayerSrid);
+
+    private static string DensifyEnvelope(string bufferedEnvelope, double tileWidth)
+    {
+        var maxSegmentLength = (tileWidth / EnvelopeEdgeSegments).ToString("R", CultureInfo.InvariantCulture);
+        return $"ST_Segmentize({bufferedEnvelope}, {maxSegmentLength})";
+    }
+}
