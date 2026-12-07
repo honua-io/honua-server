@@ -107,7 +107,7 @@ internal static partial class AdminAuthEndpoints
         AdminAuthSessionStore sessionStore,
         AdminTokenSessionInput input)
     {
-        var now = (context.RequestServices.GetService<TimeProvider>() ?? TimeProvider.System).GetUtcNow();
+        var now = (context.RequestServices?.GetService<TimeProvider>() ?? TimeProvider.System).GetUtcNow();
         var session = BuildInteractiveOidcSession(input, now);
         if (session is null)
         {

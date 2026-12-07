@@ -63,13 +63,13 @@ internal sealed class AdminAuthSessionAuthenticationHandler(
             return null;
         }
 
-        var now = (Context.RequestServices.GetService<TimeProvider>() ?? TimeProvider.System).GetUtcNow();
+        var now = (Context.RequestServices?.GetService<TimeProvider>() ?? TimeProvider.System).GetUtcNow();
         if (!session.RequiresIdpRefresh(now))
         {
             return session;
         }
 
-        var refresher = Context.RequestServices.GetService<IAdminOidcSessionRefresher>();
+        var refresher = Context.RequestServices?.GetService<IAdminOidcSessionRefresher>();
         var refreshed = refresher is null
             ? null
             : await refresher.TryRefreshAsync(

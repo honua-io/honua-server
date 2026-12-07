@@ -23,7 +23,7 @@ internal sealed class AdminOidcSessionRefresher(
     private readonly ConcurrentDictionary<string, LockEntry> _sessionLocks = new(StringComparer.Ordinal);
 
     private static DateTimeOffset UtcNow(HttpContext context)
-        => (context.RequestServices.GetService<TimeProvider>() ?? TimeProvider.System).GetUtcNow();
+        => (context.RequestServices?.GetService<TimeProvider>() ?? TimeProvider.System).GetUtcNow();
 
     private static ILogger<AdminAuthEndpoints.AdminAuthEndpointsLog> ResolveLogger(HttpContext context)
         => context.RequestServices.GetRequiredService<ILogger<AdminAuthEndpoints.AdminAuthEndpointsLog>>();
