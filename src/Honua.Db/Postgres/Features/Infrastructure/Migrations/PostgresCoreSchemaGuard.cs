@@ -597,6 +597,7 @@ internal sealed class PostgresCoreSchemaGuard : IDatabaseSchemaGuard
         {
             var definitions = await PostgresSeedSchemaContract.ReadAsync(connection, schema, cancellationToken)
                 .ConfigureAwait(false);
+            var postDropPayload = IsPostDropPayloadRasterData(definitions);
             foreach (var family in AdoptableFamilies(state))
             {
                 foreach (var table in family.Tables)
@@ -621,7 +622,7 @@ internal sealed class PostgresCoreSchemaGuard : IDatabaseSchemaGuard
                         // Existing names, however, must have the canonical definition.
                         .Where(entry => !entry.Key.Property.StartsWith("index ", StringComparison.Ordinal) ||
                             definitions.Keys.Any(key => key.Property == entry.Key.Property))
-                        .Where(entry => !definitions.TryGetValue(entry.Key, out var actual) || actual != entry.Value)
+                        .Where(entry => !RasterBaselineEntryMatches(entry, definitions, postDropPayload))
                         .Select(entry => $"{entry.Key.Property.Split(' ', 2)[0]} {table}." +
                             entry.Key.Property[(entry.Key.Property.IndexOf(' ') + 1)..])
                         .ToArray();
