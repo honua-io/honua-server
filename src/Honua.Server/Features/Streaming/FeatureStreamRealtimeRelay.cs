@@ -33,6 +33,9 @@ internal sealed partial class FeatureStreamRealtimeRelay(
     // The position the relay's current subscription has reached; 0 until it has read its start.
     internal long Position => Volatile.Read(ref _subscription)?.Position ?? 0;
 
+    // True once the relay's subscription has finished replay and switched to live delivery.
+    internal bool IsLive => Volatile.Read(ref _subscription) is Honua.Server.Features.Realtime.RealtimeSubscription { IsLive: true };
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         // Hosts without a system database have no durable feature log to follow.

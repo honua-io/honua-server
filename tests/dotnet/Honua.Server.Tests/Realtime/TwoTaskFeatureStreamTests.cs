@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Diagnostics;
+using System.Globalization;
 using FluentAssertions;
 using Honua.ControlPlane;
 using Honua.Infrastructure.Abstractions;
@@ -32,18 +33,24 @@ public sealed class TwoTaskFeatureStreamTests(FeatureChangeDatabaseFixture datab
     [IntegrationTest(Timeout = 240000)]
     public async Task DirectSqlEdits_ReachASubscriberOnAnotherTask_OnceInOrderWithinTarget()
     {
-        var latencies = await MeasureCrossTaskDeliveryAsync(734210, listen: true);
+        var result = await MeasureCrossTaskDeliveryAsync(734210, listen: true);
 
-        Percentile(latencies, 0.95).Should().BeLessThanOrEqualTo(TimeSpan.FromMilliseconds(500));
+        Percentile(result.Latencies, 0.95).Should().BeLessThanOrEqualTo(
+            TimeSpan.FromMilliseconds(500),
+            result.Describe());
     }
 
     [IntegrationTest(Timeout = 240000)]
     public async Task DirectSqlEdits_WithoutAListener_ReachAnotherTaskWithinTheDegradedPoll()
     {
-        var latencies = await MeasureCrossTaskDeliveryAsync(734211, listen: false);
+        var result = await MeasureCrossTaskDeliveryAsync(734211, listen: false);
 
-        Percentile(latencies, 0.95).Should().BeLessThanOrEqualTo(TimeSpan.FromMilliseconds(1_500));
-        latencies.Max().Should().BeLessThanOrEqualTo(TimeSpan.FromSeconds(3));
+        Percentile(result.Latencies, 0.95).Should().BeLessThanOrEqualTo(
+            TimeSpan.FromMilliseconds(1_500),
+            result.Describe());
+        result.Latencies.Max().Should().BeLessThanOrEqualTo(
+            TimeSpan.FromSeconds(3),
+            result.Describe());
     }
 
     [IntegrationTest(Timeout = 240000)]
@@ -54,7 +61,7 @@ public sealed class TwoTaskFeatureStreamTests(FeatureChangeDatabaseFixture datab
     public Task Resume_AfterAbruptTaskStop_OnAnotherTask_LosesNothing()
         => ResumeAfterTaskStopAsync(734213, graceful: false);
 
-    private async Task<IReadOnlyList<TimeSpan>> MeasureCrossTaskDeliveryAsync(int layerId, bool listen)
+    private async Task<DeliveryMeasurement> MeasureCrossTaskDeliveryAsync(int layerId, bool listen)
     {
         await using var layer = await FeatureChangeTestLayer.CreateAsync(database, layerId);
         await layer.InsertAsync("""{"warm-up":true}""");
@@ -62,8 +69,8 @@ public sealed class TwoTaskFeatureStreamTests(FeatureChangeDatabaseFixture datab
         await using var taskB = await FeatureTask.StartAsync(database, listen);
         using var subscriber = taskB.Sessions.CreateSession("sse", "two-task");
 
-        // Complete one live delivery after listener startup so the tail has exited any
-        // initial pre-connect degraded poll and Npgsql/JSON paths are warm before measuring.
+        // Complete one live delivery after listener startup and relay live handoff so the tail has
+        // exited any initial pre-connect degraded poll and Npgsql/JSON paths are warm before measuring.
         var warmupReading = ReadAsync(subscriber, layerId, 1);
         await layer.InsertAsync("""{"warm-up":"live"}""");
         await warmupReading;
@@ -79,7 +86,8 @@ public sealed class TwoTaskFeatureStreamTests(FeatureChangeDatabaseFixture datab
         var received = await reading;
         var generations = (await layer.GenerationsAsync()).Skip(2);
         received.Select(frame => frame.Generation).Should().Equal(generations, "every edit arrives once, in generation order");
-        return received.Select(frame => Stopwatch.GetElapsedTime(committed[frame.ObjectId], frame.ReceivedAt)).ToArray();
+        var latencies = received.Select(frame => Stopwatch.GetElapsedTime(committed[frame.ObjectId], frame.ReceivedAt)).ToArray();
+        return new DeliveryMeasurement(latencies, taskB.DescribeListener());
     }
 
     // A subscriber reads part of the stream from task A; A stops while edits continue; the client
@@ -192,6 +200,19 @@ public sealed class TwoTaskFeatureStreamTests(FeatureChangeDatabaseFixture datab
 
     private readonly record struct Frame(long Generation, long ObjectId, long ReceivedAt);
 
+    private readonly record struct DeliveryMeasurement(
+        IReadOnlyList<TimeSpan> Latencies,
+        string ListenerState)
+    {
+        public string Describe()
+            => string.Create(
+                CultureInfo.InvariantCulture,
+                $"p50={Percentile(Latencies, 0.50).TotalMilliseconds:F1}ms, " +
+                $"p95={Percentile(Latencies, 0.95).TotalMilliseconds:F1}ms, " +
+                $"max={Latencies.Max().TotalMilliseconds:F1}ms, " +
+                $"listener={ListenerState}");
+    }
+
     // One serving task over the shared database.
     private sealed class FeatureTask : IAsyncDisposable
     {
@@ -231,6 +252,11 @@ public sealed class TwoTaskFeatureStreamTests(FeatureChangeDatabaseFixture datab
 
         public PostgresFeatureChangeEventStore Store { get; }
 
+        public string DescribeListener()
+            => string.Create(
+                CultureInfo.InvariantCulture,
+                $"{(_listener.IsConnected ? "connected" : "disconnected")} (reconnects={_listener.Reconnects})");
+
         public static async Task<FeatureTask> StartAsync(FeatureChangeDatabaseFixture database, bool listen)
         {
             var task = new FeatureTask(database, listen);
@@ -238,7 +264,7 @@ public sealed class TwoTaskFeatureStreamTests(FeatureChangeDatabaseFixture datab
             {
                 await task._tail.StartAsync(CancellationToken.None);
                 await task._relay.StartAsync(CancellationToken.None);
-                await WaitUntilPositionedAsync(task._relay);
+                await WaitUntilLiveAsync(task._relay);
                 if (listen)
                 {
                     await WaitUntilListenerConnectedAsync(task._listener);
@@ -276,11 +302,12 @@ public sealed class TwoTaskFeatureStreamTests(FeatureChangeDatabaseFixture datab
             }
         }
 
-        // Edits made after this are after the relay's starting head, so none is skipped.
-        private static async Task WaitUntilPositionedAsync(FeatureStreamRealtimeRelay relay)
+        // Edits made after this are after the relay's starting head and reach live delivery directly,
+        // so the post-start warm-up edit exercises the live NOTIFY/dispatch path rather than replay.
+        private static async Task WaitUntilLiveAsync(FeatureStreamRealtimeRelay relay)
         {
             using var timeout = new CancellationTokenSource(_deliveryTimeout);
-            while (relay.Position == 0)
+            while (relay.Position == 0 || !relay.IsLive)
             {
                 await Task.Delay(20, timeout.Token);
             }

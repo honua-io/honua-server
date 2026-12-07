@@ -73,6 +73,7 @@ internal sealed partial class StudioAiProxyService
     internal const string DisclosureDeniedCode = "studio_ai/disclosure_denied";
     internal const string ProviderNotConfiguredCode = "studio_ai/provider_not_configured";
     internal const string ToolsUnsupportedCode = "studio_ai/tools_unsupported";
+    internal const string ModelNotAllowedCode = "studio_ai/model_not_allowed";
     internal const string InvalidRequestCode = "studio_ai/invalid_request";
 
     internal readonly record struct ValidationFailure(string Code, string Message);
@@ -258,7 +259,7 @@ internal sealed partial class StudioAiProxyService
 
         if (!IsModelAllowed(request, providerOptions))
         {
-            return new(InvalidRequestCode, $"The requested model is not allowed for provider '{providerName}'.");
+            return new(ModelNotAllowedCode, $"The requested model is not allowed for provider '{providerName}'.");
         }
 
         if (!DisclosureAllowed(request, providerName, providerOptions))
@@ -785,6 +786,7 @@ internal sealed partial class StudioAiProxyService
     {
         var configured = _adaptersByKind.TryGetValue(options.Kind, out var adapter)
             && adapter.IsConfigured(name, options)
+            && IsModelAllowed(options.Model, options)
             && DisclosureAllowed(name, options, options.Model);
         return new StudioAiCapability
         {
