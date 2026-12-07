@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Text.Json.Nodes;
+using Honua.Core.Queries.Filters;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.IO;
 
@@ -48,7 +49,7 @@ public static class RingClosure
         ArgumentNullException.ThrowIfNull(wkb);
         try
         {
-            _ = new WKBReader { IsStrict = true }.Read(wkb);
+            _ = FilterParserGeometryGuard.ParseWkbGeometryStrict(wkb, "WKB geometry");
             return wkb;
         }
         catch (Exception strictFailure) when (strictFailure is ArgumentException or ParseException)
@@ -61,7 +62,7 @@ public static class RingClosure
     {
         try
         {
-            var repaired = new WKBReader { IsStrict = false }.Read(wkb);
+            var repaired = FilterParserGeometryGuard.ParseWkbGeometryLenient(wkb, "WKB geometry");
             if (!EveryRingHasThreeDistinctPositions(repaired))
             {
                 return null;

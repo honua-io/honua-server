@@ -193,7 +193,7 @@ internal sealed partial class HonuaProcessService : Proto.ProcessService.Process
             var results = await _jobService.GetJobResultsAsync(
                 request.JobId, httpContext.User, context.CancellationToken).ConfigureAwait(false);
             var routes = new FeatureStreamRouteContext(
-                request.JobId, httpContext.RequestServices.GetService<IGeoprocessingOutputObjectStore>());
+                request.JobId, httpContext.RequestServices?.GetService<IGeoprocessingOutputObjectStore>());
             return GeoprocessingConversionHelpers.ToProtoGetJobResultResponse(
                 request.JobId, GeoprocessingFeatureStreamResults.WithContentRoutes(results, routes));
         }
