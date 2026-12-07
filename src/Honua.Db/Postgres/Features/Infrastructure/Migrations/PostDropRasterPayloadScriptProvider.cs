@@ -9,19 +9,20 @@ using Honua.Db.Postgres.Features.Raster;
 namespace Honua.Db.Postgres.Features.Infrastructure.Migrations;
 
 // Pre-seeded post-260 databases already hold raster_data without the dropped monolithic raster
-// column before DbUp journals historical migrations. Strip only the legacy raster_data.raster DDL
+// column before DbUp journals historical migrations. Strip only the legacy raster_data.raster lines
 // from frozen pre-260 scripts so first-run adoption and schema provisioning complete cleanly
 // before 260_DropRasterDataPayload.sql ensures headers, indexes, and raster_blocks.
 internal sealed class PostDropRasterPayloadScriptProvider(IScriptProvider source) : IScriptProvider
 {
     private const string ExternalStorageMigration = "Honua.Server.Migrations.055_SetRasterDataExternalStorage.sql";
+    private const string RasterColumnStorageMarker = "raster_data ALTER COLUMN raster SET STORAGE EXTERNAL";
 
-    private static readonly string[] _rasterColumnStatements =
+    private static readonly string[] _omittedRasterTableMarkers =
     [
-        "ALTER TABLE $HonuaSchema$.raster_data ALTER COLUMN raster SET STORAGE EXTERNAL;",
-        "CREATE INDEX IF NOT EXISTS idx_raster_data_raster_gist ON $HonuaSchema$.raster_data USING GIST (ST_ConvexHull(raster));",
-        "CREATE INDEX IF NOT EXISTS idx_raster_data_envelope ON $HonuaSchema$.raster_data USING GIST (ST_Envelope(raster));",
-        "COMMENT ON COLUMN $HonuaSchema$.raster_data.raster IS 'PostGIS raster data with all bands and metadata';",
+        RasterColumnStorageMarker,
+        "idx_raster_data_raster_gist",
+        "idx_raster_data_envelope ON",
+        "raster_data.raster IS",
     ];
 
     public IEnumerable<SqlScript> GetScripts(IConnectionManager connectionManager)
@@ -44,11 +45,16 @@ internal sealed class PostDropRasterPayloadScriptProvider(IScriptProvider source
 
         if (script.Name == ExternalStorageMigration)
         {
-            var contents = script.Contents.Replace(
-                "EXECUTE 'ALTER TABLE $HonuaSchema$.raster_data ALTER COLUMN raster SET STORAGE EXTERNAL';",
-                "NULL;",
-                StringComparison.Ordinal);
-            return new SqlScript(script.Name, contents, script.SqlScriptOptions);
+            var lines = script.Contents.Split('\n');
+            for (var i = 0; i < lines.Length; i++)
+            {
+                if (lines[i].Contains(RasterColumnStorageMarker, StringComparison.Ordinal))
+                {
+                    lines[i] = "        NULL;";
+                }
+            }
+
+            return new SqlScript(script.Name, string.Join('\n', lines), script.SqlScriptOptions);
         }
 
         return script;
@@ -56,13 +62,12 @@ internal sealed class PostDropRasterPayloadScriptProvider(IScriptProvider source
 
     private static SqlScript RenderRasterTablesMigration(SqlScript script)
     {
-        var contents = script.Contents;
-        foreach (var statement in _rasterColumnStatements)
-        {
-            contents = contents.Replace(statement, string.Empty, StringComparison.Ordinal);
-        }
+        var keptLines = script.Contents
+            .Split('\n')
+            .Where(line => !MatchesOmittedRasterLine(line));
+        var contents = string.Join('\n', keptLines);
 
-        // Stripping legacy raster-column DDL changes the frozen script's hash. Carry its
+        // Stripping legacy raster-column lines changes the frozen script's hash. Carry its
         // existing review into the rendered script only after validating the original bytes.
         if (MigrationSafetyClassifier.Classify(script.Name, script.Contents).Classification ==
             MigrationSafetyClassification.ContractAnnotated)
@@ -72,4 +77,7 @@ internal sealed class PostDropRasterPayloadScriptProvider(IScriptProvider source
 
         return new SqlScript(script.Name, contents, script.SqlScriptOptions);
     }
+
+    private static bool MatchesOmittedRasterLine(string line)
+        => _omittedRasterTableMarkers.Any(marker => line.Contains(marker, StringComparison.Ordinal));
 }
