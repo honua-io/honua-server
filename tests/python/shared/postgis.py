@@ -28,7 +28,7 @@ from testcontainers.postgres import PostgresContainer
 
 MIGRATIONS_DIR = Path(__file__).resolve().parents[3] / "src/Honua.Server/Migrations"
 RASTER_BLOCKS_MIGRATION = (
-    Path(__file__).resolve().parents[3] / "src/Honua.Db/Postgres/Migrations/009_CreateRasterBlocks.sql"
+    Path(__file__).resolve().parents[3] / "src/Honua.Db/Postgres/Migrations/260_DropRasterDataPayload.sql"
 )
 
 
@@ -781,12 +781,9 @@ class PostGISFixture:
                     """
                 )
 
-                # Raster reads assemble pixels from raster_blocks; its write trigger fills them on insert.
+                self._ensure_legacy_raster_external_storage(conn)
+                # Raster reads assemble pixels from raster_blocks and stored header columns.
                 conn.execute(RASTER_BLOCKS_MIGRATION.read_text().replace("$HonuaSchema$", "honua"))
-
-                # Migration-owned storage policy (055_SetRasterDataExternalStorage.sql); the core
-                # schema guard rejects a raster table without it on the next server boot (#4889).
-                conn.execute("ALTER TABLE honua.raster_data ALTER COLUMN raster SET STORAGE EXTERNAL;")
                 conn.execute("ALTER TABLE honua.raster_tiles ALTER COLUMN tile_data SET STORAGE EXTERNAL;")
 
                 conn.execute("CREATE INDEX IF NOT EXISTS idx_service_layers_service_name ON honua.service_layers(service_name);")
@@ -935,57 +932,7 @@ class PostGISFixture:
                     (service_name, layer_id),
                 )
 
-                conn.execute(
-                    """
-                    WITH inserted_raster AS (
-                        INSERT INTO honua.raster_data (layer_id, name, description, raster)
-                        SELECT
-                            %s,
-                            'Test Raster',
-                            'Deterministic raster for client compatibility tests',
-                            ST_AddBand(
-                                ST_MakeEmptyRaster(64, 64, -122.5, 37.84, 0.00234375, -0.0021875, 0, 0, 4326),
-                                '8BUI'::text,
-                                128,
-                                0)
-                        WHERE NOT EXISTS (
-                            SELECT 1
-                            FROM honua.raster_data
-                            WHERE layer_id = %s AND name = 'Test Raster'
-                        )
-                        RETURNING id
-                    ),
-                    target_raster AS (
-                        SELECT id FROM inserted_raster
-                        UNION ALL
-                        SELECT id
-                        FROM honua.raster_data
-                        WHERE layer_id = %s AND name = 'Test Raster'
-                        LIMIT 1
-                    )
-                    INSERT INTO honua.raster_statistics (
-                        raster_data_id,
-                        band_number,
-                        min_value,
-                        max_value,
-                        mean_value,
-                        std_dev,
-                        valid_pixel_count,
-                        nodata_pixel_count
-                    )
-                    SELECT id, 1, 128, 128, 128, 0, 4096, 0
-                    FROM target_raster
-                    ON CONFLICT (raster_data_id, band_number) DO UPDATE SET
-                        min_value = EXCLUDED.min_value,
-                        max_value = EXCLUDED.max_value,
-                        mean_value = EXCLUDED.mean_value,
-                        std_dev = EXCLUDED.std_dev,
-                        valid_pixel_count = EXCLUDED.valid_pixel_count,
-                        nodata_pixel_count = EXCLUDED.nodata_pixel_count,
-                        computed_at = NOW();
-                    """,
-                    (layer_id, layer_id, layer_id),
-                )
+                self._seed_test_raster(conn, layer_id)
 
                 self._seed_metadata_and_configuration(conn)
 
@@ -1002,6 +949,61 @@ class PostGISFixture:
                 conn.commit()
             finally:
                 conn.execute("SELECT pg_advisory_unlock(%s);", (self.CATALOG_LOCK_KEY,))
+
+    def _ensure_legacy_raster_external_storage(self, conn: psycopg.Connection) -> None:
+        conn.execute(
+            """
+            DO $$
+            BEGIN
+                IF EXISTS (
+                    SELECT 1 FROM pg_catalog.pg_attribute
+                    WHERE attrelid = 'honua.raster_data'::regclass AND attname = 'raster' AND NOT attisdropped
+                ) THEN
+                    ALTER TABLE honua.raster_data ALTER COLUMN raster SET STORAGE EXTERNAL;
+                END IF;
+            END
+            $$;
+            """
+        )
+
+    def _seed_test_raster(self, conn: psycopg.Connection, layer_id: int) -> None:
+        existing = conn.execute(
+            "SELECT id FROM honua.raster_data WHERE layer_id = %s AND name = 'Test Raster' LIMIT 1",
+            (layer_id,),
+        ).fetchone()
+        if existing is not None:
+            target_raster_id = existing[0]
+        else:
+            target_raster_id = self._insert_test_raster(conn, layer_id)
+        conn.execute(
+            """
+            INSERT INTO honua.raster_statistics (
+                raster_data_id, band_number, min_value, max_value, mean_value, std_dev, valid_pixel_count, nodata_pixel_count
+            )
+            VALUES (%s, 1, 128, 128, 128, 0, 4096, 0)
+            ON CONFLICT (raster_data_id, band_number) DO UPDATE SET
+                min_value = EXCLUDED.min_value, max_value = EXCLUDED.max_value,
+                mean_value = EXCLUDED.mean_value, std_dev = EXCLUDED.std_dev,
+                valid_pixel_count = EXCLUDED.valid_pixel_count, nodata_pixel_count = EXCLUDED.nodata_pixel_count,
+                computed_at = NOW();
+            """,
+            (target_raster_id,),
+        )
+
+    def _insert_test_raster(self, conn: psycopg.Connection, layer_id: int) -> int:
+        has_fn = conn.execute(
+            "SELECT to_regprocedure('honua.insert_raster_data(integer,text,raster,text,timestamptz,boolean,timestamptz)') IS NOT NULL"
+        ).fetchone()[0]
+        raster_sql = "ST_AddBand(ST_MakeEmptyRaster(64, 64, -122.5, 37.84, 0.00234375, -0.0021875, 0, 0, 4326), '8BUI'::text, 128, 0)"
+        if has_fn:
+            return conn.execute(
+                f"SELECT honua.insert_raster_data(%s, 'Test Raster', {raster_sql}, 'Deterministic raster for client compatibility tests')",
+                (layer_id,),
+            ).fetchone()[0]
+        return conn.execute(
+            f"INSERT INTO honua.raster_data (layer_id, name, description, raster) VALUES (%s, 'Test Raster', 'Deterministic raster for client compatibility tests', {raster_sql}) RETURNING id",
+            (layer_id,),
+        ).fetchone()[0]
 
     def _seed_metadata_and_configuration(self, conn: psycopg.Connection) -> None:
         self._seed_metadata_v2_snapshot(conn)

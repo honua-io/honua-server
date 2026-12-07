@@ -49,12 +49,13 @@ public sealed class CandidateOgcCoveragesDiscoveryCertificationTests
         INSERT INTO honua.service_layers (service_name, layer_id, layer_order)
         VALUES ('native_raster_public', 2400, 0), ('native_raster_protected', 2401, 0);
 
-        INSERT INTO honua.raster_data (layer_id, name, description, raster)
-        SELECT layer_id, 'gradient', 'two-band 4x4 Float32 fixture',
-               ST_AddBand(
-                   ST_AddBand(ST_MakeEmptyRaster(4, 4, -122.44, 37.78, 0.01, -0.01, 0, 0, 4326),
-                              1, '32BF', 1022, -9999),
-                   2, '32BF', 1122, -9999)
+        SELECT honua.insert_raster_data(
+            layer_id, 'gradient',
+            ST_AddBand(
+                ST_AddBand(ST_MakeEmptyRaster(4, 4, -122.44, 37.78, 0.01, -0.01, 0, 0, 4326),
+                           1, '32BF', 1022, -9999),
+                2, '32BF', 1122, -9999),
+            'two-band 4x4 Float32 fixture')
         FROM (VALUES (2400), (2401)) AS fixture(layer_id);
         """;
 

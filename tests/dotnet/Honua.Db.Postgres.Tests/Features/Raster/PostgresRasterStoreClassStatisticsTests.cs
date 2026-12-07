@@ -149,25 +149,23 @@ public sealed class PostgresRasterStoreClassStatisticsTests(PostgresFixture fixt
         await using var connection = await fixture.GetConnectionAsync(schemaName);
         await using var command = connection.CreateCommand();
         command.CommandText = """
-            INSERT INTO raster_data (layer_id, name, raster, acquisition_date, created_at)
-            SELECT @layerId,
-                   'signature',
-                   ST_SetValues(
-                       ST_SetValues(
-                           ST_AddBand(
-                               ST_AddBand(
-                                   ST_MakeEmptyRaster(2, 2, 0, 2, 1, -1, 0, 0, 4326),
-                                   '32BF'::text, 0, NULL),
-                               '32BF'::text, 0, NULL),
-                           1, 1, 1,
-                           ARRAY[ARRAY[1::double precision, 2::double precision],
-                                 ARRAY[3::double precision, 4::double precision]]),
-                       2, 1, 1,
-                       ARRAY[ARRAY[2::double precision, 4::double precision],
-                             ARRAY[6::double precision, 8::double precision]]),
-                   NOW(),
-                   NOW()
-            RETURNING id;
+            SELECT insert_raster_data(
+                @layerId,
+                'signature',
+                ST_SetValues(
+                    ST_SetValues(
+                        ST_AddBand(
+                            ST_AddBand(
+                                ST_MakeEmptyRaster(2, 2, 0, 2, 1, -1, 0, 0, 4326),
+                                '32BF'::text, 0, NULL),
+                            '32BF'::text, 0, NULL),
+                        1, 1, 1,
+                        ARRAY[ARRAY[1::double precision, 2::double precision],
+                              ARRAY[3::double precision, 4::double precision]]),
+                    2, 1, 1,
+                    ARRAY[ARRAY[2::double precision, 4::double precision],
+                          ARRAY[6::double precision, 8::double precision]]),
+                NULL, NOW(), FALSE, NOW());
             """;
         command.Parameters.AddWithValue("layerId", LayerId);
         return (long)(await command.ExecuteScalarAsync())!;

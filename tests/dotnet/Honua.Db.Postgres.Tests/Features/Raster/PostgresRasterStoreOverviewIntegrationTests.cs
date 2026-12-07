@@ -57,9 +57,11 @@ public sealed class PostgresRasterStoreOverviewIntegrationTests(PostgresFixture 
             FROM tile_bounds tb
         )
         SELECT ST_Resample(ST_Transform({sourceExpr}, 3857), tile_ref.rast) AS rast
-        FROM raster_data, tile_bounds tb, tile_ref
-        WHERE layer_id = @layerId AND id = @rasterId
-          AND ST_Intersects(ST_ConvexHull(raster), ST_Transform(tb.geom, ST_SRID(raster)))
+        FROM raster_data rd
+        CROSS JOIN LATERAL (SELECT {RasterBlockStorage.AssembleRasterSql("rd")} AS raster) AS assembled,
+             tile_bounds tb, tile_ref
+        WHERE rd.layer_id = @layerId AND rd.id = @rasterId
+          AND ST_Intersects(rd.convex_hull, ST_Transform(tb.geom, rd.srid))
         """;
 
     [IntegrationTest]
@@ -161,17 +163,12 @@ public sealed class PostgresRasterStoreOverviewIntegrationTests(PostgresFixture 
 
     private async Task<long> SeedSourceRasterAsync(string schemaName)
     {
-        await fixture.ExecuteAsync("""
+        await fixture.ExecuteAsync($"""
             CREATE TABLE IF NOT EXISTS layers (
                 layer_id INTEGER PRIMARY KEY,
                 layer_name TEXT NOT NULL
             );
-            CREATE TABLE IF NOT EXISTS raster_data (
-                id BIGSERIAL PRIMARY KEY,
-                layer_id INTEGER NOT NULL REFERENCES layers(layer_id) ON DELETE CASCADE,
-                name VARCHAR(255) NOT NULL,
-                raster raster NOT NULL
-            );
+            {RasterBlockStorage.RasterDataTableDdl}
             INSERT INTO layers (layer_id, layer_name) VALUES (1, 'overview-lod')
             ON CONFLICT (layer_id) DO NOTHING;
             """, schemaName);
@@ -180,9 +177,7 @@ public sealed class PostgresRasterStoreOverviewIntegrationTests(PostgresFixture 
         await using var connection = await fixture.GetConnectionAsync(schemaName);
         await using var command = connection.CreateCommand();
         command.CommandText = $"""
-            INSERT INTO raster_data (layer_id, name, raster)
-            VALUES (1, 'large-source', {BuildSourceRasterSql()})
-            RETURNING id;
+            SELECT insert_raster_data(1, 'large-source', {BuildSourceRasterSql()});
             """;
         var id = (long)(await command.ExecuteScalarAsync())!;
         await fixture.ExecuteAsync("ANALYZE raster_data;", schemaName);
@@ -198,7 +193,7 @@ public sealed class PostgresRasterStoreOverviewIntegrationTests(PostgresFixture 
         await using var command = connection.CreateCommand();
         command.CommandText = """
             WITH c AS (
-                SELECT ST_Centroid(ST_Transform(ST_Envelope(raster), 3857)) AS g
+                SELECT ST_Centroid(ST_Transform(envelope, 3857)) AS g
                 FROM raster_data WHERE id = @rasterId
             )
             SELECT
@@ -224,7 +219,9 @@ public sealed class PostgresRasterStoreOverviewIntegrationTests(PostgresFixture 
             SELECT ST_Width(src)::bigint * ST_Height(src)::bigint
             FROM (
                 SELECT ST_Transform({sourceExpr}, 3857) AS src
-                FROM raster_data WHERE id = @rasterId
+                FROM raster_data rd
+                CROSS JOIN LATERAL (SELECT {RasterBlockStorage.AssembleRasterSql("rd")} AS raster) AS assembled
+                WHERE rd.id = @rasterId
             ) s
             """;
         command.Parameters.AddWithValue("rasterId", rasterId);

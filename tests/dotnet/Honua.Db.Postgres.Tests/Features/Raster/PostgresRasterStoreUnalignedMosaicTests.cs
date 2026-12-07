@@ -32,10 +32,10 @@ public sealed partial class PostgresRasterStoreUnalignedMosaicTests(PostgresFixt
             await using (var command = connection.CreateCommand())
             {
                 command.CommandText = """
-                    INSERT INTO raster_data(layer_id, name, raster)
-                    VALUES (4792, 'missing-cog-driver', ST_AddBand(
-                        ST_MakeEmptyRaster(1024,1024,0,1024,1,-1,0,0,3857),
-                        '32BF'::text,7::double precision,-9999::double precision));
+                    SELECT insert_raster_data(
+                        4792, 'missing-cog-driver', ST_AddBand(
+                            ST_MakeEmptyRaster(1024,1024,0,1024,1,-1,0,0,3857),
+                            '32BF'::text,7::double precision,-9999::double precision));
                     """;
                 await command.ExecuteNonQueryAsync();
             }
@@ -113,10 +113,10 @@ public sealed partial class PostgresRasterStoreUnalignedMosaicTests(PostgresFixt
             await using var connection = await fixture.GetConnectionAsync(schemaName);
             await using var command = connection.CreateCommand();
             command.CommandText = """
-                INSERT INTO raster_data(layer_id, name, raster)
-                VALUES (4792, 'cog-layout', ST_AddBand(
-                    ST_MakeEmptyRaster(1024,1024,0,1024,1,-1,0,0,3857),
-                    '32BF'::text,7::double precision,-9999::double precision));
+                SELECT insert_raster_data(
+                    4792, 'cog-layout', ST_AddBand(
+                        ST_MakeEmptyRaster(1024,1024,0,1024,1,-1,0,0,3857),
+                        '32BF'::text,7::double precision,-9999::double precision));
                 """;
             await command.ExecuteNonQueryAsync();
             var envelope = new NetTopologySuite.Geometries.Envelope(2048, 3072, 0, 1024);
@@ -184,14 +184,13 @@ public sealed partial class PostgresRasterStoreUnalignedMosaicTests(PostgresFixt
             await using var connection = await fixture.GetConnectionAsync(schemaName);
             await using var command = connection.CreateCommand();
             command.CommandText = """
-                INSERT INTO raster_data(layer_id, name, raster)
-                VALUES (4792, 'float-bsq', ST_SetValues(ST_SetValues(
-                    ST_AddBand(ST_AddBand(ST_MakeEmptyRaster(4,3,-122.44,37.79,0.01,-0.01,0,0,4326),
-                        '32BF'::text,-9999::double precision,-9999::double precision),
-                        '32BF'::text,-9999::double precision,-9999::double precision),1,1,1,
-                    ARRAY[[-17.25,0,33.5,8],[101,2,-9999,-9],[10,11,12,13]]::double precision[][]),2,1,1,
-                    ARRAY[[200,210,220,-9999],[-4.5,500,600,700],[800,900,1000,1100]]::double precision[][]))
-                RETURNING id;
+                SELECT insert_raster_data(
+                    4792, 'float-bsq', ST_SetValues(ST_SetValues(
+                        ST_AddBand(ST_AddBand(ST_MakeEmptyRaster(4,3,-122.44,37.79,0.01,-0.01,0,0,4326),
+                            '32BF'::text,-9999::double precision,-9999::double precision),
+                            '32BF'::text,-9999::double precision,-9999::double precision),1,1,1,
+                        ARRAY[[-17.25,0,33.5,8],[101,2,-9999,-9],[10,11,12,13]]::double precision[][]),2,1,1,
+                        ARRAY[[200,210,220,-9999],[-4.5,500,600,700],[800,900,1000,1100]]::double precision[][]));
                 """;
             var id = Convert.ToInt64(await command.ExecuteScalarAsync(), CultureInfo.InvariantCulture);
             var y = mode == "empty" ? 38.79 : 37.79;
@@ -635,12 +634,11 @@ public sealed partial class PostgresRasterStoreUnalignedMosaicTests(PostgresFixt
             await using (var command = connection.CreateCommand())
             {
                 command.CommandText = """
-                    INSERT INTO raster_data (layer_id, name, raster, acquisition_date, created_at)
-                    SELECT @layerId, 'extreme',
-                           ST_AddBand(ST_MakeEmptyRaster(2, 2, 0, 2, 1, -1, 0, 0, 4326),
-                                      '64BF'::text, @minimum, NULL),
-                           @acquisition, @acquisition
-                    RETURNING id;
+                    SELECT insert_raster_data(
+                        @layerId, 'extreme',
+                        ST_AddBand(ST_MakeEmptyRaster(2, 2, 0, 2, 1, -1, 0, 0, 4326),
+                                   '64BF'::text, @minimum, NULL),
+                        NULL, @acquisition, FALSE, @acquisition);
                     """;
                 command.Parameters.AddWithValue("layerId", LayerId);
                 command.Parameters.AddWithValue("minimum", double.MinValue);
@@ -699,17 +697,15 @@ public sealed partial class PostgresRasterStoreUnalignedMosaicTests(PostgresFixt
         await using var connection = await fixture.GetConnectionAsync(schemaName);
         await using var command = connection.CreateCommand();
         command.CommandText = """
-            INSERT INTO raster_data (layer_id, name, raster, acquisition_date, created_at)
-            SELECT @layerId,
-                   @name,
-                   ST_AddBand(
-                       ST_AddBand(
-                           ST_MakeEmptyRaster(2, 2, 0, 2, 1, -1, 0, 0, 4326),
-                           '32BF', @band1, NULL),
-                       '32BF', @band2, @nodata),
-                   @acquisition,
-                   @acquisition
-            RETURNING id;
+            SELECT insert_raster_data(
+                @layerId,
+                @name,
+                ST_AddBand(
+                    ST_AddBand(
+                        ST_MakeEmptyRaster(2, 2, 0, 2, 1, -1, 0, 0, 4326),
+                        '32BF', @band1, NULL),
+                    '32BF', @band2, @nodata),
+                NULL, @acquisition, FALSE, @acquisition);
             """;
         command.Parameters.AddWithValue("layerId", LayerId);
         command.Parameters.AddWithValue("name", name);
@@ -755,19 +751,17 @@ public sealed partial class PostgresRasterStoreUnalignedMosaicTests(PostgresFixt
         await using var connection = await fixture.GetConnectionAsync(schemaName);
         await using var command = connection.CreateCommand();
         command.CommandText = """
-            INSERT INTO raster_data (layer_id, name, raster, acquisition_date, created_at)
-            SELECT @layerId,
-                   @name,
-                   ST_AddBand(
-                       ST_MakeEmptyRaster(2, 2, @upperLeftX, @upperLeftY, @pixelSize, -@pixelSizeY,
-                                          @skewX, @skewY, 4326),
-                       @pixelType,
-                       @value,
-                       NULL
-                   ),
-                   @acquisition,
-                   @acquisition
-            RETURNING id;
+            SELECT insert_raster_data(
+                @layerId,
+                @name,
+                ST_AddBand(
+                    ST_MakeEmptyRaster(2, 2, @upperLeftX, @upperLeftY, @pixelSize, -@pixelSizeY,
+                                       @skewX, @skewY, 4326),
+                    @pixelType,
+                    @value,
+                    NULL
+                ),
+                NULL, @acquisition, FALSE, @acquisition);
             """;
         command.Parameters.AddWithValue("layerId", LayerId);
         command.Parameters.AddWithValue("name", name);
@@ -788,14 +782,13 @@ public sealed partial class PostgresRasterStoreUnalignedMosaicTests(PostgresFixt
         await using var connection = await fixture.GetConnectionAsync(schemaName);
         await using var command = connection.CreateCommand();
         command.CommandText = """
-            INSERT INTO raster_data (layer_id, name, raster, acquisition_date, created_at)
-            SELECT @layerId, 'unsigned',
-                   ST_SetValue(ST_SetValue(
-                       ST_AddBand(ST_MakeEmptyRaster(2, 2, 2.5, 2, 1, -1, 0, 0, 4326),
-                                  @pixelType, 0, NULL),
-                       1, 2, 1, @maximum), 1, 2, 2, @maximum),
-                   @acquisition, @acquisition
-            RETURNING id;
+            SELECT insert_raster_data(
+                @layerId, 'unsigned',
+                ST_SetValue(ST_SetValue(
+                    ST_AddBand(ST_MakeEmptyRaster(2, 2, 2.5, 2, 1, -1, 0, 0, 4326),
+                               @pixelType, 0, NULL),
+                    1, 2, 1, @maximum), 1, 2, 2, @maximum),
+                NULL, @acquisition, FALSE, @acquisition);
             """;
         command.Parameters.AddWithValue("layerId", LayerId);
         command.Parameters.AddWithValue("pixelType", pixelType);

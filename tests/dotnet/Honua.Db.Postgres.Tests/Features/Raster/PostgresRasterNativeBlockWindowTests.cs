@@ -173,14 +173,13 @@ public sealed class PostgresRasterNativeBlockWindowTests(PostgresFixture fixture
         await using var connection = await fixture.GetConnectionAsync(schemaName);
         await using var command = connection.CreateCommand();
         command.CommandText = """
-            INSERT INTO raster_data (layer_id, name, raster, acquisition_date, created_at)
-            SELECT @layerId, 'pattern', ST_SetValue(ST_SetValue(
+            SELECT insert_raster_data(
+                @layerId, 'pattern', ST_SetValue(ST_SetValue(
                 ST_MapAlgebra(
                     ST_AddBand(ST_MakeEmptyRaster(520, 300, @west, @north, @cell, -@cell, 0, 0, @srid),
                                '16BUI'::text, 1::float8, 65535::float8),
                     1, '16BUI', '([rast.x] * 7 + [rast.y] * 131) % 60000 + 1', 65535),
-                1, 257, 257, 65535::float8), 1, 258, 257, 0::float8), NOW(), NOW()
-            RETURNING id
+                1, 257, 257, 65535::float8), 1, 258, 257, 0::float8), NULL, NOW(), FALSE, NOW())
             """;
         command.Parameters.AddWithValue("layerId", LayerId);
         command.Parameters.AddWithValue("west", West);

@@ -138,9 +138,18 @@ CREATE TABLE IF NOT EXISTS honua.raster_data (
     srid INTEGER GENERATED ALWAYS AS (ST_SRID(raster)) STORED,
     second_band_is_alpha BOOLEAN NOT NULL DEFAULT FALSE
 );
--- Migration-owned storage policy (055_SetRasterDataExternalStorage.sql); the core schema
--- guard rejects a raster table without it on the next server boot (#4889).
-ALTER TABLE honua.raster_data ALTER COLUMN raster SET STORAGE EXTERNAL;
+-- Legacy pre-260 storage policy; guarded so re-seeding after migration 260
+-- (which drops raster_data.raster) remains idempotent.
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM pg_catalog.pg_attribute
+        WHERE attrelid = 'honua.raster_data'::regclass AND attname = 'raster' AND NOT attisdropped
+    ) THEN
+        ALTER TABLE honua.raster_data ALTER COLUMN raster SET STORAGE EXTERNAL;
+    END IF;
+END
+$$;
 
 CREATE TABLE IF NOT EXISTS honua.raster_statistics (
     id BIGSERIAL PRIMARY KEY,
@@ -1179,44 +1188,49 @@ WHERE NOT EXISTS (SELECT 1 FROM features existing WHERE existing.layer_id = scra
 -- Keep layer 0's COG source aligned with the ImageServer/Maps fixture in
 -- base-schema.sql. The standalone PyQGIS workflow applies this SQL directly,
 -- while the Docker seed publishes cog/0/1.tif before its client cells run.
-WITH inserted_raster AS (
-    INSERT INTO honua.raster_data (layer_id, name, description, raster)
-    SELECT
-        0,
-        'Test Raster',
-        'Deterministic raster for client compatibility tests',
-        ST_AddBand(
-            ST_MakeEmptyRaster(64, 64, -122.5, 37.84, 0.00234375, -0.0021875, 0, 0, 4326),
-            '8BUI'::text,
-            128,
-            0)
-    WHERE NOT EXISTS (
-        SELECT 1 FROM honua.raster_data
-        WHERE layer_id = 0 AND name = 'Test Raster'
-    )
-    RETURNING id
-),
-target_raster AS (
-    SELECT id FROM inserted_raster
-    UNION ALL
-    SELECT id FROM honua.raster_data
+DO $$
+DECLARE
+    v_raster_id bigint;
+    v_raster raster := ST_AddBand(
+        ST_MakeEmptyRaster(64, 64, -122.5, 37.84, 0.00234375, -0.0021875, 0, 0, 4326),
+        '8BUI'::text,
+        128,
+        0);
+BEGIN
+    SELECT id INTO v_raster_id
+    FROM honua.raster_data
     WHERE layer_id = 0 AND name = 'Test Raster'
-    LIMIT 1
-)
-INSERT INTO honua.raster_statistics (
-    raster_data_id, band_number, min_value, max_value, mean_value,
-    std_dev, valid_pixel_count, nodata_pixel_count
-)
-SELECT id, 1, 128, 128, 128, 0, 4096, 0
-FROM target_raster
-ON CONFLICT (raster_data_id, band_number) DO UPDATE SET
-    min_value = EXCLUDED.min_value,
-    max_value = EXCLUDED.max_value,
-    mean_value = EXCLUDED.mean_value,
-    std_dev = EXCLUDED.std_dev,
-    valid_pixel_count = EXCLUDED.valid_pixel_count,
-    nodata_pixel_count = EXCLUDED.nodata_pixel_count,
-    computed_at = NOW();
+    LIMIT 1;
+
+    IF v_raster_id IS NULL THEN
+        IF to_regprocedure('honua.insert_raster_data(integer,text,raster,text,timestamptz,boolean,timestamptz)') IS NOT NULL THEN
+            v_raster_id := honua.insert_raster_data(
+                0,
+                'Test Raster',
+                v_raster,
+                'Deterministic raster for client compatibility tests');
+        ELSE
+            EXECUTE 'INSERT INTO honua.raster_data (layer_id, name, description, raster) VALUES ($1, $2, $3, $4) RETURNING id'
+                INTO v_raster_id
+                USING 0, 'Test Raster', 'Deterministic raster for client compatibility tests', v_raster;
+        END IF;
+    END IF;
+
+    INSERT INTO honua.raster_statistics (
+        raster_data_id, band_number, min_value, max_value, mean_value,
+        std_dev, valid_pixel_count, nodata_pixel_count
+    )
+    VALUES (v_raster_id, 1, 128, 128, 128, 0, 4096, 0)
+    ON CONFLICT (raster_data_id, band_number) DO UPDATE SET
+        min_value = EXCLUDED.min_value,
+        max_value = EXCLUDED.max_value,
+        mean_value = EXCLUDED.mean_value,
+        std_dev = EXCLUDED.std_dev,
+        valid_pixel_count = EXCLUDED.valid_pixel_count,
+        nodata_pixel_count = EXCLUDED.nodata_pixel_count,
+        computed_at = NOW();
+END
+$$;
 
 -- Additive desktop fixtures in a separate service: existing test_service layers
 -- and read counts remain unchanged. Both relationship endpoints share a service.

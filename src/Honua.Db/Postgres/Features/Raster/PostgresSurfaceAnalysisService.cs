@@ -137,20 +137,7 @@ internal sealed class PostgresSurfaceAnalysisService : ISurfaceAnalysisService
         await using var connection = await _connectionProvider.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
 
         await using var command = connection.CreateCommand();
-        command.CommandText = $"""
-            WITH src AS MATERIALIZED (
-                SELECT {_blocks.All("rd")} AS raster
-                FROM {_rasterDataTable} rd
-                WHERE rd.layer_id = @sourceLayerId AND rd.id = @sourceRasterId
-            )
-            INSERT INTO {_rasterDataTable} (layer_id, name, description, raster)
-            SELECT @outputLayerId,
-                   @outputName,
-                   @description,
-                   {rasterExpression}
-            FROM src
-            RETURNING id, layer_id, width, height, srid
-            """;
+        command.CommandText = BuildDerivedRasterSql(rasterExpression);
         AddParameter(command, "@sourceLayerId", request.SourceLayerId);
         AddParameter(command, "@sourceRasterId", request.SourceRasterId);
         AddParameter(command, "@outputLayerId", request.OutputLayerId);
@@ -187,6 +174,29 @@ internal sealed class PostgresSurfaceAnalysisService : ISurfaceAnalysisService
 
         return result;
     }
+
+    private string BuildDerivedRasterSql(string rasterExpression)
+        => $"""
+            WITH src AS MATERIALIZED (
+                SELECT {_blocks.All("rd")} AS raster
+                FROM {_rasterDataTable} rd
+                WHERE rd.layer_id = @sourceLayerId AND rd.id = @sourceRasterId
+            ),
+            derived AS MATERIALIZED (
+                SELECT {rasterExpression} AS rast
+                FROM src
+            )
+            SELECT {_blocks.InsertRasterFunction}(
+                       @outputLayerId,
+                       @outputName,
+                       d.rast,
+                       @description) AS id,
+                   @outputLayerId::integer AS layer_id,
+                   ST_Width(d.rast) AS width,
+                   ST_Height(d.rast) AS height,
+                   ST_SRID(d.rast) AS srid
+            FROM derived d
+            """;
 
     private static void ValidateRequest(SurfaceAnalysisRequest request)
     {

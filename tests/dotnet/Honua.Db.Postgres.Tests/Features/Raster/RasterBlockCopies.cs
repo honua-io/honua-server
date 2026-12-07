@@ -170,13 +170,13 @@ internal sealed class RasterBlockCopies(PostgresFixture fixture)
         await using var connection = await fixture.GetConnectionAsync(schemaName);
         await using var command = connection.CreateCommand();
         command.CommandText = $"""
-            INSERT INTO raster_data (layer_id, name, raster, acquisition_date, created_at)
-            SELECT @layerId, @name,
-                   ST_SetValues(
-                       ST_AddBand(ST_MakeEmptyRaster(@width, @height, @upperLeftX, @upperLeftY, @cell, -@cell, 0, 0, 3857),
-                                  '8BUI'::text, 0, NULL),
-                       1, 1, 1, cells.grid),
-                   @acquired, @acquired
+            SELECT insert_raster_data(
+                @layerId, @name,
+                ST_SetValues(
+                    ST_AddBand(ST_MakeEmptyRaster(@width, @height, @upperLeftX, @upperLeftY, @cell, -@cell, 0, 0, 3857),
+                               '8BUI'::text, 0, NULL),
+                    1, 1, 1, cells.grid),
+                NULL, @acquired, FALSE, @acquired)
             FROM (
                 SELECT array_agg(grid_row.cells ORDER BY grid_row.y) AS grid
                 FROM (
@@ -185,7 +185,6 @@ internal sealed class RasterBlockCopies(PostgresFixture fixture)
                     GROUP BY y
                 ) AS grid_row
             ) AS cells
-            RETURNING id
             """;
         command.Parameters.AddWithValue("layerId", row.LayerId);
         command.Parameters.AddWithValue("name", row.Raster.Name);
@@ -202,13 +201,18 @@ internal sealed class RasterBlockCopies(PostgresFixture fixture)
     {
         await using var connection = await fixture.GetConnectionAsync(schemaName);
         await using var command = connection.CreateCommand();
-        command.CommandText = """
-            DELETE FROM raster_blocks WHERE raster_data_id = @rasterId;
+        command.CommandText = $"""
+            WITH assembled AS MATERIALIZED (
+                SELECT rd.id, {RasterBlockStorage.AssembleRasterSql("rd")} AS rast, rd.band_nodata
+                FROM raster_data rd
+                WHERE rd.id = @rasterId
+            ),
+            cleared AS (
+                DELETE FROM raster_blocks WHERE raster_data_id = @rasterId
+            )
             INSERT INTO raster_blocks (raster_data_id, overview_factor, rast, extent, band_nodata)
-            SELECT rd.id, 1, rd.raster, ST_MakeEnvelope(-1e15, -1e15, 1e15, 1e15),
-                   ARRAY(SELECT ST_BandNoDataValue(rd.raster, band) FROM generate_series(1, ST_NumBands(rd.raster)) AS band ORDER BY band)
-            FROM raster_data rd
-            WHERE rd.id = @rasterId;
+            SELECT a.id, 1, a.rast, ST_MakeEnvelope(-1e15, -1e15, 1e15, 1e15), a.band_nodata
+            FROM assembled a;
             """;
         command.Parameters.AddWithValue("rasterId", rasterId);
         await command.ExecuteNonQueryAsync();
