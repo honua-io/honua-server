@@ -255,14 +255,9 @@ public sealed class SharingOAuth2CallbackE2ETests : IAsyncLifetime
 
         await using var scope = _fixture.Services.CreateAsyncScope();
         var tokenService = scope.ServiceProvider.GetRequiredService<PortalOAuthTokenService>();
-        var request = new PortalOAuthTokenRequest
-        {
-            GrantType = "client_credentials",
-            ClientId = registered.Record.ClientId,
-            ClientSecret = registered.Secret,
-            Scope = "features:read",
-            ClientIp = "203.0.113.10",
-        };
+        var request = new PortalOAuthTokenRequest(
+            "client_credentials", null, null, null, registered.Record.ClientId, null, false,
+            ClientSecret: registered.Secret, Scope: "features:read", ClientIp: "203.0.113.10");
         var issued = await tokenService.ExchangeAsync(request, string.Empty, CancellationToken.None);
         issued.Succeeded.Should().BeTrue();
         issued.AccessToken.Should().NotBeNullOrWhiteSpace();
