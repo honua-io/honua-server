@@ -10,6 +10,7 @@ using Honua.Core.Features.Shared.Models;
 using Honua.Core.Queries.Filters;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Validation;
+using Honua.Protocols.OData.Models;
 
 namespace Honua.Protocols.OData.Services;
 
@@ -151,7 +152,8 @@ internal sealed partial class ODataQueryService
                     if (kvp.Key.StartsWith("@odata.", StringComparison.OrdinalIgnoreCase) ||
                         ODataUtilityService.IsKeyProperty(kvp.Key) ||
                         isExpandedNavigation ||
-                        fields.Contains(kvp.Key))
+                        fields.Contains(kvp.Key) ||
+                        ODataDynamicPropertyTypes.IsAnnotationOf(kvp.Key, fields))
                     {
                         dict[kvp.Key] = kvp.Value;
                     }

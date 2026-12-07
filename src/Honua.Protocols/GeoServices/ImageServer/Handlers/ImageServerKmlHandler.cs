@@ -214,5 +214,6 @@ internal sealed class ImageServerKmlHandler
     private static string FormatCoordinate(double value)
         => value.ToString("0.##########", CultureInfo.InvariantCulture);
 
-    internal readonly record struct GeographicBox(double West, double South, double East, double North);
+    // A class rather than a struct so floating-point bounds do not cross an async ValueTask chain on Native AOT.
+    internal sealed record GeographicBox(double West, double South, double East, double North);
 }

@@ -187,7 +187,7 @@ internal sealed class PrintingToolsBackgroundService : BackgroundService
                 return;
             }
 
-            var (outputBytes, contentType, _) = result.Value;
+            var (outputBytes, contentType, _) = result;
 
             // Check cancellation before storing the file to avoid orphaning
             // a temp file when a cancel request arrived during rendering.
@@ -229,11 +229,10 @@ internal sealed class PrintingToolsBackgroundService : BackgroundService
                 return;
             }
 
-            // Warnings were already collected and persisted at submit time (SubmitJobInternalAsync).
-            // The `progress` record carries them through via the `queued with {...}` expression,
-            // so we propagate rather than re-collecting from the same WebMap input.
+            // Request warnings were persisted at submit time; layers that drew nothing are known only now.
             var completed = progress with
             {
+                Warnings = [.. progress.Warnings, .. result.Warnings.Select(warning => warning.Description ?? "").Where(description => description.Length > 0)],
                 Status = OperationStatus.Completed,
                 ProcessedElements = job.TotalElements,
                 OutputSizeBytes = outputBytes.LongLength,

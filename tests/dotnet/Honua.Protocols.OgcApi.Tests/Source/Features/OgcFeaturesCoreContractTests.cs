@@ -7,6 +7,7 @@ using FluentAssertions;
 using Honua.Core.Configuration;
 using Honua.Core.Features.Licensing.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Protocols.Ogc.Api.Features;
 using Honua.Protocols.Ogc.Common;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
@@ -58,6 +59,31 @@ public sealed class OgcFeaturesCoreContractTests : IAsyncLifetime
         json.RootElement.GetProperty("numberReturned").GetInt32().Should().Be(1);
         json.RootElement.GetProperty("links").EnumerateArray()
             .Should().NotContain(link => link.GetProperty("rel").GetString() == RelationTypes.Next);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Query)]
+    [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
+    public async Task GetItems_AtMaximumOffset_SignalsTheOffsetCap()
+    {
+        var response = await _fixture.Client.GetAsync(
+            $"/ogc/features/collections/{TestLayerId}/items?limit=1&offset=1");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        response.Headers.TryGetValues(OgcFeaturesQueryHandler.OffsetCapHeader, out var values).Should().BeTrue();
+        values!.Single().Should().Contain("Limits:Query:MaxOffset=1");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Query)]
+    [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
+    public async Task GetItems_PastMaximumOffset_ReturnsBadRequestNamingTheCap()
+    {
+        var response = await _fixture.Client.GetAsync(
+            $"/ogc/features/collections/{TestLayerId}/items?limit=1&offset=2");
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await response.Content.ReadAsStringAsync()).Should().Contain("Limits:Query:MaxOffset");
     }
 
     [IntegrationTest]

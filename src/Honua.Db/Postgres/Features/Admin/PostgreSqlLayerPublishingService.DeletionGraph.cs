@@ -82,6 +82,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 .Select(service => service.PublicationIds.Any(publicationIds.Contains)
                     ? service with { PublicationIds = service.PublicationIds.Where(id => !publicationIds.Contains(id)).ToArray() }
                     : service)
+                .Select(service => WithLayerIndexHighWater(service, HighestRemovedLayerIndex(plan, service.Metadata.Id)))
                 .ToArray(),
             Publications = graph.Publications
                 .Where(publication => !publicationIds.Contains(publication.Metadata.Id))
@@ -95,6 +96,11 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 .ToArray(),
         };
     }
+
+    private static int? HighestRemovedLayerIndex(LayerDeletionGraphPlan plan, string serviceId)
+        => plan.Publications
+            .Where(publication => string.Equals(publication.ServiceId, serviceId, StringComparison.Ordinal))
+            .Max(static publication => publication.LayerIndex);
 
     // Relationships from resources that stay, pointing at a resource that goes.
     internal static IReadOnlyList<LayerReference> FindRemainingRelationshipReferences(

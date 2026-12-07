@@ -5,8 +5,10 @@ using System.Buffers.Binary;
 using System.Collections.Immutable;
 using FluentAssertions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
 using Honua.Core.Features.Tiles;
+using Honua.Infrastructure.Rendering;
 using Honua.Protocols.Ogc.Api.Tiles;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
@@ -27,7 +29,7 @@ public sealed class TileRendererWkbTests
         var feature = Feature.Create(1, wkb);
         var features = ImmutableArray.Create(feature);
 
-        var png = TileRenderer.RenderTilePng(features, TestBounds, TileRenderer.GeometryKind.Point);
+        var png = RenderTile(new(features, MetadataV2GeometryType.Point, []), TestBounds);
 
         png.Should().NotBeEmpty();
         png.Length.Should().BeGreaterThan(50); // PNG header alone is ~8 bytes; a drawn pixel adds more
@@ -42,7 +44,7 @@ public sealed class TileRendererWkbTests
         var feature = Feature.Create(1, wkb);
         var features = ImmutableArray.Create(feature);
 
-        var png = TileRenderer.RenderTilePng(features, TestBounds, TileRenderer.GeometryKind.Point);
+        var png = RenderTile(new(features, MetadataV2GeometryType.Point, []), TestBounds);
 
         png.Should().NotBeEmpty();
         png.Length.Should().BeGreaterThan(50);
@@ -53,13 +55,13 @@ public sealed class TileRendererWkbTests
     [Endpoint("GET /ogc/tiles/collections/{collectionId}/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol}")]
     public void RenderTilePng_BigAndLittleEndian_ProduceSameImage()
     {
-        var lePng = TileRenderer.RenderTilePng(
-            ImmutableArray.Create(Feature.Create(1, BuildPointWkb(128.0, 128.0, littleEndian: true))),
-            TestBounds, TileRenderer.GeometryKind.Point);
+        var lePng = RenderTile(
+            new(ImmutableArray.Create(Feature.Create(1, BuildPointWkb(128.0, 128.0, littleEndian: true))), MetadataV2GeometryType.Point, []),
+            TestBounds);
 
-        var bePng = TileRenderer.RenderTilePng(
-            ImmutableArray.Create(Feature.Create(1, BuildPointWkb(128.0, 128.0, littleEndian: false))),
-            TestBounds, TileRenderer.GeometryKind.Point);
+        var bePng = RenderTile(
+            new(ImmutableArray.Create(Feature.Create(1, BuildPointWkb(128.0, 128.0, littleEndian: false))), MetadataV2GeometryType.Point, []),
+            TestBounds);
 
         // Both should produce identical rendered output
         lePng.Should().Equal(bePng);
@@ -79,17 +81,17 @@ public sealed class TileRendererWkbTests
             webMercatorX + 1_000,
             webMercatorY + 1_000);
 
-        var reprojectedByRenderer = TileRenderer.RenderTilePng(
-            ImmutableArray.Create(Feature.Create(1, BuildPointWkb(longitude, latitude, littleEndian: true))),
-            bounds,
-            TileRenderer.GeometryKind.Point,
-            sourceSrid: 4326,
-            targetSrid: 3857);
+        var reprojectedByRenderer = RenderTile(
+            new(ImmutableArray.Create(Feature.Create(1, BuildPointWkb(longitude, latitude, littleEndian: true))), MetadataV2GeometryType.Point, [])
+            {
+                SourceSrid = 4326,
+                TargetSrid = 3857
+            },
+            bounds);
 
-        var alreadyProjected = TileRenderer.RenderTilePng(
-            ImmutableArray.Create(Feature.Create(1, BuildPointWkb(webMercatorX, webMercatorY, littleEndian: true))),
-            bounds,
-            TileRenderer.GeometryKind.Point);
+        var alreadyProjected = RenderTile(
+            new(ImmutableArray.Create(Feature.Create(1, BuildPointWkb(webMercatorX, webMercatorY, littleEndian: true))), MetadataV2GeometryType.Point, []),
+            bounds);
 
         reprojectedByRenderer.Should().Equal(alreadyProjected);
     }
@@ -99,15 +101,13 @@ public sealed class TileRendererWkbTests
     [Endpoint("GET /ogc/tiles/collections/{collectionId}/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol}")]
     public void RenderTilePng_BigAndLittleEndianMultiPoint_ProduceSameImage()
     {
-        var littleEndian = TileRenderer.RenderTilePng(
-            ImmutableArray.Create(Feature.Create(1, BuildMultiPointWkb([(64d, 64d), (192d, 192d)], littleEndian: true))),
-            TestBounds,
-            TileRenderer.GeometryKind.MultiPoint);
+        var littleEndian = RenderTile(
+            new(ImmutableArray.Create(Feature.Create(1, BuildMultiPointWkb([(64d, 64d), (192d, 192d)], littleEndian: true))), MetadataV2GeometryType.MultiPoint, []),
+            TestBounds);
 
-        var bigEndian = TileRenderer.RenderTilePng(
-            ImmutableArray.Create(Feature.Create(1, BuildMultiPointWkb([(64d, 64d), (192d, 192d)], littleEndian: false))),
-            TestBounds,
-            TileRenderer.GeometryKind.MultiPoint);
+        var bigEndian = RenderTile(
+            new(ImmutableArray.Create(Feature.Create(1, BuildMultiPointWkb([(64d, 64d), (192d, 192d)], littleEndian: false))), MetadataV2GeometryType.MultiPoint, []),
+            TestBounds);
 
         littleEndian.Should().Equal(bigEndian);
     }
@@ -117,22 +117,29 @@ public sealed class TileRendererWkbTests
     [Endpoint("GET /ogc/tiles/collections/{collectionId}/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol}")]
     public void RenderTilePng_PolygonHole_RendersDifferentlyFromSolidPolygon()
     {
-        var polygonWithHole = TileRenderer.RenderTilePng(
-            ImmutableArray.Create(Feature.Create(1, BuildPolygonWkb(
+        var polygonWithHole = RenderTile(
+            new(ImmutableArray.Create(Feature.Create(1, BuildPolygonWkb(
                 [
                     [(32d, 32d), (224d, 32d), (224d, 224d), (32d, 224d), (32d, 32d)],
                     [(96d, 96d), (160d, 96d), (160d, 160d), (96d, 160d), (96d, 96d)]
-                ]))),
-            TestBounds,
-            TileRenderer.GeometryKind.Polygon);
+                ]))), MetadataV2GeometryType.Polygon, []),
+            TestBounds);
 
-        var solidPolygon = TileRenderer.RenderTilePng(
-            ImmutableArray.Create(Feature.Create(1, BuildPolygonWkb(
-                [[(32d, 32d), (224d, 32d), (224d, 224d), (32d, 224d), (32d, 32d)]]))),
-            TestBounds,
-            TileRenderer.GeometryKind.Polygon);
+        var solidPolygon = RenderTile(
+            new(ImmutableArray.Create(Feature.Create(1, BuildPolygonWkb(
+                [[(32d, 32d), (224d, 32d), (224d, 224d), (32d, 224d), (32d, 32d)]]))), MetadataV2GeometryType.Polygon, []),
+            TestBounds);
 
         polygonWithHole.Should().NotEqual(solidPolygon);
+    }
+
+    private static byte[] RenderTile(TileRenderer.TileRenderLayer layer, TileBounds bounds)
+    {
+        var extent = new SkiaMapRenderer.RenderExtent(bounds.XMin, bounds.YMin, bounds.XMax, bounds.YMax);
+        var canvas = new TileRenderer.TileCanvas(
+            bounds,
+            RenderZoom.FromExtent(extent, TileRenderer.TileSize, TileRenderer.TileSize, layer.TargetSrid ?? 3857));
+        return TileRenderer.RenderTilePng([layer], canvas);
     }
 
     private static byte[] BuildPointWkb(double x, double y, bool littleEndian)

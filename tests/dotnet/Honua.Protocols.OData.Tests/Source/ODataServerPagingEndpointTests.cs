@@ -93,7 +93,7 @@ public sealed class ODataServerPagingEndpointTests : IAsyncLifetime
 
         root.TryGetProperty("@odata.nextLink", out var nextLink).Should().BeTrue(
             "more rows than the page size exist, so the server must emit a nextLink for server-driven paging");
-        nextLink.GetString().Should().Contain("$skip=5")
+        nextLink.GetString().Should().Contain("$skiptoken=")
             .And.Contain("$top=4995",
                 "the nextLink carries the remaining $top budget, not the clamped page size (#5464)");
     }
@@ -172,7 +172,7 @@ public sealed class ODataServerPagingEndpointTests : IAsyncLifetime
 
         pages[0].Ids.Should().HaveCount(MaxPageSize);
         pages[0].NextLink.Should().NotBeNullOrEmpty();
-        pages[0].NextLink.Should().Contain("$skip=5");
+        pages[0].NextLink.Should().Contain("$skiptoken=");
         pages[0].NextLink.Should().NotContain("$top=",
             "a request without $top has no client ceiling, so the continuation must not invent one");
     }

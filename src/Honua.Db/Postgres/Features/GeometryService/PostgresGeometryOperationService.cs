@@ -17,7 +17,8 @@ namespace Honua.Db.Postgres.Features.GeometryService;
 internal sealed class PostgresGeometryOperationService(
     IAdoNetDatabaseConnectionProvider connectionProvider) : IGeometryOperationService
 {
-    private readonly record struct CrsMetrics(bool IsGeographic, double MetersPerUnit)
+    // A class rather than a struct so numeric CRS factors do not cross async chains as structs on Native AOT.
+    private sealed record CrsMetrics(bool IsGeographic, double MetersPerUnit)
     {
         public bool IsWebMercator { get; init; }
 

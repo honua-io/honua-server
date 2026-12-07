@@ -87,11 +87,15 @@ internal sealed partial class PostgreSqlLayerPublishingService
         string serviceId,
         string serviceName)
     {
+        var highWater = graph.Services
+            .FirstOrDefault(service => string.Equals(service.Metadata.Id, serviceId, StringComparison.Ordinal))
+            ?.LayerIndexHighWater;
         var existingIndices = graph.Publications
             .Where(publication =>
                 string.Equals(publication.ServiceId, serviceId, StringComparison.Ordinal) &&
                 publication.LayerIndex is >= 0)
             .Select(static publication => publication.LayerIndex!.Value)
+            .Concat(highWater is >= 0 ? [highWater.Value] : [])
             .ToArray();
         if (existingIndices.Length == 0)
         {
@@ -117,6 +121,11 @@ internal sealed partial class PostgreSqlLayerPublishingService
             LayerPublishingErrorKind.Conflict,
             $"Service '{serviceName}' has no free layer index available.");
     }
+
+    internal static MetadataV2Service WithLayerIndexHighWater(MetadataV2Service service, int? layerIndex)
+        => layerIndex is >= 0 && layerIndex > (service.LayerIndexHighWater ?? -1)
+            ? service with { LayerIndexHighWater = layerIndex }
+            : service;
 
     private static int? FindLinkedServiceLayerIndex(
         MetadataV2Graph graph,

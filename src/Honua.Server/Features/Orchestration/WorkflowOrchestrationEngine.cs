@@ -19,7 +19,7 @@ using Microsoft.Extensions.Options;
 
 namespace Honua.Server.Features.Orchestration;
 
-internal sealed class WorkflowOrchestrationEngine : IWorkflowCancellationCoordinator
+internal sealed partial class WorkflowOrchestrationEngine : IWorkflowCancellationCoordinator
 {
     private static readonly TimeSpan DefaultLeaseDuration = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan DefaultLeaseRenewInterval = TimeSpan.FromSeconds(10);

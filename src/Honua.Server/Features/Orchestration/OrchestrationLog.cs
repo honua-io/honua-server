@@ -189,4 +189,19 @@ internal static partial class OrchestrationLog
         ILogger logger,
         string runId,
         int orphanedJobCount);
+
+    [LoggerMessage(8138, LogLevel.Warning, "Scheduler refused the firing of workflow {WorkflowId} due at {FireTime:o}: {Reason}")]
+    public static partial void SchedulerFiringRefused(
+        ILogger logger,
+        string workflowId,
+        DateTimeOffset fireTime,
+        string reason);
+
+    [LoggerMessage(8139, LogLevel.Warning, "Scheduler could not start workflow {WorkflowId} due at {FireTime:o} (attempt {Attempt}); the occurrence is retried")]
+    public static partial void SchedulerFiringFailed(
+        ILogger logger,
+        string workflowId,
+        DateTimeOffset fireTime,
+        int attempt,
+        Exception exception);
 }
