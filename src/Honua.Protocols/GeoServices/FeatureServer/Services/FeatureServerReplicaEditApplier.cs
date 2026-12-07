@@ -15,6 +15,7 @@ internal sealed class FeatureServerReplicaEditApplier : IReplicaEditApplier
     private readonly FeatureServerEditsHandler _editsHandler;
     private readonly EditLimits _editLimits;
     private readonly List<ServiceLayerEditResult> _addResults = [];
+    private bool _trackingLayer;
 
     public FeatureServerReplicaEditApplier(FeatureServerEditsHandler editsHandler, EditLimits editLimits)
     {
@@ -26,6 +27,8 @@ internal sealed class FeatureServerReplicaEditApplier : IReplicaEditApplier
 
     public bool LastApplyDispatched { get; private set; }
 
+    internal ReplicaLayerReceiptTracker? ReceiptTracker { get; set; }
+
     public async Task<ReplicaLayerApplyResult> ApplyAsync(
         string serviceId,
         int publicLayerId,
@@ -34,6 +37,14 @@ internal sealed class FeatureServerReplicaEditApplier : IReplicaEditApplier
         ImmutableArray<FeatureEditPrecondition> preconditions = default,
         CancellationToken cancellationToken = default)
     {
+        if (ReceiptTracker is not null && !_trackingLayer)
+        {
+            return await ExecuteTrackedAsync(
+                publicLayerId,
+                () => ApplyAsync(serviceId, publicLayerId, edits, rollbackOnFailure, preconditions, cancellationToken),
+                cancellationToken).ConfigureAwait(false);
+        }
+
         LastApplyDispatched = false;
         if (edits.IsDefaultOrEmpty)
         {
@@ -192,6 +203,20 @@ internal sealed class FeatureServerReplicaEditApplier : IReplicaEditApplier
 
     private static int CountSuccessful(EditResult[]? results)
         => results is null ? 0 : results.Count(static r => r.Success);
+
+    private async Task<ReplicaLayerApplyResult> ExecuteTrackedAsync(
+        int publicLayerId, Func<Task<ReplicaLayerApplyResult>> apply, CancellationToken cancellationToken)
+    {
+        _trackingLayer = true;
+        try
+        {
+            return await ReceiptTracker!.ExecuteAsync(publicLayerId, apply, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _trackingLayer = false;
+        }
+    }
 
     private static bool HasFailure(EditResult[]? results)
         => results is not null && Array.Exists(results, static r => !r.Success);

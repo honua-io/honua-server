@@ -1250,7 +1250,7 @@ internal static partial class FeatureServerEndpoints
 
             if (!layerEdits.IsDefaultOrEmpty && replayedUpload is null)
             {
-                ReceiptedReplicaEditApplier? receiptedApplier = null;
+                ReplicaLayerReceiptTracker? receiptTracker = null;
                 try
                 {
                     var editLimits = context.RequestServices
@@ -1282,12 +1282,13 @@ internal static partial class FeatureServerEndpoints
                         uploadStore!,
                         new ReplicaUploadLayerReceiptScope(uploadScope!.Value, replica.UploadBaseGeneration, uploadRequest),
                         cancellationToken);
-                    receiptedApplier = new ReceiptedReplicaEditApplier(applier, layerReceipts);
+                    receiptTracker = new ReplicaLayerReceiptTracker(applier, layerReceipts);
+                    applier.ReceiptTracker = receiptTracker;
                     var syncRequest = uploadRequest with { LayerEdits = layerReceipts.Unrecorded(layerEdits) };
 
                     var serviceReport = await syncService.ApplyUploadAsync(
                         syncRequest,
-                        receiptedApplier,
+                        applier,
                         serverStateCapturer,
                         FeatureServerReplicaClientStateSerializer.Instance,
                         cancellationToken);
@@ -1383,7 +1384,7 @@ internal static partial class FeatureServerEndpoints
                 }
                 catch
                 {
-                    if (receiptedApplier is not { HasUnrecordedDispatch: true })
+                    if (receiptTracker is not { HasUnrecordedDispatch: true })
                     {
                         await ReleaseReplicaUploadReservationAsync(uploadStore, uploadScope, uploadReservation);
                     }
