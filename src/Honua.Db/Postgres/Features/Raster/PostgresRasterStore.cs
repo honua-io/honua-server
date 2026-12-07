@@ -79,6 +79,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
     private readonly string _rasterFootprintsTable;
     private readonly string _featuresTable;
     private readonly RasterBlockSql _blocks;
+    private readonly RasterNativeBlockWindow _nativeBlockWindow;
 
     public PostgresRasterStore(
         IAdoNetDatabaseConnectionProvider connectionProvider,
@@ -106,6 +107,8 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         _rasterFootprintsTable = SchemaSearchPath.QualifyTable("raster_footprints", schemaName);
         _featuresTable = DatabaseSchema.GetFeaturesTableName(schemaName);
         _blocks = new RasterBlockSql(schemaName);
+        _nativeBlockWindow = new RasterNativeBlockWindow(
+            _rasterDataTable, SchemaSearchPath.QualifyTable("raster_blocks", schemaName));
     }
 
     public async Task<RasterInfo?> GetRasterInfoAsync(int layerId, long rasterId, CancellationToken cancellationToken = default)
@@ -772,6 +775,14 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
     {
         await using var connection = await _connectionProvider.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
 
+        if (RasterNativeBlockWindow.Plan(query) is { } window
+            && await _nativeBlockWindow.TryExportAsync(connection, (layerId, rasterId), window, cancellationToken)
+                .ConfigureAwait(false) is { } copied)
+        {
+            PostgresRasterLog.ImageExported(_logger, layerId, rasterId, copied.Width, copied.Height, copied.Data.Length);
+            return copied;
+        }
+
         var formatName = query.OutputFormat.ToGdalDriverName();
         if (query.OutputFormat != RasterFormat.Raw && !_allowedOutputFormats.Contains(formatName))
         {
@@ -980,13 +991,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         var clipGeometry = clip.Srid is > 0
             ? "ST_GeomFromWKB(@clipGeom, @clipSrid)"
             : "ST_GeomFromWKB(@clipGeom, ST_SRID(rd.raster))";
-        if (clip.Srid is > 0 && (query.OutputSrid is null || query.OutputSrid == clip.Srid) &&
-            query is
-            {
-                CoverClipExtent: true, OutputFormat: RasterFormat.TIFF, OutputWidth: > 0, OutputHeight: > 0,
-                ResamplingAlgorithm: ResamplingAlgorithm.NearestNeighbor, RenderingClip: null,
-                Bands: null or { Length: 0 }, BandArithmetic: null, Terrain: null, Stretch: null, Colormap: null
-            })
+        if (RasterNativeBlockWindow.IsNativeFramedTiff(query))
         {
             return _blocks.NativeExportWindow("rd", clipGeometry);
         }
