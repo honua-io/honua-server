@@ -587,18 +587,18 @@ internal sealed partial class StreamingFileImportService : IFileImportService
             ImportTargetChange? targetChange;
             string? keyField;
             (importedCount, failedCount, repairedCount, warnings, rowIssues, physicalTableName, replacementBlocked, typedColumns, targetSrid, targetChange, keyField) = await ImportStreamingAsync(
-                request,
-                fileStream,
-                format.Value,
-                sourceSrid.Value,
-                warnings,
-                progress,
-                jobId,
-                cancellationToken,
-                shapefileScratch,
-                fileGdbScratch,
-                coordinateEpoch,
-                checksUndeclaredCrsInPass);
+                new StreamingImportPlan(request, fileStream, format.Value)
+                {
+                    SourceSrid = sourceSrid.Value,
+                    Warnings = warnings,
+                    Progress = progress,
+                    JobId = jobId,
+                    ShapefileScratch = shapefileScratch,
+                    FileGdbScratch = fileGdbScratch,
+                    CoordinateEpoch = coordinateEpoch,
+                    ChecksUndeclaredCrsInPass = checksUndeclaredCrsInPass,
+                },
+                cancellationToken);
 
             // A replace whose load dropped rows against an already-populated target never
             // promoted its staging sibling (see ImportStreamingAsync) — the live target is

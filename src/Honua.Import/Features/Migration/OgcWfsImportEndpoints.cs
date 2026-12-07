@@ -160,29 +160,32 @@ internal static partial class OgcWfsImportEndpoints
             return;
         }
 
-        if (!result.Success)
+        if (!result.Success && TryFailureStatusCode(result) is { } failureStatusCode)
         {
-            if (result.ErrorCode is ImportTableOwnershipException.Code or ImportFailureCodes.TargetHasDependencies)
-            {
-                await Results.Json(result, OgcWfsImportJsonContext.Default.OgcWfsImportResult,
-                        statusCode: StatusCodes.Status409Conflict)
-                    .ExecuteAsync(context).ConfigureAwait(false);
-                return;
-            }
-
-            if (!result.PartiallySucceeded)
-            {
-                var statusCode = result.FeatureTypesSkipped > 0 && result.FeatureTypesImported == 0
-                    ? StatusCodes.Status422UnprocessableEntity
-                    : StatusCodes.Status502BadGateway;
-                await Results.Json(result, OgcWfsImportJsonContext.Default.OgcWfsImportResult,
-                        statusCode: statusCode)
-                    .ExecuteAsync(context).ConfigureAwait(false);
-                return;
-            }
+            await Results.Json(result, OgcWfsImportJsonContext.Default.OgcWfsImportResult,
+                    statusCode: failureStatusCode)
+                .ExecuteAsync(context).ConfigureAwait(false);
+            return;
         }
 
         await Results.Json(result, OgcWfsImportJsonContext.Default.OgcWfsImportResult).ExecuteAsync(context).ConfigureAwait(false);
+    }
+
+    private static int? TryFailureStatusCode(OgcWfsImportResult result)
+    {
+        if (result.ErrorCode is ImportTableOwnershipException.Code or ImportFailureCodes.TargetHasDependencies)
+        {
+            return StatusCodes.Status409Conflict;
+        }
+
+        if (result.PartiallySucceeded)
+        {
+            return null;
+        }
+
+        return result.FeatureTypesSkipped > 0 && result.FeatureTypesImported == 0
+            ? StatusCodes.Status422UnprocessableEntity
+            : StatusCodes.Status502BadGateway;
     }
 
     private static ILogger<OgcWfsImportEndpointsLog> GetLogger(HttpContext context) =>

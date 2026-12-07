@@ -23,20 +23,32 @@ namespace Honua.Db.Postgres.Features.FileImport;
 
 internal sealed partial class StreamingFileImportService
 {
-    private async Task<(int imported, int failed, int repaired, string[] warnings, IReadOnlyList<ImportValidationIssue> rowIssues, string physicalTableName, bool replacementBlocked, IReadOnlyList<ImportTypedColumn> typedColumns, int storedSrid, ImportTargetChange? targetChange, string? keyField)> ImportStreamingAsync(
-        ImportRequest request,
-        Stream fileStream,
-        SupportedFileFormat format,
-        int sourceSrid,
-        string[] warnings,
-        IProgress<ImportProgress>? progress,
-        string jobId,
-        CancellationToken cancellationToken,
-        ShapefileScratch? shapefileScratch = null,
-        FileGdbScratch? fileGdbScratch = null,
-        double? coordinateEpoch = null,
-        bool checksUndeclaredCrsInPass = false)
+    private sealed record StreamingImportPlan(ImportRequest Request, Stream FileStream, SupportedFileFormat Format)
     {
+        public required int SourceSrid { get; init; }
+
+        public required string[] Warnings { get; init; }
+
+        public IProgress<ImportProgress>? Progress { get; init; }
+
+        public required string JobId { get; init; }
+
+        public ShapefileScratch? ShapefileScratch { get; init; }
+
+        public FileGdbScratch? FileGdbScratch { get; init; }
+
+        public double? CoordinateEpoch { get; init; }
+
+        public bool ChecksUndeclaredCrsInPass { get; init; }
+    }
+
+    private async Task<(int imported, int failed, int repaired, string[] warnings, IReadOnlyList<ImportValidationIssue> rowIssues, string physicalTableName, bool replacementBlocked, IReadOnlyList<ImportTypedColumn> typedColumns, int storedSrid, ImportTargetChange? targetChange, string? keyField)> ImportStreamingAsync(
+        StreamingImportPlan plan,
+        CancellationToken cancellationToken)
+    {
+        var (request, fileStream, format) = (plan.Request, plan.FileStream, plan.Format);
+        var (sourceSrid, warnings, progress, jobId) = (plan.SourceSrid, plan.Warnings, plan.Progress, plan.JobId);
+        var (shapefileScratch, fileGdbScratch, coordinateEpoch) = (plan.ShapefileScratch, plan.FileGdbScratch, plan.CoordinateEpoch);
         await using var lease = await OpenConnectionAsync(cancellationToken);
         // The whole import holds the replace session lock below. On Lambda it runs on an unpooled
         // connection, so closing it ends the RDS Proxy-pinned session.
@@ -86,18 +98,9 @@ internal sealed partial class StreamingFileImportService
                 : new DirectImportGuard(target.LiveIdentity!.Value, coordinateEpoch);
             var directBatchAttempted = false;
             var directFitWarnings = new List<string>();
-            var writesDirectlyToExistingTarget = directGuard is not null && hadExistingTarget;
-            if (writesDirectlyToExistingTarget)
-            {
-                warnings = await PreflightDirectExistingTargetCrsAsync(
-                    new(fileStream, format, sourceSrid, request.SourceSrid, request.CsvOptions, warnings, checksUndeclaredCrsInPass),
-                    cancellationToken);
-                checksUndeclaredCrsInPass = false;
-            }
-            var undeclaredScan = checksUndeclaredCrsInPass ? new CoordinateScan() : null;
-            var checksMixedSourceCrsInPass = !writesDirectlyToExistingTarget
-                && format is SupportedFileFormat.Csv or SupportedFileFormat.Wkt
-                && !request.SourceSrid.HasValue;
+            (warnings, var undeclaredScan, var checksMixedSourceCrsInPass) = directGuard is not null && hadExistingTarget
+                ? (await PrepareDirectTargetCrsAsync(plan, cancellationToken), null, false)
+                : CreateSinglePassCrsState(plan);
 
             // A Replace load streams into a <table>__staging sibling (loadTableName) rather than
             // the live table. Before this try, the only path that ever reclaimed that sibling on
@@ -297,17 +300,7 @@ internal sealed partial class StreamingFileImportService
                 totalFailed += unreadableFeatures.Count + rowScreen.Rejected + (keyScreen?.Rejected ?? 0);
                 ReportReaderRows(request, sourceRows + rowScreen.Rejected, unreadableFeatures.Count + (wktGeometryDiagnostics?.UnparseableRecords ?? 0));
 
-                string? undeclaredCrsWarning = null;
-                if (undeclaredScan is not null)
-                {
-                    var decision = DecideUndeclaredCrs(undeclaredScan);
-                    if (!decision.Srid.HasValue)
-                    {
-                        throw new ImportSridValidationException(SourceSridRequiredIssues(decision.RefusalMessage!));
-                    }
-
-                    undeclaredCrsWarning = decision.Warning;
-                }
+                var undeclaredCrsWarning = EvaluateUndeclaredCrsScan(undeclaredScan);
 
                 if (loadMode == ImportLoadMode.CreateValidated && csvGeometryDiagnostics is not null)
                 {
@@ -655,6 +648,31 @@ internal sealed partial class StreamingFileImportService
             check.UndeclaredScan?.Add(feature);
             yield return feature;
         }
+    }
+
+    private static Task<string[]> PrepareDirectTargetCrsAsync(StreamingImportPlan plan, CancellationToken cancellationToken)
+        => PreflightDirectExistingTargetCrsAsync(
+            new(plan.FileStream, plan.Format, plan.SourceSrid, plan.Request.SourceSrid, plan.Request.CsvOptions, plan.Warnings, plan.ChecksUndeclaredCrsInPass),
+            cancellationToken);
+
+    private static (string[] Warnings, CoordinateScan? UndeclaredScan, bool ChecksMixedSourceCrsInPass) CreateSinglePassCrsState(
+        StreamingImportPlan plan)
+        => (
+            plan.Warnings,
+            plan.ChecksUndeclaredCrsInPass ? new CoordinateScan() : null,
+            plan.Format is SupportedFileFormat.Csv or SupportedFileFormat.Wkt && !plan.Request.SourceSrid.HasValue);
+
+    private static string? EvaluateUndeclaredCrsScan(CoordinateScan? undeclaredScan)
+    {
+        if (undeclaredScan is null)
+        {
+            return null;
+        }
+
+        var decision = DecideUndeclaredCrs(undeclaredScan);
+        return decision.Srid.HasValue
+            ? decision.Warning
+            : throw new ImportSridValidationException(SourceSridRequiredIssues(decision.RefusalMessage!));
     }
 
     // An append or upsert that found no table creates the live table itself; replace and create modes swap theirs in.
