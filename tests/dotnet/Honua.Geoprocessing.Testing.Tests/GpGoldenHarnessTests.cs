@@ -265,7 +265,7 @@ public sealed class GpGoldenHarnessTests : IDisposable
 
         var shifted = System.Text.RegularExpressions.Regex.Replace(
             body,
-            @"-?\d+\.\d+",
+            @"-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?",
             m => (double.Parse(m.Value, System.Globalization.CultureInfo.InvariantCulture) + delta)
                 .ToString("R", System.Globalization.CultureInfo.InvariantCulture));
 
