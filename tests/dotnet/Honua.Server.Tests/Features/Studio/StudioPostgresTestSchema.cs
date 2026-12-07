@@ -26,6 +26,7 @@ internal static class StudioPostgresTestSchema
                          "120_AddStudioTenantOwnership.sql",
                          "126_AddStudioContentHashInput.sql",
                          "134_VersionCanonicalDeployments.sql",
+                         "259_AddStudioDraftExpectedCurrentVersion.sql",
                      })
             {
                 await using var stream = typeof(Program).Assembly.GetManifestResourceStream($"Honua.Server.Migrations.{file}")

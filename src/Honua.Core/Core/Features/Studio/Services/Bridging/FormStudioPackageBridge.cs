@@ -217,9 +217,10 @@ public sealed class FormStudioPackageBridge : IStudioFamilyPersistenceBridge
         }
 
         var currentVersionId = VersionGuid(formId, current.Version);
-        if (currentVersionId != draft.BaseVersionId)
+        var expectedCurrentVersionId = draft.ExpectedCurrentVersionId ?? draft.BaseVersionId;
+        if (currentVersionId != expectedCurrentVersionId)
         {
-            throw new StudioVersionBaseConflictException(draft.ItemId, draft.BaseVersionId, currentVersionId);
+            throw new StudioVersionBaseConflictException(draft.ItemId, expectedCurrentVersionId, currentVersionId);
         }
     }
 

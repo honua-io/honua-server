@@ -50,6 +50,45 @@ public sealed partial class PostgresStudioPackageStoreTests
     }
 
     [IntegrationTest]
+    public async Task CreateVersionAsync_FromDraftReopenedFromOlderVersion_SucceedsWhenCurrentVersionUnchanged()
+    {
+        var schema = await fixture.CreateIsolatedSchemaAsync("StudioReopenOlderSave");
+        try
+        {
+            await EnsureStudioTablesAsync(schema);
+            var store = new PostgresStudioPackageStore(new TestConnectionProvider(fixture.DataSource, schema), schema);
+            var first = await store.CreateDraftAsync(BuildDraft("first", "reopen-older-map"));
+            var v1 = await store.CreateVersionAsync(first, "v1", "author-a");
+            var editedFirst = (await store.UpdateDraftAsync((await store.GetDraftAsync(first.DraftId))! with
+            {
+                Envelope = BuildEnvelope("second"),
+            }))!;
+            var v2 = await store.CreateVersionAsync(editedFirst, "v2", "author-a");
+
+            var reopened = await store.CreateDraftAsync(BuildDraft("from-v1", "reopen-older-map", v1.ItemId) with
+            {
+                BaseVersionId = v1.VersionId,
+                ExpectedCurrentVersionId = v2.VersionId,
+            });
+            var editedReopened = (await store.UpdateDraftAsync(reopened with
+            {
+                Envelope = BuildEnvelope("reopened-edit"),
+            }))!;
+
+            var v3 = await store.CreateVersionAsync(editedReopened, "v3", "author-b");
+
+            v3.VersionNumber.Should().Be(3);
+            v3.BaseVersionId.Should().Be(v1.VersionId);
+            v3.Envelope.Body!.Value.GetProperty("where").GetString().Should().Be("reopened-edit");
+            (await store.GetPointersAsync(v1.ItemId))!.CurrentVersionId.Should().Be(v3.VersionId);
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schema);
+        }
+    }
+
+    [IntegrationTest]
     public async Task UpdateDraftAsync_ArchivesPriorEnvelopeInTheSameTransaction()
     {
         var schema = await fixture.CreateIsolatedSchemaAsync("StudioDraftRevisions");
