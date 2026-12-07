@@ -83,6 +83,7 @@ internal sealed partial class StreamingFileImportService
                 ? null
                 : new DirectImportGuard(target.LiveIdentity!.Value, coordinateEpoch);
             var directBatchAttempted = false;
+            var directFitWarnings = new List<string>();
 
             // A Replace load streams into a <table>__staging sibling (loadTableName) rather than
             // the live table. Before this try, the only path that ever reclaimed that sibling on
@@ -197,7 +198,8 @@ internal sealed partial class StreamingFileImportService
                             FirstFeature = totalImported + totalFailed + 1,
                             RequestedDatumSelection = requestedDatumSelection,
                             RowRecorder = request.RowRecorder,
-                            SourceRows = batchSourceRows
+                            SourceRows = batchSourceRows,
+                            FitWarnings = directFitWarnings
                         }, cancellationToken);
 
                         totalImported += imported;
@@ -254,7 +256,8 @@ internal sealed partial class StreamingFileImportService
                         FirstFeature = totalImported + totalFailed + 1,
                         RequestedDatumSelection = requestedDatumSelection,
                         RowRecorder = request.RowRecorder,
-                        SourceRows = batchSourceRows
+                        SourceRows = batchSourceRows,
+                        FitWarnings = directFitWarnings
                     }, cancellationToken);
 
                     totalImported += imported;
@@ -327,6 +330,7 @@ internal sealed partial class StreamingFileImportService
                                 CoordinateEpoch = coordinateEpoch,
                                 ExpectedIdentity = target.LiveIdentity,
                                 KeyField = keyScreen?.Key,
+                                JobId = request.ReportId,
                             },
                             CancellationToken.None);
                         dataCommitted = true;
@@ -371,6 +375,7 @@ internal sealed partial class StreamingFileImportService
                 completionWarningsBuilder.AddRange(hiddenSourceWarnings.Values);
                 completionWarningsBuilder.AddRange(columnNames.Warnings());
                 completionWarningsBuilder.AddRange(appendFitWarnings);
+                completionWarningsBuilder.AddRange(directFitWarnings.Distinct(StringComparer.Ordinal));
                 if (csvGeometryDiagnostics is { UnparseableGeometryRows: > 0 })
                 {
                     completionWarningsBuilder.Add(string.Format(
@@ -432,6 +437,9 @@ internal sealed partial class StreamingFileImportService
                     {
                         // Append and upsert write to the live table. Refresh their projections
                         // before reporting completion, even if cancellation arrived after commit.
+                        // Direct writes add typed columns only here, so the columns they add are the ones missing now.
+                        appendedTable ??= hadExistingTarget ? await ImportAddedColumns.ReadBeforeAppendAsync(
+                            connection, new(_schemaConfiguration.MetadataSchema, targetSchema, allowedTableName), CancellationToken.None) : null;
                         typedColumns = await PromoteTypedColumnsAsync(
                             connection,
                             new TypedColumnPromotion(targetSchema, allowedTableName, [.. typedColumnInference.Resolve()]) { Appended = appendedTable },

@@ -47,12 +47,26 @@ internal static class ImportAppendColumnFit
         ORDER BY ordinal_position;
         """;
 
-    public static async Task<IReadOnlyList<string>> CheckAndWidenAsync(
+    public static Task<IReadOnlyList<string>> CheckAndWidenAsync(
         NpgsqlTransaction transaction,
         AppendTables tables,
         CancellationToken cancellationToken)
+        => CheckAndWidenAsync(new AppendScope(transaction, tables), cancellationToken);
+
+    // Upsert writes batch by batch without a staging table, so each batch is checked before it is written. A
+    // batch that widens a column widens it inside its own transaction; only the widening warnings are returned,
+    // because the post-commit backfill reports missing-value markers once for the whole import.
+    public static async Task<IReadOnlyList<string>> CheckAndWidenDirectRowsAsync(
+        NpgsqlTransaction transaction,
+        DirectRows rows,
+        CancellationToken cancellationToken)
     {
-        var scope = new AppendScope(transaction, tables);
+        var scope = new AppendScope(transaction, new AppendTables(rows.Schema, rows.LiveTable, string.Empty)) { Direct = rows };
+        return await CheckAndWidenAsync(scope, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task<IReadOnlyList<string>> CheckAndWidenAsync(AppendScope scope, CancellationToken cancellationToken)
+    {
         var columns = await ReadLiveTypedColumnsAsync(scope, cancellationToken).ConfigureAwait(false);
         if (columns.Count == 0)
         {
@@ -62,29 +76,21 @@ internal static class ImportAppendColumnFit
         var fits = await ReadStagedFitsAsync(scope, columns, cancellationToken).ConfigureAwait(false);
         var plan = AppendColumnFitPlan.From(
             await WithLiveInexactNumbersAsync(scope, fits, cancellationToken).ConfigureAwait(false));
-        plan.ThrowIfRefused();
+        if (scope.Direct is null)
+        {
+            plan.ThrowIfRefused();
+        }
+        else
+        {
+            plan.ThrowIfDirectWriteRefused();
+        }
+
         if (plan.ColumnsToWidenToDecimal.Count > 0)
         {
             await WidenOrRefuseAsync(scope, plan.ColumnsToWidenToDecimal, cancellationToken).ConfigureAwait(false);
         }
 
-        return plan.Warnings;
-    }
-
-    // Upsert writes batch by batch without a staging table, so a batch that does not fit is refused
-    // before it is written; it never widens a column.
-    public static async Task ThrowIfDirectRowsDoNotFitAsync(
-        NpgsqlTransaction transaction,
-        DirectRows rows,
-        CancellationToken cancellationToken)
-    {
-        var scope = new AppendScope(transaction, new AppendTables(rows.Schema, rows.LiveTable, string.Empty)) { Direct = rows };
-        var columns = await ReadLiveTypedColumnsAsync(scope, cancellationToken).ConfigureAwait(false);
-        if (columns.Count > 0)
-        {
-            AppendColumnFitPlan.From(await ReadStagedFitsAsync(scope, columns, cancellationToken).ConfigureAwait(false))
-                .ThrowIfDirectWriteRefused();
-        }
+        return scope.Direct is null ? plan.Warnings : plan.WideningWarnings;
     }
 
     private static async Task<Dictionary<string, string>> ReadLiveTypedColumnsAsync(
@@ -270,7 +276,7 @@ internal static class ImportAppendColumnFit
             or PostgresErrorCodes.FeatureNotSupported)
         {
             throw new InvalidDataException(
-                $"Nothing was appended because column(s) {string.Join(", ", columns.Select(static column => $"'{column}'"))} would change from whole numbers to decimal numbers, and other database views depend on the table.");
+                $"Nothing was {(scope.Direct is null ? "appended" : "written")} because column(s) {string.Join(", ", columns.Select(static column => $"'{column}'"))} would change from whole numbers to decimal numbers, and other database views depend on the table.");
         }
     }
 

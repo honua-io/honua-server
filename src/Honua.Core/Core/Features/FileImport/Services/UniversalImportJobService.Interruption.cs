@@ -26,14 +26,26 @@ internal sealed partial class UniversalImportJobService
 
     // A replace or create swaps in its staging table in one step, so a rerun is safe; an append or upsert may already have committed rows.
     internal static ImportProgress AsInterrupted(ImportProgress progress)
+        => InterruptedProgress(
+            progress,
+            progress.LoadMode?.SwapsInWholeTable() != true
+                ? "The import was interrupted by a server restart; rows committed before the restart were kept. Check the table before running the import again."
+                : "The import was interrupted by a server restart; no data was changed. Run the import again.");
+
+    internal static ImportProgress AsInterruptedAfterCommit(ImportProgress progress)
+        => InterruptedProgress(
+            progress,
+            progress.LoadMode?.SwapsInWholeTable() != true
+                ? "The import was interrupted by a server restart; rows committed before the restart were kept. Check the table before running the import again."
+                : "The server restarted after the import's new data was committed and before its result was recorded; the table holds the new data. Check the table before running the import again.");
+
+    private static ImportProgress InterruptedProgress(ImportProgress progress, string errorMessage)
         => progress with
         {
             Status = ImportStatus.Failed,
             CompletedAt = DateTimeOffset.UtcNow,
             ErrorCode = InterruptedErrorCode,
-            ErrorMessage = progress.LoadMode?.SwapsInWholeTable() == true
-                ? "The import was interrupted by a server restart; no data was changed. Run the import again."
-                : "The import was interrupted by a server restart; rows committed before the restart were kept. Check the table before running the import again.",
+            ErrorMessage = errorMessage,
             CurrentPhase = "Interrupted by a server restart",
         };
 
@@ -93,19 +105,29 @@ internal sealed partial class UniversalImportJobService
         return failed;
     }
 
+    // The target is held before the status is written, so an import session that is only delayed, not stopped,
+    // keeps its job, and a replace that committed just before its server stopped is reported as committed.
     private async Task<bool> FailAbandonedJobAsync(ImportProgress job, CancellationToken cancellationToken)
     {
-        var write = new OperationProgressWrite(job.JobId, AsInterrupted(job), ProgressRetention) { LeaseFence = Leases?.ClaimFor(job.JobId) };
+        using var scope = _scopeFactory.CreateScope();
+        var cleanup = scope.ServiceProvider.GetService<IInterruptedImportCleanup>();
+        await using var target = cleanup is null ? null : await cleanup.TryHoldTargetAsync(job, cancellationToken).ConfigureAwait(false);
+        if (cleanup is not null && target is null)
+        {
+            return false;
+        }
+
+        var interrupted = target?.DataCommitted == true ? AsInterruptedAfterCommit(job) : AsInterrupted(job);
+        var write = new OperationProgressWrite(job.JobId, interrupted, ProgressRetention) { LeaseFence = Leases?.ClaimFor(job.JobId) };
         var outcome = await _progressStore.TrySetProgressAsync(write, ((IOperationProgress)job).Status, cancellationToken).ConfigureAwait(false);
         if (outcome.Outcome != ProgressCompareAndSetOutcome.Updated)
         {
             return false;
         }
 
-        using var scope = _scopeFactory.CreateScope();
-        if (scope.ServiceProvider.GetService<IInterruptedImportCleanup>() is { } cleanup)
+        if (target is not null)
         {
-            await cleanup.DiscardStagingAsync(job, cancellationToken).ConfigureAwait(false);
+            await target.DiscardStagingAsync(cancellationToken).ConfigureAwait(false);
         }
 
         return true;

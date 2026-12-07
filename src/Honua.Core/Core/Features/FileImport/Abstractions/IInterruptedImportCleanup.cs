@@ -5,8 +5,20 @@ using Honua.Core.Features.Import.Domain;
 
 namespace Honua.Core.Features.FileImport.Abstractions;
 
-// Removes what an import left behind when the server running it stopped before its own cleanup ran.
+// Settles the target of an import whose server stopped before its own cleanup ran. Every import holds its
+// target's session lock in the target database until it has committed, so holding that lock is what proves
+// no import session, however delayed, can still change the data.
 public interface IInterruptedImportCleanup
 {
-    Task DiscardStagingAsync(ImportProgress interruptedJob, CancellationToken cancellationToken);
+    // Null while an import session still holds the target: the job is alive there and is not reported.
+    Task<IInterruptedImportTarget?> TryHoldTargetAsync(ImportProgress interruptedJob, CancellationToken cancellationToken);
+}
+
+// Held until disposed, so no import can start on the target while the stopped job is reported.
+public interface IInterruptedImportTarget : IAsyncDisposable
+{
+    // True when the stopped job's replace or create committed before its server stopped.
+    bool DataCommitted { get; }
+
+    Task DiscardStagingAsync(CancellationToken cancellationToken);
 }

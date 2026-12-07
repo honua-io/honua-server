@@ -136,14 +136,17 @@ public sealed partial class ImportTypedColumnTests(PostgresFixture fixture)
             ("active", "boolean"),
             ("founded", "date"),
             ("observed", "timestamp with time zone"),
-            ("source_id", "text")
+            ("source_id", "text"),
+            ("case_key", "text"),
+            ("case_key_2", "text"),
+            ("a_b", "text")
         ]);
 
         await using var connection = await fixture.DataSource.OpenConnectionAsync();
         await using var command = connection.CreateCommand();
         command.CommandText = $"""
             SELECT id, name, population, active, founded, observed,
-                   properties->>'id', properties->>'name', properties->'notes'->>'kind', properties->>'a b'
+                   properties->>'id', properties->>'name', properties->'notes'->>'kind', a_b
             FROM "{imported.Schema}"."{imported.Table}"
             ORDER BY population
             """;
@@ -161,11 +164,8 @@ public sealed partial class ImportTypedColumnTests(PostgresFixture fixture)
         reader.GetString(9).Should().Be("kept");
 
         var columns = await ColumnNamesAsync(imported.Schema, imported.Table);
-        columns.Should().Contain("id");
-        columns.Should().NotContain("notes");
-        columns.Should().NotContain("a b");
-        columns.Should().NotContain("case_key");
-        columns.Should().NotContain("CASE_KEY");
+        columns.Should().Contain(["id", "case_key", "case_key_2", "a_b"]);
+        columns.Should().NotContain(["notes", "a b", "CASE_KEY"]);
     }
 
     [IntegrationTest]
@@ -864,7 +864,7 @@ public sealed partial class ImportTypedColumnTests(PostgresFixture fixture)
             "108_FixLongImportIndexNames.sql",
             "129_ProtectImportTableOwnership.sql",
             "143_PromoteImportTypedColumns.sql",
-            "252_WidenImportTypedColumnLimit.sql",
+            "254_WidenImportTypedColumnLimit.sql",
         })
         {
             await fixture.ApplyGlobalSeedSqlAsync(ReadMigration(name));
