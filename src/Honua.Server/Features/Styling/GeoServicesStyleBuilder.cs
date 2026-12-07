@@ -23,9 +23,9 @@ internal static class GeoServicesStyleBuilder
                     ["type"] = "esriSMS",
                     ["style"] = "esriSMSCircle",
                     ["color"] = fillColor.ToArray(),
-                    ["size"] = size ?? StyleDefaults.DefaultPointSize,
+                    ["size"] = size ?? StyleDefaults.DefaultPointSizePoints,
                     ["outline"] = outlineColor.HasValue
-                        ? BuildOutlineSymbol(outlineColor.Value, lineWidth ?? StyleDefaults.DefaultOutlineWidth)
+                        ? BuildOutlineSymbol(outlineColor.Value, lineWidth ?? StyleDefaults.DefaultOutlineWidthPoints)
                         : null
                 };
             case MetadataV2GeometryType.LineString:
@@ -35,7 +35,7 @@ internal static class GeoServicesStyleBuilder
                     ["type"] = "esriSLS",
                     ["style"] = "esriSLSSolid",
                     ["color"] = fillColor.ToArray(),
-                    ["width"] = lineWidth ?? StyleDefaults.DefaultLineWidth
+                    ["width"] = lineWidth ?? StyleDefaults.DefaultLineWidthPoints
                 };
             case MetadataV2GeometryType.Polygon:
             case MetadataV2GeometryType.MultiPolygon:
@@ -47,7 +47,7 @@ internal static class GeoServicesStyleBuilder
                     ["style"] = "esriSFSSolid",
                     ["color"] = fillColor.ToArray(),
                     ["outline"] = outlineColor.HasValue
-                        ? BuildOutlineSymbol(outlineColor.Value, lineWidth ?? StyleDefaults.DefaultOutlineWidth)
+                        ? BuildOutlineSymbol(outlineColor.Value, lineWidth ?? StyleDefaults.DefaultOutlineWidthPoints)
                         : null
                 };
             default:
@@ -56,7 +56,7 @@ internal static class GeoServicesStyleBuilder
                     ["type"] = "esriSLS",
                     ["style"] = "esriSLSSolid",
                     ["color"] = fillColor.ToArray(),
-                    ["width"] = lineWidth ?? StyleDefaults.DefaultLineWidth
+                    ["width"] = lineWidth ?? StyleDefaults.DefaultLineWidthPoints
                 };
         }
     }

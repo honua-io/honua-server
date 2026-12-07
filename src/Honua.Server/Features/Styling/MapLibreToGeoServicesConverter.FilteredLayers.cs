@@ -67,17 +67,18 @@ internal static partial class MapLibreToGeoServicesConverter
         }
 
         var colorProperty = PrimaryColorProperty(scan.Descriptor.GeometryType);
-        var rules = ReadFilteredRules(layers, colorProperty);
-        if (layers.Count == 1 && !layers[0].TryGetProperty("filter", out _))
+        if (layers.Count == 1 && TryFoldSingleLayer(layers[0], colorProperty) is { } singleFolded)
         {
-            return new FoldedLayer(scan.PrimaryLayer);
+            return singleFolded;
         }
+
+        var rules = ReadFilteredRules(layers, colorProperty);
 
         if (rules is not null
             && SplitDefaultRule(rules) is { } split
             && (FoldUniqueValues(split) ?? FoldClassRanges(split)) is { } foldedColor)
         {
-            if (HasPerClassPaint(layers, colorProperty))
+            if (HasPerClassPaint(layers, colorProperty) || HasPerClassPolygonOutline(scan, layers))
             {
                 downgrades.Add(Downgrade(
                     "Classes differ in width, size, opacity or outline; the GeoServices renderer draws every class with the first class's values."));
@@ -149,14 +150,183 @@ internal static partial class MapLibreToGeoServicesConverter
     }
 
     private static bool HasPerClassPaint(List<JsonElement> layers, string colorProperty)
-        => layers.Select(layer => TryGetPaintProperty(layer, out var paint)
-                ? string.Join('|', paint.EnumerateObject()
-                    .Where(property => property.Name != colorProperty)
-                    .OrderBy(property => property.Name, StringComparer.Ordinal)
-                    .Select(property => property.Name + "=" + property.Value.GetRawText()))
-                : string.Empty)
+        => layers.Select(layer => BuildPaintSignature(layer, colorProperty))
             .Distinct(StringComparer.Ordinal)
             .Count() > 1;
+
+    private static bool HasPerClassPolygonOutline(FilteredLayerScan scan, List<JsonElement> fillLayers)
+    {
+        if (scan.Descriptor.GeometryType is not (GeometryType.Polygon or GeometryType.MultiPolygon or GeometryType.GeometryCollection))
+        {
+            return false;
+        }
+
+        var filteredLines = CollectFilteredOutlineLayers(scan);
+        if (filteredLines.Count == 0)
+        {
+            return false;
+        }
+
+        var outlinesByFilter = GroupOutlineSignaturesByFilter(filteredLines);
+        var fillFilters = new HashSet<string>(StringComparer.Ordinal);
+        var ruleOutlineSignatures = new HashSet<string>(StringComparer.Ordinal);
+
+        foreach (var fillLayer in fillLayers)
+        {
+            var filterKey = FilterSignature(fillLayer);
+            fillFilters.Add(filterKey);
+            ruleOutlineSignatures.Add(outlinesByFilter.TryGetValue(filterKey, out var signature) ? signature : string.Empty);
+        }
+
+        return ruleOutlineSignatures.Count > 1
+            || outlinesByFilter.Keys.Any(filterKey => !fillFilters.Contains(filterKey));
+    }
+
+    private static List<JsonElement> CollectFilteredOutlineLayers(FilteredLayerScan scan)
+    {
+        var source = GetLayerString(scan.PrimaryLayer, "source");
+        var sourceLayer = GetLayerString(scan.PrimaryLayer, "source-layer");
+        var results = new List<JsonElement>();
+
+        foreach (var candidate in scan.Layers.EnumerateArray())
+        {
+            if (candidate.ValueKind != JsonValueKind.Object
+                || !string.Equals(GetLayerString(candidate, "type"), "line", StringComparison.OrdinalIgnoreCase)
+                || !candidate.TryGetProperty("filter", out _)
+                || !MatchesSelectedSource(candidate, scan.Descriptor)
+                || !MatchesOutlineSource(candidate, source, sourceLayer))
+            {
+                continue;
+            }
+
+            results.Add(candidate);
+        }
+
+        return results;
+    }
+
+    private static bool MatchesOutlineSource(JsonElement candidate, string? source, string? sourceLayer)
+    {
+        if (!string.IsNullOrWhiteSpace(source)
+            && !string.Equals(GetLayerString(candidate, "source"), source, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        return string.IsNullOrWhiteSpace(sourceLayer)
+            || string.Equals(GetLayerString(candidate, "source-layer"), sourceLayer, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static Dictionary<string, string> GroupOutlineSignaturesByFilter(List<JsonElement> filteredLines)
+    {
+        var grouped = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        foreach (var lineLayer in filteredLines)
+        {
+            var filterKey = FilterSignature(lineLayer);
+            if (!grouped.TryGetValue(filterKey, out var signatures))
+            {
+                signatures = [];
+                grouped[filterKey] = signatures;
+            }
+
+            signatures.Add(BuildPaintSignature(lineLayer, excludedProperty: null));
+        }
+
+        var result = new Dictionary<string, string>(grouped.Count, StringComparer.Ordinal);
+        foreach (var pair in grouped)
+        {
+            result[pair.Key] = string.Join("||", pair.Value);
+        }
+
+        return result;
+    }
+
+    private static string FilterSignature(JsonElement layer)
+        => layer.TryGetProperty("filter", out var filter) ? filter.GetRawText() : string.Empty;
+
+    private static string BuildPaintSignature(JsonElement layer, string? excludedProperty)
+        => TryGetPaintProperty(layer, out var paint)
+            ? string.Join('|', paint.EnumerateObject()
+                .Where(property => !string.Equals(property.Name, excludedProperty, StringComparison.Ordinal))
+                .OrderBy(property => property.Name, StringComparer.Ordinal)
+                .Select(property => property.Name + "=" + CanonicalPaintValue(property.Value)))
+            : string.Empty;
+
+    private static string CanonicalPaintValue(JsonElement value)
+        => value.ValueKind == JsonValueKind.Number && StyleParsingHelpers.TryGetDouble(value, out var number)
+            ? number.ToString("G17", System.Globalization.CultureInfo.InvariantCulture)
+            : value.GetRawText();
+
+    private static FoldedLayer? TryFoldSingleLayer(JsonElement layer, string colorProperty)
+    {
+        if (!layer.TryGetProperty("filter", out var singleFilter))
+        {
+            return new FoldedLayer(layer);
+        }
+
+        return IsNoDefaultMembershipFilter(layer, colorProperty, singleFilter)
+            ? new FoldedLayer(layer) { OmitDefaultSymbol = true }
+            : null;
+    }
+
+    private static bool IsNoDefaultMembershipFilter(JsonElement layer, string colorProperty, JsonElement filter)
+    {
+        if (!string.Equals(OperatorOf(filter), "all", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        if (TryGetPaintProperty(layer, out var paint)
+            && paint.TryGetProperty(colorProperty, out var colorElement)
+            && colorElement.ValueKind == JsonValueKind.Array)
+        {
+            if (TryParseMatchExpression(colorElement, out var matchField, out _, out _))
+            {
+                return IsUniqueValueMembershipFilter(filter, matchField);
+            }
+
+            if (TryParseStepExpression(colorElement, out var stepField, out _, out _, out _))
+            {
+                return IsClassBreakMembershipFilter(filter, stepField);
+            }
+        }
+
+        if (TryGetLayerLayout(layer, out var layout)
+            && layout.TryGetProperty("icon-image", out var iconImage)
+            && iconImage.ValueKind == JsonValueKind.Array)
+        {
+            if (TryParseMatchImageExpression(iconImage, out var matchField, out _, out _))
+            {
+                return IsUniqueValueMembershipFilter(filter, matchField);
+            }
+
+            if (ParseGuardedStepImageExpression(iconImage) is { } stepImage)
+            {
+                return IsClassBreakMembershipFilter(filter, stepImage.Field);
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsUniqueValueMembershipFilter(JsonElement filter, string field)
+    {
+        var items = filter.EnumerateArray().ToArray();
+        return items.Length == 3
+            && IsSupportedCaseGuard(items[1], "match", field)
+            && string.Equals(OperatorOf(items[2]), "match", StringComparison.OrdinalIgnoreCase)
+            && items[2].GetArrayLength() >= 4
+            && TryParseGetExpression(items[2][1], out var matchField)
+            && string.Equals(matchField, field, StringComparison.Ordinal);
+    }
+
+    private static bool IsClassBreakMembershipFilter(JsonElement filter, string field)
+    {
+        var items = filter.EnumerateArray().ToArray();
+        return items.Length >= 4
+            && IsHasGuard(items[1], field)
+            && IsTypeofComparison(items[2], field, "==", "number");
+    }
 
     private static List<FilteredRule>? ReadFilteredRules(List<JsonElement> layers, string colorProperty)
     {
@@ -272,7 +442,7 @@ internal static partial class MapLibreToGeoServicesConverter
             Field = ranges[0].Field,
             Classes = classes,
             MinValue = minValue,
-            FallbackColor = split.FallbackColor,
+            FallbackValue = split.FallbackColor,
         });
     }
 

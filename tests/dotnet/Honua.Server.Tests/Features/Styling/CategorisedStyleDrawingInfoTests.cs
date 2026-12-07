@@ -145,6 +145,87 @@ public sealed class CategorisedStyleDrawingInfoTests
             .Which.Guidance.Should().Contain("interpolate");
     }
 
+    [UnitTest]
+    public void ConvertWithDowngrades_PolygonSldRulesWithDifferingOutlineColor_ReportsDowngrade()
+    {
+        var conversion = ConvertSld(Rules(
+            EqualityRuleWithStroke("R1", "#ff0000", new StrokeSpec("#111111", "1")),
+            EqualityRuleWithStroke("C1", "#00ff00", new StrokeSpec("#ff00ff", "1"))));
+
+        Renderer(conversion).GetProperty("type").GetString().Should().Be("uniqueValue");
+        conversion.Downgrades.Should().ContainSingle()
+            .Which.Code.Should().Be(StyleErrorCodes.DrawingInfoDowngraded);
+    }
+
+    [UnitTest]
+    public void ConvertWithDowngrades_PolygonSldRulesWithDifferingOutlineWidth_ReportsDowngrade()
+    {
+        var conversion = ConvertSld(Rules(
+            EqualityRuleWithStroke("R1", "#ff0000", new StrokeSpec("#333333", "1")),
+            EqualityRuleWithStroke("C1", "#00ff00", new StrokeSpec("#333333", "3"))));
+
+        Renderer(conversion).GetProperty("type").GetString().Should().Be("uniqueValue");
+        conversion.Downgrades.Should().ContainSingle()
+            .Which.Code.Should().Be(StyleErrorCodes.DrawingInfoDowngraded);
+    }
+
+    [UnitTest]
+    public void ConvertWithDowngrades_PolygonSldRulesWithDifferingOutlineOpacityAndDash_ReportsDowngrade()
+    {
+        var ruleA = """
+            <Rule><ogc:Filter><ogc:PropertyIsEqualTo><ogc:PropertyName>zone</ogc:PropertyName><ogc:Literal>R1</ogc:Literal></ogc:PropertyIsEqualTo></ogc:Filter>
+              <PolygonSymbolizer><Fill><CssParameter name="fill">#ff0000</CssParameter></Fill>
+              <Stroke><CssParameter name="stroke">#333333</CssParameter><CssParameter name="stroke-opacity">1.0</CssParameter></Stroke></PolygonSymbolizer></Rule>
+            """;
+        var ruleB = """
+            <Rule><ogc:Filter><ogc:PropertyIsEqualTo><ogc:PropertyName>zone</ogc:PropertyName><ogc:Literal>C1</ogc:Literal></ogc:PropertyIsEqualTo></ogc:Filter>
+              <PolygonSymbolizer><Fill><CssParameter name="fill">#00ff00</CssParameter></Fill>
+              <Stroke><CssParameter name="stroke">#333333</CssParameter><CssParameter name="stroke-opacity">0.4</CssParameter><CssParameter name="stroke-dasharray">4 2</CssParameter></Stroke></PolygonSymbolizer></Rule>
+            """;
+
+        var conversion = ConvertSld(Rules(ruleA, ruleB));
+
+        Renderer(conversion).GetProperty("type").GetString().Should().Be("uniqueValue");
+        conversion.Downgrades.Should().ContainSingle()
+            .Which.Code.Should().Be(StyleErrorCodes.DrawingInfoDowngraded);
+    }
+
+    [UnitTest]
+    public void ConvertWithDowngrades_PolygonSldRulesWithMissingOutlineOnOneRule_ReportsDowngrade()
+    {
+        var ruleWithoutStroke = """
+            <Rule><ogc:Filter><ogc:PropertyIsEqualTo><ogc:PropertyName>zone</ogc:PropertyName><ogc:Literal>C1</ogc:Literal></ogc:PropertyIsEqualTo></ogc:Filter>
+              <PolygonSymbolizer><Fill><CssParameter name="fill">#00ff00</CssParameter></Fill></PolygonSymbolizer></Rule>
+            """;
+
+        var conversion = ConvertSld(Rules(
+            EqualityRuleWithStroke("R1", "#ff0000", new StrokeSpec("#333333", "1")),
+            ruleWithoutStroke));
+
+        Renderer(conversion).GetProperty("type").GetString().Should().Be("uniqueValue");
+        conversion.Downgrades.Should().ContainSingle()
+            .Which.Code.Should().Be(StyleErrorCodes.DrawingInfoDowngraded);
+    }
+
+    [UnitTest]
+    public void ConvertWithDowngrades_PolygonSldRulesWithUniformOutlines_ReportsNoDowngrade()
+    {
+        var conversion = ConvertSld(Rules(
+            EqualityRuleWithStroke("R1", "#ff0000", new StrokeSpec("#333333", "2")),
+            EqualityRuleWithStroke("C1", "#00ff00", new StrokeSpec("#333333", "2.0"))));
+
+        Renderer(conversion).GetProperty("type").GetString().Should().Be("uniqueValue");
+        conversion.Downgrades.Should().BeEmpty();
+    }
+
+    private readonly record struct StrokeSpec(string Color, string Width);
+
+    private static string EqualityRuleWithStroke(string zone, string fill, StrokeSpec stroke) => $"""
+        <Rule><ogc:Filter><ogc:PropertyIsEqualTo><ogc:PropertyName>zone</ogc:PropertyName><ogc:Literal>{zone}</ogc:Literal></ogc:PropertyIsEqualTo></ogc:Filter>
+          <PolygonSymbolizer><Fill><CssParameter name="fill">{fill}</CssParameter></Fill>
+          <Stroke><CssParameter name="stroke">{stroke.Color}</CssParameter><CssParameter name="stroke-width">{stroke.Width}</CssParameter></Stroke></PolygonSymbolizer></Rule>
+        """;
+
     private static DrawingInfoConversion ConvertSld(string sld)
     {
         var converted = SldToMapLibreConverter.Convert(SldParser.Parse(sld));

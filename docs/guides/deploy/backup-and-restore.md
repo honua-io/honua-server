@@ -331,13 +331,15 @@ the names in your stack's outputs.
 
 **Keep with the backups**
 
-- Record the `DatabaseInstanceIdentifier`, `FilesBucketName`, `JobOutputsBucketName` and
-  `BackupVaultName` outputs, the secret and key ARNs, and the database engine version.
+- Record the `DatabaseInstanceIdentifier`, `FilesBucketName`, `JobOutputsBucketName`,
+  `BackupVaultName`, `WrappingKmsKeyArns` and `RestoreSecretArns` outputs, and the database engine
+  version.
 - For an installation that uses managed wrapping keys, retain both immutable
-  KMS key ARNs, their historical versions and the recorded deployment revision.
-  Give the recovery workload identity access to those same keys. The shipped
-  Marketplace template and release evidence determine which versions support
-  this path.
+  KMS key ARNs (the `WrappingKmsKeyArns` output: Data Protection key ARN first,
+  then saved-connection key ARN, comma-separated), their historical versions and
+  the recorded deployment revision. Keep every key enabled and give the recovery
+  workload identity access to those same keys. The shipped Marketplace template
+  and release evidence determine which versions support this path.
 - For an older Launch Stack release, retain the operation key-ring secret
   (`OperationKeyRingSecretArn` or `OperationKeyRingCertificateArn`) and the
   connection-encryption secret for recovery using that release.
@@ -346,11 +348,20 @@ the names in your stack's outputs.
 **Restore the database**
 
 1. Use a separately authorized role: the stack's backup role has no restore permission.
-2. Never overwrite the live database. For point-in-time recovery, choose **Restore to point in
-   time** in RDS, select a time within the restorable window, and create a **new** encrypted,
-   private instance with the intended subnet and security groups. For an AWS Backup recovery
-   point, choose **Restore** and create a new RDS instance with equivalent settings.
-3. Set `DataProtectionKmsKeyArn` and `SavedConnectionKmsKeyArn` to the original immutable key ARNs. Grant the replacement workload and restore identities the required access. Adopt the restored database through a reviewed CloudFormation import or template change.
+2. Never overwrite the live database. To restore into a new stack in the same account and Region,
+   supply all three restore parameters at stack creation:
+   - `RestoreSnapshotIdentifier`: the earlier stack's final snapshot, or a manual or AWS Backup
+     snapshot of its database, by name or ARN. Never change or clear `RestoreSnapshotIdentifier` on
+     later stack updates (CloudFormation would replace the database).
+   - `RestoreSecretArns`: the earlier stack's `RestoreSecretArns` output (its database owner
+     credentials secret ARN, a comma, then its audit-chain key secret ARN).
+   - `WrappingKmsKeyArns`: the earlier stack's `WrappingKmsKeyArns` output (Data Protection KMS key
+     ARN, a comma, then saved-connection KMS key ARN).
+3. For an independent RDS point-in-time recovery outside stack creation, choose **Restore to point
+   in time** in RDS, select a time within the restorable window, and create a **new** encrypted,
+   private instance with the intended subnet and security groups; then adopt it through a reviewed
+   CloudFormation import or template change while preserving `WrappingKmsKeyArns` and granting the
+   replacement workload and restore identities the required key access.
 4. Perform the credential invalidation and independent readback in step 5 above. Reconcile revocations and pending work, verify PostGIS, the migration journal and representative data, then authorize the traffic switch.
 5. Invalidate the stack's CloudFront distribution in full before the traffic switch: it still
    serves tiles from after the restore point for up to a day. Run the `admin.cache.invalidate`
