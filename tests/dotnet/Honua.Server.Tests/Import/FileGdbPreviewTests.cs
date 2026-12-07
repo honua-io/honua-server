@@ -70,7 +70,7 @@ public sealed class FileGdbPreviewTests : IAsyncLifetime
     {
         var fileBytes = await File.ReadAllBytesAsync(Path.Join(AppContext.BaseDirectory, "TestData", "FileGdb", "testopenfilegdb.gdb.zip"));
         using var content = new MultipartFormDataContent();
-        var fileContent = new ByteArrayContent(fileBytes);
+        using var fileContent = new ByteArrayContent(fileBytes);
         fileContent.Headers.ContentType = new MediaTypeHeaderValue("application/zip");
         fileContent.Headers.ContentDisposition = new ContentDispositionHeaderValue("form-data")
         {
@@ -78,7 +78,8 @@ public sealed class FileGdbPreviewTests : IAsyncLifetime
             FileName = "testopenfilegdb.gdb.zip"
         };
         content.Add(fileContent);
-        content.Add(new StringContent("linestring"), "SourceLayer");
+        using var sourceLayer = new StringContent("linestring");
+        content.Add(sourceLayer, "SourceLayer");
 
         var response = await _client.PostAsync("/api/v1/admin/import/preview", content);
 

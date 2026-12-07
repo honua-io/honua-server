@@ -52,6 +52,25 @@ public sealed class ImportColumnNamesTests
 
     [UnitTest]
     [Operation(Operations.Import)]
+    public async Task Publish_LaterFeatureHasBothRenamedSourceAndDerivedLiteral_KeepsOriginalMapping()
+    {
+        var names = new ImportColumnNames();
+
+        var first = await PublishOneAsync(names, ("Zip-Code", "A"));
+        var second = await PublishOneAsync(names, ("Zip-Code", "B"), ("zip_code", "C"));
+        var third = await PublishOneAsync(names, ("zip_code", "D"), ("Zip-Code", "E"));
+
+        first.Attributes.GetNames().Should().Equal("zip_code");
+        second.Attributes.GetNames().Should().Equal("zip_code", "zip_code_2");
+        second.Attributes["zip_code"].Should().Be("B");
+        second.Attributes["zip_code_2"].Should().Be("C");
+        third.Attributes.GetNames().Should().Equal("zip_code_2", "zip_code");
+        third.Attributes["zip_code"].Should().Be("E");
+        third.Attributes["zip_code_2"].Should().Be("D");
+    }
+
+    [UnitTest]
+    [Operation(Operations.Import)]
     public async Task Publish_LongNameAndUpsertKey_CutTo63AndKeyKeptAsIs()
     {
         var names = new ImportColumnNames(["Parcel ID"]);

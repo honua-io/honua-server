@@ -21,7 +21,7 @@ internal sealed partial class ImportColumnNames(IEnumerable<string>? keptNames =
 
     private readonly HashSet<string> _keptNames = new(keptNames ?? [], StringComparer.Ordinal);
     private readonly Dictionary<string, string?> _published = new(StringComparer.Ordinal);
-    private readonly HashSet<string> _taken = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _taken = new(keptNames ?? [], StringComparer.OrdinalIgnoreCase);
     private readonly List<(string Source, string Published)> _renamed = [];
 
     public async IAsyncEnumerable<IFeature> Publish(
@@ -65,15 +65,34 @@ internal sealed partial class ImportColumnNames(IEnumerable<string>? keptNames =
 
         var values = attributes.GetValues();
         var present = new HashSet<string>(names, StringComparer.OrdinalIgnoreCase);
+        var targets = new string[names.Length];
+        for (var index = 0; index < names.Length; index++)
+        {
+            targets[index] = PublishedName(names[index], present) ?? names[index];
+        }
+
         var renamed = new AttributesTable();
         for (var index = 0; index < names.Length; index++)
         {
-            var published = PublishedName(names[index], present);
-            var free = published is not null && !present.Contains(published) && !renamed.Exists(published);
-            renamed.Add(free ? published! : names[index], values[index]);
+            var target = targets[index];
+            var kept = !renamed.Exists(target) && !HasOtherTarget(targets, index, target);
+            renamed.Add(kept ? target : names[index], values[index]);
         }
 
         feature.Attributes = renamed;
+    }
+
+    private static bool HasOtherTarget(string[] targets, int index, string target)
+    {
+        for (var other = 0; other < targets.Length; other++)
+        {
+            if (other != index && string.Equals(targets[other], target, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private bool IsColumnName(string name)

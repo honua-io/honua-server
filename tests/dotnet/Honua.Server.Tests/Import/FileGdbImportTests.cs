@@ -65,7 +65,7 @@ public sealed class FileGdbImportTests : IAsyncLifetime
     {
         var fileBytes = await File.ReadAllBytesAsync(Path.Join(AppContext.BaseDirectory, "TestData", "FileGdb", "testopenfilegdb.gdb.zip"));
         using var content = new MultipartFormDataContent();
-        var fileContent = new ByteArrayContent(fileBytes);
+        using var fileContent = new ByteArrayContent(fileBytes);
         fileContent.Headers.ContentType = new MediaTypeHeaderValue("application/zip");
         fileContent.Headers.ContentDisposition = new ContentDispositionHeaderValue("form-data")
         {
@@ -73,10 +73,14 @@ public sealed class FileGdbImportTests : IAsyncLifetime
             FileName = "testopenfilegdb.gdb.zip"
         };
         content.Add(fileContent);
-        content.Add(new StringContent("filegdb_chosen_layer_test"), "TableName");
-        content.Add(new StringContent("point"), "SourceLayer");
-        content.Add(new StringContent("4326"), "SourceSrid");
-        content.Add(new StringContent("4326"), "TargetSrid");
+        using var tableName = new StringContent("filegdb_chosen_layer_test");
+        using var sourceLayer = new StringContent("point");
+        using var sourceSrid = new StringContent("4326");
+        using var targetSrid = new StringContent("4326");
+        content.Add(tableName, "TableName");
+        content.Add(sourceLayer, "SourceLayer");
+        content.Add(sourceSrid, "SourceSrid");
+        content.Add(targetSrid, "TargetSrid");
         content.AddLoadMode("Replace");
 
         var response = await _client.PostAsync("/api/v1/admin/import/upload", content);

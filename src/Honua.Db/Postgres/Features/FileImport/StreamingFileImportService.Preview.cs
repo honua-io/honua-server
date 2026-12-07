@@ -45,6 +45,7 @@ internal sealed partial class StreamingFileImportService
         GeoParquetScratch? geoParquetScratch = null;
         long? geoParquetTotalRows = null;
         FileStream? seekablePreviewStream = null;
+        PrefixedReadStream? prefixedPreviewStream = null;
         string[] warnings = [];
         Stream? kmzStream = null;
         try
@@ -68,9 +69,7 @@ internal sealed partial class StreamingFileImportService
                 }
 
                 availableLayers = layers.Select(layer => layer.TableName).ToArray();
-                previewGeoPackageLayer = string.IsNullOrWhiteSpace(request.SourceLayer)
-                    ? layers[0]
-                    : ResolveGeoPackageImportLayer(layers, request.SourceLayer.Trim());
+                previewGeoPackageLayer = string.IsNullOrWhiteSpace(request.SourceLayer) ? layers[0] : ResolveGeoPackageImportLayer(layers, request.SourceLayer.Trim());
                 detectedSrid = previewGeoPackageLayer.Srid;
                 coordinateSystem = ImportCoordinateSystem.FromDetection(detectedSrid, ImportCrsProvenance.FileMetadata);
             }
@@ -108,9 +107,7 @@ internal sealed partial class StreamingFileImportService
                 var layers = FileGdb.FileGdbReader.DiscoverLayers(fileGdbScratch.GdbPath);
                 availableLayers = layers.Select(layer => layer.Name).ToArray();
                 var chooseLayer = layers.Length > 1 && string.IsNullOrWhiteSpace(request.SourceLayer);
-                FileGdb.FileGdbReader.FileGdbLayerInfo? chosenLayer = layers.Length == 0 || chooseLayer
-                    ? null
-                    : FileGdb.FileGdbReader.ResolveImportLayer(layers, request.SourceLayer);
+                FileGdb.FileGdbReader.FileGdbLayerInfo? chosenLayer = layers.Length == 0 || chooseLayer ? null : FileGdb.FileGdbReader.ResolveImportLayer(layers, request.SourceLayer);
                 previewFileGdbLayer = chosenLayer ?? (layers.Length > 0 ? layers[0] : null);
                 detectedSrid = await ResolveFileGdbSridAsync(chosenLayer is { } chosen ? [chosen] : layers, cancellationToken);
                 coordinateSystem = ImportCoordinateSystem.FromDetection(
@@ -169,7 +166,8 @@ internal sealed partial class StreamingFileImportService
                         : await DetectCrsFromHeaderAsync(header, format.Value, cancellationToken);
                     if (header != null && header.Length > 0)
                     {
-                        fileStream = new PrefixedReadStream(header, fileStream);
+                        prefixedPreviewStream = new PrefixedReadStream(header, fileStream, leaveOpen: true);
+                        fileStream = prefixedPreviewStream;
                     }
                 }
                 else
@@ -180,7 +178,7 @@ internal sealed partial class StreamingFileImportService
                 }
             }
 
-            detectedSrid = ReadsOnlyMappedCsvColumns(format.Value, request.CsvOptions) ? null : detectedSrid;
+            (detectedSrid, coordinateSystem) = ReadsOnlyMappedCsvColumns(format.Value, request.CsvOptions) ? (null, null) : (detectedSrid, coordinateSystem);
 
             // FlatGeobuf embeds the total feature count in its binary header.
             // Read it before enumeration so the preview can report the true total
@@ -268,6 +266,7 @@ internal sealed partial class StreamingFileImportService
                 await kmzStream.DisposeAsync();
             }
 
+            prefixedPreviewStream?.Dispose();
             if (seekablePreviewStream != null)
             {
                 await seekablePreviewStream.DisposeAsync();
