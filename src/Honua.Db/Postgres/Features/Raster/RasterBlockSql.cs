@@ -97,11 +97,11 @@ internal sealed class RasterBlockSql
             $"""
             window_level AS MATERIALIZED (
                 SELECT 1 AS factor, ST_Expand(window_request.geom, {Margin} * window_request.cell) AS halo,
-                       ST_SRID({row}.raster) = @clipSrid AND
-                       abs((ST_XMax(window_request.geom) - ST_XMin(window_request.geom)) / @outputWidth - ST_ScaleX({row}.raster))
-                           <= 1e-9 * abs(ST_ScaleX({row}.raster)) AND
-                       abs((ST_YMax(window_request.geom) - ST_YMin(window_request.geom)) / @outputHeight + ST_ScaleY({row}.raster))
-                           <= 1e-9 * abs(ST_ScaleY({row}.raster)) AS native_grid
+                       {row}.srid = @clipSrid AND
+                       abs((ST_XMax(window_request.geom) - ST_XMin(window_request.geom)) / @outputWidth - {row}.scale_x)
+                           <= 1e-9 * abs({row}.scale_x) AND
+                       abs((ST_YMax(window_request.geom) - ST_YMin(window_request.geom)) / @outputHeight + {row}.scale_y)
+                           <= 1e-9 * abs({row}.scale_y) AS native_grid
                 FROM window_request)
             """,
             """

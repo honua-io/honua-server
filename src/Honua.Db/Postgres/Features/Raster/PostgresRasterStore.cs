@@ -3169,7 +3169,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
                 WHERE layer_id = @layerId
                   AND id IN (SELECT raster_id FROM requested)
             ),
-            {RasterStatisticsAllocationSql.CreateCtes(useBandCountColumn: true)},
+            {RasterStatisticsAllocationSql.CreateHeaderCtes()},
             admitted_pixels AS MATERIALIZED (
                 SELECT {_blocks.All("s")} AS rast, s.id, s.created_at, s.effective_acquisition
                 FROM admitted_source s

@@ -36,6 +36,10 @@ namespace Honua.CloudIntegration.Tests;
 public sealed partial class CoreSchemaDivergenceGuardTests(LocalSubstratePostgresFixture postgres)
     : IClassFixture<LocalSubstratePostgresFixture>
 {
+    private const string DropLegacyRasterTablesSql =
+        "DROP TABLE IF EXISTS honua.raster_blocks, honua.raster_layer_statistics, honua.raster_sensor_metadata, " +
+        "honua.raster_footprints, honua.raster_overviews, honua.raster_tiles, honua.raster_statistics, honua.raster_data CASCADE;";
+
     public static TheoryData<string, int, int, string, DatabaseSchemaFloorFailureKind> DivergenceCases =>
         new()
         {
@@ -409,6 +413,11 @@ public sealed partial class CoreSchemaDivergenceGuardTests(LocalSubstratePostgre
                 "metadata_v2_connections_idx"))
             .Should().Be(7, "migration 031 creates the five tables the seed did not");
 
+        await AssertSeededAdoptionStateAsync(connectionString);
+    }
+
+    private static async Task AssertSeededAdoptionStateAsync(string connectionString)
+    {
         await using var connection = new NpgsqlConnection(connectionString);
         await connection.OpenAsync();
         await using var command = connection.CreateCommand();
@@ -1070,16 +1079,7 @@ public sealed partial class CoreSchemaDivergenceGuardTests(LocalSubstratePostgre
             new PostgresCoreSchemaGuard(ServerCoreSchemaMigrations.Manifest), ServerCoreSchemaMigrations.Manifest);
         var boot = await baseline.RunMigrationsAsync(connectionString, typeof(Program).Assembly);
         boot.Successful.Should().BeTrue(boot.Error?.ToString());
-        await ExecuteAsync(connectionString, $"""
-            INSERT INTO honua.attachments(id, feature_id, layer_id, filename, content_type, size, storage_path)
-            VALUES (9101, 72, 73, 'legacy.txt', 'text/plain', 6, 'preserved/legacy.txt');
-            CREATE SCHEMA {schema};
-            DROP TABLE IF EXISTS honua.raster_blocks, honua.raster_layer_statistics, honua.raster_sensor_metadata,
-                honua.raster_footprints, honua.raster_overviews, honua.raster_tiles, honua.raster_statistics,
-                honua.raster_data CASCADE;
-            DELETE FROM public.schema_versions WHERE scriptname LIKE 'Honua.Postgres.Migrations.%'
-                OR scriptname = '{ServerCoreSchemaMigrations.Manifest.ConfiguredSchemaAdoptionMigration}';
-            """);
+        await SeedLegacyAttachmentAndResetProviderJournalAsync(connectionString, schema);
         var original = await CaptureLegacyAttachmentAsync(connectionString);
         static IConfiguration Configuration(string? nonce) => new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
@@ -1124,6 +1124,16 @@ public sealed partial class CoreSchemaDivergenceGuardTests(LocalSubstratePostgre
         restart.Successful.Should().BeTrue(restart.Error?.ToString());
         restart.AppliedScripts.Should().BeEmpty();
     }
+
+    private static Task SeedLegacyAttachmentAndResetProviderJournalAsync(string connectionString, string schema)
+        => ExecuteAsync(connectionString, $"""
+            INSERT INTO honua.attachments(id, feature_id, layer_id, filename, content_type, size, storage_path)
+            VALUES (9101, 72, 73, 'legacy.txt', 'text/plain', 6, 'preserved/legacy.txt');
+            CREATE SCHEMA {schema};
+            {DropLegacyRasterTablesSql}
+            DELETE FROM public.schema_versions WHERE scriptname LIKE 'Honua.Postgres.Migrations.%'
+                OR scriptname = '{ServerCoreSchemaMigrations.Manifest.ConfiguredSchemaAdoptionMigration}';
+            """);
 
     private sealed class AttachmentAuthorityDriftRecorder(string connectionString, string schema) : IDatabaseMigrationBackupHookRecorder
     {
@@ -1377,9 +1387,7 @@ public sealed partial class CoreSchemaDivergenceGuardTests(LocalSubstratePostgre
         // public while their guarded tables are in honua, and the provider migration
         // root plus the forward adoption migration are not part of that journal.
         await ExecuteAsync(connectionString, $"""
-            DROP TABLE IF EXISTS honua.raster_blocks, honua.raster_layer_statistics, honua.raster_sensor_metadata,
-                honua.raster_footprints, honua.raster_overviews, honua.raster_tiles, honua.raster_statistics,
-                honua.raster_data CASCADE;
+            {DropLegacyRasterTablesSql}
             DELETE FROM public.schema_versions
             WHERE scriptname LIKE 'Honua.Postgres.Migrations.%'
                OR scriptname = '{ServerCoreSchemaMigrations.Manifest.ConfiguredSchemaAdoptionMigration}';
