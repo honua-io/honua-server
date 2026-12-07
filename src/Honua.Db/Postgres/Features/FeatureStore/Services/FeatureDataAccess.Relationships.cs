@@ -140,7 +140,9 @@ internal sealed partial class FeatureDataAccess
             sql.Append(CultureInfo.InvariantCulture, $" AND ({parameterizedClause})");
         }
 
-        sql.Append(" ORDER BY ").Append(BuildRelatedOrderBy(query, ref paramIndex, parameters));
+        var (orderBy, nextParamIndex) = BuildRelatedOrderBy(query, paramIndex, parameters);
+        paramIndex = nextParamIndex;
+        sql.Append(" ORDER BY ").Append(orderBy);
 
         if (query.Limit is int pageLimit && pageLimit > 0)
         {
@@ -220,8 +222,9 @@ internal sealed partial class FeatureDataAccess
     }
 
     // Caller order first, typed by the declared field, then objectid so pages never overlap.
-    private static string BuildRelatedOrderBy(RelatedQuery query, ref int paramIndex, List<object> parameters)
+    private static (string OrderBy, int NextParamIndex) BuildRelatedOrderBy(RelatedQuery query, int firstParamIndex, List<object> parameters)
     {
+        var paramIndex = firstParamIndex;
         var terms = new List<string>();
         foreach (var clause in query.OrderBy ?? [])
         {
@@ -230,7 +233,7 @@ internal sealed partial class FeatureDataAccess
         }
 
         terms.Add(DatabaseSchema.ObjectIdColumn);
-        return string.Join(", ", terms);
+        return (string.Join(", ", terms), paramIndex);
     }
 
     private async Task<Dictionary<string, List<long>>> GetOriginForeignKeyValuesAsync(

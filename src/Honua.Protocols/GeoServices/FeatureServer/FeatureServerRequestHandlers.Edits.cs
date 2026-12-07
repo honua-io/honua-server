@@ -290,7 +290,14 @@ internal static partial class FeatureServerEndpoints
 
         return await ExecuteDeleteRequestAsync(
             context,
-            new DeleteFeaturesCall(serviceId, layerId, request, limitsOptions.Value.Edits) { IdsFromFilter = deletesFromFilter });
+            new DeleteFeaturesCall
+            {
+                ServiceId = serviceId,
+                LayerId = layerId,
+                Request = request,
+                EditLimits = limitsOptions.Value.Edits,
+                IdsFromFilter = deletesFromFilter,
+            });
     }
 
     private static Dictionary<string, StringValues> MergeDeleteFilterValues(

@@ -28,37 +28,16 @@ internal static partial class FeatureServerEndpoints
         DeleteFeaturesCall call,
         CancellationToken cancellationToken)
     {
-        if (!FeatureServerVersioning.IsDefaultVersion(call.Request.GdbVersion))
+        if (RefuseUnbatchableDelete(context, call) is { } refusal)
         {
-            return StandardErrorHelpers.CreateBadRequest(context,
-                "Too many features for one versioned deleteFeatures",
-                [$"A delete on a named version is limited to {DeleteBatchSize(call.EditLimits)} features. Narrow the filter and retry."]);
-        }
-
-        // A retry re-resolves the filter, so batch receipts could not tell it which rows the first attempt deleted.
-        if (!ApplyEditsIdempotency.TryResolveKey(context, out var idempotencyKey, out var idempotencyError))
-        {
-            return StandardErrorHelpers.CreateBadRequest(context, idempotencyError!);
-        }
-
-        if (idempotencyKey is not null)
-        {
-            return StandardErrorHelpers.CreateBadRequest(context,
-                "Idempotency-Key is not supported for this deleteFeatures",
-                [$"The filter matches more than {DeleteBatchSize(call.EditLimits)} features. Retry without Idempotency-Key, or delete by explicit objectIds."]);
+            return refusal;
         }
 
         var editsHandler = ResolveEditsHandler(context);
-        IFeatureWriterTransaction transaction;
-        try
+        var (transaction, beginError) = await BeginDeleteTransactionAsync(context, editsHandler, call).ConfigureAwait(false);
+        if (transaction is null)
         {
-            transaction = await editsHandler.BeginSharedEditTransactionAsync(cancellationToken).ConfigureAwait(false);
-        }
-        catch (NotSupportedException)
-        {
-            return StandardErrorHelpers.CreateBadRequest(context,
-                "Too many features for one deleteFeatures",
-                [$"This data store cannot delete more than {DeleteBatchSize(call.EditLimits)} features in one transaction. Narrow the filter and retry."]);
+            return beginError!;
         }
 
         var batches = new DeleteBatches(editsHandler, call);
@@ -72,6 +51,48 @@ internal static partial class FeatureServerEndpoints
                     FailEveryDelete(call.Request.Deletes!, DeleteCommitUnknownDescription, GeoServicesEditErrorCodes.CommitOutcomeUnknown)),
             },
             cancellationToken).ConfigureAwait(false);
+    }
+
+    private static IResult? RefuseUnbatchableDelete(HttpContext context, DeleteFeaturesCall call)
+    {
+        if (!FeatureServerVersioning.IsDefaultVersion(call.Request.GdbVersion))
+        {
+            return StandardErrorHelpers.CreateBadRequest(context,
+                "Too many features for one versioned deleteFeatures",
+                [$"A delete on a named version is limited to {DeleteBatchSize(call.EditLimits)} features. Narrow the filter and retry."]);
+        }
+
+        if (!ApplyEditsIdempotency.TryResolveKey(context, out var idempotencyKey, out var idempotencyError))
+        {
+            return StandardErrorHelpers.CreateBadRequest(context, idempotencyError!);
+        }
+
+        // A retry re-resolves the filter, so batch receipts could not tell it which rows the first attempt deleted.
+        if (idempotencyKey is not null)
+        {
+            return StandardErrorHelpers.CreateBadRequest(context,
+                "Idempotency-Key is not supported for this deleteFeatures",
+                [$"The filter matches more than {DeleteBatchSize(call.EditLimits)} features. Retry without Idempotency-Key, or delete by explicit objectIds."]);
+        }
+
+        return null;
+    }
+
+    private static async Task<(IFeatureWriterTransaction? Transaction, IResult? Error)> BeginDeleteTransactionAsync(
+        HttpContext context,
+        FeatureServerEditsHandler editsHandler,
+        DeleteFeaturesCall call)
+    {
+        try
+        {
+            return (await editsHandler.BeginSharedEditTransactionAsync(GetTimeoutAwareCancellationToken(context)).ConfigureAwait(false), null);
+        }
+        catch (NotSupportedException)
+        {
+            return (null, StandardErrorHelpers.CreateBadRequest(context,
+                "Too many features for one deleteFeatures",
+                [$"This data store cannot delete more than {DeleteBatchSize(call.EditLimits)} features in one transaction. Narrow the filter and retry."]));
+        }
     }
 
     private static EditResult[] FailEveryDelete(object[] deletes, string description, int errorCode)
@@ -91,8 +112,16 @@ internal static partial class FeatureServerEndpoints
     private static IResult DeleteResponse(ApplyEditsResponse response)
         => Results.Json(response, FeatureServerJsonContext.Default.ApplyEditsResponse, contentType: "application/json");
 
-    private sealed record DeleteFeaturesCall(string ServiceId, int LayerId, ApplyEditsRequest Request, EditLimits EditLimits)
+    private sealed class DeleteFeaturesCall
     {
+        public required string ServiceId { get; init; }
+
+        public required int LayerId { get; init; }
+
+        public required ApplyEditsRequest Request { get; init; }
+
+        public required EditLimits EditLimits { get; init; }
+
         public bool IdsFromFilter { get; init; }
     }
 
