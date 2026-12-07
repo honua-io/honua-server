@@ -25,17 +25,15 @@ internal sealed class ProximityNearTableExecutor(
         var nearLayer = await OverlayExecutorSupport.ReadLayerAsync(
             inputs, "near", opts.MaxArtifactBytes, opts.OutputRootDirectory, context, cancellationToken).ConfigureAwait(false);
         OverlayExecutorSupport.AlignToInputSrid(nearLayer, source);
-        var nearIdField = inputs.GetOrDefault("nearIdField", string.Empty);
         var inputIdField = inputs.GetOrDefault("inputIdField", string.Empty);
-        var searchRadius = ProximityNearSupport.ReadSearchRadius(inputs);
-        var nearIds = ProximityNearSupport.ResolveIds(nearLayer, string.IsNullOrWhiteSpace(nearIdField) ? null : nearIdField);
+        var nearSearch = ProximityNearSupport.NearSearch.Create(nearLayer, inputs, cancellationToken);
 
         var output = new List<IFeature>();
         for (var i = 0; i < source.Count; i++)
         {
             cancellationToken.ThrowIfCancellationRequested();
             var feature = source[i];
-            var result = ProximityNearSupport.FindNearest(feature.Geometry, nearLayer, nearIds, searchRadius);
+            var result = nearSearch.FindNearest(feature.Geometry);
             if (!result.Found)
             {
                 continue; // GenerateNearTable omits inputs with no neighbour in range.

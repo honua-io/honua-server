@@ -164,7 +164,7 @@ internal static class FeatureQuantizer
 
         if (geometry.Rings is { } rings)
         {
-            return CloneWith(geometry, rings: QuantizeRingSet(rings, transform));
+            return CloneWith(geometry, rings: QuantizePolygonRings(rings, transform));
         }
 
         if (geometry.Paths is { } paths)
@@ -183,6 +183,37 @@ internal static class FeatureQuantizer
         }
 
         return geometry;
+    }
+
+    private const int MinimumDistinctRingVertices = 3;
+
+    // A ring smaller than the tolerance collapses onto repeated grid points. Repeated vertices are
+    // dropped, and a ring left with fewer than three distinct vertices plus its closing one is removed.
+    private static double[][][] QuantizePolygonRings(double[][][] rings, QuantizationTransform transform)
+        => rings
+            .Select(ring => WithoutRepeatedVertices(QuantizeRing(ring, transform)))
+            .Where(ring => DistinctVertexCount(ring) >= MinimumDistinctRingVertices)
+            .ToArray();
+
+    // In a delta-encoded ring a zero delta after the first vertex repeats the previous vertex.
+    private static double[][] WithoutRepeatedVertices(double[][] deltaEncodedRing)
+        => deltaEncodedRing
+            .Where((delta, index) => index == 0 || delta.Length < 2 || delta[0] != 0 || delta[1] != 0)
+            .ToArray();
+
+    private static int DistinctVertexCount(double[][] deltaEncodedRing)
+    {
+        var vertices = new HashSet<(double X, double Y)>();
+        double x = 0;
+        double y = 0;
+        foreach (var delta in deltaEncodedRing.Where(point => point.Length >= 2))
+        {
+            x += delta[0];
+            y += delta[1];
+            vertices.Add((x, y));
+        }
+
+        return vertices.Count;
     }
 
     private static double[][][] QuantizeRingSet(double[][][] ringSet, QuantizationTransform transform)

@@ -378,6 +378,12 @@ internal static class DataEnrichmentRequestHandlers
 
     internal static IResult MapEnrichmentExecutionFailure(HttpContext context, Exception ex)
     {
+        if (ex is NotSupportedException)
+        {
+            var reason = ErrorMessageSanitizer.Sanitize(ex.Message, "Data enrichment is not supported for this layer.");
+            return StandardErrorHelpers.CreateNotImplemented(context, "Data enrichment is not supported for this layer", [reason]);
+        }
+
         if (ex is ArgumentException)
         {
             var sanitized = ErrorMessageSanitizer.Sanitize(ex.Message, "Invalid data enrichment request.");

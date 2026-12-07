@@ -24,6 +24,7 @@ using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Security.Abstractions;
 using Honua.Core.Features.Shared.Models;
 using Honua.Core.Features.Validation;
+using Honua.Core.Geometries;
 using Honua.Core.Queries.Filters;
 using Honua.Core.Queries.Filters.Fes20;
 using Honua.Infrastructure.Authentication;
@@ -2129,7 +2130,7 @@ internal sealed partial class Wfs20Handler
         var linearRingElement = ringContainer.Descendants()
             .FirstOrDefault(element => string.Equals(element.Name.LocalName, "LinearRing", StringComparison.OrdinalIgnoreCase))
             ?? throw new ArgumentException("Polygon ring must contain a LinearRing element.");
-        var coordinates = ParseTransactionCoordinateSequence(linearRingElement, axisOrder);
+        var coordinates = RingClosure.Close(ParseTransactionCoordinateSequence(linearRingElement, axisOrder));
         if (coordinates.Length < 4)
         {
             throw new ArgumentException("Polygon rings must contain at least four positions.");
