@@ -242,6 +242,44 @@ public sealed class LocalPostgisGeocodeProviderIntegrationTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ForwardGeocodeAsync_HouseNumberInsideAnotherZip_ReturnsTheHouseNumberMatch()
+    {
+        await InsertReferenceAsync(
+            "12 Main St, Los Angeles, CA 90001",
+            "12 main st los angeles ca 90001",
+            "12", "Main St", "Los Angeles", "CA", "90001", "US", "PointAddress",
+            -118.2468, 33.9731);
+        await InsertReferenceAsync(
+            "5 Main St, Burbank, CA 91201",
+            "5 main st burbank ca 91201",
+            "5", "Main St", "Burbank", "CA", "91201", "US", "PointAddress",
+            -118.2915, 34.1708);
+
+        var results = await _provider.ForwardGeocodeAsync(new ForwardGeocodeRequest("12 Main St", 5, 4326));
+
+        Assert.Equal("12 Main St, Los Angeles, CA 90001", Assert.Single(results).Address);
+    }
+
+    [Fact]
+    public async Task ForwardGeocodeAsync_ShorterWeakerMatch_RanksBelowTheBetterScore()
+    {
+        await InsertReferenceAsync(
+            "Oak Ave, Springfield, IL",
+            "oak ave springfield il",
+            "", "Oak Ave", "Springfield", "IL", "62701", "US", "StreetName",
+            -89.6501, 39.7817);
+        await InsertReferenceAsync(
+            "1 Oak Ave, Springfield",
+            "1 oak ave springfield",
+            "1", "Oak Ave", "Springfield", "IL", "62702", "US", "PointAddress",
+            -89.6440, 39.7990);
+
+        var results = await _provider.ForwardGeocodeAsync(new ForwardGeocodeRequest("Oak Ave Springfield", 1, 4326));
+
+        Assert.Equal("Oak Ave, Springfield, IL", Assert.Single(results).Address);
+    }
+
+    [Fact]
     public async Task ReverseGeocodeAsync_KnownPoint_ReturnsNearestAddress()
     {
         var match = await _provider.ReverseGeocodeAsync(

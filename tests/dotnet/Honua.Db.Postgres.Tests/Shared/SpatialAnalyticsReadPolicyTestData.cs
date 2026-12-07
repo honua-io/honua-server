@@ -3,6 +3,7 @@
 
 using System.Collections.Immutable;
 using System.Runtime.CompilerServices;
+using System.Text.Json;
 using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
@@ -60,7 +61,7 @@ internal static class SpatialAnalyticsReadPolicyTestData
         private readonly IFieldMaskSource _fieldMasks = Substitute.For<IFieldMaskSource>();
         private readonly Dictionary<int, MetadataV2Object> _resources;
 
-        public Harness(string? schemaName = null)
+        public Harness(string? schemaName = null, int? sourceBackedLayerId = null)
         {
             _resources = new Dictionary<int, MetadataV2Object>
             {
@@ -83,6 +84,9 @@ internal static class SpatialAnalyticsReadPolicyTestData
                 StorageType = MetadataV2StorageType.RelationalTable,
                 Locator = $"public.layer_{pair.Key}",
                 StorageLayerId = pair.Key,
+                Options = pair.Key == sourceBackedLayerId
+                    ? new Dictionary<string, JsonElement> { [FeatureStorageMapping.SourceBackedOption] = JsonSerializer.SerializeToElement(true) }
+                    : new Dictionary<string, JsonElement>(),
             });
             var snapshot = new MetadataV2GraphSnapshot(
                 new MetadataV2Graph { Revision = 1, Resources = [.. _resources.Values], StorageBindings = [.. bindings] },
