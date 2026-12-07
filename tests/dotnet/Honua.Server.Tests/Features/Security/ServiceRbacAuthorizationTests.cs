@@ -927,7 +927,7 @@ public sealed class OgcServiceAccessPolicyTests
     [Protocol(TestProtocols.OgcApiFeatures)]
     [Operation(Operations.Create)]
     [Endpoint("POST /ogc/features/collections/{collectionId}/items")]
-    public async Task CreateFeature_WithAdminRole_RespectsServiceWritePolicy()
+    public async Task CreateFeature_RoleOutsideServiceWritePolicy_IsForbiddenWhileAdministratorPasses()
     {
         using var factory = ServiceRbacTestFixture.CreateFactory(static () =>
             new RbacTestLayerCatalog(
@@ -935,13 +935,17 @@ public sealed class OgcServiceAccessPolicyTests
                 {
                     AllowedWriteRoles = ["beta-writer"]
                 }));
-        using var client = ServiceRbacTestFixture.CreateClient(factory, "admin");
+        using var writer = ServiceRbacTestFixture.CreateClient(factory, "alpha-writer");
+        using var administrator = ServiceRbacTestFixture.CreateClient(factory, "admin");
+        var itemsUrl = $"/ogc/features/collections/{ServiceRbacTestFixture.BetaLayerId}/items";
 
-        var response = await client.PostAsync(
-            $"/ogc/features/collections/{ServiceRbacTestFixture.BetaLayerId}/items",
-            ServiceRbacTestFixture.CreateOgcFeatureContent());
+        using var refusedContent = ServiceRbacTestFixture.CreateOgcFeatureContent();
+        using var admittedContent = ServiceRbacTestFixture.CreateOgcFeatureContent();
+        var refused = await writer.PostAsync(itemsUrl, refusedContent);
+        var admitted = await administrator.PostAsync(itemsUrl, admittedContent);
 
-        await ServiceRbacTestFixture.AssertStatusAsync(response, HttpStatusCode.Forbidden);
+        await ServiceRbacTestFixture.AssertStatusAsync(refused, HttpStatusCode.Forbidden);
+        await ServiceRbacTestFixture.AssertStatusAsync(admitted, HttpStatusCode.Created);
     }
 
     [IntegrationTest]
@@ -1191,7 +1195,7 @@ public sealed class ODataServiceAccessPolicyTests
     [Protocol(TestProtocols.ODataV4)]
     [Operation(Operations.Create)]
     [Endpoint("POST /odata/Layers({layerId})/Features")]
-    public async Task CreateFeature_WithAdminRole_RespectsServiceWritePolicy()
+    public async Task CreateFeature_RoleOutsideServiceWritePolicy_IsForbiddenWhileAdministratorPasses()
     {
         using var factory = ServiceRbacTestFixture.CreateFactory(static () =>
             new RbacTestLayerCatalog(
@@ -1199,13 +1203,17 @@ public sealed class ODataServiceAccessPolicyTests
                 {
                     AllowedWriteRoles = ["beta-writer"]
                 }));
-        using var client = ServiceRbacTestFixture.CreateClient(factory, "admin");
+        using var writer = ServiceRbacTestFixture.CreateClient(factory, "alpha-writer");
+        using var administrator = ServiceRbacTestFixture.CreateClient(factory, "admin");
+        var featuresUrl = $"/odata/Layers({ServiceRbacTestFixture.BetaLayerId})/Features";
 
-        var response = await client.PostAsync(
-            $"/odata/Layers({ServiceRbacTestFixture.BetaLayerId})/Features",
-            ServiceRbacTestFixture.CreateODataFeatureContent());
+        using var refusedContent = ServiceRbacTestFixture.CreateODataFeatureContent();
+        using var admittedContent = ServiceRbacTestFixture.CreateODataFeatureContent();
+        var refused = await writer.PostAsync(featuresUrl, refusedContent);
+        var admitted = await administrator.PostAsync(featuresUrl, admittedContent);
 
-        await ServiceRbacTestFixture.AssertStatusAsync(response, HttpStatusCode.Forbidden);
+        await ServiceRbacTestFixture.AssertStatusAsync(refused, HttpStatusCode.Forbidden);
+        await ServiceRbacTestFixture.AssertStatusAsync(admitted, HttpStatusCode.Created);
     }
 
     [IntegrationTest]
@@ -1248,7 +1256,7 @@ public sealed class ODataServiceAccessPolicyTests
     [Protocol(TestProtocols.ODataV4)]
     [Operation(Operations.ODataBatch)]
     [Endpoint("POST /odata/$batch")]
-    public async Task Batch_WithAdminRole_RespectsServiceWritePolicy()
+    public async Task Batch_RoleOutsideServiceWritePolicy_IsForbidden()
     {
         using var factory = ServiceRbacTestFixture.CreateFactory(static () =>
             new RbacTestLayerCatalog(
@@ -1256,7 +1264,7 @@ public sealed class ODataServiceAccessPolicyTests
                 {
                     AllowedWriteRoles = ["beta-writer"]
                 }));
-        using var client = ServiceRbacTestFixture.CreateClient(factory, "admin");
+        using var client = ServiceRbacTestFixture.CreateClient(factory, "alpha-writer");
 
         var batchRequest = new ODataBatchRequest
         {
