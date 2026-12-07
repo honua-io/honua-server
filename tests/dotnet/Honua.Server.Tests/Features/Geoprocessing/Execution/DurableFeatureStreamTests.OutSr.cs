@@ -43,7 +43,7 @@ public sealed partial class DurableFeatureStreamTests
         using var resultJson = JsonDocument.Parse(resultResponse.Body);
         resultJson.RootElement.TryGetProperty("error", out _).Should().BeFalse($"unexpected GPServer error: {resultResponse.Body}");
         var url = resultJson.RootElement.GetProperty("value").GetProperty("url").GetString();
-        url.Should().Be("https://gis.example/api/geoprocessing/jobs/producer/artifacts/0/content?outSR=3857");
+        url.Should().Be("https://localhost/api/geoprocessing/jobs/producer/artifacts/0/content?outSR=3857");
 
         var download = await DownloadFeatureStreamContentAsync(gpJob, store, queryString: "?outSR=3857");
         download.StatusCode.Should().Be(StatusCodes.Status200OK);
@@ -132,7 +132,7 @@ public sealed partial class DurableFeatureStreamTests
     {
         var context = new DefaultHttpContext { RequestServices = services };
         context.Request.Scheme = "https";
-        context.Request.Host = new HostString("gis.example");
+        context.Request.Host = new HostString("localhost");
         context.Request.Method = HttpMethods.Get;
         context.Request.Path = "/rest/services/analytics/GPServer/source.geojson/jobs/producer/results/outputFeatureLayer";
         context.Request.RouteValues["serviceId"] = "analytics";
