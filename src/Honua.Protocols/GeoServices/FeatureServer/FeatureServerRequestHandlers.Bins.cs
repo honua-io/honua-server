@@ -653,10 +653,17 @@ internal static partial class FeatureServerEndpoints
 
         if (element.TryGetProperty("calendarBin", out var calEl) && calEl.ValueKind == JsonValueKind.Object)
         {
-            calendarUnit = FeatureServerJsonMembers.ReadString(calEl, "unit")?.ToLowerInvariant();
-            if (string.IsNullOrWhiteSpace(calendarUnit))
+            var requestedUnit = FeatureServerJsonMembers.ReadString(calEl, "unit");
+            if (string.IsNullOrWhiteSpace(requestedUnit))
             {
                 error = "dateBin.calendarBin.unit is required.";
+                return false;
+            }
+
+            (calendarUnit, var unitError) = NormalizeCalendarUnit(requestedUnit, "dateBin.calendarBin");
+            if (unitError is not null)
+            {
+                error = unitError;
                 return false;
             }
         }

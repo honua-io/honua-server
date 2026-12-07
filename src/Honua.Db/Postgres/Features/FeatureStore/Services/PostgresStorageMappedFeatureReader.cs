@@ -513,9 +513,10 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         query = await ApplyReadSecurityAsync(query, cancellationToken).ConfigureAwait(false);
+        await using var budget = await OpenBudgetedConnectionAsync(query, cancellationToken).ConfigureAwait(false);
         await using var session = await OpenFeatureReadSessionAsync(
             query,
-            new FeatureReadOpenOptions(FeatureReadPagingMode.Exact, FeatureReadPlanMode.Default),
+            new FeatureReadOpenOptions(FeatureReadPagingMode.Exact, FeatureReadPlanMode.Default, budget?.Lease),
             cancellationToken).ConfigureAwait(false);
         var reader = session.Reader!;
         var rowContext = new MappedFeatureRowContext
@@ -528,6 +529,12 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
             yield return ReadFeature(reader, rowContext);
+        }
+
+        await session.DisposeQueryAsync().ConfigureAwait(false);
+        if (budget is not null)
+        {
+            await budget.CommitAsync(cancellationToken).ConfigureAwait(false);
         }
     }
 
@@ -1015,7 +1022,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         {
             foreach (var groupByField in query.GroupByFields.Value)
             {
-                var groupByExpression = ResolveColumnExpression(groupByField, sql);
+                var groupByExpression = ResolveGroupKeyExpression(groupByField, sql);
                 selectParts.Add($"{groupByExpression} AS {ValidateAndQuoteIdentifier(groupByField)}");
                 groupByExpressions.Add(groupByExpression);
             }
@@ -1036,6 +1043,34 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         AppendPagination(sql, query);
 
         return await ReadStatisticsRowsAsync(sql, cancellationToken).ConfigureAwait(false);
+    }
+
+    // A JSONB accessor yields text: group and return numeric keys by their declared type so
+    // 2 sorts before 10, 1 and 1.0 share a group, and the value matches the advertised field type.
+    // A stored value that is not a number groups with NULL.
+    private string ResolveGroupKeyExpression(string fieldName, SqlBuilder sql)
+    {
+        var column = ResolveColumnExpression(fieldName, sql);
+        if (!IsJsonNumericField(fieldName))
+        {
+            return column;
+        }
+
+        // Decimal keys stay text: the statistics reader would turn a numeric key into a double and merge distinct values.
+        return TryResolveFieldType(fieldName) switch
+        {
+            MetadataV2FieldType.Integer or MetadataV2FieldType.BigInteger => $"({BuildLenientNumericExpression(column)})::bigint",
+            MetadataV2FieldType.Double or MetadataV2FieldType.Float => $"({BuildLenientNumericExpression(column)})::double precision",
+            _ => column,
+        };
+    }
+
+    // Stored JSONB values of a numeric field can be "1.0", "" or text that is not a number at
+    // all. Read the numeric ones as numbers and the rest as NULL rather than failing the query.
+    private static string BuildLenientNumericExpression(string valueExpression)
+    {
+        var text = $"btrim(({valueExpression})::text)";
+        return $"(CASE WHEN {text} ~ '^[-+]?([0-9]+[.]?[0-9]*|[.][0-9]+)([eE][-+]?[0-9]+)?$' THEN {text}::numeric END)";
     }
 
     private void AddOutStatistics(List<string> selectParts, ImmutableArray<StatisticDefinition> statistics, SqlBuilder sql)
@@ -1500,7 +1535,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         yield return (_primaryKeyColumn, string.Empty);
     }
 
-    private static void AppendDistinctOrderBy(SqlBuilder sql, FeatureQuery query)
+    private void AppendDistinctOrderBy(SqlBuilder sql, FeatureQuery query)
     {
         if (!query.OrderBy.HasValue || query.OrderBy.Value.IsDefaultOrEmpty)
         {
@@ -1512,7 +1547,10 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         foreach (var clause in query.OrderBy.Value)
         {
             var key = sql.AddParameter(clause.Field);
-            var expression = $"NULLIF(attributes::jsonb ->> {key}::text, '')";
+            var valueText = $"(attributes::jsonb ->> {key}::text)";
+            var expression = TryResolveFieldType(clause.Field) is { } fieldType && IsNumericFieldType(fieldType)
+                ? BuildLenientNumericExpression(valueText)
+                : $"NULLIF({valueText}, '')";
             clauses.Add($"{expression} {(clause.Ascending ? "ASC" : "DESC")}{FeatureQueryBuilder.GetNullOrderingSuffix(clause.NullOrdering)}");
         }
 
