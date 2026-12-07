@@ -40,7 +40,7 @@ public class StyleConversionMatrixTests
         var paint = lineLayer.GetProperty("paint");
 
         AssertDashArray(paint, 4d, 2d);
-        Assert.Equal(3d, GetNumber(paint.GetProperty("line-width")), 3);
+        Assert.Equal(StyleUnitConversions.PointsToPixels(3d), GetNumber(paint.GetProperty("line-width")), 3);
     }
 
     [Fact]
@@ -475,7 +475,7 @@ public class StyleConversionMatrixTests
     }
 
     [Theory]
-    [InlineData(MetadataV2GeometryType.Point, "esriSMS", 8d, 217)]
+    [InlineData(MetadataV2GeometryType.Point, "esriSMS", 6d, 217)]
     [InlineData(MetadataV2GeometryType.LineString, "esriSLS", null, 230)]
     [InlineData(MetadataV2GeometryType.Polygon, "esriSFS", null, 102)]
     [InlineData(MetadataV2GeometryType.GeometryCollection, "esriSFS", null, 102)]
@@ -1108,7 +1108,7 @@ public class StyleConversionMatrixTests
     }
 
     [Fact]
-    public void GeoServicesToMapLibre_PictureMarkerClassBreaks_NoDefaultSymbolFallsBackToFirstStopImage()
+    public void GeoServicesToMapLibre_PictureMarkerClassBreaks_NoDefaultSymbolUsesEmptyFallbackAndMembershipFilter()
     {
         var layer = new StyleLayerDescriptor(1, "points", MetadataV2GeometryType.Point);
         const string drawingInfoJson = """
@@ -1132,9 +1132,9 @@ public class StyleConversionMatrixTests
         var iconExpr = symbolLayer.GetProperty("layout").GetProperty("icon-image");
         var caseItems = iconExpr.EnumerateArray().ToArray();
 
-        // Backward-compat fallback: when no defaultSymbol is supplied the case
-        // fallback must reuse the first stop's image id.
-        Assert.Equal("layer-1-pms-0", caseItems[3].GetString());
+        Assert.Equal(string.Empty, caseItems[3].GetString());
+        Assert.True(symbolLayer.TryGetProperty("filter", out var filter));
+        Assert.Equal(JsonValueKind.Array, filter.ValueKind);
     }
 
     [Fact]
@@ -1305,7 +1305,7 @@ public class StyleConversionMatrixTests
         var symbol = diDoc.RootElement.GetProperty("renderer").GetProperty("symbol");
         var diWidth = GetNumber(symbol.GetProperty("width"));
 
-        Assert.Equal(diWidth, mlWidth, 3);
+        Assert.Equal(StyleUnitConversions.PointsToPixels(diWidth), mlWidth, 3);
     }
 
     [Theory]

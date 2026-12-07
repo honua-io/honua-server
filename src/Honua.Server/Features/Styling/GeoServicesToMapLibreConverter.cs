@@ -15,19 +15,27 @@ internal static class GeoServicesToMapLibreConverter
 
     public static StyleConversionResult Convert(JsonElement drawingInfo, StyleLayerDescriptor layer)
     {
-        var result = ConvertRenderer(drawingInfo, layer);
-        return result with { MapLibreStyleJson = LayerTransparency.Apply(result.MapLibreStyleJson, drawingInfo) };
+        var unsupported = new List<UnsupportedSymbolizerInfo>();
+        var styleJson = ConvertRenderer(drawingInfo, layer, unsupported);
+        if (layer.GeometryType is not GeometryType.None)
+        {
+            styleJson = GeoServicesLabelingConverter.AppendLabelLayers(
+                styleJson,
+                drawingInfo,
+                new LabelingConversionContext(layer, unsupported));
+        }
+
+        return new StyleConversionResult(LayerTransparency.Apply(styleJson, drawingInfo), unsupported);
     }
 
-    private static StyleConversionResult ConvertRenderer(JsonElement drawingInfo, StyleLayerDescriptor layer)
+    private static string ConvertRenderer(
+        JsonElement drawingInfo,
+        StyleLayerDescriptor layer,
+        List<UnsupportedSymbolizerInfo> unsupported)
     {
-        var unsupported = new List<UnsupportedSymbolizerInfo>();
-
         if (layer.GeometryType is GeometryType.None)
         {
-            return new StyleConversionResult(
-                StyleJsonUtilities.Serialize(StyleDefaults.BuildDefaultMapLibreStyle(layer)),
-                unsupported);
+            return StyleJsonUtilities.Serialize(StyleDefaults.BuildDefaultMapLibreStyle(layer));
         }
 
         if (!drawingInfo.TryGetProperty("renderer", out var renderer) || renderer.ValueKind != JsonValueKind.Object)
@@ -38,9 +46,7 @@ internal static class GeoServicesToMapLibreConverter
                 SymbolizerType = string.Empty,
                 Guidance = "drawingInfo did not include a 'renderer' object; default style was applied."
             });
-            return new StyleConversionResult(
-                StyleJsonUtilities.Serialize(StyleDefaults.BuildDefaultMapLibreStyle(layer)),
-                unsupported);
+            return StyleJsonUtilities.Serialize(StyleDefaults.BuildDefaultMapLibreStyle(layer));
         }
 
         var rendererType = renderer.TryGetProperty("type", out var typeElement)
@@ -51,11 +57,11 @@ internal static class GeoServicesToMapLibreConverter
         switch (rendererType)
         {
             case "simple":
-                return new StyleConversionResult(ConvertSimpleRenderer(renderer, layer, unsupported), unsupported);
+                return ConvertSimpleRenderer(renderer, layer, unsupported);
             case "uniqueValue":
-                return new StyleConversionResult(ConvertUniqueValueRenderer(renderer, layer, unsupported), unsupported);
+                return ConvertUniqueValueRenderer(renderer, layer, unsupported);
             case "classBreaks":
-                return new StyleConversionResult(ConvertClassBreaksRenderer(renderer, layer, unsupported), unsupported);
+                return ConvertClassBreaksRenderer(renderer, layer, unsupported);
             default:
                 unsupported.Add(new UnsupportedSymbolizerInfo
                 {
@@ -63,9 +69,7 @@ internal static class GeoServicesToMapLibreConverter
                     SymbolizerType = rendererType ?? string.Empty,
                     Guidance = "Renderer type is not supported. Use 'simple', 'uniqueValue', or 'classBreaks', or submit a MapLibre style."
                 });
-                return new StyleConversionResult(
-                    StyleJsonUtilities.Serialize(StyleDefaults.BuildDefaultMapLibreStyle(layer)),
-                    unsupported);
+                return StyleJsonUtilities.Serialize(StyleDefaults.BuildDefaultMapLibreStyle(layer));
         }
     }
 
@@ -234,29 +238,18 @@ internal static class GeoServicesToMapLibreConverter
             return StyleJsonUtilities.Serialize(pictureStyle);
         }
 
-        var sourceId = StyleDefaults.GetSourceId(layer);
         // GeoServices values and vector-tile attributes are not guaranteed to use
         // the same JSON scalar type. Normalize both sides to strings so an Esri
         // numeric category still matches a string-encoded tile attribute.
         var matchExpr = new List<object?> { "match", new object?[] { "to-string", new object?[] { "get", fieldName } } };
-        Dictionary<string, object?>? outlinePaint = null;
-        double? size = null;
-        double? lineWidth = null;
-        var anyValues = false;
+        var classEntries = new List<UniqueValueClassEntry>();
 
         foreach (var info in infos.EnumerateArray())
         {
-            if (info.ValueKind != JsonValueKind.Object)
-            {
-                continue;
-            }
-
-            if (!info.TryGetProperty("value", out var valueElement))
-            {
-                continue;
-            }
-
-            if (!info.TryGetProperty("symbol", out var symbol) || symbol.ValueKind != JsonValueKind.Object)
+            if (info.ValueKind != JsonValueKind.Object
+                || !info.TryGetProperty("value", out var valueElement)
+                || !info.TryGetProperty("symbol", out var symbol)
+                || symbol.ValueKind != JsonValueKind.Object)
             {
                 continue;
             }
@@ -268,35 +261,21 @@ internal static class GeoServicesToMapLibreConverter
                 continue;
             }
 
-            if (!anyValues)
-            {
-                size = TryGetNumber(symbol, "size");
-                lineWidth = TryGetNumber(symbol, "width");
-                outlinePaint = TryBuildOutlinePaint(layer, symbol);
-            }
-
-            anyValues = true;
-            matchExpr.Add(ConvertValueTokenAsString(valueElement));
-            matchExpr.Add(color.ToRgbaString());
+            var key = ConvertValueTokenAsString(valueElement);
+            var resolved = ResolveClassSymbol(layer, symbol, color);
+            classEntries.Add(new UniqueValueClassEntry(key, resolved));
+            matchExpr.Add(key);
+            matchExpr.Add(resolved.Color);
         }
 
-        if (!anyValues)
+        if (classEntries.Count == 0)
         {
             RecordPayloadIncomplete(unsupported, "uniqueValue", "no parseable 'uniqueValueInfos' entries");
             return StyleJsonUtilities.Serialize(StyleDefaults.BuildDefaultMapLibreStyle(layer));
         }
 
-        var fallbackStr = StyleDefaults.NoSymbolColor;
-        var hasDefaultSymbol = false;
-        if (renderer.TryGetProperty("defaultSymbol", out var defaultSymbol)
-            && defaultSymbol.ValueKind == JsonValueKind.Object
-            && TryGetSymbolColor(defaultSymbol, out var defaultColor))
-        {
-            hasDefaultSymbol = true;
-            fallbackStr = defaultColor.ToRgbaString();
-            outlinePaint = TryBuildOutlinePaint(layer, defaultSymbol) ?? outlinePaint;
-        }
-
+        var defaultResolved = TryResolveDefaultSymbol(layer, renderer);
+        var fallbackStr = defaultResolved?.Color ?? StyleDefaults.NoSymbolColor;
         matchExpr.Add(fallbackStr);
 
         // Guard null/missing values: to-string(null) → "" would silently match
@@ -309,8 +288,17 @@ internal static class GeoServicesToMapLibreConverter
             ? GetUniformLineDashArray(infos.EnumerateArray())
             : null;
 
-        var layers = BuildExpressionLayers(layer, sourceId, expression, size, lineWidth, outlinePaint, lineDashArray);
-        if (!hasDefaultSymbol)
+        var layers = GeoServicesPerClassPaintBuilder.BuildUniqueValueLayers(
+            new UniqueValuePaintInput
+            {
+                Layer = layer,
+                FieldName = fieldName,
+                Classes = classEntries,
+                DefaultSymbol = defaultResolved,
+                UniformLineDashArray = lineDashArray
+            },
+            expression);
+        if (defaultResolved is null)
         {
             DrawOnlyClassifiedFeatures(layers, BuildUniqueValueMembership(fieldName, matchExpr));
         }
@@ -409,28 +397,37 @@ internal static class GeoServicesToMapLibreConverter
             return StyleJsonUtilities.Serialize(StyleDefaults.BuildDefaultMapLibreStyle(layer));
         }
 
-        var defaultSymbolColor = DefaultSymbolColor(renderer);
+        var defaultResolved = TryResolveDefaultSymbol(layer, renderer);
+        var minValue = TryGetNumber(renderer, "minValue") ?? breaks[0].MinValue;
         var classLayout = new ClassBreakLayout
         {
             Field = fieldName,
             Classes = [.. breaks.Select((classBreak, index) => new ClassRange(
                 index == 0 ? null : classBreak.MinValue, classBreak.MaxValue, classBreak.Color.ToRgbaString()))],
-            MinValue = TryGetNumber(renderer, "minValue") ?? breaks[0].MinValue,
-            FallbackColor = defaultSymbolColor?.ToRgbaString() ?? StyleDefaults.NoSymbolColor,
+            MinValue = minValue,
+            FallbackValue = defaultResolved?.Color ?? StyleDefaults.NoSymbolColor,
         };
         var expression = ClassBreakExpression.Build(classLayout);
 
-        var size = TryGetNumber(breaks[0].Symbol, "size");
-        var lineWidth = TryGetNumber(breaks[0].Symbol, "width");
-        var outlinePaint = TryBuildOutlinePaint(layer, breaks[0].Symbol);
-
-        var sourceId = StyleDefaults.GetSourceId(layer);
         var lineDashArray = layer.GeometryType is GeometryType.LineString or GeometryType.MultiLineString
             ? GetUniformLineDashArray(breaks.Select(breakInfo => breakInfo.Symbol))
             : null;
 
-        var layers = BuildExpressionLayers(layer, sourceId, expression, size, lineWidth, outlinePaint, lineDashArray);
-        if (defaultSymbolColor is null)
+        var layers = GeoServicesPerClassPaintBuilder.BuildClassBreakLayers(
+            new ClassBreakPaintInput
+            {
+                Layer = layer,
+                FieldName = fieldName,
+                MinValue = minValue,
+                Classes = [.. breaks.Select(classBreak => new ClassBreakClassEntry(
+                    classBreak.MinValue,
+                    classBreak.MaxValue,
+                    ResolveClassSymbol(layer, classBreak.Symbol, classBreak.Color)))],
+                DefaultSymbol = defaultResolved,
+                UniformLineDashArray = lineDashArray
+            },
+            expression);
+        if (defaultResolved is null)
         {
             DrawOnlyClassifiedFeatures(layers, ClassBreakExpression.BuildMembership(classLayout));
         }
@@ -439,12 +436,40 @@ internal static class GeoServicesToMapLibreConverter
         return StyleJsonUtilities.Serialize(style);
     }
 
-    private static StyleColor? DefaultSymbolColor(JsonElement renderer)
+    private static ResolvedClassSymbol? TryResolveDefaultSymbol(StyleLayerDescriptor layer, JsonElement renderer)
         => renderer.TryGetProperty("defaultSymbol", out var defaultSymbol)
             && defaultSymbol.ValueKind == JsonValueKind.Object
             && TryGetSymbolColor(defaultSymbol, out var color)
-                ? color
+                ? ResolveClassSymbol(layer, defaultSymbol, color)
                 : null;
+
+    private static ResolvedClassSymbol ResolveClassSymbol(
+        StyleLayerDescriptor layer,
+        JsonElement symbol,
+        StyleColor color)
+        => new()
+        {
+            Color = color.ToRgbaString(),
+            SizePx = TryGetNumber(symbol, "size") is { } sizePt ? StyleUnitConversions.PointsToPixels(sizePt) : null,
+            LineWidthPx = TryGetNumber(symbol, "width") is { } widthPt ? StyleUnitConversions.PointsToPixels(widthPt) : null,
+            Outline = TryResolveSymbolOutline(layer, symbol)
+        };
+
+    private static ResolvedSymbolOutline? TryResolveSymbolOutline(StyleLayerDescriptor layer, JsonElement symbol)
+    {
+        if (layer.GeometryType is GeometryType.LineString or GeometryType.MultiLineString
+            || !symbol.TryGetProperty("outline", out var outline)
+            || outline.ValueKind != JsonValueKind.Object
+            || !outline.TryGetProperty("color", out var colorElement)
+            || !StyleJsonUtilities.TryParseGeoServicesColor(colorElement, out var color))
+        {
+            return null;
+        }
+
+        var widthPt = TryGetNumber(outline, "width") ?? StyleDefaults.DefaultOutlineWidthPoints;
+        var dashArray = TryGetLineDashArray(outline, out var dash) ? dash : null;
+        return new ResolvedSymbolOutline(color.ToRgbaString(), StyleUnitConversions.PointsToPixels(widthPt), dashArray);
+    }
 
     private readonly record struct ClassBreak
     {
@@ -460,11 +485,11 @@ internal static class GeoServicesToMapLibreConverter
     private static Dictionary<string, object?> BuildPointLayer(StyleLayerDescriptor layer, string sourceId, JsonElement symbol)
     {
         _ = TryGetSymbolColor(symbol, out var color);
-        var size = TryGetNumber(symbol, "size") ?? StyleDefaults.DefaultPointSize;
+        var sizePt = TryGetNumber(symbol, "size") ?? StyleDefaults.DefaultPointSizePoints;
         var paint = new Dictionary<string, object?>
         {
             ["circle-color"] = color.ToRgbaString(),
-            ["circle-radius"] = size / 2d
+            ["circle-radius"] = StyleUnitConversions.PointsToPixels(sizePt) / 2d
         };
 
         var outline = TryBuildOutlinePaint(layer, symbol);
@@ -487,11 +512,11 @@ internal static class GeoServicesToMapLibreConverter
     private static Dictionary<string, object?> BuildLineLayer(StyleLayerDescriptor layer, string sourceId, JsonElement symbol)
     {
         _ = TryGetSymbolColor(symbol, out var color);
-        var width = TryGetNumber(symbol, "width") ?? StyleDefaults.DefaultLineWidth;
+        var widthPt = TryGetNumber(symbol, "width") ?? StyleDefaults.DefaultLineWidthPoints;
         var paint = new Dictionary<string, object?>
         {
             ["line-color"] = color.ToRgbaString(),
-            ["line-width"] = width
+            ["line-width"] = StyleUnitConversions.PointsToPixels(widthPt)
         };
 
         if (TryGetLineDashArray(symbol, out var dashArray))
@@ -526,74 +551,6 @@ internal static class GeoServicesToMapLibreConverter
         {
             layers.Add(BuildLayer(layer, sourceId, "outline", outline, "line"));
         }
-    }
-
-    private static List<Dictionary<string, object?>> BuildExpressionLayers(
-        StyleLayerDescriptor layer,
-        string sourceId,
-        List<object?> expression,
-        double? size,
-        double? lineWidth,
-        Dictionary<string, object?>? outlinePaint,
-        double[]? lineDashArray)
-    {
-        var layers = new List<Dictionary<string, object?>>();
-
-        switch (layer.GeometryType)
-        {
-            case GeometryType.Point:
-            case GeometryType.MultiPoint:
-                var pointPaint = new Dictionary<string, object?>
-                {
-                    ["circle-color"] = expression,
-                    ["circle-radius"] = (size ?? StyleDefaults.DefaultPointSize) / 2d
-                };
-
-                if (outlinePaint != null)
-                {
-                    if (outlinePaint.TryGetValue("line-color", out var strokeColor))
-                    {
-                        pointPaint["circle-stroke-color"] = strokeColor;
-                    }
-
-                    if (outlinePaint.TryGetValue("line-width", out var strokeWidth))
-                    {
-                        pointPaint["circle-stroke-width"] = strokeWidth;
-                    }
-                }
-
-                layers.Add(BuildLayer(layer, sourceId, "circle", pointPaint, "circle"));
-                break;
-            case GeometryType.LineString:
-            case GeometryType.MultiLineString:
-                var linePaint = new Dictionary<string, object?>
-                {
-                    ["line-color"] = expression,
-                    ["line-width"] = lineWidth ?? StyleDefaults.DefaultLineWidth
-                };
-
-                if (lineDashArray != null)
-                {
-                    linePaint["line-dasharray"] = lineDashArray;
-                }
-
-                layers.Add(BuildLayer(layer, sourceId, "line", linePaint, "line"));
-                break;
-            case GeometryType.Polygon:
-            case GeometryType.MultiPolygon:
-            case GeometryType.GeometryCollection:
-                layers.Add(BuildLayer(layer, sourceId, "fill", new Dictionary<string, object?>
-                {
-                    ["fill-color"] = expression
-                }, "fill"));
-                if (outlinePaint != null)
-                {
-                    layers.Add(BuildLayer(layer, sourceId, "outline", outlinePaint, "line"));
-                }
-                break;
-        }
-
-        return layers;
     }
 
     private static Dictionary<string, object?> BuildLayer(
@@ -778,7 +735,7 @@ internal static class GeoServicesToMapLibreConverter
             matchExpr.Add(imageId);
         }
 
-        var fallbackId = images[0].Id;
+        var fallbackId = string.Empty;
         if (defaultPayload is { } defaultPayloadForImage)
         {
             fallbackId = BuildPictureMarkerId(layer.Id, index);
@@ -805,6 +762,10 @@ internal static class GeoServicesToMapLibreConverter
         {
             BuildSymbolLayer(layer, sourceId, layout)
         };
+        if (defaultPayload is null)
+        {
+            DrawOnlyClassifiedFeatures(layers, BuildUniqueValueMembership(fieldName, matchExpr));
+        }
 
         style = StyleDefaults.BuildStyleDocument(layer, layers);
         AppendPictureMarkerMetadata(style, images);
@@ -821,7 +782,7 @@ internal static class GeoServicesToMapLibreConverter
     {
         style = new Dictionary<string, object?>();
 
-        var stops = new List<(double MaxValue, PictureMarkerPayload Payload)>();
+        var stops = new List<(double? MinValue, double MaxValue, PictureMarkerPayload Payload)>();
         var sawColorOnlyStop = false;
         foreach (var info in infos.EnumerateArray())
         {
@@ -863,7 +824,7 @@ internal static class GeoServicesToMapLibreConverter
                 return false;
             }
 
-            stops.Add((maxValue, payload));
+            stops.Add((TryGetNumber(info, "classMinValue"), maxValue, payload));
         }
 
         if (stops.Count == 0)
@@ -910,38 +871,30 @@ internal static class GeoServicesToMapLibreConverter
         RecordPictureMarkerPartialIfNeeded(allPayloads, unsupported);
         RecordPictureMarkerServerFallback(unsupported);
 
-        var images = new List<PictureMarkerImage>();
-        var index = 0;
-        var baseId = BuildPictureMarkerId(layer.Id, index++);
-        images.Add(new PictureMarkerImage(baseId, stops[0].Payload));
-
-        // Wrap field access with to-number coercion, matching the color classBreaks
-        // path so picture-marker classBreaks honors the same documented numeric
-        // guard contract.
-        var stepExpr = new List<object?> { "step", new object?[] { "to-number", new object?[] { "get", fieldName } }, baseId };
-        for (var i = 1; i < stops.Count; i++)
+        var images = new List<PictureMarkerImage>(stops.Count + 1);
+        var ranges = new List<ClassRange>(stops.Count);
+        for (var i = 0; i < stops.Count; i++)
         {
-            var imageId = BuildPictureMarkerId(layer.Id, index++);
+            var imageId = BuildPictureMarkerId(layer.Id, i);
             images.Add(new PictureMarkerImage(imageId, stops[i].Payload));
-            stepExpr.Add(ClassBreakBoundary.ToStepStop(stops[i - 1].MaxValue));
-            stepExpr.Add(imageId);
+            ranges.Add(new ClassRange(i == 0 ? null : stops[i].MinValue, stops[i].MaxValue, imageId));
         }
 
-        // Use defaultSymbol image as the case fallback when present; otherwise fall
-        // back to the first stop image for backward compatibility with the prior
-        // contract.
-        var fallbackId = baseId;
+        var fallbackId = string.Empty;
         if (defaultPayload is { } defaultPayloadForImage)
         {
-            fallbackId = BuildPictureMarkerId(layer.Id, index);
+            fallbackId = BuildPictureMarkerId(layer.Id, stops.Count);
             images.Add(new PictureMarkerImage(fallbackId, defaultPayloadForImage));
         }
 
-        // Guard null/missing AND non-castable text using the shared numeric typeof
-        // guard so only native numbers reach the step expression — mirrors the
-        // color classBreaks contract documented in
-        // docs/gis/style-engine-protocol-consumption.md.
-        var expression = new List<object?> { "case", StyleDefaults.BuildNumericFieldGuard(fieldName), stepExpr, fallbackId };
+        var classLayout = new ClassBreakLayout
+        {
+            Field = fieldName,
+            Classes = ranges,
+            MinValue = TryGetNumber(renderer, "minValue") ?? stops[0].MinValue,
+            FallbackValue = fallbackId
+        };
+        var expression = ClassBreakExpression.Build(classLayout);
 
         var layout = new Dictionary<string, object?>
         {
@@ -958,6 +911,10 @@ internal static class GeoServicesToMapLibreConverter
         {
             BuildSymbolLayer(layer, sourceId, layout)
         };
+        if (defaultPayload is null)
+        {
+            DrawOnlyClassifiedFeatures(layers, ClassBreakExpression.BuildMembership(classLayout));
+        }
 
         style = StyleDefaults.BuildStyleDocument(layer, layers);
         AppendPictureMarkerMetadata(style, images);
@@ -1007,11 +964,11 @@ internal static class GeoServicesToMapLibreConverter
             return null;
         }
 
-        var width = TryGetNumber(outline, "width") ?? StyleDefaults.DefaultOutlineWidth;
+        var widthPt = TryGetNumber(outline, "width") ?? StyleDefaults.DefaultOutlineWidthPoints;
         var paint = new Dictionary<string, object?>
         {
             ["line-color"] = color.ToRgbaString(),
-            ["line-width"] = width
+            ["line-width"] = StyleUnitConversions.PointsToPixels(widthPt)
         };
 
         if (TryGetLineDashArray(outline, out var dashArray))

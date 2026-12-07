@@ -362,15 +362,15 @@ internal static class StyleSuggestionGenerator
     {
         return geometryType switch
         {
-            // MapLibre: circle-opacity=0.85, circle-stroke-color=#FFFFFF, circle-stroke-width=1, radius=4→size=8
+            // MapLibre: circle-opacity=0.85, circle-stroke-color=#FFFFFF, circle-stroke-width=1px (0.75pt), radius=4px (8px = 6pt)
             MetadataV2GeometryType.Point or MetadataV2GeometryType.MultiPoint =>
-                (217, new StyleColor(255, 255, 255, 255), 1d, (double?)8d),
-            // MapLibre: line-opacity=0.9, line-width=2
+                (217, new StyleColor(255, 255, 255, 255), StyleDefaults.DefaultOutlineWidthPoints, (double?)StyleDefaults.DefaultPointSizePoints),
+            // MapLibre: line-opacity=0.9, line-width=2px (1.5pt)
             MetadataV2GeometryType.LineString or MetadataV2GeometryType.MultiLineString =>
-                (230, null, 2d, null),
-            // MapLibre: fill-opacity=0.6, outline=#333333/0.8, outline-width=0.5
+                (230, null, StyleDefaults.DefaultLineWidthPoints, null),
+            // MapLibre: fill-opacity=0.6, dark grey outline at 0.8 opacity, outline-width=0.5px (0.375pt)
             _ =>
-                (153, new StyleColor(51, 51, 51, 204), 0.5, null)
+                (153, new StyleColor(51, 51, 51, 204), StyleUnitConversions.PixelsToPoints(0.5d), null)
         };
     }
 
