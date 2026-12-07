@@ -1351,6 +1351,49 @@ public sealed class PostgresRasterStoreQueryTests(PostgresFixture fixture)
         }
     }
 
+    [IntegrationTheory]
+    [InlineData(255, 4, 3)] // Cross a 256-cell block seam with one source NoData cell.
+    [InlineData(518, 4, 2)] // The frame extends by two cells past the coverage.
+    [InlineData(522, 4, 0)] // Its two-cell search halo just touches the coverage.
+    public async Task ExportImageAsync_NativeFramedTiff_PreservesValuesAndMaskAcrossEdges(int west, int width, int valid)
+    {
+        var schemaName = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresRasterStoreQueryTests));
+        try
+        {
+            await CreateRasterTableAsync(schemaName);
+            await using var connection = await fixture.GetConnectionAsync(schemaName);
+            await using var command = connection.CreateCommand();
+            command.CommandText = """
+                INSERT INTO raster_data (layer_id, name, raster, acquisition_date, created_at)
+                SELECT @layerId, 'native-seam', ST_SetValue(ST_SetValue(
+                    ST_AddBand(ST_MakeEmptyRaster(520, 1, 0, 1, 1, -1, 0, 0, 4326),
+                               '16BUI'::text, 7::float8, 65535::float8),
+                    1, 257, 1, 65535::float8), 1, 258, 1, 0::float8), NOW(), NOW()
+                RETURNING id
+                """;
+            command.Parameters.AddWithValue("layerId", LayerId);
+            var rasterId = (long)(await command.ExecuteScalarAsync())!;
+            var query = CreateCoverClipQuery(west, 0, west + width, 1, width, 1);
+            var result = await CreateStore(schemaName).ExportImageAsync(LayerId, rasterId, query);
+            var cells = Enumerable.Range(west, width).Select(x => (x + 0.5, 0.5)).ToArray();
+            var probe = await ProbeExportedRasterAsync(schemaName, result.Data, 4326, cells);
+            probe.ValidPixels.Should().Be(valid);
+            probe.NoData.Should().Be(65535);
+            probe.Width.Should().Be(width);
+            probe.Height.Should().Be(1);
+            probe.Values.Should().Equal(cells.Select(cell => cell.Item1 switch
+            {
+                >= 520 or 256.5 => (double?)null,
+                257.5 => 0,
+                _ => 7,
+            }));
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schemaName);
+        }
+    }
+
     [IntegrationTest]
     public async Task ExportImageAsync_WithCoverClipExtentAndNoSourceBands_ReturnsEmptyPayload()
     {

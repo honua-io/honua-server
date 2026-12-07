@@ -979,6 +979,17 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         var clipGeometry = clip.Srid is > 0
             ? "ST_GeomFromWKB(@clipGeom, @clipSrid)"
             : "ST_GeomFromWKB(@clipGeom, ST_SRID(rd.raster))";
+        if (clip.Srid is > 0 && (query.OutputSrid is null || query.OutputSrid == clip.Srid) &&
+            query is
+            {
+                CoverClipExtent: true, OutputFormat: RasterFormat.TIFF, OutputWidth: > 0, OutputHeight: > 0,
+                ResamplingAlgorithm: ResamplingAlgorithm.NearestNeighbor, RenderingClip: null,
+                Bands: null or { Length: 0 }, BandArithmetic: null, Terrain: null, Stretch: null, Colormap: null
+            })
+        {
+            return _blocks.NativeExportWindow("rd", clipGeometry);
+        }
+
         return _blocks.NativeWindow("rd", clipGeometry);
     }
 
