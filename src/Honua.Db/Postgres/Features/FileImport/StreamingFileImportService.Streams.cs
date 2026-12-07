@@ -76,17 +76,20 @@ internal sealed partial class StreamingFileImportService
     {
         private readonly ReadOnlyMemory<byte> _prefix;
         private readonly Stream _inner;
-        private readonly bool _leaveOpen;
         private int _prefixOffset;
         // Track logical position for diagnostics even on non-seekable wrappers.
         private long _position;
 
-        public PrefixedReadStream(ReadOnlyMemory<byte> prefix, Stream inner, bool leaveOpen = false)
+        public PrefixedReadStream(ReadOnlyMemory<byte> prefix, Stream inner)
         {
             _prefix = prefix;
             _inner = inner ?? throw new ArgumentNullException(nameof(inner));
-            _leaveOpen = leaveOpen;
         }
+
+        private bool LeaveOpen { get; init; }
+
+        public static PrefixedReadStream LeavingInnerOpen(ReadOnlyMemory<byte> prefix, Stream inner)
+            => new(prefix, inner) { LeaveOpen = true };
 
         public override bool CanRead => true;
         public override bool CanSeek => false;
@@ -186,7 +189,7 @@ internal sealed partial class StreamingFileImportService
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing && !_leaveOpen)
+            if (disposing && !LeaveOpen)
             {
                 _inner.Dispose();
             }
@@ -196,7 +199,7 @@ internal sealed partial class StreamingFileImportService
 
         public override async ValueTask DisposeAsync()
         {
-            if (!_leaveOpen)
+            if (!LeaveOpen)
             {
                 await _inner.DisposeAsync();
             }

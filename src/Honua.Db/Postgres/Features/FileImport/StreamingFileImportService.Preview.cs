@@ -166,7 +166,7 @@ internal sealed partial class StreamingFileImportService
                         : await DetectCrsFromHeaderAsync(header, format.Value, cancellationToken);
                     if (header != null && header.Length > 0)
                     {
-                        prefixedPreviewStream = new PrefixedReadStream(header, fileStream, leaveOpen: true);
+                        prefixedPreviewStream = PrefixedReadStream.LeavingInnerOpen(header, fileStream);
                         fileStream = prefixedPreviewStream;
                     }
                 }
