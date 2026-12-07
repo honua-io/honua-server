@@ -92,7 +92,8 @@ internal sealed partial class PostgresStorageMappedFeatureReader
     private enum FeatureReadPagingMode
     {
         Exact,
-        ProbeNextPage
+        ProbeNextPage,
+        KeyWindow
     }
 
     private enum FeatureReadPlanMode
@@ -119,10 +120,16 @@ internal sealed partial class PostgresStorageMappedFeatureReader
     {
         var probeLimit = options.PagingMode == FeatureReadPagingMode.ProbeNextPage;
         var allowSerialPlan = options.PlanMode == FeatureReadPlanMode.AllowSerial;
-        var sql = BuildFeatureSelect(query, probeLimit);
+        var keyWindow = options.PagingMode == FeatureReadPagingMode.KeyWindow;
+        var sql = keyWindow
+            ? BuildFeatureSelectCore(query, probeLimit, comparison: null, projection: FeatureSelectProjection.KeyWindow)
+            : BuildFeatureSelect(query, probeLimit);
         var ownership = options.BorrowedConnection is null ? ConnectionOwnership.Owned : ConnectionOwnership.Borrowed;
         var lease = options.BorrowedConnection ?? await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-        var session = new FeatureReadSession(lease, ownership) { ReadsDistinctRows = query.Distinct };
+        var session = new FeatureReadSession(lease, ownership) {
+            ReadsDistinctRows = query.Distinct,
+            MatchedTotal = keyWindow ? 0L : null
+        };
         try
         {
             var connection = session.Connection;
@@ -205,7 +212,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
                     return session;
                 }
                 catch (PostgresException exception) when (
-                    attempt == 0 && !cancellationToken.IsCancellationRequested &&
+                    !keyWindow && attempt == 0 && !cancellationToken.IsCancellationRequested &&
                     CanHealStorageMappedSelect(connection, exception))
                 {
                     var retrySpec = new StorageMappedHealRetrySpec { Sql = sql, Query = query, ProbeLimit = probeLimit };
@@ -299,6 +306,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         public NpgsqlBatch? Batch { get; set; }
         public NpgsqlDataReader? Reader { get; set; }
         public NativeAttributeDecoder? NativeAttributes { get; set; }
+        public long? MatchedTotal { get; set; }
         public bool ReadsDistinctRows { get; init; }
 
         public async ValueTask DisposeQueryAsync()

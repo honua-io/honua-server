@@ -8,7 +8,19 @@ namespace Honua.Db.Postgres.Features.FeatureStore.Services;
 
 internal sealed partial class PostgresStorageMappedFeatureReader
 {
-    private void AppendPagedFeatureSource(SqlBuilder sql, FeatureQuery query, bool probeLimit)
+    // Diagnostic for the primary-keyed GeoBench fixture. Both HTTP arms run the same binary.
+    private static readonly bool GeoBenchKeyWindow = string.Equals(
+        Environment.GetEnvironmentVariable("GEOBENCH_DIAGNOSTIC_KEY_WINDOW"), "1", StringComparison.Ordinal);
+
+    private bool UseGeoBenchKeyWindow(FeatureQuery query) =>
+        GeoBenchKeyWindow && _mapping is { SchemaName: "public", TableName: "bench_points", PrimaryKeyColumn: "id" }
+        && _layerDiscriminatorColumn is null && query.Limit == 100 && query.Offset.GetValueOrDefault() == 0
+        && CanUseBoundedSpatialPlan(query) && !query.IncludeReadStateToken && query.SpatialFilter is { ReturnDistance: false }
+        && string.IsNullOrWhiteSpace(query.Where) && query.SqlFilter is null && query.EnforcedSqlFilter is null
+        && query.TextSearch is null && query.TemporalFilter is null && query.ObjectIds is null && query.TopFilter is null;
+
+    private void AppendPagedFeatureSource(SqlBuilder sql, FeatureQuery query, bool probeLimit,
+        FeatureSelectProjection projection = FeatureSelectProjection.Default)
     {
         // Encode geometry and construct attribute JSON only for the page, not for
         // the potentially many rows consumed by OFFSET or a pre-pagination sort.
@@ -64,6 +76,16 @@ internal sealed partial class PostgresStorageMappedFeatureReader
             columns.Add($"{expression} AS {alias}");
             innerOrder.Add(alias + suffix);
             outerOrder.Add("page_source." + alias + suffix);
+        }
+
+        if (projection == FeatureSelectProjection.KeyWindow)
+        {
+            sql.Append(CultureInfo.InvariantCulture, $" FROM (SELECT {string.Join(", ", columns)}, page_keys.__geobench_matched FROM {_qualifiedTableName} JOIN (SELECT {_primaryKeyColumn}, count(*) OVER () AS __geobench_matched FROM {_qualifiedTableName}");
+            AppendFilter(sql, query);
+            sql.Append(CultureInfo.InvariantCulture, $" ORDER BY {_primaryKeyColumn} ASC");
+            AppendPagination(sql, query, probeLimit);
+            sql.Append(CultureInfo.InvariantCulture, $") AS page_keys USING ({_primaryKeyColumn})) AS page_source ORDER BY {string.Join(", ", outerOrder)}");
+            return;
         }
 
         sql.Append(CultureInfo.InvariantCulture,

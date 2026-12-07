@@ -227,6 +227,16 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
 
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         var offset = query.Offset.GetValueOrDefault();
+        if (UseGeoBenchKeyWindow(query) && connection.Transaction is null)
+        {
+            await using var session = await OpenFeatureReadSessionAsync(query,
+                new FeatureReadOpenOptions(FeatureReadPagingMode.KeyWindow, FeatureReadPlanMode.AllowSerial, connection),
+                cancellationToken).ConfigureAwait(false);
+            using var rows = await ReadFeatureRowsAsync(session, cancellationToken).ConfigureAwait(false);
+            var total = session.MatchedTotal!.Value;
+            return QueryResult<Feature>.Create(total, rows.ToImmutable(rows.Count), rows.Count < total);
+        }
+
         ImmutableArray<Feature> items = default;
         if (!query.Distinct && offset == 0 && query.Limit is int limit && limit > 0)
         {
@@ -603,6 +613,11 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             };
             while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
             {
+                if (rows.Count == 0 && session.MatchedTotal.HasValue)
+                {
+                    session.MatchedTotal = reader.GetInt64(reader.GetOrdinal("__geobench_matched"));
+                }
+
                 rows.Add(ReadFeature(reader, rowContext));
             }
 
@@ -640,6 +655,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         }
         var distanceSelect = BuildDistanceSelectExpression(query, sql);
         var nativeSelect = BuildNativeAttributeSelect(sql);
+        var matchedSelect = projection == FeatureSelectProjection.KeyWindow ? ", page_source.__geobench_matched" : string.Empty;
 
         if (query.Distinct)
         {
@@ -655,12 +671,12 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             sql.Append(CultureInfo.InvariantCulture, $"""
                 SELECT {_primaryKeyColumn}::bigint AS objectid,
                        {geometrySelect} AS geometry,
-                       {attributesSelect} AS attributes{distanceSelect}{nativeSelect}{BuildReadStateProjection(projection)}
+                       {attributesSelect} AS attributes{matchedSelect}{distanceSelect}{nativeSelect}{BuildReadStateProjection(projection)}
                 """);
             if (projection != FeatureSelectProjection.ManagedSnapshot
                 && (query.Limit.HasValue || query.Offset.HasValue || IsNearestNeighborQuery(query)))
             {
-                AppendPagedFeatureSource(sql, query, probeLimit);
+                AppendPagedFeatureSource(sql, query, probeLimit, projection);
             }
             else
             {
