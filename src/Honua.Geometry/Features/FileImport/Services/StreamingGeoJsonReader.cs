@@ -383,7 +383,7 @@ internal sealed partial class StreamingGeoJsonReader
                         validation.FeatureCount++;
                         validation.HasNonObjectEntry |= feature.RootElement.ValueKind != JsonValueKind.Object;
                         if (validation.ErrorCount < MaxValidationIssues)
-                            validation.Add(ValidateFeature(feature.RootElement, validation.FeatureCount), MaxValidationIssues);
+                            validation.Add(ValidateFeature(feature.RootElement, validation.FeatureCount - 1), MaxValidationIssues);
                     }
                 }
             }
