@@ -27,7 +27,18 @@ internal sealed partial class PostgresRasterStore : ISingleRasterPointSampler
 
         await using var connection = await _connectionProvider.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var command = connection.CreateCommand();
-        command.CommandText = $"""
+        command.CommandText = SingleRasterPointSamplesSql;
+        AddParameter(command, "@layerId", layerId);
+        AddParameter(command, "@srid", points.Srid);
+        AddParameter(command, "@maxDimension", MaxDirectSampleDimension);
+        AddParameter(command, "@xs", points.X);
+        AddParameter(command, "@ys", points.Y);
+        return await ReadUnlessRasterStorageMissingAsync(connection,
+            () => ReadPointSamplesAsync(command, points.X.Length, cancellationToken), cancellationToken).ConfigureAwait(false);
+    }
+
+    private string SingleRasterPointSamplesSql
+        => $"""
             WITH layer_ids AS (
                 SELECT id FROM {_rasterDataTable} WHERE layer_id = @layerId LIMIT 2
             ), native_raster AS MATERIALIZED (
@@ -46,14 +57,6 @@ internal sealed partial class PostgresRasterStore : ISingleRasterPointSampler
             CROSS JOIN unnest(@xs, @ys) WITH ORDINALITY AS p(x, y, ordinal)
             CROSS JOIN LATERAL (SELECT ST_SetSRID(ST_MakePoint(p.x, p.y), @srid) AS geom) point
             """;
-        AddParameter(command, "@layerId", layerId);
-        AddParameter(command, "@srid", points.Srid);
-        AddParameter(command, "@maxDimension", MaxDirectSampleDimension);
-        AddParameter(command, "@xs", points.X);
-        AddParameter(command, "@ys", points.Y);
-        return await ReadUnlessRasterStorageMissingAsync(connection,
-            () => ReadPointSamplesAsync(command, points.X.Length, cancellationToken), cancellationToken).ConfigureAwait(false);
-    }
 
     private static async Task<RasterPointSamples?> ReadPointSamplesAsync(
         DbCommand command, int count, CancellationToken cancellationToken)

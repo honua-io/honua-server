@@ -362,13 +362,20 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
 
         var effectiveQuery = await ApplyReadSecurityAsync(
             query ?? new FeatureQuery(), cancellationToken).ConfigureAwait(false);
-        var result = await ReadSpatialEstimatesAsync(effectiveQuery, includeCount: false, cancellationToken).ConfigureAwait(false);
+        var result = await ReadSpatialEstimatesAsync(effectiveQuery, SpatialEstimate.Extent, cancellationToken).ConfigureAwait(false);
         return result.Extent;
     }
 
-    private async Task<EstimateResult> ReadSpatialEstimatesAsync(
-        FeatureQuery query, bool includeCount, CancellationToken cancellationToken)
+    private enum SpatialEstimate
     {
+        Extent,
+        CountAndExtent,
+    }
+
+    private async Task<EstimateResult> ReadSpatialEstimatesAsync(
+        FeatureQuery query, SpatialEstimate estimate, CancellationToken cancellationToken)
+    {
+        var includeCount = estimate == SpatialEstimate.CountAndExtent;
         var geometryExpression = BuildGeometryExpression(query);
         var sql = new SqlBuilder();
         sql.Append(CultureInfo.InvariantCulture, $"""
@@ -465,7 +472,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             };
         }
 
-        return await ReadSpatialEstimatesAsync(query, includeCount: true, cancellationToken).ConfigureAwait(false);
+        return await ReadSpatialEstimatesAsync(query, SpatialEstimate.CountAndExtent, cancellationToken).ConfigureAwait(false);
     }
 
     public Task<QueryResult<Feature>> QueryTopFeaturesAsync(

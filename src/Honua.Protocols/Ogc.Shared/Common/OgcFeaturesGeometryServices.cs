@@ -329,34 +329,39 @@ internal sealed partial class OgcFeaturesGeometryServices
         AxisOrder axisOrder,
         int precision)
     {
-        var ordinates = positionElement.EnumerateArray();
         writer.WriteStartArray();
-        if (axisOrder == AxisOrder.NorthEast && ReadNextOrdinate(ref ordinates, precision) is double first)
+        // A north-east position holds its first ordinate back until the second is written.
+        var holdNext = axisOrder == AxisOrder.NorthEast;
+        double? held = null;
+        foreach (var ordinate in positionElement.EnumerateArray())
         {
-            if (ReadNextOrdinate(ref ordinates, precision) is double second)
+            if (ordinate.ValueKind != JsonValueKind.Number)
             {
-                writer.WriteNumberValue(second);
+                continue;
             }
-            writer.WriteNumberValue(first);
-        }
 
-        while (ReadNextOrdinate(ref ordinates, precision) is double value)
-        {
+            var value = Math.Round(ordinate.GetDouble(), precision, MidpointRounding.AwayFromZero);
+            if (holdNext)
+            {
+                held = value;
+                holdNext = false;
+                continue;
+            }
+
             writer.WriteNumberValue(value);
-        }
-        writer.WriteEndArray();
-    }
-
-    private static double? ReadNextOrdinate(ref JsonElement.ArrayEnumerator ordinates, int precision)
-    {
-        while (ordinates.MoveNext())
-        {
-            if (ordinates.Current.ValueKind == JsonValueKind.Number)
+            if (held is double first)
             {
-                return Math.Round(ordinates.Current.GetDouble(), precision, MidpointRounding.AwayFromZero);
+                writer.WriteNumberValue(first);
+                held = null;
             }
         }
-        return null;
+
+        if (held is double only)
+        {
+            writer.WriteNumberValue(only);
+        }
+
+        writer.WriteEndArray();
     }
 
     private SimpleGeoJsonGeometry ConvertGeometryToSimpleGeometry(Geometry geometry, AxisOrder axisOrder)

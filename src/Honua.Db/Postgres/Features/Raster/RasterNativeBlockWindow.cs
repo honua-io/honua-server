@@ -8,12 +8,28 @@ using NetTopologySuite.IO;
 
 namespace Honua.Db.Postgres.Features.Raster;
 
-internal readonly record struct NativeBlockWindow(double West, double South, double East, double North, int Columns, int Rows, int Srid)
+internal readonly record struct NativeBlockWindow
 {
+    public required double West { get; init; }
+
+    public required double South { get; init; }
+
+    public required double East { get; init; }
+
+    public required double North { get; init; }
+
+    public required int Columns { get; init; }
+
+    public required int Rows { get; init; }
+
+    public required int Srid { get; init; }
+
     public double CellWidth => (East - West) / Columns;
 
     public double CellHeight => (North - South) / Rows;
 }
+
+internal readonly record struct NativeBlockExport(int LayerId, long RasterId, NativeBlockWindow Window);
 
 // Serves a nearest-neighbour framed TIFF by sampling stored native blocks in process, so PostGIS
 // neither unions, clips, warps nor encodes them. Every decline returns null and the caller runs
@@ -80,9 +96,21 @@ internal sealed class RasterNativeBlockWindow
         {
             var clip = new WKBReader().Read(query.ClipRegion!.Value.Geometry);
             var box = clip.EnvelopeInternal;
-            return clip.IsRectangle && box.Width > 0 && box.Height > 0
-                ? new NativeBlockWindow(box.MinX, box.MinY, box.MaxX, box.MaxY, columns, rows, query.ClipRegion.Value.Srid!.Value)
-                : null;
+            if (!clip.IsRectangle || box.Width <= 0 || box.Height <= 0)
+            {
+                return null;
+            }
+
+            return new NativeBlockWindow
+            {
+                West = box.MinX,
+                South = box.MinY,
+                East = box.MaxX,
+                North = box.MaxY,
+                Columns = columns,
+                Rows = rows,
+                Srid = query.ClipRegion.Value.Srid!.Value,
+            };
         }
         catch (Exception ex) when (ex is ParseException or ArgumentException or InvalidOperationException or IOException)
         {
@@ -91,12 +119,13 @@ internal sealed class RasterNativeBlockWindow
     }
 
     public async Task<RasterResult?> TryExportAsync(
-        DbConnection connection, (int LayerId, long RasterId) raster, NativeBlockWindow window, CancellationToken cancellationToken)
+        DbConnection connection, NativeBlockExport export, CancellationToken cancellationToken)
     {
+        var window = export.Window;
         await using var command = connection.CreateCommand();
         command.CommandText = _sql;
-        command.AddParameter("@layerId", raster.LayerId);
-        command.AddParameter("@rasterId", raster.RasterId);
+        command.AddParameter("@layerId", export.LayerId);
+        command.AddParameter("@rasterId", export.RasterId);
         command.AddParameter("@srid", window.Srid);
         command.AddParameter("@west", window.West);
         command.AddParameter("@south", window.South);

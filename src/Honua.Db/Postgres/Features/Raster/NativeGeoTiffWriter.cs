@@ -6,9 +6,23 @@ using System.Text;
 
 namespace Honua.Db.Postgres.Features.Raster;
 
-internal readonly record struct NativeTiffGrid(double West, double North, double CellWidth, double CellHeight);
+internal readonly record struct NativeTiffGrid
+{
+    public required double West { get; init; }
 
-internal readonly record struct NativeTiffCrs(ushort EpsgCode, bool Projected);
+    public required double North { get; init; }
+
+    public required double CellWidth { get; init; }
+
+    public required double CellHeight { get; init; }
+}
+
+internal readonly record struct NativeTiffCrs
+{
+    public required ushort EpsgCode { get; init; }
+
+    public required bool IsProjected { get; init; }
+}
 
 internal sealed class NativeTiffImage
 {
@@ -42,7 +56,10 @@ internal static class NativeGeoTiffWriter
     private const ushort Double = 12;
     private const ushort StripOffsetsTag = 273;
 
-    private readonly record struct Entry(ushort Tag, ushort Type, int Count, byte[] Value);
+    private readonly record struct Entry(ushort Tag, ushort Type, byte[] Value)
+    {
+        public int Count => Value.Length / ValueBytes(Type);
+    }
 
     internal static byte[] Write(NativeTiffImage image)
     {
@@ -102,9 +119,9 @@ internal static class NativeGeoTiffWriter
         return Shorts(
             34735,
             1, 1, 0, 3,
-            modelType, 0, 1, crs.Projected ? projectedModel : geographicModel,
+            modelType, 0, 1, crs.IsProjected ? projectedModel : geographicModel,
             rasterType, 0, 1, pixelIsArea,
-            crs.Projected ? projectedType : geographicType, 0, 1, crs.EpsgCode);
+            crs.IsProjected ? projectedType : geographicType, 0, 1, crs.EpsgCode);
     }
 
     private static void WriteDirectory(byte[] file, List<Entry> entries, int directoryEnd)
@@ -137,6 +154,14 @@ internal static class NativeGeoTiffWriter
         }
     }
 
+    private static int ValueBytes(ushort type) => type switch
+    {
+        Short => sizeof(ushort),
+        Long => sizeof(uint),
+        Double => sizeof(double),
+        _ => sizeof(byte),
+    };
+
     // TIFF values start on a word boundary.
     private static int ExternalBytes(byte[] value)
         => value.Length <= InlineValueBytes ? 0 : value.Length + (value.Length & 1);
@@ -149,7 +174,7 @@ internal static class NativeGeoTiffWriter
             BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(index * sizeof(ushort)), values[index]);
         }
 
-        return new Entry(tag, Short, values.Length, bytes);
+        return new Entry(tag, Short, bytes);
     }
 
     private static Entry Longs(ushort tag, params uint[] values)
@@ -160,7 +185,7 @@ internal static class NativeGeoTiffWriter
             BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(index * sizeof(uint)), values[index]);
         }
 
-        return new Entry(tag, Long, values.Length, bytes);
+        return new Entry(tag, Long, bytes);
     }
 
     private static Entry Doubles(ushort tag, params double[] values)
@@ -171,13 +196,13 @@ internal static class NativeGeoTiffWriter
             BinaryPrimitives.WriteDoubleLittleEndian(bytes.AsSpan(index * sizeof(double)), values[index]);
         }
 
-        return new Entry(tag, Double, values.Length, bytes);
+        return new Entry(tag, Double, bytes);
     }
 
     private static Entry Text(ushort tag, string value)
     {
         var bytes = new byte[Encoding.ASCII.GetByteCount(value) + 1];
         Encoding.ASCII.GetBytes(value, bytes);
-        return new Entry(tag, Ascii, bytes.Length, bytes);
+        return new Entry(tag, Ascii, bytes);
     }
 }

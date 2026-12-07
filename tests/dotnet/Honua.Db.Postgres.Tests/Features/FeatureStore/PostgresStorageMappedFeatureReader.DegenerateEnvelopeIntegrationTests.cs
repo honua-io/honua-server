@@ -49,11 +49,18 @@ public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsInte
         await AssertEnvelopeSelectsAsync(reader, HonoluluPoint, [1]);
     }
 
-    [IntegrationTheory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task ReadFeatures_AttributeOnlySpatialPage_PreservesAttributesAndDistance(bool streaming)
+    public enum NativeRead
     {
+        Buffered,
+        Streaming,
+    }
+
+    [IntegrationTheory]
+    [InlineData(NativeRead.Buffered)]
+    [InlineData(NativeRead.Streaming)]
+    public async Task ReadFeatures_AttributeOnlySpatialPage_PreservesAttributesAndDistance(NativeRead read)
+    {
+        var streaming = read == NativeRead.Streaming;
         var reader = CreateReader();
         var query = new FeatureQuery
         {

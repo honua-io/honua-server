@@ -67,16 +67,16 @@ public sealed class PostgresRasterStoreCrudTests(PostgresFixture fixture)
             await CreateRasterSchemaAsync(schema);
             var store = CreateStore(schema);
             var id = await InsertRasterAsync(schema, "selection");
-            await VerifyNoDataAsync(true);
+            (await ReadRowsAsync()).Should().OnlyContain(row => row.HasUniformNoDataValue);
 
             await using var connection = await fixture.GetConnectionAsync(schema);
             await using var command = connection.CreateCommand();
             command.CommandText = "UPDATE raster_data SET raster = ST_AddBand(raster, '8BUI'::text, 7, 255) WHERE id = @id";
             command.Parameters.AddWithValue("id", id);
             await command.ExecuteNonQueryAsync();
-            await VerifyNoDataAsync(false);
+            (await ReadRowsAsync()).Should().OnlyContain(row => !row.HasUniformNoDataValue);
 
-            async Task VerifyNoDataAsync(bool uniform)
+            async Task<RasterInfo[]> ReadRowsAsync()
             {
                 RasterInfo[] rows =
                 [
@@ -89,8 +89,8 @@ public sealed class PostgresRasterStoreCrudTests(PostgresFixture fixture)
                 {
                     row.Id.Should().Be(id);
                     row.NoDataValue.Should().BeNull();
-                    row.HasUniformNoDataValue.Should().Be(uniform);
                 });
+                return rows;
             }
         }
         finally
@@ -185,18 +185,7 @@ public sealed class PostgresRasterStoreCrudTests(PostgresFixture fixture)
                 () => store.QueryRastersAsync(LayerId, new RasterSelectionQuery { TimeStart = DateTimeOffset.UnixEpoch }),
                 () => store.QueryCatalogAsync(LayerId, new RasterCatalogQuery()),
                 () => store.GetRasterLayerIdAsync(1),
-                () => store.ExportEmptyExtentAsync(LayerId, new RasterQuery
-                {
-                    OutputFormat = RasterFormat.PNG,
-                    OutputWidth = 1,
-                    OutputHeight = 1,
-                    CoverClipExtent = true,
-                    ClipRegion = new RasterClipRegion
-                    {
-                        Geometry = new WKBWriter().Write(new GeometryFactory().ToGeometry(new Envelope(0, 1, 0, 1))),
-                        Srid = 3857,
-                    },
-                }),
+                () => store.ExportEmptyExtentAsync(LayerId, OnePixelFramedPng()),
             ];
             foreach (var act in lookups)
             {
@@ -209,6 +198,20 @@ public sealed class PostgresRasterStoreCrudTests(PostgresFixture fixture)
             await fixture.DropSchemaAsync(schemaName);
         }
     }
+
+    private static RasterQuery OnePixelFramedPng()
+        => new()
+        {
+            OutputFormat = RasterFormat.PNG,
+            OutputWidth = 1,
+            OutputHeight = 1,
+            CoverClipExtent = true,
+            ClipRegion = new RasterClipRegion
+            {
+                Geometry = new WKBWriter().Write(new GeometryFactory().ToGeometry(new Envelope(0, 1, 0, 1))),
+                Srid = 3857,
+            },
+        };
 
     [IntegrationTest]
     public async Task DeleteRasterAsync_RemovesRowAndReturnsTrue()

@@ -39,7 +39,7 @@ internal sealed class RasterBlockCanvas
     {
         _window = window;
         _source = (reader.GetDouble(0), reader.GetDouble(1), reader.GetDouble(2), -reader.GetDouble(3));
-        _crs = new NativeTiffCrs((ushort)reader.GetInt32(4), reader.GetBoolean(5));
+        _crs = new NativeTiffCrs { EpsgCode = (ushort)reader.GetInt32(4), IsProjected = reader.GetBoolean(5) };
         (_sourceColumns, _sourceRows) = cells;
         _contiguousColumns = _sourceColumns[^1] - _sourceColumns[0] == _sourceColumns.Length - 1;
     }
@@ -66,13 +66,20 @@ internal sealed class RasterBlockCanvas
         if (!block.IsSingleNorthUpBand || sampleBytes == 0 || (flags & (OutDbFlag | HasNoDataFlag)) != HasNoDataFlag
             || wkb.Length != HeaderBytes + 1 + sampleBytes + (long)block.Width * block.Height * sampleBytes
             || !Matches(block.CellWidth, _source.CellWidth) || !Matches(block.CellHeight, _source.CellHeight)
-            || !TryRound((block.West - _source.West) / _source.CellWidth, out var column)
-            || !TryRound((_source.North - block.North) / _source.CellHeight, out var row))
+            || RoundToCell((block.West - _source.West) / _source.CellWidth) is not { } column
+            || RoundToCell((_source.North - block.North) / _source.CellHeight) is not { } row)
         {
             return false;
         }
 
-        var noData = ReadSample(wkb.Slice(HeaderBytes + 1, sampleBytes), flags & SampleTypeMask, block.LittleEndian);
+        Span<byte> noDataSample = stackalloc byte[sampleBytes];
+        wkb.Slice(HeaderBytes + 1, sampleBytes).CopyTo(noDataSample);
+        if (!block.LittleEndian)
+        {
+            noDataSample.Reverse();
+        }
+
+        var noData = ReadLittleEndianSample(noDataSample, flags & SampleTypeMask);
         if (Math.Abs(noData - declaredNoData) > BlockGridTolerance || !TryAdoptLayout(flags & SampleTypeMask, sampleBytes, noData))
         {
             return false;
@@ -100,7 +107,13 @@ internal sealed class RasterBlockCanvas
             SampleBytes = _sampleBytes,
             Signed = _sampleType is 3 or 5 or 7,
             LittleEndianPixels = _pixels,
-            Grid = new NativeTiffGrid(_window.West, _window.North, _window.CellWidth, _window.CellHeight),
+            Grid = new NativeTiffGrid
+            {
+                West = _window.West,
+                North = _window.North,
+                CellWidth = _window.CellWidth,
+                CellHeight = _window.CellHeight,
+            },
             Crs = _crs,
             NoData = _noData.ToString(CultureInfo.InvariantCulture),
         });
@@ -112,12 +125,19 @@ internal sealed class RasterBlockCanvas
             Height = _window.Rows,
             Srid = _window.Srid,
             BandCount = 1,
-            Extent = new RasterExtent
-            {
-                XMin = _window.West, YMin = _window.South, XMax = _window.East, YMax = _window.North, Srid = _window.Srid,
-            },
+            Extent = WindowExtent(),
         };
     }
+
+    private RasterExtent WindowExtent()
+        => new()
+        {
+            XMin = _window.West,
+            YMin = _window.South,
+            XMax = _window.East,
+            YMax = _window.North,
+            Srid = _window.Srid,
+        };
 
     // Source cell index under each output cell centre, or null when a centre lies on a cell edge.
     private static int[]? TryMapCells(double first, double step, int count)
@@ -174,6 +194,12 @@ internal sealed class RasterBlockCanvas
         }
 
         var pixels = _pixels!;
+        var blockColumns = new int[endColumn - firstColumn];
+        for (var index = 0; index < blockColumns.Length; index++)
+        {
+            blockColumns[index] = _sourceColumns[firstColumn + index] - (int)origin.Column;
+        }
+
         var rowBytes = _window.Columns * _sampleBytes;
         var segment = (endColumn - firstColumn) * _sampleBytes;
         for (var row = firstRow; row < endRow; row++)
@@ -186,7 +212,7 @@ internal sealed class RasterBlockCanvas
             }
 
             var source = samples.Slice((int)(_sourceRows[row] - origin.Row) * block.Width * _sampleBytes, block.Width * _sampleBytes);
-            FillRow(source, target, _sourceColumns.AsSpan(firstColumn, endColumn - firstColumn), (int)origin.Column);
+            FillRow(source, target, blockColumns);
             if (!block.LittleEndian && _sampleBytes > 1)
             {
                 for (var sample = 0; sample < segment; sample += _sampleBytes)
@@ -197,31 +223,31 @@ internal sealed class RasterBlockCanvas
         }
     }
 
-    private void FillRow(ReadOnlySpan<byte> source, Span<byte> target, ReadOnlySpan<int> columns, int origin)
+    private void FillRow(ReadOnlySpan<byte> source, Span<byte> target, ReadOnlySpan<int> columns)
     {
         if (_contiguousColumns)
         {
-            source.Slice((columns[0] - origin) * _sampleBytes, target.Length).CopyTo(target);
+            source.Slice(columns[0] * _sampleBytes, target.Length).CopyTo(target);
         }
         else if (_sampleBytes == sizeof(ushort))
         {
-            Gather(MemoryMarshal.Cast<byte, ushort>(source), MemoryMarshal.Cast<byte, ushort>(target), columns, origin);
+            Gather(MemoryMarshal.Cast<byte, ushort>(source), MemoryMarshal.Cast<byte, ushort>(target), columns);
         }
         else if (_sampleBytes == sizeof(uint))
         {
-            Gather(MemoryMarshal.Cast<byte, uint>(source), MemoryMarshal.Cast<byte, uint>(target), columns, origin);
+            Gather(MemoryMarshal.Cast<byte, uint>(source), MemoryMarshal.Cast<byte, uint>(target), columns);
         }
         else
         {
-            Gather(source, target, columns, origin);
+            Gather(source, target, columns);
         }
     }
 
-    private static void Gather<T>(ReadOnlySpan<T> source, Span<T> target, ReadOnlySpan<int> columns, int origin)
+    private static void Gather<T>(ReadOnlySpan<T> source, Span<T> target, ReadOnlySpan<int> columns)
     {
         for (var index = 0; index < target.Length; index++)
         {
-            target[index] = source[columns[index] - origin];
+            target[index] = source[columns[index]];
         }
     }
 
@@ -252,16 +278,16 @@ internal sealed class RasterBlockCanvas
     private static bool Matches(double actual, double expected)
         => Math.Abs(actual - expected) <= CellSizeTolerance * expected;
 
-    private static bool TryRound(double value, out long rounded)
+    // The whole cell index a block origin sits on, or null when it is off the stored grid.
+    private static long? RoundToCell(double value)
     {
-        rounded = 0;
         if (!double.IsFinite(value) || Math.Abs(value) > MaximumCellIndex)
         {
-            return false;
+            return null;
         }
 
-        rounded = (long)Math.Round(value);
-        return Math.Abs(value - rounded) <= BlockGridTolerance;
+        var rounded = (long)Math.Round(value);
+        return Math.Abs(value - rounded) <= BlockGridTolerance ? rounded : null;
     }
 
     private static int SampleBytes(int sampleType) => sampleType switch
@@ -272,33 +298,31 @@ internal sealed class RasterBlockCanvas
         _ => 0,
     };
 
-    private static long ReadSample(ReadOnlySpan<byte> sample, int sampleType, bool littleEndian) => sampleType switch
+    private static long ReadLittleEndianSample(ReadOnlySpan<byte> sample, int sampleType) => sampleType switch
     {
         3 => (sbyte)sample[0],
         4 => sample[0],
-        5 => littleEndian ? BinaryPrimitives.ReadInt16LittleEndian(sample) : BinaryPrimitives.ReadInt16BigEndian(sample),
-        6 => littleEndian ? BinaryPrimitives.ReadUInt16LittleEndian(sample) : BinaryPrimitives.ReadUInt16BigEndian(sample),
-        7 => littleEndian ? BinaryPrimitives.ReadInt32LittleEndian(sample) : BinaryPrimitives.ReadInt32BigEndian(sample),
-        _ => littleEndian ? BinaryPrimitives.ReadUInt32LittleEndian(sample) : BinaryPrimitives.ReadUInt32BigEndian(sample),
+        5 => BinaryPrimitives.ReadInt16LittleEndian(sample),
+        6 => BinaryPrimitives.ReadUInt16LittleEndian(sample),
+        7 => BinaryPrimitives.ReadInt32LittleEndian(sample),
+        _ => BinaryPrimitives.ReadUInt32LittleEndian(sample),
     };
 
     private readonly ref struct BlockHeader
     {
         public BlockHeader(ReadOnlySpan<byte> wkb)
         {
-            var little = wkb[0] == 1;
-            var version = ReadUInt16(wkb[1..], little);
-            var bands = ReadUInt16(wkb[3..], little);
-            var skewed = Math.Abs(ReadDouble(wkb[37..], little)) > 0 || Math.Abs(ReadDouble(wkb[45..], little)) > 0;
-            LittleEndian = little;
-            CellWidth = ReadDouble(wkb[5..], little);
-            CellHeight = -ReadDouble(wkb[13..], little);
-            West = ReadDouble(wkb[21..], little);
-            North = ReadDouble(wkb[29..], little);
-            Width = ReadUInt16(wkb[57..], little);
-            Height = ReadUInt16(wkb[59..], little);
-            var northUp = ReadDouble(wkb[5..], little) > 0 && ReadDouble(wkb[13..], little) < 0;
-            IsSingleNorthUpBand = version == 0 && bands == 1 && !skewed && northUp;
+            var fields = new WkbFields(wkb);
+            var skewed = Math.Abs(fields.Double(37)) > 0 || Math.Abs(fields.Double(45)) > 0;
+            var northUp = fields.Double(5) > 0 && fields.Double(13) < 0;
+            LittleEndian = fields.LittleEndian;
+            CellWidth = fields.Double(5);
+            CellHeight = -fields.Double(13);
+            West = fields.Double(21);
+            North = fields.Double(29);
+            Width = fields.UInt16(57);
+            Height = fields.UInt16(59);
+            IsSingleNorthUpBand = fields.UInt16(1) == 0 && fields.UInt16(3) == 1 && !skewed && northUp;
         }
 
         public bool LittleEndian { get; }
@@ -316,11 +340,27 @@ internal sealed class RasterBlockCanvas
         public int Height { get; }
 
         public bool IsSingleNorthUpBand { get; }
+    }
 
-        private static ushort ReadUInt16(ReadOnlySpan<byte> data, bool little)
-            => little ? BinaryPrimitives.ReadUInt16LittleEndian(data) : BinaryPrimitives.ReadUInt16BigEndian(data);
+    // Reads raster WKB header fields in the byte order the first byte declares.
+    private readonly ref struct WkbFields
+    {
+        private readonly ReadOnlySpan<byte> _wkb;
 
-        private static double ReadDouble(ReadOnlySpan<byte> data, bool little)
-            => little ? BinaryPrimitives.ReadDoubleLittleEndian(data) : BinaryPrimitives.ReadDoubleBigEndian(data);
+        public WkbFields(ReadOnlySpan<byte> wkb)
+        {
+            _wkb = wkb;
+            LittleEndian = wkb[0] == 1;
+        }
+
+        public bool LittleEndian { get; }
+
+        public ushort UInt16(int offset) => LittleEndian
+            ? BinaryPrimitives.ReadUInt16LittleEndian(_wkb[offset..])
+            : BinaryPrimitives.ReadUInt16BigEndian(_wkb[offset..]);
+
+        public double Double(int offset) => LittleEndian
+            ? BinaryPrimitives.ReadDoubleLittleEndian(_wkb[offset..])
+            : BinaryPrimitives.ReadDoubleBigEndian(_wkb[offset..]);
     }
 }

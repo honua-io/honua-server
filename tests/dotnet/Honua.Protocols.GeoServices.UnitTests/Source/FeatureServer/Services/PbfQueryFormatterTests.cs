@@ -264,12 +264,14 @@ public sealed partial class PbfQueryFormatterTests
     // ── Geometry encoding ──────────────────────────────────────
 
     [Theory]
-    [InlineData(false, false)]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    [InlineData(true, true)]
-    public void FormatAsPbf_XyPointMatchesGeneralEncoderAfterPrecisionAndQuantization(bool returnZ, bool returnM)
+    [InlineData("")]
+    [InlineData("Z")]
+    [InlineData("M")]
+    [InlineData("ZM")]
+    public void FormatAsPbf_XyPointMatchesGeneralEncoderAfterPrecisionAndQuantization(string optionalOrdinates)
     {
+        var returnZ = optionalOrdinates.Contains('Z', StringComparison.Ordinal);
+        var returnM = optionalOrdinates.Contains('M', StringComparison.Ordinal);
         var layer = CreatePointLayer();
         var point = new Point(-1.125, 2.375);
         var transform = new QuantizationTransform(QuantizationTransform.UpperLeft, 0.01, 0.01, -2, 4);
