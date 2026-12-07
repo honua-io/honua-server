@@ -235,26 +235,27 @@ internal static class MvtTileBudgetFitter
                 }
 
                 tile?.Dispose();
-                step = advanceStep(step)
-                    ?? throw (refusal ?? new TileSizeLimitExceededException(-1, read.MaxTileSize));
+                step = advanceStep(step) ?? throw (refusal ?? new TileSizeLimitExceededException(-1, read.MaxTileSize));
             }
             catch (TileSizeLimitExceededException ex)
             {
-                if (step.Index == 1
-                    && read.HasPointTypmod is { } hasPointTypmod
-                    && await hasPointTypmod(cancellationToken).ConfigureAwait(false))
-                {
-                    advanceStep = static current => current.NextPointStep();
-                }
-
+                advanceStep = await ResolveStepAdvancerAsync(step, read.HasPointTypmod, cancellationToken).ConfigureAwait(false)
+                    ?? advanceStep;
                 if (advanceStep(step) is not { } nextStep)
                 {
                     throw;
                 }
-
                 refusal = ex;
                 step = nextStep;
             }
         }
     }
+
+    private static async Task<Func<MvtTileBudgetStep, MvtTileBudgetStep?>?> ResolveStepAdvancerAsync(
+        MvtTileBudgetStep step,
+        Func<CancellationToken, Task<bool>>? hasPointTypmod,
+        CancellationToken cancellationToken)
+        => step.Index == 1 && hasPointTypmod is not null && await hasPointTypmod(cancellationToken).ConfigureAwait(false)
+            ? static current => current.NextPointStep()
+            : null;
 }
