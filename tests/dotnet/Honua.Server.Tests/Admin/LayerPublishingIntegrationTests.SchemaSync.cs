@@ -57,10 +57,12 @@ public sealed partial class LayerPublishingIntegrationTests
             Names(data.GetProperty("unpublishedSourceColumns")).Should().Equal("residents");
         }
 
-        using var refused = await _client.PostAsync(syncPath, JsonBody("""{"addFields":["population"]}"""));
+        using var refusedBody = JsonBody("""{"addFields":["population"]}""");
+        using var refused = await _client.PostAsync(syncPath, refusedBody);
         refused.StatusCode.Should().Be(HttpStatusCode.BadRequest, await refused.Content.ReadAsStringAsync());
 
-        using var add = await _client.PostAsync(syncPath, JsonBody("""{"addFields":["residents"]}"""));
+        using var addRequestBody = JsonBody("""{"addFields":["residents"]}""");
+        using var add = await _client.PostAsync(syncPath, addRequestBody);
 
         var addBody = await add.Content.ReadAsStringAsync();
         add.StatusCode.Should().Be(HttpStatusCode.OK, addBody);

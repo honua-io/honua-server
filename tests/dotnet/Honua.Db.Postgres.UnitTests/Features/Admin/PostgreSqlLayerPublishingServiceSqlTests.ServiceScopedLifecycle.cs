@@ -191,5 +191,6 @@ public sealed partial class PostgreSqlLayerPublishingServiceSqlTests
 
     private static MetadataV2Layer CreateSharedLayerPublication(string serviceName)
         => CreatePublication("pub-" + serviceName, "service-" + serviceName, "resource-shared", "binding-shared",
-            SharedStorageLayerId, MetadataV2LayerType.EsriFeatureLayer) with { Status = _activeReady };
+            SharedStorageLayerId, MetadataV2LayerType.EsriFeatureLayer) with
+        { Status = _activeReady };
 }
