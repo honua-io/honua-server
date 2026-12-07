@@ -50,10 +50,12 @@ def evaluate(condition, event, context=None):
     context = context or {}
     expression = condition.removeprefix("${{").removesuffix("}}").strip()
     expression = expression.replace("needs.runner-select", 'needs["runner-select"]')
+    expression = re.sub(r"\.\*\.([A-Za-z_][A-Za-z0-9_]*)", r"?.map(item => item.\1)", expression)
     for step_id in ("docs-only", "generated-only"):
         expression = expression.replace(f"steps.{step_id}", f'steps["{step_id}"]')
     probe = r"""const {expression, github, needs, cancelled, env, steps, matrix} = JSON.parse(require('fs').readFileSync(0, 'utf8'));
-process.stdout.write(JSON.stringify(new Function('github', 'needs', 'always', 'cancelled', 'inputs', 'vars', 'fromJSON', 'env', 'steps', 'matrix', 'format', `return (${expression});`)(github, needs, () => true, () => cancelled, {server_image: '', existing_image: ''}, {GP_CANARY_URL: ''}, JSON.parse, env, steps, matrix, (template, ...args) => template.replace(/\{(\d+)\}/g, (_, index) => args[Number(index)]))));
+const contains = (haystack, needle) => Array.isArray(haystack) ? haystack.includes(needle) : String(haystack ?? '').toLowerCase().includes(String(needle ?? '').toLowerCase());
+process.stdout.write(JSON.stringify(new Function('github', 'needs', 'always', 'cancelled', 'inputs', 'vars', 'fromJSON', 'env', 'steps', 'matrix', 'format', 'contains', `return (${expression});`)(github, needs, () => true, () => cancelled, {server_image: '', existing_image: ''}, {GP_CANARY_URL: ''}, JSON.parse, env, steps, matrix, (template, ...args) => template.replace(/\{(\d+)\}/g, (_, index) => args[Number(index)]), contains)));
 """
     result = subprocess.run(["node", "-e", probe], input=json.dumps({
         "expression": expression, "github": event, "needs": context.get("needs", {}),

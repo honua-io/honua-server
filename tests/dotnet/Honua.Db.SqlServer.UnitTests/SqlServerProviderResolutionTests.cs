@@ -14,11 +14,12 @@ using Honua.Db.SqlServer.Features.FeatureStore.Services;
 using Honua.Tests.ProviderUnitSupport;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using NSubstitute;
 
 namespace Honua.Db.SqlServer.Tests;
 
 [global::Xunit.Trait("Tier", "Fast")]
-public class SqlServerProviderResolutionTests
+public sealed class SqlServerProviderResolutionTests
 {
     private const int LayerId = 1;
 
@@ -158,6 +159,83 @@ public class SqlServerProviderResolutionTests
     }
 
     [Fact]
+    public async Task EditEnabledAwsRead_RequiresThePrivateSecretResolver()
+    {
+        var binding = new DataConnection
+        {
+            ConnectionId = Guid.NewGuid(),
+            Provider = DataProviderNames.SqlServer,
+            SecretType = "aws",
+            Name = "rds",
+            Host = "db.example",
+            Port = 1433,
+            DatabaseName = "spatial",
+            Username = "reader"
+        };
+        var resolver = Substitute.For<ISecureConnectionResolver>();
+        var failure = new InvalidOperationException("Private endpoint unavailable.");
+        resolver.ResolvePrivateSqlServerSecretAsync(binding, CancellationToken.None).Returns(Task.FromException<string>(failure));
+        var factory = new SqlServerConnectionFactory(Options.Create(new SqlServerOptions { EnableTransactionalEditing = true }), resolver);
+
+        var actual = await Assert.ThrowsAsync<InvalidOperationException>(() => factory.OpenAsync(binding, CancellationToken.None));
+
+        Assert.Same(failure, actual);
+        await resolver.DidNotReceive().ResolveConnectionStringAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public void CreateWriterForBinding_WithoutPrivateSecretsEndpoint_ReturnsNull()
+    {
+        var dataAccess = new SqlServerFeatureDataAccess(
+            new ThrowingConnectionFactory(),
+            Options.Create(new SqlServerOptions { EnableTransactionalEditing = true }),
+            NullLogger<SqlServerFeatureDataAccess>.Instance)
+        {
+            HasPrivateSecretsEndpoint = () => false
+        };
+        var provider = new SqlServerFeatureStore(dataAccess, null, new LayerReadSecurityResolver(null, null, null, null));
+        var connection = new DataConnection
+        {
+            ConnectionId = Guid.NewGuid(),
+            Provider = DataProviderNames.SqlServer,
+            IsActive = true,
+            SecretType = "aws",
+            SecretRef = "aws:secretsmanager:test"
+        };
+
+        var writer = provider.CreateWriterForBinding(CreateBinding(provider, connection));
+
+        Assert.Null(writer);
+    }
+
+    [Fact]
+    public void CreateWriterForBinding_WithPrivateSecretsEndpoint_ReturnsNonOutboxWriter()
+    {
+        var dataAccess = new SqlServerFeatureDataAccess(
+            new ThrowingConnectionFactory(),
+            Options.Create(new SqlServerOptions { EnableTransactionalEditing = true }),
+            NullLogger<SqlServerFeatureDataAccess>.Instance)
+        {
+            HasPrivateSecretsEndpoint = () => true
+        };
+        var provider = new SqlServerFeatureStore(dataAccess, null, new LayerReadSecurityResolver(null, null, null, null));
+        var connection = new DataConnection
+        {
+            ConnectionId = Guid.NewGuid(),
+            Provider = DataProviderNames.SqlServer,
+            IsActive = true,
+            SecretType = "aws",
+            SecretRef = "aws:secretsmanager:test"
+        };
+
+        var writer = provider.CreateWriterForBinding(CreateBinding(provider, connection));
+
+        Assert.NotNull(writer);
+        var outbox = Assert.IsAssignableFrom<Honua.Core.Features.Infrastructure.Events.Outbox.IOutboxCapabilityProvider>(writer);
+        Assert.False(outbox.SupportsTransactionalOutbox);
+    }
+
+    [Fact]
     public async Task QueryRouter_RoutesSqlServerConnection_ThroughBindableSeam()
     {
         var connectionId = Guid.NewGuid();
@@ -294,6 +372,9 @@ public class SqlServerProviderResolutionTests
 
     private sealed class ThrowingConnectionFactory : ISqlServerConnectionFactory
     {
+        public Task<Microsoft.Data.SqlClient.SqlConnection> OpenForEditingAsync(DataConnection connection, CancellationToken cancellationToken)
+            => OpenAsync(connection, cancellationToken);
+
         public Task<Microsoft.Data.SqlClient.SqlConnection> OpenAsync(DataConnection? dataConnection, CancellationToken cancellationToken)
             => throw new InvalidOperationException("Connection access not expected in resolution tests.");
     }
@@ -303,6 +384,9 @@ public class SqlServerProviderResolutionTests
         public DataConnection? LastDataConnection { get; private set; }
 
         public bool WasCalled { get; private set; }
+
+        public Task<Microsoft.Data.SqlClient.SqlConnection> OpenForEditingAsync(DataConnection connection, CancellationToken cancellationToken)
+            => OpenAsync(connection, cancellationToken);
 
         public Task<Microsoft.Data.SqlClient.SqlConnection> OpenAsync(DataConnection? dataConnection, CancellationToken cancellationToken)
         {

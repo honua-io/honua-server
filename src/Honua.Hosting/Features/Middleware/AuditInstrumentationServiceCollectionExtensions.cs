@@ -56,15 +56,18 @@ public static class AuditInstrumentationServiceCollectionExtensions
         ArgumentNullException.ThrowIfNull(services);
 
         services.AddHttpContextAccessor();
-        return services.DecorateFeatureWriter(static (sp, inner) =>
-        {
-            var auditLog = sp.GetService<IAuditLog>() ?? NullAuditLog.Instance;
-            var httpContextAccessor = sp.GetRequiredService<IHttpContextAccessor>();
-            var policy = sp.GetService<IOptionsMonitor<AuditPolicyOptions>>();
-            return new AuditingFeatureWriter(
-                inner,
-                auditLog,
-                new FeatureWriteAuditScope(httpContextAccessor, () => CurrentPolicy(policy)));
-        });
+        services.AddExternalFeatureWriterDecorator(WrapWithAuditing);
+        return services.DecorateFeatureWriter(WrapWithAuditing);
+    }
+
+    private static IFeatureWriter WrapWithAuditing(IServiceProvider sp, IFeatureWriter inner)
+    {
+        var auditLog = sp.GetService<IAuditLog>() ?? NullAuditLog.Instance;
+        var httpContextAccessor = sp.GetRequiredService<IHttpContextAccessor>();
+        var policy = sp.GetService<IOptionsMonitor<AuditPolicyOptions>>();
+        return new AuditingFeatureWriter(
+            inner,
+            auditLog,
+            new FeatureWriteAuditScope(httpContextAccessor, () => CurrentPolicy(policy)));
     }
 }

@@ -251,7 +251,7 @@ public sealed partial class OgcFeaturesOwnerEditPolicyTests
         var validator = new FeatureMutationValidator(Substitute.For<IGeometryValidator>());
         var events = new FeatureMutationEventService(Substitute.For<IFeatureChangeEventPublisher>());
         var crud = new OgcFeaturesCrudHandler(
-            new OgcFeaturesCrudDependencies(
+            new OgcFeaturesEditDependencies(
                 reader,
                 writer,
                 new WellKnownCrsRegistry(),
@@ -264,7 +264,7 @@ public sealed partial class OgcFeaturesOwnerEditPolicyTests
                 events),
             NullLogger<OgcFeaturesCrudHandler>.Instance);
         var transaction = new OgcFeaturesTransactionHandler(
-            new OgcFeaturesTransactionDependencies(
+            new OgcFeaturesEditDependencies(
                 reader,
                 writer,
                 new WellKnownCrsRegistry(),

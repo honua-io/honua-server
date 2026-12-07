@@ -2017,6 +2017,8 @@ internal sealed partial class Wfs20Handler
         string NamespaceUri,
         MetadataV2GraphSnapshot Snapshot)
     {
+        public PublicationEditStore? EditStore { get; set; }
+
         // The encoding the deployer declared for the resource under extensions.wfs.
         public WfsDeclaredEncoding Declared { get; init; } = WfsDeclaredEncoding.None;
     }

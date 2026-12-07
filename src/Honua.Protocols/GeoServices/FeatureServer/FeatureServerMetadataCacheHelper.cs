@@ -16,6 +16,7 @@ internal sealed class ServiceMetadataCacheKeyInput
     internal required MetadataV2Service Service { get; init; }
     internal required IReadOnlyList<(MetadataV2Layer Publication, MetadataV2Object Resource)> Publications { get; init; }
     internal required QueryLimits Limits { get; init; }
+    internal IReadOnlySet<string>? WritableSources { get; init; }
     internal required bool SupportsGeobufOutput { get; init; }
     internal required bool SupportsAttachmentUploads { get; init; }
     internal required bool BranchVersioningEnabled { get; init; }
@@ -31,6 +32,7 @@ internal sealed class LayerMetadataCacheKeyInput
     internal required MetadataV2Layer Publication { get; init; }
     internal required MetadataV2Object SchemaResource { get; init; }
     internal required QueryLimits Limits { get; init; }
+    internal IReadOnlySet<string>? WritableSources { get; init; }
     internal required bool SupportsGeobufOutput { get; init; }
     internal required bool SupportsAttachmentUploads { get; init; }
     internal required bool BranchVersioningEnabled { get; init; }
@@ -63,6 +65,7 @@ internal static class FeatureServerMetadataCacheHelper
             {
                 sb.Append('|').Append(publication.Metadata.Id)
                     .Append(':').Append(publication.Metadata.Generation.GetValueOrDefault())
+                    .Append(':').Append(input.WritableSources?.Contains(publication.Metadata.Id) == true ? 'w' : 'r')
                     .Append(':').Append(resource.Metadata.Id)
                     .Append(':').Append(resource.Metadata.Generation.GetValueOrDefault());
                 AppendHiddenFields(sb, resource);
@@ -84,7 +87,8 @@ internal static class FeatureServerMetadataCacheHelper
             var flags = (input.SupportsGeobufOutput ? 1 : 0)
                 | (input.SupportsAttachmentUploads ? 2 : 0)
                 | (input.BranchVersioningEnabled ? 4 : 0)
-                | (input.OfflineSyncEnabled ? 16 : 0);
+                | (input.OfflineSyncEnabled ? 16 : 0)
+                | (input.WritableSources?.Contains(input.Publication.Metadata.Id) == true ? 32 : 0);
 
             sb.Append("fs-layer|").Append(input.Snapshot.Etag)
                 .Append('|').Append(input.Service.Metadata.Id)

@@ -345,7 +345,6 @@ internal static partial class FeatureServerEndpoints
         var spatialRel = GetValueString(values, "spatialRel");
         var inSr = GetValueString(values, "inSR");
 
-        var featureReader = context.RequestServices.GetRequiredService<IFeatureReader>();
         var resourceValidator = context.RequestServices.GetRequiredService<IResourceValidator>();
         var validationResult = await FeatureServerResourceValidationHelpers.ValidateServiceLayerV2Async(
             resourceValidator,
@@ -390,9 +389,11 @@ internal static partial class FeatureServerEndpoints
                 $"Layer '{resource.Metadata.Name ?? layerId.ToString(CultureInfo.InvariantCulture)}' is not bound to a storage layer."));
         }
 
-        if (FeatureServerEditRefusals.ForSourceTable(context, snapshot, publication) is { } sourceTableRefusal)
+        var (featureReader, isExternalSource, sourceError) = await ResolveDeleteReaderAsync(
+            context, new PublicationEditTarget(snapshot, service, publication), cancellationToken).ConfigureAwait(false);
+        if (sourceError != null)
         {
-            return (null, sourceTableRefusal);
+            return (null, sourceError);
         }
 
         var objectIdFieldName = GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(resource);
@@ -446,7 +447,11 @@ internal static partial class FeatureServerEndpoints
             return (null, narrowed.Error);
         }
 
-        var queryResult = await featureReader.QueryAsync(storageLayerId.Value, narrowed.Query, cancellationToken);
+        var queryToRun = isExternalSource && narrowed.Query.SqlFilter is not null
+            ? narrowed.Query with { Where = null, SqlFilter = null, EnforcedSqlFilter = narrowed.Query.SqlFilter }
+            : narrowed.Query;
+
+        var queryResult = await featureReader!.QueryAsync(storageLayerId.Value, queryToRun, cancellationToken);
         if (queryResult.HasMoreResults)
         {
             return (null, StandardErrorHelpers.CreateBadRequest(
@@ -459,6 +464,22 @@ internal static partial class FeatureServerEndpoints
             .Select(feature => (object)GeoServicesObjectIdFieldResolver.ResolveObjectIdValue(feature, objectIdFieldName))
             .ToArray();
         return (ids, null);
+    }
+
+    private static async Task<(IFeatureReader? Reader, bool IsExternalSource, IResult? Error)> ResolveDeleteReaderAsync(
+        HttpContext context,
+        PublicationEditTarget target,
+        CancellationToken cancellationToken)
+    {
+        if (ManagedWriteStorage.SourceTableOf(target.Snapshot, target.Publication) is null)
+        {
+            return (context.RequestServices.GetRequiredService<IFeatureReader>(), false, null);
+        }
+
+        var source = await target.ResolveSourceAsync(context, cancellationToken).ConfigureAwait(false);
+        return source is null
+            ? (null, true, PublicationEditStore.Refusal(context))
+            : (source.Reader, true, null);
     }
 
     private static async Task<IResult> ExecuteDeleteRequestAsync(HttpContext context, DeleteFeaturesCall call)

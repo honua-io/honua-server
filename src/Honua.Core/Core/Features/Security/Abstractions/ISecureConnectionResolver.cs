@@ -11,6 +11,9 @@ public interface ISecureConnectionResolver
 
     Task<string> ResolveConnectionStringAsync(Guid connectionId, CancellationToken cancellationToken = default);
 
+    Task<string> ResolvePrivateSqlServerSecretAsync(DataConnection binding, CancellationToken cancellationToken = default)
+        => throw new NotSupportedException("Private SQL Server credentials are unavailable.");
+
     Task<bool> TestConnectionHealthAsync(string connectionName, CancellationToken cancellationToken = default);
 
     async Task<ConnectionTestOutcome> DiagnoseConnectionAsync(string connectionName, CancellationToken cancellationToken = default)

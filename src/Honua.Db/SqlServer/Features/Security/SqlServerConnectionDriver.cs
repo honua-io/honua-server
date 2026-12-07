@@ -122,13 +122,13 @@ internal sealed partial class SqlServerConnectionDriver : IConnectionDriver, ISe
         // driver/network/auth failure; the exception is logged via LogProbeFailed.
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            LogProbeFailed(ex);
+            LogProbeFailed();
             return ConnectionHealthStatus.Unhealthy;
         }
     }
 
     [LoggerMessage(EventId = 7103, Level = LogLevel.Warning, Message = "SQL Server connection probe failed")]
-    private partial void LogProbeFailed(Exception exception);
+    private partial void LogProbeFailed();
 }
 
 public static class SqlServerConnectionDriverServiceCollectionExtensions

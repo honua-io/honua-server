@@ -32,7 +32,7 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Honua.Protocols.Ogc.Api.Features;
 
 internal sealed partial class OgcFeaturesTransactionHandler(
-    OgcFeaturesTransactionDependencies dependencies,
+    OgcFeaturesEditDependencies dependencies,
     ILogger<OgcFeaturesTransactionHandler> logger)
 {
     private readonly IFeatureReader _featureReader = dependencies?.FeatureReader ?? throw new ArgumentNullException(nameof(dependencies));
@@ -67,13 +67,13 @@ internal sealed partial class OgcFeaturesTransactionHandler(
             var resource = layerValidation.Resource!;
             var publication = layerValidation.Publication!;
 
-            var graphProvider = context.RequestServices.GetRequiredService<IMetadataV2GraphProvider>();
-            var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
-            var storageLayerId = snapshot.ResolveStorageLayerId(publication, resource);
-            if (storageLayerId is not { } layerId)
+            var (layerId, snapshot, bound, bindingError) = await dependencies.BindAsync(context, layerValidation, cancellationToken)
+                .ConfigureAwait(false);
+            if (bindingError is not null)
             {
-                return StandardErrorHelpers.CreateNotFound(context, $"Collection '{collectionId}' has no storage binding.");
+                return bindingError;
             }
+            var handler = ReferenceEquals(bound, dependencies) ? this : new OgcFeaturesTransactionHandler(bound, _logger);
 
             using var activity = HonuaTelemetry.ActivitySource.StartActivity(
                 HonuaTelemetry.Activities.FeatureEdit, ActivityKind.Internal);
@@ -129,7 +129,7 @@ internal sealed partial class OgcFeaturesTransactionHandler(
                 return batchOperationError;
             }
 
-            var preparedBatch = await PrepareBatchOperationsAsync(
+            var preparedBatch = await handler.PrepareBatchOperationsAsync(
                 context,
                 layerId,
                 snapshot,
@@ -168,11 +168,11 @@ internal sealed partial class OgcFeaturesTransactionHandler(
                 // Build per-row geometry-change flags from prepared operations so Replace-mode
                 // batch updates that clear an existing non-null geometry surface the change
                 // even when the request body omits Geometry. The fallback inference inside
-                // ExecuteEditAsync only sees the request feature's WKB and would under-report.
+                // handler.ExecuteEditAsync only sees the request feature's WKB and would under-report.
                 var batchPerOperationGeometryChanged = BuildBatchPerOperationGeometryChanged(
                     preparedBatch.PreparedOperations);
 
-                var editResult = await ExecuteEditAsync(
+                var editResult = await handler.ExecuteEditAsync(
                     context,
                     layerId,
                     resource,
@@ -206,7 +206,7 @@ internal sealed partial class OgcFeaturesTransactionHandler(
                     batchRequest.Operations.Count,
                     preparedBatch.PreparedOperations,
                     editResult);
-                results = await MapBatchEditResultsAsync(
+                results = await handler.MapBatchEditResultsAsync(
                     batchRequest.Operations.Count,
                     layerId,
                     resource,
@@ -257,7 +257,7 @@ internal sealed partial class OgcFeaturesTransactionHandler(
                                 && preparedOperation.ExistingHadGeometry));
                     try
                     {
-                        await _mutationEventService.PublishAsync(
+                        await handler._mutationEventService.PublishAsync(
                             context,
                             layerId,
                             objectId,
@@ -301,6 +301,11 @@ internal sealed partial class OgcFeaturesTransactionHandler(
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
+        }
+        catch (NotSupportedException ex)
+        {
+            HonuaTelemetry.RecordException(Activity.Current, ex);
+            return StandardErrorHelpers.CreateFromException(context, ex);
         }
         // Intentionally generic: this is the top-level request handler boundary; any
         // unanticipated failure must map to a generic 500 rather than crash the request.
@@ -372,6 +377,92 @@ internal sealed partial class OgcFeaturesTransactionHandler(
         return null;
     }
 
+    private sealed record UpdateTarget(
+        LayerValidationHelpers.MetadataV2ValidationResult Validation,
+        (int LayerId, OgcFeatureIdentifierResolver.ResolvedFeature Feature) Storage,
+        OgcFeaturesTransactionHandler Handler);
+
+    private sealed record UpdateResponse(HttpContext Context, string CollectionId, CrsDefinition Crs)
+    {
+        internal bool GeometryChanged { get; init; }
+        internal Activity? Activity { get; init; }
+    }
+
+    private async Task<(UpdateTarget? Target, IResult? Error)> ResolveUpdateTargetAsync(
+        HttpContext context, (string Collection, string Feature, string LeaseOperation) ids, CancellationToken cancellationToken)
+    {
+        var validation = await LayerValidationHelpers.ValidateCollectionWriteAccessV2Async(
+            context, ids.Collection, operation: AuthorizationOperation.Update, cancellationToken: cancellationToken);
+        if (!validation.IsValid)
+        {
+            return (null, validation.ErrorResult!);
+        }
+
+        var (layerId, snapshot, bound, error) = await dependencies.BindAsync(context, validation, cancellationToken);
+        if (error is not null)
+        {
+            return (null, error);
+        }
+        var handler = ReferenceEquals(bound, dependencies) ? this : new OgcFeaturesTransactionHandler(bound, _logger);
+        var feature = await OgcFeatureIdentifierResolver.ResolveAsync(
+            bound.FeatureReader, _queryProcessor, snapshot, validation.Publication!, validation.Resource!,
+            ids.Feature, requireEditSnapshot: true, cancellationToken).ConfigureAwait(false);
+        if (feature is not { } row)
+        {
+            return (null, StandardErrorHelpers.CreateNotFound(context, $"Feature '{ids.Feature}' not found."));
+        }
+        var locked = await OgcFeatureLockGuard.RejectIfLockedAsync(
+            context, validation.Service, validation.Publication!, layerId, row.ObjectId, ids.LeaseOperation, cancellationToken)
+            .ConfigureAwait(false);
+        return locked is null ? (new UpdateTarget(validation, (layerId, row), handler), null) : (null, locked);
+    }
+
+    private static Activity? StartUpdateActivity(string operation, int layerId)
+    {
+        var activity = HonuaTelemetry.ActivitySource.StartActivity(HonuaTelemetry.Activities.FeatureEdit, ActivityKind.Internal);
+        activity?.SetTag(HonuaTelemetry.Tags.Protocol, HonuaTelemetry.Protocols.OgcFeatures);
+        activity?.SetTag(HonuaTelemetry.Tags.Operation, operation);
+        activity?.SetTag(HonuaTelemetry.Tags.LayerId, layerId);
+        return activity;
+    }
+
+    private async Task<IResult> CompleteUpdateAsync(UpdateTarget target, UpdateResponse response, CancellationToken cancellationToken)
+    {
+        var (context, collectionId, crs) = response;
+        var (layerId, row) = target.Storage;
+        var resource = target.Validation.Resource!;
+        var updated = await _featureReader.GetAsync(layerId, row.ObjectId, cancellationToken);
+        if (updated is null)
+        {
+            return StandardErrorHelpers.CreateInternalServerError(context, "Updated feature could not be reloaded.");
+        }
+        var projected = await OgcFeaturesResponseHelpers.LoadFeatureForResponseAsync(
+            _featureReader, layerId, resource, row.ObjectId, crs, cancellationToken).ConfigureAwait(false);
+        if (projected is null)
+        {
+            return StandardErrorHelpers.CreateInternalServerError(context, "Updated feature response could not be projected.");
+        }
+        var links = OgcFeaturesUtilities.BuildFeatureLinks(context.Request, collectionId,
+            OgcFeatureIdentifierResolver.FormatPublicId(projected.Value, resource), MediaTypes.GeoJson, crs.Uri);
+        context.Response.Headers.ETag = OgcFeatureEntityTag.Compute(updated.Value, _etagService);
+        context.Response.Headers["Content-Crs"] = $"<{crs.Uri}>";
+        var feature = ToOgcFeature(projected.Value, resource, crs.AxisOrder, links);
+        await _mutationEventService.InvalidatePublishedLayerAsync(target.Validation.Publication!, layerId);
+        try
+        {
+            await _mutationEventService.PublishAsync(context, layerId, row.ObjectId, "update", HonuaTelemetry.Protocols.OgcFeatures,
+                CancellationToken.None, mutationFeature: updated.Value, serviceProtocol: OgcFeaturesProtocolName,
+                geometryChanged: response.GeometryChanged).ConfigureAwait(false);
+        }
+        catch (Exception publishEx) when (publishEx is not OutOfMemoryException)
+        {
+            // The edit has already committed.
+            Log.FeatureChangePublishFailed(_logger, layerId, row.ObjectId, publishEx);
+        }
+        HonuaTelemetry.SetSuccess(response.Activity);
+        return Results.Json(feature, OgcJsonContext.Default.GeoJsonFeature, contentType: MediaTypes.GeoJson);
+    }
+
     public async Task<IResult> HandleReplaceFeatureAsync(
         string collectionId,
         string featureId,
@@ -382,58 +473,17 @@ internal sealed partial class OgcFeaturesTransactionHandler(
     {
         try
         {
-            // Per-operation authorization (BH3-001/BH3-014): a PUT replace modifies an existing
-            // feature and therefore authorizes as Update.
-            var layerValidation = await LayerValidationHelpers.ValidateCollectionWriteAccessV2Async(
-                context, collectionId, operation: AuthorizationOperation.Update, cancellationToken: cancellationToken);
-            if (!layerValidation.IsValid)
+            var (target, targetError) = await ResolveUpdateTargetAsync(context, (collectionId, featureId, "replace"), cancellationToken);
+            if (targetError is not null)
             {
-                return layerValidation.ErrorResult!;
+                return targetError;
             }
+            var (layerValidation, (layerId, row), handler) = target!;
             var resource = layerValidation.Resource!;
             var publication = layerValidation.Publication!;
-
-            var graphProvider = context.RequestServices.GetRequiredService<IMetadataV2GraphProvider>();
-            var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
-            var storageLayerId = snapshot.ResolveStorageLayerId(publication, resource);
-            if (storageLayerId is not { } layerId)
-            {
-                return StandardErrorHelpers.CreateNotFound(context, $"Collection '{collectionId}' has no storage binding.");
-            }
-
-            using var activity = HonuaTelemetry.ActivitySource.StartActivity(
-                HonuaTelemetry.Activities.FeatureEdit, ActivityKind.Internal);
-            activity?.SetTag(HonuaTelemetry.Tags.Protocol, HonuaTelemetry.Protocols.OgcFeatures);
-            activity?.SetTag(HonuaTelemetry.Tags.Operation, "replace");
-            activity?.SetTag(HonuaTelemetry.Tags.LayerId, layerId);
-
-            var resolvedFeature = await OgcFeatureIdentifierResolver.ResolveAsync(
-                _featureReader,
-                _queryProcessor,
-                snapshot,
-                publication,
-                resource,
-                featureId,
-                requireEditSnapshot: true,
-                cancellationToken).ConfigureAwait(false);
-            if (!resolvedFeature.HasValue)
-            {
-                return StandardErrorHelpers.CreateNotFound(context, $"Feature '{featureId}' not found.");
-            }
-
-            var objectId = resolvedFeature.Value.ObjectId;
-            var existing = resolvedFeature.Value.Feature;
+            var (objectId, existing) = row;
+            using var activity = StartUpdateActivity("replace", layerId);
             var expectedFeatureId = OgcFeatureIdentifierResolver.FormatPublicId(existing, resource);
-
-            // Collaborative-editing lease enforcement: a feature another editor
-            // holds a lease on cannot be replaced or merged out from under them, on this
-            // surface as much as on GeoServices applyEdits.
-            if (await OgcFeatureLockGuard.RejectIfLockedAsync(
-                    context, layerValidation.Service, publication, layerId, objectId, "replace", cancellationToken)
-                    .ConfigureAwait(false) is { } lockedResult)
-            {
-                return lockedResult;
-            }
 
             // Check if feature exists and validate ETag preconditions if provided. The pre-check gives
             // a fast 412 without parsing/validating the payload; the canonical state token
@@ -534,7 +584,7 @@ internal sealed partial class OgcFeaturesTransactionHandler(
                 // state to consumers. Only null-to-null replace stays false.
                 var geometryChangedForReplace = existing.Geometry is { Length: > 0 }
                     || feature.Geometry is { Length: > 0 };
-                var editResult = await ExecuteEditAsync(
+                var editResult = await handler.ExecuteEditAsync(
                     context,
                     layerId,
                     resource,
@@ -568,63 +618,11 @@ internal sealed partial class OgcFeaturesTransactionHandler(
                         context, updateResult, "An error occurred while replacing the feature.");
                 }
 
-                var updated = await _featureReader.GetAsync(layerId, objectId, cancellationToken);
-                if (!updated.HasValue)
+                return await handler.CompleteUpdateAsync(target!, new UpdateResponse(context, collectionId, inputCrs)
                 {
-                    return StandardErrorHelpers.CreateInternalServerError(context, "Updated feature could not be reloaded.");
-                }
-
-                var responseFeature = await OgcFeaturesResponseHelpers.LoadFeatureForResponseAsync(
-                    _featureReader,
-                    layerId,
-                    resource,
-                    objectId,
-                    inputCrs,
-                    cancellationToken).ConfigureAwait(false);
-                if (!responseFeature.HasValue)
-                {
-                    return StandardErrorHelpers.CreateInternalServerError(context, "Updated feature response could not be projected.");
-                }
-
-                var newETag = OgcFeatureEntityTag.Compute(updated.Value, _etagService);
-
-                context.Response.Headers.ETag = newETag;
-
-                var updateLinks = OgcFeaturesUtilities.BuildFeatureLinks(
-                    context.Request,
-                    collectionId,
-                    OgcFeatureIdentifierResolver.FormatPublicId(responseFeature.Value, resource),
-                    MediaTypes.GeoJson,
-                    inputCrs.Uri);
-                context.Response.Headers["Content-Crs"] = $"<{inputCrs.Uri}>";
-                var response = ToOgcFeature(responseFeature.Value, resource, inputCrs.AxisOrder, updateLinks);
-
-                await _mutationEventService.InvalidatePublishedLayerAsync(publication, layerId);
-                // Inline publish on non-outbox backends. Pass the same geometry-change
-                // value the outbox scope used so consumers see a consistent contract:
-                // any Replace that overwrites or clears a non-null existing geometry
-                // reports GeometryChanged=true, while null-to-null replace stays false.
-                try
-                {
-                    await _mutationEventService.PublishAsync(
-                        context,
-                        layerId,
-                        updated.Value.Id,
-                        "update",
-                        HonuaTelemetry.Protocols.OgcFeatures,
-                        CancellationToken.None,
-                        mutationFeature: updated.Value,
-                        serviceProtocol: OgcFeaturesProtocolName,
-                        geometryChanged: geometryChangedForReplace).ConfigureAwait(false);
-                }
-                // Intentionally generic: the edit is already committed, so a publish failure
-                // must not surface as a 500 (mirrors OgcFeaturesCrudHandler.TryPublishFeatureChangeAsync).
-                catch (Exception publishEx) when (publishEx is not OutOfMemoryException)
-                {
-                    Log.FeatureChangePublishFailed(_logger, layerId, updated.Value.Id, publishEx);
-                }
-                HonuaTelemetry.SetSuccess(activity);
-                return Results.Json(response, OgcJsonContext.Default.GeoJsonFeature, contentType: MediaTypes.GeoJson);
+                    Activity = activity,
+                    GeometryChanged = geometryChangedForReplace
+                }, cancellationToken);
             }
             catch (ResourceConflictException ex)
             {
@@ -659,6 +657,11 @@ internal sealed partial class OgcFeaturesTransactionHandler(
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
+        }
+        catch (NotSupportedException ex)
+        {
+            HonuaTelemetry.RecordException(Activity.Current, ex);
+            return StandardErrorHelpers.CreateFromException(context, ex);
         }
         // Intentionally generic: this is the top-level request handler boundary; any
         // unanticipated failure not already handled by the specific catches above must map
@@ -700,60 +703,17 @@ internal sealed partial class OgcFeaturesTransactionHandler(
     {
         try
         {
-            // Per-operation authorization (BH3-001/BH3-014): a PATCH partial update authorizes
-            // as Update.
-            var layerValidation = await LayerValidationHelpers.ValidateCollectionWriteAccessV2Async(
-                context, collectionId, operation: AuthorizationOperation.Update, cancellationToken: cancellationToken);
-            if (!layerValidation.IsValid)
+            var (target, targetError) = await ResolveUpdateTargetAsync(context, (collectionId, featureId, "update"), cancellationToken);
+            if (targetError is not null)
             {
-                return layerValidation.ErrorResult!;
+                return targetError;
             }
+            var (layerValidation, (layerId, row), handler) = target!;
             var resource = layerValidation.Resource!;
             var publication = layerValidation.Publication!;
-
-            var graphProvider = context.RequestServices.GetRequiredService<IMetadataV2GraphProvider>();
-            var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
-            var storageLayerId = snapshot.ResolveStorageLayerId(publication, resource);
-            if (storageLayerId is not { } layerId)
-            {
-                return StandardErrorHelpers.CreateNotFound(context, $"Collection '{collectionId}' has no storage binding.");
-            }
-
-            using var activity = HonuaTelemetry.ActivitySource.StartActivity(
-                HonuaTelemetry.Activities.FeatureEdit, ActivityKind.Internal);
-            activity?.SetTag(HonuaTelemetry.Tags.Protocol, HonuaTelemetry.Protocols.OgcFeatures);
-            activity?.SetTag(HonuaTelemetry.Tags.Operation, "patch");
-            activity?.SetTag(HonuaTelemetry.Tags.LayerId, layerId);
-
-            var resolvedFeature = await OgcFeatureIdentifierResolver.ResolveAsync(
-                _featureReader,
-                _queryProcessor,
-                snapshot,
-                publication,
-                resource,
-                featureId,
-                requireEditSnapshot: true,
-                cancellationToken).ConfigureAwait(false);
-            if (!resolvedFeature.HasValue)
-            {
-                return StandardErrorHelpers.CreateNotFound(context, $"Feature '{featureId}' not found.");
-            }
-
-            var objectId = resolvedFeature.Value.ObjectId;
-
-            var existing = resolvedFeature.Value.Feature;
+            var (objectId, existing) = row;
+            using var activity = StartUpdateActivity("patch", layerId);
             var expectedFeatureId = OgcFeatureIdentifierResolver.FormatPublicId(existing, resource);
-
-            // Collaborative-editing lease enforcement: a feature another editor
-            // holds a lease on cannot be replaced or merged out from under them, on this
-            // surface as much as on GeoServices applyEdits.
-            if (await OgcFeatureLockGuard.RejectIfLockedAsync(
-                    context, layerValidation.Service, publication, layerId, objectId, "update", cancellationToken)
-                    .ConfigureAwait(false) is { } lockedResult)
-            {
-                return lockedResult;
-            }
-
 
             // PATCH merges a read snapshot. Always revalidate it inside the write
             // transaction so omitted properties and geometry cannot overwrite concurrent
@@ -937,7 +897,7 @@ internal sealed partial class OgcFeaturesTransactionHandler(
                 // the merged Feature's WKB cannot tell us whether geometry actually changed.
                 // Thread patchRequest.HasGeometry through as an explicit override so the
                 // outbox payload tracks the request's intent rather than the preserved WKB.
-                var editResult = await ExecuteEditAsync(
+                var editResult = await handler.ExecuteEditAsync(
                     context,
                     layerId,
                     resource,
@@ -972,58 +932,11 @@ internal sealed partial class OgcFeaturesTransactionHandler(
                         context, updateResult, "An error occurred while patching the feature.");
                 }
 
-                var updated = await _featureReader.GetAsync(layerId, objectId, cancellationToken);
-                if (!updated.HasValue)
+                return await handler.CompleteUpdateAsync(target!, new UpdateResponse(context, collectionId, inputCrs)
                 {
-                    return StandardErrorHelpers.CreateInternalServerError(context, "Updated feature could not be reloaded.");
-                }
-
-                var responseFeature = await OgcFeaturesResponseHelpers.LoadFeatureForResponseAsync(
-                    _featureReader,
-                    layerId,
-                    resource,
-                    objectId,
-                    inputCrs,
-                    cancellationToken).ConfigureAwait(false);
-                if (!responseFeature.HasValue)
-                {
-                    return StandardErrorHelpers.CreateInternalServerError(context, "Updated feature response could not be projected.");
-                }
-
-                var newETag = OgcFeatureEntityTag.Compute(updated.Value, _etagService);
-                context.Response.Headers.ETag = newETag;
-
-                var updateLinks = OgcFeaturesUtilities.BuildFeatureLinks(
-                    context.Request,
-                    collectionId,
-                    OgcFeatureIdentifierResolver.FormatPublicId(responseFeature.Value, resource),
-                    MediaTypes.GeoJson,
-                    inputCrs.Uri);
-                context.Response.Headers["Content-Crs"] = $"<{inputCrs.Uri}>";
-                var response = ToOgcFeature(responseFeature.Value, resource, inputCrs.AxisOrder, updateLinks);
-
-                await _mutationEventService.InvalidatePublishedLayerAsync(publication, layerId);
-                try
-                {
-                    await _mutationEventService.PublishAsync(
-                        context,
-                        layerId,
-                        updated.Value.Id,
-                        "update",
-                        HonuaTelemetry.Protocols.OgcFeatures,
-                        CancellationToken.None,
-                        mutationFeature: updated.Value,
-                        serviceProtocol: OgcFeaturesProtocolName,
-                        geometryChanged: patchRequest.HasGeometry).ConfigureAwait(false);
-                }
-                // Intentionally generic: the edit is already committed, so a publish failure
-                // must not surface as a 500 (mirrors OgcFeaturesCrudHandler.TryPublishFeatureChangeAsync).
-                catch (Exception publishEx) when (publishEx is not OutOfMemoryException)
-                {
-                    Log.FeatureChangePublishFailed(_logger, layerId, updated.Value.Id, publishEx);
-                }
-                HonuaTelemetry.SetSuccess(activity);
-                return Results.Json(response, OgcJsonContext.Default.GeoJsonFeature, contentType: MediaTypes.GeoJson);
+                    Activity = activity,
+                    GeometryChanged = patchRequest.HasGeometry
+                }, cancellationToken);
             }
             catch (ResourceConflictException ex)
             {
@@ -1058,6 +971,11 @@ internal sealed partial class OgcFeaturesTransactionHandler(
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
+        }
+        catch (NotSupportedException ex)
+        {
+            HonuaTelemetry.RecordException(Activity.Current, ex);
+            return StandardErrorHelpers.CreateFromException(context, ex);
         }
         // Intentionally generic: this is the top-level request handler boundary; any
         // unanticipated failure not already handled by the specific catches above must map

@@ -3,7 +3,9 @@
 
 using System.Collections.Immutable;
 using FluentAssertions;
+using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.Infrastructure.Events.Outbox;
 using Honua.Core.Features.Infrastructure.Caching;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Infrastructure.Caching;
@@ -22,6 +24,39 @@ namespace Honua.Server.Tests.Features.Infrastructure.Events;
 [Protocol(TestProtocols.TestQuality)]
 public sealed class FeatureMutationEventServiceTests
 {
+    [UnitTest]
+    public async Task ForWriter_ExternalWriterPublishesAfterCommitOnPostgresHost()
+    {
+        var publisher = Substitute.For<IFeatureChangeEventPublisher>();
+        var host = Substitute.For<IOutboxCapabilityProvider>();
+        host.SupportsTransactionalOutbox.Returns(true);
+        var service = new FeatureMutationEventService(publisher, outboxCapabilityProvider: host);
+        var writer = Substitute.For<IFeatureWriter, IOutboxCapabilityProvider>();
+        var events = service.ForWriter(writer);
+        var context = new DefaultHttpContext();
+        Assert.True(service.OutboxEnabled);
+        Assert.Null(await events.ResolveOutboxScopeAsync(context, 1, "wfs"));
+        await events.PublishAsync(context, 1, 5, "delete", "wfs", CancellationToken.None, serviceId: "svc");
+        await publisher.Received(1).PublishAsync(Arg.Any<FeatureChangeEventRequest>(), Arg.Any<CancellationToken>());
+    }
+
+    [UnitTest]
+    public async Task ForWriter_ExternalWriterWithoutOutboxInterface_DisablesOutboxOnPostgresHost()
+    {
+        var publisher = Substitute.For<IFeatureChangeEventPublisher>();
+        var host = Substitute.For<IOutboxCapabilityProvider>();
+        host.SupportsTransactionalOutbox.Returns(true);
+        var service = new FeatureMutationEventService(publisher, outboxCapabilityProvider: host);
+        var wrappedExternalWriter = Substitute.For<IFeatureWriter>();
+        var events = service.ForWriter(wrappedExternalWriter);
+        var context = new DefaultHttpContext();
+        Assert.True(service.OutboxEnabled);
+        Assert.False(events.OutboxEnabled);
+        Assert.Null(await events.ResolveOutboxScopeAsync(context, 1, "wfs"));
+        await events.PublishAsync(context, 1, 5, "delete", "wfs", CancellationToken.None, serviceId: "svc");
+        await publisher.Received(1).PublishAsync(Arg.Any<FeatureChangeEventRequest>(), Arg.Any<CancellationToken>());
+    }
+
     [UnitTest]
     public async Task PublishAsync_WhenWkbHasNoSridButLayerSridProvided_PublishesGeometryAndCrs()
     {

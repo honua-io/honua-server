@@ -14,6 +14,7 @@ ARG DOTNET_SDK_IMAGE=mcr.microsoft.com/dotnet/sdk:11.0.100-resolute@sha256:df45b
 ARG DOTNET_ASPNET_IMAGE=mcr.microsoft.com/dotnet/aspnet:11.0.0-resolute-chiseled-extra@sha256:7155f29d8f7a7e45497d1b47ff8ea880919f1a8879d02368cd63bec71ef8d5f0
 
 ARG HONUA_STORE_PROFILE=postgis
+ARG HONUA_INCLUDE_SQLSERVER
 
 FROM ${DOTNET_ASPNET_IMAGE} AS chiseled-publisher
 
@@ -21,11 +22,18 @@ FROM ${DOTNET_ASPNET_IMAGE} AS chiseled-publisher
 # Keep the pinned .NET payload, but pair the loader, libc and package manifest from
 # the same Chisel cut. The native/managed runtime gates below validate the result.
 FROM ${DOTNET_SDK_IMAGE} AS chiseled-rootfs
+ARG HONUA_STORE_PROFILE
+ARG HONUA_INCLUDE_SQLSERVER
 WORKDIR /src
 COPY docker/runtime/cut-rootfs*.sh docker/runtime/
 # hadolint ignore=DL3008
 RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates file && \
-    sh docker/runtime/cut-rootfs.sh /rootfs && rm -rf /var/lib/apt/lists/*
+    sh docker/runtime/cut-rootfs.sh /rootfs && \
+    if [ "${HONUA_INCLUDE_SQLSERVER:-false}" = true ] || { [ "${HONUA_STORE_PROFILE:-postgis}" = full ] && [ "${HONUA_INCLUDE_SQLSERVER:-true}" != false ]; }; then \
+      curl -fsSL https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem -o /tmp/rds-ca.pem && \
+      echo '90a6f1a7978a1b1b096dca6c57511ca48d3b8cf052f8e704baf358f34ea2f21b  /tmp/rds-ca.pem' | sha256sum -c - && \
+      cat /tmp/rds-ca.pem >> /rootfs/etc/ssl/certs/ca-certificates.crt; \
+    fi && rm -rf /var/lib/apt/lists/*
 
 FROM scratch AS chiseled-base
 COPY --from=chiseled-rootfs /rootfs/ /
@@ -79,6 +87,7 @@ ARG HONUA_PROTOCOL_PROFILE=all
 ARG HONUA_INCLUDE_AWS=
 ARG HONUA_INCLUDE_AZURE=
 ARG HONUA_INCLUDE_ORACLE=
+ARG HONUA_INCLUDE_SQLSERVER
 ARG HONUA_INCLUDE_SNOWFLAKE=
 
 # Restore dependencies.
@@ -97,6 +106,7 @@ RUN --mount=type=cache,target=/root/.nuget/packages \
     if [ -n "${HONUA_INCLUDE_AWS:-}" ]; then MODULE_MSBUILD_ARGS="$MODULE_MSBUILD_ARGS -p:HonuaIncludeAws=$HONUA_INCLUDE_AWS"; fi && \
     if [ -n "${HONUA_INCLUDE_AZURE:-}" ]; then MODULE_MSBUILD_ARGS="$MODULE_MSBUILD_ARGS -p:HonuaIncludeAzure=$HONUA_INCLUDE_AZURE"; fi && \
     if [ -n "${HONUA_INCLUDE_ORACLE:-}" ]; then MODULE_MSBUILD_ARGS="$MODULE_MSBUILD_ARGS -p:HonuaIncludeOracle=$HONUA_INCLUDE_ORACLE"; fi && \
+    if [ -n "${HONUA_INCLUDE_SQLSERVER:-}" ]; then MODULE_MSBUILD_ARGS="$MODULE_MSBUILD_ARGS -p:HonuaIncludeSqlServer=$HONUA_INCLUDE_SQLSERVER"; fi && \
     if [ -n "${HONUA_INCLUDE_SNOWFLAKE:-}" ]; then MODULE_MSBUILD_ARGS="$MODULE_MSBUILD_ARGS -p:HonuaIncludeSnowflake=$HONUA_INCLUDE_SNOWFLAKE"; fi && \
     LOCK_MSBUILD_ARGS="$(sh scripts/docker/server-lock-args.sh serving)" && \
     EXTRA_MSBUILD_ARGS="-p:RuntimeIdentifier=$RUNTIME_ID -p:HonuaSkipRepoAnalyzers=true -p:RunAnalyzersDuringBuild=false $MODULE_MSBUILD_ARGS $LOCK_MSBUILD_ARGS" && \
@@ -127,6 +137,7 @@ RUN --mount=type=cache,target=/root/.nuget/packages \
     if [ -n "${HONUA_INCLUDE_AWS:-}" ]; then MODULE_MSBUILD_ARGS="$MODULE_MSBUILD_ARGS -p:HonuaIncludeAws=$HONUA_INCLUDE_AWS"; fi && \
     if [ -n "${HONUA_INCLUDE_AZURE:-}" ]; then MODULE_MSBUILD_ARGS="$MODULE_MSBUILD_ARGS -p:HonuaIncludeAzure=$HONUA_INCLUDE_AZURE"; fi && \
     if [ -n "${HONUA_INCLUDE_ORACLE:-}" ]; then MODULE_MSBUILD_ARGS="$MODULE_MSBUILD_ARGS -p:HonuaIncludeOracle=$HONUA_INCLUDE_ORACLE"; fi && \
+    if [ -n "${HONUA_INCLUDE_SQLSERVER:-}" ]; then MODULE_MSBUILD_ARGS="$MODULE_MSBUILD_ARGS -p:HonuaIncludeSqlServer=$HONUA_INCLUDE_SQLSERVER"; fi && \
     if [ -n "${HONUA_INCLUDE_SNOWFLAKE:-}" ]; then MODULE_MSBUILD_ARGS="$MODULE_MSBUILD_ARGS -p:HonuaIncludeSnowflake=$HONUA_INCLUDE_SNOWFLAKE"; fi && \
     LOCK_MSBUILD_ARGS="$(sh scripts/docker/server-lock-args.sh serving)" && \
     EXTRA_MSBUILD_ARGS="-p:RuntimeIdentifier=$RUNTIME_ID -p:HonuaSkipRepoAnalyzers=true -p:RunAnalyzersDuringBuild=false $MODULE_MSBUILD_ARGS $LOCK_MSBUILD_ARGS" && \

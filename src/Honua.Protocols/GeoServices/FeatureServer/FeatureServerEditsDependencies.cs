@@ -13,7 +13,7 @@ using Honua.Infrastructure.Validation;
 
 namespace Honua.Protocols.GeoServices.FeatureServer;
 
-internal sealed class FeatureServerEditsDependencies
+internal sealed record FeatureServerEditsDependencies
 {
     public FeatureServerEditsDependencies(
         IResourceValidator resourceValidator,
@@ -48,15 +48,15 @@ internal sealed class FeatureServerEditsDependencies
     }
 
     public IResourceValidator ResourceValidator { get; }
-    public IFeatureWriter FeatureWriter { get; }
-    public IFeatureReader FeatureReader { get; }
+    public IFeatureWriter FeatureWriter { get; init; }
+    public IFeatureReader FeatureReader { get; init; }
     public IFeatureServerGeometryServices GeometryServices { get; }
     public IEditParameterAdapter<GeoServicesEditRequest> EditParameterAdapter { get; }
     public IEditProcessor EditProcessor { get; }
     public FeatureMutationValidator MutationValidator { get; }
     public IFilterExpressionService FilterExpressionService { get; }
     public IHttpContextAccessor HttpContextAccessor { get; }
-    public FeatureMutationEventService MutationEventService { get; }
+    public FeatureMutationEventService MutationEventService { get; init; }
     public IPluginEditPipeline PluginPipeline { get; }
     public IApplyEditsIdempotencyStore IdempotencyStore { get; }
 
