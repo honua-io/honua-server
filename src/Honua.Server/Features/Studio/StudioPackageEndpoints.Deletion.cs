@@ -4,6 +4,7 @@
 using Honua.Core.Exceptions;
 using Honua.Core.Features.Studio.Abstractions;
 using Honua.Infrastructure.Models;
+using Honua.Infrastructure.Security;
 using Honua.Server.Features.Studio.Models;
 
 namespace Honua.Server.Features.Studio;

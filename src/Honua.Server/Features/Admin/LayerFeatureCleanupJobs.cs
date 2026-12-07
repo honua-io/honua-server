@@ -155,7 +155,7 @@ internal static partial class LayerFeatureCleanupDispatcher
             TenantId = tenantId,
             Limit = 1,
         }, context.RequestAborted).ConfigureAwait(false);
-        var job = page.Items.FirstOrDefault();
+        var job = page.Items.Count > 0 ? page.Items[0] : null;
         if (job is null)
         {
             return null;
@@ -167,7 +167,10 @@ internal static partial class LayerFeatureCleanupDispatcher
             return null;
         }
 
-        LayerFeatureCleanupJobPayload.TryParse(job.Spec.Parameters, out var payload);
+        if (!LayerFeatureCleanupJobPayload.TryParse(job.Spec.Parameters, out var payload))
+        {
+            payload = null;
+        }
         var layerIds = payload?.LayerIds
             ?? (target.StorageLayerId is { } id ? [id] : []);
         var isCompleted = job.Status == ExecutionJobStatus.Succeeded;
@@ -204,11 +207,7 @@ internal static partial class LayerFeatureCleanupDispatcher
         }
 
         var audit = ControlPlaneTelemetry.WithSubmissionTraceContext(
-            new OperationAuditInfo
-            {
-                TenantId = payload.TenantId,
-                ResourceRefs = resourceRefs,
-            },
+            new OperationAuditInfo { TenantId = payload.TenantId },
             Activity.Current);
         return new ExecutionJobRecord
         {
@@ -229,6 +228,8 @@ internal static partial class LayerFeatureCleanupDispatcher
                 Parameters = new Dictionary<string, string>(StringComparer.Ordinal)
                 {
                     [LayerFeatureCleanupJobPayload.ParameterName] = payload.ToJson(),
+                    [ExecutionJobParameterKeys.ResourceRefs] = string.Join(
+                        ExecutionJobParameterKeys.MetadataListSeparator, resourceRefs),
                 },
             },
         };
@@ -288,7 +289,10 @@ internal static partial class LayerFeatureCleanupWork
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            Log.CleanupFailed(logger, string.Join(',', payload.LayerIds), ex);
+            if (logger.IsEnabled(LogLevel.Error))
+            {
+                Log.CleanupFailed(logger, string.Join(',', payload.LayerIds), ex);
+            }
         }
     }
 
@@ -304,7 +308,7 @@ internal static partial class LayerFeatureCleanupWork
         var services = scope.ServiceProvider;
         if (!string.IsNullOrWhiteSpace(payload.TenantId))
         {
-            services.GetService<RequestTenantContext>()?.Set(payload.TenantId, TenantResolutionSource.Header);
+            services.GetService<RequestTenantContext>()?.Set(payload.TenantId, TenantContextSource.Header);
         }
 
         if (services.GetService<ISchemaContext>() is SchemaContext schema && !string.IsNullOrWhiteSpace(payload.CurrentSchema))
@@ -342,9 +346,12 @@ internal static partial class LayerFeatureCleanupWork
             }
         }
 
-        Log.CleanupCompleted(logger, string.Join(',', payload.LayerIds), totalDeleted, batchNumber);
-        return JobExecutionResult.Succeeded(
-            FormattableString.Invariant($"Deleted {totalDeleted} orphaned feature rows."));
+        if (logger.IsEnabled(LogLevel.Information))
+        {
+            Log.CleanupCompleted(logger, string.Join(',', payload.LayerIds), totalDeleted, batchNumber);
+        }
+
+        return JobExecutionResult.Succeeded();
     }
 
     private static partial class Log
