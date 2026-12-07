@@ -16,7 +16,8 @@ namespace Honua.Db.Postgres.Features.FileImport;
 
 internal sealed partial class StreamingFileImportService
 {
-    private readonly record struct GeoParquetPrepResult(
+    // A class rather than a struct so nullable epoch metadata does not cross an async chain as a struct on Native AOT.
+    private sealed record GeoParquetPrepResult(
         GeoParquetScratch? Scratch,
         Stream? Stream,
         int? DetectedSrid,

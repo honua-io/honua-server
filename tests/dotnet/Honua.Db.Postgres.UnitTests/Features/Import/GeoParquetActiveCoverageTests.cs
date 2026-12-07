@@ -21,7 +21,7 @@ using Honua.TestKit.Infrastructure;
 namespace Honua.Db.Postgres.Tests.Features.Import;
 
 [global::Xunit.Trait("Tier", "Fast")]
-public sealed class GeoParquetActiveCoverageTests
+public sealed partial class GeoParquetActiveCoverageTests
 {
     [UnitTest]
     public async Task PreviewFileAsync_GeoParquetNonseekableInput_ReadsBufferedCopyAndReleasesScratch()
@@ -211,13 +211,14 @@ public sealed class GeoParquetActiveCoverageTests
     }
 
     [UnitTest]
-    public async Task ExtractMetadataAsync_GeoParquet2Metadata_RefusesWithTheVersionAndTheRemedy()
+    public async Task ExtractMetadataAsync_GeoParquet2MetadataWithoutNativeLogicalType_RejectsPlainByteArray()
     {
         await using var stream = await CreateEdgesStreamAsync("planar", mutateMetadata: metadata => metadata["version"] = "2.0.0");
 
         var act = () => GeoParquetReader.ExtractMetadataAsync(stream, CancellationToken.None);
 
-        await act.Should().ThrowAsync<NotSupportedException>().WithMessage("GeoParquet 2.0 files are not supported yet;*GeoParquet 1.1*");
+        await act.Should().ThrowAsync<InvalidDataException>()
+            .WithMessage("*GeoParquet 2.0*native Parquet GEOMETRY or GEOGRAPHY*");
     }
 
     [UnitTheory]

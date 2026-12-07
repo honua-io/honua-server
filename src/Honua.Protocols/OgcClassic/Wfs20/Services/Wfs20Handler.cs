@@ -289,8 +289,13 @@ internal sealed partial class Wfs20Handler
         {
             Fes20ParseException { ClientReason: { } reason } => reason,
             Fes20ParseException => UnreportableFilterErrorMessage,
+            _ when ExceptionMapper.IsDataException(exception) => ExceptionMapper.Map(exception).Detail,
             _ => GeneralizedValidationErrorMessage,
         };
+
+    internal static bool IsRequestValidationFailure(Exception exception)
+        => exception is ArgumentException or NotSupportedException or Fes20ParseException
+            || ExceptionMapper.IsDataException(exception);
 
     private SqlFragment? TranslateFesFilter(MetadataV2Object resource, string? filter)
     {

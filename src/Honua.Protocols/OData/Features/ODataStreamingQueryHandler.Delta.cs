@@ -17,6 +17,7 @@ using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.MultiTenancy.Abstractions;
 using Honua.Infrastructure.Security;
 using Honua.ServiceDefaults;
+using Honua.Protocols.OData.Models;
 using Honua.Protocols.OData.Services;
 
 namespace Honua.Protocols.OData;
@@ -214,6 +215,7 @@ internal sealed partial class ODataStreamingQueryHandler
             HiddenFields = input.Resource.HiddenSchemaFieldNames(),
             ComputeExpressions = input.Compute,
             GeometryService = _geometryService,
+            PropertyTypes = ODataDynamicPropertyTypes.None,
             CancellationToken = cancellationToken
         };
         var items = new List<JsonElement>(input.Items.Length);
