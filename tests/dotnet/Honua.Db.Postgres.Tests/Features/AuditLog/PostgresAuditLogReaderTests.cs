@@ -178,7 +178,7 @@ public sealed class PostgresAuditLogReaderTests(PostgresFixture fixture)
             var agentsPage = await reader.ListAsync(new AuditLogFilter { HasAgent = true, PageSize = 25 });
             agentsPage.Items.Should().ContainSingle();
             agentsPage.Items[0].CorrelationId.Should().Be("corr-agent");
-            agentsPage.Items[0].ActorAgent.Should().Be("claude-code");
+            agentsPage.Items[0].ActorAgent.Should().Be("agent-1");
             agentsPage.NextCursor.Should().BeNull();
 
             var peoplePage1 = await reader.ListAsync(new AuditLogFilter { ActorTypes = [AuditActorType.UserId], HasAgent = false, PageSize = 25 });
@@ -206,7 +206,7 @@ public sealed class PostgresAuditLogReaderTests(PostgresFixture fixture)
 
         await sink.RecordAsync(BuildEvent(baseTime, "corr-agent", actor: "alice", action: "layer.publish") with
         {
-            ActorAgent = "claude-code"
+            ActorAgent = "agent-1"
         });
         for (var index = 1; index <= humanCount; index++)
         {

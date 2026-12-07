@@ -2,7 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Features.FeatureStore.Abstractions;
-using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Infrastructure.Helpers;
 using Honua.Protocols.GeoServices.FeatureServer.Models;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
@@ -43,7 +43,7 @@ internal static partial class FeatureServerEndpoints
 
     private static async Task<IResult?> CheckReplicaUploadCompactionAsync(
         HttpContext context,
-        ReplicaRecord replica,
+        ReplicaState replica,
         CancellationToken cancellationToken)
     {
         if (replica.LastSyncGeneration <= 0)
