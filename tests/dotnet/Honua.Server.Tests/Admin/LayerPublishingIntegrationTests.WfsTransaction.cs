@@ -62,12 +62,14 @@ public sealed partial class LayerPublishingIntegrationTests
         var payload = await response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(HttpStatusCode.OK, $"response: {payload}");
 
-        var suffix = $"-layer-{layerId}";
+        var suffix = $"-{layerId}";
         return XDocument.Parse(payload)
             .Descendants()
             .Where(static element => element.Name.LocalName == "FeatureType")
             .Select(static featureType => featureType.Elements().First(static child => child.Name.LocalName == "Name").Value)
-            .Should().ContainSingle(name => name.EndsWith(suffix, StringComparison.Ordinal), $"capabilities: {payload}")
+            .Should().ContainSingle(
+                name => name.Contains("-layer-", StringComparison.Ordinal) && name.EndsWith(suffix, StringComparison.Ordinal),
+                $"capabilities: {payload}")
             .Which;
     }
 

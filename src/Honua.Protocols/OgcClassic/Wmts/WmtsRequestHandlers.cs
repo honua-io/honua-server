@@ -408,7 +408,7 @@ internal static partial class WmtsRequestHandlers
                 "WMTS request includes an option the configured feature provider does not support.",
                 StatusCodes.Status400BadRequest);
         }
-        catch (Exception ex) when (ex is not (OutOfMemoryException or SourceSchemaDriftException))
+        catch (Exception ex) when (ex is not OutOfMemoryException && !ExceptionMapper.IsLayerSourceRefusal(ex))
         {
             // Intentional catch-all: outermost WMTS request-dispatch boundary. Already
             // logged (with exception) and mapped to a WMTS ServiceExceptionReport.

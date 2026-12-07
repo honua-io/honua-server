@@ -29,10 +29,12 @@ internal sealed class OverlayUnionExecutor(
             inputs, "overlay", opts.MaxArtifactBytes, opts.OutputRootDirectory, context, cancellationToken).ConfigureAwait(false);
         OverlayExecutorSupport.AlignToInputSrid(overlayLayer, source);
 
+        var overlayNames = OverlayExecutorSupport.PrefixedOverlayNames(overlayLayer, source, OverlayPrefix);
         var inputUnion = OverlayExecutorSupport.UnionGeometry(source);
         var overlayUnion = OverlayExecutorSupport.UnionGeometry(overlayLayer);
 
         var output = new List<IFeature>();
+        var overlay = new OverlaySide(overlayLayer, overlayUnion, overlayNames);
 
         // Input-only remainder + intersection pieces.
         foreach (var feature in source)
@@ -44,7 +46,7 @@ internal sealed class OverlayUnionExecutor(
                 continue;
             }
 
-            AddRemainder(output, geometry, overlayUnion, feature, overlayLayer, cancellationToken);
+            AddInputPieces(output, feature, overlay, cancellationToken);
         }
 
         // Overlay-only remainder (intersection pieces already emitted above).
@@ -60,35 +62,34 @@ internal sealed class OverlayUnionExecutor(
             var remainder = inputUnion is null ? geometry : geometry.Difference(inputUnion);
             if (remainder is not null && !remainder.IsEmpty)
             {
-                output.Add(new Feature(remainder, OverlayExecutorSupport.CopyAttributes(feature)));
+                var attributes = new AttributesTable();
+                OverlayExecutorSupport.AddRenamedAttributes(attributes, feature, overlayNames);
+                output.Add(new Feature(remainder, attributes));
             }
         }
 
         return output;
     }
 
-    private static void AddRemainder(
+    private static void AddInputPieces(
         List<IFeature> output,
-        NtsGeometry geometry,
-        NtsGeometry? overlayUnion,
         IFeature inputFeature,
-        FeatureCollection overlayLayer,
+        OverlaySide overlay,
         CancellationToken cancellationToken)
     {
-        // Input-only remainder.
-        var remainder = overlayUnion is null ? geometry : geometry.Difference(overlayUnion);
+        var geometry = inputFeature.Geometry!;
+        var remainder = overlay.Union is null ? geometry : geometry.Difference(overlay.Union);
         if (remainder is not null && !remainder.IsEmpty)
         {
             output.Add(new Feature(remainder, OverlayExecutorSupport.CopyAttributes(inputFeature)));
         }
 
-        if (overlayUnion is null || !geometry.Intersects(overlayUnion))
+        if (overlay.Union is null || !geometry.Intersects(overlay.Union))
         {
             return;
         }
 
-        // Intersection pieces, one per overlapping overlay feature, with merged attributes.
-        foreach (var other in overlayLayer)
+        foreach (var other in overlay.Layer)
         {
             cancellationToken.ThrowIfCancellationRequested();
             var otherGeometry = other.Geometry;
@@ -104,8 +105,10 @@ internal sealed class OverlayUnionExecutor(
             }
 
             var attributes = OverlayExecutorSupport.CopyAttributes(inputFeature);
-            OverlayExecutorSupport.MergeAttributes(attributes, other, OverlayPrefix);
+            OverlayExecutorSupport.AddRenamedAttributes(attributes, other, overlay.FieldNames);
             output.Add(new Feature(piece, attributes));
         }
     }
+
+    private sealed record OverlaySide(FeatureCollection Layer, NtsGeometry? Union, IReadOnlyDictionary<string, string> FieldNames);
 }

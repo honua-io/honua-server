@@ -87,6 +87,18 @@ internal static class ODataUtilityService
         }
     }
 
+    // A layer source refusal keeps its mapped status and message; any other failure is a generic 500.
+    public static IResult CreateODataFailure(HttpContext context, Exception exception, string internalErrorMessage)
+    {
+        if (!ExceptionMapper.IsLayerSourceRefusal(exception))
+        {
+            return CreateODataError(context, "InternalServerError", internalErrorMessage, StatusCodes.Status500InternalServerError);
+        }
+
+        var mapped = ExceptionMapper.Map(exception);
+        return CreateODataError(context, MapODataCode(mapped.StatusCode), mapped.Detail, mapped.StatusCode);
+    }
+
     public static IResult CreateODataError(
         HttpContext context,
         string code,

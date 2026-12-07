@@ -87,8 +87,8 @@ the figures:
 | `count` | features | none | `value`: number of matching features |
 | `sum`, `mean` | a numeric `field` | none | `value` |
 | `min`, `max` | a numeric or temporal `field` | none | `value` |
-| `distinct` | any non-geometry `field` | `limit` (default 25), `orderBy` `value-asc` (default) or `value-desc` | `values` |
-| `grouped-count` | any non-geometry `field` | `limit` (default 25), `orderBy` `count-desc` (default), `count-asc`, `value-asc`, `value-desc` | `groups`: `{value, count}` |
+| `distinct` | any non-geometry `field` | `limit` (default 25), `orderBy` `value-asc` (default) or `value-desc` | `values`; `truncated` when more values matched |
+| `grouped-count` | any non-geometry `field` | `limit` (default 25), `orderBy` `count-desc` (default), `count-asc`, `value-asc`, `value-desc` | `groups`: `{value, count}`; `truncated` when more groups matched, and `otherCount`, the features in those groups |
 | `histogram` | a numeric `field` | `bins` (default 10); `min` and `max` together, or neither to use the matching values' range | `bins`: `{min, max, count}`, equal width, the value equal to `max` counted in the last bin |
 
 The response returns every figure under its name with `status` `ok` or `error`. A figure that
