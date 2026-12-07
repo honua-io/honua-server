@@ -17,6 +17,11 @@ public interface IChangeTracker
 
     Task<long> GetCurrentGenerationAsync(CancellationToken cancellationToken = default);
 
+    // Highest generation compacted by change-log maintenance; cursors strictly below this value
+    // require a full resync rather than an incremental delta.
+    Task<long> GetCompactedThroughGenerationAsync(CancellationToken cancellationToken = default)
+        => Task.FromResult(0L);
+
     // Highest committed generation visible to this transaction, including writes ahead of the
     // download prefix; use only for write/snapshot bookkeeping, never as a resumable download cursor.
     Task<long> GetCommittedGenerationAsync(CancellationToken cancellationToken = default)

@@ -191,6 +191,10 @@ public sealed class ExtractChangesResponse
 
     [JsonPropertyName("exceededTransferLimit")]
     public bool? ExceededTransferLimit { get; set; }
+
+    [JsonPropertyName("fullResyncRequired")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? FullResyncRequired { get; set; }
 }
 
 public sealed class ExtractChangesLayerEdits
@@ -343,6 +347,10 @@ public sealed class SynchronizeReplicaResponse
 
     [JsonPropertyName("exceededTransferLimit")]
     public bool? ExceededTransferLimit { get; set; }
+
+    [JsonPropertyName("fullResyncRequired")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? FullResyncRequired { get; set; }
 }
 
 public sealed class SynchronizeReplicaConflict

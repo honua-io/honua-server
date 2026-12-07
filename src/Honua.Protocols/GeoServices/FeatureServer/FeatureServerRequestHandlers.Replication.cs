@@ -665,9 +665,10 @@ internal static partial class FeatureServerEndpoints
             return StandardErrorHelpers.CreateBadRequest(context, "Invalid serverGen parameter", [windowError!]);
         }
 
+        var fullResyncRequired = await ApplyCompactionResyncFloorAsync(changeTracker, sinceByLayer, cancellationToken);
         var (extract, extractError) = await DeliverExtractWindowAsync(
             context,
-            replicaId,
+            fullResyncRequired ? null : replicaId,
             replicaLayers,
             sinceByLayer,
             throughGeneration,
@@ -680,8 +681,9 @@ internal static partial class FeatureServerEndpoints
             return extractError;
         }
 
+        var extractResponse = CreateExtractChangesResponse(replicaId, extract!, returnIdsOnly);
         return Results.Json(
-            CreateExtractChangesResponse(replicaId, extract!, returnIdsOnly),
+            fullResyncRequired ? MarkFullResyncRequired(extractResponse) : extractResponse,
             FeatureServerJsonContext.Default.ExtractChangesResponse,
             contentType: "application/json");
     }
@@ -917,6 +919,7 @@ internal static partial class FeatureServerEndpoints
             return StandardErrorHelpers.CreateBadRequest(context, "Invalid serverGen parameter", [windowError!]);
         }
 
+        var fullResyncRequired = await ApplyCompactionResyncFloorAsync(changeTracker, sinceByLayer, cancellationToken);
         activity?.SetTag("honua.extractChanges.sinceGen", sinceByLayer.Values.DefaultIfEmpty(0).Min());
         activity?.SetTag("honua.extractChanges.throughGen", throughGeneration);
         activity?.SetTag("honua.extractChanges.returnIdsOnly", returnIdsOnly);
@@ -938,8 +941,9 @@ internal static partial class FeatureServerEndpoints
 
         // No replica: replicaID is omitted and the window is reported through serverGen/minServerGen/
         // maxServerGen and layerServerGens.
+        var extractResponse = CreateExtractChangesResponse(null, extract!, returnIdsOnly);
         return Results.Json(
-            CreateExtractChangesResponse(null, extract!, returnIdsOnly),
+            fullResyncRequired ? MarkFullResyncRequired(extractResponse) : extractResponse,
             FeatureServerJsonContext.Default.ExtractChangesResponse,
             contentType: "application/json");
     }
@@ -1250,6 +1254,12 @@ internal static partial class FeatureServerEndpoints
 
             if (!layerEdits.IsDefaultOrEmpty && replayedUpload is null)
             {
+                if (await CheckReplicaUploadCompactionAsync(context, replica, cancellationToken) is { } compactionConflict)
+                {
+                    await ReleaseReplicaUploadReservationAsync(uploadStore, uploadScope, uploadReservation);
+                    return compactionConflict;
+                }
+
                 ReplicaLayerReceiptTracker? receiptTracker = null;
                 try
                 {
@@ -1412,6 +1422,7 @@ internal static partial class FeatureServerEndpoints
         ReplicaInfoLayerServerGeneration[]? downloadLayerServerGens = null;
         var downloadThroughGen = currentGen;
         var downloadExceededTransferLimit = false;
+        var downloadFullResync = false;
         if (isDownloadDirection)
         {
             // The download lower bound is the generation the client already holds (replicaServerGen,
@@ -1423,9 +1434,8 @@ internal static partial class FeatureServerEndpoints
             // because the cursor was then advanced to uploadServerGen (BH2-012), making them
             // undeliverable to this replica forever. The change tracker excludes this replica's own
             // committed edits before collapsing the remaining per-object history.
-            var downloadSinceGen = acknowledgedServerGen is { } acknowledged
-                ? Math.Min(acknowledged, currentGen)
-                : replica.LastSyncGeneration;
+            (var downloadSinceGen, downloadFullResync) = await ResolveCompactedDownloadStartAsync(changeTracker,
+                acknowledgedServerGen is { } acknowledged ? Math.Min(acknowledged, currentGen) : replica.LastSyncGeneration, cancellationToken);
 
             // A backlog larger than Limits:Replica:MaxChangesPerLayer is delivered in consecutive
             // generation windows: the cursor advances to the generation this delivery reached and the
@@ -1433,7 +1443,7 @@ internal static partial class FeatureServerEndpoints
             // failing every download.
             var (delivery, deltaError) = await AssembleReplicaDeliveryAsync(
                 context,
-                replicaId,
+                downloadFullResync ? null : replicaId,
                 downloadSinceGen,
                 currentGen,
                 replicaLayers,
@@ -1498,7 +1508,8 @@ internal static partial class FeatureServerEndpoints
             AppliedDeletes = appliedDeletes,
             EditResults = addEditResults,
             Conflicts = conflicts,
-            ExceededTransferLimit = downloadExceededTransferLimit ? true : null
+            ExceededTransferLimit = downloadExceededTransferLimit ? true : null,
+            FullResyncRequired = downloadFullResync ? true : null
         };
 
         return Results.Json(response, FeatureServerJsonContext.Default.SynchronizeReplicaResponse, contentType: "application/json");

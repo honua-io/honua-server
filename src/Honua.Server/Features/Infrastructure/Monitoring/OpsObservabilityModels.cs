@@ -121,6 +121,12 @@ public sealed class OpsGpQueueView
 
     [JsonPropertyName("buckets")]
     public required IReadOnlyList<OpsGpQueueBucketView> Buckets { get; init; }
+
+    [JsonPropertyName("failedLast24h")]
+    public int FailedLast24h { get; init; }
+
+    [JsonPropertyName("failedByKindLast24h")]
+    public IReadOnlyDictionary<string, int> FailedByKindLast24h { get; init; } = new Dictionary<string, int>();
 }
 
 public sealed class OpsGpQueueBucketView

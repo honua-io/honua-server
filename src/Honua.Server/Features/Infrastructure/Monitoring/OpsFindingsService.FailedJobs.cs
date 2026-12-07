@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Observability.Domain;
 
@@ -10,8 +11,7 @@ internal sealed partial class OpsFindingsService
 {
     internal const string RuleBackgroundJobFailed = "background-job-failed";
 
-    // A failed system job stays on the Findings page for a day after its latest failure. A user's own data import
-    // is reported on the Dataset's import report instead.
+    // A failed background job (including file imports) stays on the Findings page for a day after its latest failure.
     internal static readonly TimeSpan FailedJobWindow = TimeSpan.FromHours(24);
 
     // Long-queued or long-running jobs can fail days after they were created.
@@ -21,6 +21,33 @@ internal sealed partial class OpsFindingsService
 
     private const int FailedJobPageLimit = 10;
 
+    internal static async Task<List<ExecutionJobRecord>> QueryRecentFailedJobsAsync(
+        IExecutionJobStore jobStore,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        var recentFailures = new List<ExecutionJobRecord>();
+        string? cursor = null;
+        for (var pageNumber = 0; pageNumber < FailedJobPageLimit; pageNumber++)
+        {
+            var page = await jobStore.QueryAsync(new ExecutionJobQuery
+            {
+                Statuses = [ExecutionJobStatus.Failed],
+                CreatedFrom = now - FailedJobCreatedWindow,
+                Cursor = cursor,
+                Limit = FailedJobPageSize,
+            }, cancellationToken).ConfigureAwait(false);
+            recentFailures.AddRange(page.Items.Where(job => job.UpdatedAt >= now - FailedJobWindow));
+            cursor = page.NextCursor;
+            if (cursor is null)
+            {
+                break;
+            }
+        }
+
+        return recentFailures;
+    }
+
     private async Task EvaluateFailedJobsAsync(DateTimeOffset now, List<OpsFinding> findings, CancellationToken cancellationToken)
     {
         if (_jobStore is null)
@@ -28,25 +55,7 @@ internal sealed partial class OpsFindingsService
             return;
         }
 
-        var recentFailures = new List<ExecutionJobRecord>();
-        string? cursor = null;
-        for (var pageNumber = 0; pageNumber < FailedJobPageLimit; pageNumber++)
-        {
-            var page = await _jobStore.QueryAsync(new ExecutionJobQuery
-            {
-                Statuses = [ExecutionJobStatus.Failed],
-                CreatedFrom = now - FailedJobCreatedWindow,
-                Cursor = cursor,
-                Limit = FailedJobPageSize,
-            }, cancellationToken).ConfigureAwait(false);
-            recentFailures.AddRange(page.Items.Where(job =>
-                job.Spec.Kind != ExecutionJobKind.FileImport && job.UpdatedAt >= now - FailedJobWindow));
-            cursor = page.NextCursor;
-            if (cursor is null)
-            {
-                break;
-            }
-        }
+        var recentFailures = await QueryRecentFailedJobsAsync(_jobStore, now, cancellationToken).ConfigureAwait(false);
 
         findings.AddRange(recentFailures
             .GroupBy(job => job.Spec.WorkloadName, StringComparer.Ordinal)

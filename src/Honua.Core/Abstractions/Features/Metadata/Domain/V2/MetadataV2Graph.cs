@@ -472,6 +472,9 @@ public sealed record MetadataV2Service : ExtensibleJsonRecord, IJsonOnDeserializ
     }
 
     private MetadataV2JsonAlias<IReadOnlyList<string>> _publicationIds;
+    [JsonPropertyName("connectionId")]
+    public string? ConnectionId { get; init; }
+
     [JsonPropertyName("folderId")]
     public string? FolderId { get; init; }
 
