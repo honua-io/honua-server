@@ -5,9 +5,13 @@ using System.Net;
 using System.Net.Http.Json;
 using FluentAssertions;
 using Honua.Core.Features.Assets;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Security.Domain;
+using Honua.Infrastructure.Authentication;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
+using Honua.TestKit.Extensions;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Honua.Server.Tests.Features.Assets;
 
@@ -54,31 +58,44 @@ public sealed partial class AssetProfileEndpointsTests
     [Operation(Operations.Update)]
     [Endpoint("GET /api/v1/assets/profiles")]
     [Endpoint("GET /api/v1/assets/profiles/{profileId}")]
-    [Endpoint("PUT /api/v1/assets/profiles/{profileId}")]
-    [Endpoint("POST /api/v1/assets/profiles")]
-    public async Task ProfileOperations_RestrictedLayer_ApplySharedAuthorization()
+    public async Task ProfileReads_RestrictedLayer_HideProfilesFromReadOnlyKeysWhileAdministratorPasses()
     {
-        var profileId = await CreateProfileAsync();
-        _fixture.UpdateV2ResourceMetadata(WebAppFixture.TestLayerId, accessPolicy: new AccessPolicy
+        await using var authFixture = new WebAppFixture().WithTestAuthorization();
+        await authFixture.InitializeAsync();
+        ConfigureAssetFields(authFixture);
+        await AssetTestData.ResetAsync(authFixture);
+
+        using var administrator = authFixture.CreateAdminClient();
+        var created = await administrator.PostAsJsonAsync(ProfilesPath, ProfileRequest(Guid.NewGuid()), AssetsJsonContext.Default.AssetProfileWriteRequest);
+        created.StatusCode.Should().Be(HttpStatusCode.Created);
+        var profileId = Guid.Parse((await AssetTestData.ReadJsonAsync(created))["profile"]!["profileId"]!.GetValue<string>());
+
+        authFixture.UpdateV2ResourceMetadata(WebAppFixture.TestLayerId, accessPolicy: new AccessPolicy
         {
             AllowedWriteRoles = ["asset-specialist"],
         });
+        using var readOnly = await CreateReadOnlyAdminClientAsync(authFixture);
 
-        var get = await _fixture.Client.GetAsync($"{ProfilesPath}/{profileId}");
-        var list = await _fixture.Client.GetFromJsonAsync($"{ProfilesPath}?serviceId={WebAppFixture.TestServiceId}", AssetsJsonContext.Default.AssetProfileListResult);
-        var update = await _fixture.Client.PutAsJsonAsync($"/api/v1/assets/profiles/{profileId}", new AssetProfileWriteRequest
-        {
-            CommandId = Guid.NewGuid(),
-            ExpectedVersion = 1,
-            Name = "Denied edit",
-        }, AssetsJsonContext.Default.AssetProfileWriteRequest);
-        var create = await _fixture.Client.PostAsJsonAsync(ProfilesPath, ProfileRequest(Guid.NewGuid()), AssetsJsonContext.Default.AssetProfileWriteRequest);
+        var hidden = await readOnly.GetAsync($"{ProfilesPath}/{profileId}");
+        var hiddenList = await readOnly.GetFromJsonAsync($"{ProfilesPath}?serviceId={WebAppFixture.TestServiceId}", AssetsJsonContext.Default.AssetProfileListResult);
+        var administratorRead = await administrator.GetAsync($"{ProfilesPath}/{profileId}");
 
-        get.StatusCode.Should().Be(HttpStatusCode.NotFound);
-        list!.Items.Should().BeEmpty();
-        update.StatusCode.Should().Be(HttpStatusCode.NotFound);
-        create.StatusCode.Should().Be(HttpStatusCode.Forbidden);
-        (await AssetTestData.CountAsync(_fixture, "asset_profiles")).Should().Be(1);
-        (await AssetTestData.CountAsync(_fixture, "asset_command_receipts")).Should().Be(1);
+        hidden.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        hiddenList!.Items.Should().BeEmpty();
+        administratorRead.StatusCode.Should().Be(HttpStatusCode.OK, "a full administrator passes every layer role list");
+    }
+
+    private static void ConfigureAssetFields(WebAppFixture fixture)
+    {
+        fixture.UpdateV2ResourceSchemaField(WebAppFixture.TestLayerId, new MetadataV2Field { Name = "sign_id", Type = MetadataV2FieldType.String });
+        fixture.UpdateV2ResourceSchemaField(WebAppFixture.TestLayerId, new MetadataV2Field { Name = "condition_score", Type = MetadataV2FieldType.Integer, Nullable = true });
+        fixture.UpdateV2ResourceSchemaField(WebAppFixture.TestLayerId, new MetadataV2Field { Name = "inspected_on", Type = MetadataV2FieldType.DateTime, Nullable = true });
+    }
+
+    private static async Task<HttpClient> CreateReadOnlyAdminClientAsync(WebAppFixture fixture)
+    {
+        var key = await fixture.Services.GetRequiredService<IAdminApiKeyStore>().CreateAsync(
+            $"asset-reader-{Guid.NewGuid():N}", ["admin:read"], DateTimeOffset.UtcNow.AddMinutes(30), "asset-profile-test", CancellationToken.None);
+        return fixture.CreateClient(client => client.DefaultRequestHeaders.Add("X-API-Key", key.Key));
     }
 }

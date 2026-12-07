@@ -89,7 +89,7 @@
         "assumeRoleArn",
         "connectionId",
         "key",
-        "overwriteExisting",
+        "loadMode",
         "sourceSrid",
         "sourceUri",
         "tableName",
@@ -104,7 +104,7 @@
       "inputFields": [
         "fileName",
         "forceBackground",
-        "overwriteExisting",
+        "loadMode",
         "sourceSrid",
         "sourceUrl",
         "tableName",
@@ -252,6 +252,7 @@
         "primaryKey",
         "schema",
         "serviceName",
+        "storageMode",
         "table",
         "targetSrid"
       ]

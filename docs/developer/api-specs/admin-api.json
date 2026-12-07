@@ -9545,7 +9545,7 @@
             "name": "eventType",
             "in": "query",
             "required": false,
-            "description": "Comma-separated event types (Authentication, Authorization, AdminAction, ConfigChange, DataExport, DataDelete).",
+            "description": "Comma-separated event types (Authentication, Authorization, AdminAction, ConfigChange, DataExport, DataDelete, DataCreate, DataUpdate).",
             "schema": {
               "type": "string"
             }
@@ -32679,6 +32679,15 @@
           },
           "clientCertificates": {
             "$ref": "#/components/schemas/AdminAuthClientCertificateInfo"
+          },
+          "builtinCredentialUsable": {
+            "type": "boolean",
+            "description": "Whether a built-in administrator password sign-in from this caller can succeed. Nothing else about the credential is returned."
+          },
+          "builtinCredentialUnavailableReason": {
+            "type": "string",
+            "nullable": true,
+            "description": "Why the built-in credential is not usable: loopbackOnly when this server accepts it only from the host itself, notConfigured when no built-in password is set. Null when usable."
           }
         }
       },
@@ -40533,7 +40542,9 @@
               "AdminAction",
               "ConfigChange",
               "DataExport",
-              "DataDelete"
+              "DataDelete",
+              "DataCreate",
+              "DataUpdate"
             ],
             "description": "Event type category."
           },
@@ -49623,6 +49634,17 @@
           },
           "review": {
             "$ref": "#/components/schemas/FieldWorkflowsReviewState"
+          },
+          "repeatRowIds": {
+            "type": "object",
+            "nullable": true,
+            "description": "Ordered client-generated repeat-row identifiers keyed by repeatable section id, when supplied with the submission.",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
           }
         }
       },
@@ -49739,10 +49761,30 @@
             "nullable": true,
             "description": "Persisted attachment id, when the upload succeeded."
           },
+          "clientAttachmentId": {
+            "type": "string",
+            "nullable": true,
+            "description": "Client-generated attachment identifier correlated with the submission request."
+          },
           "fieldId": {
             "type": "string",
             "nullable": true,
             "description": "Form field id the attachment was captured for."
+          },
+          "repeatFieldId": {
+            "type": "string",
+            "nullable": true,
+            "description": "Repeatable section id when the attachment belongs to a repeat row."
+          },
+          "repeatRowId": {
+            "type": "string",
+            "nullable": true,
+            "description": "Stable repeat-row identifier when the attachment belongs to a repeat row."
+          },
+          "sha256": {
+            "type": "string",
+            "nullable": true,
+            "description": "Lowercase hexadecimal SHA-256 content digest of the attachment."
           },
           "filename": {
             "type": "string",

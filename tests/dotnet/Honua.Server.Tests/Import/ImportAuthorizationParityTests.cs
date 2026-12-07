@@ -41,9 +41,8 @@ public sealed class ImportAuthorizationParityTests : IAsyncLifetime
         """{"type":"FeatureCollection","features":[{"type":"Feature","geometry":{"type":"Point","coordinates":[-157.86,21.31]},"properties":{"name":"Honolulu"}}]}""";
 
     // An authorized agent's MCP import only files a proposal. This host has no proposal store, so the filing
-    // fails closed; a scope-governed bearer cannot file a tool-call proposal at all.
+    // fails closed once the caller passes authorization, including for a Create-scoped bearer.
     private static readonly McpRefusal NoProposalStore = new("unavailable", "ExecutionFailed");
-    private static readonly McpRefusal ScopeGovernedProposer = new("failed_precondition", "ApprovalRequired");
 
     private readonly IFileImportService _importService;
     private readonly WebAppFixture _fixture;
@@ -213,7 +212,7 @@ public sealed class ImportAuthorizationParityTests : IAsyncLifetime
                 scope: OperatorScopeCatalog.Create);
             using var allowedRequest = BuildRequest(surface, PrincipalProfile.AdminWrite);
             using var allowed = await createScoped.SendAsync(allowedRequest);
-            await AssertAuthorizedImportOutcomeAsync(allowed, surface, ScopeGovernedProposer);
+            await AssertAuthorizedImportOutcomeAsync(allowed, surface, NoProposalStore);
             await AssertAuthorizedImportEffectsAsync(surface);
         }
 

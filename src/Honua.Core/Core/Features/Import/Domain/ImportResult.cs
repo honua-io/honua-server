@@ -72,6 +72,8 @@ public sealed record ImportResult
 
     public ImportTargetChange? TargetChange { get; init; }
 
+    public string? KeyField { get; init; }
+
     public static ImportResult CreateSuccess(
         string tableName,
         SupportedFileFormat format,
@@ -178,6 +180,7 @@ public sealed record ImportValidationIssue
 
     public required string Message { get; init; }
 
+    // Zero-based position in file order; a person sees FeatureIndex + 1.
     public int? FeatureIndex { get; init; }
 
     public string? Field { get; init; }

@@ -128,5 +128,6 @@ public static partial class EndpointRegistry
         new("GET", "/api/v1/attachments/downloads/{token}"),
         new("GET", "/rest/services/{serviceId}/FeatureServer/replicas"),
         new("GET", "/rest/services/{serviceId}/FeatureServer/replicas/{replicaId}"),
+        new("GET", "/rest/services/{serviceId}/FeatureServer/replicas/{replicaId}/conflicts/{conflictId}"),
     ];
 }

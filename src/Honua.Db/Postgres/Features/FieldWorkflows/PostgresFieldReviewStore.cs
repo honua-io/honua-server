@@ -485,7 +485,8 @@ internal sealed class PostgresFieldReviewStore : IFieldReviewStore
         CancellationToken cancellationToken)
     {
         var sql = $"""
-            SELECT attachment_id, field_id, filename, content_type, size_bytes, status
+            SELECT attachment_id, field_id, filename, content_type, size_bytes, status,
+                   client_attachment_id, repeat_field_id, repeat_row_id, sha256
             FROM {_attachmentsTable}
             WHERE submission_id = @submission_id
             ORDER BY id
@@ -503,7 +504,11 @@ internal sealed class PostgresFieldReviewStore : IFieldReviewStore
                 Filename = reader.IsDBNull(2) ? null : reader.GetString(2),
                 ContentType = reader.IsDBNull(3) ? null : reader.GetString(3),
                 SizeBytes = reader.IsDBNull(4) ? null : reader.GetInt64(4),
-                Status = reader.GetString(5)
+                Status = reader.GetString(5),
+                ClientAttachmentId = reader.IsDBNull(6) ? null : reader.GetString(6),
+                RepeatFieldId = reader.IsDBNull(7) ? null : reader.GetString(7),
+                RepeatRowId = reader.IsDBNull(8) ? null : reader.GetString(8),
+                Sha256 = reader.IsDBNull(9) ? null : reader.GetString(9)
             });
         }
 

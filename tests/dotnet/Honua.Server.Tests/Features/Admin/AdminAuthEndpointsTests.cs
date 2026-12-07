@@ -79,6 +79,41 @@ public sealed partial class AdminAuthEndpointsTests : IClassFixture<AdminAuthEnd
 
     [IntegrationTest]
     [Endpoint("GET /api/v1/admin/auth/config")]
+    public async Task GetAuthConfig_WithConfiguredAdminPassword_ReportsBuiltinCredentialUsable()
+    {
+        var response = await _baseClient.GetAsync("/api/v1/admin/auth/config");
+        var content = await response.Content.ReadFromJsonAsync(AdminAuthJsonContext.Default.AdminAuthConfigResponse);
+
+        content.Should().NotBeNull();
+        content!.BuiltinCredentialUsable.Should().BeTrue();
+        content.BuiltinCredentialUnavailableReason.Should().BeNull();
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /api/v1/admin/auth/config")]
+    public async Task GetAuthConfig_WhenAdminPasswordIsLoopbackOnly_ReportsBuiltinCredentialUnusableOverTheNetwork()
+    {
+        var loopbackFixture = CreateBaseFixture().ConfigureWebHost(builder =>
+            builder.UseSetting(AdminPasswordNetworkPolicy.LoopbackOnlyKey, "true"));
+
+        try
+        {
+            await loopbackFixture.InitializeAsync();
+            var response = await loopbackFixture.CreateClient().GetAsync("/api/v1/admin/auth/config");
+            var content = await response.Content.ReadFromJsonAsync(AdminAuthJsonContext.Default.AdminAuthConfigResponse);
+
+            content.Should().NotBeNull();
+            content!.BuiltinCredentialUsable.Should().BeFalse();
+            content.BuiltinCredentialUnavailableReason.Should().Be("loopbackOnly");
+        }
+        finally
+        {
+            await loopbackFixture.DisposeAsync();
+        }
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /api/v1/admin/auth/config")]
     public async Task GetAuthConfig_AfterAdminTrustProfileCreate_ReturnsActiveTrustStoreHints()
     {
         var mtlsFixture = CreateBaseFixture()

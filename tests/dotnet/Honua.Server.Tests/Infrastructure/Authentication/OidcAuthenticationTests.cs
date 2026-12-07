@@ -1729,6 +1729,24 @@ public partial class OidcAuthenticationTests
         Assert.Equal("jdoe", result.FindFirst(ClaimTypes.Name)?.Value);
     }
 
+    [UnitTheory]
+    [InlineData("email", "editor@example.com", "editor@example.com")]
+    [InlineData("cognito:username", "jdoe", "jdoe")]
+    public async Task ClaimsTransformation_EmailOnlyOrCognitoUser_NamesTheLoginNotTheSubject(
+        string claimType, string value, string expectedName)
+    {
+        var transformation = new OidcClaimsTransformation(
+            Options.Create(new OidcAuthenticationOptions { DefaultRole = "user" }),
+            new TestLogger<OidcClaimsTransformation>(),
+            EnterpriseEntitledServices());
+        var principal = new ClaimsPrincipal(new ClaimsIdentity(
+            [new Claim("sub", "6f1c2a9e-0000-4000-8000-000000000001"), new Claim(claimType, value)], "Bearer"));
+
+        var result = await transformation.TransformAsync(principal);
+
+        Assert.Equal(expectedName, result.FindFirst(ClaimTypes.Name)?.Value);
+    }
+
     [UnitTest]
     public async Task ClaimsTransformation_BearerAdditionalRoles_UsesCanonicalRoleIdentity()
     {

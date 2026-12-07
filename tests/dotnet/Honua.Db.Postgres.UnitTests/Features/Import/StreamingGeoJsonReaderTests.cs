@@ -57,7 +57,7 @@ public sealed class StreamingGeoJsonReaderTests
         result.Issues.Should().ContainSingle(issue =>
             issue.Severity == ImportValidationSeverity.Warning &&
             issue.Code == ImportValidationErrorCodes.GeometryMissing &&
-            issue.FeatureIndex == 2 &&
+            issue.FeatureIndex == 1 &&
             issue.Field == "geometry");
     }
 
@@ -90,7 +90,7 @@ public sealed class StreamingGeoJsonReaderTests
 
         result.IsValid.Should().BeFalse();
         result.Issues.Should().Contain(issue =>
-            issue.Severity == ImportValidationSeverity.Error && issue.FeatureIndex == 151);
+            issue.Severity == ImportValidationSeverity.Error && issue.FeatureIndex == 150);
     }
 
     [Theory]
@@ -471,7 +471,7 @@ public sealed class StreamingGeoJsonReaderTests
         var issue = result.Issues[0];
         issue.Code.Should().Be(ImportValidationErrorCodes.GeometryInvalidRepairable);
         issue.Severity.Should().Be(ImportValidationSeverity.Warning);
-        issue.FeatureIndex.Should().Be(1);
+        issue.FeatureIndex.Should().Be(0);
     }
 
     [global::Xunit.Trait("Tier", "Fast")]

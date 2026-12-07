@@ -80,6 +80,18 @@ internal sealed partial class ImportTypedColumnInference
             + $"because at least {TypedSharePercent}% of its values are {Plural(decided)}.");
     }
 
+    // The column type the sampled first rows decided, or null when no sampled value decided it. Numbers report as whole
+    // numbers: a caller that needs whole numbers rejects the values that are not.
+    internal string? SampledPostgresType(string name) => _decided.GetValueOrDefault(name) switch
+    {
+        Family.Number => "bigint",
+        Family.Boolean => "boolean",
+        Family.Date => "date",
+        Family.Timestamp => "timestamp with time zone",
+        Family.Code or Family.Text => "text",
+        _ => null,
+    };
+
     // Pass the columns the table publishes, so the warnings describe the stored types.
     public IReadOnlyList<string> ValueWarnings(IReadOnlyCollection<ImportTypedColumn> promoted)
     {
@@ -93,6 +105,11 @@ internal sealed partial class ImportTypedColumnInference
             else if (column.PostgresType == "text" && KeptAsTextWarning(column.Name) is { } keptAsText)
             {
                 warnings.Add(keptAsText);
+            }
+
+            if (column.PostgresType == "timestamp with time zone" && ZonelessTimestampWarning(column.Name) is { } zoneless)
+            {
+                warnings.Add(zoneless);
             }
         }
 
@@ -111,7 +128,13 @@ internal sealed partial class ImportTypedColumnInference
             Tally(_late, name)?.Add(family, value, sourceRow);
         }
 
-        return Classify(value, preserveStringScalars, inferTemporalStrings);
+        var kind = Classify(value, preserveStringScalars, inferTemporalStrings);
+        if (kind == Kind.Timestamp)
+        {
+            NoteZonelessTimestamp(name, value);
+        }
+
+        return kind;
     }
 
     private void NoteSampledSpelling(string name)
