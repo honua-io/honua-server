@@ -52,7 +52,7 @@ public sealed partial class ProviderRoutedTileAndH3EndpointTests :
         _fixture.SecondaryReader.ClearReceivedCalls();
         _fixture.FallbackReader.ClearReceivedCalls();
 
-        var response = await _fixture.App.Client.GetAsync("/ogc/features/collections/0/h3?resolution=5");
+        var response = await _fixture.App.Client.GetAsync("/ogc/features/collections/41/h3?resolution=5");
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         document.RootElement.GetProperty("type").GetString().Should().Be("FeatureCollection");
@@ -70,7 +70,7 @@ public sealed partial class ProviderRoutedTileAndH3EndpointTests :
     [Endpoint("GET /ogc/features/collections/{collectionId}/h3")]
     public async Task OgcH3_UnsupportedBoundReader_ReturnsCapabilityError()
     {
-        var response = await _fixture.App.Client.GetAsync("/ogc/features/collections/0/h3?resolution=6");
+        var response = await _fixture.App.Client.GetAsync("/ogc/features/collections/41/h3?resolution=6");
         response.StatusCode.Should().Be(HttpStatusCode.NotImplemented);
         (await response.Content.ReadAsStringAsync()).Should().NotContain("provider-secret");
     }

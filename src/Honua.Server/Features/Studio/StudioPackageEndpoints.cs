@@ -154,10 +154,7 @@ internal static partial class StudioPackageEndpoints
             .WithSummary("Render a Studio map, dashboard, or report content item to a shareable PDF or PNG deliverable.")
             .WithMetadata(new HttpMethodMetadata(new[] { HttpMethods.Post }));
 
-        group.MapDelete("/{kind}/{id:guid}", HandleDeleteStudioArtifact)
-            .WithDisplayName("Delete Studio Artifact")
-            .WithSummary("Deletes a saved Studio map, app, dashboard, report, form, query, analysis, workflow, gp, or etl artifact when no other Studio artifact depends on it.")
-            .WithMetadata(new HttpMethodMetadata(new[] { HttpMethods.Delete }));
+        MapDeleteStudioArtifactEndpoints(group);
     }
 
     private static async Task<IResult> HandleExportDeliverable(

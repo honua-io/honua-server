@@ -34,18 +34,15 @@ public class MvtTileErrorHandlingTests : IClassFixture<WebAppFixture>
         var response = await _fixture.Client.GetAsync("/tiles/0/-1/0/0.mvt");
 
         // Assert
-        // GeoServices always returns HTTP 200; error code is in the JSON body.
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
-        response.Content.Headers.ContentType?.MediaType.Should().Be("application/json");
+        // Binary vector tile routes return real HTTP 400 + problem+json (never HTTP 200 JSON).
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        response.Content.Headers.ContentType?.MediaType.Should().Be("application/problem+json");
 
         var content = await response.Content.ReadAsStringAsync();
-        var error = JsonSerializer.Deserialize<ApiErrorResponse>(content);
-
-        error.Should().NotBeNull();
-        error!.Error.Code.Should().Be(400);
-        error.Error.Message.Should().Be("Bad Request");
-        error.Error.Details.Should().NotBeNull();
-        error.Error.Details.Should().Contain("Zoom level -1 is outside supported range");
+        using var document = JsonDocument.Parse(content);
+        document.RootElement.GetProperty("status").GetInt32().Should().Be(400);
+        document.RootElement.GetProperty("title").GetString().Should().Be("Bad Request");
+        document.RootElement.GetProperty("detail").GetString().Should().Contain("Zoom level -1 is outside supported range");
     }
 
     [IntegrationTest]
@@ -57,18 +54,15 @@ public class MvtTileErrorHandlingTests : IClassFixture<WebAppFixture>
         var response = await _fixture.Client.GetAsync("/tiles/0/25/0/0.mvt");
 
         // Assert
-        // GeoServices always returns HTTP 200; error code is in the JSON body.
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
-        response.Content.Headers.ContentType?.MediaType.Should().Be("application/json");
+        // Binary vector tile routes return real HTTP 400 + problem+json (never HTTP 200 JSON).
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        response.Content.Headers.ContentType?.MediaType.Should().Be("application/problem+json");
 
         var content = await response.Content.ReadAsStringAsync();
-        var error = JsonSerializer.Deserialize<ApiErrorResponse>(content);
-
-        error.Should().NotBeNull();
-        error!.Error.Code.Should().Be(400);
-        error.Error.Message.Should().Be("Bad Request");
-        error.Error.Details.Should().NotBeNull();
-        error.Error.Details.Should().Contain("Zoom level 25 is outside supported range");
+        using var document = JsonDocument.Parse(content);
+        document.RootElement.GetProperty("status").GetInt32().Should().Be(400);
+        document.RootElement.GetProperty("title").GetString().Should().Be("Bad Request");
+        document.RootElement.GetProperty("detail").GetString().Should().Contain("Zoom level 25 is outside supported range");
     }
 
     [IntegrationTest]
@@ -80,18 +74,15 @@ public class MvtTileErrorHandlingTests : IClassFixture<WebAppFixture>
         var response = await _fixture.Client.GetAsync("/tiles/0/1/-1/0.mvt");
 
         // Assert
-        // GeoServices always returns HTTP 200; error code is in the JSON body.
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
-        response.Content.Headers.ContentType?.MediaType.Should().Be("application/json");
+        // Binary vector tile routes return real HTTP 400 + problem+json (never HTTP 200 JSON).
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        response.Content.Headers.ContentType?.MediaType.Should().Be("application/problem+json");
 
         var content = await response.Content.ReadAsStringAsync();
-        var error = JsonSerializer.Deserialize<ApiErrorResponse>(content);
-
-        error.Should().NotBeNull();
-        error!.Error.Code.Should().Be(400);
-        error.Error.Message.Should().Be("Bad Request");
-        error.Error.Details.Should().NotBeNull();
-        error.Error.Details.Should().Contain("Invalid tile coordinates: x=-1, y=0, z=1");
+        using var document = JsonDocument.Parse(content);
+        document.RootElement.GetProperty("status").GetInt32().Should().Be(400);
+        document.RootElement.GetProperty("title").GetString().Should().Be("Bad Request");
+        document.RootElement.GetProperty("detail").GetString().Should().Contain("Invalid tile coordinates: x=-1, y=0, z=1");
     }
 
     [IntegrationTest]
@@ -103,17 +94,15 @@ public class MvtTileErrorHandlingTests : IClassFixture<WebAppFixture>
         var response = await _fixture.Client.GetAsync("/tiles/0/1/0/-1.mvt");
 
         // Assert
-        // GeoServices always returns HTTP 200; error code is in the JSON body.
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        // Binary vector tile routes return real HTTP 400 + problem+json (never HTTP 200 JSON).
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        response.Content.Headers.ContentType?.MediaType.Should().Be("application/problem+json");
 
         var content = await response.Content.ReadAsStringAsync();
-        var error = JsonSerializer.Deserialize<ApiErrorResponse>(content);
-
-        error.Should().NotBeNull();
-        error!.Error.Code.Should().Be(400);
-        error.Error.Message.Should().Be("Bad Request");
-        error.Error.Details.Should().NotBeNull();
-        error.Error.Details.Should().Contain("Invalid tile coordinates: x=0, y=-1, z=1");
+        using var document = JsonDocument.Parse(content);
+        document.RootElement.GetProperty("status").GetInt32().Should().Be(400);
+        document.RootElement.GetProperty("title").GetString().Should().Be("Bad Request");
+        document.RootElement.GetProperty("detail").GetString().Should().Contain("Invalid tile coordinates: x=0, y=-1, z=1");
     }
 
     [IntegrationTest]
@@ -126,17 +115,15 @@ public class MvtTileErrorHandlingTests : IClassFixture<WebAppFixture>
         var response = await _fixture.Client.GetAsync("/tiles/0/1/2/0.mvt");
 
         // Assert
-        // GeoServices always returns HTTP 200; error code is in the JSON body.
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        // Binary vector tile routes return real HTTP 400 + problem+json (never HTTP 200 JSON).
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        response.Content.Headers.ContentType?.MediaType.Should().Be("application/problem+json");
 
         var content = await response.Content.ReadAsStringAsync();
-        var error = JsonSerializer.Deserialize<ApiErrorResponse>(content);
-
-        error.Should().NotBeNull();
-        error!.Error.Code.Should().Be(400);
-        error.Error.Message.Should().Be("Bad Request");
-        error.Error.Details.Should().NotBeNull();
-        error.Error.Details.Should().Contain("Invalid tile coordinates: x=2, y=0, z=1");
+        using var document = JsonDocument.Parse(content);
+        document.RootElement.GetProperty("status").GetInt32().Should().Be(400);
+        document.RootElement.GetProperty("title").GetString().Should().Be("Bad Request");
+        document.RootElement.GetProperty("detail").GetString().Should().Contain("Invalid tile coordinates: x=2, y=0, z=1");
     }
 
     [IntegrationTest]

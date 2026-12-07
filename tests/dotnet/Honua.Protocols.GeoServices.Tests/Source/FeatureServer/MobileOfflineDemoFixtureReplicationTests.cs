@@ -5,6 +5,7 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using FluentAssertions;
+using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Security.Domain;
@@ -15,6 +16,8 @@ using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Honua.TestKit.Extensions;
 using Honua.TestKit.Infrastructure;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using MetadataV2ServiceProtocols = Honua.Core.Features.Metadata.Domain.V2.ServiceProtocols;
 using Honua.Core.Features.Licensing.Domain;
 using Honua.TestKit.Helpers;
@@ -34,7 +37,19 @@ public sealed class MobileOfflineDemoFixtureReplicationTests : IAsyncLifetime
     ];
     private static readonly string[] MobileOfflineSupportedFormats = ["JSON", "GeoJSON"];
 
-    private readonly WebAppFixture _fixture = new WebAppFixture().WithTestLicense(HonuaEdition.Pro);
+    private readonly WebAppFixture _fixture = new WebAppFixture()
+        .UsePrivateDatabase()
+        .WithTestLicense(HonuaEdition.Pro)
+        .ConfigureServices(static services =>
+        {
+            services.RemoveAll<ISchemaContext>();
+            services.AddScoped<ISchemaContext>(static _ => new HonuaSchemaContext());
+        });
+
+    private sealed class HonuaSchemaContext : ISchemaContext
+    {
+        public string? CurrentSchema => "honua";
+    }
 
     public async Task InitializeAsync()
     {
@@ -228,6 +243,8 @@ public sealed class MobileOfflineDemoFixtureReplicationTests : IAsyncLifetime
         // attributes columns via Options (matching WebAppFixtureMetadataV2Mixin.BuildDefaultTestGraph).
         var options = new Dictionary<string, JsonElement>
         {
+            ["schemaName"] = JsonSerializer.SerializeToElement("honua"),
+            ["tableName"] = JsonSerializer.SerializeToElement("features"),
             ["geometryColumn"] = JsonSerializer.SerializeToElement("geometry"),
             // Shared 'features' table => declare the layer discriminator so the reader
             // constrains reads to this binding's StorageLayerId (cross-layer isolation).
@@ -254,7 +271,7 @@ public sealed class MobileOfflineDemoFixtureReplicationTests : IAsyncLifetime
             ResourceId = $"res-layer-{layerId.ToString(System.Globalization.CultureInfo.InvariantCulture)}",
             Status = new MetadataV2Status { Lifecycle = MetadataV2LifecycleStatus.Active },
             StorageType = MetadataV2StorageType.RelationalTable,
-            Locator = "features",
+            Locator = "honua.features",
             StorageLayerId = layerId,
             Options = options,
             Capabilities =

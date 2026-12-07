@@ -106,15 +106,11 @@ public sealed class VectorTileHiddenFieldTests : IClassFixture<VectorTileHiddenF
 
         using var response = await _fixture.Client.GetAsync($"/tiles/0/0/0/0.mvt?where={where}");
 
-        response.Content.Headers.ContentType?.MediaType.Should().NotBe(MvtMediaType);
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        response.Content.Headers.ContentType?.MediaType.Should().Be("application/problem+json");
         var body = await response.Content.ReadAsStringAsync();
         using var document = JsonDocument.Parse(body);
-        var error = document.RootElement.GetProperty("error");
-        error.GetProperty("code").GetInt32().Should().Be(400, body);
-        // CorrelationId and Timestamp differ per request; the remaining details are the refusal.
-        return string.Join('\n', error.GetProperty("details").EnumerateArray()
-            .Select(detail => detail.GetString() ?? string.Empty)
-            .Where(detail => !detail.StartsWith("CorrelationId:", StringComparison.Ordinal)
-                && !detail.StartsWith("Timestamp:", StringComparison.Ordinal)));
+        document.RootElement.GetProperty("status").GetInt32().Should().Be(400, body);
+        return document.RootElement.GetProperty("detail").GetString() ?? string.Empty;
     }
 }

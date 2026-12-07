@@ -672,10 +672,16 @@ public sealed partial class PostgresFixture : IAsyncLifetime, IIsolatedSchemaFix
             RunUnderSchemaMutationLockAsync,
             () =>
             {
+                var embeddedScripts = new DbUp.ScriptProviders.EmbeddedScriptProvider(
+                    migrationsAssembly,
+                    static name => name.EndsWith(".sql", StringComparison.OrdinalIgnoreCase));
+                var scriptProvider = new Honua.Db.Postgres.Features.Infrastructure.Migrations.PostDropRasterPayloadScriptProvider(
+                    new Honua.Db.Postgres.Features.Infrastructure.Migrations.FeatureStoreSchemaScriptProvider(embeddedScripts),
+                    "Honua.Server.Migrations.055_SetRasterDataExternalStorage.sql");
                 var upgrader = DbUp.DeployChanges.To
                     .PostgresqlDatabase(connectionStringBuilder.ToString(), schemaName)
                     .JournalToPostgresqlTable(schemaName, "schema_versions")
-                    .WithScriptsEmbeddedInAssembly(migrationsAssembly)
+                    .WithScripts(scriptProvider)
                     .WithScript(ReplayPreparationScriptName, ReplayPreparationSql)
                     .WithVariable("HonuaSchema", "\"honua\"")
                     .WithTransaction()

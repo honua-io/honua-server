@@ -277,13 +277,13 @@ public sealed partial class DenseLowZoomMvtBudgetIntegrationTests : IAsyncLifeti
     }
 
     [IntegrationTest]
-    public async Task GetMvtTile_OverBudgetPointColumn_SkipsFiveEncodes()
+    public async Task GetMvtTile_OverBudgetPointColumn_TriesPointThinningBeforeRefusing()
     {
         await _fixture.ExecuteAsync($"""
             DELETE FROM {_schema}.dense_features WHERE ST_GeometryType(geom) <> 'ST_Point';
             ALTER TABLE {_schema}.dense_features ALTER COLUMN geom TYPE geometry(Point,4326);
             """);
-        await AssertPointLayerRefusalAsync(expectedReads: 3);
+        await AssertPointLayerRefusalAsync(expectedReads: 8);
     }
 
     [IntegrationTest]
@@ -298,7 +298,7 @@ public sealed partial class DenseLowZoomMvtBudgetIntegrationTests : IAsyncLifeti
             reader.GetMvtTileAsync(1, 0, 0, 0, new FeatureQuery { OutputSrid = 4326 }, Options,
                 new TileLimits { MaxTileSize = 1, MaxFeaturesPerTile = 1000 }));
         refusal.EncodedBytes.Should().BeGreaterThan(1);
-        provider.Opens.Should().Be(expectedReads, "one read verifies the typmod after the attribute-free tile exceeds its budget");
+        provider.Opens.Should().Be(expectedReads, "full encode, attribute-free encode, typmod check, and five thinning passes run before refusal");
     }
 
     private static void AssertWithinBudget(byte[]? payload)

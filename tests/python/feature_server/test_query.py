@@ -127,7 +127,7 @@ def where_cohort(test_data, test_layer_id):
     try:
         for key, attributes in WHERE_ROWS.items():
             [(object_id,)] = test_data.fixture.execute_returning(
-                "INSERT INTO features (layer_id, geometry, attributes) "
+                "INSERT INTO honua.features (layer_id, geometry, attributes) "
                 "VALUES (%s, ST_SetSRID(ST_MakePoint(-122.4, 37.7), 4326), %s::jsonb) "
                 "RETURNING objectid",
                 test_data.schema, (test_layer_id, json.dumps(attributes)),
@@ -137,7 +137,7 @@ def where_cohort(test_data, test_layer_id):
     finally:
         if cohort:
             test_data.fixture.execute(
-                "DELETE FROM features WHERE layer_id = %s AND objectid = ANY(%s)",
+                "DELETE FROM honua.features WHERE layer_id = %s AND objectid = ANY(%s)",
                 test_data.schema, (test_layer_id, [row["objectid"] for row in cohort.values()]),
             )
 

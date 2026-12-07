@@ -49,6 +49,17 @@ WHERE service_name = 'mobile_offline_demo';
 DELETE FROM honua.scene_datasets
 WHERE id = 'downtown-honolulu';
 
+CREATE SCHEMA IF NOT EXISTS honua;
+
+CREATE TABLE IF NOT EXISTS honua.features (
+    objectid BIGSERIAL PRIMARY KEY,
+    layer_id INT NOT NULL,
+    geometry GEOMETRY,
+    attributes JSONB,
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
 DELETE FROM honua.features
 WHERE layer_id IN (68910, 68920)
    OR objectid IN (6891001, 6891002, 6891003, 6892001, 6892002);

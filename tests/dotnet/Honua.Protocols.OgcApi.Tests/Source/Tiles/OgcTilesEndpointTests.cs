@@ -38,11 +38,11 @@ public sealed class OgcTilesEndpointTests : IAsyncLifetime
     public Task DisposeAsync() => _fixture.DisposeAsync();
 
     [IntegrationTheory]
-    [InlineData("7777", HttpStatusCode.Conflict)]
+    [InlineData("7777", HttpStatusCode.NotFound)]
     [InlineData("0", HttpStatusCode.OK)]
     [Operation(Operations.GetMetadata)]
     [Endpoint("GET /ogc/tiles/collections/{collectionId}/tiles")]
-    public async Task GetCollectionTilesets_WithSharedServiceIndex_UsesStorageIdOrReportsAmbiguity(
+    public async Task GetCollectionTilesets_WithSharedServiceIndex_UsesStorageIdOrReportsNotFound(
         string collectionId, HttpStatusCode expectedStatus)
     {
         _fixture.MutateV2Graph(graph => graph with

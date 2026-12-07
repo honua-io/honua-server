@@ -87,11 +87,12 @@ public sealed class TileOperationProviderRoutingTests
             TileMatrixSetId = "WebMercatorQuad"
         };
 
-        var act = () => CreateCore(services).ExecuteAsync(
+        var result = await CreateCore(services).ExecuteAsync(
             TileOperationProgress.CreateInitial("unsupported-job", "seed", "routed", 0, "WebMercatorQuad"),
             request, services, CancellationToken.None);
 
-        await act.Should().ThrowAsync<NotSupportedException>();
+        result.Status.Should().Be(OperationStatus.Failed);
+        result.ErrorMessage.Should().Contain("does not support vector tile generation");
         fallback.ReceivedCalls().Should().BeEmpty();
     }
 
