@@ -320,7 +320,7 @@ internal sealed partial class GeoservicesImportService
 
             if (deferredFeatures.Count > 0)
             {
-                var deferred = new DeferredFeatures(transaction, (targetSchema, loadTable), layerInfo, [.. deferredFeatures]) { TargetSrid = targetSrid };
+                var deferred = new DeferredFeatures(transaction, (targetSchema, loadTable), layerInfo) { Features = [.. deferredFeatures], TargetSrid = targetSrid };
                 AbsorbInsertedBatch(await InsertDeferredFeaturesAsync(deferred, cancellationToken), "Features without a source OBJECTID");
             }
 

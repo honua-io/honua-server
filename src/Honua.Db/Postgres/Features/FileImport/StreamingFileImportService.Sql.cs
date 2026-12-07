@@ -429,7 +429,7 @@ internal sealed partial class StreamingFileImportService
             if (append.KeyField is { IsStored: true } key)
             {
                 await ImportKeyFields.ThrowIfAppendRepeatsKeysAsync(
-                    new(transaction, schemaName, liveTableName, stagingTableName), key.Name, cancellationToken);
+                    new(transaction, schemaName, (liveTableName, stagingTableName)), key.Name, cancellationToken);
             }
             var fitWarnings = await ImportAppendColumnFit.CheckAndWidenAsync(
                 transaction, new(schemaName, liveTableName, stagingTableName), cancellationToken);

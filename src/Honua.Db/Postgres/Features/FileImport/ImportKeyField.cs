@@ -42,7 +42,11 @@ internal sealed record ImportKeyTarget(string MetadataSchema, string Schema, str
 internal sealed record ImportKeyScope(NpgsqlTransaction Transaction, ImportKeyTarget Target);
 
 // The live table of a keyed Dataset and the staging table a replace or append loaded beside it.
-internal sealed record KeyedTables(NpgsqlTransaction Transaction, string Schema, string Live, string Staging);
+internal sealed record KeyedTables(NpgsqlTransaction Transaction, string Schema, (string Live, string Staging) Names)
+{
+    internal string Live => Names.Live;
+    internal string Staging => Names.Staging;
+}
 
 internal static class ImportKeyFields
 {

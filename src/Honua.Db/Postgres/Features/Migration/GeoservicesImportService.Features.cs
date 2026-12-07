@@ -239,8 +239,9 @@ internal sealed partial class GeoservicesImportService
     }
 
     private sealed record DeferredFeatures(
-        NpgsqlTransaction Transaction, (string Schema, string Table) Target, GeoservicesLayerInfo Layer, GeoServicesSourceFeature[] Features)
+        NpgsqlTransaction Transaction, (string Schema, string Table) Target, GeoservicesLayerInfo Layer)
     {
+        public required GeoServicesSourceFeature[] Features { get; init; }
         public required int TargetSrid { get; init; }
     }
 

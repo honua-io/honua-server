@@ -17,7 +17,7 @@ internal sealed partial class StreamingFileImportService
         if (promotion.KeyField is { } key && promotion.ExpectedIdentity is not null)
         {
             await ImportKeyFields.KeepObjectIdsAsync(
-                new(transaction, promotion.Schema, promotion.Table, promotion.StagingTable), key, cancellationToken);
+                new(transaction, promotion.Schema, (promotion.Table, promotion.StagingTable)), key, cancellationToken);
         }
 
         return await SwapIntoTargetAsync(transaction, promotion, cancellationToken);
