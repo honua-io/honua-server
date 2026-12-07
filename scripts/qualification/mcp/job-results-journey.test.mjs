@@ -22,7 +22,7 @@ function bufferFeature(mode) {
   if (mode === 'wrong-radius') geometry = polygon.map((point, i) => i === 1 ? point.map(value => value * 1.01) : point);
   if (mode === 'open-ring') geometry = polygon.slice(0, -1);
   if (mode === 'collapsed-area') geometry = [0, 0.001, 0.002, 0.003, 0].map(angle => [25.5 * Math.cos(angle), 25.5 * Math.sin(angle)]);
-  return { type: 'Feature', properties: { processId: 'geometry.buffer', inputSrid: 3857, bufferDistance: mode === 'wrong-distance' ? 1 : 25.5 },
+  return { type: 'Feature', properties: { processId: 'geometry.buffer', inputSrid: 32618, bufferDistance: mode === 'wrong-distance' ? 1 : 25.5 },
     geometry: { type: 'Polygon', coordinates: [geometry] } };
 }
 
