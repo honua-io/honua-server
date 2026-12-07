@@ -7,6 +7,7 @@ using Honua.Core.Features.FileImport.Services;
 using Honua.Db.Postgres.Features.FileImport;
 using Honua.Io.Export;
 using Honua.Io.Export.Writers;
+using Honua.TestKit.Attributes;
 using Microsoft.Data.Sqlite;
 using NetTopologySuite.Features;
 using NetTopologySuite.IO;
@@ -71,7 +72,7 @@ public sealed class GeoPackageAttributeRoundtripTests
             [timestamp ? (object)instant : DateOnly.FromDateTime(instant.UtcDateTime)], epoch);
     }
 
-    [Theory]
+    [UnitTheory]
     [InlineData(false, "not-a-date")]
     [InlineData(false, "2026-02-30")]
     [InlineData(true, "not-a-timestamp")]
