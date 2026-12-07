@@ -63,11 +63,13 @@ public sealed class GeometryBufferJobExecutorIntegrationTests(DatabaseFixtureAda
             geometry.IsEmpty.Should().BeFalse();
             geometry.Area.Should().BeGreaterThan(0d, "buffering a point must produce a positive-area polygon");
 
-            // Buffering a point with NTS default quadrant-segment count yields an
-            // area that approximates π r²; allow a tolerance because the polygon
-            // discretizes the circle.
-            var expectedArea = Math.PI * BufferDistance * BufferDistance;
-            geometry.Area.Should().BeInRange(expectedArea * 0.9, expectedArea * 1.01);
+            // The distance is in metres, so at the equator the ring spans about
+            // 1/111320 degree of longitude and 1/110574 degree of latitude per metre.
+            const double MetresPerDegreeLongitudeAtEquator = 111_319.49;
+            const double MetresPerDegreeLatitudeAtEquator = 110_574.27;
+            var expectedArea = Math.PI * BufferDistance * BufferDistance
+                / (MetresPerDegreeLongitudeAtEquator * MetresPerDegreeLatitudeAtEquator);
+            geometry.Area.Should().BeInRange(expectedArea * 0.9, expectedArea * 1.02);
 
             var resultStore = fixture.GetService<IGeoprocessingResultPackageStore>();
             var package = await resultStore.GetAsync(jobId);

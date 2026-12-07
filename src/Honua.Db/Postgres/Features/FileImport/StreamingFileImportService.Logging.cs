@@ -153,6 +153,12 @@ internal sealed partial class StreamingFileImportService
             Level = LogLevel.Warning,
             Message = "Failed to refresh typed columns for {SchemaName}.{TableName} after an interrupted direct import")]
         public static partial void TypedColumnsRecoveryFailed(ILogger logger, Exception exception, string schemaName, string tableName);
+
+        [LoggerMessage(
+            EventId = 7449,
+            Level = LogLevel.Warning,
+            Message = "Failed to drop {SchemaName}.{TableName}, which a failed or cancelled import created")]
+        public static partial void CreatedTargetCleanupFailed(ILogger logger, Exception exception, string schemaName, string tableName);
     }
 
     private static partial class ShapefileLog

@@ -52,6 +52,8 @@ public sealed record PortalTokenIssueRequest(
 {
     // Roles flagged by RolesRequireClaimsMappingEntitlement that differ from the fallback only through the configured role claim types are revalidated against identity.oidc instead of identity.claims-mapping.
     public bool RolesDependOnlyOnRoleClaimSelection { get; init; }
+
+    public IReadOnlyList<string> Permissions { get; init; } = [];
 }
 
 public sealed record PortalTokenExchangeRequest(

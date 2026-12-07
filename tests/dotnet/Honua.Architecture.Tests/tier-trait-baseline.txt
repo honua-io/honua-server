@@ -114,7 +114,6 @@ Honua.Server.Tests:Honua.Server.Tests.Features.Admin.TileCacheGenerationCheckpoi
 Honua.Server.Tests:Honua.Server.Tests.Features.Admin.TileCacheGenerationCheckpointStoreTests.Sanitize_ClampsNegativeCountsAndAttempt_AndDeduplicates`0()
 Honua.Server.Tests:Honua.Server.Tests.Features.Admin.TileCacheGenerationCheckpointStoreTests.SaveLoadDelete_RoundTrips`0()
 Honua.Server.Tests:Honua.Server.Tests.Features.Admin.TileCacheGenerationCheckpointStoreTests.Save_BoundsFailedUnitSet_ToDeterministicUpperBound`0()
-Honua.Server.Tests:Honua.Server.Tests.Features.Admin.TileOperationProviderRoutingTests.Execute_BareLayerIdCollidesWithStorageHandle_RejectsAmbiguousSource`0()
 Honua.Server.Tests:Honua.Server.Tests.Features.Admin.TileOperationProviderRoutingTests.Execute_RoutedProviderWithoutTiles_RejectsBeforePrimaryProviderIsCalled`0()
 Honua.Server.Tests:Honua.Server.Tests.Features.Admin.TileOperationProviderRoutingTests.Execute_ServiceWideSeed_ResolvesEachLayerBindingIndependently`0()
 Honua.Server.Tests:Honua.Server.Tests.Features.Admin.TileOperationProviderRoutingTests.Execute_SourceBackedLayer_UsesBoundProviderAndStorageId`0(System.String,System.String,System.Int32)

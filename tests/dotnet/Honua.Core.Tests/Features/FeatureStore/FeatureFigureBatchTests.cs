@@ -118,6 +118,70 @@ public sealed class FeatureFigureBatchTests
 
     [Trait("Tier", "Fast")]
     [Fact]
+    public async Task RunAsync_GroupedCountPastItsLimit_ReportsTruncationAndTheRemainingCount()
+    {
+        var reader = Substitute.For<IFeatureReader>();
+        reader.QueryStatisticsAsync(LayerId, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
+            .Returns(call => call.Arg<FeatureQuery>().GroupByFields is null
+                ? Rows(new Dictionary<string, object?> { ["figure_count"] = 10L })
+                : Rows(
+                    new Dictionary<string, object?> { ["zone"] = "R1", ["figure_count"] = 5L },
+                    new Dictionary<string, object?> { ["zone"] = "R2", ["figure_count"] = 3L },
+                    new Dictionary<string, object?> { ["zone"] = "R3", ["figure_count"] = 1L }));
+
+        var outcomes = await RunAsync(reader,
+            new FeatureFigureRequest("zones", FeatureFigureKind.GroupedCount) { Field = "zone", Limit = 2 });
+
+        var grouped = outcomes[0].Should().BeOfType<GroupedFigureOutcome>().Subject;
+        grouped.Groups.Should().Equal(new FeatureFigureGroup("R1", 5), new FeatureFigureGroup("R2", 3));
+        grouped.Truncated.Should().BeTrue();
+        grouped.OtherCount.Should().Be(2);
+        await reader.Received(1).QueryStatisticsAsync(
+            LayerId,
+            Arg.Is<FeatureQuery>(query => query.GroupByFields != null && query.Limit == 3),
+            Arg.Any<CancellationToken>());
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task RunAsync_GroupsWithinTheLimit_ReportNoTruncationAndSkipTheTotalQuery()
+    {
+        var reader = Substitute.For<IFeatureReader>();
+        reader.QueryStatisticsAsync(LayerId, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
+            .Returns(Rows(new Dictionary<string, object?> { ["zone"] = "R1", ["figure_count"] = 5L }));
+
+        var outcomes = await RunAsync(reader,
+            new FeatureFigureRequest("zones", FeatureFigureKind.GroupedCount) { Field = "zone", Limit = 2 },
+            new FeatureFigureRequest("names", FeatureFigureKind.Distinct) { Field = "zone", Limit = 2 });
+
+        outcomes[0].Should().BeOfType<GroupedFigureOutcome>().Which.Truncated.Should().BeFalse();
+        outcomes[1].Should().BeOfType<DistinctFigureOutcome>().Which.Truncated.Should().BeFalse();
+        await reader.DidNotReceive().QueryStatisticsAsync(
+            LayerId,
+            Arg.Is<FeatureQuery>(query => query.GroupByFields == null),
+            Arg.Any<CancellationToken>());
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task RunAsync_DistinctPastItsLimit_ReportsTruncation()
+    {
+        var reader = Substitute.For<IFeatureReader>();
+        reader.QueryStatisticsAsync(LayerId, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
+            .Returns(Rows(
+                new Dictionary<string, object?> { ["zone"] = "R1", ["figure_count"] = 5L },
+                new Dictionary<string, object?> { ["zone"] = "R2", ["figure_count"] = 3L }));
+
+        var outcomes = await RunAsync(reader,
+            new FeatureFigureRequest("names", FeatureFigureKind.Distinct) { Field = "zone", Limit = 1 });
+
+        var distinct = outcomes[0].Should().BeOfType<DistinctFigureOutcome>().Subject;
+        distinct.Values.Should().Equal("R1");
+        distinct.Truncated.Should().BeTrue();
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
     public async Task RunAsync_FieldNamedLikeTheCountAlias_KeepsItsValuesApartFromTheCounts()
     {
         var reader = Substitute.For<IFeatureReader>();

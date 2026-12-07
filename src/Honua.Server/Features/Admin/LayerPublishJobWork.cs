@@ -81,7 +81,7 @@ internal static partial class LayerPublishJobWork
         var publishing = services.GetRequiredService<ILayerPublishingService>();
         var resolver = services.GetRequiredService<ISecureConnectionResolver>();
         var options = services.GetRequiredService<IOptions<LayerPublishingOptions>>().Value;
-        var timeoutSeconds = options.GetValidatedMaterializationTimeoutSeconds();
+        var timeoutSeconds = options.GetAsyncMaterializationTimeoutSeconds(payload.RowCount);
 
         LayerPublishRequest publishRequest;
         try
@@ -134,6 +134,7 @@ internal static partial class LayerPublishJobWork
         budget.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
         var observedProgress = new StoreProgress(progressStore, jobId);
         using var progress = LayerSnapshotProgressScope.Begin(observedProgress);
+        using var materializationBudget = LayerMaterializationBudget.Begin(timeoutSeconds);
 
         PublishedLayerSummary summary;
         try
@@ -324,7 +325,7 @@ internal static partial class LayerPublishJobWork
 
     private static string BudgetMessage(int timeoutSeconds)
         => $"Layer publish exceeded its {timeoutSeconds.ToString(CultureInfo.InvariantCulture)}-second budget "
-            + $"({LayerPublishingOptions.SectionName}:MaterializationTimeoutSeconds).";
+            + $"(scaled to its rows, at most {LayerPublishingOptions.SectionName}:AsyncMaterializationTimeoutCeilingSeconds).";
 
     private static JobExecutionResult NonRetryable(string message)
         => JobExecutionResult.Failed(message) with { IsRetryable = false };

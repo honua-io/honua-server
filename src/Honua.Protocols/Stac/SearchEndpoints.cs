@@ -329,8 +329,8 @@ internal static partial class SearchEndpoints
         {
             StacTelemetry.RecordException(activity, ex);
             StacLog.OperationFailed(logger, ex);
-            return StandardErrorHelpers.CreateInternalServerError(
-                context, "An error occurred during STAC search.");
+            return StandardErrorHelpers.CreateReadFailure(
+                context, ex, "An error occurred during STAC search.");
         }
     }
 
