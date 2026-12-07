@@ -42,7 +42,7 @@ internal sealed partial class PostgresRasterStore : ISingleRasterPointSampler
             WITH layer_ids AS (
                 SELECT id FROM {_rasterDataTable} WHERE layer_id = @layerId LIMIT 2
             ), native_raster AS MATERIALIZED (
-                SELECT r.id, r.raster, ST_ConvexHull(r.raster) AS footprint, abs(ST_ScaleX(r.raster)) AS resolution
+                SELECT r.id, {_blocks.All("r")} AS raster, r.convex_hull AS footprint, abs(r.scale_x) AS resolution
                 FROM {_rasterDataTable} r
                 WHERE r.layer_id = @layerId AND r.id = (SELECT min(id) FROM layer_ids HAVING count(*) = 1)
                   AND r.srid = @srid

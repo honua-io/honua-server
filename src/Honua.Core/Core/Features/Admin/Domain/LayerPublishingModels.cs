@@ -53,6 +53,8 @@ public sealed class LayerPublishRequest
 
     public string? GlobalIdField { get; init; }
 
+    public LayerEditorTracking? EditorTracking { get; init; }
+
     // A published date or date-time column; when set, the layer reports temporal history.
     public string? TemporalColumn { get; init; }
 
@@ -113,6 +115,24 @@ public enum LayerStorageMode
     Source,
 
     Managed
+}
+
+public sealed record LayerEditorTracking
+{
+    public string? CreatorField { get; init; }
+
+    public string? CreatedAtField { get; init; }
+
+    public string? EditorField { get; init; }
+
+    public string? UpdatedAtField { get; init; }
+
+    [JsonIgnore]
+    public bool HasAny =>
+        !string.IsNullOrWhiteSpace(CreatorField) ||
+        !string.IsNullOrWhiteSpace(CreatedAtField) ||
+        !string.IsNullOrWhiteSpace(EditorField) ||
+        !string.IsNullOrWhiteSpace(UpdatedAtField);
 }
 
 public sealed class TablePublishValidationRequest

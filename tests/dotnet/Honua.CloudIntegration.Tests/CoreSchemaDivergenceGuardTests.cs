@@ -36,6 +36,10 @@ namespace Honua.CloudIntegration.Tests;
 public sealed partial class CoreSchemaDivergenceGuardTests(LocalSubstratePostgresFixture postgres)
     : IClassFixture<LocalSubstratePostgresFixture>
 {
+    private const string DropLegacyRasterTablesSql =
+        "DROP TABLE IF EXISTS honua.raster_blocks, honua.raster_layer_statistics, honua.raster_sensor_metadata, " +
+        "honua.raster_footprints, honua.raster_overviews, honua.raster_tiles, honua.raster_statistics, honua.raster_data CASCADE;";
+
     public static TheoryData<string, int, int, string, DatabaseSchemaFloorFailureKind> DivergenceCases =>
         new()
         {
@@ -409,6 +413,11 @@ public sealed partial class CoreSchemaDivergenceGuardTests(LocalSubstratePostgre
                 "metadata_v2_connections_idx"))
             .Should().Be(7, "migration 031 creates the five tables the seed did not");
 
+        await AssertSeededAdoptionStateAsync(connectionString);
+    }
+
+    private static async Task AssertSeededAdoptionStateAsync(string connectionString)
+    {
         await using var connection = new NpgsqlConnection(connectionString);
         await connection.OpenAsync();
         await using var command = connection.CreateCommand();
@@ -416,17 +425,20 @@ public sealed partial class CoreSchemaDivergenceGuardTests(LocalSubstratePostgre
             SELECT
                 (SELECT etag FROM honua.metadata_v2_current WHERE environment = 'seed-4900'),
                 (SELECT a.attstorage::text FROM pg_catalog.pg_attribute a
-                 WHERE a.attrelid = 'honua.raster_data'::regclass AND a.attname = 'raster'),
+                 WHERE a.attrelid = 'honua.raster_tiles'::regclass AND a.attname = 'tile_data'),
                 (SELECT count(*) FROM pg_catalog.pg_constraint
                  WHERE conrelid IN ('honua.raster_data'::regclass, 'honua.raster_overviews'::regclass)
                    AND conname IN ('raster_data_layer_id_fk', 'raster_overviews_factor_positive')
-                   AND convalidated)
+                   AND convalidated),
+                (SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a
+                 WHERE a.attrelid = 'honua.raster_data'::regclass AND a.attname = 'raster' AND NOT a.attisdropped))
             """;
         await using var reader = await command.ExecuteReaderAsync();
         (await reader.ReadAsync()).Should().BeTrue();
         reader.GetString(0).Should().Be("seed-etag", "adoption keeps the seeded rows");
         reader.GetString(1).Should().Be("e", "migration 055 applies its storage policy to the adopted table");
         reader.GetInt64(2).Should().Be(2, "both reviewed integrity constraints must survive adoption");
+        reader.GetBoolean(3).Should().BeFalse("migration 260 drops the monolithic raster_data.raster column");
     }
 
     [SkippableFact]
@@ -1067,13 +1079,7 @@ public sealed partial class CoreSchemaDivergenceGuardTests(LocalSubstratePostgre
             new PostgresCoreSchemaGuard(ServerCoreSchemaMigrations.Manifest), ServerCoreSchemaMigrations.Manifest);
         var boot = await baseline.RunMigrationsAsync(connectionString, typeof(Program).Assembly);
         boot.Successful.Should().BeTrue(boot.Error?.ToString());
-        await ExecuteAsync(connectionString, $"""
-            INSERT INTO honua.attachments(id, feature_id, layer_id, filename, content_type, size, storage_path)
-            VALUES (9101, 72, 73, 'legacy.txt', 'text/plain', 6, 'preserved/legacy.txt');
-            CREATE SCHEMA {schema};
-            DELETE FROM public.schema_versions WHERE scriptname LIKE 'Honua.Postgres.Migrations.%'
-                OR scriptname = '{ServerCoreSchemaMigrations.Manifest.ConfiguredSchemaAdoptionMigration}';
-            """);
+        await SeedLegacyAttachmentAndResetProviderJournalAsync(connectionString, schema);
         var original = await CaptureLegacyAttachmentAsync(connectionString);
         static IConfiguration Configuration(string? nonce) => new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
@@ -1118,6 +1124,16 @@ public sealed partial class CoreSchemaDivergenceGuardTests(LocalSubstratePostgre
         restart.Successful.Should().BeTrue(restart.Error?.ToString());
         restart.AppliedScripts.Should().BeEmpty();
     }
+
+    private static Task SeedLegacyAttachmentAndResetProviderJournalAsync(string connectionString, string schema)
+        => ExecuteAsync(connectionString, $"""
+            INSERT INTO honua.attachments(id, feature_id, layer_id, filename, content_type, size, storage_path)
+            VALUES (9101, 72, 73, 'legacy.txt', 'text/plain', 6, 'preserved/legacy.txt');
+            CREATE SCHEMA {schema};
+            {DropLegacyRasterTablesSql}
+            DELETE FROM public.schema_versions WHERE scriptname LIKE 'Honua.Postgres.Migrations.%'
+                OR scriptname = '{ServerCoreSchemaMigrations.Manifest.ConfiguredSchemaAdoptionMigration}';
+            """);
 
     private sealed class AttachmentAuthorityDriftRecorder(string connectionString, string schema) : IDatabaseMigrationBackupHookRecorder
     {
@@ -1283,7 +1299,9 @@ public sealed partial class CoreSchemaDivergenceGuardTests(LocalSubstratePostgre
         plan.Successful.Should().BeTrue(
             $"the provider root must be plannable over journaled server no-ops. Error: {plan.ErrorMessage}");
         plan.PendingScripts.Should().Contain(PostgresCoreSchemaGuard.RasterLateProvisioningMigration);
-        plan.ContractScriptNames.Should().Equal(PostgresCoreSchemaGuard.RasterTablesMigration);
+        plan.ContractScriptNames.Should().Equal(
+            PostgresCoreSchemaGuard.RasterTablesMigration,
+            "Honua.Postgres.Migrations.260_DropRasterDataPayload.sql");
         AssertLegacyAttachmentPlanBindings(plan, "honua");
         var beforeApproval = await CaptureAttachmentAuthorityStateAsync(connectionString);
         var refused = await runner.RunMigrationsAsync(connectionString, typeof(Program).Assembly);
@@ -1369,6 +1387,7 @@ public sealed partial class CoreSchemaDivergenceGuardTests(LocalSubstratePostgre
         // public while their guarded tables are in honua, and the provider migration
         // root plus the forward adoption migration are not part of that journal.
         await ExecuteAsync(connectionString, $"""
+            {DropLegacyRasterTablesSql}
             DELETE FROM public.schema_versions
             WHERE scriptname LIKE 'Honua.Postgres.Migrations.%'
                OR scriptname = '{ServerCoreSchemaMigrations.Manifest.ConfiguredSchemaAdoptionMigration}';
@@ -1395,7 +1414,8 @@ public sealed partial class CoreSchemaDivergenceGuardTests(LocalSubstratePostgre
             ServerCoreSchemaMigrations.Manifest.ConfiguredSchemaAdoptionMigration,
             ServerCoreSchemaMigrations.Manifest.ConfiguredRegistryAdoptionMigration,
             ServerCoreSchemaMigrations.Manifest.ConfiguredFeatureStoreAdoptionMigration,
-            ServerCoreSchemaMigrations.Manifest.ConfiguredFeatureStoreMetadataAdoptionMigration);
+            ServerCoreSchemaMigrations.Manifest.ConfiguredFeatureStoreMetadataAdoptionMigration,
+            RasterBlockSql.DropPayloadMigrationResourceName);
         AssertLegacyAttachmentPlanBindings(plan, schema);
 
         var beforeBlockedRun = await CaptureAttachmentAuthorityStateAsync(connectionString);
@@ -1884,7 +1904,9 @@ public sealed partial class CoreSchemaDivergenceGuardTests(LocalSubstratePostgre
             PostgresCoreSchemaGuard.RasterLayerStatisticsMigration,
             PostgresCoreSchemaGuard.RasterLateProvisioningMigration,
         });
-        plan.ContractScriptNames.Should().Equal(PostgresCoreSchemaGuard.RasterTablesMigration);
+        plan.ContractScriptNames.Should().Equal(
+            PostgresCoreSchemaGuard.RasterTablesMigration,
+            "Honua.Postgres.Migrations.260_DropRasterDataPayload.sql");
         AssertLegacyAttachmentPlanBindings(plan, "honua");
         var beforeApproval = await CaptureAttachmentAuthorityStateAsync(connectionString);
         var refused = await runner.RunMigrationsAsync(connectionString, typeof(Program).Assembly);

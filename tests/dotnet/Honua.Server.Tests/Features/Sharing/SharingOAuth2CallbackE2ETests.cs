@@ -207,6 +207,105 @@ public sealed class SharingOAuth2CallbackE2ETests : IAsyncLifetime
     [IntegrationTest]
     [Operation(Operations.Security)]
     [Endpoint("GET /sharing/rest/oauth2/authorize")]
+    public async Task Authorize_RegisteredClient_AcceptsOwnRedirectOutsideDeploymentAllowList_WhileUnregisteredClientIsRefused()
+    {
+        const string clientOwnedRedirect = "https://integrator.example.org/oauth/callback";
+        var clients = _fixture.Services.GetRequiredService<IOAuthClientStore>();
+        var registered = await clients.CreateAsync(
+            new OAuthClientRegistration("Integrator app", OAuthClientType.Public, ["authorization_code"], [clientOwnedRedirect], [], null, "test"),
+            CancellationToken.None);
+        using var client = _fixture.CreateClient(allowAutoRedirect: false);
+
+        using var allowedResponse = await client.GetAsync(AuthorizeUrl(registered.Record.ClientId, clientOwnedRedirect));
+        allowedResponse.StatusCode.Should().Be(HttpStatusCode.Redirect);
+        allowedResponse.Headers.Location!.AbsoluteUri.Should().StartWith($"{IdpAuthority}/authorize");
+
+        // Unregistered client_id still falls back to the deployment allow-list and is rejected.
+        using var refusedResponse = await client.GetAsync(AuthorizeUrl("unregistered-app", clientOwnedRedirect));
+        await refusedResponse.AssertGeoServicesErrorAsync(400);
+        refusedResponse.Headers.Location.Should().BeNull();
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Security)]
+    [Endpoint("POST /sharing/rest/oauth2/token")]
+    public async Task Token_RegisteredClientCredentialsClient_SucceedsWhenEnableClientCredentialsFlagIsOff()
+    {
+        var scopes = _fixture.Services.GetRequiredService<IOAuthScopeCatalogue>();
+        await scopes.DefineAsync(new OAuthScopeDefinition("features:read", "Read features", ["services:read"]), CancellationToken.None);
+        var clients = _fixture.Services.GetRequiredService<IOAuthClientStore>();
+        var registered = await clients.CreateAsync(
+            new OAuthClientRegistration("Launch Stack integrator", OAuthClientType.Confidential, ["client_credentials"], [], ["features:read"], null, "test"),
+            CancellationToken.None);
+
+        // Under TestServer RemoteIpAddress is null, so HTTP reaches IP binding (invalid_request), not unsupported_grant_type.
+        using var client = _fixture.CreateClient(allowAutoRedirect: false);
+        using var content = new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["grant_type"] = "client_credentials",
+            ["client_id"] = registered.Record.ClientId,
+            ["client_secret"] = registered.Secret!,
+            ["scope"] = "features:read",
+        });
+
+        using var response = await client.PostAsync("/sharing/rest/oauth2/token", content);
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        doc.RootElement.GetProperty("error").GetString().Should().Be("invalid_request");
+
+        await using var scope = _fixture.Services.CreateAsyncScope();
+        var tokenService = scope.ServiceProvider.GetRequiredService<PortalOAuthTokenService>();
+        var request = new PortalOAuthTokenRequest(
+            "client_credentials", null, null, null, registered.Record.ClientId, null, false,
+            ClientSecret: registered.Secret, Scope: "features:read", ClientIp: "203.0.113.10");
+        var issued = await tokenService.ExchangeAsync(request, string.Empty, CancellationToken.None);
+        issued.Succeeded.Should().BeTrue();
+        issued.AccessToken.Should().NotBeNullOrWhiteSpace();
+        issued.Scope.Should().Be("features:read");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Security)]
+    [Endpoint("POST /sharing/rest/oauth2/token")]
+    public async Task BrokerRefresh_ReverifiesWithIdpAndRejectsDisabledOrMismatchedSubject()
+    {
+        await using var scope = _fixture.Services.CreateAsyncScope();
+        var refresher = scope.ServiceProvider.GetRequiredService<IPortalOAuthIdpRefresher>();
+        var originalPrincipal = new PortalOAuthPrincipal
+        {
+            PrincipalId = "named.user@example.com",
+            Username = "named.user@example.com",
+            DisplayName = "Named User",
+            Roles = ["org_user"],
+            Source = new Honua.Core.Features.Authorization.Abstractions.PortalCredentialSource(
+                Honua.Core.Features.Authorization.Abstractions.PortalCredentialSourceKind.FederatedToken,
+                Reference: $"{IdpAuthority}|named.user@example.com",
+                ExpiresAt: DateTimeOffset.UtcNow.AddMinutes(-1)),
+        };
+
+        var active = await refresher.RefreshAsync(
+            new PortalOAuthIdpRefreshRequest("oidc", "valid-idp-refresh", originalPrincipal),
+            CancellationToken.None);
+        active.Status.Should().Be(PortalOAuthIdpRefreshStatus.Succeeded);
+        active.Principal!.Source!.ExpiresAt!.Value.Should().BeAfter(DateTimeOffset.UtcNow.AddMinutes(5));
+        active.IdpRefreshToken.Should().Be("rotated-idp-refresh");
+
+        var disabled = await refresher.RefreshAsync(
+            new PortalOAuthIdpRefreshRequest("oidc", "disabled-idp-refresh", originalPrincipal),
+            CancellationToken.None);
+        disabled.Status.Should().Be(PortalOAuthIdpRefreshStatus.Rejected);
+        disabled.Error.Should().Be("invalid_grant");
+
+        var mismatchedSubject = await refresher.RefreshAsync(
+            new PortalOAuthIdpRefreshRequest("oidc", "wrong-sub-idp-refresh", originalPrincipal),
+            CancellationToken.None);
+        mismatchedSubject.Status.Should().Be(PortalOAuthIdpRefreshStatus.Rejected);
+        mismatchedSubject.Error.Should().Be("invalid_grant");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Security)]
+    [Endpoint("GET /sharing/rest/oauth2/authorize")]
     public async Task Authorize_DeletedRegisteredClient_IsRefusedWithoutRedirect()
     {
         var clients = _fixture.Services.GetRequiredService<IOAuthClientStore>();
@@ -447,15 +546,15 @@ public sealed class SharingOAuth2CallbackE2ETests : IAsyncLifetime
         return state;
     }
 
-    private static string CreateIdToken(string issuer = IdpAuthority, string? nonce = null)
+    private static string CreateIdToken(string issuer = IdpAuthority, string? nonce = null, string subject = "named.user@example.com")
     {
         var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(IdpSigningKey));
         var credentials = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);
         var claims = new List<Claim>
         {
-            new("sub", "named.user@example.com"),
+            new("sub", subject),
             new("name", "Named User"),
-            new("email", "named.user@example.com"),
+            new("email", subject),
             new("roles", "org_user"),
             new(ClaimTypes.Role, "org_user"),
             new(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString()),
@@ -508,7 +607,13 @@ public sealed class SharingOAuth2CallbackE2ETests : IAsyncLifetime
             var form = request.Content is null
                 ? string.Empty
                 : request.Content.ReadAsStringAsync(cancellationToken).GetAwaiter().GetResult();
-            var code = QueryHelpers.ParseQuery(form)["code"].ToString();
+            var parsedForm = QueryHelpers.ParseQuery(form);
+            if (string.Equals(parsedForm["grant_type"].ToString(), "refresh_token", StringComparison.Ordinal))
+            {
+                return HandleRefreshTokenGrant(parsedForm["refresh_token"].ToString());
+            }
+
+            var code = parsedForm["code"].ToString();
             if (string.Equals(code, "reject", StringComparison.Ordinal))
             {
                 return new HttpResponseMessage(HttpStatusCode.BadRequest);
@@ -534,6 +639,27 @@ public sealed class SharingOAuth2CallbackE2ETests : IAsyncLifetime
                 expires_in = 600,
             });
             return Json(tokenResponse);
+        }
+
+        private static HttpResponseMessage HandleRefreshTokenGrant(string refreshToken)
+        {
+            if (string.Equals(refreshToken, "disabled-idp-refresh", StringComparison.Ordinal))
+            {
+                return new HttpResponseMessage(HttpStatusCode.BadRequest);
+            }
+
+            var refreshedSubject = string.Equals(refreshToken, "wrong-sub-idp-refresh", StringComparison.Ordinal)
+                ? "different.user@example.com"
+                : "named.user@example.com";
+            var refreshedPayload = JsonSerializer.Serialize(new
+            {
+                access_token = "mock-idp-access-token-refreshed",
+                id_token = CreateIdToken(IdpAuthority, nonce: null, subject: refreshedSubject),
+                refresh_token = "rotated-idp-refresh",
+                token_type = "Bearer",
+                expires_in = 600,
+            });
+            return Json(refreshedPayload);
         }
 
         private static HttpResponseMessage NotFound() => new(HttpStatusCode.NotFound);

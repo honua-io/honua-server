@@ -39,6 +39,26 @@ public sealed record MigrationFidelityEvaluationInput
     public MigrationRelationshipApplyOutcome[] Relationships { get; init; } = [];
 
     public MigrationFidelitySourceSnapshotInput? SourceSnapshot { get; init; }
+
+    public MigrationFidelityTruncatedMetadataInput[] TruncatedMetadata { get; init; } = [];
+
+    public MigrationFidelityEditorTrackingInput? EditorTracking { get; init; }
+}
+
+public sealed record MigrationFidelityTruncatedMetadataInput
+{
+    public required string Kind { get; init; }
+
+    public required string Subject { get; init; }
+
+    public string? Name { get; init; }
+
+    public int Cap { get; init; }
+}
+
+public sealed record MigrationFidelityEditorTrackingInput
+{
+    public string[] MissingFields { get; init; } = [];
 }
 
 public sealed record MigrationFidelitySourceSnapshotInput
@@ -96,6 +116,8 @@ public static class MigrationFidelityEvaluator
         CollectRelationshipOmissions(input, differences);
         CollectDataReconciliation(input, subject, differences);
         CollectSourceGeometryRewrites(input, subject, differences);
+        CollectTruncatedMetadata(input, differences);
+        CollectEditorTracking(input, subject, differences);
         CollectCatalogReconciliation(input, subject, differences);
 
         return Fold(differences);
@@ -481,6 +503,55 @@ public static class MigrationFidelityEvaluator
                 $"{Format(rewrites)} feature(s) stored a well-formed geometry where the source geometry was null or "
                 + "invalid. That is not transfer loss and it is not a successful repair."
         });
+    }
+
+    private static void CollectTruncatedMetadata(
+        MigrationFidelityEvaluationInput input,
+        List<MigrationFidelityDifference> differences)
+    {
+        foreach (var truncated in input.TruncatedMetadata)
+        {
+            var label = string.IsNullOrWhiteSpace(truncated.Name)
+                ? truncated.Subject
+                : $"{truncated.Subject} ({truncated.Name})";
+            differences.Add(new MigrationFidelityDifference
+            {
+                Code = MigrationFidelityDifferenceCodes.MetadataTruncated,
+                Severity = MigrationFidelityDifferenceSeverities.Blocking,
+                Subject = truncated.Subject,
+                Expected = $"source {truncated.Kind} persisted in full",
+                Actual = $"omitted (exceeded {Format(truncated.Cap)}-entry capture cap)",
+                Summary =
+                    $"Source {truncated.Kind} on {Quote(label)} exceeded the {Format(truncated.Cap)}-entry capture cap "
+                    + "and was not persisted onto the published layer."
+            });
+        }
+    }
+
+    private static void CollectEditorTracking(
+        MigrationFidelityEvaluationInput input,
+        string subject,
+        List<MigrationFidelityDifference> differences)
+    {
+        if (input.EditorTracking is not { MissingFields.Length: > 0 } tracking)
+        {
+            return;
+        }
+
+        foreach (var missing in tracking.MissingFields)
+        {
+            differences.Add(new MigrationFidelityDifference
+            {
+                Code = MigrationFidelityDifferenceCodes.EditorTrackingIncomplete,
+                Severity = MigrationFidelityDifferenceSeverities.Blocking,
+                Subject = $"{subject}:{missing}",
+                Expected = "source editFieldsInfo field mapped onto published layer editing metadata",
+                Actual = "missing or incompatible target field",
+                Summary =
+                    $"Source editor-tracking field {Quote(missing)} could not be mapped onto a compatible published "
+                    + "column, so edits will not automatically stamp it."
+            });
+        }
     }
 
     private static void CollectCatalogReconciliation(

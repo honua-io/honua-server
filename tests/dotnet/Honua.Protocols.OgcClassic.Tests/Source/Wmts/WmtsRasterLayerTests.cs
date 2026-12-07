@@ -216,8 +216,8 @@ public sealed class WmtsRasterLayerTests : IAsyncLifetime
             VALUES (@layerId, 'wmts_raster_' || @layerId, 'raster_data', 'NONE')
             ON CONFLICT (layer_id) DO NOTHING;
             DELETE FROM honua.raster_data WHERE layer_id = @layerId;
-            INSERT INTO honua.raster_data (layer_id, name, raster, acquisition_date, created_at)
-            SELECT @layerId, 'wmts-raster-test',
+            SELECT honua.insert_raster_data(
+                @layerId, 'wmts-raster-test',
                 ST_AddBand(
                     ST_AddBand(
                         ST_AddBand(
@@ -225,7 +225,7 @@ public sealed class WmtsRasterLayerTests : IAsyncLifetime
                             '8BUI'::text, 40, 0),
                         '8BUI'::text, 190, 0),
                     '8BUI'::text, 220, 0),
-                NOW(), NOW();
+                NULL, NOW(), FALSE, NOW());
             """;
         command.Parameters.AddWithValue("layerId", layerId);
         await command.ExecuteNonQueryAsync();

@@ -653,16 +653,15 @@ public class OgcMapsBasicTests : IAsyncLifetime
             await using (var insert = connection.CreateCommand())
             {
                 insert.CommandText = """
-                    INSERT INTO honua.raster_data (layer_id, name, description, raster)
-                    VALUES (
+                    SELECT honua.insert_raster_data(
                         1,
                         @name,
-                        'Offset raster grid for OGC dataset-map regression coverage',
                         ST_AddBand(
                             ST_MakeEmptyRaster(64, 64, -122.49, 37.84, 0.00234375, -0.0021875, 0, 0, 4326),
                             '8BUI'::text,
                             64,
-                            0));
+                            0),
+                        'Offset raster grid for OGC dataset-map regression coverage');
                     """;
                 insert.Parameters.AddWithValue("name", rasterName);
                 await insert.ExecuteNonQueryAsync();

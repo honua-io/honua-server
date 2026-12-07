@@ -100,31 +100,14 @@ internal sealed partial class PostgresDatabaseMigrationRunner : IDatabaseMigrati
             cancellationToken.ThrowIfCancellationRequested();
 
             var usesCanonicalMigrationRoots = UsesCanonicalMigrationRoots(migrationsAssembly);
-            var includeRasterProviderMigrations = false;
             await using var connection = usesCanonicalMigrationRoots ? new NpgsqlConnection(connectionString) : null;
             if (connection is not null)
             {
                 await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
-                includeRasterProviderMigrations = await HasPostGisRasterAsync(connection, cancellationToken)
-                    .ConfigureAwait(false);
             }
 
-            var attachmentSchema = connection is null ? null : await PostgresAttachmentSchema.ResolveAsync(
-                connection, _metadataSchema, _migrations.Attachments!, allowPendingCreation: true, cancellationToken: cancellationToken)
-                .ConfigureAwait(false);
-            var registrySchema = connection is null ? null : await ResolveRegistrySchemaAsync(
-                connection, cancellationToken).ConfigureAwait(false);
-            var upgrader = BuildUpgrader(
-                BuildMigrationConnectionString(connectionString),
-                migrationsAssembly,
-                _metadataSchemaVariable,
-                includeRasterProviderMigrations,
-                _includeConfiguredSchemaAdoption,
-                _migrations.ConfiguredSchemaAdoptionMigration,
-                attachmentSchema, _migrations.Attachments,
-                _migrations.ResidentTables, _migrations.ConfiguredRegistryAdoptionMigration, registrySchema,
-                _migrations.ConfiguredFeatureStoreAdoptionMigration,
-                _migrations.ConfiguredFeatureStoreMetadataAdoptionMigration);
+            var context = await ResolveMigrationContextAsync(connection, cancellationToken).ConfigureAwait(false);
+            var upgrader = CreateUpgrader(BuildMigrationConnectionString(connectionString), migrationsAssembly, context);
             var journalIsNonEmpty = JournalIsNonEmpty(upgrader);
             var readerVerified = await VerifyReaderCompatibilityAsync(
                 upgrader, migrationsAssembly, usesCanonicalMigrationRoots, connection,
@@ -139,8 +122,8 @@ internal sealed partial class PostgresDatabaseMigrationRunner : IDatabaseMigrati
             var pendingScripts = scripts.Select(script => script.Name).ToArray();
             var classifications = ClassifyScripts(scripts);
             var executedButNotDiscoveredScripts = upgrader.GetExecutedButNotDiscoveredScripts().ToArray();
-            var bindings = attachmentSchema is null ? Array.Empty<DatabaseMigrationScriptBinding>() :
-                AttachmentSchemaScriptProvider.Describe(migrationsAssembly, _metadataSchema, attachmentSchema, _migrations.Attachments!);
+            var bindings = context.AttachmentSchema is null ? Array.Empty<DatabaseMigrationScriptBinding>() :
+                AttachmentSchemaScriptProvider.Describe(migrationsAssembly, _metadataSchema, context.AttachmentSchema, _migrations.Attachments!);
 
             return DatabaseMigrationPlan.Succeeded(
                 pendingScripts,
@@ -328,25 +311,11 @@ internal sealed partial class PostgresDatabaseMigrationRunner : IDatabaseMigrati
             try
             {
                 var usesCanonicalMigrationRoots = UsesCanonicalMigrationRoots(migrationsAssembly);
-                var includeRasterProviderMigrations = usesCanonicalMigrationRoots &&
-                    await HasPostGisRasterAsync(lockConnection, cancellationToken).ConfigureAwait(false);
-                var attachmentSchema = usesCanonicalMigrationRoots ? await PostgresAttachmentSchema.ResolveAsync(
-                    lockConnection, _metadataSchema, _migrations.Attachments!, allowPendingCreation: true, cancellationToken: cancellationToken)
-                    .ConfigureAwait(false) : null;
-                var registrySchema = usesCanonicalMigrationRoots ? await ResolveRegistrySchemaAsync(
-                    lockConnection, cancellationToken).ConfigureAwait(false) : null;
-                UpgradeEngine CreateUpgrader() => BuildUpgrader(
-                    migrationConnectionString,
-                    migrationsAssembly,
-                    _metadataSchemaVariable,
-                    includeRasterProviderMigrations,
-                    _includeConfiguredSchemaAdoption,
-                    _migrations.ConfiguredSchemaAdoptionMigration,
-                    attachmentSchema, _migrations.Attachments,
-                    _migrations.ResidentTables, _migrations.ConfiguredRegistryAdoptionMigration, registrySchema,
-                    _migrations.ConfiguredFeatureStoreAdoptionMigration,
-                    _migrations.ConfiguredFeatureStoreMetadataAdoptionMigration);
-                var upgrader = CreateUpgrader();
+                var context = await ResolveMigrationContextAsync(
+                    usesCanonicalMigrationRoots ? lockConnection : null,
+                    cancellationToken).ConfigureAwait(false);
+                UpgradeEngine CreateCurrentUpgrader() => CreateUpgrader(migrationConnectionString, migrationsAssembly, context);
+                var upgrader = CreateCurrentUpgrader();
                 var journalIsNonEmpty = JournalIsNonEmpty(upgrader);
                 var readerVerified = await VerifyReaderCompatibilityAsync(
                     upgrader, migrationsAssembly, usesCanonicalMigrationRoots, lockConnection,
@@ -358,8 +327,8 @@ internal sealed partial class PostgresDatabaseMigrationRunner : IDatabaseMigrati
                 }
 
                 var classifications = ClassifyScripts(upgrader.GetScriptsToExecute());
-                var bindings = attachmentSchema is null ? Array.Empty<DatabaseMigrationScriptBinding>() :
-                    AttachmentSchemaScriptProvider.Describe(migrationsAssembly, _metadataSchema, attachmentSchema, _migrations.Attachments!);
+                var bindings = context.AttachmentSchema is null ? Array.Empty<DatabaseMigrationScriptBinding>() :
+                    AttachmentSchemaScriptProvider.Describe(migrationsAssembly, _metadataSchema, context.AttachmentSchema, _migrations.Attachments!);
                 var migrationRunId = CreateMigrationRunId();
 
                 // 1. ADR-0060 fail-closed: reject unannotated contract scripts (default Enforce=true).
@@ -387,7 +356,7 @@ internal sealed partial class PostgresDatabaseMigrationRunner : IDatabaseMigrati
                 // A backup hook can take time or execute operator-owned work. Re-read
                 // the physical authority while still holding the canonical migration
                 // lock; never execute a rendered plan against a changed binding.
-                if (attachmentSchema is not null)
+                if (context.AttachmentSchema is not null)
                 {
                     var currentAttachmentSchema = await PostgresAttachmentSchema.ResolveAsync(
                         lockConnection, _metadataSchema, _migrations.Attachments!, allowPendingCreation: true,
@@ -401,7 +370,7 @@ internal sealed partial class PostgresDatabaseMigrationRunner : IDatabaseMigrati
                     }
                 }
 
-                var result = await PostgresMigrationDeadlockRetry.RunAsync(CreateUpgrader, cancellationToken)
+                var result = await PostgresMigrationDeadlockRetry.RunAsync(CreateCurrentUpgrader, cancellationToken)
                     .ConfigureAwait(false);
                 var appliedScripts = result.Scripts.Select(script => script.Name).ToArray();
 
@@ -414,7 +383,7 @@ internal sealed partial class PostgresDatabaseMigrationRunner : IDatabaseMigrati
                 // Record the forward-compatibility declaration an older rollback reader re-verifies.
                 // The planning engine still has the pre-upgrade journal cache, so load the journal
                 // the successful attempt committed.
-                var upgraded = CreateUpgrader();
+                var upgraded = CreateCurrentUpgrader();
                 await RecordReaderCompatibilityDeclarationsAsync(lockConnection, upgraded, cancellationToken)
                     .ConfigureAwait(false);
 
@@ -563,6 +532,101 @@ internal sealed partial class PostgresDatabaseMigrationRunner : IDatabaseMigrati
         await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
     }
 
+    private sealed record ResolvedMigrationContext
+    {
+        public bool IncludeRasterProviderMigrations { get; init; }
+
+        public bool HasPostDropPayloadRasterData { get; init; }
+
+        public string? AttachmentSchema { get; init; }
+
+        public string? RegistrySchema { get; init; }
+    }
+
+    private sealed record UpgraderSpec
+    {
+        public required string ConnectionString { get; init; }
+
+        public required Assembly MigrationsAssembly { get; init; }
+
+        public required string MetadataSchemaVariable { get; init; }
+
+        public bool IncludeRasterProviderMigrations { get; init; }
+
+        public bool HasPostDropPayloadRasterData { get; init; }
+
+        public string? RasterExternalStorageMigration { get; init; }
+
+        public bool IncludeConfiguredSchemaAdoption { get; init; }
+
+        public required string ConfiguredSchemaAdoptionMigration { get; init; }
+
+        public string? AttachmentSchema { get; init; }
+
+        public PostgresAttachmentMigrationContract? AttachmentContract { get; init; }
+
+        public IReadOnlyList<HonuaResidentTableBinding>? ResidentTableBindings { get; init; }
+
+        public string? ConfiguredRegistryAdoptionMigration { get; init; }
+
+        public string? RegistrySchema { get; init; }
+
+        public string? ConfiguredFeatureStoreAdoptionMigration { get; init; }
+
+        public string? ConfiguredFeatureStoreMetadataAdoptionMigration { get; init; }
+    }
+
+    private async Task<ResolvedMigrationContext> ResolveMigrationContextAsync(
+        NpgsqlConnection? connection,
+        CancellationToken cancellationToken)
+    {
+        if (connection is null)
+        {
+            return new ResolvedMigrationContext();
+        }
+
+        var includeRasterProviderMigrations = await HasPostGisRasterAsync(connection, cancellationToken)
+            .ConfigureAwait(false);
+        var hasPostDropPayloadRasterData = await HasPostDropPayloadRasterDataAsync(
+            connection,
+            _metadataSchema,
+            cancellationToken).ConfigureAwait(false);
+        var attachmentSchema = await PostgresAttachmentSchema.ResolveAsync(
+            connection, _metadataSchema, _migrations.Attachments!, allowPendingCreation: true, cancellationToken: cancellationToken)
+            .ConfigureAwait(false);
+        var registrySchema = await ResolveRegistrySchemaAsync(connection, cancellationToken).ConfigureAwait(false);
+        return new ResolvedMigrationContext
+        {
+            IncludeRasterProviderMigrations = includeRasterProviderMigrations,
+            HasPostDropPayloadRasterData = hasPostDropPayloadRasterData,
+            AttachmentSchema = attachmentSchema,
+            RegistrySchema = registrySchema,
+        };
+    }
+
+    private UpgradeEngine CreateUpgrader(
+        string migrationConnectionString,
+        Assembly migrationsAssembly,
+        ResolvedMigrationContext context)
+        => BuildUpgraderCore(new UpgraderSpec
+        {
+            ConnectionString = migrationConnectionString,
+            MigrationsAssembly = migrationsAssembly,
+            MetadataSchemaVariable = _metadataSchemaVariable,
+            IncludeRasterProviderMigrations = context.IncludeRasterProviderMigrations,
+            HasPostDropPayloadRasterData = context.HasPostDropPayloadRasterData,
+            RasterExternalStorageMigration = _migrations.RasterExternalStorageMigration,
+            IncludeConfiguredSchemaAdoption = _includeConfiguredSchemaAdoption,
+            ConfiguredSchemaAdoptionMigration = _migrations.ConfiguredSchemaAdoptionMigration,
+            AttachmentSchema = context.AttachmentSchema,
+            AttachmentContract = _migrations.Attachments,
+            ResidentTableBindings = _migrations.ResidentTables,
+            ConfiguredRegistryAdoptionMigration = _migrations.ConfiguredRegistryAdoptionMigration,
+            RegistrySchema = context.RegistrySchema,
+            ConfiguredFeatureStoreAdoptionMigration = _migrations.ConfiguredFeatureStoreAdoptionMigration,
+            ConfiguredFeatureStoreMetadataAdoptionMigration = _migrations.ConfiguredFeatureStoreMetadataAdoptionMigration,
+        });
+
     internal static UpgradeEngine BuildUpgrader(
         string connectionString,
         Assembly migrationsAssembly,
@@ -577,14 +641,32 @@ internal sealed partial class PostgresDatabaseMigrationRunner : IDatabaseMigrati
         string? registrySchema = null,
         string? configuredFeatureStoreAdoptionMigration = null,
         string? configuredFeatureStoreMetadataAdoptionMigration = null)
+        => BuildUpgraderCore(new UpgraderSpec
+        {
+            ConnectionString = connectionString,
+            MigrationsAssembly = migrationsAssembly,
+            MetadataSchemaVariable = metadataSchemaVariable,
+            IncludeRasterProviderMigrations = includeRasterProviderMigrations,
+            IncludeConfiguredSchemaAdoption = includeConfiguredSchemaAdoption,
+            ConfiguredSchemaAdoptionMigration = configuredSchemaAdoptionMigration,
+            AttachmentSchema = attachmentSchema,
+            AttachmentContract = attachmentContract,
+            ResidentTableBindings = residentTableBindings,
+            ConfiguredRegistryAdoptionMigration = configuredRegistryAdoptionMigration,
+            RegistrySchema = registrySchema,
+            ConfiguredFeatureStoreAdoptionMigration = configuredFeatureStoreAdoptionMigration,
+            ConfiguredFeatureStoreMetadataAdoptionMigration = configuredFeatureStoreMetadataAdoptionMigration,
+        });
+
+    private static UpgradeEngine BuildUpgraderCore(UpgraderSpec spec)
     {
         var connectionManager = new LockTimeoutConnectionManager(
-            new PostgresqlConnectionManager(connectionString),
+            new PostgresqlConnectionManager(spec.ConnectionString),
             DefaultMigrationLockTimeout);
         var builder = DeployChanges.To
             .PostgresqlDatabase(connectionManager)
             .JournalToPostgresqlTable("public", "schema_versions")
-            .WithVariable("HonuaSchema", metadataSchemaVariable)
+            .WithVariable("HonuaSchema", spec.MetadataSchemaVariable)
             .WithExecutionTimeout(DefaultMigrationExecutionTimeout)
             .WithTransaction()
             .LogToConsole();
@@ -594,40 +676,85 @@ internal sealed partial class PostgresDatabaseMigrationRunner : IDatabaseMigrati
         // Production has two canonical numbered roots: provider schema and server schema.
         // Synthetic migration assemblies used by the safety-gate tests remain intentionally
         // isolated and must not pull PostGIS migrations into their plain-PostgreSQL fixture.
-        var migrationAssemblies = includeRasterProviderMigrations
-            ? new[] { typeof(PostgresDatabaseMigrationRunner).Assembly, migrationsAssembly }
-            : new[] { migrationsAssembly };
-        var bindsResidentTablesToHonua = !string.Equals(metadataSchemaVariable,
-            SchemaSearchPath.ValidateAndQuote(HonuaResidentTableScriptProvider.ResidentSchema), StringComparison.Ordinal);
+        var migrationAssemblies = spec.IncludeRasterProviderMigrations
+            ? new[] { typeof(PostgresDatabaseMigrationRunner).Assembly, spec.MigrationsAssembly }
+            : new[] { spec.MigrationsAssembly };
 
         foreach (var assembly in migrationAssemblies)
         {
-            // Configured-schema adoption is a contract-phase move that only has meaning for a
-            // non-default Database:Schema. Omitting it at discovery time keeps an
-            // existing default-schema upgrade out of the nonce gate altogether.
-            var provider = new EmbeddedScriptProvider(assembly,
-                name => name.EndsWith(".sql", StringComparison.OrdinalIgnoreCase) &&
-                    (includeConfiguredSchemaAdoption ||
-                     (!string.Equals(name, configuredSchemaAdoptionMigration, StringComparison.Ordinal) &&
-                      !string.Equals(name, configuredRegistryAdoptionMigration, StringComparison.Ordinal) &&
-                      !string.Equals(name, configuredFeatureStoreAdoptionMigration, StringComparison.Ordinal) &&
-                      !string.Equals(name, configuredFeatureStoreMetadataAdoptionMigration, StringComparison.Ordinal))));
-            IScriptProvider schemaBoundProvider = bindsResidentTablesToHonua && residentTableBindings is { Count: > 0 }
-                ? new HonuaResidentTableScriptProvider(provider, residentTableBindings)
-                : provider;
-            if (registrySchema is not null && registrySchema != PostgresSchemaConfiguration.DefaultMetadataSchema)
-            {
-                schemaBoundProvider = new RegistrySchemaScriptProvider(schemaBoundProvider, registrySchema);
-            }
-            IScriptProvider selectedProvider = attachmentSchema is null ? schemaBoundProvider :
-                new AttachmentSchemaScriptProvider(schemaBoundProvider, attachmentSchema, migrationsAssembly,
-                    attachmentContract ?? throw new InvalidOperationException("Canonical attachment identities were not supplied."));
-            builder.WithScripts(selectedProvider);
+            builder.WithScripts(CreateAssemblyScriptProvider(assembly, spec));
         }
 
         return builder
             .WithScriptNameComparer(_migrationScriptNameComparer)
             .Build();
+    }
+
+    private static IScriptProvider CreateAssemblyScriptProvider(Assembly assembly, UpgraderSpec spec)
+    {
+        var bindsResidentTablesToHonua = !string.Equals(spec.MetadataSchemaVariable,
+            SchemaSearchPath.ValidateAndQuote(HonuaResidentTableScriptProvider.ResidentSchema), StringComparison.Ordinal);
+        // Configured-schema adoption is a contract-phase move that only has meaning for a
+        // non-default Database:Schema. Omitting it at discovery time keeps an
+        // existing default-schema upgrade out of the nonce gate altogether.
+        var provider = new EmbeddedScriptProvider(assembly,
+            name => name.EndsWith(".sql", StringComparison.OrdinalIgnoreCase) &&
+                (spec.IncludeConfiguredSchemaAdoption ||
+                 (!string.Equals(name, spec.ConfiguredSchemaAdoptionMigration, StringComparison.Ordinal) &&
+                  !string.Equals(name, spec.ConfiguredRegistryAdoptionMigration, StringComparison.Ordinal) &&
+                  !string.Equals(name, spec.ConfiguredFeatureStoreAdoptionMigration, StringComparison.Ordinal) &&
+                  !string.Equals(name, spec.ConfiguredFeatureStoreMetadataAdoptionMigration, StringComparison.Ordinal))));
+        IScriptProvider schemaBoundProvider = bindsResidentTablesToHonua && spec.ResidentTableBindings is { Count: > 0 }
+            ? new HonuaResidentTableScriptProvider(provider, spec.ResidentTableBindings)
+            : provider;
+        if (spec.RegistrySchema is not null && spec.RegistrySchema != PostgresSchemaConfiguration.DefaultMetadataSchema)
+        {
+            schemaBoundProvider = new RegistrySchemaScriptProvider(schemaBoundProvider, spec.RegistrySchema);
+        }
+
+        if (spec.HasPostDropPayloadRasterData && spec.RasterExternalStorageMigration is { } externalStorageMigration)
+        {
+            schemaBoundProvider = new PostDropRasterPayloadScriptProvider(schemaBoundProvider, externalStorageMigration);
+        }
+
+        return spec.AttachmentSchema is null
+            ? schemaBoundProvider
+            : new AttachmentSchemaScriptProvider(schemaBoundProvider, spec.AttachmentSchema, spec.MigrationsAssembly,
+                spec.AttachmentContract ?? throw new InvalidOperationException("Canonical attachment identities were not supplied."));
+    }
+
+    private static async Task<bool> HasPostDropPayloadRasterDataAsync(
+        NpgsqlConnection connection,
+        string metadataSchema,
+        CancellationToken cancellationToken)
+    {
+        var schemas = string.Equals(metadataSchema, PostgresSchemaConfiguration.DefaultMetadataSchema, StringComparison.Ordinal)
+            ? new[] { metadataSchema }
+            : new[] { metadataSchema, PostgresSchemaConfiguration.DefaultMetadataSchema };
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT EXISTS (
+                SELECT 1
+                FROM pg_catalog.pg_class c
+                JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+                WHERE n.nspname = ANY(@schemas)
+                  AND c.relname = 'raster_data'
+                  AND c.relkind = 'r'
+                  AND NOT EXISTS (
+                      SELECT 1
+                      FROM pg_catalog.pg_attribute a
+                      WHERE a.attrelid = c.oid
+                        AND a.attname = 'raster'
+                        AND NOT a.attisdropped)
+                  AND EXISTS (
+                      SELECT 1
+                      FROM pg_catalog.pg_attribute a
+                      WHERE a.attrelid = c.oid
+                        AND a.attname = 'convex_hull'
+                        AND NOT a.attisdropped))
+            """;
+        command.Parameters.AddWithValue("schemas", schemas);
+        return (bool)(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) ?? false);
     }
 
     private async Task<string> ResolveRegistrySchemaAsync(NpgsqlConnection connection, CancellationToken cancellationToken)

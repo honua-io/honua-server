@@ -34,6 +34,18 @@ internal sealed class OidcConfigurationManagerCache
     internal static OidcConfigurationManagerCache CreateForEnvironment(IHostEnvironment? environment)
         => new(() => OidcBackchannelHttpHandler.GetSharedClientForEnvironment(environment));
 
+    internal static OidcConfigurationManagerCache CreateForOidc(OidcBackchannelHandlerOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        if (OidcBackchannelHttpHandler.AllowsPrivateNetworks(options.Environment))
+        {
+            return CreateAllowingPrivateNetworks();
+        }
+
+        var sharedClient = new Lazy<HttpClient>(() => OidcBackchannelHttpHandler.CreateClientForOidc(options));
+        return new(() => sharedClient.Value);
+    }
+
     internal static OidcConfigurationManagerCache CreateAllowingPrivateNetworks()
         => new(OidcBackchannelHttpHandler.GetSharedClientAllowingPrivateNetworks);
 
@@ -141,9 +153,10 @@ internal sealed class OidcPortalCredentialVerifier : IPortalCredentialVerifier
             return null;
         }
 
+        var readableLogin = ServiceDataEditorAuthorization.ResolveReadableLogin(principal);
         var displayName = principal.FindFirstValue(ClaimTypes.Name)
             ?? principal.FindFirstValue("name")
-            ?? principal.FindFirstValue("preferred_username");
+            ?? readableLogin;
 
         var tenantClaim = principal.FindFirst(TenantIdClaimType)
             ?? principal.FindFirst(AzureTenantClaimType);
@@ -222,6 +235,7 @@ internal sealed class OidcPortalCredentialVerifier : IPortalCredentialVerifier
             })
         {
             RolesDependOnlyOnRoleClaimSelection = rolesDependOnlyOnRoleClaimSelection,
+            Username = readableLogin,
         };
     }
 

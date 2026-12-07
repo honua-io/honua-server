@@ -77,12 +77,39 @@ public sealed record GeoservicesLayerInfo
 
     public Honua.Core.Features.Metadata.Domain.V2.MetadataV2Subtypes? Subtypes { get; init; }
 
+    public bool SubtypesTruncated { get; init; }
+
     public IReadOnlyList<Honua.Core.Features.Metadata.Domain.V2.MetadataV2AttributeRule>? AttributeRules { get; init; }
+
+    public bool AttributeRulesTruncated { get; init; }
+
+    public GeoservicesEditFieldsInfo? EditFieldsInfo { get; init; }
+}
+
+public sealed record GeoservicesEditFieldsInfo
+{
+    public string? CreatorField { get; init; }
+
+    public string? CreationDateField { get; init; }
+
+    public string? EditorField { get; init; }
+
+    public string? EditDateField { get; init; }
+
+    public bool HasAny =>
+        !string.IsNullOrWhiteSpace(CreatorField) ||
+        !string.IsNullOrWhiteSpace(CreationDateField) ||
+        !string.IsNullOrWhiteSpace(EditorField) ||
+        !string.IsNullOrWhiteSpace(EditDateField);
 }
 
 public sealed record GeoservicesFieldInfo : FieldDefinitionBase
 {
     public Honua.Core.Features.Metadata.Domain.V2.MetadataV2FieldDomain? Domain { get; init; }
+
+    public bool DomainTruncated { get; init; }
+
+    public string? TruncatedDomainName { get; init; }
 
     public bool IsObjectId => Type.Equals("esriFieldTypeOID", StringComparison.OrdinalIgnoreCase);
 

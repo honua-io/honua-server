@@ -50,6 +50,7 @@ internal sealed partial class PortalTokenIssuer(
         var record = new PortalTokenRecord
         {
             PrincipalId = request.PrincipalId,
+            Username = request.Username,
             DisplayName = request.DisplayName,
             TenantId = request.TenantId,
             Roles = request.Roles.ToArray(),
@@ -136,6 +137,7 @@ internal sealed partial class PortalTokenIssuer(
         var record = new PortalTokenRecord
         {
             PrincipalId = presented.PrincipalId,
+            Username = presented.Username,
             DisplayName = presented.DisplayName,
             TenantId = presented.TenantId,
             Roles = presented.Roles,
@@ -399,14 +401,37 @@ internal sealed partial class PortalTokenIssuer(
         PortalTokenRecord record,
         string[] roles)
     {
+        var claims = BuildProjectedClaims(record, roles);
+        var identity = new ClaimsIdentity(
+            claims,
+            AuthSchemeName,
+            ClaimTypes.Name,
+            ClaimTypes.Role);
+
+        // auth_type and the client binding are projected from the server-side token
+        // record, never from the presented token value, so mark them framework-owned
+        // and they survive shared claim sanitization.
+        CanonicalSecurityActor.StampAuthorityClaims(identity);
+
+        return new ClaimsPrincipal(identity);
+    }
+
+    private static List<Claim> BuildProjectedClaims(PortalTokenRecord record, string[] roles)
+    {
+        var effectiveName = !string.IsNullOrWhiteSpace(record.Username) ? record.Username : record.PrincipalId;
         List<Claim> claims =
         [
-            new(ClaimTypes.Name, record.PrincipalId),
+            new(ClaimTypes.Name, effectiveName),
             new(ClaimTypes.NameIdentifier, Subject(record)),
             .. AuthenticationTypeClaims(record, roles),
             new(BindingClaimType, record.ClientType.ToString()),
             .. FederatedIdentityClaims(record.Source),
         ];
+
+        if (!string.IsNullOrWhiteSpace(record.Username))
+        {
+            claims.Add(new Claim("preferred_username", record.Username));
+        }
 
         if (!string.IsNullOrWhiteSpace(record.DisplayName))
         {
@@ -421,19 +446,7 @@ internal sealed partial class PortalTokenIssuer(
         claims.AddRange(roles
             .Where(static role => !string.IsNullOrWhiteSpace(role))
             .Select(static role => new Claim(ClaimTypes.Role, role)));
-
-        var identity = new ClaimsIdentity(
-            claims,
-            AuthSchemeName,
-            ClaimTypes.Name,
-            ClaimTypes.Role);
-
-        // auth_type and the client binding are projected from the server-side token
-        // record, never from the presented token value, so mark them framework-owned
-        // and they survive shared claim sanitization.
-        CanonicalSecurityActor.StampAuthorityClaims(identity);
-
-        return new ClaimsPrincipal(identity);
+        return claims;
     }
 
     private static IEnumerable<Claim> AuthenticationTypeClaims(PortalTokenRecord record, string[] roles)
@@ -525,6 +538,8 @@ internal sealed partial class PortalTokenIssuer(
 internal sealed class PortalTokenRecord
 {
     public required string PrincipalId { get; init; }
+
+    public string? Username { get; init; }
 
     public string? DisplayName { get; init; }
 

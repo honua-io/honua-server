@@ -116,6 +116,60 @@ public sealed class OidcBackchannelHttpHandlerTests
         await streamedAct.Should().ThrowAsync<InvalidOperationException>().WithMessage("*maximum allowed size*");
     }
 
+    [UnitTest]
+    public async Task CreateClientForOidc_Production_AllowsConfiguredPrivateAuthorityAndBlocksOffOrigin()
+    {
+        using var listener = new LocalRedirectAndDiscoveryServer();
+        var prodEnv = new StubHostEnvironment("Production");
+        var defaultOptions = CreateGenericOidcOptions(listener.BaseUrl);
+
+        using var defaultClient = OidcBackchannelHttpHandler.CreateClientForOidc(
+            new OidcBackchannelHandlerOptions { Environment = prodEnv, GetOidcOptions = () => defaultOptions });
+        var defaultAct = () => defaultClient.GetAsync(listener.OkUrl);
+        await defaultAct.Should().ThrowAsync<HttpRequestException>()
+            .WithMessage("*private, loopback, or unresolvable*");
+
+        var optedInOptions = CreateGenericOidcOptions(listener.BaseUrl);
+        optedInOptions.AllowPrivateNetworkAuthorities = true;
+        using var optedInClient = OidcBackchannelHttpHandler.CreateClientForOidc(
+            new OidcBackchannelHandlerOptions { Environment = prodEnv, GetOidcOptions = () => optedInOptions });
+        using var okResponse = await optedInClient.GetAsync(listener.OkUrl);
+        okResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var offOriginAct = () => optedInClient.GetAsync("http://127.0.0.1:1/other");
+        await offOriginAct.Should().ThrowAsync<HttpRequestException>()
+            .WithMessage("*private, loopback, or unresolvable*");
+    }
+
+    [UnitTest]
+    public async Task CreateClientForOidc_Production_StillBlocksLinkLocalMetadataWhenOptedIn()
+    {
+        var prodEnv = new StubHostEnvironment("Production");
+        var metadataOptions = CreateGenericOidcOptions("https://idp.internal.test");
+        metadataOptions.AllowPrivateNetworkAuthorities = true;
+        using var metadataClient = OidcBackchannelHttpHandler.CreateClientForOidc(new OidcBackchannelHandlerOptions
+        {
+            Environment = prodEnv,
+            GetOidcOptions = () => metadataOptions,
+            HostAddressResolver = (_, _) => Task.FromResult(new[] { IPAddress.Parse("169.254.169.254") }),
+        });
+
+        var metadataAct = () => metadataClient.GetAsync("https://idp.internal.test/.well-known/openid-configuration");
+        await metadataAct.Should().ThrowAsync<HttpRequestException>()
+            .WithMessage("*private, loopback, or unresolvable*");
+    }
+
+    private static OidcAuthenticationOptions CreateGenericOidcOptions(string authority) => new()
+    {
+        Enabled = true,
+        Generic = new GenericOidcProviderOptions
+        {
+            Enabled = true,
+            Authority = authority,
+            ClientId = "console-client",
+        },
+    };
+
     private sealed class StubHostEnvironment(string environmentName) : IHostEnvironment
     {
         public string EnvironmentName { get; set; } = environmentName;

@@ -172,12 +172,11 @@ public sealed partial class PostgresRasterStoreQueryTests
             await using var connection = await fixture.GetConnectionAsync(schemaName);
             await using var command = connection.CreateCommand();
             command.CommandText = """
-                INSERT INTO raster_data (layer_id, name, raster, acquisition_date, created_at)
-                SELECT @layerId, 'native-seam', ST_SetValue(ST_SetValue(
+                SELECT insert_raster_data(
+                    @layerId, 'native-seam', ST_SetValue(ST_SetValue(
                     ST_AddBand(ST_MakeEmptyRaster(520, 1, 0, 1, 1, -1, 0, 0, 4326),
                                '16BUI'::text, 7::float8, 65535::float8),
-                    1, 257, 1, 65535::float8), 1, 258, 1, 0::float8), NOW(), NOW()
-                RETURNING id
+                    1, 257, 1, 65535::float8), 1, 258, 1, 0::float8), NULL, NOW(), FALSE, NOW())
                 """;
             command.Parameters.AddWithValue("layerId", LayerId);
             var rasterId = (long)(await command.ExecuteScalarAsync())!;
@@ -212,9 +211,9 @@ public sealed partial class PostgresRasterStoreQueryTests
             await using var connection = await fixture.GetConnectionAsync(schemaName);
             await using var command = connection.CreateCommand();
             command.CommandText = """
-                INSERT INTO raster_data (layer_id, name, raster, acquisition_date, created_at)
-                VALUES (@layerId, 'no-bands', ST_MakeEmptyRaster(2, 2, 0, 10, 5, -5, 0, 0, 4326), NOW(), NOW())
-                RETURNING id
+                SELECT insert_raster_data(
+                    @layerId, 'no-bands', ST_MakeEmptyRaster(2, 2, 0, 10, 5, -5, 0, 0, 4326),
+                    NULL, NOW(), FALSE, NOW())
                 """;
             command.Parameters.AddWithValue("layerId", LayerId);
             var noBandsId = (long)(await command.ExecuteScalarAsync())!;

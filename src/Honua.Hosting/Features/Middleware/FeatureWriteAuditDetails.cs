@@ -37,7 +37,7 @@ internal static class FeatureWriteAuditDetails
         var ids = new JsonArray();
         foreach (var id in OrEmpty(createdIds).Concat(requested).Where(static id => id > 0).Distinct().Take(MaxObjectIds))
         {
-            ids.Add(JsonValue.Create(id));
+            ids.Add((JsonNode)JsonValue.Create(id));
         }
 
         return ids;

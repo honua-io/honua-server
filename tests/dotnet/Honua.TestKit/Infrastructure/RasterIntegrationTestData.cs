@@ -158,18 +158,19 @@ public static class RasterIntegrationTestData
     {
         await using var command = connection.CreateCommand();
         command.CommandText = """
-            INSERT INTO honua.raster_data (layer_id, name, description, raster, acquisition_date, created_at)
-            SELECT @layerId,
-                   @name,
-                   @description,
-                   ST_AddBand(
-                       ST_MakeEmptyRaster(@width, @height, @upperLeftX, @upperLeftY, @scaleX, @scaleY, 0, 0, @srid),
-                       '32BF'::text,
-                       @value,
-                       NULL
-                   ),
-                   @acquisitionDate,
-                   @createdAt;
+            SELECT honua.insert_raster_data(
+                @layerId,
+                @name,
+                ST_AddBand(
+                    ST_MakeEmptyRaster(@width, @height, @upperLeftX, @upperLeftY, @scaleX, @scaleY, 0, 0, @srid),
+                    '32BF'::text,
+                    @value,
+                    NULL
+                ),
+                @description,
+                @acquisitionDate,
+                FALSE,
+                @createdAt);
             """;
         command.Parameters.AddWithValue("layerId", layerId);
         command.Parameters.AddWithValue("name", raster.Name);

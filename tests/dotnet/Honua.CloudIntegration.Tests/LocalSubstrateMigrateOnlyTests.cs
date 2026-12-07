@@ -132,11 +132,13 @@ public sealed partial class LocalSubstrateMigrateOnlyTests : IClassFixture<Local
             Attachments = full.Attachments,
             KnownMigrationNames = shipped,
         });
+        var shippedReaderSchema = MigrationReaderCompatibility.ReaderSchemaOf(
+            shipped.Where(name => name.StartsWith("Honua.Server.Migrations.", StringComparison.Ordinal)));
         newest.Should().HaveCount(3);
         foreach (var name in newest)
         {
             MigrationReaderCompatibility.ReadSchemaNumber(name).Should().BeGreaterThan(
-                MigrationReaderCompatibility.ReaderSchemaOf(shipped), name);
+                shippedReaderSchema, name);
         }
 
         // A shipped script may opt out with honua:reader-incompatible (142 does). The older reader must

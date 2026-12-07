@@ -54,6 +54,81 @@ public sealed class GeoservicesLayerPublicationServiceTests
         warnings.Should().BeEmpty();
     }
 
+    [Fact]
+    public async Task TryPublishImportedLayerAsync_RemapsSourceEditFieldsInfoOntoPublishRequest()
+    {
+        LayerPublishRequest? captured = null;
+        var publishing = new Mock<ILayerPublishingService>(MockBehavior.Strict);
+        publishing.Setup(service => service.PublishLayerAsync("Host=unused", It.IsAny<LayerPublishRequest>(), CancellationToken.None))
+            .Callback<string, LayerPublishRequest, CancellationToken>((_, req, _) => captured = req)
+            .ReturnsAsync(PublishedParcels());
+        var publication = new GeoservicesLayerPublicationService(NullLogger<GeoservicesLayerPublicationService>.Instance, publishing.Object);
+
+        await publication.TryPublishImportedLayerAsync(new()
+        {
+            ServiceUrl = "https://example.com/rest/services/Planning/FeatureServer",
+            LayerId = 0,
+            TableName = "parcels",
+            ServiceName = "planning",
+        }, "honua_data", CreateTrackedParcelsLayerInfo(), [], null, "job", DateTimeOffset.UtcNow, 1, "Host=unused", CancellationToken.None);
+
+        captured.Should().NotBeNull();
+        captured!.EditorTracking.Should().BeEquivalentTo(new LayerEditorTracking
+        {
+            CreatorField = "created_user",
+            CreatedAtField = "created_date",
+            EditorField = "last_edited_user",
+            UpdatedAtField = "last_edited_date"
+        });
+    }
+
+    private static GeoservicesLayerInfo CreateTrackedParcelsLayerInfo() => new()
+    {
+        Id = 0,
+        Name = "Parcels",
+        GeometryType = "esriGeometryPolygon",
+        Fields =
+        [
+            new GeoservicesFieldInfo { Name = "OBJECTID", Type = "esriFieldTypeOID" },
+            new GeoservicesFieldInfo { Name = "Created User", Type = "esriFieldTypeString" },
+            new GeoservicesFieldInfo { Name = "Created Date", Type = "esriFieldTypeDate" },
+            new GeoservicesFieldInfo { Name = "Last Edited User", Type = "esriFieldTypeString" },
+            new GeoservicesFieldInfo { Name = "Last Edited Date", Type = "esriFieldTypeDate" }
+        ],
+        EditFieldsInfo = new GeoservicesEditFieldsInfo
+        {
+            CreatorField = "Created User",
+            CreationDateField = "Created Date",
+            EditorField = "Last Edited User",
+            EditDateField = "Last Edited Date"
+        }
+    };
+
+    [Fact]
+    public void ResolveEditorTracking_WhenNamedTrackingFieldIsMissing_ReportsMissingField()
+    {
+        var layerInfo = new GeoservicesLayerInfo
+        {
+            Id = 0,
+            Name = "Parcels",
+            Fields =
+            [
+                new GeoservicesFieldInfo { Name = "OBJECTID", Type = "esriFieldTypeOID" },
+                new GeoservicesFieldInfo { Name = "created_user", Type = "esriFieldTypeString" }
+            ],
+            EditFieldsInfo = new GeoservicesEditFieldsInfo
+            {
+                CreatorField = "created_user",
+                EditorField = "missing_editor_col"
+            }
+        };
+
+        var resolution = GeoservicesImportColumns.ResolveEditorTracking(layerInfo, GeoservicesImportColumns.Map(layerInfo));
+
+        resolution.Tracking.Should().BeEquivalentTo(new LayerEditorTracking { CreatorField = "created_user" });
+        resolution.MissingFields.Should().ContainSingle().Which.Should().Contain("missing_editor_col");
+    }
+
     [Theory]
     [InlineData(false, LayerPublishingErrorKind.Conflict)]
     [InlineData(false, LayerPublishingErrorKind.Validation)]

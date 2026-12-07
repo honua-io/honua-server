@@ -42,6 +42,49 @@ public sealed class EditOwnerSubjectTests
     }
 
     [UnitTest]
+    public void OidcPrincipalWithUuidSubAndEmail_ResolvesReadableLoginAndSkipsUnverifiedEmail()
+    {
+        const string subjectUuid = "8418b428-90b1-701b-1234-567890abcdef";
+        var emailPrincipal = new ClaimsPrincipal(new ClaimsIdentity(
+            [new Claim(ClaimTypes.NameIdentifier, subjectUuid), new Claim("sub", subjectUuid), new Claim("email", "a@b")],
+            authenticationType: "Bearer"));
+        ServiceDataEditorAuthorization.ResolveOwnerSubject(emailPrincipal).Should().Be("a@b");
+
+        var unverifiedEmail = new ClaimsPrincipal(new ClaimsIdentity(
+            [new Claim(ClaimTypes.NameIdentifier, subjectUuid), new Claim("email", "spoofed@b"), new Claim("email_verified", "false")],
+            authenticationType: "Bearer"));
+        ServiceDataEditorAuthorization.ResolveOwnerSubject(unverifiedEmail).Should().Be(subjectUuid);
+    }
+
+    [UnitTest]
+    public async Task OidcPrincipalWithUuidSubAndEmail_StampsReadableEmailAndPassesOwnerOnlyEdit()
+    {
+        const string subjectUuid = "8418b428-90b1-701b-1234-567890abcdef";
+        var emailPrincipal = new ClaimsPrincipal(new ClaimsIdentity(
+            [new Claim(ClaimTypes.NameIdentifier, subjectUuid), new Claim("email", "a@b")],
+            authenticationType: "Bearer"));
+        var editPrincipal = new EditPrincipal(
+            ServiceDataEditorAuthorization.ResolveOwnerSubject(emailPrincipal),
+            IsAuthenticated: true,
+            IsAdmin: false);
+
+        var inserted = await CreateHandler().BuildFeatureFromGeoServicesAsync(
+            new GeoServicesFeature { Attributes = new Dictionary<string, object?> { ["name"] = "tracked" } },
+            0, TrackedResource(), AttributeRuleEditEvent.Insert, editPrincipal, CancellationToken.None,
+            timeProvider: new FixedTimeProvider(new DateTimeOffset(2026, 10, 14, 3, 4, 5, TimeSpan.Zero)));
+        inserted.Attributes["created_user"].Should().Be("a@b");
+        inserted.Attributes["editor"].Should().Be("a@b");
+
+        var context = new FeatureServerEditsHandler.EditOperationContext { UpdateResults = new EditResult?[1], RequiresOwnerGuards = true };
+        await CreateHandler(OwnerReader(() => "a@b")).ProcessUpdateOperationsAsync(
+            new ApplyEditsRequest { Updates = [EditFeature(7, "updated-by-owner")] },
+            context, OwnerEditResource(), storageLayerId: 7, editPrincipal,
+            guardUpdateSnapshot: false, versionContext: null, CancellationToken.None);
+
+        context.UpdateWriteFeatures.Should().ContainSingle(feature => feature.Id == 7);
+    }
+
+    [UnitTest]
     public async Task NonAdminUpdate_ChangedOwner_IsRejected_AndOmittedOwnerIsPreserved()
     {
         var handler = CreateHandler();

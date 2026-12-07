@@ -331,7 +331,7 @@ public sealed class VectorProcessParityIntegrationTests(DatabaseFixtureAdapter d
                         command.Parameters.AddWithValue("serviceName", service);
                         await command.ExecuteNonQueryAsync();
                     });
-                    await fixture.Postgres.ExecuteDdlUnderLockAsync($"DROP TABLE IF EXISTS public.{table}");
+                    await fixture.Postgres.ExecuteDdlUnderLockAsync($"DROP TABLE IF EXISTS public.{table} CASCADE");
                 }
             }
             finally

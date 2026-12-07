@@ -190,7 +190,7 @@ internal sealed partial class PostgresTerrainTileService : ITerrainTileService
             WHERE layer_id = @layerId
               AND srid > 0
               AND ST_Intersects(
-                  ST_ConvexHull(raster),
+                  convex_hull,
                   CASE
                       WHEN srid = 3857 THEN tb.geom
                       ELSE ST_Transform(tb.geom, srid)
@@ -234,8 +234,11 @@ internal sealed partial class PostgresTerrainTileService : ITerrainTileService
                        r.created_at,
                        COALESCE(r.acquisition_date, r.created_at) AS effective_acquisition,
                        r.srid,
-                       r.raster,
-                       ST_ConvexHull(r.raster) AS hull
+                       r.scale_x,
+                       r.scale_y,
+                       r.skew_x,
+                       r.skew_y,
+                       r.convex_hull AS hull
                 FROM {_rasterDataTable} r
                 WHERE r.layer_id = @layerId
                   AND r.id = ANY(@rasterIds)
@@ -369,8 +372,8 @@ internal sealed partial class PostgresTerrainTileService : ITerrainTileService
         command.CommandText = $"""
             WITH source_extents AS (
                 SELECT CASE
-                           WHEN srid = 4326 THEN ST_Envelope(raster)::geometry
-                           ELSE ST_Transform(ST_Envelope(raster)::geometry, 4326)
+                           WHEN srid = 4326 THEN envelope
+                           ELSE ST_Transform(envelope, 4326)
                        END AS geom
                 FROM {_rasterDataTable}
                 WHERE layer_id = @layerId

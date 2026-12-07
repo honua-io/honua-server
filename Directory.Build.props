@@ -118,12 +118,13 @@
 
   <!--
     Library-level IsAotCompatible was considered here to surface IL warnings in
-    every shipped assembly but propagating [RequiresDynamicCode] annotations
-    turned into a cascade (every caller of an AOT-unsafe config-binding helper
-    also has to be annotated) with no runtime benefit because the Server's
-    PublishAot=true already catches cross-assembly issues at publish time and
-    the EnableConfigurationBindingGenerator above makes the common
-    ConfigurationBinder.Bind / Configure<T> paths trim-safe at the source.
+    every shipped assembly, but marking libraries IsTrimmable/IsAotCompatible
+    cascades [RequiresDynamicCode] annotations across callers. Instead,
+    Directory.Build.targets enables EnableAotAnalyzer and EnableTrimAnalyzer on
+    AOT-eligible src/ projects during Release/CI builds so IL2xxx/IL3xxx errors
+    fail PR Gate / Analyzers at compile time without the metadata cascade, while
+    EnableConfigurationBindingGenerator above keeps ConfigurationBinder paths
+    trim-safe at the source.
   -->
 
   <!--

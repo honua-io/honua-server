@@ -194,19 +194,26 @@ internal static class SharingCommunityEndpoints
     internal static async Task<IReadOnlyList<GroupResponse>> GetUserGroupsAsync(
         HttpContext context, IPortalGroupStore groupStore, string username, CancellationToken cancellationToken)
     {
-        if (!PortalResourceReadAuthorizer.TryGetTrustedTenant(context, out _)
-            || !string.Equals(context.User.FindFirstValue(ClaimTypes.NameIdentifier), username, StringComparison.OrdinalIgnoreCase))
+        var subject = context.User.FindFirstValue(ClaimTypes.NameIdentifier);
+        var readable = ResolveUsername(context.User);
+        var callerMatches = string.Equals(subject, username, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(readable, username, StringComparison.OrdinalIgnoreCase);
+        if (!PortalResourceReadAuthorizer.TryGetTrustedTenant(context, out _) || !callerMatches)
         {
             return [];
         }
 
         var groups = await groupStore.ListAsync(cancellationToken).ConfigureAwait(false);
         return groups.Where(group => PortalResourceReadAuthorizer.IsGroupTenantVisible(context, group)
-                && (string.Equals(group.Owner, username, StringComparison.OrdinalIgnoreCase)
-                    || group.Members.Contains(username, StringComparer.OrdinalIgnoreCase)))
+                && (MatchesCaller(group.Owner, username, subject)
+                    || group.Members.Any(member => MatchesCaller(member, username, subject))))
             .OrderBy(group => group.Id, StringComparer.Ordinal)
             .Select(group => ToGroup(group, includeMembers: true)).ToArray();
     }
+
+    private static bool MatchesCaller(string candidate, string username, string? subject)
+        => string.Equals(candidate, username, StringComparison.OrdinalIgnoreCase)
+            || (!string.IsNullOrWhiteSpace(subject) && string.Equals(candidate, subject, StringComparison.OrdinalIgnoreCase));
 
     private static async Task<IResult> HandleGroupContentAsync(
         HttpContext context,
@@ -581,8 +588,8 @@ internal static class SharingCommunityEndpoints
     }
 
     private static string ResolveUsername(ClaimsPrincipal principal)
-        => principal.FindFirstValue(ClaimTypes.NameIdentifier)
-            ?? principal.FindFirstValue("preferred_username")
+        => ServiceDataEditorAuthorization.ResolveReadableLogin(principal)
+            ?? principal.FindFirstValue(ClaimTypes.NameIdentifier)
             ?? principal.FindFirstValue("sub")
             ?? principal.Identity?.Name
             ?? "user";
