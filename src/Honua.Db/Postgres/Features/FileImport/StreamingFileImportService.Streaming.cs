@@ -171,8 +171,11 @@ internal sealed partial class StreamingFileImportService
                 var readable = columnNames.Publish(unreadableFeatures.Readable(featureStream, cancellationToken), cancellationToken);
                 var inspected = ObserveSourceCrsPassAsync(
                     readable,
-                    new SourceCrsPassCheck(sourceSrid, checksMixedSourceCrsInPass, undeclaredScan,
-                        () => (wktGeometryDiagnostics?.UnparseableRecords ?? 0) + unreadableFeatures.Count),
+                    new SourceCrsPassCheck(sourceSrid, () => (wktGeometryDiagnostics?.UnparseableRecords ?? 0) + unreadableFeatures.Count)
+                    {
+                        ChecksMixedSourceCrs = checksMixedSourceCrsInPass,
+                        UndeclaredScan = undeclaredScan,
+                    },
                     cancellationToken);
                 await foreach (var feature in rowScreen.Screen(inspected, cancellationToken).WithCancellation(cancellationToken))
                 {
@@ -578,20 +581,23 @@ internal sealed partial class StreamingFileImportService
         }
     }
 
-    private sealed record DirectExistingTargetCrsPreflight(
-        Stream Stream,
-        SupportedFileFormat Format,
-        int SourceSrid,
-        int? RequestedSourceSrid,
-        CsvImportOptions? CsvOptions,
-        string[] Warnings,
-        bool ChecksUndeclaredCrs);
+    private sealed record DirectExistingTargetCrsPreflight(Stream Stream, SupportedFileFormat Format, int SourceSrid)
+    {
+        public int? RequestedSourceSrid { get; init; }
 
-    private sealed record SourceCrsPassCheck(
-        int SourceSrid,
-        bool ChecksMixedSourceCrs,
-        CoordinateScan? UndeclaredScan,
-        Func<int> SkippedRows);
+        public CsvImportOptions? CsvOptions { get; init; }
+
+        public required string[] Warnings { get; init; }
+
+        public bool ChecksUndeclaredCrs { get; init; }
+    }
+
+    private sealed record SourceCrsPassCheck(int SourceSrid, Func<int> SkippedRows)
+    {
+        public bool ChecksMixedSourceCrs { get; init; }
+
+        public CoordinateScan? UndeclaredScan { get; init; }
+    }
 
     private static async Task<string[]> PreflightDirectExistingTargetCrsAsync(
         DirectExistingTargetCrsPreflight preflight,
@@ -652,7 +658,13 @@ internal sealed partial class StreamingFileImportService
 
     private static Task<string[]> PrepareDirectTargetCrsAsync(StreamingImportPlan plan, CancellationToken cancellationToken)
         => PreflightDirectExistingTargetCrsAsync(
-            new(plan.FileStream, plan.Format, plan.SourceSrid, plan.Request.SourceSrid, plan.Request.CsvOptions, plan.Warnings, plan.ChecksUndeclaredCrsInPass),
+            new(plan.FileStream, plan.Format, plan.SourceSrid)
+            {
+                RequestedSourceSrid = plan.Request.SourceSrid,
+                CsvOptions = plan.Request.CsvOptions,
+                Warnings = plan.Warnings,
+                ChecksUndeclaredCrs = plan.ChecksUndeclaredCrsInPass,
+            },
             cancellationToken);
 
     private static (string[] Warnings, CoordinateScan? UndeclaredScan, bool ChecksMixedSourceCrsInPass) CreateSinglePassCrsState(

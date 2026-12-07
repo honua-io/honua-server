@@ -122,19 +122,7 @@ public sealed partial class ImportReportEndpointTests
     [Endpoint("GET /api/v1/admin/import/attention")]
     public async Task ImportFile_PublishedLayerRefreshFails_SavesReportAsSucceededWithIssuesAndSurfacesInAttention()
     {
-        var publisher = Substitute.For<ILayerPublishingService>();
-        publisher.RefreshMaterializedFeaturesForSourceTableAsync(
-                Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
-            .ThrowsAsync(new InvalidOperationException("snapshot refresh failed"));
-        await using var host = new WebAppFixture()
-            .ConfigureWebHost(builder =>
-            {
-                builder.UseSetting("HONUA_DEV_AUTH", "false");
-                builder.UseSetting("HONUA_DEV_AUTH_ALLOW_BYPASS", "false");
-                builder.UseSetting("HONUA_ADMIN_PASSWORD", WebAppFixture.SharedAdminPassword);
-            })
-            .ReplaceService<ILayerPublishingService>(publisher);
-        await host.InitializeAsync();
+        await using var host = await CreateFailingRefreshHostAsync();
         using var admin = host.CreateClient(client => client.DefaultRequestHeaders.Add("X-API-Key", WebAppFixture.SharedAdminPassword));
 
         var table = NewTable();
@@ -164,6 +152,24 @@ public sealed partial class ImportReportEndpointTests
         var attentionItem = attentionDoc.RootElement.GetProperty("items").EnumerateArray()
             .Should().ContainSingle(item => item.GetProperty("reportId").GetString() == reportId).Subject;
         attentionItem.GetProperty("summary").GetString().Should().Contain("could not be refreshed");
+    }
+
+    private static async Task<WebAppFixture> CreateFailingRefreshHostAsync()
+    {
+        var publisher = Substitute.For<ILayerPublishingService>();
+        publisher.RefreshMaterializedFeaturesForSourceTableAsync(
+                Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .ThrowsAsync(new InvalidOperationException("snapshot refresh failed"));
+        var host = new WebAppFixture()
+            .ConfigureWebHost(builder =>
+            {
+                builder.UseSetting("HONUA_DEV_AUTH", "false");
+                builder.UseSetting("HONUA_DEV_AUTH_ALLOW_BYPASS", "false");
+                builder.UseSetting("HONUA_ADMIN_PASSWORD", WebAppFixture.SharedAdminPassword);
+            })
+            .ReplaceService<ILayerPublishingService>(publisher);
+        await host.InitializeAsync();
+        return host;
     }
 
     private static async Task<HttpResponseMessage> PostUploadAsync(HttpClient client, ImportReportUpload upload)

@@ -176,22 +176,13 @@ public sealed partial class ImportTypedColumnTests
     [Operation(Operations.Import)]
     public async Task ImportFileAsync_UndeclaredProjectedUpload_ReadsOnceDropsStagingAndPublishesNothing()
     {
-        const int rowCount = 3_000;
-        var (fileName, bytes, csvOptions) = BuildLargeUndeclaredPayload("csv", rowCount, projected: true);
+        var (fileName, bytes, csvOptions) = BuildLargeUndeclaredPayload("csv", rowCount: 3_000, projected: true);
         var schema = await fixture.CreateIsolatedSchemaAsync("SinglePass_Projected");
         await InstallImportFunctionsAsync();
         try
         {
-            var provider = new TestConnectionProvider(fixture.DataSource, schema);
-            var service = new StreamingFileImportService(
-                provider,
-                new CrsDetectionService(provider, NullLogger<CrsDetectionService>.Instance),
-                new FileFormatDetectionService(NullLogger<FileFormatDetectionService>.Instance),
-                new NoopPerformanceMonitor(),
-                NullLogger<StreamingFileImportService>.Instance,
-                schemaConfiguration: ImportTestSchemaConfiguration.WithOperational(schema));
+            var service = CreateSinglePassImportService(schema);
             await using var stream = new TailReadCountingStream(bytes);
-
             var result = await service.ImportFileAsync(new ImportRequest
             {
                 FileStream = stream,
@@ -206,16 +197,35 @@ public sealed partial class ImportTypedColumnTests
             result.ErrorCode.Should().Be(ImportValidationErrorCodes.SourceSridRequired);
             result.ErrorMessage.Should().Contain("(6000000.5, 2100000.25)").And.Contain("sourceSrid");
             stream.TailReads.Should().Be(1, "projected coordinates must be refused during the single load pass");
-            await using var connection = await fixture.DataSource.OpenConnectionAsync();
-            await using var check = connection.CreateCommand();
-            check.CommandText = "SELECT count(*) FROM information_schema.tables WHERE table_schema = @schema AND table_name LIKE '%single_pass_projected%'";
-            check.Parameters.AddWithValue("schema", schema);
-            Convert.ToInt64(await check.ExecuteScalarAsync(), CultureInfo.InvariantCulture).Should().Be(0, "refused import must drop staging and publish nothing");
+            (await CountTablesMatchingAsync(schema, "%single_pass_projected%"))
+                .Should().Be(0, "refused import must drop staging and publish nothing");
         }
         finally
         {
             await fixture.DropSchemaAsync(schema);
         }
+    }
+
+    private StreamingFileImportService CreateSinglePassImportService(string schema)
+    {
+        var provider = new TestConnectionProvider(fixture.DataSource, schema);
+        return new StreamingFileImportService(
+            provider,
+            new CrsDetectionService(provider, NullLogger<CrsDetectionService>.Instance),
+            new FileFormatDetectionService(NullLogger<FileFormatDetectionService>.Instance),
+            new NoopPerformanceMonitor(),
+            NullLogger<StreamingFileImportService>.Instance,
+            schemaConfiguration: ImportTestSchemaConfiguration.WithOperational(schema));
+    }
+
+    private async Task<long> CountTablesMatchingAsync(string schema, string pattern)
+    {
+        await using var connection = await fixture.DataSource.OpenConnectionAsync();
+        await using var check = connection.CreateCommand();
+        check.CommandText = "SELECT count(*) FROM information_schema.tables WHERE table_schema = @schema AND table_name LIKE @pattern";
+        check.Parameters.AddWithValue("schema", schema);
+        check.Parameters.AddWithValue("pattern", pattern);
+        return Convert.ToInt64(await check.ExecuteScalarAsync(), CultureInfo.InvariantCulture);
     }
 
     private static (string FileName, byte[] Bytes, CsvImportOptions? CsvOptions) BuildLargeUndeclaredPayload(
@@ -255,8 +265,8 @@ public sealed partial class ImportTypedColumnTests
 
     private sealed class TailReadCountingStream(byte[] bytes) : Stream
     {
-        private readonly MemoryStream _inner = new(bytes, writable: false);
         private readonly long _tailOffset = bytes.Length - 1;
+        private int _position;
 
         public int TailReads { get; private set; }
 
@@ -266,49 +276,64 @@ public sealed partial class ImportTypedColumnTests
 
         public override bool CanWrite => false;
 
-        public override long Length => _inner.Length;
+        public override long Length => bytes.Length;
 
         public override long Position
         {
-            get => _inner.Position;
-            set => _inner.Position = value;
+            get => _position;
+            set => _position = (int)value;
         }
 
         public override int Read(byte[] buffer, int offset, int count)
         {
-            var before = _inner.Position;
-            var read = _inner.Read(buffer, offset, count);
-            RecordTailRead(before, _inner.Position);
-            return read;
+            var before = _position;
+            var toCopy = Math.Min(count, bytes.Length - _position);
+            if (toCopy <= 0)
+            {
+                return 0;
+            }
+
+            Array.Copy(bytes, _position, buffer, offset, toCopy);
+            _position += toCopy;
+            RecordTailRead(before, _position);
+            return toCopy;
         }
 
         public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
         {
-            var before = _inner.Position;
-            var read = _inner.Read(buffer.Span);
-            RecordTailRead(before, _inner.Position);
-            return ValueTask.FromResult(read);
+            var before = _position;
+            var toCopy = Math.Min(buffer.Length, bytes.Length - _position);
+            if (toCopy <= 0)
+            {
+                return ValueTask.FromResult(0);
+            }
+
+            bytes.AsSpan(_position, toCopy).CopyTo(buffer.Span);
+            _position += toCopy;
+            RecordTailRead(before, _position);
+            return ValueTask.FromResult(toCopy);
         }
 
-        public override long Seek(long offset, SeekOrigin origin) => _inner.Seek(offset, origin);
+        public override long Seek(long offset, SeekOrigin origin)
+        {
+            _position = origin switch
+            {
+                SeekOrigin.Begin => (int)offset,
+                SeekOrigin.Current => _position + (int)offset,
+                SeekOrigin.End => bytes.Length + (int)offset,
+                _ => throw new ArgumentOutOfRangeException(nameof(origin)),
+            };
+            return _position;
+        }
 
         public override void Flush()
         {
+            // Read-only stream.
         }
 
         public override void SetLength(long value) => throw new NotSupportedException();
 
         public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
-
-        protected override void Dispose(bool disposing)
-        {
-            if (disposing)
-            {
-                _inner.Dispose();
-            }
-
-            base.Dispose(disposing);
-        }
 
         private void RecordTailRead(long before, long after)
         {

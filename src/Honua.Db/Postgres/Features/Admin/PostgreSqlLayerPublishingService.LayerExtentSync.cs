@@ -92,8 +92,10 @@ internal sealed partial class PostgreSqlLayerPublishingService
         ServiceLayerExtentRefresh refresh,
         CancellationToken cancellationToken)
     {
-        var (layers, refreshedExtents, refreshedLayers, anyLayerExtentChanged) = await RefreshLayersAsync(transaction, refresh.LayerIds, cancellationToken)
+        var refreshed = await RefreshLayersAsync(transaction, refresh.LayerIds, cancellationToken)
             .ConfigureAwait(false);
+        var (layers, refreshedExtents, refreshedLayers) = (refreshed.Layers, refreshed.Extents, refreshed.Sources);
+        var anyLayerExtentChanged = refreshed.AnyExtentChanged;
 
         var (serviceExtentUpdated, serviceExtentRowChanged) = await UpdateLinkedServiceExtentAsync(transaction, refresh.ServiceName, cancellationToken)
             .ConfigureAwait(false);
@@ -125,8 +127,10 @@ internal sealed partial class PostgreSqlLayerPublishingService
     private sealed record RefreshedLayers(
         List<LayerExtentRefreshLayerResult> Layers,
         Dictionary<int, LayerExtentInsert?> Extents,
-        Dictionary<int, LayerExtentRefreshMetadata> Sources,
-        bool AnyExtentChanged);
+        Dictionary<int, LayerExtentRefreshMetadata> Sources)
+    {
+        public bool AnyExtentChanged { get; init; }
+    }
 
     private async Task<RefreshedLayers> RefreshLayersAsync(
         NpgsqlTransaction transaction,
@@ -149,7 +153,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
             }
         }
 
-        return new RefreshedLayers(layers, extents, sources, anyExtentChanged);
+        return new RefreshedLayers(layers, extents, sources) { AnyExtentChanged = anyExtentChanged };
     }
 
     // A layer with no legacy service link still serves its own extent; there is no service extent to update.

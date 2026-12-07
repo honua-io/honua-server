@@ -95,7 +95,7 @@ public sealed class OgcWfsImportEndpointTests : IAsyncLifetime
     {
         var service = Substitute.For<IOgcWfsImportService>();
         service.ImportFeaturesAsync(Arg.Any<OgcWfsImportRequest>(), Arg.Any<CancellationToken>())
-            .Returns(BuildResult(new(false, false, 2, 0, 2, null)));
+            .Returns(BuildResult(new WfsResultSpec { Planned = 2, Skipped = 2 }));
         await using var fixture = new WebAppFixture().ReplaceService<IOgcWfsImportService>(service);
         await fixture.InitializeAsync();
 
@@ -112,7 +112,14 @@ public sealed class OgcWfsImportEndpointTests : IAsyncLifetime
     {
         var service = Substitute.For<IOgcWfsImportService>();
         service.ImportFeaturesAsync(Arg.Any<OgcWfsImportRequest>(), Arg.Any<CancellationToken>())
-            .Returns(BuildResult(new(false, true, 2, 1, 1, ImportTableOwnershipException.Code)));
+            .Returns(BuildResult(new WfsResultSpec
+            {
+                PartiallySucceeded = true,
+                Planned = 2,
+                Imported = 1,
+                Skipped = 1,
+                ErrorCode = ImportTableOwnershipException.Code,
+            }));
         await using var fixture = new WebAppFixture().ReplaceService<IOgcWfsImportService>(service);
         await fixture.InitializeAsync();
 
@@ -125,13 +132,20 @@ public sealed class OgcWfsImportEndpointTests : IAsyncLifetime
         payload.Should().Contain(ImportTableOwnershipException.Code);
     }
 
-    private sealed record WfsResultSpec(
-        bool Success,
-        bool PartiallySucceeded,
-        int Planned,
-        int Imported,
-        int Skipped,
-        string? ErrorCode);
+    private sealed record WfsResultSpec
+    {
+        public bool Success { get; init; }
+
+        public bool PartiallySucceeded { get; init; }
+
+        public int Planned { get; init; }
+
+        public int Imported { get; init; }
+
+        public int Skipped { get; init; }
+
+        public string? ErrorCode { get; init; }
+    }
 
     private static OgcWfsImportResult BuildResult(WfsResultSpec spec) => new()
     {

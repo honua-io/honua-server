@@ -221,31 +221,14 @@ public sealed partial class StudioPackageLifecycleServiceTests
         });
         var v1 = (await service.SaveDraftAsVersionAsync(first.DraftId, "v1", "author-a"))!;
         var current = (await service.GetDraftAsync(first.DraftId))!;
-        await service.UpdateDraftAsync(first.DraftId, new UpdateStudioPackageDraftCommand
-        {
-            PackageKey = current.PackageKey,
-            WorkspaceId = current.WorkspaceId,
-            OwnerId = current.OwnerId,
-            Envelope = BuildEnvelope("POPULATION > 1000", "content.parcels"),
-            Generation = current.Generation,
-            ActorId = "author-a",
-        });
+        await UpdateDraftWhereAsync(service, current, ("POPULATION > 1000", "author-a"));
         var v2 = (await service.SaveDraftAsVersionAsync(first.DraftId, "v2", "author-a"))!;
 
         var reopened = (await service.ReopenVersionAsync(v1.ItemId, v1.VersionId, "author-b"))!;
         Assert.Equal(v1.VersionId, reopened.BaseVersionId);
         Assert.Equal(v2.VersionId, reopened.ExpectedCurrentVersionId);
 
-        var edited = (await service.UpdateDraftAsync(reopened.DraftId, new UpdateStudioPackageDraftCommand
-        {
-            PackageKey = reopened.PackageKey,
-            WorkspaceId = reopened.WorkspaceId,
-            OwnerId = reopened.OwnerId,
-            Envelope = BuildEnvelope("POPULATION > 500", "content.parcels"),
-            Generation = reopened.Generation,
-            ActorId = "author-b",
-        }))!;
-
+        var edited = await UpdateDraftWhereAsync(service, reopened, ("POPULATION > 500", "author-b"));
         var v3 = await service.SaveDraftAsVersionAsync(edited.DraftId, "restored from v1", "author-b");
 
         Assert.NotNull(v3);
@@ -254,6 +237,20 @@ public sealed partial class StudioPackageLifecycleServiceTests
         Assert.Equal("POPULATION > 500", v3.Envelope.Body!.Value.GetProperty("where").GetString());
         Assert.Equal(v3.VersionId, (await service.GetPointersAsync(v1.ItemId))!.CurrentVersionId);
     }
+
+    private static async Task<StudioPackageDraft> UpdateDraftWhereAsync(
+        IStudioPackageLifecycleService service,
+        StudioPackageDraft draft,
+        (string Where, string ActorId) change)
+        => (await service.UpdateDraftAsync(draft.DraftId, new UpdateStudioPackageDraftCommand
+        {
+            PackageKey = draft.PackageKey,
+            WorkspaceId = draft.WorkspaceId,
+            OwnerId = draft.OwnerId,
+            Envelope = BuildEnvelope(change.Where, "content.parcels"),
+            Generation = draft.Generation,
+            ActorId = change.ActorId,
+        }))!;
 
     [UnitTest]
     public async Task SaveDraftAsVersion_ReopenAndRollback_PreservesImmutableVersions()

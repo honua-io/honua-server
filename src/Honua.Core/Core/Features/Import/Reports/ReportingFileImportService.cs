@@ -78,14 +78,22 @@ internal sealed partial class ReportingFileImportService(
             throw;
         }
 
+        return await FinalizeResultAsync(request, (report, recorder), result).ConfigureAwait(false);
+    }
+
+    private async Task<ImportResult> FinalizeResultAsync(
+        ImportRequest request,
+        (ImportReport Report, ImportReportRecorder Recorder) tracking,
+        ImportResult result)
+    {
         if (!result.Success && string.Equals(result.ErrorCode, ImportValidationErrorCodes.TargetExists, StringComparison.Ordinal))
         {
-            await TryDeleteAsync(report.ReportId).ConfigureAwait(false);
+            await TryDeleteAsync(tracking.Report.ReportId).ConfigureAwait(false);
             return result;
         }
 
-        await FinishAsync(request, recorder, Completed(report, result)).ConfigureAwait(false);
-        return result with { ReportId = report.ReportId, ReportUrl = ImportReportRoutes.Report(report.ReportId) };
+        await FinishAsync(request, tracking.Recorder, Completed(tracking.Report, result)).ConfigureAwait(false);
+        return result with { ReportId = tracking.Report.ReportId, ReportUrl = ImportReportRoutes.Report(tracking.Report.ReportId) };
     }
 
     private ImportReport Start(ImportRequest request) => new()
