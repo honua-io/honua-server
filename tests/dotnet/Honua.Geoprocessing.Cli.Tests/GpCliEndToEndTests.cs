@@ -14,7 +14,7 @@ public sealed class GpCliEndToEndTests
     internal const string CollectionName = "GpCli console capture";
 
     // The geometry.buffer inputs mirror tests/fixtures/gp/geometry-buffer-point/fixture.json:
-    // buffer POINT(0 0) by 10 units in EPSG:4326. WKB is the base64 of a 2D point at the origin.
+    // buffer POINT(0 0) by 10 degrees in EPSG:4326. WKB is the base64 of a 2D point at the origin.
     private const string PointWkbBase64 = "AQEAAAAAAAAAAAAAAAAAAAAAAAAA";
 
     [Fact]
@@ -545,6 +545,7 @@ public sealed class GpCliEndToEndTests
             "--param", $"wkb={PointWkbBase64}",
             "--param", "srid=4326",
             "--param", "distance=10",
+            "--param", "unit=degrees",
         };
 
         var list = await InvokeAsync("list");

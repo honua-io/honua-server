@@ -41,6 +41,51 @@ public sealed class LayerPublicationBudgetTests(PostgresFixture fixture)
     }
 
     [Fact]
+    public async Task SnapshotCommand_InsideAJobBudget_UsesTheJobBudgetOverTheFixedOne()
+    {
+        await using var connection = await fixture.GetConnectionAsync();
+        await using var transaction = await connection.BeginTransactionAsync();
+        await using var command = new NpgsqlCommand("SELECT 7 FROM pg_sleep(1.2)", connection, transaction);
+
+        using (Honua.Core.Features.Admin.Domain.LayerMaterializationBudget.Begin(5))
+        {
+            var result = await CreateService(1).ExecuteSnapshotCommandAsync(command, CancellationToken.None);
+            result.Should().Be(7);
+        }
+
+        command.CommandTimeout.Should().Be(5 + PostgreSqlLayerPublishingService.SnapshotCommandTimeoutGraceSeconds);
+    }
+
+    [Fact]
+    public async Task CountSourceRows_LargeView_ReportsThePlannerEstimateForTheJobBudget()
+    {
+        var table = $"budget_rows_{Guid.NewGuid():N}";
+        await using var connection = await fixture.GetConnectionAsync();
+        await using (var setup = new NpgsqlCommand(
+            $"CREATE TABLE public.{table} AS SELECT g AS id FROM generate_series(1, 5000) g; ANALYZE public.{table}; "
+            + $"CREATE VIEW public.{table}_v AS SELECT id FROM public.{table};", connection))
+        {
+            await setup.ExecuteNonQueryAsync();
+        }
+
+        try
+        {
+            var service = new PostgreSqlLayerPublishingService(Mock.Of<ITableDiscoveryService>(), Mock.Of<IMetadataV2GraphStore>(),
+                NullLogger<PostgreSqlLayerPublishingService>.Instance,
+                publishingOptions: new LayerPublishingOptions { AsyncPublishRowThreshold = 100 });
+
+            var rows = await service.CountSourceRowsAsync(fixture.ConnectionString, "public", $"{table}_v");
+
+            rows.Should().BeInRange(4000, 6000);
+        }
+        finally
+        {
+            await using var cleanup = new NpgsqlCommand($"DROP VIEW public.{table}_v; DROP TABLE public.{table};", connection);
+            await cleanup.ExecuteNonQueryAsync();
+        }
+    }
+
+    [Fact]
     public async Task SnapshotCommand_OverridesServerTimeoutOnlyWithinPublicationTransaction()
     {
         await using var connection = await fixture.GetConnectionAsync();

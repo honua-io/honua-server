@@ -212,7 +212,7 @@ internal static class Wfs20DispatcherEndpoint
             // Intentional catch-all: outermost per-operation dispatcher boundary.
             // Already logged (with exception) and mapped to a WFS ExceptionReport.
             Wfs20DispatcherLog.WfsRequestFailed(logger, ex);
-            return StandardErrorHelpers.CreateInternalServerError(context, "Failed to process WFS request");
+            return StandardErrorHelpers.CreateReadFailure(context, ex, "Failed to process WFS request");
         }
     }
 
@@ -346,11 +346,7 @@ internal static class Wfs20DispatcherEndpoint
             // Intentional catch-all: outermost per-operation dispatcher boundary.
             // Already logged (with exception) and mapped to a WFS ExceptionReport.
             Wfs20DispatcherLog.WfsRequestFailed(logger, ex);
-            return Wfs20Handler.CreateLegacyWfsException(
-                version,
-                "NoApplicableCode",
-                "Failed to process WFS request.",
-                statusCode: StatusCodes.Status500InternalServerError);
+            return Wfs20Handler.CreateLegacyWfsFailure(version, ex, "Failed to process WFS request.");
         }
     }
 
@@ -601,7 +597,7 @@ internal static class Wfs20DispatcherEndpoint
             // Intentional catch-all: outermost per-operation dispatcher boundary.
             // Already logged (with exception) and mapped to a WFS ExceptionReport.
             Wfs20DispatcherLog.GetFeatureRequestFailed(logger, ex);
-            return StandardErrorHelpers.CreateInternalServerError(context, "Failed to process GetFeature request");
+            return StandardErrorHelpers.CreateReadFailure(context, ex, "Failed to process GetFeature request");
         }
     }
 
@@ -674,7 +670,7 @@ internal static class Wfs20DispatcherEndpoint
             // Intentional catch-all: outermost per-operation dispatcher boundary.
             // Already logged (with exception) and mapped to a WFS ExceptionReport.
             Wfs20DispatcherLog.GetPropertyValueRequestFailed(logger, ex);
-            return StandardErrorHelpers.CreateInternalServerError(context, "Failed to process GetPropertyValue request");
+            return StandardErrorHelpers.CreateReadFailure(context, ex, "Failed to process GetPropertyValue request");
         }
     }
 
@@ -724,7 +720,7 @@ internal static class Wfs20DispatcherEndpoint
             // Intentional catch-all: outermost per-operation dispatcher boundary.
             // Already logged (with exception) and mapped to a WFS ExceptionReport.
             Wfs20DispatcherLog.TransactionRequestFailed(logger, ex);
-            return StandardErrorHelpers.CreateInternalServerError(context, "Failed to process Transaction request");
+            return StandardErrorHelpers.CreateReadFailure(context, ex, "Failed to process Transaction request");
         }
     }
 

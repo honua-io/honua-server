@@ -613,7 +613,7 @@ internal static class LayerPublishingEndpoints
             var result = await RefreshTargetAsync(target, context, logger).ConfigureAwait(false);
             return result.Problem ?? await respond(context, result.Refreshed!).ConfigureAwait(false);
         }
-        catch (Exception ex) when (MapRefreshFailure(ex, logger) is { } problem)
+        catch (Exception ex) when (MapRefreshFailure(RefreshFailureCause(ex), logger) is { } problem)
         {
             return problem;
         }
@@ -633,9 +633,21 @@ internal static class LayerPublishingEndpoints
             return new(Problem: TypedResults.BadRequest(ApiResponse<object>.Failure(LayerCatalogMigrationFailure.Describe(migrationResult))));
         }
 
-        var result = await context.RequestServices.GetRequiredService<ILayerPublishingService>()
-            .RefreshMaterializedFeaturesAsync(connectionString, target.StorageLayerId, connectionId, context.RequestAborted)
-            .ConfigureAwait(false);
+        MaterializedFeatureRefreshResult? result;
+        try
+        {
+            result = await context.RequestServices.GetRequiredService<ILayerPublishingService>()
+                .RefreshMaterializedFeaturesAsync(connectionString, target.StorageLayerId, connectionId, context.RequestAborted)
+                .ConfigureAwait(false);
+        }
+        catch (SnapshotRefreshIncompleteException partial)
+        {
+            await ImportedSnapshotRefresher.InvalidateRefreshedLayersAsync(context.RequestServices, partial.Committed, CancellationToken.None)
+                .ConfigureAwait(false);
+            partial.ThrowIfCanceled();
+            throw;
+        }
+
         if (result == null)
         {
             return new(Problem: TypedResults.NotFound(ApiResponse<object>.Failure("Published layer not found.")));
@@ -645,6 +657,9 @@ internal static class LayerPublishingEndpoints
             .ConfigureAwait(false);
         return new(Refreshed: result);
     }
+
+    private static Exception RefreshFailureCause(Exception exception)
+        => exception is SnapshotRefreshIncompleteException { InnerException: { } cause } ? cause : exception;
 
     private static IResult? MapRefreshFailure(Exception exception, ILogger<LayerPublishingEndpointsLog> logger)
     {

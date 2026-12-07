@@ -207,6 +207,24 @@ public sealed class FeatureServerQueryBinsTests : IClassFixture<WebAppFixture>
     }
 
     [IntegrationTheory]
+    [InlineData("years")]
+    [InlineData("fortnight")]
+    [Operation(Operations.QueryBins)]
+    [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/queryBins")]
+    public async Task QueryBins_DateBinUnknownCalendarUnit_IsRejected(string unit)
+    {
+        var bin = JsonSerializer.Serialize(new { dateBin = new { field = "timestamp", calendarBin = new { unit } } });
+
+        var response = await _fixture.Client.GetAsync(
+            $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/{WebAppFixture.TestLayerId}/queryBins?bin={Uri.EscapeDataString(bin)}&f=json");
+
+        var content = await response.Content.ReadAsStringAsync();
+        using var document = JsonDocument.Parse(content);
+        document.RootElement.GetProperty("error").GetProperty("code").GetInt32().Should().Be(400);
+        content.Should().Contain("dateBin.calendarBin.unit").And.Contain(unit).And.Contain("is not supported; use one of: year, quarter");
+    }
+
+    [IntegrationTheory]
     [InlineData(1, "months", "calendarBin")]
     [InlineData(1, "fortnights", "seconds, minutes, hours, days or weeks")]
     [InlineData(int.MaxValue, "days", "too large")]
