@@ -357,8 +357,8 @@ public sealed partial class ExportEndpointTests(ExportEndpointTests.ExportHost h
         await _fixture.Postgres.ExecuteDdlUnderLockAsync($"""
             CREATE TABLE public.{table} (id integer PRIMARY KEY, name text NOT NULL, geom geometry(Polygon, 4326) NOT NULL);
             INSERT INTO public.{table} (id, name, geom) VALUES
-                (1, 'alpha', ST_GeomFromText('POLYGON((-122.42 37.77, -122.41 37.77, -122.41 37.78, -122.42 37.78, -122.42 37.77))', 4326)),
-                (2, 'bravo', ST_GeomFromText('POLYGON((-122.40 37.77, -122.39 37.77, -122.39 37.78, -122.40 37.78, -122.40 37.77))', 4326));
+                (1, 'alpha', ST_GeomFromText('POLYGON((-122 36, -120 36, -120 38, -122 38, -122 36))', 4326)),
+                (2, 'bravo', ST_GeomFromText('POLYGON((-120 36, -118 36, -118 38, -120 38, -120 36))', 4326));
             """);
         var service = _fixture.GetCurrentV2GraphSnapshot().FindService(WebAppFixture.TestServiceId)!;
         var (resource, binding, publication) = BuildSourceBackedGraphObjects(service.Metadata.Id, table, sourceLayerIndex);
