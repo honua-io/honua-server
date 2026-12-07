@@ -148,6 +148,7 @@ Current rung by concern:
 | Key-ring access | L1 | `key-ring-unavailable` reports a failed wrap and unwrap probe against the configured key service. |
 | Sign-in provider discovery | L1 | `idp-unreachable` reports an enabled provider whose public HTTPS discovery document cannot be read or has a mismatched issuer. |
 | Object storage access | L1 | `object-storage-unreachable` reports, once a minute, that the server cannot list the object storage it writes exports and analysis results to. The next successful probe clears it. |
+| Repeated sign-in failures | L1 | `repeated-sign-in-failures` raises a Warning when one or more client sources exceed the failed sign-in threshold and enter lockout, and clears once the lockout windows expire. |
 | Available Honua release | L1 | `honua-release-available` links to public release notes. Upgrades require human approval. |
 | Pending contract migrations | L1 | Contracting is operator-sequenced. It must not be auto-applied. |
 | GP queue depth | L1 | The finding points at the scale concern; no safe automatic scale action ships in this slice. |

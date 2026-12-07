@@ -190,7 +190,12 @@ internal sealed class SharedAuthenticationFailures(
         }
     }
 
+    internal IReadOnlyCollection<string> ActiveRefusalKeys(DateTimeOffset now)
+        => _windows.Where(entry => entry.Value.IsRefused(now)).Select(entry => entry.Key).ToArray();
+
     internal static byte[] Digest(string source) => SHA256.HashData(Encoding.UTF8.GetBytes(source));
+
+    internal static string KeyFor(string source) => Key(Digest(source));
 
     private static string Key(byte[] digest) => Convert.ToHexString(digest);
 }

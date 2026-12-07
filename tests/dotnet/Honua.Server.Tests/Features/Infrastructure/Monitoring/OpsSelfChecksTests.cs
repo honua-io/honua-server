@@ -4,10 +4,14 @@
 using System.Text.Json;
 using Honua.Core.Features.Alerts.Abstractions;
 using Honua.Core.Features.Observability.Domain;
+using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Monitoring;
+using Honua.Server.Features.Infrastructure.Configuration;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Infrastructure.Monitoring;
@@ -77,6 +81,45 @@ public sealed class OpsSelfChecksTests
         var source = new FakeSource { MonitorsObjectStorage = false, ObjectStorageReachable = false };
         using var checks = new OpsSelfChecks(new TestClock(), source);
 
+        Assert.Empty(await checks.EvaluateAsync());
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task SignInFailures_BelowThreshold_YieldsNoFinding()
+    {
+        var clock = new TestClock();
+        var limiter = CreateSignInLimiter(clock, threshold: 3, blockDuration: TimeSpan.FromMinutes(15));
+        RecordFailedSignIns(limiter, "198.51.100.10", count: 2);
+        var source = new OpsSelfCheckSource(
+            Substitute.For<IHttpClientFactory>(),
+            _ => Task.FromResult<IReadOnlyList<OidcProviderRegistration>>([]),
+            new OpsSelfCheckEnvironment(null, "2026.1") { AuthenticationFailureLimiter = limiter });
+        using var checks = new OpsSelfChecks(clock, new SignInOnlySource(source));
+
+        Assert.Empty(await checks.EvaluateAsync());
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task SignInFailures_AboveThreshold_YieldsOneWarningAndResolvesAfterLockout()
+    {
+        var clock = new TestClock();
+        var limiter = CreateSignInLimiter(clock, threshold: 3, blockDuration: TimeSpan.FromMinutes(15));
+        RecordFailedSignIns(limiter, "198.51.100.10", count: 3);
+        RecordFailedSignIns(limiter, "198.51.100.11", count: 3);
+        var source = new OpsSelfCheckSource(
+            Substitute.For<IHttpClientFactory>(),
+            _ => Task.FromResult<IReadOnlyList<OidcProviderRegistration>>([]),
+            new OpsSelfCheckEnvironment(null, "2026.1") { AuthenticationFailureLimiter = limiter });
+        using var checks = new OpsSelfChecks(clock, new SignInOnlySource(source));
+
+        var finding = Assert.Single(await checks.EvaluateAsync());
+        Assert.Equal(OpsSelfChecks.SignInFailuresRule, finding.Rule);
+        Assert.Equal(OpsFindingSeverity.Warning, finding.Severity);
+        Assert.DoesNotContain("198.51.100", finding.Explanation, StringComparison.Ordinal);
+
+        clock.Advance(TimeSpan.FromMinutes(16));
         Assert.Empty(await checks.EvaluateAsync());
     }
 
@@ -383,6 +426,46 @@ public sealed class OpsSelfChecksTests
 
         Assert.Empty(evaluation.Findings);
         Assert.DoesNotContain(evaluation.Sources, item => item.SourceId.EndsWith("alert-subscription", StringComparison.Ordinal));
+    }
+
+    private static AuthenticationFailureLimiter CreateSignInLimiter(TestClock clock, int threshold, TimeSpan blockDuration)
+        => new(
+            Options.Create(new AuthenticationFailureLimiterOptions
+            {
+                Threshold = threshold,
+                Window = TimeSpan.FromMinutes(15),
+                BlockDuration = blockDuration,
+            }),
+            clock,
+            NullLogger<AuthenticationFailureLimiter>.Instance);
+
+    private static void RecordFailedSignIns(AuthenticationFailureLimiter limiter, string source, int count)
+    {
+        for (var attempt = 0; attempt < count; attempt++)
+        {
+            var key = new AuthenticationAttemptKey(source, attempt + 1);
+            Assert.True(limiter.TryBeginAttempt(key).Admitted);
+            limiter.EndAttempt(key, AuthenticationAttemptOutcome.Failed);
+        }
+    }
+
+    private sealed class SignInOnlySource(IOpsSelfCheckSource inner) : IOpsSelfCheckSource
+    {
+        public bool HasManagedKey => false;
+        public Task<bool> ReadManagedKeyHealthAsync(CancellationToken cancellationToken) => Task.FromResult(true);
+        public string CurrentVersion => "2026.1";
+        public Task<IReadOnlyList<OpsIdentityProviderHealth>> ReadIdentityProvidersAsync(CancellationToken cancellationToken)
+            => Task.FromResult<IReadOnlyList<OpsIdentityProviderHealth>>([]);
+        public Task<OpsPublishedRelease?> ReadLatestReleaseAsync(CancellationToken cancellationToken)
+            => Task.FromResult<OpsPublishedRelease?>(null);
+        public bool MonitorsAlertSubscription => false;
+        public Task<AlertSubscriptionHealth?> ReadAlertSubscriptionAsync(CancellationToken cancellationToken)
+            => Task.FromResult<AlertSubscriptionHealth?>(null);
+        public bool MonitorsObjectStorage => false;
+        public Task<bool> ReadObjectStorageReachableAsync(CancellationToken cancellationToken) => Task.FromResult(true);
+        public bool MonitorsSignInFailures => inner.MonitorsSignInFailures;
+        public Task<int> ReadActiveSignInLockoutCountAsync(CancellationToken cancellationToken)
+            => inner.ReadActiveSignInLockoutCountAsync(cancellationToken);
     }
 
     private static readonly Uri ReleaseNotes = new("https://github.com/honua-io/honua-server/releases/tag/v2026.2");
