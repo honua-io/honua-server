@@ -55,6 +55,56 @@ public sealed partial class StudioAiProxyEndpointsTests
         }
     }
 
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/studio/ai/chat")]
+    public async Task DisallowedModelOverride_Returns400WithModelNotAllowedCode()
+    {
+        var audit = new CapturingAuditLog();
+        var fixture = CreateAllowedModelsFixture(audit);
+        try
+        {
+            await fixture.InitializeAsync();
+            var client = fixture.CreateAdminClient();
+
+            var response = await client.PostAsJsonAsync("/api/v1/studio/ai/chat", new
+            {
+                model = "disallowed-model",
+                messages = new[] { new { role = "user", content = "aloha" } }
+            });
+
+            response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+            response.Content.Headers.ContentType?.MediaType.Should().Be("application/problem+json");
+            using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            document.RootElement.GetProperty("code").GetString().Should().Be("studio_ai/model_not_allowed");
+            document.RootElement.GetProperty("detail").GetString().Should().Contain("not allowed");
+            audit.Recorded.Should().NotContain(e => e.Action == "studio_ai.chat",
+                because: "model allowlist refusal occurs before provider invocation");
+        }
+        finally
+        {
+            await fixture.DisposeAsync();
+        }
+    }
+
+    private static WebAppFixture CreateAllowedModelsFixture(CapturingAuditLog audit)
+        => new WebAppFixture()
+            .ConfigureServices(services =>
+            {
+                services.RemoveAll<IAuditLog>();
+                services.AddSingleton<IAuditLog>(audit);
+            })
+            .ConfigureWebHost(builder =>
+            {
+                ConfigureHost(builder, endUserAuthorizationEnabled: false);
+                builder.ConfigureAppConfiguration((_, configBuilder) =>
+                {
+                    configBuilder.AddInMemoryCollection(new Dictionary<string, string?>
+                    {
+                        [$"StudioAiProxy:Providers:{ProviderName}:AllowedModels:0"] = "test-model",
+                    });
+                });
+            });
+
     private static WebAppFixture CreateUnapprovedBedrockFixture(CapturingAuditLog audit)
         => new WebAppFixture()
             .ConfigureServices(services =>

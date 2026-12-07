@@ -104,4 +104,38 @@ public sealed partial class StudioAiProxyServiceTests
         failure.Should().NotBeNull();
         failure!.Value.Code.Should().Be(StudioAiProxyService.InvalidRequestCode);
     }
+
+    [UnitTest]
+    public async Task GetCapabilitiesAsync_DefaultModelNotInAllowedModels_ReportsUnconfigured()
+    {
+        var config = ConfigWithOneAnthropicProvider("claude", isDefault: true);
+        config.Providers["claude"].AllowedModels = ["claude-haiku-4-5"];
+        var service = CreateService(config, new FakeAdapter(StudioAiProxyConfiguration.AnthropicKind, isConfigured: true));
+
+        var capabilities = await service.GetCapabilitiesAsync();
+
+        capabilities.Enabled.Should().BeTrue();
+        capabilities.Providers.Should().ContainSingle();
+        capabilities.Providers[0].Configured.Should().BeFalse(
+            "a provider whose default model is excluded from AllowedModels cannot serve a default chat turn");
+    }
+
+    [UnitTest]
+    public void ValidateChatRequest_DisallowedModel_ReturnsModelNotAllowedCode()
+    {
+        var config = ConfigWithOneAnthropicProvider("claude", isDefault: true);
+        config.Providers["claude"].AllowedModels = ["claude-sonnet-4-5"];
+        var service = CreateService(config, new FakeAdapter(StudioAiProxyConfiguration.AnthropicKind, isConfigured: true));
+
+        var failure = service.ValidateChatRequest(new StudioAiChatRequest
+        {
+            ExecutionContext = RecordingAiAdmission.Context(),
+            Model = "claude-opus-4-1",
+            Messages = [new StudioAiMessage { Role = StudioAiRole.User, Content = "aloha" }],
+        });
+
+        failure.Should().NotBeNull();
+        failure!.Value.Code.Should().Be(StudioAiProxyService.ModelNotAllowedCode);
+        failure.Value.Message.Should().Contain("not allowed");
+    }
 }

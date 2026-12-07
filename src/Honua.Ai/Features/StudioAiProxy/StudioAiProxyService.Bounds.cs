@@ -9,13 +9,15 @@ namespace Honua.Ai.StudioAiProxy;
 internal sealed partial class StudioAiProxyService
 {
     private static bool IsModelAllowed(StudioAiChatRequest request, StudioAiProxyProviderOptions providerOptions)
+        => IsModelAllowed(string.IsNullOrWhiteSpace(request.Model) ? providerOptions.Model : request.Model, providerOptions);
+
+    private static bool IsModelAllowed(string? effectiveModel, StudioAiProxyProviderOptions providerOptions)
     {
         if (providerOptions.AllowedModels is not { Count: > 0 } allowedModels)
         {
             return true;
         }
 
-        var effectiveModel = string.IsNullOrWhiteSpace(request.Model) ? providerOptions.Model : request.Model;
         return !string.IsNullOrWhiteSpace(effectiveModel)
             && allowedModels.Contains(effectiveModel, StringComparer.Ordinal);
     }
@@ -56,7 +58,7 @@ internal sealed partial class StudioAiProxyService
         {
             return CreatePreflightError(
                 summary,
-                "studio_ai/model_not_allowed",
+                ModelNotAllowedCode,
                 $"The requested model is not allowed for provider '{providerName}'.");
         }
 
@@ -64,7 +66,7 @@ internal sealed partial class StudioAiProxyService
         {
             return CreatePreflightError(
                 summary,
-                "studio_ai/disclosure_denied",
+                DisclosureDeniedCode,
                 "AI disclosure is not approved for this workload.");
         }
 
