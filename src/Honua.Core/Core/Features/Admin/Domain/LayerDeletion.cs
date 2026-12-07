@@ -27,6 +27,8 @@ public sealed record LayerDeletionTarget
     }
 }
 
+public sealed record FeatureCleanupBatchRequest(IReadOnlyList<int> LayerIds, int BatchSize);
+
 public sealed record LayerDeletionRequest
 {
     public required LayerDeletionTarget Target { get; init; }
@@ -57,6 +59,14 @@ public sealed record LayerDeletionResult
 
     // File Exports of a deleted layer stop being served; their Versions are kept for audit.
     public IReadOnlyList<string> UnpublishedExportIds { get; init; } = [];
+
+    public IReadOnlyList<int> PendingFeatureCleanupLayerIds { get; init; } = [];
+
+    public string? FeatureCleanupJobId { get; init; }
+
+    public string? FeatureCleanupStatusUrl { get; init; }
+
+    public string? FeatureCleanupStatus { get; init; }
 
     [JsonIgnore]
     public IReadOnlyList<ExportSourceLayer> DeletedExportSources { get; init; } = [];

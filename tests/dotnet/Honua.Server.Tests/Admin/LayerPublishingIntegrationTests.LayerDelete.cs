@@ -105,6 +105,65 @@ public sealed partial class LayerPublishingIntegrationTests
         response.StatusCode.Should().Be(HttpStatusCode.NotFound, await response.Content.ReadAsStringAsync());
     }
 
+    [IntegrationTest]
+    [Operation(Operations.Create, Operations.Delete)]
+    [Endpoint("POST /api/v1/admin/connections/{id}/layers")]
+    [Endpoint("DELETE /api/v1/admin/connections/{id}/services/{serviceName}")]
+    public async Task DeleteService_LargeManagedFeatureSet_ReturnsFastEnqueuesBackgroundCleanupAndIsIdempotentOnRetry()
+    {
+        var layer = await PublishLayerAsync(BuildDeleteGuardPublishRequest("Large service delete"));
+        _layerId = layer.StorageLayerId;
+
+        await using (var connection = new Npgsql.NpgsqlConnection(_fixture.ConnectionString))
+        {
+            await connection.OpenAsync();
+            await using var seed = new Npgsql.NpgsqlCommand("""
+                INSERT INTO features (layer_id, geometry, attributes)
+                SELECT @layerId, ST_SetSRID(ST_MakePoint(-122.4 + (g * 0.00001), 37.7 + (g * 0.00001)), 4326), '{}'::jsonb
+                FROM generate_series(1, 6000) AS g;
+                """, connection);
+            seed.Parameters.AddWithValue("@layerId", layer.StorageLayerId);
+            await seed.ExecuteNonQueryAsync();
+        }
+
+        using var firstDelete = await _client.DeleteAsync(
+            $"/api/v1/admin/connections/{_connectionId}/services/{_serviceName}");
+        var firstPayload = await firstDelete.Content.ReadAsStringAsync();
+        firstDelete.StatusCode.Should().Be(HttpStatusCode.OK, firstPayload);
+        var deleted = JsonSerializer.Deserialize<ApiResponse<LayerDeletionResult>>(firstPayload, _jsonOptions)!.Data!;
+        deleted.PendingFeatureCleanupLayerIds.Should().Equal(layer.StorageLayerId);
+        deleted.FeatureCleanupJobId.Should().NotBeNullOrWhiteSpace();
+        deleted.FeatureCleanupStatusUrl.Should().NotBeNullOrWhiteSpace();
+
+        // Layer is gone from protocols immediately, before background row cleanup finishes.
+        using var items = await _client.GetAsync($"/ogc/features/collections/{layer.StorageLayerId}/items?f=json");
+        items.StatusCode.Should().Be(HttpStatusCode.NotFound, await items.Content.ReadAsStringAsync());
+
+        // CDN retry of the same DELETE is idempotent and returns the same cleanup job id.
+        using var retryDelete = await _client.DeleteAsync(
+            $"/api/v1/admin/connections/{_connectionId}/services/{_serviceName}");
+        var retryPayload = await retryDelete.Content.ReadAsStringAsync();
+        retryDelete.StatusCode.Should().Be(HttpStatusCode.OK, retryPayload);
+        var retried = JsonSerializer.Deserialize<ApiResponse<LayerDeletionResult>>(retryPayload, _jsonOptions)!.Data!;
+        retried.FeatureCleanupJobId.Should().Be(deleted.FeatureCleanupJobId);
+
+        // Background cleanup finishes and removes all orphaned feature rows.
+        var deadline = DateTimeOffset.UtcNow.AddSeconds(30);
+        long remaining = -1;
+        while (DateTimeOffset.UtcNow < deadline)
+        {
+            remaining = await GetCanonicalSnapshotCountAsync(layer.StorageLayerId);
+            if (remaining == 0)
+            {
+                break;
+            }
+
+            await Task.Delay(150);
+        }
+
+        remaining.Should().Be(0, "the background cleanup job should delete all orphaned managed feature rows");
+    }
+
     private async Task<Guid> CreateMapDraftUsingAsync(int storageLayerId, string packageKey)
     {
         using var scope = _fixture.Services.CreateScope();

@@ -30,7 +30,8 @@ internal sealed partial class PostgreSqlLayerPublishingService
         CancellationToken cancellationToken)
     {
         var deletedLayerIds = plan.Membership.DeletedLayerIds.Order().ToArray();
-        var featureRows = await DeleteFeatureRowsAsync(session, deletedLayerIds, cancellationToken).ConfigureAwait(false);
+        var (featureRows, pendingCleanupLayerIds) = await DeleteOrDeferFeatureRowsAsync(
+            session, deletedLayerIds, cancellationToken).ConfigureAwait(false);
         var replicaIds = new List<string>();
         var exportIds = await DeleteExportsByResourceAsync(session, plan.Graph.ResourceIds, cancellationToken)
             .ConfigureAwait(false);
@@ -48,6 +49,8 @@ internal sealed partial class PostgreSqlLayerPublishingService
             ServiceNames = plan.Membership.ServiceNames,
             DeletedServiceName = plan.Scope.ServiceName,
             DeletedFeatureRows = featureRows,
+            PendingFeatureCleanupLayerIds = pendingCleanupLayerIds,
+            FeatureCleanupStatus = pendingCleanupLayerIds.Length > 0 ? "queued" : "completed",
             DeletedReplicaIds = replicaIds.Distinct(StringComparer.Ordinal).ToArray(),
             DeletedExportIds = exportIds.Distinct(StringComparer.Ordinal).ToArray(),
             DeletedExportSources = plan.Graph.Publications
@@ -76,26 +79,95 @@ internal sealed partial class PostgreSqlLayerPublishingService
             .ToArray();
     }
 
-    private async Task<long> DeleteFeatureRowsAsync(
+    // Small layers delete their managed rows inside the request transaction. Large layers
+    // defer row deletion to a background batched job so the catalog delete never times out.
+    private async Task<(long DeletedRows, int[] PendingCleanupLayerIds)> DeleteOrDeferFeatureRowsAsync(
         DeletionSession session,
         int[] layerIds,
         CancellationToken cancellationToken)
     {
         if (layerIds.Length == 0)
         {
-            return 0;
+            return (0, []);
         }
 
         var featuresTable = await ResolveCanonicalFeaturesTableAsync(session.Connection, session.Transaction, cancellationToken)
             .ConfigureAwait(false);
-        var sql = $"""
+        var probeLimit = _inlineFeatureDeleteLimit + 1;
+        var probeSql = $"""
+            SELECT COUNT(*) FROM (
+                SELECT 1 FROM {featuresTable} WHERE layer_id = ANY(@layerIds) LIMIT @probeLimit
+            ) AS probe;
+            """;
+        long observed;
+        await using (var probeCommand = new NpgsqlCommand(probeSql, session.Connection, session.Transaction))
+        {
+            probeCommand.Parameters.AddWithValue("@layerIds", layerIds);
+            probeCommand.Parameters.AddWithValue("@probeLimit", probeLimit);
+            var scalar = await probeCommand.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
+            observed = Convert.ToInt64(scalar, CultureInfo.InvariantCulture);
+        }
+
+        if (observed == 0)
+        {
+            return (0, []);
+        }
+
+        if (observed > _inlineFeatureDeleteLimit)
+        {
+            return (0, layerIds);
+        }
+
+        var deleteSql = $"""
             WITH deleted AS (DELETE FROM {featuresTable} WHERE layer_id = ANY(@layerIds) RETURNING 1)
             SELECT COUNT(*) FROM deleted;
             """;
-        await using var command = new NpgsqlCommand(sql, session.Connection, session.Transaction);
+        await using var command = new NpgsqlCommand(deleteSql, session.Connection, session.Transaction);
         command.Parameters.AddWithValue("@layerIds", layerIds);
         var deleted = await ExecuteSnapshotCommandAsync(command, cancellationToken).ConfigureAwait(false);
-        return Convert.ToInt64(deleted, CultureInfo.InvariantCulture);
+        return (Convert.ToInt64(deleted, CultureInfo.InvariantCulture), []);
+    }
+
+    public async Task<int> DeleteOrphanedFeatureRowsBatchAsync(
+        string connectionString,
+        FeatureCleanupBatchRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
+        ArgumentNullException.ThrowIfNull(request);
+        if (request.LayerIds.Count == 0 || request.BatchSize <= 0)
+        {
+            return 0;
+        }
+
+        var layerIds = request.LayerIds.Distinct().ToArray();
+        await using var connection = new NpgsqlConnection(connectionString);
+        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        var featuresTable = await ResolveCanonicalFeaturesTableAsync(connection, transaction, cancellationToken)
+            .ConfigureAwait(false);
+        var sql = $"""
+            WITH batch AS (
+                SELECT objectid
+                FROM {featuresTable}
+                WHERE layer_id = ANY(@layerIds)
+                ORDER BY objectid
+                LIMIT @batchSize
+            )
+            DELETE FROM {featuresTable} AS target
+            USING batch
+            WHERE target.objectid = batch.objectid;
+            """;
+        int deleted;
+        await using (var command = new NpgsqlCommand(sql, connection, transaction))
+        {
+            command.Parameters.AddWithValue("@layerIds", layerIds);
+            command.Parameters.AddWithValue("@batchSize", request.BatchSize);
+            deleted = await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+        return Math.Max(0, deleted);
     }
 
     private async Task<List<string>> DeleteReplicasAsync(

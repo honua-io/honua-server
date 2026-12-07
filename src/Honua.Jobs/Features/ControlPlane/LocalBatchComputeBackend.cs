@@ -84,7 +84,8 @@ internal sealed class LocalBatchComputeBackend(
         }
 
         var mappedStatus = job.Spec.Kind is ExecutionJobKind.Export or ExecutionJobKind.TileCache
-            or ExecutionJobKind.GeoservicesImport or ExecutionJobKind.GeoServerImport or ExecutionJobKind.TileCachePackageImport
+            or ExecutionJobKind.GeoservicesImport or ExecutionJobKind.GeoServerImport
+            or ExecutionJobKind.TileCachePackageImport or ExecutionJobKind.LayerFeatureCleanup
             ? job.Status
             : MapStatus(progress.Status, job.Status);
         return new BatchComputeObservation

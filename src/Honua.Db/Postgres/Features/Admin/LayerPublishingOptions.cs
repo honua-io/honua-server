@@ -26,9 +26,17 @@ internal sealed class LayerPublishingOptions
 
     public const int DefaultMaterializationBatchSize = 5_000;
 
+    public const int DefaultInlineFeatureDeleteLimit = 5_000;
+
+    public const int DefaultFeatureCleanupBatchSize = 10_000;
+
     public int AsyncPublishRowThreshold { get; set; } = DefaultAsyncPublishRowThreshold;
 
     public int MaterializationBatchSize { get; set; } = DefaultMaterializationBatchSize;
+
+    public int InlineFeatureDeleteLimit { get; set; } = DefaultInlineFeatureDeleteLimit;
+
+    public int FeatureCleanupBatchSize { get; set; } = DefaultFeatureCleanupBatchSize;
 
     public const int DefaultValidationSampleRows = 100_000;
 
@@ -78,6 +86,18 @@ internal sealed class LayerPublishingOptions
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(MaterializationBatchSize, 1);
         return MaterializationBatchSize;
+    }
+
+    internal int GetValidatedInlineFeatureDeleteLimit()
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(InlineFeatureDeleteLimit);
+        return InlineFeatureDeleteLimit;
+    }
+
+    internal int GetValidatedFeatureCleanupBatchSize()
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(FeatureCleanupBatchSize, 1);
+        return FeatureCleanupBatchSize;
     }
 
     internal int GetValidatedValidationSampleRows()
