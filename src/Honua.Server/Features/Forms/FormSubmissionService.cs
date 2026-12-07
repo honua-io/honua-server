@@ -546,7 +546,8 @@ internal sealed partial class FormSubmissionService
             SubmittedAt = request.SubmittedAt,
             Values = request.Values,
             Geometry = request.Geometry,
-            Attachments = attachments ?? request.Attachments
+            Attachments = attachments ?? request.Attachments,
+            RepeatRowIds = request.RepeatRowIds
         };
 
     private static FormSubmissionRequest NormalizeAttachmentDescriptors(
@@ -575,7 +576,9 @@ internal sealed partial class FormSubmissionService
                     Filename = string.IsNullOrWhiteSpace(descriptor.Filename) ? file.FileName : descriptor.Filename,
                     ContentType = string.IsNullOrWhiteSpace(descriptor.ContentType) ? file.ContentType : descriptor.ContentType,
                     SizeBytes = file.Length,
-                    Sha256 = descriptor.Sha256
+                    Sha256 = descriptor.Sha256,
+                    RepeatFieldId = descriptor.RepeatFieldId,
+                    RepeatRowId = descriptor.RepeatRowId
                 }
                 : descriptor;
         }
@@ -652,6 +655,12 @@ internal sealed partial class FormSubmissionService
             if (!validation.IsValid)
             {
                 AddAttachmentIssue(issues, outcomes, descriptor, "attachmentSecurityRejected", validation.ErrorMessage ?? "Attachment failed security validation.");
+                continue;
+            }
+
+            if (!await ChecksumMatchesAsync(descriptor, file, cancellationToken).ConfigureAwait(false))
+            {
+                AddAttachmentIssue(issues, outcomes, descriptor, "attachmentChecksumMismatch", "Attachment SHA-256 checksum does not match uploaded content.");
             }
         }
 
@@ -677,6 +686,9 @@ internal sealed partial class FormSubmissionService
         {
             ClientAttachmentId = descriptor.ClientAttachmentId,
             FieldId = descriptor.FieldId,
+            RepeatFieldId = descriptor.RepeatFieldId,
+            RepeatRowId = descriptor.RepeatRowId,
+            Sha256 = NormalizeSha256(descriptor.Sha256),
             Status = "rejected",
             Reason = message,
             PrivacyApplied = true
@@ -861,8 +873,10 @@ internal sealed partial class FormSubmissionService
             var reason = targetFeatureId is null ? "Target feature id was not available." : "The feature's existing attachments could not be read.";
             foreach (var descriptor in request.Attachments)
             {
-                outcomes.Add(await AddAttachmentOutcomeAsync(context, submissionId, packageVersion, request, descriptor, "failed", null, reason, cancellationToken)
-                    .ConfigureAwait(false));
+                outcomes.Add(await RecordOutcomeAsync(
+                    new() { HttpContext = context, SubmissionId = submissionId, PackageVersion = packageVersion, Descriptor = descriptor },
+                    CreateOutcome(descriptor, new() { Status = "failed", Reason = reason }),
+                    cancellationToken).ConfigureAwait(false));
             }
 
             return outcomes.ToArray();
@@ -872,8 +886,10 @@ internal sealed partial class FormSubmissionService
         {
             foreach (var descriptor in request.Attachments)
             {
-                outcomes.Add(await AddAttachmentOutcomeAsync(context, submissionId, packageVersion, request, descriptor, "rejected", null, "Feature attachment count limit would be exceeded.", cancellationToken)
-                    .ConfigureAwait(false));
+                outcomes.Add(await RecordOutcomeAsync(
+                    new() { HttpContext = context, SubmissionId = submissionId, PackageVersion = packageVersion, Descriptor = descriptor },
+                    CreateOutcome(descriptor, new() { Status = "rejected", Reason = "Feature attachment count limit would be exceeded." }),
+                    cancellationToken).ConfigureAwait(false));
             }
 
             return outcomes.ToArray();
@@ -886,39 +902,25 @@ internal sealed partial class FormSubmissionService
                 duplicatePartNames.Contains(partName) ||
                 !byPartName.TryGetValue(partName, out var file))
             {
-                outcomes.Add(await AddAttachmentOutcomeAsync(context, submissionId, packageVersion, request, descriptor, "rejected", null, "Attachment multipart part was not provided.", cancellationToken)
-                    .ConfigureAwait(false));
+                outcomes.Add(await RecordOutcomeAsync(
+                    new() { HttpContext = context, SubmissionId = submissionId, PackageVersion = packageVersion, Descriptor = descriptor },
+                    CreateOutcome(descriptor, new() { Status = "rejected", Reason = "Attachment multipart part was not provided." }),
+                    cancellationToken).ConfigureAwait(false));
                 continue;
             }
 
-            try
-            {
-                await using var stream = file.OpenReadStream();
-                var attachment = await _attachmentStore.UploadAsync(
-                    storageLayerId,
-                    targetFeatureId!.Value,
-                    FileUploadSecurity.SanitizeFileName(GetEffectiveFileName(descriptor, file)),
-                    GetEffectiveContentType(descriptor, file),
-                    stream,
-                    descriptor.FieldId,
-                    cancellationToken).ConfigureAwait(false);
-
-                outcomes.Add(await AddAttachmentOutcomeAsync(context, submissionId, packageVersion, request, descriptor, "accepted", attachment.Id, null, cancellationToken)
-                    .ConfigureAwait(false));
-            }
-            catch (OperationCanceledException)
-            {
-                throw;
-            }
-            // Intentional catch-all: this is a per-attachment loop where one
-            // attachment's upload failure must not abort the rest of the batch;
-            // the failure is recorded as a "failed" outcome for this item instead.
-            catch (Exception ex) when (ex is not OutOfMemoryException)
-            {
-                FormSubmissionLog.AttachmentUploadFailed(_logger, ex, packageVersion.FormId, packageVersion.Version, submissionId, descriptor.FieldId ?? string.Empty);
-                outcomes.Add(await AddAttachmentOutcomeAsync(context, submissionId, packageVersion, request, descriptor, "failed", null, "Attachment could not be persisted.", cancellationToken)
-                    .ConfigureAwait(false));
-            }
+            var outcome = await UploadAttachmentPartAsync(
+                new()
+                {
+                    HttpContext = context,
+                    SubmissionId = submissionId,
+                    PackageVersion = packageVersion,
+                    StorageLayerId = storageLayerId,
+                    TargetFeatureId = targetFeatureId!.Value
+                },
+                (descriptor, file),
+                cancellationToken).ConfigureAwait(false);
+            outcomes.Add(outcome);
         }
 
         return outcomes.ToArray();
@@ -938,32 +940,6 @@ internal sealed partial class FormSubmissionService
             return null;
         }
     }
-
-    private async Task<FormSubmissionAttachmentOutcome> AddAttachmentOutcomeAsync(
-        HttpContext context,
-        Guid submissionId,
-        FormPackageVersion packageVersion,
-        FormSubmissionRequest request,
-        FormSubmissionAttachmentDescriptor descriptor,
-        string status,
-        long? attachmentId,
-        string? reason,
-        CancellationToken cancellationToken)
-    {
-        _ = request;
-        var outcome = new FormSubmissionAttachmentOutcome
-        {
-            ClientAttachmentId = descriptor.ClientAttachmentId,
-            FieldId = descriptor.FieldId,
-            Status = status,
-            AttachmentId = attachmentId,
-            Reason = reason,
-            PrivacyApplied = true
-        };
-        await RecordAttachmentOutcomeAsync(context, submissionId, packageVersion, descriptor, outcome, cancellationToken).ConfigureAwait(false);
-        return outcome;
-    }
-
     private async Task RecordAttachmentOutcomeAsync(
         HttpContext context,
         Guid submissionId,
@@ -995,6 +971,7 @@ internal sealed partial class FormSubmissionService
             Operation = request.Operation,
             TargetFeatureId = request.TargetFeatureId,
             AttachmentOutcomes = attachmentOutcomes ?? [],
+            RepeatRowIds = request.RepeatRowIds,
             ValidationIssues = issues,
             Retry = new FormSubmissionRetryGuidance
             {
@@ -1017,6 +994,7 @@ internal sealed partial class FormSubmissionService
             FormVersion = packageVersion.Version,
             Operation = request.Operation,
             TargetFeatureId = request.TargetFeatureId,
+            RepeatRowIds = request.RepeatRowIds,
             EditOutcome = new FormEditOutcome { Succeeded = false, Error = "Submission could not be applied." },
             Retry = new FormSubmissionRetryGuidance { Retryable = false, Reason = ReadOnlyTargetReason }
         };
@@ -1037,6 +1015,7 @@ internal sealed partial class FormSubmissionService
             FormVersion = packageVersion.Version,
             Operation = request.Operation,
             TargetFeatureId = targetFeatureId ?? request.TargetFeatureId,
+            RepeatRowIds = request.RepeatRowIds,
             EditOutcome = new FormEditOutcome
             {
                 Succeeded = editResult?.IsSuccess ?? false,
@@ -1096,6 +1075,9 @@ internal sealed partial class FormSubmissionService
                 {
                     ClientAttachmentId = descriptor.ClientAttachmentId,
                     FieldId = descriptor.FieldId,
+                    RepeatFieldId = descriptor.RepeatFieldId,
+                    RepeatRowId = descriptor.RepeatRowId,
+                    Sha256 = NormalizeSha256(descriptor.Sha256),
                     Status = "rejected",
                     Reason = issue.Message,
                     PrivacyApplied = true
@@ -1122,6 +1104,7 @@ internal sealed partial class FormSubmissionService
             AttachmentOutcomes = response.AttachmentOutcomes,
             ValidationIssues = response.ValidationIssues,
             Retry = response.Retry,
+            RepeatRowIds = response.RepeatRowIds,
             IdempotentReplay = true
         };
 

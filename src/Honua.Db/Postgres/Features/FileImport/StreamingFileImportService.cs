@@ -57,6 +57,10 @@ internal sealed partial class StreamingFileImportService : IFileImportService
     private const long DefaultMaxArchiveEntryBytes = 500L * 1024 * 1024;
     private const long DefaultMaxArchiveExtractedBytes = 1024L * 1024 * 1024;
     private const double DefaultMaxArchiveCompressionRatio = 200d;
+    private const string CsvWithoutGeometryWarning =
+        "No geometry column was found, so the CSV was imported as a table without locations. To place points, name the "
+        + "coordinate columns with longitudeColumn and latitudeColumn (for example POINT_X and POINT_Y) or add a WKT column "
+        + "(wkt, geom, geometry or shape), and import again.";
 
     private static readonly CompositeFormat _partialImportWarningFormat =
         CompositeFormat.Parse("{0} row(s) failed while continue-on-error was enabled; previously imported rows were retained.");
@@ -66,6 +70,8 @@ internal sealed partial class StreamingFileImportService : IFileImportService
         CompositeFormat.Parse("The CSV text was not valid UTF-8 and no encoding was given, so it was read as {0}. If characters look wrong, import it again with the encoding option set to the encoding the file was saved in.");
     private static readonly CompositeFormat _shapefileFallbackEncodingWarningFormat =
         CompositeFormat.Parse("The shapefile declares no text encoding and its text was not valid UTF-8, so it was read as {0}. If characters look wrong, add a .cpg file naming the encoding the shapefile was saved in and import it again.");
+    private static readonly CompositeFormat _shapefileMismatchedEncodingWarningFormat =
+        CompositeFormat.Parse("The shapefile declares the text encoding {0}, but its text is not valid {0}, so it was read as {1}. If characters look wrong, correct the .cpg file to the encoding the shapefile was saved in and import it again.");
     private static readonly CompositeFormat _wktUnparseableGeometryWarningFormat =
         CompositeFormat.Parse("{0} record(s) could not be parsed as WKT, EWKT, or WKB and were skipped.");
     private static readonly CompositeFormat _csvGeocodeFailureWarningFormat =
@@ -384,9 +390,19 @@ internal sealed partial class StreamingFileImportService : IFileImportService
             {
                 fileGdbScratch = await PrepareFileGdbScratchAsync(fileStream, cancellationToken);
                 var layers = FileGdb.FileGdbReader.DiscoverLayers(fileGdbScratch.GdbPath);
-                if (layers.Length > 1)
+                if (layers.Length == 0)
                 {
-                    errorMessage = FileGdb.FileGdbReader.BuildMultiLayerImportMessage(layers);
+                    return ImportResult.CreateFailure(request.TableName, format.Value, "No features found in file", stopwatch.Elapsed);
+                }
+
+                FileGdb.FileGdbReader.FileGdbLayerInfo layer;
+                try
+                {
+                    layer = FileGdb.FileGdbReader.ResolveImportLayer(layers, request.SourceLayer);
+                }
+                catch (InvalidDataException ex)
+                {
+                    errorMessage = ex.Message;
                     result = ImportResult.CreateFailure(
                         request.TableName,
                         format.Value,
@@ -396,12 +412,7 @@ internal sealed partial class StreamingFileImportService : IFileImportService
                     return result;
                 }
 
-                if (layers.Length == 0)
-                {
-                    return ImportResult.CreateFailure(request.TableName, format.Value, "No features found in file", stopwatch.Elapsed);
-                }
-
-                detectedSrid = await ResolveFileGdbSridAsync(layers, cancellationToken);
+                detectedSrid = await ResolveFileGdbSridAsync([layer], cancellationToken);
                 warnings = FileGdb.FileGdbAdvancedConstructs.DetectWarnings(fileGdbScratch.GdbPath);
             }
             else if (format.Value == SupportedFileFormat.GeoParquet)
@@ -618,7 +629,10 @@ internal sealed partial class StreamingFileImportService : IFileImportService
                     errorMessage,
                     stopwatch.Elapsed,
                     warnings,
-                    validationErrors: rowIssues);
+                    validationErrors: rowIssues) with
+                {
+                    FailedFeatureCount = failedCount
+                };
                 return result;
             }
 
@@ -635,7 +649,10 @@ internal sealed partial class StreamingFileImportService : IFileImportService
                         stopwatch.Elapsed,
                         warnings,
                         ImportValidationErrorCodes.AllRowsFailed,
-                        rowIssues);
+                        rowIssues) with
+                    {
+                        FailedFeatureCount = failedCount
+                    };
                 }
                 else
                 {
@@ -663,6 +680,7 @@ internal sealed partial class StreamingFileImportService : IFileImportService
                 schema: ResolveTargetSchema(request.TargetSchema),
                 repairedGeometryCount: repairedCount) with
             {
+                FailedFeatureCount = failedCount,
                 SourceSrid = sourceSrid.Value,
                 StoredSrid = targetSrid,
                 Reprojected = sourceSrid.Value != targetSrid,

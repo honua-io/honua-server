@@ -64,6 +64,18 @@ public sealed class SpatialAnalyticsReaderAvailabilityTests
         await AssertStatusCodeAsync(errorResult!, StatusCodes.Status501NotImplemented);
     }
 
+    [UnitTest]
+    [Protocol(TestProtocols.SpatialAnalytics)]
+    public async Task CreateReaderFailureResult_LayerFromConnectedTable_ReturnsNotImplemented()
+    {
+        var context = BuildHttpContext(registerReader: true);
+
+        var result = SpatialAnalyticsRequestHandlers.CreateReaderFailureResult(
+            context, "density", new NotSupportedException("Spatial analytics are not supported for layers published from a connected table yet."));
+
+        await AssertStatusCodeAsync(result, StatusCodes.Status501NotImplemented);
+    }
+
     private static DefaultHttpContext BuildHttpContext(bool registerReader)
     {
         var services = new ServiceCollection();

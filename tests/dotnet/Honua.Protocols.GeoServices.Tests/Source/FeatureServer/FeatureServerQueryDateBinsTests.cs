@@ -118,6 +118,24 @@ public sealed class FeatureServerQueryDateBinsTests : IClassFixture<FeatureServe
     [IntegrationTheory]
     [Operation(Operations.QueryDateBins)]
     [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/queryDateBins")]
+    [InlineData("years")]
+    [InlineData("fortnight")]
+    public async Task QueryDateBins_UnknownCalendarUnit_ReturnsBadRequest(string unit)
+    {
+        var bin = JsonSerializer.Serialize(new { calendarBin = new { unit } });
+
+        var response = await _fixture.Client.GetAsync(
+            $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/{WebAppFixture.TestLayerId}/queryDateBins?binField=timestamp&bin={Uri.EscapeDataString(bin)}&f=json");
+
+        var content = await response.Content.ReadAsStringAsync();
+        using var document = JsonDocument.Parse(content);
+        document.RootElement.GetProperty("error").GetProperty("code").GetInt32().Should().Be(400);
+        content.Should().Contain("calendarBin.unit").And.Contain(unit).And.Contain("is not supported; use one of: year, quarter");
+    }
+
+    [IntegrationTheory]
+    [Operation(Operations.QueryDateBins)]
+    [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/queryDateBins")]
     [InlineData("""{"calendarBin":{"unit":["day"]}}""")]
     [InlineData("""{"fixedBin":{"intervalCount":"1","intervalUnit":"days"}}""")]
     [InlineData("""{"fixedBin":{"intervalCount":1,"intervalUnit":7}}""")]

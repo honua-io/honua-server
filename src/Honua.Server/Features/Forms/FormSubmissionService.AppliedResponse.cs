@@ -42,6 +42,7 @@ internal sealed partial class FormSubmissionService
                 Error = editResult.HasErrors ? "One or more feature edits failed." : null
             },
             AttachmentOutcomes = attachments.Outcomes,
+            RepeatRowIds = request.RepeatRowIds,
             Retry = BuildAppliedRetryGuidance(editResult, unstored, attachments.TargetFeatureId)
         };
     }

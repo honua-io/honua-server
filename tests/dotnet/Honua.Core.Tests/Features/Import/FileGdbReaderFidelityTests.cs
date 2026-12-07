@@ -91,6 +91,15 @@ public sealed class FileGdbReaderFidelityTests
     }
 
     [UnitTest]
+    public void ConvertFileGdbDate_DateOnlyField_KeepsTheCalendarDay()
+    {
+        var days = new DateTime(2026, 1, 15).ToOADate();
+
+        GdbTableReader.ConvertFileGdbDate(days).Should().Be(new DateOnly(2026, 1, 15));
+        GdbTableReader.ConvertFileGdbDate(double.NaN).Should().BeNull();
+    }
+
+    [UnitTest]
     public void ReadGeometry_GeneralPoint_ReadsPoint()
     {
         var reader = new GdbGeometryReader(new GeometryFactory(), UnitScale);
@@ -117,6 +126,29 @@ public sealed class FileGdbReaderFidelityTests
         var actual = first.Geometry!.Coordinates;
         actual.Should().HaveSameCount(expected);
         actual.Zip(expected, (read, reference) => read.Distance(reference)).Should().OnlyContain(gap => gap < 1e-11);
+    }
+
+    [UnitTest]
+    public async Task ReadStreamingAsync_SourceLayerNamed_ReadsOnlyThatFeatureClass()
+    {
+        using var gdb = ExtractedGdb.Open();
+        var features = await FileGdbReader.ReadStreamingAsync(gdb.Path, "POINT", CancellationToken.None).ToListAsync();
+
+        features.Where(feature => feature.Geometry is not null).Should().NotBeEmpty()
+            .And.OnlyContain(feature => feature.Geometry is Point);
+    }
+
+    [UnitTest]
+    public void ResolveImportLayer_SeveralFeatureClassesWithoutOrWithAnUnknownSourceLayer_SaysHowToChoose()
+    {
+        using var gdb = ExtractedGdb.Open();
+        var layers = FileGdbReader.DiscoverLayers(gdb.Path);
+
+        var unchosen = () => FileGdbReader.ResolveImportLayer(layers, sourceLayer: null);
+        var unknown = () => FileGdbReader.ResolveImportLayer(layers, "roads");
+
+        unchosen.Should().Throw<InvalidDataException>().WithMessage("*multiple feature classes (*point*); choose one with sourceLayer.");
+        unknown.Should().Throw<InvalidDataException>().WithMessage("*no feature class named 'roads'*point*Choose one with sourceLayer.");
     }
 
     [UnitTest]

@@ -30,7 +30,8 @@ public sealed class GpDeploymentHandoffTests(DatabaseFixtureAdapter database) : 
     [IntegrationTheory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task EcsDrain_DeadlineExpires_FailsOnceWithoutReexecutingOrExposingPartialOutput(bool ignoresCancellation)
+    public async Task EcsDrain_DeadlineExpiresAndAnotherRevisionClaims_FailsOnceWithoutReexecutingOrExposingPartialOutput(
+        bool ignoresCancellation)
     {
         await using var harness = await CreateHarnessAsync();
         var store = harness.JobStore;
@@ -38,47 +39,102 @@ public sealed class GpDeploymentHandoffTests(DatabaseFixtureAdapter database) : 
         var executor = new HeldCentroidExecutor { PublishPartialOutput = true, IgnoreCancellation = ignoresCancellation };
         var callback = new TerminalRecorder();
         using var worker = CreateWorker(queue, store, executor, callback);
+        worker.DeploymentRevision = "rc.3";
+        var replacementExecutor = new HeldCentroidExecutor();
+        using var replacement = CreateWorker(queue, store, replacementExecutor, callback);
+        replacement.DeploymentRevision = "rc.4";
         var job = CreateJob("rc.3", "rc.4");
         (await store.TryCreateAsync(job)).Should().BeTrue();
         await queue.EnqueueAsync(job.OperationId);
         using var deadline = new CancellationTokenSource();
         try
         {
-            await worker.StartAsync(CancellationToken.None);
-            await executor.Started.Task.WaitAsync(TimeSpan.FromSeconds(10));
-            (await store.GetAsync(job.OperationId))!.ArtifactReferences.Should().ContainSingle();
-            var drain = worker.StopAsync(deadline.Token);
-            deadline.Cancel();
-            if (ignoresCancellation)
-            {
-                await executor.CancellationObserved.Task.WaitAsync(TimeSpan.FromSeconds(5));
-                drain.IsCompleted.Should().BeFalse("shutdown must retain the store until terminal cleanup completes");
-                executor.Release.TrySetResult();
-            }
-            await drain;
-            callback.Completed.Task.IsCompleted.Should().BeTrue("terminal cleanup must finish before StopAsync returns");
-            var terminal = await callback.Completed.Task;
+            await DrainPastTheDeadlineAsync(worker, executor, deadline);
+            var handedBack = (await store.GetAsync(job.OperationId))!;
+            handedBack.Status.Should().Be(ExecutionJobStatus.Queued);
+            handedBack.DrainHandoffRevision.Should().Be("rc.3");
+            handedBack.ArtifactReferences.Should().BeEmpty("the drained attempt's partial output is not exposed");
+
+            await replacement.StartAsync(CancellationToken.None);
+            var terminal = await callback.Completed.Task.WaitAsync(TimeSpan.FromSeconds(30));
             terminal.Status.Should().Be(ExecutionJobStatus.Failed);
             terminal.ErrorMessage.Should().Be("Worker drain deadline expired.");
             terminal.ArtifactReferences.Should().BeEmpty();
-            terminal.AttemptCount.Should().Be(1);
             terminal.CompletedAt.Should().NotBeNull();
             executor.Executions.Should().Be(1);
+            replacementExecutor.Executions.Should().Be(0, "a deploy must not re-execute the drained work on the new revision");
             callback.Count.Should().Be(1);
-            (await queue.GetQueueDepthAsync()).Should().Be(0);
             await queue.EnqueueAsync(job.OperationId);
-            (await queue.TryClaimAsync("replacement")).Should().BeNull();
+            (await queue.TryClaimAsync("late-delivery")).Should().BeNull();
         }
         finally
         {
             deadline.Cancel();
             executor.Release.TrySetResult();
+            replacementExecutor.Release.TrySetResult();
             await worker.StopAsync(deadline.Token);
-            if (worker.ExecuteTask is { } execution)
-            {
-                await execution.WaitAsync(TimeSpan.FromSeconds(10));
-            }
+            await replacement.StopAsync(CancellationToken.None);
         }
+    }
+
+    [IntegrationTest]
+    public async Task EcsDrain_DeadlineExpiresOnScaleInWithTheSameRevision_RequeuesAndCompletesOnce()
+    {
+        await using var harness = await CreateHarnessAsync();
+        var store = harness.JobStore;
+        var queue = harness.Queue;
+        var executor = new HeldCentroidExecutor { PublishPartialOutput = true, IgnoreCancellation = true };
+        var callback = new TerminalRecorder();
+        using var stopping = CreateWorker(queue, store, executor, callback);
+        stopping.DeploymentRevision = "rc.3";
+        var survivorExecutor = new HeldCentroidExecutor();
+        survivorExecutor.Release.TrySetResult();
+        using var survivor = CreateWorker(queue, store, survivorExecutor, callback);
+        survivor.DeploymentRevision = "rc.3";
+        var job = CreateJob("rc.3", "rc.3");
+        (await store.TryCreateAsync(job)).Should().BeTrue();
+        await queue.EnqueueAsync(job.OperationId);
+        using var deadline = new CancellationTokenSource();
+        try
+        {
+            await DrainPastTheDeadlineAsync(stopping, executor, deadline);
+            callback.Count.Should().Be(0, "a scale-in of the same image hands the job back instead of failing it");
+            var handedBack = (await store.GetAsync(job.OperationId))!;
+            handedBack.Status.Should().Be(ExecutionJobStatus.Queued);
+            handedBack.RetryPolicy!.MaxAttempts.Should().Be(2, "the hand-back does not spend the job's only attempt");
+
+            await survivor.StartAsync(CancellationToken.None);
+            var terminal = await callback.Completed.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            AssertCentroid(terminal, expectedAttempts: 2);
+            terminal.DrainHandoffRevision.Should().BeNull();
+            survivorExecutor.Executions.Should().Be(1);
+            callback.Count.Should().Be(1);
+            (await queue.GetQueueDepthAsync()).Should().Be(0);
+        }
+        finally
+        {
+            deadline.Cancel();
+            executor.Release.TrySetResult();
+            await stopping.StopAsync(deadline.Token);
+            await survivor.StopAsync(CancellationToken.None);
+        }
+    }
+
+    private static async Task DrainPastTheDeadlineAsync(
+        JobExecutionService worker, HeldCentroidExecutor executor, CancellationTokenSource deadline)
+    {
+        await worker.StartAsync(CancellationToken.None);
+        await executor.Started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        var drain = worker.StopAsync(deadline.Token);
+        deadline.Cancel();
+        if (executor.IgnoreCancellation)
+        {
+            await executor.CancellationObserved.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            drain.IsCompleted.Should().BeFalse("shutdown must retain the store until the hand-back completes");
+            executor.Release.TrySetResult();
+        }
+
+        await drain;
     }
 
     [IntegrationTheory]

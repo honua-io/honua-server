@@ -119,13 +119,13 @@ internal static class NAServerMetadata
             ["impedance"] = TimeAttributeName,
             ["restrictions"] = new JsonArray(),
             ["snapTolerance"] = 0,
-            ["maxSnapTolerance"] = 20000,
+            ["maxSnapTolerance"] = NetworkLocateTolerance.MaximumSnapDistanceMeters,
             ["snapToleranceUnits"] = "esriMeters",
             ["locateSettings"] = new JsonObject
             {
                 ["default"] = new JsonObject
                 {
-                    ["tolerance"] = 20000,
+                    ["tolerance"] = NetworkLocateTolerance.MaximumSnapDistanceMeters,
                     ["toleranceUnits"] = "esriMeters",
                     ["allowAutoRelocate"] = true,
                     ["sources"] = new JsonArray(new JsonObject { ["name"] = dataset.EdgeTable }),

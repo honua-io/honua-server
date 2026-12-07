@@ -9,7 +9,7 @@ internal static partial class PgRoutingProviderLog
 {
     [LoggerMessage(
         Level = LogLevel.Warning,
-        Message = "Routing stop {StopIndex} could not be snapped to a routing vertex.")]
+        Message = "Routing stop {StopIndex} is unlocated: no routing vertex lies within the snap tolerance.")]
     public static partial void StopNotSnapped(this ILogger logger, int stopIndex);
 
     [LoggerMessage(
@@ -19,7 +19,7 @@ internal static partial class PgRoutingProviderLog
 
     [LoggerMessage(
         Level = LogLevel.Warning,
-        Message = "Service-area facility {FacilityIndex} could not be snapped to a vertex.")]
+        Message = "Service-area facility {FacilityIndex} is unlocated: no routing vertex lies within the snap tolerance.")]
     public static partial void FacilityNotSnapped(this ILogger logger, int facilityIndex);
 
     [LoggerMessage(

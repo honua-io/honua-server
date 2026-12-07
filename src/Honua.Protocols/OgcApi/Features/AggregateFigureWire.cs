@@ -93,8 +93,10 @@ internal static class AggregateFigureWire
             GroupedFigureOutcome grouped => Ok(kind) with
             {
                 Groups = grouped.Groups.Select(group => new AggregateGroup(group.Value, group.Count)).ToArray(),
+                Truncated = grouped.Truncated,
+                OtherCount = grouped.OtherCount,
             },
-            DistinctFigureOutcome distinct => Ok(kind) with { Values = distinct.Values.ToArray() },
+            DistinctFigureOutcome distinct => Ok(kind) with { Values = distinct.Values.ToArray(), Truncated = distinct.Truncated },
             HistogramFigureOutcome histogram => Ok(kind) with
             {
                 Bins = histogram.Bins.Select(bin => new AggregateBin(bin.Min, bin.Max, bin.Count)).ToArray(),

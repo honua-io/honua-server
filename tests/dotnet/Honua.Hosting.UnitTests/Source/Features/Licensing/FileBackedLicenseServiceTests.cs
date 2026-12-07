@@ -363,8 +363,11 @@ public sealed class FileBackedLicenseServiceTests
             logger,
             resolver);
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() => service.StartAsync(CancellationToken.None));
+        var refusal = await Assert.ThrowsAsync<InvalidOperationException>(() => service.StartAsync(CancellationToken.None));
 
+        refusal.Message.Should().Contain("the license secret could not be read (secret-resolution-failed)")
+            .And.Contain("Licensing:LicenseContentSecretRef")
+            .And.NotContain("license missing");
         var snapshot = service.GetSnapshot();
         snapshot.Edition.Should().Be(HonuaEdition.Community);
         snapshot.IsValid.Should().BeTrue();

@@ -43,7 +43,7 @@ Honua implements the modern OGC API family — Features, Maps, Tiles, Coverages,
 | PUT, PATCH, DELETE | `/ogc/features/collections/{collectionId}/items/{featureId}` | Replace, merge-patch, delete. |
 | POST | `/ogc/features/collections/{collectionId}/aggregate` | Named figures over the features an items query matches (Honua extension); see [Aggregate figures](#aggregate-figures). |
 | GET | `/ogc/features/collections/{collectionId}/h3` | H3 aggregation (Honua extension; requires `resolution`; returns `501` when the configured provider does not support H3, when the PostGIS database lacks the h3-pg extensions, or for a source-backed PostGIS layer; `limits.analysis.h3Available` in the capability manifest reports database support). |
-| POST | `/ogc/features/collections/{collectionId}/clusters`, `/spatial-join`, `/buffer-aggregate`, `/density` | Spatial analytics extensions (Pro tier; 402 when entitlement inactive). |
+| POST | `/ogc/features/collections/{collectionId}/clusters`, `/spatial-join`, `/buffer-aggregate`, `/density` | Spatial analytics extensions (Pro tier; 402 when entitlement inactive; 501 for a source-backed PostGIS layer, as either the target or the join layer). |
 | GET | `/ogc/features/schemas/honua-ogcapi-features.xsd` | GML application schema. |
 
 On managed PostgreSQL layers, concurrent PATCH requests may return `409 Conflict`, preserving the competing edit. Read the current feature and retry the partial update. Requests whose `If-Match` precondition fails return `412 Precondition Failed`. Fields hidden by field-level security are preserved when omitted from the PATCH. Conditional PUT requests can also return `409` if their read snapshot changes while `If-Match` still matches; a conditional header does not change which fields the replacement stores. Conditions are evaluated against the row snapshot captured under the lock that rejected the edit.
@@ -87,8 +87,8 @@ the figures:
 | `count` | features | none | `value`: number of matching features |
 | `sum`, `mean` | a numeric `field` | none | `value` |
 | `min`, `max` | a numeric or temporal `field` | none | `value` |
-| `distinct` | any non-geometry `field` | `limit` (default 25), `orderBy` `value-asc` (default) or `value-desc` | `values` |
-| `grouped-count` | any non-geometry `field` | `limit` (default 25), `orderBy` `count-desc` (default), `count-asc`, `value-asc`, `value-desc` | `groups`: `{value, count}` |
+| `distinct` | any non-geometry `field` | `limit` (default 25), `orderBy` `value-asc` (default) or `value-desc` | `values`; `truncated` when more values matched |
+| `grouped-count` | any non-geometry `field` | `limit` (default 25), `orderBy` `count-desc` (default), `count-asc`, `value-asc`, `value-desc` | `groups`: `{value, count}`; `truncated` when more groups matched, and `otherCount`, the features in those groups |
 | `histogram` | a numeric `field` | `bins` (default 10); `min` and `max` together, or neither to use the matching values' range | `bins`: `{min, max, count}`, equal width, the value equal to `max` counted in the last bin |
 
 The response returns every figure under its name with `status` `ok` or `error`. A figure that

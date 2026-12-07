@@ -445,6 +445,7 @@ internal static class LayerPublishingEndpoints
                 Table = request.Table,
                 LayerName = request.LayerName,
                 ServiceName = request.ServiceName,
+                PublicName = request.PublicName,
                 TargetSrid = request.TargetSrid,
                 GeometryColumn = request.GeometryColumn,
                 GeometryType = request.GeometryType,
@@ -637,7 +638,9 @@ internal static class LayerPublishingEndpoints
         try
         {
             result = await context.RequestServices.GetRequiredService<ILayerPublishingService>()
-                .RefreshMaterializedFeaturesAsync(connectionString, target.StorageLayerId, connectionId, context.RequestAborted)
+                .RefreshMaterializedFeaturesAsync(
+                    new SourceLayerRefreshRequest(connectionString, target.StorageLayerId, connectionId) { ColumnsToPublish = target.ColumnsToPublish },
+                    context.RequestAborted)
                 .ConfigureAwait(false);
         }
         catch (SnapshotRefreshIncompleteException partial)
@@ -968,6 +971,9 @@ internal static class LayerPublishingEndpoints
     }
 }
 
-internal sealed record LayerFeatureRefreshTarget(string ConnectionKey, int StorageLayerId);
+internal sealed record LayerFeatureRefreshTarget(string ConnectionKey, int StorageLayerId)
+{
+    public IReadOnlyList<string> ColumnsToPublish { get; init; } = [];
+}
 
 internal sealed record LayerFeatureRefreshOutcome(MaterializedFeatureRefreshResult? Refreshed = null, IResult? Problem = null);

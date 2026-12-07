@@ -135,6 +135,9 @@ public sealed class TablePublishValidationRequest
 
     public string? ServiceName { get; init; }
 
+    // The public name a new service will be published under, when it differs from ServiceName.
+    public string? PublicName { get; init; }
+
     public int? TargetSrid { get; init; }
 
     public string? GeometryColumn { get; init; }
@@ -273,6 +276,21 @@ public sealed class PublishedLayerSummary
     // What the publish found and did with invalid source geometry under the storage mode it used.
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public TablePublishValidationCheck? InvalidGeometryCheck { get; init; }
+
+    // Stored layer extent in EPSG:4326, or null when the layer has none.
+    public PublishedLayerExtent? Extent { get; init; }
+}
+
+// Axis-aligned bounding box in EPSG:4326 longitude/latitude.
+public sealed class PublishedLayerExtent
+{
+    public required double MinX { get; init; }
+
+    public required double MinY { get; init; }
+
+    public required double MaxX { get; init; }
+
+    public required double MaxY { get; init; }
 }
 
 public sealed class LayerExtentRefreshResult
@@ -318,6 +336,14 @@ public sealed class MaterializedFeatureRefreshResult
     public required string Table { get; init; }
 
     public int MaterializedFeatureCount { get; init; }
+
+    // Source table columns the layer does not publish; a refresh never publishes them unless asked to by name.
+    public IReadOnlyList<string> UnpublishedSourceColumns { get; init; } = [];
+}
+
+public sealed record SourceLayerRefreshRequest(string ConnectionString, int LayerId, Guid? ConnectionId)
+{
+    public IReadOnlyList<string> ColumnsToPublish { get; init; } = [];
 }
 
 public enum LayerPublishingErrorKind

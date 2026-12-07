@@ -1043,6 +1043,11 @@ public sealed partial class FormSubmissionServiceTests
 
     private sealed class FakeFormPackageStore : IFormPackageStore
     {
+        public FakeFormPackageStore(FormPackageVersion packageVersion)
+        {
+            PackageVersion = packageVersion;
+        }
+
         public FakeFormPackageStore(
             bool includeAttachment = false,
             string[]? allowedOperations = null,
@@ -1307,6 +1312,8 @@ public sealed partial class FormSubmissionServiceTests
 
         public int UploadCalls { get; private set; }
 
+        public List<string?> UploadedKeywords { get; } = [];
+
         public Action? OnUpload { get; init; }
 
         public Task<Attachment?> GetAsync(int layerId, long featureId, long attachmentId, CancellationToken cancellationToken = default)
@@ -1351,6 +1358,7 @@ public sealed partial class FormSubmissionServiceTests
             CancellationToken cancellationToken = default)
         {
             UploadCalls++;
+            UploadedKeywords.Add(keywords);
             OnUpload?.Invoke();
             return Task.FromResult(Attachment.Create(
                 UploadCalls,

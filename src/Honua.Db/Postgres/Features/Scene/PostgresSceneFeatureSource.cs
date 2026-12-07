@@ -425,7 +425,8 @@ internal static class WkbGeometryReader
         return new SceneFeatureGeometry
         {
             Kind = SceneGeometryKind.Polygon,
-            Vertices = outer
+            Vertices = outer,
+            InteriorRingCount = ringCount > 1 ? (int)(ringCount - 1) : 0
         };
     }
 
@@ -505,6 +506,7 @@ internal static class WkbGeometryReader
 
         var allVertices = new List<SceneVertex>();
         var parts = new List<IReadOnlyList<SceneVertex>>((int)count);
+        var interiorRingCount = 0;
         for (var i = 0; i < count; i++)
         {
             var part = ReadGeometry(ref cursor);
@@ -512,6 +514,7 @@ internal static class WkbGeometryReader
             {
                 allVertices.AddRange(part.Vertices);
                 parts.Add(part.Vertices);
+                interiorRingCount += part.InteriorRingCount;
             }
         }
 
@@ -524,7 +527,8 @@ internal static class WkbGeometryReader
         {
             Kind = SceneGeometryKind.Polygon,
             Vertices = allVertices,
-            Parts = parts
+            Parts = parts,
+            InteriorRingCount = interiorRingCount
         };
     }
 }

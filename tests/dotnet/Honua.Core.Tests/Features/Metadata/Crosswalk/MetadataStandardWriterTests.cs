@@ -328,6 +328,82 @@ public sealed class MetadataStandardWriterTests
         document.Descendants(Gmd + "individualName").Select(element => element.Value).Should().Contain("Ana Ruiz");
     }
 
+    [UnitTest]
+    [Operation(Operations.Metadata)]
+    public void Write_ServiceLicenseEditedAfterDataset_EveryEncodingCarriesTheLicenseAndTheEditDate()
+    {
+        var published = new DateTimeOffset(2024, 1, 15, 0, 0, 0, TimeSpan.Zero);
+        var licensedAt = published.AddDays(90);
+        var graph = CrosswalkFixtures.Graph(
+            resource: CrosswalkFixtures.FullDataset with { License = null, UpdatedAt = published },
+            service: new MetadataV2ObjectMetadata { Id = "service.parks", Name = "parks", License = "CC-BY-4.0", UpdatedAt = licensedAt });
+        var metadata = DescriptiveMetadataResolver.ForDataset(graph, new(graph.Resources[0], graph.Services[0]));
+        var expected = System.Xml.XmlConvert.ToString(licensedAt.UtcDateTime, System.Xml.XmlDateTimeSerializationMode.Utc);
+
+        metadata.License.Should().Be("CC-BY-4.0");
+        DcatApWriter.Write(metadata, ItemUrl)["dct:modified"]!["@value"]!.GetValue<string>().Should().Be(expected);
+        var iso19139 = Iso19139Writer.Write(metadata);
+        iso19139.Root!.Element(Gmd + "dateStamp")!.Value.Should().Be(expected);
+        iso19139.Descendants(Gmd + "otherConstraints").Select(element => element.Value)
+            .Should().Contain(value => value.Contains("CC-BY-4.0", StringComparison.Ordinal));
+        Iso19115Part3Writer.Write(metadata).Root!.Element(Mdb + "dateInfo")!.Value.Should().StartWith(expected);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Metadata)]
+    public void Dcat_DatasetWithoutDescription_DescribesItWithItsTitle()
+    {
+        var json = DcatApWriter.Write(CrosswalkFixtures.FullRecord() with { Description = null }, ItemUrl);
+
+        json["dct:description"]!.GetValue<string>().Should().Be("County trails");
+    }
+
+    [UnitTest]
+    [Operation(Operations.Metadata)]
+    public void Dcat_ThemeWithoutIri_IsPublishedAsAKeyword()
+    {
+        var json = DcatApWriter.Write(CrosswalkFixtures.FullRecord() with { Themes = ["TRAN", "Hiking"] }, ItemUrl);
+
+        json["dcat:theme"]!.AsArray().Select(theme => theme!["@id"]!.GetValue<string>())
+            .Should().Equal("http://publications.europa.eu/resource/authority/data-theme/TRAN");
+        json["dcat:keyword"]!.AsArray().Select(keyword => keyword!.GetValue<string>())
+            .Should().Equal("trails", "recreation", "Hiking");
+    }
+
+    [UnitTest]
+    [Operation(Operations.Metadata)]
+    public void IsoWriters_EmailOnlyContact_IsNamedByItsEmailAndCarriesItsPhone()
+    {
+        var metadata = CrosswalkFixtures.FullRecord() with
+        {
+            Publisher = null,
+            Contacts = [new MetadataV2ResponsibleParty { Role = "pointOfContact", Email = "gis@example.org", Phone = "+1 555 0100" }],
+        };
+
+        var iso19139 = Iso19139Writer.Write(metadata);
+        iso19139.Descendants(Gmd + "CI_ResponsibleParty")
+            .Should().OnlyContain(party => party.Element(Gmd + "organisationName")!.Value == "gis@example.org");
+        iso19139.Descendants(Gmd + "voice").Select(element => element.Value).Should().Contain("+1 555 0100");
+
+        var iso19115 = Iso19115Part3Writer.Write(metadata);
+        iso19115.Descendants().Where(element => element.Name.LocalName == "CI_Organisation")
+            .Should().OnlyContain(party => party.Elements().First().Value == "gis@example.org");
+        iso19115.Descendants().Where(element => element.Name.LocalName == "number").Select(element => element.Value)
+            .Should().Contain("+1 555 0100");
+    }
+
+    [UnitTest]
+    [Operation(Operations.Metadata)]
+    public void IsoWriters_NoContactOrPublisher_NameTheMetadataContactByTheRecordTitle()
+    {
+        var metadata = CrosswalkFixtures.FullRecord() with { Publisher = null, Contacts = [] };
+
+        Iso19139Writer.Write(metadata).Root!.Element(Gmd + "contact")!.Descendants(Gmd + "organisationName").Single().Value
+            .Should().Be("County trails");
+        Iso19115Part3Writer.Write(metadata).Root!.Element(Mdb + "contact")!.Descendants()
+            .Single(element => element.Name.LocalName == "CI_Organisation").Elements().First().Value.Should().Be("County trails");
+    }
+
     private static string LastElement(string path)
     {
         var last = path.Split('/')[^1];

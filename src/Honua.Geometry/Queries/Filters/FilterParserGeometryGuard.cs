@@ -37,6 +37,22 @@ internal static class FilterParserGeometryGuard
             ?? throw new ArgumentException($"{description} could not be parsed.");
     }
 
+    public static Geometry ParseWkbGeometryStrict(byte[] wkb, string description)
+    {
+        ArgumentNullException.ThrowIfNull(wkb);
+        BoundedGeometryNestingGuard.EnsureWkbNestingDepth(wkb, description);
+        return new WKBReader { IsStrict = true }.Read(wkb)
+            ?? throw new ArgumentException($"{description} could not be parsed.");
+    }
+
+    public static Geometry ParseWkbGeometryLenient(byte[] wkb, string description)
+    {
+        ArgumentNullException.ThrowIfNull(wkb);
+        BoundedGeometryNestingGuard.EnsureWkbNestingDepth(wkb, description);
+        return new WKBReader { IsStrict = false }.Read(wkb)
+            ?? throw new ArgumentException($"{description} could not be parsed.");
+    }
+
     public static void EnsureCoordinateCount(int coordinateCount, string description)
     {
         if (coordinateCount > FilterParserGuard.MaxGeometryVertices)

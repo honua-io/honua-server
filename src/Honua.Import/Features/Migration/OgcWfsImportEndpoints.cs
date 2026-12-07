@@ -160,7 +160,7 @@ internal static partial class OgcWfsImportEndpoints
             return;
         }
 
-        if (!result.Success)
+        if (!result.Success && !result.PartiallySucceeded)
         {
             await Results.Json(result, OgcWfsImportJsonContext.Default.OgcWfsImportResult,
                     statusCode: result.ErrorCode is ImportTableOwnershipException.Code or ImportFailureCodes.TargetHasDependencies

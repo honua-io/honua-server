@@ -46,6 +46,8 @@ namespace Honua.Core.Features.Forms.Packages;
 [JsonSerializable(typeof(FormLink[]))]
 [JsonSerializable(typeof(FormSubmissionRecord))]
 [JsonSerializable(typeof(Dictionary<string, string>))]
+[JsonSerializable(typeof(Dictionary<string, string[]>))]
+[JsonSerializable(typeof(string[]))]
 [JsonSerializable(typeof(Dictionary<string, JsonElement>))]
 [JsonSerializable(typeof(List<Dictionary<string, JsonElement>>))]
 [JsonSerializable(typeof(bool))]

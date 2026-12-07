@@ -22,7 +22,7 @@ using Microsoft.Extensions.Options;
 
 namespace Honua.Server.Tests.Features.Infrastructure.Scene;
 
-public sealed class SceneTilesPublishExecutorTests : IDisposable
+public sealed partial class SceneTilesPublishExecutorTests : IDisposable
 {
     private const int LayerId = 7;
     private readonly string _outputRoot;

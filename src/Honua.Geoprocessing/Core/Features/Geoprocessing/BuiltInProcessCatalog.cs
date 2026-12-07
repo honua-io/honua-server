@@ -63,9 +63,9 @@ internal sealed class BuiltInProcessCatalog : IProcessCatalog
             [
                 Param("wkb", "Input Geometry", "Geometry to buffer as base64-encoded WKB.", ProcessParameterValueType.Wkb, required: true),
                 Param("srid", "Spatial Reference", "SRID of the input geometry.", ProcessParameterValueType.Srid, required: true),
-                Param("distance", "Buffer Distance", "Buffer distance in the requested linear unit (default meters), converted to the CRS's own linear unit for planar buffering. A planar buffer on a geographic CRS uses degrees. Must be a finite number greater than zero.", ProcessParameterValueType.FloatingPoint, required: true),
+                Param("distance", "Buffer Distance", "Buffer distance in the requested unit (default meters). On a geographic CRS or Web Mercator (EPSG:3857) a linear distance is buffered on the WGS84 ellipsoid; on other projected CRSs it is converted to the CRS's own linear unit for planar buffering. Only unit=degrees buffers a geographic CRS in degrees. Must be a finite number greater than zero.", ProcessParameterValueType.FloatingPoint, required: true),
                 Param("geodesic", "Geodesic", "Buffer on the WGS84 ellipsoid when true, for any input CRS; projected input is transformed to WGS84 for the buffer and the result is returned in the input CRS.", ProcessParameterValueType.Flag, defaultValue: "false"),
-                Param("unit", "Distance Unit", "Linear unit of the distance (meters, kilometers, feet, yards, miles, nautical-miles). Defaults to meters.", ProcessParameterValueType.Text, defaultValue: "meters"),
+                Param("unit", "Distance Unit", "Unit of the distance (meters, kilometers, feet, yards, miles, nautical-miles, or degrees for a planar buffer on a geographic CRS). Defaults to meters.", ProcessParameterValueType.Text, defaultValue: "meters"),
             ],
             OutputArtifactKinds = [ArtifactKind.FeatureLayer]
         },
@@ -176,7 +176,7 @@ internal sealed class BuiltInProcessCatalog : IProcessCatalog
             [
                 Param("wkb", "Input Geometry", "Polygon geometry as base64-encoded WKB.", ProcessParameterValueType.Wkb, required: true),
                 Param("srid", "Spatial Reference", "SRID of the input geometry.", ProcessParameterValueType.Srid, required: true),
-                Param("geodesic", "Geodesic", "Compute area on the WGS84 ellipsoid when true, for any input CRS. When false, area is planar in the input CRS.", ProcessParameterValueType.Flag, defaultValue: "false"),
+                Param("geodesic", "Geodesic", "Compute area on the WGS84 ellipsoid when true, for any input CRS. When false, area is planar in the input CRS, except on Web Mercator (EPSG:3857), which is always measured on the ellipsoid.", ProcessParameterValueType.Flag, defaultValue: "false"),
                 Param("unit", "Area Unit", "Output area unit (square-meters, square-kilometers, hectares, acres, square-feet, square-miles). Defaults to square-meters. Planar area on a geographic CRS is reported in square degrees (input-crs-units-squared).", ProcessParameterValueType.Text, defaultValue: "square-meters"),
             ],
             OutputArtifactKinds = [ArtifactKind.Scalar]
@@ -191,7 +191,7 @@ internal sealed class BuiltInProcessCatalog : IProcessCatalog
             [
                 Param("wkb", "Input Geometry", "Line geometry as base64-encoded WKB.", ProcessParameterValueType.Wkb, required: true),
                 Param("srid", "Spatial Reference", "SRID of the input geometry.", ProcessParameterValueType.Srid, required: true),
-                Param("geodesic", "Geodesic", "Compute length on the WGS84 ellipsoid when true, for any input CRS. When false, length is planar in the input CRS.", ProcessParameterValueType.Flag, defaultValue: "false"),
+                Param("geodesic", "Geodesic", "Compute length on the WGS84 ellipsoid when true, for any input CRS. When false, length is planar in the input CRS, except on Web Mercator (EPSG:3857), which is always measured on the ellipsoid.", ProcessParameterValueType.Flag, defaultValue: "false"),
                 Param("unit", "Length Unit", "Output linear unit (meters, kilometers, feet, yards, miles, nautical-miles). Defaults to meters. Planar length on a geographic CRS is reported in degrees (input-crs-units).", ProcessParameterValueType.Text, defaultValue: "meters"),
             ],
             OutputArtifactKinds = [ArtifactKind.Scalar]
@@ -332,7 +332,7 @@ internal sealed class BuiltInProcessCatalog : IProcessCatalog
         {
             ProcessId = "analytics.buffer-aggregate-managed",
             Title = "Buffer Aggregate (Managed)",
-            Description = "Job-executable, managed (NetTopologySuite) buffer-and-dissolve over an inline FeatureCollection. Distinct from analytics.buffer-aggregate, which runs only synchronously through the layer-scoped PostGIS SpatialAnalytics protocol and is NOT job-dispatchable; this id is the workflow/codemod-reachable counterpart. Buffers every input feature by 'distance' in the supplied unit, then optionally dissolves the result into one feature per groupByFields group via CascadedPolygonUnion. Each emitted feature carries a COUNT attribute. Distance is converted to meters with the unit factor (meters/kilometers/feet/miles), then to the linear unit of the input CRS ('sourceCrs', otherwise the CRS the input artifact carries) when it is projected; a geographic input CRS (or geodesic=true) buffers on the WGS84 ellipsoid.",
+            Description = "Job-executable, managed (NetTopologySuite) buffer-and-dissolve over an inline FeatureCollection. Distinct from analytics.buffer-aggregate, which runs only synchronously through the layer-scoped PostGIS SpatialAnalytics protocol and is NOT job-dispatchable; this id is the workflow/codemod-reachable counterpart. Buffers every input feature by 'distance' in the supplied unit, then optionally dissolves the result into one feature per groupByFields group via CascadedPolygonUnion. Each emitted feature carries a COUNT attribute. Distance is converted to meters with the unit factor (meters/kilometers/feet/miles), then to the linear unit of the input CRS ('sourceCrs', otherwise the CRS the input artifact carries) when it is projected; a geographic or Web Mercator (EPSG:3857) input CRS, or geodesic=true, buffers on the WGS84 ellipsoid.",
             Category = "analytics",
             Parameters =
             [
@@ -342,7 +342,7 @@ internal sealed class BuiltInProcessCatalog : IProcessCatalog
                     allowedValues: ProcessValueDomains.BufferAggregateUnit),
                 Param("dissolve", "Dissolve", "Dissolve buffered geometries per group (true) or emit one buffered feature per input (false). Defaults to true.", ProcessParameterValueType.Flag, defaultValue: "true"),
                 Param("groupByFields", "Group By Fields", "Comma-separated attribute names used to group dissolved buffers; one feature is emitted per group. When empty, all inputs dissolve into a single feature.", ProcessParameterValueType.Text),
-                Param("sourceCrs", "Source CRS", "Optional EPSG code / identifier (e.g. EPSG:2227) declaring the CRS of the input geometries; omitted, the CRS the input carries is used. A projected CRS converts the distance to its linear unit (feet for State Plane feet zones); a geographic CRS (e.g. 4326) buffers geodesically in meters. geodesic=true with a projected sourceCrs is rejected.", ProcessParameterValueType.Text),
+                Param("sourceCrs", "Source CRS", "Optional EPSG code / identifier (e.g. EPSG:2227) declaring the CRS of the input geometries; omitted, the CRS the input carries is used. A projected CRS converts the distance to its linear unit (feet for State Plane feet zones); a geographic CRS (e.g. 4326) or Web Mercator (EPSG:3857) buffers geodesically in meters. geodesic=true with any other projected sourceCrs is rejected.", ProcessParameterValueType.Text),
             ],
             OutputArtifactKinds = [ArtifactKind.FeatureLayer]
         },
@@ -446,7 +446,7 @@ internal sealed class BuiltInProcessCatalog : IProcessCatalog
         {
             ProcessId = "overlay.union",
             Title = "Union (Layer-Aware)",
-            Description = "Computes the planar union of the input and overlay layers, emitting input-only pieces (input geometry minus the overlay union, input attributes), overlay-only pieces (overlay geometry minus the input union, overlay attributes), and pairwise intersection pieces (merged attributes, overlay collisions prefixed OVERLAY_). Layer-aware counterpart of geometry.union and the Esri Union_analysis parity op. Both layers are supplied inline as data:application/geo+json;base64 data URIs.",
+            Description = "Computes the planar union of the input and overlay layers, emitting input-only pieces (input geometry minus the overlay union, input attributes), overlay-only pieces (overlay geometry minus the input union, overlay attributes prefixed OVERLAY_), and pairwise intersection pieces (input attributes plus overlay attributes prefixed OVERLAY_). Layer-aware counterpart of geometry.union and the Esri Union_analysis parity op. Both layers are supplied inline as data:application/geo+json;base64 data URIs.",
             Category = "overlay",
             Parameters =
             [
@@ -505,14 +505,14 @@ internal sealed class BuiltInProcessCatalog : IProcessCatalog
         {
             ProcessId = "proximity.near",
             Title = "Near",
-            Description = "Appends NEAR_FID and NEAR_DIST to every input feature describing the closest feature in the near layer (Esri Near semantics), preserving input geometry/attributes one-to-one. Distances are planar in CRS units. Inputs with no neighbour within the optional searchRadius receive NEAR_FID = -1 and NEAR_DIST = -1. Both layers are supplied inline as data:application/geo+json;base64 data URIs.",
+            Description = "Appends NEAR_FID and NEAR_DIST to every input feature describing the closest feature in the near layer (Esri Near semantics), preserving input geometry/attributes one-to-one. Distances are planar in CRS units, except on a geographic CRS (such as EPSG:4326), where the nearest feature is chosen by ellipsoidal distance and NEAR_DIST is in metres. Inputs with no neighbour within the optional searchRadius receive NEAR_FID = -1 and NEAR_DIST = -1. Both layers are supplied inline as data:application/geo+json;base64 data URIs.",
             Category = "proximity",
             Parameters =
             [
                 Param("input", "Input Features", "Input FeatureCollection as a data:application/geo+json;base64 data URI.", ProcessParameterValueType.Text, required: true, acceptsGeoJsonDataUri: true),
                 Param("near", "Near Features", "Near (reference) FeatureCollection as a data:application/geo+json;base64 data URI.", ProcessParameterValueType.Text, required: true, acceptsGeoJsonDataUri: true),
                 Param("nearIdField", "Near ID Field", "Optional near-layer attribute used as NEAR_FID. When omitted, the near feature's 0-based ordinal is used.", ProcessParameterValueType.Text),
-                Param("searchRadius", "Search Radius", "Optional maximum distance (CRS units) to consider a neighbour. Non-positive or omitted means unbounded.", ProcessParameterValueType.FloatingPoint),
+                Param("searchRadius", "Search Radius", "Optional maximum distance to consider a neighbour, in CRS units, or in metres on a geographic CRS. Non-positive or omitted means unbounded.", ProcessParameterValueType.FloatingPoint),
             ],
             OutputArtifactKinds = [ArtifactKind.FeatureLayer]
         },
@@ -520,7 +520,7 @@ internal sealed class BuiltInProcessCatalog : IProcessCatalog
         {
             ProcessId = "proximity.near-table",
             Title = "Generate Near Table",
-            Description = "Produces a table of nearest-feature rows (IN_FID, NEAR_FID, NEAR_DIST), one per input feature that has a neighbour within the optional searchRadius (Esri GenerateNearTable semantics). Table rows are emitted as null-geometry features. Distances are planar in CRS units. Both layers are supplied inline as data:application/geo+json;base64 data URIs.",
+            Description = "Produces a table of nearest-feature rows (IN_FID, NEAR_FID, NEAR_DIST), one per input feature that has a neighbour within the optional searchRadius (Esri GenerateNearTable semantics). Table rows are emitted as null-geometry features. Distances are planar in CRS units, except on a geographic CRS (such as EPSG:4326), where the nearest feature is chosen by ellipsoidal distance and NEAR_DIST is in metres. Both layers are supplied inline as data:application/geo+json;base64 data URIs.",
             Category = "proximity",
             Parameters =
             [
@@ -528,7 +528,7 @@ internal sealed class BuiltInProcessCatalog : IProcessCatalog
                 Param("near", "Near Features", "Near (reference) FeatureCollection as a data:application/geo+json;base64 data URI.", ProcessParameterValueType.Text, required: true, acceptsGeoJsonDataUri: true),
                 Param("inputIdField", "Input ID Field", "Optional input-layer attribute used as IN_FID. When omitted, the input feature's 0-based ordinal is used.", ProcessParameterValueType.Text),
                 Param("nearIdField", "Near ID Field", "Optional near-layer attribute used as NEAR_FID. When omitted, the near feature's 0-based ordinal is used.", ProcessParameterValueType.Text),
-                Param("searchRadius", "Search Radius", "Optional maximum distance (CRS units) to consider a neighbour. Non-positive or omitted means unbounded.", ProcessParameterValueType.FloatingPoint),
+                Param("searchRadius", "Search Radius", "Optional maximum distance to consider a neighbour, in CRS units, or in metres on a geographic CRS. Non-positive or omitted means unbounded.", ProcessParameterValueType.FloatingPoint),
             ],
             OutputArtifactKinds = [ArtifactKind.Table]
         },
@@ -1382,7 +1382,7 @@ internal sealed class BuiltInProcessCatalog : IProcessCatalog
         {
             ProcessId = "transform.aggregate",
             Title = "Aggregate",
-            Description = "Group-by aggregate over the input FeatureCollection. Groups by zero or more attributes (groupBy) and emits one feature per group carrying the group-key attributes plus aggregate columns. Aggregate functions (semicolon-separated 'field:function[:alias]'): count, sum, min, max, mean, stddev, first, collect. An optional geometry aggregate (union/centroid/extent) reduces each group's geometries to a single representative geometry. Managed NetTopologySuite — running scalar accumulators bound memory to the grouped output.",
+            Description = "Group-by aggregate over the input FeatureCollection. Groups by zero or more attributes (groupBy) and emits one feature per group carrying the group-key attributes plus aggregate columns. Aggregate functions (semicolon-separated 'field:function[:alias]'): count, sum, min, max, mean, stddev (sample, n-1; null for fewer than two values), first, collect. An optional geometry aggregate (union/centroid/extent) reduces each group's geometries to a single representative geometry. Managed NetTopologySuite — running scalar accumulators bound memory to the grouped output.",
             Category = "transform",
             Parameters =
             [

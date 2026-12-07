@@ -17,7 +17,7 @@ public sealed class FeatureQueryBuilderAnalyticsTests
     public void BuildBufferAggregateQuery_DissolveTrue_AppliesInputLimitInsideSrcCte()
     {
         var queryBuilder = CreateQueryBuilder();
-        var query = new FeatureQuery { SpatialReferenceSrid = 3857 };
+        var query = new FeatureQuery { SpatialReferenceSrid = 32610 };
         var bufferQuery = new BufferAggregateQuery
         {
             Distance = 100d,
@@ -37,11 +37,11 @@ public sealed class FeatureQueryBuilderAnalyticsTests
         // `{column}` expression.
         result.Sql.Should().Contain("ST_Union(ST_Buffer(geom_m");
         result.Sql.Should().Contain("FROM src");
-        // No stray trailing LIMIT on the outer query — the only LIMIT in the SQL
+        // No stray trailing LIMIT on the outer query — the only parameterised LIMIT
         // must be the one that lives inside the src CTE.
         var sqlText = result.Sql;
-        sqlText.LastIndexOf("LIMIT", StringComparison.Ordinal)
-            .Should().Be(sqlText.IndexOf("LIMIT", StringComparison.Ordinal));
+        sqlText.LastIndexOf("LIMIT $", StringComparison.Ordinal)
+            .Should().Be(sqlText.IndexOf("LIMIT $", StringComparison.Ordinal));
         sqlText.TrimEnd().EndsWith("FROM src").Should().BeTrue();
     }
 
@@ -121,7 +121,7 @@ public sealed class FeatureQueryBuilderAnalyticsTests
             MaxInputFeatures = 10
         };
 
-        foreach (var srid in new[] { 2227, 32610, 3857 })
+        foreach (var srid in new[] { 2227, 32610 })
         {
             var result = queryBuilder.BuildBufferAggregateQuery(
                 layerId: 1, new FeatureQuery { SpatialReferenceSrid = srid }, bufferQuery);
@@ -129,16 +129,30 @@ public sealed class FeatureQueryBuilderAnalyticsTests
             result.Sql.Should().NotContain("+proj=aeqd");
             result.Sql.Should().NotContain("ST_Transform(geometry, 3857)");
             result.Sql.Should().Contain("geometry AS geom_m");
-            if (srid == 3857)
-            {
-                result.Sql.Should().Contain("ST_Transform(ST_Union(ST_Buffer(geom_m, $2)), 4326)");
-            }
-            else
-            {
-                result.Sql.Should().Contain($"WHERE srid = {srid} LIMIT 1), 1.0))");
-                result.Sql.Should().Contain("ST_Transform(ST_Union(ST_Buffer(geom_m, ($2 / COALESCE(");
-            }
+            result.Sql.Should().Contain($"WHERE srid = {srid} LIMIT 1), 1.0))");
+            result.Sql.Should().Contain("ST_Transform(ST_Union(ST_Buffer(geom_m, ($2 / COALESCE(");
         }
+    }
+
+    [Fact]
+    public void BuildBufferAggregateQuery_WebMercatorLayer_BuffersGroundMetresOnAzimuthalPlane()
+    {
+        var queryBuilder = CreateQueryBuilder();
+        var bufferQuery = new BufferAggregateQuery
+        {
+            Distance = 500d,
+            Unit = DistanceUnit.Feet,
+            Dissolve = false,
+            MaxInputFeatures = 10
+        };
+
+        var result = queryBuilder.BuildBufferAggregateQuery(
+            layerId: 1, new FeatureQuery { SpatialReferenceSrid = 3857 }, bufferQuery);
+
+        result.Sql.Should().Contain("ST_Transform(geometry, 4326) AS geom");
+        result.Sql.Should().Contain("+proj=aeqd");
+        result.Sql.Should().Contain("ST_Buffer(geom_m, $2)");
+        result.Sql.Should().NotContain("WHERE srid = 3857");
     }
 
     [Fact]

@@ -101,10 +101,10 @@ public sealed partial class FormPackageValidator
         }
         foreach (var field in bindings.Package.Fields.Where(field => field.SectionId == section.SectionId))
         {
-            if (IsAttachmentField(field) || IsXlsLocation(field) || !string.IsNullOrEmpty(field.TargetField))
+            if (IsXlsLocation(field) || !string.IsNullOrEmpty(field.TargetField))
             {
                 AddError(issues, "xlsFormRepeatFieldUnsupported",
-                    "Repeat questions must store their scalar or multiple-choice answers inside the repeat section.", field.FieldId);
+                    "Repeat questions must store their scalar, multiple-choice, or attachment answers inside the repeat section.", field.FieldId);
             }
         }
     }

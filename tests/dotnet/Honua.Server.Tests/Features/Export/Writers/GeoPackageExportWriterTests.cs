@@ -148,6 +148,34 @@ public sealed class GeoPackageExportWriterTests
         }
     }
 
+    [UnitTest]
+    public async Task WriteAsync_DatesOutsideTheGeoPackageRange_KeepsTheTextAndCountsThemPerField()
+    {
+        var tempPath = CreateTempGeoPackagePath();
+        static Feature Row(long id, object opened)
+            => Feature.Create(id, null, ImmutableDictionary<string, object?>.Empty.Add("opened", opened).Add("closed", "2024-05-01"));
+
+        try
+        {
+            var written = await GeoPackageExportWriter.WriteAsync(
+                tempPath,
+                AsAsyncEnumerable(Row(1, "infinity"), Row(2, "2024-05-01T00:00:00Z"), Row(3, "10000-01-01 00:00:00+00")),
+                [new ExportField("opened", ExportFieldType.DateTime, true), new ExportField("closed", ExportFieldType.Date, true)],
+                ExportGeometryType.None,
+                4326,
+                "EPSG:4326",
+                null,
+                CancellationToken.None);
+
+            written.WrittenCount.Should().Be(3);
+            written.OutOfRange.Describe().Should().Be("opened (2)");
+        }
+        finally
+        {
+            File.Delete(tempPath);
+        }
+    }
+
     // False positive: the second segment is a generated relative filename, never absolute.
     private static string CreateTempGeoPackagePath()
         => Path.Join(Path.GetTempPath(), $"gpkg-export-{Guid.NewGuid():N}.gpkg");

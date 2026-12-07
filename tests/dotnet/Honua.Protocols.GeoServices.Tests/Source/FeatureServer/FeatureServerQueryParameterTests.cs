@@ -62,6 +62,36 @@ public sealed class FeatureServerQueryParameterTests : IClassFixture<WebAppFixtu
     }
 
     [IntegrationTheory]
+    [InlineData("returnEnvelope=true")]
+    [InlineData("_=1733500000000")]
+    [Operation(Operations.Query)]
+    [Endpoint("GET /rest/services/{id}/FeatureServer/{layerId}/query")]
+    public async Task Query_AcceptedAndIgnoredParameter_ReturnsTheSameBodyAsWithoutIt(string parameter)
+    {
+        var queryUrl = $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/{WebAppFixture.TestLayerId}/query?f=json&where=1%3D1&outFields=objectid&orderByFields=objectid";
+
+        var without = await _fixture.Client.GetStringAsync(queryUrl);
+        using var response = await _fixture.Client.GetAsync($"{queryUrl}&{parameter}");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await response.Content.ReadAsStringAsync()).Should().Be(without);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Query)]
+    [Endpoint("GET /rest/services/{id}/FeatureServer/{layerId}/query")]
+    public async Task Query_DefaultSrWithoutOutSr_ReturnsGeometryInTheDefaultSr()
+    {
+        var queryUrl = $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/{WebAppFixture.TestLayerId}/query?f=json&where=1%3D1&outFields=objectid&orderByFields=objectid";
+
+        var withOutSr = await _fixture.Client.GetStringAsync($"{queryUrl}&outSR=3857");
+        using var response = await _fixture.Client.GetAsync($"{queryUrl}&defaultSR=3857");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await response.Content.ReadAsStringAsync()).Should().Be(withOutSr);
+    }
+
+    [IntegrationTheory]
     [InlineData("enabled = 1", true)]
     [InlineData("enabled = 0", false)]
     [InlineData("1 = enabled", true)]
