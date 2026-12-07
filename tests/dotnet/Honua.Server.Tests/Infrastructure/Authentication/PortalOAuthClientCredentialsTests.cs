@@ -313,13 +313,7 @@ public sealed class PortalOAuthClientCredentialsTests
     public async Task Exchange_FirstClassClient_WhenEnableClientCredentialsIsFalse_MintsTokenWithoutEnablingApiKeyOrFederationFallback()
     {
         var handler = new RecordingHandler(_ => HtmlOk());
-        var (service, _, clientId, secret) = await CreateFirstClassServiceForConfigAsync(new FirstClassTestConfig(
-            ClientCredentialsGrantTypes,
-            ReadOnlyScopes,
-            [("features:read", ServicesRead)],
-            new RecordingHttpClientFactory(handler),
-            FederationOn(),
-            EnableClientCredentials: false));
+        var (service, clientId, secret) = await CreateFlagOffFirstClassServiceAsync(handler);
 
         var ok = await service.ExchangeAsync(
             FirstClassRequest(clientId, secret) with { Scope = "features:read" },
@@ -559,26 +553,36 @@ public sealed class PortalOAuthClientCredentialsTests
             Scope: null,
             ClientIp: ClientIp);
 
-    private sealed record FirstClassTestConfig(
-        IReadOnlyList<string> AllowedGrantTypes,
-        IReadOnlyList<string> AllowedScopes,
-        IReadOnlyList<(string Scope, string[] Permissions)> ScopeDefinitions,
-        IHttpClientFactory? HttpClientFactory = null,
-        PortalOAuthClientCredentialsFederationOptions? FederationOptions = null,
-        bool EnableClientCredentials = true);
+    private static async Task<(PortalOAuthTokenService Service, string ClientId, string Secret)>
+        CreateFlagOffFirstClassServiceAsync(RecordingHandler handler)
+    {
+        var issuer = new PortalTokenIssuer(new Honua.Infrastructure.Security.InMemorySecurityTokenStore(), NullLogger<PortalTokenIssuer>.Instance);
+        var store = new PortalOAuthStore(new InMemorySecurityTokenStore(), NullLogger<PortalOAuthStore>.Instance);
+        var clientStore = new InMemoryOAuthClientStore();
+        var created = await clientStore.CreateAsync(
+            new OAuthClientRegistration("etl-worker", OAuthClientType.Confidential, ClientCredentialsGrantTypes, [], ReadOnlyScopes, null, "test"),
+            CancellationToken.None);
+        var scopeCatalogue = new InMemoryOAuthScopeCatalogue();
+        await scopeCatalogue.DefineAsync(new OAuthScopeDefinition("features:read", "features:read", ServicesRead), CancellationToken.None);
+        var options = Options.Create(new PortalTokenAuthenticationOptions
+        {
+            OAuth2 = new PortalOAuth2Options { EnableClientCredentials = false, ClientCredentialsFederation = FederationOn() },
+        });
+        var service = new PortalOAuthTokenService(
+            issuer, store, new InMemoryAdminApiKeyStore(), clientStore, scopeCatalogue,
+            new PortalJwtAccessTokenService(issuer, options),
+            new ClientCredentialsFederationService(new RecordingHttpClientFactory(handler), options),
+            options);
+        return (service, created.Record.ClientId, created.Secret!);
+    }
 
-    private static Task<(PortalOAuthTokenService Service, IPortalTokenIssuer Issuer, string ClientId, string Secret)>
+    private static async Task<(PortalOAuthTokenService Service, IPortalTokenIssuer Issuer, string ClientId, string Secret)>
         CreateFirstClassServiceAsync(
             IReadOnlyList<string> allowedGrantTypes,
             IReadOnlyList<string> allowedScopes,
             IReadOnlyList<(string Scope, string[] Permissions)> scopeDefinitions,
             IHttpClientFactory? httpClientFactory = null,
             PortalOAuthClientCredentialsFederationOptions? federationOptions = null)
-        => CreateFirstClassServiceForConfigAsync(new FirstClassTestConfig(
-            allowedGrantTypes, allowedScopes, scopeDefinitions, httpClientFactory, federationOptions));
-
-    private static async Task<(PortalOAuthTokenService Service, IPortalTokenIssuer Issuer, string ClientId, string Secret)>
-        CreateFirstClassServiceForConfigAsync(FirstClassTestConfig config)
     {
         var issuer = new PortalTokenIssuer(new Honua.Infrastructure.Security.InMemorySecurityTokenStore(), NullLogger<PortalTokenIssuer>.Instance);
         var store = new PortalOAuthStore(new InMemorySecurityTokenStore(), NullLogger<PortalOAuthStore>.Instance);
@@ -589,15 +593,15 @@ public sealed class PortalOAuthClientCredentialsTests
             new OAuthClientRegistration(
                 Name: "etl-worker",
                 ClientType: OAuthClientType.Confidential,
-                AllowedGrantTypes: config.AllowedGrantTypes,
+                AllowedGrantTypes: allowedGrantTypes,
                 RedirectUris: [],
-                AllowedScopes: config.AllowedScopes,
+                AllowedScopes: allowedScopes,
                 ExpiresAt: null,
                 CreatedBy: "test"),
             CancellationToken.None);
 
         var scopeCatalogue = new InMemoryOAuthScopeCatalogue();
-        foreach (var (scope, permissions) in config.ScopeDefinitions)
+        foreach (var (scope, permissions) in scopeDefinitions)
         {
             await scopeCatalogue.DefineAsync(
                 new OAuthScopeDefinition(scope, scope, permissions),
@@ -608,13 +612,13 @@ public sealed class PortalOAuthClientCredentialsTests
         {
             OAuth2 = new PortalOAuth2Options
             {
-                EnableClientCredentials = config.EnableClientCredentials,
-                ClientCredentialsFederation = config.FederationOptions ?? new PortalOAuthClientCredentialsFederationOptions(),
+                EnableClientCredentials = true,
+                ClientCredentialsFederation = federationOptions ?? new PortalOAuthClientCredentialsFederationOptions(),
             },
         });
 
         var jwtService = new PortalJwtAccessTokenService(issuer, options);
-        var federation = new ClientCredentialsFederationService(config.HttpClientFactory ?? new NullHttpClientFactory(), options);
+        var federation = new ClientCredentialsFederationService(httpClientFactory ?? new NullHttpClientFactory(), options);
         var service = new PortalOAuthTokenService(issuer, store, apiKeyStore, clientStore, scopeCatalogue, jwtService, federation, options);
         return (service, issuer, created.Record.ClientId, created.Secret!);
     }

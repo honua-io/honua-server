@@ -105,58 +105,46 @@ public sealed partial class AdminAuthEndpointsTests
     public async Task ProductionDiscoveryPolicy_RefusesPrivateAuthorityByDefault_AndAllowsConfiguredOriginWhenOptedIn()
     {
         const string privateAuthority = "https://127.0.0.1:8443";
-        var defaultOptions = new OidcAuthenticationOptions
-        {
-            Enabled = true,
-            Generic = new GenericOidcProviderOptions
-            {
-                Enabled = true,
-                Authority = privateAuthority,
-                ClientId = "console-client",
-            },
-        };
+        var defaultOptions = CreatePrivateAuthorityOptions(privateAuthority);
         OidcProviderCatalog.TryResolveProvider(defaultOptions, "oidc", out var provider).Should().BeTrue();
 
         var defaultContext = CreatePolicyHttpContext("Production", defaultOptions);
-        var defaultNetworkPolicy = AdminAuthEndpoints.ResolveDiscoveryNetworkPolicy(defaultContext);
-        defaultNetworkPolicy.Should().Be(AdminAuthEndpoints.DiscoveryNetworkPolicy.PublicOnly);
-        var defaultDiscoveryPolicy = AdminAuthEndpoints.BuildAuthorityDiscoveryPolicy(defaultContext, AdminAuthEndpoints.RedirectHttpsPolicy.RequireHttps);
-        (await PortalOAuthBroker.IsValidDiscoveryEndpointAsync(
-            $"{privateAuthority}/.well-known/openid-configuration",
-            defaultDiscoveryPolicy,
-            CancellationToken.None)).Should().BeFalse();
+        AdminAuthEndpoints.ResolveDiscoveryNetworkPolicy(defaultContext)
+            .Should().Be(AdminAuthEndpoints.DiscoveryNetworkPolicy.PublicOnly);
+        (await IsDiscoveryAllowedAsync(defaultContext, privateAuthority)).Should().BeFalse();
 
-        var optedInOptions = new OidcAuthenticationOptions
-        {
-            Enabled = true,
-            AllowPrivateNetworkAuthorities = true,
-            Generic = new GenericOidcProviderOptions
-            {
-                Enabled = true,
-                Authority = privateAuthority,
-                ClientId = "console-client",
-            },
-        };
+        var optedInOptions = CreatePrivateAuthorityOptions(privateAuthority);
+        optedInOptions.AllowPrivateNetworkAuthorities = true;
         var optedInContext = CreatePolicyHttpContext("Production", optedInOptions);
         var optedInNetworkPolicy = AdminAuthEndpoints.ResolveDiscoveryNetworkPolicy(optedInContext);
         optedInNetworkPolicy.Should().Be(AdminAuthEndpoints.DiscoveryNetworkPolicy.AllowConfiguredAuthorityPrivate);
-        var optedInDiscoveryPolicy = AdminAuthEndpoints.BuildAuthorityDiscoveryPolicy(optedInContext, AdminAuthEndpoints.RedirectHttpsPolicy.RequireHttps);
-        (await PortalOAuthBroker.IsValidDiscoveryEndpointAsync(
-            $"{privateAuthority}/.well-known/openid-configuration",
-            optedInDiscoveryPolicy,
-            CancellationToken.None)).Should().BeTrue();
+        (await IsDiscoveryAllowedAsync(optedInContext, privateAuthority)).Should().BeTrue();
 
-        var sameOriginPolicy = AdminAuthEndpoints.BuildDiscoveryEndpointPolicy(
-            $"{privateAuthority}/token",
-            provider,
-            new AdminAuthEndpoints.AdminDiscoveryPolicyOptions(optedInOptions, optedInNetworkPolicy));
+        var policyOptions = new AdminAuthEndpoints.AdminDiscoveryPolicyOptions(optedInOptions, optedInNetworkPolicy);
+        var sameOriginPolicy = AdminAuthEndpoints.BuildDiscoveryEndpointPolicy($"{privateAuthority}/token", provider, policyOptions);
+        var offOriginPolicy = AdminAuthEndpoints.BuildDiscoveryEndpointPolicy("https://10.0.0.99/token", provider, policyOptions);
         (sameOriginPolicy & DiscoveryEndpointPolicy.AllowPrivateNetworks).Should().Be(DiscoveryEndpointPolicy.AllowPrivateNetworks);
-
-        var offOriginPolicy = AdminAuthEndpoints.BuildDiscoveryEndpointPolicy(
-            "https://10.0.0.99/token",
-            provider,
-            new AdminAuthEndpoints.AdminDiscoveryPolicyOptions(optedInOptions, optedInNetworkPolicy));
         (offOriginPolicy & DiscoveryEndpointPolicy.AllowPrivateNetworks).Should().Be(DiscoveryEndpointPolicy.Strict);
+    }
+
+    private static OidcAuthenticationOptions CreatePrivateAuthorityOptions(string authority) => new()
+    {
+        Enabled = true,
+        Generic = new GenericOidcProviderOptions
+        {
+            Enabled = true,
+            Authority = authority,
+            ClientId = "console-client",
+        },
+    };
+
+    private static Task<bool> IsDiscoveryAllowedAsync(HttpContext context, string authority)
+    {
+        var policy = AdminAuthEndpoints.BuildAuthorityDiscoveryPolicy(context, AdminAuthEndpoints.RedirectHttpsPolicy.RequireHttps);
+        return PortalOAuthBroker.IsValidDiscoveryEndpointAsync(
+            $"{authority}/.well-known/openid-configuration",
+            policy,
+            CancellationToken.None);
     }
 
     private static DefaultHttpContext CreatePolicyHttpContext(string environmentName, OidcAuthenticationOptions oidcOptions)
@@ -258,50 +246,52 @@ public sealed partial class AdminAuthEndpointsTests
         try
         {
             using var oidcClient = host.CreateBrowser();
-            var authorizeResponse = await oidcClient.PostAsJsonAsync(
-                "/api/v1/admin/auth/providers/oidc/authorize-url",
-                new { });
-            authorizeResponse.StatusCode.Should().Be(HttpStatusCode.OK);
-            var authorizeContent = await authorizeResponse.Content.ReadFromJsonAsync(AdminAuthJsonContext.Default.AdminAuthAuthorizeUrlResponse);
-            var authorizeParameters = QueryHelpers.ParseQuery(new Uri(authorizeContent!.AuthorizeUrl).Query);
-            stubFactory.NonceOverride = authorizeParameters["nonce"].ToString();
+            var sessionCookie = await SignInAndGetSessionCookieAsync(oidcClient, stubFactory);
+            await ExpireAdminSessionCredentialAsync(host.Services, sessionCookie);
 
-            var tokenResponse = await oidcClient.PostAsJsonAsync(
-                "/api/v1/admin/auth/providers/oidc/token",
-                new
-                {
-                    grantType = "authorization_code",
-                    code = "code-refresh-test",
-                    state = authorizeParameters["state"].ToString(),
-                });
-            tokenResponse.StatusCode.Should().Be(HttpStatusCode.NoContent);
-
-            var sessionCookie = ExtractSessionCookieValue(tokenResponse);
-            sessionCookie.Should().NotBeNullOrWhiteSpace();
-            await ExpireAdminSessionCredentialAsync(host.Services, sessionCookie!);
-
-            // Active IdP account: session request transparently re-verifies via refresh_token and extends the session.
             var refreshedExpiry = DateTimeOffset.UtcNow.AddMinutes(60);
             stubFactory.RefreshIdTokenOverride = CreateIdToken(new IdTokenSpec { Expires = refreshedExpiry });
-            var activeSessionResponse = await oidcClient.GetAsync("/api/v1/admin/auth/session");
-            activeSessionResponse.StatusCode.Should().Be(HttpStatusCode.OK);
-            var activeSession = await activeSessionResponse.Content.ReadFromJsonAsync(AdminAuthJsonContext.Default.AdminAuthSessionResponse);
-            activeSession!.IsAuthenticated.Should().BeTrue();
+            var activeSession = await FetchAdminSessionAsync(oidcClient);
+            activeSession.IsAuthenticated.Should().BeTrue();
             activeSession.ExpiresAt!.Value.Should().BeCloseTo(refreshedExpiry, TimeSpan.FromSeconds(5));
             stubFactory.LastTokenFormValues["grant_type"].Should().Be("refresh_token");
 
-            // Disabled IdP account: once credential expires again, refresh is rejected and session terminates.
-            await ExpireAdminSessionCredentialAsync(host.Services, sessionCookie!);
+            await ExpireAdminSessionCredentialAsync(host.Services, sessionCookie);
             stubFactory.RejectRefreshGrant = true;
-            var disabledSessionResponse = await oidcClient.GetAsync("/api/v1/admin/auth/session");
-            disabledSessionResponse.StatusCode.Should().Be(HttpStatusCode.OK);
-            var disabledSession = await disabledSessionResponse.Content.ReadFromJsonAsync(AdminAuthJsonContext.Default.AdminAuthSessionResponse);
-            disabledSession!.IsAuthenticated.Should().BeFalse();
+            var disabledSession = await FetchAdminSessionAsync(oidcClient);
+            disabledSession.IsAuthenticated.Should().BeFalse();
         }
         finally
         {
             stubFactory.Reset();
         }
+    }
+
+    private static async Task<string> SignInAndGetSessionCookieAsync(HttpClient oidcClient, StubHttpClientFactory stubFactory)
+    {
+        var authorizeResponse = await oidcClient.PostAsJsonAsync("/api/v1/admin/auth/providers/oidc/authorize-url", new { });
+        authorizeResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+        var authorizeContent = await authorizeResponse.Content.ReadFromJsonAsync(AdminAuthJsonContext.Default.AdminAuthAuthorizeUrlResponse);
+        var authorizeParameters = QueryHelpers.ParseQuery(new Uri(authorizeContent!.AuthorizeUrl).Query);
+        stubFactory.NonceOverride = authorizeParameters["nonce"].ToString();
+
+        var tokenResponse = await oidcClient.PostAsJsonAsync(
+            "/api/v1/admin/auth/providers/oidc/token",
+            new { grantType = "authorization_code", code = "code-refresh-test", state = authorizeParameters["state"].ToString() });
+        tokenResponse.StatusCode.Should().Be(HttpStatusCode.NoContent);
+
+        var sessionCookie = ExtractSessionCookieValue(tokenResponse);
+        sessionCookie.Should().NotBeNullOrWhiteSpace();
+        return sessionCookie!;
+    }
+
+    private static async Task<AdminAuthSessionResponse> FetchAdminSessionAsync(HttpClient oidcClient)
+    {
+        var response = await oidcClient.GetAsync("/api/v1/admin/auth/session");
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var session = await response.Content.ReadFromJsonAsync(AdminAuthJsonContext.Default.AdminAuthSessionResponse);
+        session.Should().NotBeNull();
+        return session!;
     }
 
     private static async Task ExpireAdminSessionCredentialAsync(IServiceProvider services, string sessionId)

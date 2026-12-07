@@ -3,6 +3,7 @@
 
 using System.Text.Encodings.Web;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 
 namespace Honua.Infrastructure.Authentication;
@@ -23,13 +24,9 @@ internal sealed class AdminAuthSessionAuthenticationHandler(
     IOptionsMonitor<AuthenticationSchemeOptions> options,
     ILoggerFactory logger,
     UrlEncoder encoder,
-    AdminAuthSessionStore sessionStore,
-    IAdminOidcSessionRefresher? sessionRefresher = null,
-    TimeProvider? timeProvider = null) : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
+    AdminAuthSessionStore sessionStore) : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
 {
     private readonly AdminAuthSessionStore _sessionStore = sessionStore ?? throw new ArgumentNullException(nameof(sessionStore));
-    private readonly IAdminOidcSessionRefresher? _sessionRefresher = sessionRefresher;
-    private readonly TimeProvider _timeProvider = timeProvider ?? TimeProvider.System;
 
     protected override async Task<AuthenticateResult> HandleAuthenticateAsync()
     {
@@ -39,38 +36,50 @@ internal sealed class AdminAuthSessionAuthenticationHandler(
             return AuthenticateResult.NoResult();
         }
 
-        // The SAML ACS issues this cookie SameSite=Lax, so a cross-site unsafe
-        // request must not authenticate as the cookie's principal. Safe methods stay
-        // authenticated; non-browser clients send neither Sec-Fetch-Site nor Origin.
         if (AdminSessionCrossSiteRequestGuard.IsCrossSiteUnsafeRequest(Request))
         {
             AdminAuthSessionLog.CrossSiteUnsafeRequestRefused(Logger);
             return AuthenticateResult.Fail("Cross-site admin session requests are not allowed.");
         }
 
-        var session = await _sessionStore.GetAuthenticatedSessionAsync(sessionId, Context.RequestAborted).ConfigureAwait(false);
-        if (session is null || session.Claims is null || session.Claims.Length == 0)
+        var session = await ResolveActiveSessionAsync(sessionId, Context.RequestAborted).ConfigureAwait(false);
+        if (session is null)
         {
             await _sessionStore.RemoveAuthenticatedSessionAsync(sessionId, Context.RequestAborted).ConfigureAwait(false);
             DeleteSessionCookie();
             return AuthenticateResult.NoResult();
         }
 
-        if (session.RequiresIdpRefresh(_timeProvider.GetUtcNow()))
+        return await ProjectTicketAsync(sessionId, session).ConfigureAwait(false);
+    }
+
+    private async Task<AdminAuthAuthenticatedSession?> ResolveActiveSessionAsync(
+        string sessionId,
+        CancellationToken cancellationToken)
+    {
+        var session = await _sessionStore.GetAuthenticatedSessionAsync(sessionId, cancellationToken).ConfigureAwait(false);
+        if (session is null || session.Claims is null || session.Claims.Length == 0)
         {
-            session = _sessionRefresher is null
-                ? null
-                : await _sessionRefresher.TryRefreshAsync(
-                    new AdminOidcSessionRefreshRequest(Context, sessionId, session),
-                    Context.RequestAborted).ConfigureAwait(false);
-            if (session is null || session.Claims is null || session.Claims.Length == 0)
-            {
-                await _sessionStore.RemoveAuthenticatedSessionAsync(sessionId, Context.RequestAborted).ConfigureAwait(false);
-                DeleteSessionCookie();
-                return AuthenticateResult.NoResult();
-            }
+            return null;
         }
 
+        var now = (Context.RequestServices.GetService<TimeProvider>() ?? TimeProvider.System).GetUtcNow();
+        if (!session.RequiresIdpRefresh(now))
+        {
+            return session;
+        }
+
+        var refresher = Context.RequestServices.GetService<IAdminOidcSessionRefresher>();
+        var refreshed = refresher is null
+            ? null
+            : await refresher.TryRefreshAsync(
+                new AdminOidcSessionRefreshRequest(Context, sessionId, session),
+                cancellationToken).ConfigureAwait(false);
+        return refreshed is { Claims.Length: > 0 } ? refreshed : null;
+    }
+
+    private async Task<AuthenticateResult> ProjectTicketAsync(string sessionId, AdminAuthAuthenticatedSession session)
+    {
         try
         {
             var principal = AdminAuthClaimsProjector.CreatePrincipal(session.Claims, Scheme.Name,

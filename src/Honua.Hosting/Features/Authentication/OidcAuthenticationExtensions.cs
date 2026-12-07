@@ -827,10 +827,12 @@ public static partial class OidcAuthenticationExtensions
             .Configure<IServiceProvider>((options, serviceProvider) =>
             {
                 var environment = serviceProvider.GetService<IHostEnvironment>();
-                options.BackchannelHttpHandler ??= OidcBackchannelHttpHandler.CreateForOidc(new OidcBackchannelHandlerOptions(
-                    environment,
-                    () => serviceProvider.GetService<IOptions<OidcAuthenticationOptions>>()?.Value ?? oidcOptions,
-                    serviceProvider.GetService<IOidcRuntimeProviderSource>()));
+                options.BackchannelHttpHandler ??= OidcBackchannelHttpHandler.CreateForOidc(new OidcBackchannelHandlerOptions
+                {
+                    Environment = environment,
+                    GetOidcOptions = () => serviceProvider.GetService<IOptions<OidcAuthenticationOptions>>()?.Value ?? oidcOptions,
+                    RuntimeProviders = serviceProvider.GetService<IOidcRuntimeProviderSource>(),
+                });
                 if (options.ConfigurationManager is not null)
                 {
                     return;
@@ -862,10 +864,12 @@ public static partial class OidcAuthenticationExtensions
             Logger = serviceProvider.GetService<ILogger<MultiAuthorityConfigurationManager>>(),
             BackchannelHttpClient = !OidcBackchannelHttpHandler.AllowsPrivateNetworks(environment)
                 && oidcOptions.AllowPrivateNetworkAuthorities
-                ? OidcBackchannelHttpHandler.CreateClientForOidc(new OidcBackchannelHandlerOptions(
-                    environment,
-                    () => serviceProvider.GetService<IOptions<OidcAuthenticationOptions>>()?.Value ?? oidcOptions,
-                    serviceProvider.GetService<IOidcRuntimeProviderSource>()))
+                ? OidcBackchannelHttpHandler.CreateClientForOidc(new OidcBackchannelHandlerOptions
+                {
+                    Environment = environment,
+                    GetOidcOptions = () => serviceProvider.GetService<IOptions<OidcAuthenticationOptions>>()?.Value ?? oidcOptions,
+                    RuntimeProviders = serviceProvider.GetService<IOidcRuntimeProviderSource>(),
+                })
                 : null,
         };
         return new MultiAuthorityConfigurationManager(discoveryAuthorities, policy, refreshOptions);
@@ -886,10 +890,12 @@ public static partial class OidcAuthenticationExtensions
     {
         builder.Services.AddOptions<OpenIdConnectOptions>(scheme)
             .Configure<IServiceProvider>(static (options, serviceProvider) =>
-                options.BackchannelHttpHandler ??= OidcBackchannelHttpHandler.CreateForOidc(new OidcBackchannelHandlerOptions(
-                    serviceProvider.GetService<IHostEnvironment>(),
-                    () => serviceProvider.GetService<IOptions<OidcAuthenticationOptions>>()?.Value,
-                    serviceProvider.GetService<IOidcRuntimeProviderSource>())));
+                options.BackchannelHttpHandler ??= OidcBackchannelHttpHandler.CreateForOidc(new OidcBackchannelHandlerOptions
+                {
+                    Environment = serviceProvider.GetService<IHostEnvironment>(),
+                    GetOidcOptions = () => serviceProvider.GetService<IOptions<OidcAuthenticationOptions>>()?.Value,
+                    RuntimeProviders = serviceProvider.GetService<IOidcRuntimeProviderSource>(),
+                }));
     }
 
     // Every node records a presented token in the shared replay store, so a token used on one node is a replay on another.

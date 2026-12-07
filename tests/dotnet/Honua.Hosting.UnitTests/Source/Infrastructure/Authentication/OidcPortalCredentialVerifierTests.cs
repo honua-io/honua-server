@@ -70,30 +70,29 @@ public sealed class OidcPortalCredentialVerifierTests
         verified.DisplayName.Should().Be("a@b");
         verified.Source!.Reference.Should().Be($"{Issuer}|{subjectUuid}");
 
+        var validated = await IssueAndValidateBearerAsync(verified);
+        validated.Should().NotBeNull();
+        validated!.Principal.FindFirstValue(ClaimTypes.NameIdentifier).Should().Be(subjectUuid);
+        validated.Principal.FindFirstValue(ClaimTypes.Name).Should().Be("a@b");
+        ServiceDataEditorAuthorization.ResolveOwnerSubject(validated.Principal).Should().Be("a@b");
+    }
+
+    private static async Task<PortalTokenValidation?> IssueAndValidateBearerAsync(PortalCredentialPrincipal verified)
+    {
         var issuer = new PortalTokenIssuer(
             new Honua.Infrastructure.Security.InMemorySecurityTokenStore(),
             NullLogger<PortalTokenIssuer>.Instance,
             serviceProvider: EnterpriseEntitledServices());
         var issuance = await issuer.IssueAsync(
             new PortalTokenIssueRequest(
-                PrincipalId: verified.PrincipalId,
-                DisplayName: verified.DisplayName,
-                TenantId: verified.TenantId,
-                Roles: verified.Roles,
-                ClientType: PortalTokenClientType.Bearer,
-                BindingValue: string.Empty,
-                ExpiresAt: DateTimeOffset.UtcNow.AddMinutes(10),
+                verified.PrincipalId, verified.DisplayName, verified.TenantId, verified.Roles,
+                PortalTokenClientType.Bearer, string.Empty, DateTimeOffset.UtcNow.AddMinutes(10),
                 Source: verified.Source)
             {
                 Username = verified.Username,
             },
             CancellationToken.None);
-
-        var validated = await issuer.ValidateAsync(issuance.Token, new PortalTokenBinding(null, null), CancellationToken.None);
-        validated.Should().NotBeNull();
-        validated!.Principal.FindFirstValue(ClaimTypes.NameIdentifier).Should().Be(subjectUuid);
-        validated.Principal.FindFirstValue(ClaimTypes.Name).Should().Be("a@b");
-        ServiceDataEditorAuthorization.ResolveOwnerSubject(validated.Principal).Should().Be("a@b");
+        return await issuer.ValidateAsync(issuance.Token, new PortalTokenBinding(null, null), CancellationToken.None);
     }
 
     [UnitTest]

@@ -55,9 +55,7 @@ public sealed record PortalTokenIssueRequest(
 
     public IReadOnlyList<string> Permissions { get; init; } = [];
 
-    /// <summary>
-    /// Optional human-readable login claim preserved alongside PrincipalId for portal usernames and editor tracking.
-    /// </summary>
+    // Optional readable login claim preserved alongside PrincipalId for portal usernames and editor tracking.
     public string? Username { get; init; }
 }
 

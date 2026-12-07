@@ -245,20 +245,9 @@ internal static class SharingOAuth2Endpoints
             .ConfigureAwait(false);
         if (check.Decision is PortalOAuthClientDecision.Allowed)
         {
-            if (check.IsRegisteredClient)
-            {
-                return null;
-            }
-
-            var allowedRedirects = services.GetRequiredService<IOptions<PortalTokenAuthenticationOptions>>()
-                .Value.OAuth2.AllowedRedirectUris;
-            if (PortalOAuthRedirectUriValidator.IsAllowed(redirectUri, allowedRedirects))
-            {
-                return null;
-            }
-
-            SharingRestLog.OAuthRedirectUriRejected(services.GetRequiredService<ILogger<SharingRestLog>>());
-            return StandardErrorHelpers.CreateBadRequest(context, "redirect_uri is not registered for this deployment.");
+            return check.RegistrationKind == PortalOAuthClientRegistrationKind.Registered
+                ? null
+                : ValidateDeploymentRedirect(context, redirectUri);
         }
 
         if (check.Decision is PortalOAuthClientDecision.GrantNotAllowed)
@@ -273,6 +262,20 @@ internal static class SharingOAuth2Endpoints
             check.Decision is PortalOAuthClientDecision.RedirectNotRegistered
                 ? "redirect_uri is not registered for this client."
                 : "client_id is not a registered, active client.");
+    }
+
+    private static IResult? ValidateDeploymentRedirect(HttpContext context, string redirectUri)
+    {
+        var services = context.RequestServices;
+        var allowedRedirects = services.GetRequiredService<IOptions<PortalTokenAuthenticationOptions>>()
+            .Value.OAuth2.AllowedRedirectUris;
+        if (PortalOAuthRedirectUriValidator.IsAllowed(redirectUri, allowedRedirects))
+        {
+            return null;
+        }
+
+        SharingRestLog.OAuthRedirectUriRejected(services.GetRequiredService<ILogger<SharingRestLog>>());
+        return StandardErrorHelpers.CreateBadRequest(context, "redirect_uri is not registered for this deployment.");
     }
 
     private static async Task<IResult> HandleAuthorizeAsync(

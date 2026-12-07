@@ -36,21 +36,26 @@ internal sealed record PortalOAuthIdpRefreshRequest(
     string IdpRefreshToken,
     PortalOAuthPrincipal ExpectedPrincipal);
 
-internal sealed record PortalOAuthIdpRefreshResult(
-    PortalOAuthIdpRefreshStatus Status,
-    PortalOAuthPrincipal? Principal = null,
-    string? IdpRefreshToken = null,
-    string? Error = null,
-    string? ErrorDescription = null)
+internal sealed class PortalOAuthIdpRefreshResult
 {
+    public required PortalOAuthIdpRefreshStatus Status { get; init; }
+
+    public PortalOAuthPrincipal? Principal { get; init; }
+
+    public string? IdpRefreshToken { get; init; }
+
+    public string? Error { get; init; }
+
+    public string? ErrorDescription { get; init; }
+
     public static PortalOAuthIdpRefreshResult Succeeded(PortalOAuthPrincipal principal, string idpRefreshToken)
-        => new(PortalOAuthIdpRefreshStatus.Succeeded, principal, idpRefreshToken);
+        => new() { Status = PortalOAuthIdpRefreshStatus.Succeeded, Principal = principal, IdpRefreshToken = idpRefreshToken };
 
     public static PortalOAuthIdpRefreshResult Rejected(string error, string description)
-        => new(PortalOAuthIdpRefreshStatus.Rejected, Error: error, ErrorDescription: description);
+        => new() { Status = PortalOAuthIdpRefreshStatus.Rejected, Error = error, ErrorDescription = description };
 
     public static PortalOAuthIdpRefreshResult Unavailable(string error, string description)
-        => new(PortalOAuthIdpRefreshStatus.Unavailable, Error: error, ErrorDescription: description);
+        => new() { Status = PortalOAuthIdpRefreshStatus.Unavailable, Error = error, ErrorDescription = description };
 }
 
 internal interface IPortalOAuthIdpRefresher
@@ -393,32 +398,9 @@ internal sealed partial class PortalOAuthBroker
                 return (null, PortalOAuthIdpRefreshResult.Unavailable("temporarily_unavailable", "Identity provider is unavailable."));
             }
 
-            var form = new Dictionary<string, string>
-            {
-                ["grant_type"] = "refresh_token",
-                ["client_id"] = provider.ClientId!,
-                ["refresh_token"] = idpRefreshToken,
-            };
-            if (!string.IsNullOrWhiteSpace(provider.ClientSecret))
-            {
-                form["client_secret"] = provider.ClientSecret;
-            }
-
-            var client = _httpClientFactory.CreateClient(HttpClientName);
-            using var content = new FormUrlEncodedContent(form);
-            using var response = await client.PostAsync(discovery.TokenEndpoint, content, cancellationToken).ConfigureAwait(false);
-            if (!response.IsSuccessStatusCode)
-            {
-                var status = (int)response.StatusCode;
-                return status >= 500 || status == 429
-                    ? (null, PortalOAuthIdpRefreshResult.Unavailable("temporarily_unavailable", "Identity provider is temporarily unavailable."))
-                    : (null, PortalOAuthIdpRefreshResult.Rejected("invalid_grant", "The identity provider credential is no longer valid."));
-            }
-
-            var tokens = await response.Content
-                .ReadFromJsonAsync(PortalOAuthBrokerJsonContext.Default.OidcIdpTokenResponse, cancellationToken)
-                .ConfigureAwait(false);
-            return (tokens, null);
+            return await PostIdpRefreshFormAsync(
+                new IdpRefreshPostRequest(discovery.TokenEndpoint, provider, idpRefreshToken),
+                cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -429,6 +411,43 @@ internal sealed partial class PortalOAuthBroker
             PortalOAuthLog.ProviderUnavailable(_logger, provider.Key, ex);
             return (null, PortalOAuthIdpRefreshResult.Unavailable("temporarily_unavailable", "Identity provider is temporarily unavailable."));
         }
+    }
+
+    private sealed record IdpRefreshPostRequest(
+        string TokenEndpoint,
+        OidcProviderRegistration Provider,
+        string IdpRefreshToken);
+
+    private async Task<(OidcIdpTokenResponse? Tokens, PortalOAuthIdpRefreshResult? Failure)> PostIdpRefreshFormAsync(
+        IdpRefreshPostRequest post,
+        CancellationToken cancellationToken)
+    {
+        var form = new Dictionary<string, string>
+        {
+            ["grant_type"] = "refresh_token",
+            ["client_id"] = post.Provider.ClientId!,
+            ["refresh_token"] = post.IdpRefreshToken,
+        };
+        if (!string.IsNullOrWhiteSpace(post.Provider.ClientSecret))
+        {
+            form["client_secret"] = post.Provider.ClientSecret;
+        }
+
+        var client = _httpClientFactory.CreateClient(HttpClientName);
+        using var content = new FormUrlEncodedContent(form);
+        using var response = await client.PostAsync(post.TokenEndpoint, content, cancellationToken).ConfigureAwait(false);
+        if (!response.IsSuccessStatusCode)
+        {
+            var status = (int)response.StatusCode;
+            return status >= 500 || status == 429
+                ? (null, PortalOAuthIdpRefreshResult.Unavailable("temporarily_unavailable", "Identity provider is temporarily unavailable."))
+                : (null, PortalOAuthIdpRefreshResult.Rejected("invalid_grant", "The identity provider credential is no longer valid."));
+        }
+
+        var tokens = await response.Content
+            .ReadFromJsonAsync(PortalOAuthBrokerJsonContext.Default.OidcIdpTokenResponse, cancellationToken)
+            .ConfigureAwait(false);
+        return (tokens, null);
     }
 
     private static bool MatchesOriginalIdentity(PortalCredentialPrincipal refreshed, PortalOAuthPrincipal original)

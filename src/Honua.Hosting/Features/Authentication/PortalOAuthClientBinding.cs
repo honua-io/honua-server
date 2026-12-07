@@ -23,9 +23,15 @@ internal enum PortalOAuthNamedUserStep
 // already bound to the exact redirect accepted there.
 internal sealed record PortalOAuthClientCheck(string ClientId, PortalOAuthNamedUserStep Step, string? RedirectUri = null);
 
+internal enum PortalOAuthClientRegistrationKind
+{
+    UnregisteredLabel = 0,
+    Registered = 1,
+}
+
 internal readonly record struct PortalOAuthClientCheckResult(
     PortalOAuthClientDecision Decision,
-    bool IsRegisteredClient);
+    PortalOAuthClientRegistrationKind RegistrationKind);
 
 // The named-user flow (authorize, code exchange, refresh) honours a registered
 // client's own redirect URIs, grant types, expiry and deletion. A client_id
@@ -46,7 +52,7 @@ internal sealed class PortalOAuthClientBinding(IOAuthClientStore clients, TimePr
         ArgumentNullException.ThrowIfNull(check);
         if (string.IsNullOrWhiteSpace(check.ClientId))
         {
-            return new(PortalOAuthClientDecision.Allowed, IsRegisteredClient: false);
+            return new(PortalOAuthClientDecision.Allowed, PortalOAuthClientRegistrationKind.UnregisteredLabel);
         }
 
         var client = await clients.FindByClientIdAsync(check.ClientId, cancellationToken).ConfigureAwait(false);
@@ -55,10 +61,10 @@ internal sealed class PortalOAuthClientBinding(IOAuthClientStore clients, TimePr
             var decision = OAuthClientIdentifiers.HasRegistryShape(check.ClientId)
                 ? PortalOAuthClientDecision.UnknownClient
                 : PortalOAuthClientDecision.Allowed;
-            return new(decision, IsRegisteredClient: false);
+            return new(decision, PortalOAuthClientRegistrationKind.UnregisteredLabel);
         }
 
-        return new(Decide(client, check, timeProvider.GetUtcNow()), IsRegisteredClient: true);
+        return new(Decide(client, check, timeProvider.GetUtcNow()), PortalOAuthClientRegistrationKind.Registered);
     }
 
     // The redirect is checked before the grant so that a refusal is only ever

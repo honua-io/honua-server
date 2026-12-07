@@ -600,24 +600,7 @@ public sealed class SharingOAuth2CallbackE2ETests : IAsyncLifetime
             var parsedForm = QueryHelpers.ParseQuery(form);
             if (string.Equals(parsedForm["grant_type"].ToString(), "refresh_token", StringComparison.Ordinal))
             {
-                var refreshToken = parsedForm["refresh_token"].ToString();
-                if (string.Equals(refreshToken, "disabled-idp-refresh", StringComparison.Ordinal))
-                {
-                    return new HttpResponseMessage(HttpStatusCode.BadRequest);
-                }
-
-                var refreshedSubject = string.Equals(refreshToken, "wrong-sub-idp-refresh", StringComparison.Ordinal)
-                    ? "different.user@example.com"
-                    : "named.user@example.com";
-                var refreshedPayload = JsonSerializer.Serialize(new
-                {
-                    access_token = "mock-idp-access-token-refreshed",
-                    id_token = CreateIdToken(IdpAuthority, nonce: null, subject: refreshedSubject),
-                    refresh_token = "rotated-idp-refresh",
-                    token_type = "Bearer",
-                    expires_in = 600,
-                });
-                return Json(refreshedPayload);
+                return HandleRefreshTokenGrant(parsedForm["refresh_token"].ToString());
             }
 
             var code = parsedForm["code"].ToString();
@@ -646,6 +629,27 @@ public sealed class SharingOAuth2CallbackE2ETests : IAsyncLifetime
                 expires_in = 600,
             });
             return Json(tokenResponse);
+        }
+
+        private static HttpResponseMessage HandleRefreshTokenGrant(string refreshToken)
+        {
+            if (string.Equals(refreshToken, "disabled-idp-refresh", StringComparison.Ordinal))
+            {
+                return new HttpResponseMessage(HttpStatusCode.BadRequest);
+            }
+
+            var refreshedSubject = string.Equals(refreshToken, "wrong-sub-idp-refresh", StringComparison.Ordinal)
+                ? "different.user@example.com"
+                : "named.user@example.com";
+            var refreshedPayload = JsonSerializer.Serialize(new
+            {
+                access_token = "mock-idp-access-token-refreshed",
+                id_token = CreateIdToken(IdpAuthority, nonce: null, subject: refreshedSubject),
+                refresh_token = "rotated-idp-refresh",
+                token_type = "Bearer",
+                expires_in = 600,
+            });
+            return Json(refreshedPayload);
         }
 
         private static HttpResponseMessage NotFound() => new(HttpStatusCode.NotFound);

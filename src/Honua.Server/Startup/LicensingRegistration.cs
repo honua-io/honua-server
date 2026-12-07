@@ -64,10 +64,12 @@ internal static class LicensingRegistration
             "admin-auth-oidc",
             HttpResiliencePolicies.FastApiDefaults)
             .ConfigurePrimaryHttpMessageHandler(provider => OidcBackchannelHttpHandler.CreateForOidc(
-                new OidcBackchannelHandlerOptions(
-                    environment,
-                    () => provider.GetService<Microsoft.Extensions.Options.IOptions<OidcAuthenticationOptions>>()?.Value,
-                    provider.GetService<IOidcRuntimeProviderSource>())));
+                new OidcBackchannelHandlerOptions
+                {
+                    Environment = environment,
+                    GetOidcOptions = () => provider.GetService<Microsoft.Extensions.Options.IOptions<OidcAuthenticationOptions>>()?.Value,
+                    RuntimeProviders = provider.GetService<IOidcRuntimeProviderSource>(),
+                }));
 
         return services;
     }

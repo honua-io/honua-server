@@ -18,13 +18,15 @@ namespace Honua.Server.Features.Admin;
 internal sealed class AdminOidcSessionRefresher(
     AdminAuthSessionStore sessionStore,
     IOptions<OidcAuthenticationOptions> oidcOptions,
-    IHttpClientFactory httpClientFactory,
-    ILogger<AdminAuthEndpoints.AdminAuthEndpointsLog> logger) : IAdminOidcSessionRefresher
+    IHttpClientFactory httpClientFactory) : IAdminOidcSessionRefresher
 {
     private readonly ConcurrentDictionary<string, LockEntry> _sessionLocks = new(StringComparer.Ordinal);
 
     private static DateTimeOffset UtcNow(HttpContext context)
         => (context.RequestServices.GetService<TimeProvider>() ?? TimeProvider.System).GetUtcNow();
+
+    private static ILogger<AdminAuthEndpoints.AdminAuthEndpointsLog> ResolveLogger(HttpContext context)
+        => context.RequestServices.GetRequiredService<ILogger<AdminAuthEndpoints.AdminAuthEndpointsLog>>();
 
     public async Task<AdminAuthAuthenticatedSession?> TryRefreshAsync(
         AdminOidcSessionRefreshRequest request,
@@ -82,7 +84,7 @@ internal sealed class AdminOidcSessionRefresher(
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException or InvalidOperationException)
         {
-            AdminAuthLog.RequestTokenFailed(logger, provider.Key, ex);
+            AdminAuthLog.RequestTokenFailed(ResolveLogger(request.Context), provider.Key, ex);
             return null;
         }
     }
@@ -93,8 +95,33 @@ internal sealed class AdminOidcSessionRefresher(
     {
         var context = execution.Request.Context;
         var networkPolicy = AdminAuthEndpoints.ResolveDiscoveryNetworkPolicy(context);
+        var discovery = await ResolveValidatedDiscoveryAsync(execution, networkPolicy, cancellationToken)
+            .ConfigureAwait(false);
+        if (discovery is null)
+        {
+            return null;
+        }
+
+        var tokenResponse = await PostRefreshGrantAsync(discovery.TokenEndpoint, execution, cancellationToken)
+            .ConfigureAwait(false);
+        if (tokenResponse is null || string.IsNullOrWhiteSpace(tokenResponse.IdToken))
+        {
+            return null;
+        }
+
+        return await ValidateAndPersistRefreshAsync(
+            execution,
+            new RefreshValidationInput(discovery, tokenResponse, networkPolicy),
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<AdminAuthOidcDiscoveryDocument?> ResolveValidatedDiscoveryAsync(
+        RefreshExecutionContext execution,
+        AdminAuthEndpoints.DiscoveryNetworkPolicy networkPolicy,
+        CancellationToken cancellationToken)
+    {
         var discoveryPolicy = AdminAuthEndpoints.BuildAuthorityDiscoveryPolicy(
-            context,
+            execution.Request.Context,
             AdminAuthEndpoints.ResolveRedirectHttpsPolicy(oidcOptions.Value));
         var discovery = await AdminAuthEndpoints.GetDiscoveryDocumentAsync(
             httpClientFactory,
@@ -108,44 +135,48 @@ internal sealed class AdminOidcSessionRefresher(
         if (!await PortalOAuthBroker.IsValidDiscoveryEndpointAsync(discovery.TokenEndpoint, tokenPolicy, cancellationToken)
                 .ConfigureAwait(false))
         {
-            AdminAuthLog.MissingTokenEndpoint(logger, execution.Provider.Key);
+            AdminAuthLog.MissingTokenEndpoint(ResolveLogger(execution.Request.Context), execution.Provider.Key);
             return null;
         }
 
-        var tokenResponse = await PostRefreshGrantAsync(
-            discovery.TokenEndpoint,
-            execution,
-            cancellationToken).ConfigureAwait(false);
-        if (tokenResponse is null || string.IsNullOrWhiteSpace(tokenResponse.IdToken))
-        {
-            return null;
-        }
+        return discovery;
+    }
 
+    private async Task<AdminAuthAuthenticatedSession?> ValidateAndPersistRefreshAsync(
+        RefreshExecutionContext execution,
+        RefreshValidationInput input,
+        CancellationToken cancellationToken)
+    {
         var validatedClaims = await AdminAuthEndpoints.ValidateAdminSessionIdTokenAsync(
             new AdminAuthEndpoints.AdminIdTokenValidationContext
             {
                 HttpClientFactory = httpClientFactory,
-                Discovery = discovery,
+                Discovery = input.Discovery,
                 Provider = execution.Provider,
                 OidcOptions = oidcOptions.Value,
-                IdToken = tokenResponse.IdToken,
+                IdToken = input.TokenResponse.IdToken,
                 RequireNonce = false,
-                NetworkPolicy = networkPolicy,
+                NetworkPolicy = input.NetworkPolicy,
             },
             cancellationToken).ConfigureAwait(false);
         if (validatedClaims is null
             || !MatchesOriginalIdentity(validatedClaims, execution.Session.Claims)
             || !AdminAuthClaimsProjector.TryProjectValidatedClaims(validatedClaims, out var sessionClaims))
         {
-            AdminAuthLog.InvalidTokenProjection(logger, execution.Provider.Key);
+            AdminAuthLog.InvalidTokenProjection(ResolveLogger(execution.Request.Context), execution.Provider.Key);
             return null;
         }
 
         return await PersistRefreshedSessionAsync(
             execution,
-            new RefreshedTokenResult(tokenResponse, validatedClaims, sessionClaims),
+            new RefreshedTokenResult(input.TokenResponse, validatedClaims, sessionClaims),
             cancellationToken).ConfigureAwait(false);
     }
+
+    private sealed record RefreshValidationInput(
+        AdminAuthOidcDiscoveryDocument Discovery,
+        AdminAuthTokenResponse TokenResponse,
+        AdminAuthEndpoints.DiscoveryNetworkPolicy NetworkPolicy);
 
     private async Task<AdminAuthTokenResponse?> PostRefreshGrantAsync(
         string tokenEndpoint,
@@ -169,7 +200,7 @@ internal sealed class AdminOidcSessionRefresher(
         using var response = await client.PostAsync(tokenEndpoint, content, cancellationToken).ConfigureAwait(false);
         if (!response.IsSuccessStatusCode)
         {
-            AdminAuthLog.TokenRequestFailed(logger, provider.Key, (int)response.StatusCode);
+            AdminAuthLog.TokenRequestFailed(ResolveLogger(execution.Request.Context), provider.Key, (int)response.StatusCode);
             return null;
         }
 

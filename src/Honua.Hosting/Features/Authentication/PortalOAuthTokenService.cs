@@ -11,7 +11,7 @@ using Microsoft.Extensions.Options;
 namespace Honua.Infrastructure.Authentication;
 
 // The bridge does not keep a second token store; the access token is the same cache-backed portal token generateToken issues.
-internal sealed class PortalOAuthTokenService(
+internal sealed partial class PortalOAuthTokenService(
     IPortalTokenIssuer tokenIssuer,
     PortalOAuthStore store,
     IAdminApiKeyStore apiKeyStore,
@@ -20,9 +20,7 @@ internal sealed class PortalOAuthTokenService(
     PortalJwtAccessTokenService jwtService,
     ClientCredentialsFederationService federation,
     IOptions<PortalTokenAuthenticationOptions> tokenOptions,
-    IPrincipalMembershipSource? membershipSource = null,
-    IPortalOAuthIdpRefresher? idpRefresher = null,
-    TimeProvider? timeProvider = null)
+    IPrincipalMembershipSource? membershipSource = null)
 {
     private const string AuthorizationCodeGrant = "authorization_code";
     private const string RefreshTokenGrant = "refresh_token";
@@ -42,9 +40,11 @@ internal sealed class PortalOAuthTokenService(
     private readonly ClientCredentialsFederationService _federation = federation;
     private readonly PortalTokenAuthenticationOptions _tokenOptions = tokenOptions.Value;
     private readonly IPrincipalMembershipSource? _membershipSource = membershipSource;
-    private readonly IPortalOAuthIdpRefresher? _idpRefresher = idpRefresher;
-    private readonly TimeProvider _timeProvider = timeProvider ?? TimeProvider.System;
-    private readonly PortalOAuthClientBinding _clientBinding = new(clientStore, timeProvider ?? TimeProvider.System);
+    private readonly PortalOAuthClientBinding _clientBinding = new(clientStore, TimeProvider.System);
+
+    internal IPortalOAuthIdpRefresher? IdpRefresher { get; init; }
+
+    internal TimeProvider TimeProvider { get; init; } = TimeProvider.System;
 
     // Optional JWT access-token format (ADR-0068): when enabled the issued
     // access_token is a signed JWT whose jti is the cache reference, so revocation
@@ -73,9 +73,9 @@ internal sealed class PortalOAuthTokenService(
             // EnableClientCredentials flag continues to gate the Admin API-key fallback
             // and IdP federation so existing deployments do not gain an implicit API-key bridge.
             ClientCredentialsGrant when _tokenOptions.OAuth2.EnableClientCredentials
-                => await ExchangeClientCredentialsAsync(request, allowApiKeyAndFederation: true, cancellationToken).ConfigureAwait(false),
+                => await ExchangeClientCredentialsAsync(request, cancellationToken).ConfigureAwait(false),
             ClientCredentialsGrant when IsRegisteredClientId(request.ClientId)
-                => await ExchangeClientCredentialsAsync(request, allowApiKeyAndFederation: false, cancellationToken).ConfigureAwait(false),
+                => await ExchangeRegisteredClientCredentialsAsync(request, cancellationToken).ConfigureAwait(false),
             _ => PortalOAuthTokenResult.Failure(
                 "unsupported_grant_type",
                 "Only authorization_code and refresh_token grants are supported."),
@@ -87,7 +87,6 @@ internal sealed class PortalOAuthTokenService(
 
     private async Task<PortalOAuthTokenResult> ExchangeClientCredentialsAsync(
         PortalOAuthTokenRequest request,
-        bool allowApiKeyAndFederation,
         CancellationToken cancellationToken)
     {
         var secret = request.ClientSecret;
@@ -126,12 +125,6 @@ internal sealed class PortalOAuthTokenService(
 
             return await IssueClientCredentialsAsync(client, request.Scope, registeredIp, cancellationToken)
                 .ConfigureAwait(false);
-        }
-
-        if (!allowApiKeyAndFederation)
-        {
-            // Do not distinguish unknown-client from bad-secret (RFC 6749 §5.2).
-            return PortalOAuthTokenResult.Failure("invalid_client", "Client authentication failed.");
         }
 
         // Increment 1 backward-compatible fallback (ADR-0053): when no first-class
@@ -472,247 +465,11 @@ internal sealed class PortalOAuthTokenService(
             .ConfigureAwait(false);
     }
 
-    private readonly record struct RefreshExchangeInput(
-        PortalOAuthTokenRequest Request,
-        PortalOAuthRefreshToken Record,
-        string RequestBinding);
-
-    private async Task<PortalOAuthTokenResult> ExchangeNonRotatingRefreshAsync(
-        RefreshExchangeInput input,
-        CancellationToken cancellationToken)
-    {
-        var record = input.Record;
-        var (refreshedPrincipal, nextIdpRefreshToken, idpFailure) = await ResolveRefreshedPrincipalAsync(
-            record, cancellationToken).ConfigureAwait(false);
-        if (idpFailure is not null)
-        {
-            if (idpFailure.Error == "invalid_grant" && HasIdpRefreshToken(record))
-            {
-                await _store.RemoveRefreshTokenAsync(input.Request.RefreshToken, cancellationToken).ConfigureAwait(false);
-            }
-
-            return idpFailure;
-        }
-
-        var principal = await RevalidatePrincipalAsync(refreshedPrincipal!, cancellationToken).ConfigureAwait(false);
-        if (principal is null)
-        {
-            return PortalOAuthTokenResult.Failure("invalid_grant", "The signed-in identity is no longer active.");
-        }
-
-        if (HasIdpRefreshToken(record))
-        {
-            await _store.UpdateRefreshTokenAsync(
-                input.Request.RefreshToken!,
-                CloneRefreshWithPrincipal(record, principal, nextIdpRefreshToken),
-                cancellationToken).ConfigureAwait(false);
-        }
-
-        return await IssueAsync(
-            new PortalOAuthIssueContext
-            {
-                ClientId = record.ClientId,
-                Principal = principal,
-                ClientType = record.ClientType ?? PortalTokenClientType.Referer,
-                RequestBinding = record.BindingValue ?? input.RequestBinding,
-                IncludeRefreshToken = false,
-                AbsoluteRefreshExpiresAt = record.ExpiresAt,
-                ProviderKey = record.ProviderKey,
-                IdpRefreshToken = nextIdpRefreshToken,
-            },
-            cancellationToken).ConfigureAwait(false);
-    }
-
-    private async Task<PortalOAuthTokenResult> ExchangeRotatingRefreshAsync(
-        RefreshExchangeInput input,
-        CancellationToken cancellationToken)
-    {
-        var hasIdpRefresh = HasIdpRefreshToken(input.Record);
-        if (hasIdpRefresh && _idpRefresher is null)
-        {
-            return PortalOAuthTokenResult.Failure("invalid_grant", "The identity provider credential cannot be refreshed.");
-        }
-
-        PortalOAuthPrincipal? preValidatedPrincipal = null;
-        if (!hasIdpRefresh)
-        {
-            preValidatedPrincipal = await RevalidatePrincipalAsync(input.Record.Principal, cancellationToken)
-                .ConfigureAwait(false);
-            if (preValidatedPrincipal is null)
-            {
-                return PortalOAuthTokenResult.Failure("invalid_grant", "The signed-in identity is no longer active.");
-            }
-        }
-
-        var consumed = await _store.ConsumeRefreshTokenAsync(input.Request.RefreshToken, cancellationToken).ConfigureAwait(false);
-        if (consumed is null)
-        {
-            return PortalOAuthTokenResult.Failure("invalid_grant", "Refresh token has already been used.");
-        }
-
-        var (issueContext, restoreRecord, failure) = await PrepareRotatedIssueAsync(
-            new RotatedRefreshState(input.Request.RefreshToken!, consumed, input.RequestBinding, preValidatedPrincipal),
-            cancellationToken).ConfigureAwait(false);
-        if (failure is not null)
-        {
-            return failure;
-        }
-
-        try
-        {
-            return await IssueAsync(issueContext!, cancellationToken).ConfigureAwait(false);
-        }
-        catch
-        {
-            await TryRestoreRefreshTokenAsync(input.Request.RefreshToken!, restoreRecord!, cancellationToken)
-                .ConfigureAwait(false);
-            throw;
-        }
-    }
-
-    private readonly record struct RotatedRefreshState(
-        string RawRefreshToken,
-        PortalOAuthRefreshToken Consumed,
-        string RequestBinding,
-        PortalOAuthPrincipal? PreValidatedPrincipal);
-
-    private async Task<(PortalOAuthIssueContext? Issue, PortalOAuthRefreshToken? Restore, PortalOAuthTokenResult? Failure)>
-        PrepareRotatedIssueAsync(RotatedRefreshState state, CancellationToken cancellationToken)
-    {
-        var consumed = state.Consumed;
-        var principal = state.PreValidatedPrincipal;
-        var nextIdpRefreshToken = consumed.IdpRefreshToken;
-        var restoreRecord = consumed;
-
-        if (HasIdpRefreshToken(consumed))
-        {
-            var (refreshedPrincipal, rotatedIdpToken, idpFailure) = await ResolveRefreshedPrincipalAsync(
-                consumed, cancellationToken).ConfigureAwait(false);
-            if (idpFailure is not null)
-            {
-                if (idpFailure.Error == "temporarily_unavailable")
-                {
-                    await TryRestoreRefreshTokenAsync(state.RawRefreshToken, consumed, cancellationToken)
-                        .ConfigureAwait(false);
-                }
-
-                return (null, null, idpFailure);
-            }
-
-            nextIdpRefreshToken = rotatedIdpToken;
-            principal = await RevalidatePrincipalAsync(refreshedPrincipal!, cancellationToken).ConfigureAwait(false);
-            if (principal is null)
-            {
-                return (null, null, PortalOAuthTokenResult.Failure("invalid_grant", "The signed-in identity is no longer active."));
-            }
-
-            restoreRecord = CloneRefreshWithPrincipal(consumed, principal, nextIdpRefreshToken);
-        }
-
-        var issue = new PortalOAuthIssueContext
-        {
-            ClientId = consumed.ClientId,
-            Principal = principal!,
-            ClientType = consumed.ClientType ?? PortalTokenClientType.Referer,
-            RequestBinding = consumed.BindingValue ?? state.RequestBinding,
-            IncludeRefreshToken = true,
-            AbsoluteRefreshExpiresAt = consumed.ExpiresAt,
-            ProviderKey = consumed.ProviderKey,
-            IdpRefreshToken = nextIdpRefreshToken,
-        };
-        return (issue, restoreRecord, null);
-    }
-
-    private static PortalOAuthRefreshToken CloneRefreshWithPrincipal(
-        PortalOAuthRefreshToken source,
-        PortalOAuthPrincipal principal,
-        string? idpRefreshToken)
-        => new()
-        {
-            ClientType = source.ClientType,
-            BindingValue = source.BindingValue,
-            ClientId = source.ClientId,
-            Principal = principal,
-            IssuedAt = source.IssuedAt,
-            ExpiresAt = source.ExpiresAt,
-            ProviderKey = source.ProviderKey,
-            IdpRefreshToken = idpRefreshToken,
-        };
-
-    private async Task TryRestoreRefreshTokenAsync(
-        string refreshToken,
-        PortalOAuthRefreshToken record,
-        CancellationToken cancellationToken)
-    {
-        try
-        {
-            await _store.RestoreRefreshTokenAsync(refreshToken, record, cancellationToken).ConfigureAwait(false);
-        }
-        catch (Exception caughtException) when (caughtException is not OutOfMemoryException)
-        {
-            // Best-effort restore so the client can retry after a transient failure.
-        }
-    }
-
-    private static bool HasIdpRefreshToken(PortalOAuthRefreshToken record)
-        => !string.IsNullOrWhiteSpace(record.IdpRefreshToken)
-            && !string.IsNullOrWhiteSpace(record.ProviderKey);
-
-    private async Task<(PortalOAuthPrincipal? Principal, string? NextIdpRefreshToken, PortalOAuthTokenResult? Failure)>
-        ResolveRefreshedPrincipalAsync(
-            PortalOAuthRefreshToken record,
-            CancellationToken cancellationToken)
-    {
-        if (!HasIdpRefreshToken(record))
-        {
-            return (record.Principal, null, null);
-        }
-
-        if (_idpRefresher is null)
-        {
-            return (null, null, PortalOAuthTokenResult.Failure(
-                "invalid_grant", "The identity provider credential cannot be refreshed."));
-        }
-
-        var refreshResult = await _idpRefresher.RefreshAsync(
-            new PortalOAuthIdpRefreshRequest(record.ProviderKey!, record.IdpRefreshToken!, record.Principal),
-            cancellationToken).ConfigureAwait(false);
-        if (refreshResult.Status == PortalOAuthIdpRefreshStatus.Succeeded && refreshResult.Principal is not null)
-        {
-            return (refreshResult.Principal, refreshResult.IdpRefreshToken ?? record.IdpRefreshToken, null);
-        }
-
-        return (null, null, PortalOAuthTokenResult.Failure(
-            refreshResult.Error ?? "invalid_grant",
-            refreshResult.ErrorDescription ?? "The identity provider credential is no longer valid."));
-    }
-
-    private sealed class PortalOAuthIssueContext
-    {
-        public required string ClientId { get; init; }
-
-        public required PortalOAuthPrincipal Principal { get; init; }
-
-        public int? RequestedMinutes { get; init; }
-
-        public required PortalTokenClientType ClientType { get; init; }
-
-        public required string RequestBinding { get; init; }
-
-        public bool IncludeRefreshToken { get; init; }
-
-        public DateTimeOffset? AbsoluteRefreshExpiresAt { get; init; }
-
-        public string? ProviderKey { get; init; }
-
-        public string? IdpRefreshToken { get; init; }
-    }
-
     private async Task<PortalOAuthTokenResult> IssueAsync(
         PortalOAuthIssueContext issue,
         CancellationToken cancellationToken)
     {
-        var now = _timeProvider.GetUtcNow();
+        var now = TimeProvider.GetUtcNow();
         var principal = issue.Principal;
         // The IdP token is the backing credential. An already-expired source
         // must not mint a portal token or a 90-day refresh token.
@@ -786,7 +543,7 @@ internal sealed class PortalOAuthTokenService(
 
         // Esri oauth2/token reports expires_in in SECONDS (generateToken reports
         // `expires` in milliseconds); we honor the per-endpoint convention.
-        var expiresInSeconds = (long)Math.Max(0, (issuance.ExpiresAt - _timeProvider.GetUtcNow()).TotalSeconds);
+        var expiresInSeconds = (long)Math.Max(0, (issuance.ExpiresAt - TimeProvider.GetUtcNow()).TotalSeconds);
 
         var effectiveUsername = !string.IsNullOrWhiteSpace(principal.Username)
             ? principal.Username

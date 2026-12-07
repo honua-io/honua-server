@@ -7,11 +7,16 @@ using Microsoft.Extensions.Hosting;
 
 namespace Honua.Infrastructure.Authentication;
 
-internal sealed record OidcBackchannelHandlerOptions(
-    IHostEnvironment? Environment,
-    Func<OidcAuthenticationOptions?> GetOidcOptions,
-    IOidcRuntimeProviderSource? RuntimeProviders = null,
-    Func<string, CancellationToken, Task<IPAddress[]>>? HostAddressResolver = null);
+internal sealed class OidcBackchannelHandlerOptions
+{
+    public IHostEnvironment? Environment { get; init; }
+
+    public required Func<OidcAuthenticationOptions?> GetOidcOptions { get; init; }
+
+    public IOidcRuntimeProviderSource? RuntimeProviders { get; init; }
+
+    public Func<string, CancellationToken, Task<IPAddress[]>>? HostAddressResolver { get; init; }
+}
 
 // Backchannel OIDC requests (discovery, JWKS, token exchange) never follow redirects or store cookies,
 // and in production pin DNS at connect time to refuse loopback, RFC1918, and cloud metadata addresses
@@ -57,7 +62,7 @@ internal static class OidcBackchannelHttpHandler
         }
 
         var resolver = options.HostAddressResolver ?? Dns.GetHostAddressesAsync;
-        var connector = new PinnedDnsConnector(resolver, PinnedMessages);
+        var connectState = new OidcConnectState(options, new PinnedDnsConnector(resolver, PinnedMessages), resolver);
         return new SocketsHttpHandler
         {
             AllowAutoRedirect = false,
@@ -67,7 +72,7 @@ internal static class OidcBackchannelHttpHandler
             PooledConnectionLifetime = TimeSpan.FromMinutes(5),
             ConnectTimeout = TimeSpan.FromSeconds(10),
             ConnectCallback = (context, cancellationToken) =>
-                ConnectOidcAsync(context, options, connector, resolver, cancellationToken),
+                ConnectOidcAsync(context, connectState, cancellationToken),
         };
     }
 
@@ -102,26 +107,30 @@ internal static class OidcBackchannelHttpHandler
         return false;
     }
 
+    private sealed record OidcConnectState(
+        OidcBackchannelHandlerOptions Options,
+        PinnedDnsConnector Connector,
+        Func<string, CancellationToken, Task<IPAddress[]>> Resolver);
+
     private static async ValueTask<Stream> ConnectOidcAsync(
         SocketsHttpConnectionContext context,
-        OidcBackchannelHandlerOptions options,
-        PinnedDnsConnector connector,
-        Func<string, CancellationToken, Task<IPAddress[]>> resolver,
+        OidcConnectState state,
         CancellationToken cancellationToken)
     {
         var requestUri = context.InitialRequestMessage.RequestUri;
         var host = context.DnsEndPoint.Host;
-        var allowPrivate = IsPrivateNetworkAllowedForRequest(requestUri, options.GetOidcOptions(), options.RuntimeProviders);
+        var allowPrivate = IsPrivateNetworkAllowedForRequest(
+            requestUri, state.Options.GetOidcOptions(), state.Options.RuntimeProviders);
 
         var addresses = allowPrivate
-            ? await TryResolveOptedInPrivateAddressesAsync(host, resolver, cancellationToken).ConfigureAwait(false)
-            : await PinnedDnsConnector.TryResolveAllowedAddressesAsync(host, resolver, cancellationToken).ConfigureAwait(false);
+            ? await TryResolveOptedInPrivateAddressesAsync(host, state.Resolver, cancellationToken).ConfigureAwait(false)
+            : await PinnedDnsConnector.TryResolveAllowedAddressesAsync(host, state.Resolver, cancellationToken).ConfigureAwait(false);
         if (addresses is null)
         {
             throw new HttpRequestException(PinnedMessages.DisallowedAddress);
         }
 
-        return await connector.ConnectToFirstReachableAsync(addresses, context.DnsEndPoint.Port, cancellationToken)
+        return await state.Connector.ConnectToFirstReachableAsync(addresses, context.DnsEndPoint.Port, cancellationToken)
             .ConfigureAwait(false);
     }
 
