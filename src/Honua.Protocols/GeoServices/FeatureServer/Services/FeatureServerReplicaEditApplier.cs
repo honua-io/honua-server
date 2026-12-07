@@ -51,46 +51,19 @@ internal sealed class FeatureServerReplicaEditApplier : IReplicaEditApplier
             return new ReplicaLayerApplyResult(publicLayerId, 0, 0, 0, Failed: false, FailureMessage: null);
         }
 
-        var adds = new List<GeoServicesFeature>();
-        var updates = new List<GeoServicesFeature>();
-        var deletes = new List<object>();
-        // Request slot of each dispatched row, so per-row outcomes map back to the exact uploaded edit
-        // rather than to an object id that several edits may share.
-        var addSlots = new List<int>();
-        var updateSlots = new List<int>();
-        var deleteSlots = new List<int>();
-
-        for (var slot = 0; slot < edits.Length; slot++)
+        var partitioned = PartitionEdits(edits);
+        if (partitioned is null)
         {
-            var edit = edits[slot];
-            switch (edit.Kind)
-            {
-                case FeatureEditOperationKind.Create when edit.Payload is GeoServicesFeature add:
-                    adds.Add(add);
-                    addSlots.Add(slot);
-                    break;
-                case FeatureEditOperationKind.Update when edit.Payload is GeoServicesFeature update:
-                    updates.Add(update);
-                    updateSlots.Add(slot);
-                    break;
-                case FeatureEditOperationKind.Delete when edit.ObjectId is { } objectId:
-                    deletes.Add(objectId);
-                    deleteSlots.Add(slot);
-                    break;
-                default:
-                    // A payload that does not match its declared kind is a programming error in the
-                    // adapter; treat the layer apply as failed rather than silently dropping the edit.
-                    return new ReplicaLayerApplyResult(
-                        publicLayerId, 0, 0, 0, Failed: true,
-                        FailureMessage: "Uploaded replica edit payload did not match its operation kind.");
-            }
+            return new ReplicaLayerApplyResult(
+                publicLayerId, 0, 0, 0, Failed: true,
+                FailureMessage: "Uploaded replica edit payload did not match its operation kind.");
         }
 
         var request = new ApplyEditsRequest
         {
-            Adds = adds.Count > 0 ? adds.ToArray() : null,
-            Updates = updates.Count > 0 ? updates.ToArray() : null,
-            Deletes = deletes.Count > 0 ? deletes.ToArray() : null,
+            Adds = partitioned.Adds.Count > 0 ? partitioned.Adds.ToArray() : null,
+            Updates = partitioned.Updates.Count > 0 ? partitioned.Updates.ToArray() : null,
+            Deletes = partitioned.Deletes.Count > 0 ? partitioned.Deletes.ToArray() : null,
             RollbackOnFailure = rollbackOnFailure,
             RollbackOnFailureExplicitlySet = true,
             // Server-side only: binds the rows detection judged non-conflicting to the state it saw.
@@ -129,9 +102,9 @@ internal sealed class FeatureServerReplicaEditApplier : IReplicaEditApplier
 
         var evidence = ImmutableArray.CreateBuilder<ImmutableArray<FeatureOperationEvidence>>(edits.Length);
         evidence.Count = edits.Length;
-        AppendOperationEvidence(evidence, response.AddResults, addSlots);
-        AppendOperationEvidence(evidence, response.UpdateResults, updateSlots);
-        AppendOperationEvidence(evidence, response.DeleteResults, deleteSlots);
+        AppendOperationEvidence(evidence, response.AddResults, partitioned.AddSlots);
+        AppendOperationEvidence(evidence, response.UpdateResults, partitioned.UpdateSlots);
+        AppendOperationEvidence(evidence, response.DeleteResults, partitioned.DeleteSlots);
 
         return new ReplicaLayerApplyResult(
             publicLayerId,
@@ -140,8 +113,8 @@ internal sealed class FeatureServerReplicaEditApplier : IReplicaEditApplier
             appliedDeletes,
             Failed: failed,
             FailureMessage: failed ? "Uploaded replica edits failed to apply." : null,
-            CommittedEditIndexes: CollectEditIndexes(response, updateSlots, deleteSlots, committed: true),
-            IndeterminateEditIndexes: CollectEditIndexes(response, updateSlots, deleteSlots, committed: false))
+            CommittedEditIndexes: CollectEditIndexes(response, partitioned.UpdateSlots, partitioned.DeleteSlots, committed: true),
+            IndeterminateEditIndexes: CollectEditIndexes(response, partitioned.UpdateSlots, partitioned.DeleteSlots, committed: false))
         {
             OperationEvidence = evidence.ToImmutable(),
             FailureDetails = failed ? ReplicaEditFailureDetails.FromResponse(response) : []
@@ -203,6 +176,44 @@ internal sealed class FeatureServerReplicaEditApplier : IReplicaEditApplier
 
     private static int CountSuccessful(EditResult[]? results)
         => results is null ? 0 : results.Count(static r => r.Success);
+
+    private static PartitionedEdits? PartitionEdits(ImmutableArray<ReplicaUploadEdit> edits)
+    {
+        var result = new PartitionedEdits();
+        for (var slot = 0; slot < edits.Length; slot++)
+        {
+            var edit = edits[slot];
+            switch (edit.Kind)
+            {
+                case FeatureEditOperationKind.Create when edit.Payload is GeoServicesFeature add:
+                    result.Adds.Add(add);
+                    result.AddSlots.Add(slot);
+                    break;
+                case FeatureEditOperationKind.Update when edit.Payload is GeoServicesFeature update:
+                    result.Updates.Add(update);
+                    result.UpdateSlots.Add(slot);
+                    break;
+                case FeatureEditOperationKind.Delete when edit.ObjectId is { } objectId:
+                    result.Deletes.Add(objectId);
+                    result.DeleteSlots.Add(slot);
+                    break;
+                default:
+                    return null;
+            }
+        }
+
+        return result;
+    }
+
+    private sealed class PartitionedEdits
+    {
+        public List<GeoServicesFeature> Adds { get; } = [];
+        public List<GeoServicesFeature> Updates { get; } = [];
+        public List<object> Deletes { get; } = [];
+        public List<int> AddSlots { get; } = [];
+        public List<int> UpdateSlots { get; } = [];
+        public List<int> DeleteSlots { get; } = [];
+    }
 
     private async Task<ReplicaLayerApplyResult> ExecuteTrackedAsync(
         int publicLayerId, Func<Task<ReplicaLayerApplyResult>> apply, CancellationToken cancellationToken)
