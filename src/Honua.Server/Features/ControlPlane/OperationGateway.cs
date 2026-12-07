@@ -964,10 +964,9 @@ internal sealed partial class OperationGateway : IOperationGateway, IOpsRemediat
     // An expired approval asks again under a renewed id and hands its open batch on. A proposal for an
     // ops finding also renews after any other ending, closing its batch, because the finding id is the
     // key and the condition can need a fix again; a caller's own key stays sealed once decided.
-    private const int MaxEnvelopeRenewals = 64;
-
-    // A finding proposal asks for fresh approval after any ending, so a finished invocation under the
-    // finding's stable key is followed by a new one keyed on it; concurrent callers derive the same key.
+    // A finding proposal asks for fresh approval after any ending, so when the invocation under the
+    // finding's stable key has finished, the new proposal gets its own invocation. An active proposal
+    // for the finding is returned before this point, so only a new proposal reaches it.
     private async Task<OperationHandle> CreateCanonicalEnvelopeAsync(
         OperationGatewayRequest request, CancellationToken cancellationToken)
     {
@@ -985,17 +984,15 @@ internal sealed partial class OperationGateway : IOperationGateway, IOpsRemediat
         };
         var renewable = !string.IsNullOrWhiteSpace(request.IdempotencyKey)
             && !string.IsNullOrWhiteSpace(request.AutonomyContext?.FindingId);
-        for (var renewal = 0; ; renewal++)
+        var operationId = LegacyOperationIds.For(request.Kind);
+        var envelope = await factory.CreateAcceptedAsync(operationId, context, cancellationToken).ConfigureAwait(false);
+        if (!renewable || !IsFinishedInvocation(envelope.Status))
         {
-            var envelope = await factory.CreateAcceptedAsync(LegacyOperationIds.For(request.Kind), context, cancellationToken)
-                .ConfigureAwait(false);
-            if (!renewable || !IsFinishedInvocation(envelope.Status) || renewal >= MaxEnvelopeRenewals)
-            {
-                return envelope;
-            }
-
-            context = context with { IdempotencyKey = $"{request.IdempotencyKey}:after:{envelope.OperationInstanceId}" };
+            return envelope;
         }
+
+        var renewedContext = context with { IdempotencyKey = $"{request.IdempotencyKey}:renewal:{Guid.NewGuid():N}" };
+        return await factory.CreateAcceptedAsync(operationId, renewedContext, cancellationToken).ConfigureAwait(false);
     }
 
     private static bool IsFinishedInvocation(OperationHandleStatus status) => status is OperationHandleStatus.Completed

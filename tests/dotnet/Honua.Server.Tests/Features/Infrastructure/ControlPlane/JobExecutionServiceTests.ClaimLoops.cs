@@ -61,7 +61,8 @@ public sealed partial class JobExecutionServiceTests
         await queue.AddQueuedAsync("import-2", ExecutionJobKind.FileImport);
         await queue.AddQueuedAsync("publish-1", ExecutionJobKind.LayerPublish);
 
-        var import = new SignallingExecutor(ExecutionJobKind.FileImport, holdUntilReleased: true);
+        var importRelease = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var import = new SignallingExecutor(ExecutionJobKind.FileImport, importRelease.Task);
         var publish = new SignallingExecutor(ExecutionJobKind.LayerPublish);
         var service = CreateClaimLoopService(queue, [import, publish]);
         service.MaxConcurrentJobs = 2;
@@ -79,7 +80,7 @@ public sealed partial class JobExecutionServiceTests
         }
         finally
         {
-            import.Release();
+            importRelease.TrySetResult();
             await stopping.CancelAsync();
             await service.StopAsync(CancellationToken.None);
         }
@@ -97,7 +98,7 @@ public sealed partial class JobExecutionServiceTests
         await queue.AddQueuedAsync("import-1", ExecutionJobKind.FileImport, TimeSpan.FromHours(ageHours));
         var queued = (await store.GetAsync("import-1"))!;
         await store.SetAsync(queued with { AttemptCount = earlierAttempts });
-        var import = new SignallingExecutor(ExecutionJobKind.FileImport, holdUntilReleased: true);
+        var import = new SignallingExecutor(ExecutionJobKind.FileImport, new TaskCompletionSource().Task);
         var service = CreateClaimLoopService(queue, [import]);
         service.RequeueOnShutdown = true;
 
@@ -123,11 +124,16 @@ public sealed partial class JobExecutionServiceTests
             null,
             NullLogger<JobExecutionService>.Instance);
 
-    private sealed class SignallingExecutor(ExecutionJobKind kind, bool holdUntilReleased = false) : IJobExecutor
+    // Each run waits for the release signal; the single-argument form finishes at once.
+    private sealed class SignallingExecutor(ExecutionJobKind kind, Task releaseSignal) : IJobExecutor
     {
         private readonly TaskCompletionSource _firstStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        private readonly TaskCompletionSource _released = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly List<string> _started = [];
+
+        public SignallingExecutor(ExecutionJobKind kind)
+            : this(kind, Task.CompletedTask)
+        {
+        }
 
         public ExecutionJobKind Kind => kind;
 
@@ -144,8 +150,6 @@ public sealed partial class JobExecutionServiceTests
             }
         }
 
-        public void Release() => _released.TrySetResult();
-
         public async Task<JobExecutionResult> ExecuteAsync(
             ExecutionJobRecord job, IJobExecutionContext context, CancellationToken cancellationToken)
         {
@@ -155,10 +159,7 @@ public sealed partial class JobExecutionServiceTests
             }
 
             _firstStarted.TrySetResult();
-            if (holdUntilReleased)
-            {
-                await _released.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
-            }
+            await releaseSignal.WaitAsync(cancellationToken).ConfigureAwait(false);
 
             return JobExecutionResult.Succeeded();
         }

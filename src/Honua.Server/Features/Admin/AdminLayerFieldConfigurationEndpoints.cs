@@ -254,8 +254,7 @@ internal static partial class AdminLayerFieldConfigurationEndpoints
         {
             return await ApplyWhileLockedAsync(
                     new FieldConfigurationStores(graphStore, fieldConfigurationStore),
-                    storageLayerId,
-                    updates,
+                    new FieldConfigurationSave(storageLayerId, updates),
                     cancellationToken)
                 .ConfigureAwait(false);
         }
@@ -263,11 +262,11 @@ internal static partial class AdminLayerFieldConfigurationEndpoints
 
     private static async Task<AdminLayerFieldApplyResult> ApplyWhileLockedAsync(
         FieldConfigurationStores stores,
-        int storageLayerId,
-        IReadOnlyList<LayerFieldConfigurationUpdate> updates,
+        FieldConfigurationSave save,
         CancellationToken cancellationToken)
     {
         var (graphStore, fieldConfigurationStore) = stores;
+        var (storageLayerId, updates) = save;
         var preview = AdminLayerConfigurationTargets.Resolve(
             await graphStore.GetCurrentAsync(cancellationToken).ConfigureAwait(false),
             storageLayerId);
@@ -366,3 +365,5 @@ internal readonly record struct AdminLayerFieldApplyResult(
 internal sealed record FieldConfigurationStores(
     IMetadataV2GraphStore GraphStore,
     ILayerFieldConfigurationStore FieldConfigurationStore);
+
+internal sealed record FieldConfigurationSave(int StorageLayerId, IReadOnlyList<LayerFieldConfigurationUpdate> Updates);

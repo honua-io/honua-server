@@ -208,7 +208,9 @@ public sealed class OperationGatewayIdempotencyTests
         var result = await sut.RouteAsync(request);
 
         result.Outcome.Should().Be(OperationGatewayOutcome.ProposalCreated, result.Message);
-        envelopes.Keys.Should().Equal("finding-5", "finding-5:after:instance-1");
+        envelopes.Keys.Should().HaveCount(2);
+        envelopes.Keys[0].Should().Be("finding-5");
+        envelopes.Keys[1].Should().StartWith("finding-5:renewal:");
     }
 
     private sealed class FailingFirstEnvelopeFactory : IOperationEnvelopeFactory
