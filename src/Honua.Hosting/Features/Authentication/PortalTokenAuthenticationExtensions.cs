@@ -3,6 +3,7 @@
 
 using Honua.Core.Features.Authorization;
 using Honua.Core.Features.Authorization.Abstractions;
+using Honua.Core.Features.Identity.Abstractions;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.Extensions.Caching.Distributed;
 using Microsoft.Extensions.Hosting;
@@ -115,12 +116,7 @@ public static class PortalTokenAuthenticationExtensions
         // IPortalCredentialVerifier; skipping them makes /sharing/rest/oauth2/authorize
         // fail during activation. The custom verifier still wins the interface.
         services.TryAddSingleton(static provider => OidcConfigurationManagerCache.CreateForOidc(
-            new OidcBackchannelHandlerOptions
-            {
-                Environment = provider.GetService<IHostEnvironment>(),
-                GetOidcOptions = () => provider.GetService<IOptions<OidcAuthenticationOptions>>()?.Value,
-                RuntimeProviders = provider.GetService<IOidcRuntimeProviderSource>(),
-            }));
+            CreateOidcBackchannelOptions(provider)));
         services.TryAddScoped<AdminPortalCredentialVerifier>();
         services.TryAddScoped<OidcPortalCredentialVerifier>();
 
@@ -210,16 +206,18 @@ public static class PortalTokenAuthenticationExtensions
 
         services.AddHttpClient(PortalOAuthBroker.HttpClientName)
             .ConfigurePrimaryHttpMessageHandler(static provider =>
-                OidcBackchannelHttpHandler.CreateForOidc(new OidcBackchannelHandlerOptions
-                {
-                    Environment = provider.GetService<IHostEnvironment>(),
-                    GetOidcOptions = () => provider.GetService<IOptions<OidcAuthenticationOptions>>()?.Value,
-                    RuntimeProviders = provider.GetService<IOidcRuntimeProviderSource>(),
-                }));
+                OidcBackchannelHttpHandler.CreateForOidc(CreateOidcBackchannelOptions(provider)));
         services.AddHttpClient(ClientCredentialsFederationService.HttpClientName)
             .ConfigurePrimaryHttpMessageHandler(static provider =>
                 OidcBackchannelHttpHandler.CreateForEnvironment(provider.GetService<IHostEnvironment>()));
     }
+
+    private static OidcBackchannelHandlerOptions CreateOidcBackchannelOptions(IServiceProvider provider) => new()
+    {
+        Environment = provider.GetService<IHostEnvironment>(),
+        GetOidcOptions = () => provider.GetService<IOptions<OidcAuthenticationOptions>>()?.Value,
+        RuntimeProviders = provider.GetService<IOidcRuntimeProviderSource>(),
+    };
 
     private static PortalOAuthTokenService CreatePortalOAuthTokenService(IServiceProvider services) => new(
         services.GetRequiredService<IPortalTokenIssuer>(),

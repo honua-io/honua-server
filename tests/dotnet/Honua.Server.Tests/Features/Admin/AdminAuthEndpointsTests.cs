@@ -1176,17 +1176,8 @@ public sealed partial class AdminAuthEndpointsTests : IClassFixture<AdminAuthEnd
                     ?? owner.IdTokenOverride
                     ?? owner._idToken
                     ?? CreateIdToken(new IdTokenSpec { Nonce = owner.NonceOverride, Issuer = owner.IssuerOverride });
-                var tokenJson = $$"""
-                    {
-                      "access_token": "{{accessToken}}",
-                      "id_token": "{{idToken}}",
-                      "refresh_token": "refresh-token",
-                      "token_type": "Bearer",
-                      "expires_in": 3600,
-                      "scope": "openid profile"
-                    }
-                    """;
-
+                var tokenJson =
+                    $$"""{"access_token":"{{accessToken}}","id_token":"{{idToken}}","refresh_token":"refresh-token","token_type":"Bearer","expires_in":3600,"scope":"openid profile"}""";
                 return new HttpResponseMessage(HttpStatusCode.OK)
                 {
                     Content = new StringContent(tokenJson, Encoding.UTF8, "application/json")

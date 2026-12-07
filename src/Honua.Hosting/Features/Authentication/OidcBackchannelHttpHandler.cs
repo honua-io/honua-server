@@ -139,9 +139,24 @@ internal static class OidcBackchannelHttpHandler
         Func<string, CancellationToken, Task<IPAddress[]>> resolver,
         CancellationToken cancellationToken)
     {
-        var addresses = await PinnedDnsConnector.TryResolveAnyAddressesAsync(host, resolver, cancellationToken)
-            .ConfigureAwait(false);
-        if (addresses is null || addresses.Any(IsAlwaysBlockedAddress))
+        IPAddress[] addresses;
+        if (IPAddress.TryParse(host, out var literalAddress))
+        {
+            addresses = [literalAddress];
+        }
+        else
+        {
+            try
+            {
+                addresses = await resolver(host, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is System.Net.Sockets.SocketException or ArgumentException)
+            {
+                return null;
+            }
+        }
+
+        if (addresses.Length == 0 || addresses.Any(IsAlwaysBlockedAddress))
         {
             return null;
         }
