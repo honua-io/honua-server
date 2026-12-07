@@ -46,4 +46,7 @@ public readonly record struct RasterSelectionQuery
     public DateTimeOffset? Timestamp { get; init; }
 
     public DateTimeOffset? TimeStart { get; init; }
+
+    /// <summary>Allows the store to omit band NoData metadata when the caller only consumes the selected grids.</summary>
+    public bool OmitBandNoData { get; init; }
 }

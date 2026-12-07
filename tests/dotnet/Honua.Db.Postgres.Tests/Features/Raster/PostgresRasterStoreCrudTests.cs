@@ -100,6 +100,41 @@ public sealed class PostgresRasterStoreCrudTests(PostgresFixture fixture)
     }
 
     [IntegrationTest]
+    public async Task QueryRastersAsync_OmittingBandNoData_PreservesOrderedSelectionAndGrid()
+    {
+        var schema = await fixture.CreateIsolatedSchemaAsync("rasterselectiongrid");
+        try
+        {
+            await CreateRasterSchemaAsync(schema);
+            var store = CreateStore(schema);
+            await InsertRasterAsync(schema, "older");
+            var newer = await InsertRasterAsync(schema, "newer");
+            await using var connection = await fixture.GetConnectionAsync(schema);
+            await using var command = connection.CreateCommand();
+            command.CommandText = """
+                UPDATE raster_data SET acquisition_date = '2099-01-01',
+                    raster = ST_SetSkew(ST_SetBandNoDataValue(raster, 1, 255), 0.1, 0.2)
+                WHERE id = @id
+                """;
+            command.Parameters.AddWithValue("id", newer);
+            await command.ExecuteNonQueryAsync();
+
+            var query = new RasterSelectionQuery();
+            var full = await store.QueryRastersAsync(LayerId, query);
+            full.Should().HaveCount(2);
+            full.Single(r => r.Id == newer).NoDataValue.Should().Be(255);
+            var grids = await store.QueryRastersAsync(LayerId, query with { OmitBandNoData = true });
+            grids.Should().BeEquivalentTo(
+                full.Select(r => r with { NoDataValue = null, HasUniformNoDataValue = false }),
+                options => options.WithStrictOrdering());
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schema);
+        }
+    }
+
+    [IntegrationTest]
     public async Task GetPrimaryRasterGridAsync_WithMultipleRasters_ReturnsLatestGridWithoutNoData()
     {
         var schemaName = await fixture.CreateIsolatedSchemaAsync("rastergrid");

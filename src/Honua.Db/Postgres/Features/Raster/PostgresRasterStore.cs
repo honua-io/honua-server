@@ -35,6 +35,7 @@ internal sealed record ImageTileCommand(string TileCtes, RasterFormat Format, IR
 
 internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRasterGridReader
 {
+    private const string UnavailableBandNoDataProjection = "NULL::double precision AS nodata_value, FALSE AS uniform_nodata";
     private const string BandNoDataProjection = """
         ST_BandNoDataValue(raster, 1) AS nodata_value,
         CASE WHEN ST_NumBands(raster) = 1 THEN TRUE
@@ -188,7 +189,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         command.CommandText = $"""
             WITH candidate AS (
                 SELECT id, layer_id, name, width, height, band_count, pixel_type, srid,
-                       {BandNoDataProjection},
+                       {(query.OmitBandNoData ? UnavailableBandNoDataProjection : BandNoDataProjection)},
                        ST_UpperLeftX(raster) AS upper_left_x,
                        ST_ScaleX(raster) AS scale_x,
                        ST_SkewX(raster) AS skew_x,
@@ -3343,7 +3344,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         => ReadPrimaryRasterAsync(layerId, BandNoDataProjection, cancellationToken);
 
     public Task<RasterInfo?> GetPrimaryRasterGridAsync(int layerId, CancellationToken cancellationToken = default)
-        => ReadPrimaryRasterAsync(layerId, "NULL::double precision AS nodata_value, FALSE AS uniform_nodata", cancellationToken);
+        => ReadPrimaryRasterAsync(layerId, UnavailableBandNoDataProjection, cancellationToken);
 
     private async Task<RasterInfo?> ReadPrimaryRasterAsync(int layerId, string noDataProjection, CancellationToken cancellationToken)
     {
