@@ -10,7 +10,7 @@ using Microsoft.Extensions.Options;
 using Npgsql;
 using NpgsqlTypes;
 
-namespace Honua.Server.Features.FeatureStore;
+namespace Honua.Server.Features.ControlPlane;
 
 // Compacts honua.feature_changes behind the oldest live cursor and retention floor in bounded
 // batches: keeps the newest row per live (layer_id, objectid) promoted to an insert baseline so
@@ -357,5 +357,5 @@ internal sealed partial class PostgresFeatureChangeCompactor(
 
     private readonly record struct CompactionSession(NpgsqlConnection Connection, NpgsqlTransaction? Transaction);
 
-    private readonly record struct CompactionBatchResult(int DeletedCount, int PromotedCount);
+    private sealed record CompactionBatchResult(int DeletedCount, int PromotedCount);
 }

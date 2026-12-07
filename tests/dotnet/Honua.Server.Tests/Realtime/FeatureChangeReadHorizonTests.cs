@@ -9,7 +9,7 @@ using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Shared.Models;
 using Honua.Db.Postgres.Features.FeatureStore.Services;
 using Honua.Infrastructure.Abstractions;
-using Honua.Server.Features.FeatureStore;
+using Honua.Server.Features.ControlPlane;
 using Honua.Server.Features.Realtime;
 using Honua.Server.Features.Streaming;
 using Honua.Server.Tests.Infrastructure;

@@ -5,7 +5,7 @@ using Honua.Core.Features.Edit.Receipts;
 using System.Diagnostics.CodeAnalysis;
 using Honua.Core.Features.Collaboration.FeatureLocks;
 using Honua.Server.Features.Collaboration.FeatureLocks;
-using Honua.Server.Features.FeatureStore;
+using Honua.Server.Features.ControlPlane;
 using Honua.Ai.Protocols.Mcp;
 using Honua.ControlPlane;
 using Honua.Infrastructure.Authentication;
