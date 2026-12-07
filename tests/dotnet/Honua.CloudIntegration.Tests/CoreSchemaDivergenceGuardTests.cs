@@ -1074,6 +1074,9 @@ public sealed partial class CoreSchemaDivergenceGuardTests(LocalSubstratePostgre
             INSERT INTO honua.attachments(id, feature_id, layer_id, filename, content_type, size, storage_path)
             VALUES (9101, 72, 73, 'legacy.txt', 'text/plain', 6, 'preserved/legacy.txt');
             CREATE SCHEMA {schema};
+            DROP TABLE IF EXISTS honua.raster_blocks, honua.raster_layer_statistics, honua.raster_sensor_metadata,
+                honua.raster_footprints, honua.raster_overviews, honua.raster_tiles, honua.raster_statistics,
+                honua.raster_data CASCADE;
             DELETE FROM public.schema_versions WHERE scriptname LIKE 'Honua.Postgres.Migrations.%'
                 OR scriptname = '{ServerCoreSchemaMigrations.Manifest.ConfiguredSchemaAdoptionMigration}';
             """);
@@ -1374,6 +1377,9 @@ public sealed partial class CoreSchemaDivergenceGuardTests(LocalSubstratePostgre
         // public while their guarded tables are in honua, and the provider migration
         // root plus the forward adoption migration are not part of that journal.
         await ExecuteAsync(connectionString, $"""
+            DROP TABLE IF EXISTS honua.raster_blocks, honua.raster_layer_statistics, honua.raster_sensor_metadata,
+                honua.raster_footprints, honua.raster_overviews, honua.raster_tiles, honua.raster_statistics,
+                honua.raster_data CASCADE;
             DELETE FROM public.schema_versions
             WHERE scriptname LIKE 'Honua.Postgres.Migrations.%'
                OR scriptname = '{ServerCoreSchemaMigrations.Manifest.ConfiguredSchemaAdoptionMigration}';
@@ -1400,7 +1406,8 @@ public sealed partial class CoreSchemaDivergenceGuardTests(LocalSubstratePostgre
             ServerCoreSchemaMigrations.Manifest.ConfiguredSchemaAdoptionMigration,
             ServerCoreSchemaMigrations.Manifest.ConfiguredRegistryAdoptionMigration,
             ServerCoreSchemaMigrations.Manifest.ConfiguredFeatureStoreAdoptionMigration,
-            ServerCoreSchemaMigrations.Manifest.ConfiguredFeatureStoreMetadataAdoptionMigration);
+            ServerCoreSchemaMigrations.Manifest.ConfiguredFeatureStoreMetadataAdoptionMigration,
+            RasterBlockSql.DropPayloadMigrationResourceName);
         AssertLegacyAttachmentPlanBindings(plan, schema);
 
         var beforeBlockedRun = await CaptureAttachmentAuthorityStateAsync(connectionString);

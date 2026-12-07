@@ -697,6 +697,22 @@ internal sealed class PostgresCoreSchemaGuard : IDatabaseSchemaGuard
         }
     }
 
+    private static readonly HashSet<string> _postDropPayloadOmittedRasterDataItems = new(StringComparer.Ordinal)
+    {
+        "column raster",
+        "index idx_raster_data_envelope",
+        "index idx_raster_data_raster_gist",
+    };
+
+    private static readonly Dictionary<string, string> _postDropPayloadStoredRasterDataColumns = new(StringComparer.Ordinal)
+    {
+        ["column width"] = """["integer", false, "", "", null, null]""",
+        ["column height"] = """["integer", false, "", "", null, null]""",
+        ["column band_count"] = """["integer", false, "", "", null, null]""",
+        ["column pixel_type"] = """["character varying(10)", false, "", "", null, "\"default\""]""",
+        ["column srid"] = """["integer", false, "", "", null, null]""",
+    };
+
     private async Task<bool> RasterBaselineMatchesCreationContractAsync(
         DbConnection connection,
         CancellationToken cancellationToken)
@@ -706,6 +722,7 @@ internal sealed class PostgresCoreSchemaGuard : IDatabaseSchemaGuard
         // must already match, because this path does not execute the script to repair them.
         var definitions = await PostgresSeedSchemaContract.ReadAsync(connection, _schemaName, cancellationToken)
             .ConfigureAwait(false);
+        var postDropPayload = IsPostDropPayloadRasterData(definitions);
         foreach (var table in _rasterBaselineTables)
         {
             if (!definitions.ContainsKey((table, "table")))
@@ -715,7 +732,7 @@ internal sealed class PostgresCoreSchemaGuard : IDatabaseSchemaGuard
 
             foreach (var entry in PostgresSeedSchemaContract.Definitions.Where(candidate => candidate.Key.Table == table))
             {
-                if (!definitions.TryGetValue(entry.Key, out var actual) || actual != entry.Value)
+                if (!RasterBaselineEntryMatches(entry, definitions, postDropPayload))
                 {
                     return false;
                 }
@@ -727,6 +744,34 @@ internal sealed class PostgresCoreSchemaGuard : IDatabaseSchemaGuard
         // without them journals the script, so DbUp never repairs a stale updated_at.
         return await RasterBaselineMaintainsUpdatedAtAsync(connection, cancellationToken)
             .ConfigureAwait(false);
+    }
+
+    private static bool IsPostDropPayloadRasterData(IReadOnlyDictionary<(string Table, string Item), string> definitions)
+        => !definitions.ContainsKey(("raster_data", "column raster"))
+            && definitions.ContainsKey(("raster_data", "column convex_hull"))
+            && definitions.ContainsKey(("raster_data", "column envelope"))
+            && definitions.ContainsKey(("raster_data", "index idx_raster_data_convex_hull"))
+            && definitions.ContainsKey(("raster_data", "index idx_raster_data_envelope_geom"));
+
+    private static bool RasterBaselineEntryMatches(
+        KeyValuePair<(string Table, string Item), string> entry,
+        IReadOnlyDictionary<(string Table, string Item), string> definitions,
+        bool postDropPayload)
+    {
+        if (postDropPayload && entry.Key.Table == "raster_data")
+        {
+            if (_postDropPayloadOmittedRasterDataItems.Contains(entry.Key.Item))
+            {
+                return true;
+            }
+
+            if (_postDropPayloadStoredRasterDataColumns.TryGetValue(entry.Key.Item, out var expectedStored))
+            {
+                return definitions.TryGetValue(entry.Key, out var actualStored) && actualStored == expectedStored;
+            }
+        }
+
+        return definitions.TryGetValue(entry.Key, out var actual) && actual == entry.Value;
     }
 
     private async Task<bool> RasterBaselineMaintainsUpdatedAtAsync(
