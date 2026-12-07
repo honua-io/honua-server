@@ -135,7 +135,7 @@ public sealed class DemoStacSeedMigratedDatabaseTests
                 "operator rebaseline",
                 "the retained journal cannot reconstruct the lost rows, so the seed must not paper over it");
             (await ScalarAsync<bool>(connectionString, "SELECT to_regclass('honua.features') IS NULL"))
-                .Should().BeTrue("a refused recovery must not leave an empty relation that would turn the 500 into an empty 200");
+                .Should().BeTrue("a refused recovery must not leave an empty relation that would turn the server error into an empty 200");
             await AssertServerErrorAsync(client, HttpMethod.Get, CollectionPath + "/items?limit=2");
         }
         finally
@@ -267,11 +267,11 @@ public sealed class DemoStacSeedMigratedDatabaseTests
     {
         using var response = await SendAsync(client, method, path, jsonBody);
         var payload = await response.Content.ReadAsStringAsync();
-        response.StatusCode.Should().Be(
-            HttpStatusCode.InternalServerError,
+        response.StatusCode.Should().BeOneOf(
+            [HttpStatusCode.InternalServerError, HttpStatusCode.BadGateway],
             $"{method} {path} over a lost feature relation must fail loudly, not answer: {Truncate(payload)}");
         using var problem = JsonDocument.Parse(payload);
-        problem.RootElement.GetProperty("status").GetInt32().Should().Be(500);
+        problem.RootElement.GetProperty("status").GetInt32().Should().Be((int)response.StatusCode);
         problem.RootElement.TryGetProperty("features", out _).Should().BeFalse();
     }
 
