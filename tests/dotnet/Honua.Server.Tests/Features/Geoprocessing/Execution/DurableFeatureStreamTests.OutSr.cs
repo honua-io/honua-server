@@ -9,6 +9,8 @@ using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Geoprocessing.Abstractions;
 using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Security.Abstractions;
+using Honua.Core.Features.Security.Domain;
 using Honua.Core.Features.Validation.Abstractions;
 using Honua.Geoprocessing;
 using Honua.Geoprocessing.Execution;
@@ -39,6 +41,7 @@ public sealed partial class DurableFeatureStreamTests
         resultResponse.StatusCode.Should().Be(StatusCodes.Status200OK, "large linked stream must not fail with 400 when env:outSR=3857");
 
         using var resultJson = JsonDocument.Parse(resultResponse.Body);
+        resultJson.RootElement.TryGetProperty("error", out _).Should().BeFalse($"unexpected GPServer error: {resultResponse.Body}");
         var url = resultJson.RootElement.GetProperty("value").GetProperty("url").GetString();
         url.Should().Be("https://gis.example/api/geoprocessing/jobs/producer/artifacts/0/content?outSR=3857");
 
@@ -112,9 +115,12 @@ public sealed partial class DurableFeatureStreamTests
                 Metadata = new MetadataV2ObjectMetadata { Name = "analytics" },
                 EnabledProtocols = ["GPServer"],
             }));
+        var accessEvaluator = Substitute.For<IAccessPolicyEvaluator>();
+        accessEvaluator.Evaluate(Arg.Any<ClaimsPrincipal>(), Arg.Any<AccessPolicy?>(), Arg.Any<AccessPolicy?>(), Arg.Any<object?>())
+            .Returns(AccessDecision.Allowed());
         var builder = WebApplication.CreateBuilder();
         builder.Services.AddLogging();
-        builder.Services.AddSingleton(jobService).AddSingleton(validator).AddSingleton(store).AddSingleton(_jobs).AddSingleton(Monitor(_staging));
+        builder.Services.AddSingleton(jobService).AddSingleton(validator).AddSingleton(accessEvaluator).AddSingleton(store).AddSingleton(_jobs).AddSingleton(Monitor(_staging));
         builder.Services.AddSingleton<IGeoprocessingFeatureStreamReader, GeoprocessingFeatureStreamReader>();
         builder.Services.Configure<GeoprocessingExecutorOptions>(options => options.MaxArtifactBytes = maxInlineBytes);
         var app = builder.Build();
