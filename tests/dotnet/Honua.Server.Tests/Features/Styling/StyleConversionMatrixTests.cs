@@ -5,6 +5,7 @@ using System.Globalization;
 using System.Text.Json;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Server.Features.Styling;
+using Honua.TestKit.Attributes;
 using Xunit.Sdk;
 
 namespace Honua.Server.Tests.Features.Styling;
@@ -1107,7 +1108,7 @@ public class StyleConversionMatrixTests
         Assert.Equal("https://example.com/default.png", defaultEntry.GetProperty("url").GetString());
     }
 
-    [Fact]
+    [UnitTest]
     public void GeoServicesToMapLibre_PictureMarkerClassBreaks_NoDefaultSymbolUsesEmptyFallbackAndMembershipFilter()
     {
         var layer = new StyleLayerDescriptor(1, "points", MetadataV2GeometryType.Point);
