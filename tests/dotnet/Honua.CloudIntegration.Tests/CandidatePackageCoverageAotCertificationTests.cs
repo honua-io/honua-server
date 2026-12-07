@@ -174,7 +174,7 @@ public sealed class CandidatePackageCoverageAotCertificationTests(ITestOutputHel
 
     private static async Task MeasurePlanarAsync(AdminApi api, PlanarExpectation expected)
     {
-        await AssertBufferRingAsync(api, expected.Srid);
+        await AssertBufferRingAsync(api, expected);
 
         var length = await ExecuteProcessAsync(api, "geometry.length", new JsonObject { ["wkb"] = LineWkbBase64, ["srid"] = expected.Srid });
         MeasuredValue(length).Should().Be(10d, "the line runs 10 CRS units: {0}", length);
@@ -185,10 +185,15 @@ public sealed class CandidatePackageCoverageAotCertificationTests(ITestOutputHel
         MeasuredUnit(area).Should().Be(expected.AreaUnit, "SRID {0} reports area in {1}", expected.Srid, expected.AreaUnit);
     }
 
-    private static async Task AssertBufferRingAsync(AdminApi api, string srid)
+    private static async Task AssertBufferRingAsync(AdminApi api, PlanarExpectation expected)
     {
-        var buffered = await ExecuteProcessAsync(
-            api, "geometry.buffer", new JsonObject { ["wkb"] = PointWkbBase64, ["srid"] = srid, ["distance"] = "10" });
+        var inputs = new JsonObject { ["wkb"] = PointWkbBase64, ["srid"] = expected.Srid, ["distance"] = "10" };
+        if (expected.BufferUnit is not null)
+        {
+            inputs["unit"] = expected.BufferUnit;
+        }
+
+        var buffered = await ExecuteProcessAsync(api, "geometry.buffer", inputs);
         var ring = buffered["outputFeatureLayer"]?["value"]?["geometry"]?["coordinates"]?[0]?.AsArray()
             ?? throw new InvalidOperationException($"No buffer ring in {buffered}");
         var vertices = ring.Select(vertex => (X: vertex![0]!.GetValue<double>(), Y: vertex[1]!.GetValue<double>())).ToList();
@@ -483,10 +488,17 @@ public sealed class CandidatePackageCoverageAotCertificationTests(ITestOutputHel
 
     private sealed record PlanarExpectation(string Srid, string LengthUnit, string AreaUnit)
     {
-        public static PlanarExpectation ProjectedMeters { get; } = new("3857", "meters", "square-meters");
+        public string? BufferUnit { get; init; }
+
+        // EPSG:3857 measures and buffers on the WGS 84 ellipsoid; planar projected meters use a non-Mercator CRS.
+        public static PlanarExpectation ProjectedMeters { get; } = new("32610", "meters", "square-meters");
 
         public static PlanarExpectation UtmMeters { get; } = new("32633", "meters", "square-meters");
 
-        public static PlanarExpectation GeographicDegrees { get; } = new("4326", "input-crs-units", "input-crs-units-squared");
+        // Geographic CRS buffers default to geodesic meters; ask for degrees explicitly for a planar ring.
+        public static PlanarExpectation GeographicDegrees { get; } = new("4326", "input-crs-units", "input-crs-units-squared")
+        {
+            BufferUnit = "degrees"
+        };
     }
 }
