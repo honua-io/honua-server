@@ -428,7 +428,7 @@ public sealed partial class ExportEndpointTests(ExportEndpointTests.ExportHost h
     private async Task AssertSourceSnapshotFenceDetectsUpdateAsync(string table, int sourceLayerIndex)
     {
         using var scope = _fixture.Services.CreateScope();
-        var graphProvider = scope.ServiceProvider.GetRequiredService<Honua.Core.Features.Metadata.Abstractions.IMetadataV2GraphProvider>();
+        var graphProvider = new TestMetadataV2GraphProvider(_fixture.GetCurrentV2GraphSnapshot().Graph);
         var opened = await ExportLayerSource.OpenAsync(
             graphProvider, scope.ServiceProvider, WebAppFixture.TestServiceId, sourceLayerIndex, CancellationToken.None);
         (await opened.IsUnchangedAsync(graphProvider, CancellationToken.None)).Should().BeTrue();
