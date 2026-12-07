@@ -40,6 +40,31 @@ public sealed class GeoServicesFieldDomainParserTests
 
     [Trait("Tier", "Fast")]
     [Fact]
+    public void Parse_NumericCodedValueDomain_KeepsSourceOrder()
+    {
+        var field = ParseField("""
+            {
+              "name": "zone",
+              "domain": {
+                "type": "codedValue",
+                "name": "ZoneDomain",
+                "codedValues": [
+                  { "name": "One", "code": 1 },
+                  { "name": "Two", "code": 2 },
+                  { "name": "Ten", "code": 10 },
+                  { "name": "Eleven", "code": 11 }
+                ]
+              }
+            }
+            """);
+
+        var result = GeoServicesFieldDomainParser.Parse(field);
+
+        result.Domain!.CodedValues.Select(v => v.Name).Should().Equal("One", "Two", "Ten", "Eleven");
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
     public void Parse_RangeDomain_ProducesTwoElementRange()
     {
         var field = ParseField("""

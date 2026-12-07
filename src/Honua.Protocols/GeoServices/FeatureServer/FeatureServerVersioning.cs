@@ -43,6 +43,10 @@ internal static class FeatureServerVersioning
         return (resolved, error);
     }
 
+    public static bool IsDefaultVersion(string? gdbVersion)
+        => string.IsNullOrWhiteSpace(gdbVersion)
+           || gdbVersion.Trim().Equals("sde.default", StringComparison.OrdinalIgnoreCase);
+
     private static bool AcceptsEditsFrom(GdbVersion version, HttpContext context)
         => VersionAccessPolicy.IsOpenToEveryEditor(version)
            || VersionAccessPolicy.CanManageVersion(
@@ -56,8 +60,7 @@ internal static class FeatureServerVersioning
     {
         // Fast DEFAULT path: no version requested. Do not touch the entitlement service or the
         // version manager so the non-versioned path stays byte-identical to pre-versioning behavior.
-        if (string.IsNullOrWhiteSpace(gdbVersion) ||
-            gdbVersion.Trim().Equals("sde.default", StringComparison.OrdinalIgnoreCase))
+        if (IsDefaultVersion(gdbVersion))
         {
             return (VersionContext.Default, null, null);
         }

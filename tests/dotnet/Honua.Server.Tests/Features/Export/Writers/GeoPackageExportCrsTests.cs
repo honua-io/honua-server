@@ -134,7 +134,7 @@ public sealed class GeoPackageExportCrsTests
             srid,
             srsName,
             srsWkt,
-            CancellationToken.None)).Should().Be(featureCount);
+            CancellationToken.None)).WrittenCount.Should().Be(featureCount);
 
         return path;
     }

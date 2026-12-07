@@ -25,7 +25,7 @@ namespace Honua.Server.Tests;
 
 [Protocol(TestProtocols.FeatureServer)]
 [Collection("Database.CoreFeatureStore")]
-public sealed class AttachmentEndpointTests : IAsyncLifetime
+public sealed partial class AttachmentEndpointTests : IAsyncLifetime
 {
     private readonly WebAppFixture _fixture = new();
     private const string TestServiceId = "test";

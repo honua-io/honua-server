@@ -8,9 +8,12 @@ using Honua.Core.Features.AuditLog;
 using Honua.Core.Features.AuditLog.Abstractions;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Infrastructure.Middleware;
 using Honua.TestKit.Attributes;
+using Honua.TestKit.Infrastructure;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Honua.Server.Tests.Infrastructure.Middleware;
 
@@ -45,11 +48,12 @@ public sealed class AuditingFeatureWriterTests
         evt.EventType.Should().Be(AuditEventType.DataDelete);
         evt.Action.Should().Be("feature.delete");
         evt.Outcome.Should().Be(AuditOutcome.Success);
-        evt.ResourceType.Should().Be("feature");
+        evt.ResourceType.Should().Be("layer");
         evt.ResourceId.Should().Be("7");
         evt.Actor.Should().Be("operator@example.com");
         evt.ActorType.Should().Be(AuditActorType.UserId);
         evt.Details.Should().Contain("\"objectId\":42");
+        evt.Details.Should().Contain("\"actorName\":\"operator@example.com\"");
         evt.Details.Should().NotContain("connection");
     }
 
@@ -90,6 +94,7 @@ public sealed class AuditingFeatureWriterTests
         evt.Action.Should().Be("feature.bulk-edit.delete");
         evt.Outcome.Should().Be(AuditOutcome.Success);
         evt.Details.Should().Contain("\"deleted\":2");
+        evt.Details.Should().Contain("\"objectIds\":[1,2]");
     }
 
     [Fact]
@@ -103,6 +108,7 @@ public sealed class AuditingFeatureWriterTests
 
         var evt = _auditLog.Events.Should().ContainSingle().Subject;
         evt.Action.Should().Be("feature.bulk-edit");
+        evt.EventType.Should().Be(AuditEventType.DataCreate);
         evt.Outcome.Should().Be(AuditOutcome.Success);
     }
 
@@ -138,7 +144,8 @@ public sealed class AuditingFeatureWriterTests
         _auditLog.Events.Should().OnlyContain(static e => e.Outcome == AuditOutcome.Success
             && e.ResourceId == "2"
             && e.Actor == "operator@example.com");
-        _auditLog.Events[0].Details.Should().Be("{\"objectId\":17}");
+        _auditLog.Events.Select(static e => e.EventType).Should().Equal(AuditEventType.DataCreate, AuditEventType.DataUpdate);
+        _auditLog.Events[0].Details.Should().StartWith("{\"objectId\":17,");
     }
 
     [UnitTest]
@@ -199,7 +206,42 @@ public sealed class AuditingFeatureWriterTests
 
         var evt = _auditLog.Events.Should().ContainSingle().Subject;
         evt.Action.Should().Be("feature.edit");
+        evt.EventType.Should().Be(AuditEventType.DataUpdate);
         evt.Outcome.Should().Be(AuditOutcome.Success);
+        evt.Details.Should().Contain("\"objectIds\":[3]");
+    }
+
+    [UnitTest]
+    public async Task ApplyEditsAsync_DeleteByNamedOidcPrincipal_NamesThePersonAndTheLayer()
+    {
+        var graph = new TestMetadataV2GraphBuilder()
+            .AddService("svc-parcels", "parcels")
+            .AddResource("res-parcels", "Parcels")
+            .AddStorageBinding("binding-parcels", "res-parcels", "features", storageLayerId: 57)
+            .AddPublication("pub-parcels", "svc-parcels", "res-parcels", layerIndex: 0, storageBindingId: "binding-parcels")
+            .BuildProvider();
+        var httpContext = new DefaultHttpContext
+        {
+            RequestServices = new ServiceCollection().AddSingleton<IMetadataV2GraphProvider>(graph).BuildServiceProvider(),
+            User = new ClaimsPrincipal(new ClaimsIdentity(
+                [new Claim("sub", "6f1c2a9e-0000-4000-8000-000000000001"), new Claim("email", "editor@example.com")],
+                authenticationType: "Test")),
+        };
+        var writer = new AuditingFeatureWriter(
+            _inner, _auditLog, new FeatureWriteAuditScope(new HttpContextAccessor { HttpContext = httpContext }, () => _policy));
+        _inner.EditResult = FeatureEditResult.Success(createdCount: 0, updatedCount: 0, deletedCount: 1);
+
+        await writer.ApplyEditsAsync(layerId: 57, FeatureEditBatch.Create(deletes: [5L]));
+
+        var evt = _auditLog.Events.Should().ContainSingle().Subject;
+        evt.EventType.Should().Be(AuditEventType.DataDelete);
+        evt.ResourceType.Should().Be("layer");
+        evt.ResourceId.Should().Be("res-parcels");
+        evt.Details.Should().Contain("\"actorName\":\"editor@example.com\"")
+            .And.Contain("\"layerName\":\"Parcels\"")
+            .And.Contain("\"serviceNames\":[\"parcels\"]")
+            .And.Contain("\"objectIds\":[5]")
+            .And.Contain("\"storageLayerId\":57");
     }
 
     [Fact]

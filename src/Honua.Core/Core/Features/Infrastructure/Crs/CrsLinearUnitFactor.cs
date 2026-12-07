@@ -36,12 +36,16 @@ public static partial class CrsLinearUnitFactor
 
         // NAD83 State Plane zones in US survey feet (1200/3937 m)
         >= 2225 and <= 2286 => UsSurveyFootMeters,
+        // NAD83 / Wisconsin North, Central & South (ftUS)
+        >= 2287 and <= 2289 => UsSurveyFootMeters,
         // NAD83(HARN) State Plane zones in US survey feet
         >= 2867 and <= 2930 => UsSurveyFootMeters,
         // NAD83 / Indiana East & West (ftUS)
         2965 or 2966 => UsSurveyFootMeters,
         // NAD83 / Arkansas, Illinois, New Hampshire, Rhode Island (ftUS)
         >= 3433 and <= 3438 => UsSurveyFootMeters,
+        // NAD83 / New Jersey, Ohio North & South, Hawaii zone 3 (ftUS)
+        3424 or 3734 or 3735 or 3759 => UsSurveyFootMeters,
         // NAD83(NSRS2007) State Plane in US survey feet
         >= 3451 and <= 3466 => UsSurveyFootMeters,
         // NAD83(2011) State Plane zones in US survey feet (explicit ftUS codes; metre codes in 6400..6600 fall through to 1.0)

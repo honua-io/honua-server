@@ -32,7 +32,15 @@ internal sealed partial class PostgreSqlLayerPublishingService
         int layerId,
         Guid? connectionId,
         CancellationToken cancellationToken = default)
+        => await RefreshMaterializedFeaturesAsync(new SourceLayerRefreshRequest(connectionString, layerId, connectionId), cancellationToken)
+            .ConfigureAwait(false);
+
+    public async Task<MaterializedFeatureRefreshResult?> RefreshMaterializedFeaturesAsync(
+        SourceLayerRefreshRequest request,
+        CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(request);
+        var (connectionString, layerId, connectionId) = request;
         ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
 
         var metadata = await ResolveMaterializeRefreshMetadataByIdAsync(
@@ -59,7 +67,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         }
 
         var refresh = await DescribeSourceRefreshAsync(new(connectionString, [metadata], connectionId), cancellationToken).ConfigureAwait(false);
-        return await RefreshSourceLayerAsync(refresh, cancellationToken).ConfigureAwait(false);
+        return await RefreshSourceLayerAsync(refresh, request.ColumnsToPublish, cancellationToken).ConfigureAwait(false);
     }
 
     public Task<IReadOnlyList<MaterializedFeatureRefreshResult>> RefreshMaterializedFeaturesForSourceTableAsync(
@@ -228,7 +236,10 @@ internal sealed partial class PostgreSqlLayerPublishingService
             LayerName = metadata.LayerName,
             Schema = metadata.Schema,
             Table = metadata.Table,
-            MaterializedFeatureCount = materializedCount
+            MaterializedFeatureCount = materializedCount,
+            UnpublishedSourceColumns = [.. FindUnpublishedSourceColumns(
+                    tableInfo, [.. snapshotAttributes.Select(static attribute => attribute.SourceColumn)], metadata.GeometryColumn)
+                .Select(static column => column.Name)],
         };
         return await RefreshCommittedSnapshotExtentsAsync(
             connection, new CommittedSnapshot(new DataExtentTarget(metadata.LayerId, connectionId), refreshed), cancellationToken)

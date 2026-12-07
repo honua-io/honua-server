@@ -63,6 +63,12 @@ internal sealed partial class FileBackedLicenseService
     {
         var secretOutcome = await TryResolveSecretAsync(context.Options.LicenseContentSecretRef, cancellationToken)
             .ConfigureAwait(false);
+        _unreadableLicenseSecret = secretOutcome.Status switch
+        {
+            SecretResolutionStatus.TransientFailure => secretOutcome.FailureReason ?? "secret-resolution-failed",
+            SecretResolutionStatus.Unsupported => "secret-reference-unsupported",
+            _ => null,
+        };
         if (!string.IsNullOrWhiteSpace(secretOutcome.Content))
         {
             LicenseRuntimeLog.LicenseLoadedFromSecret(_logger);

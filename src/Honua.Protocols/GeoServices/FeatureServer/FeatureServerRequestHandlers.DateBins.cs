@@ -282,10 +282,17 @@ internal static partial class FeatureServerEndpoints
                     return false;
                 }
 
+                var (calendarUnit, unitError) = NormalizeCalendarUnit(unit, "calendarBin");
+                if (unitError is not null)
+                {
+                    error = unitError;
+                    return false;
+                }
+
                 dateBin = new DateBinDefinition
                 {
                     BinField = binField,
-                    CalendarUnit = unit.ToLowerInvariant()
+                    CalendarUnit = calendarUnit
                 };
                 return true;
             }
@@ -326,6 +333,16 @@ internal static partial class FeatureServerEndpoints
             error = "bin is not valid JSON.";
             return false;
         }
+    }
+
+    // A calendar bin truncates to one named unit; a plural or unknown unit fails instead of
+    // silently binning by some other unit.
+    private static (string? Unit, string? Error) NormalizeCalendarUnit(string unit, string paramName)
+    {
+        var normalized = unit.ToLowerInvariant();
+        return DateBinDefinition.CalendarUnits.Contains(normalized)
+            ? (normalized, null)
+            : (null, $"{paramName}.unit '{unit}' is not supported; use one of: {string.Join(", ", DateBinDefinition.CalendarUnits)}.");
     }
 
     // A fixed bin has one length, so only fixed-length units are accepted; months and years

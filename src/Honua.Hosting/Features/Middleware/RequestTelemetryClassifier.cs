@@ -496,6 +496,12 @@ internal static class RequestTelemetryClassifier
                 return "unRegisterReplica";
             }
 
+            if (path.Contains("/replicas/", StringComparison.OrdinalIgnoreCase) &&
+                path.Contains("/conflicts/", StringComparison.OrdinalIgnoreCase))
+            {
+                return "replicaConflictReceipt";
+            }
+
             if (path.Contains("/replicas/", StringComparison.OrdinalIgnoreCase))
             {
                 return "replicaInfo";

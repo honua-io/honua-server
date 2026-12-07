@@ -148,7 +148,9 @@ internal sealed partial class StreamingFileImportService
                     Shapefile = shapefileScratch,
                     FileGdbPath = fileGdbScratch?.GdbPath,
                 }, cancellationToken);
-                await foreach (var feature in rowScreen.Screen(unreadableFeatures.Readable(featureStream)).WithCancellation(cancellationToken))
+                var columnNames = new ImportColumnNames(request.KeyColumns);
+                var readable = columnNames.Publish(unreadableFeatures.Readable(featureStream), cancellationToken);
+                await foreach (var feature in rowScreen.Screen(readable).WithCancellation(cancellationToken))
                 {
                     // FileGDB included: the resolved/explicit source SRID must win over whatever the
                     // reader's geometry factory carried. CSV is the exception: an EWKT/EWKB
@@ -367,11 +369,17 @@ internal sealed partial class StreamingFileImportService
                 var completionWarningsBuilder = new List<string>(warnings.Length + 2);
                 completionWarningsBuilder.AddRange(warnings);
                 completionWarningsBuilder.AddRange(hiddenSourceWarnings.Values);
+                completionWarningsBuilder.AddRange(columnNames.Warnings());
                 completionWarningsBuilder.AddRange(appendFitWarnings);
                 if (csvGeometryDiagnostics is { UnparseableGeometryRows: > 0 })
                 {
                     completionWarningsBuilder.Add(string.Format(
                         null, _csvUnparseableGeometryWarningFormat, csvGeometryDiagnostics.UnparseableGeometryRows));
+                }
+
+                if (csvGeometryDiagnostics is { GeometrySourceMapped: false })
+                {
+                    completionWarningsBuilder.Add(CsvWithoutGeometryWarning);
                 }
 
                 if (csvGeometryDiagnostics is { FallbackEncodingName: { } fallbackEncoding })

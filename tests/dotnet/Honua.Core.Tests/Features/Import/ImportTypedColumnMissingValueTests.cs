@@ -37,4 +37,30 @@ public sealed class ImportTypedColumnMissingValueTests
         columns.Should().ContainSingle().Which.PostgresType.Should().Be("text");
         inference.ValueWarnings(columns).Should().BeEmpty();
     }
+
+    [UnitTest]
+    [Operation(Operations.Import)]
+    public void ValueWarnings_DateTimesWithoutOffset_NamesTheColumnReadAsUtc()
+    {
+        var inference = new ImportTypedColumnInference();
+        inference.Observe("observed_at", "2024-03-15 08:30:00");
+        inference.Observe("observed_at", "2024-03-16 09:00:00");
+
+        var columns = inference.Resolve();
+        columns.Should().ContainSingle().Which.PostgresType.Should().Be("timestamp with time zone");
+        inference.ValueWarnings(columns).Should().ContainSingle().Which.Should()
+            .Contain("Column 'observed_at'").And.Contain("'2024-03-15 08:30:00'").And.Contain("read as UTC");
+    }
+
+    [UnitTest]
+    [Operation(Operations.Import)]
+    public void ValueWarnings_DateTimesWithOffset_NoTimeZoneNotice()
+    {
+        var inference = new ImportTypedColumnInference();
+        inference.Observe("observed_at", "2024-03-15T08:30:00-10:00");
+        inference.Observe("observed_at", "2024-03-15T18:30:00Z");
+        inference.Observe("logged_at", DateTimeOffset.UnixEpoch);
+
+        inference.ValueWarnings(inference.Resolve()).Should().BeEmpty();
+    }
 }

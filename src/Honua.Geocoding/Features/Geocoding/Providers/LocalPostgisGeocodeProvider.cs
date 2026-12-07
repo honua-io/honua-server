@@ -15,6 +15,8 @@ internal sealed partial class LocalPostgisGeocodeProvider : BaseGeocodeProvider,
 {
     public const string ProviderName = GeocodeProviderNames.Local;
 
+    private const int MinimumRankingWindow = 50;
+
     private readonly NpgsqlDataSource _dataSource;
     private readonly LocalGeocoderProviderConfiguration _configuration;
     private readonly bool _ownsDataSource;
@@ -86,16 +88,11 @@ internal sealed partial class LocalPostgisGeocodeProvider : BaseGeocodeProvider,
 
         var limit = ValidateMaxResults(request.MaxResults);
 
-        // Each token must be contained in the normalized search text (AND semantics). Shorter
-        // records rank first as the more specific match; final score is computed from the match
-        // shape (exact / prefix / contains) in code for determinism.
-        var conditions = new List<string>(tokens.Count);
+        // Each token must appear in the normalized search text (AND semantics); a number must appear as a
+        // whole word, so a house number does not match inside a ZIP code. The SQL order only bounds the
+        // ranking window: candidates are ranked by match score in code, then trimmed to the limit.
         await using var command = _dataSource.CreateCommand();
-        for (var i = 0; i < tokens.Count; i++)
-        {
-            conditions.Add($"search_text LIKE @t{i}");
-            command.Parameters.AddWithValue($"t{i}", "%" + EscapeLike(tokens[i]) + "%");
-        }
+        var conditions = AddTokenConditions(command, tokens);
 
         if (countryCodes is not null)
         {
@@ -113,21 +110,21 @@ internal sealed partial class LocalPostgisGeocodeProvider : BaseGeocodeProvider,
             FROM {_qualifiedTable}
             WHERE {whereClause}
             ORDER BY length(search_text) ASC, display_name ASC
-            LIMIT {limit}
+            LIMIT {Math.Max(limit, MinimumRankingWindow)}
             """;
 
         var normalized = string.Join(' ', tokens);
-        var candidates = new List<GeocodeCandidate>(limit);
+        var ranked = new List<RankedCandidate>();
 
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
             var searchValue = reader.GetString(reader.GetOrdinal("search_text"));
             var score = ScoreMatch(normalized, searchValue);
-            candidates.Add(MapCandidate(reader, score, request.SpatialReferenceWkid));
+            ranked.Add(new RankedCandidate(MapCandidate(reader, score, request.SpatialReferenceWkid), searchValue.Length));
         }
 
-        return candidates;
+        return TopByScore(ranked, limit);
     }
 
     public override async Task<ReverseGeocodeMatch?> ReverseGeocodeAsync(
@@ -341,6 +338,39 @@ internal sealed partial class LocalPostgisGeocodeProvider : BaseGeocodeProvider,
         return Math.Clamp(50.0 + (ratio * 35.0), 50.0, 85.0);
     }
 
+    private static List<string> AddTokenConditions(NpgsqlCommand command, List<string> tokens)
+    {
+        var conditions = new List<string>(tokens.Count);
+        for (var i = 0; i < tokens.Count; i++)
+        {
+            var token = EscapeLike(tokens[i]);
+            if (IsNumberToken(tokens[i]))
+            {
+                conditions.Add($"(' ' || search_text || ' ') LIKE @t{i}");
+                command.Parameters.AddWithValue($"t{i}", "% " + token + " %");
+            }
+            else
+            {
+                conditions.Add($"search_text LIKE @t{i}");
+                command.Parameters.AddWithValue($"t{i}", "%" + token + "%");
+            }
+        }
+
+        return conditions;
+    }
+
+    private static List<GeocodeCandidate> TopByScore(List<RankedCandidate> ranked, int limit)
+        => ranked
+            .OrderByDescending(entry => entry.Candidate.Score)
+            .ThenBy(entry => entry.SearchTextLength)
+            .ThenBy(entry => entry.Candidate.Address, StringComparer.Ordinal)
+            .Take(limit)
+            .Select(entry => entry.Candidate)
+            .ToList();
+
+    private static bool IsNumberToken(string token)
+        => token.All(char.IsAsciiDigit);
+
     private static List<string> Tokenize(string text)
         => GeocodeQueryLimits.DistinctTokens(text, "singleLine");
 
@@ -379,6 +409,8 @@ internal sealed partial class LocalPostgisGeocodeProvider : BaseGeocodeProvider,
 
         return SqlIdentifier.QuoteIdentifier(identifier);
     }
+
+    private readonly record struct RankedCandidate(GeocodeCandidate Candidate, int SearchTextLength);
 
     [GeneratedRegex(@"^[A-Za-z_][A-Za-z0-9_]*\z")]
     private static partial Regex IdentifierRegex();

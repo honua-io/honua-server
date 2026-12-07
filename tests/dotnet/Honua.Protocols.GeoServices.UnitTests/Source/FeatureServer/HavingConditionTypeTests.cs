@@ -181,6 +181,25 @@ public sealed class HavingConditionTypeTests
         conditions.Should().ContainSingle();
     }
 
+    [UnitTest]
+    public void TryParseHavingConditions_CountOfWildcard_MatchesTheRowCountStatistic()
+    {
+        var parsed = Parse("COUNT(*) > 1", Stat(StatisticType.Count, "objectid", MetadataV2FieldType.BigInteger), out var conditions, out var error);
+
+        parsed.Should().BeTrue(error);
+        conditions.Should().ContainSingle().Which.OnStatisticField.Should().Be("objectid");
+        conditions[0].Value.Should().Be(1);
+    }
+
+    [UnitTest]
+    public void TryParseHavingConditions_SumOfWildcard_Rejects()
+    {
+        var parsed = Parse("SUM(*) > 1", Stat(StatisticType.Sum, "population", MetadataV2FieldType.Integer), out _, out var error);
+
+        parsed.Should().BeFalse();
+        error.Should().Contain("* only with count");
+    }
+
     private static bool Parse(
         string having,
         StatisticDefinition statistic,

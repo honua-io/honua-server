@@ -24,6 +24,7 @@ internal sealed partial class FileImportJobExecutor(
 
     internal const string SafeImportFailureMessage = BackgroundImportFailure.GenericMessage;
     internal const string LicenseExpiredMessage = "license expired";
+    private const string StagedUploadSourceKind = "cloud-file";
     private static readonly TimeSpan ProgressRetention = TimeSpan.FromDays(1);
 
     public ExecutionJobKind Kind => ExecutionJobKind.FileImport;
@@ -99,6 +100,7 @@ internal sealed partial class FileImportJobExecutor(
         string? materializedTemp = null;
         ICloudFileStorage? stagedCloud = null;
         string? stagedCloudFileId = null;
+        var stagedCopyIsReproducible = false;
         try
         {
             await using var scope = scopeFactory.CreateAsyncScope();
@@ -133,7 +135,13 @@ internal sealed partial class FileImportJobExecutor(
                     {
                         stagedCloud = cloud;
                         stagedCloudFileId = active.CloudFileId;
+                        stagedCopyIsReproducible = true;
                     }
+                }
+                else if (IsStagedUpload(active))
+                {
+                    stagedCloud = scope.ServiceProvider.GetService<ICloudFileStorage>();
+                    stagedCloudFileId = active.CloudFileId;
                 }
 
                 var importService = scope.ServiceProvider.GetRequiredService<IFileImportService>();
@@ -168,7 +176,9 @@ internal sealed partial class FileImportJobExecutor(
                     }
                 }
 
-                if (stagedCloud is not null && !string.IsNullOrWhiteSpace(stagedCloudFileId))
+                // A cancelled job may be handed back for retry, and only the upload's staged copy holds its bytes.
+                if (stagedCloud is not null && !string.IsNullOrWhiteSpace(stagedCloudFileId)
+                    && (stagedCopyIsReproducible || !cancellationToken.IsCancellationRequested))
                 {
                     try
                     {
@@ -240,6 +250,10 @@ internal sealed partial class FileImportJobExecutor(
             Log.ImportFaulted(logger, context.OperationId, exception);
         }
     }
+
+    private static bool IsStagedUpload(ImportRequest request)
+        => string.Equals(request.SourceKind, StagedUploadSourceKind, StringComparison.Ordinal)
+            && !string.IsNullOrWhiteSpace(request.CloudFileId);
 
     private static JobExecutionResult NonRetryableFailure(string message, IReadOnlyList<string>? warnings = null)
         => JobExecutionResult.Failed(message, warnings) with { IsRetryable = false };
