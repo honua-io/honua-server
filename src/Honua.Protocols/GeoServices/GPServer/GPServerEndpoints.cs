@@ -790,7 +790,7 @@ internal static partial class GPServerEndpoints
                 if (envControls.OutSr is { } outSr && artifact.Kind == ArtifactKind.FeatureLayer)
                 {
                     var outcome = TryResolveFeatureStreamOutSr(new FeatureStreamOutSrRequest
-                        { Job = job, Value = value, WorkingSrid = workingSrid, OutSrid = outSr })
+                    { Job = job, Value = value, WorkingSrid = workingSrid, OutSrid = outSr })
                         ?? GPServerOutputReprojection.TryReprojectGeoJsonValue(value, workingSrid, outSr);
                     if (outcome.Reprojected && outcome.Value is { } reprojectedValue)
                     {

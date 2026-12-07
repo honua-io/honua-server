@@ -66,13 +66,13 @@ internal static partial class GPServerEndpoints
         (string Value, int WorkingSrid, int OutSrid) target)
     {
         if (TryResolveFeatureStreamOutSr(new FeatureStreamOutSrRequest
-            {
-                Job = job,
-                Value = target.Value,
-                WorkingSrid = target.WorkingSrid,
-                OutSrid = target.OutSrid,
-                Transforms = context.RequestServices.GetService<ICoordinateTransformService>(),
-            }) is { } streamOutcome)
+        {
+            Job = job,
+            Value = target.Value,
+            WorkingSrid = target.WorkingSrid,
+            OutSrid = target.OutSrid,
+            Transforms = context.RequestServices.GetService<ICoordinateTransformService>(),
+        }) is { } streamOutcome)
         {
             return streamOutcome;
         }
