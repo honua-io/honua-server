@@ -14,6 +14,11 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using Xunit;
+using IOperationEnvelopeFactory = Honua.Core.Features.Operations.Abstractions.IOperationEnvelopeFactory;
+using OperationEnvelopeFactory = Honua.Core.Features.Operations.Services.OperationEnvelopeFactory;
+using OperationHandle = Honua.Core.Features.Operations.Domain.OperationHandle;
+using OperationHandleStatus = Honua.Core.Features.Operations.Domain.OperationHandleStatus;
+using OperationPolicyContext = Honua.Core.Features.Operations.Domain.OperationPolicyContext;
 
 namespace Honua.Server.Tests.Features.Infrastructure.ControlPlane;
 
@@ -139,6 +144,97 @@ public sealed class OperationGatewayIdempotencyTests
         second.Outcome.Should().Be(OperationGatewayOutcome.Failed);
         second.ProposalId.Should().BeNull();
         store.Count.Should().Be(1, "a decided proposal is not reopened by repeating its idempotency key");
+    }
+
+    [Theory]
+    [Trait("Tier", "Fast")]
+    [InlineData(OperationProposalStatus.Succeeded)]
+    [InlineData(OperationProposalStatus.Rejected)]
+    [InlineData(OperationProposalStatus.Failed)]
+    [InlineData(OperationProposalStatus.Cancelled)]
+    [InlineData(OperationProposalStatus.RolledBack)]
+    public async Task RouteAsync_ApprovalTier_FindingProposalAfterAnyEnding_RequestsFreshApproval(OperationProposalStatus finished)
+    {
+        var store = new MultiProposalStore();
+        var sut = BuildGateway(store, ApprovalLadder());
+        var request = new OperationGatewayRequest
+        {
+            Kind = OperationClass.Deploy,
+            RequestedBy = "agent",
+            IdempotencyKey = "finding-4",
+            AutonomyContext = new OperationGatewayAutonomyContext
+            {
+                FindingId = "finding-4",
+                Rule = "pause-channel",
+                ActionMarkedAutoSafe = false,
+            },
+        };
+
+        var first = await sut.RouteAsync(request);
+        store.SetStatus(first.ProposalId!, finished);
+        var second = await sut.RouteAsync(request);
+        store.SetStatus(second.ProposalId!, finished);
+        var third = await sut.RouteAsync(request);
+
+        second.Outcome.Should().Be(OperationGatewayOutcome.ProposalCreated, second.Message);
+        third.Outcome.Should().Be(OperationGatewayOutcome.ProposalCreated, third.Message);
+        new[] { first.ProposalId, second.ProposalId, third.ProposalId }.Should().OnlyHaveUniqueItems();
+        store.ActiveCount.Should().Be(1);
+    }
+
+    [Fact]
+    [Trait("Tier", "Fast")]
+    public async Task RouteAsync_ApprovalTier_FindingWhoseInvocationFailed_StartsAFreshInvocation()
+    {
+        var store = new MultiProposalStore();
+        var keys = new List<string?>();
+        var envelopes = CreateFailingFirstEnvelopeFactory(keys);
+        var sut = CanonicalOperationGatewayTestComposition.Build(
+            store,
+            ApprovalLadder(),
+            [CanonicalOperationGatewayTestComposition.PlanningOnly(OperationClass.Deploy)],
+            services => services.AddSingleton(envelopes));
+        var request = new OperationGatewayRequest
+        {
+            Kind = OperationClass.Deploy,
+            RequestedBy = "agent",
+            IdempotencyKey = "finding-5",
+            AutonomyContext = new OperationGatewayAutonomyContext
+            {
+                FindingId = "finding-5",
+                Rule = "pause-channel",
+                ActionMarkedAutoSafe = false,
+            },
+        };
+
+        var result = await sut.RouteAsync(request);
+
+        result.Outcome.Should().Be(OperationGatewayOutcome.ProposalCreated, result.Message);
+        keys.Should().HaveCount(2);
+        keys[0].Should().Be("finding-5");
+        keys[1].Should().StartWith("finding-5:renewal:");
+    }
+
+    private static IOperationEnvelopeFactory CreateFailingFirstEnvelopeFactory(List<string?> keys)
+    {
+        var envelopes = Substitute.For<IOperationEnvelopeFactory>();
+        envelopes.CreateAcceptedAsync(Arg.Any<string>(), Arg.Any<OperationPolicyContext>(), Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                var context = call.ArgAt<OperationPolicyContext>(1);
+                keys.Add(context.IdempotencyKey);
+                var now = DateTimeOffset.UtcNow;
+                return Task.FromResult(new OperationHandle
+                {
+                    OperationInstanceId = "instance-" + keys.Count.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    OperationId = call.ArgAt<string>(0),
+                    Status = keys.Count == 1 ? OperationHandleStatus.Failed : OperationHandleStatus.Accepted,
+                    CorrelationId = "correlation",
+                    CreatedAt = now,
+                    UpdatedAt = now,
+                });
+            });
+        return envelopes;
     }
 
     [Fact]
@@ -288,7 +384,15 @@ public sealed class OperationGatewayIdempotencyTests
             store,
             ladder,
             [CanonicalOperationGatewayTestComposition.PlanningOnly(OperationClass.Deploy)],
-            auditLog is null ? null : services => services.AddSingleton(auditLog));
+            services =>
+            {
+                services.AddSingleton(TimeProvider.System);
+                services.AddScoped<IOperationEnvelopeFactory, OperationEnvelopeFactory>();
+                if (auditLog is not null)
+                {
+                    services.AddSingleton(auditLog);
+                }
+            });
 
     private sealed class CancelingOnceAuditLog : IAuditLog
     {

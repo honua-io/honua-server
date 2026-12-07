@@ -39,10 +39,12 @@ internal static class ExecutionWorkerHostExtensions
         services.AddSingleton<AssignedExecutionJobQueue>();
         services.AddSingleton<IJobQueue>(static sp => sp.GetRequiredService<AssignedExecutionJobQueue>());
         services.TryAddSingleton<ExecutionJobCancellationTokens>();
+        services.AddJobExecutionDependencies();
         services.AddHostedService(static sp =>
         {
             var loop = ActivatorUtilities.CreateInstance<JobExecutionService>(sp);
             loop.RequeueOnShutdown = true;
+            loop.MaxConcurrentJobs = 1;
             return loop;
         });
         // Stop the lifetime service before the execution loop on provider interruption.

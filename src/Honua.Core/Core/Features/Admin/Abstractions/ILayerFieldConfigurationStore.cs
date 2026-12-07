@@ -15,4 +15,8 @@ public interface ILayerFieldConfigurationStore
         int layerId,
         IReadOnlyList<LayerFieldConfigurationUpdate> updates,
         CancellationToken cancellationToken = default);
+
+    // Serializes field-configuration saves of one layer across every node; null when another save
+    // holds it past the wait limit. Dispose releases it.
+    Task<IAsyncDisposable?> TryLockSaveAsync(int layerId, CancellationToken cancellationToken = default);
 }

@@ -130,6 +130,23 @@ public sealed class OpsWatchdogEventMapperTests
         }
     }
 
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public void Map_StagesOfOneIncident_ShareOneFindingId()
+    {
+        var stages = new[] { ("diagnosed:server_unhealthy", "Warning"), ("action:rate_limited", "Critical"), ("needs_person", "Critical") };
+
+        var ids = stages.Select((stage, index) =>
+        {
+            using var document = JsonDocument.Parse(Envelope(stage.Item1, stage.Item2).RootElement.GetRawText()
+                .Replace("watchdog-event-1", $"watchdog-event-{index}", StringComparison.Ordinal));
+            return OpsWatchdogEventMapper.Map(document.RootElement)!.Id;
+        }).Distinct().ToArray();
+
+        ids.Should().ContainSingle()
+            .Which.Should().Be(OpsFindingId.Create(OpsWatchdogEventMapper.Rule, "18425bb2-1777-4560-b17f-5e24dcb4d176"));
+    }
+
     private static void AssertLatestStage(IReadOnlyList<OpsExternalEvent> events, string stage)
     {
         var findings = OpsExternalEventMapper.MapRecent(events, events[0].OccurredAt.AddMinutes(1));

@@ -55,6 +55,33 @@ public sealed class OpsSelfChecksTests
 
     [UnitTest]
     [Operation(Operations.TestInfrastructure)]
+    public async Task ObjectStorage_Unreachable_ReportsAndResolvesWhenItComesBack()
+    {
+        var clock = new TestClock();
+        var source = new FakeSource { MonitorsObjectStorage = true, ObjectStorageReachable = false };
+        using var checks = new OpsSelfChecks(clock, source);
+
+        var finding = Assert.Single(await checks.EvaluateAsync());
+        Assert.Equal(OpsSelfChecks.ObjectStorageRule, finding.Rule);
+        Assert.Equal(OpsFindingSeverity.Critical, finding.Severity);
+
+        source.ObjectStorageReachable = true;
+        clock.Advance(TimeSpan.FromMinutes(1));
+        Assert.Empty(await checks.EvaluateAsync());
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task ObjectStorage_NotConfigured_IsNotProbed()
+    {
+        var source = new FakeSource { MonitorsObjectStorage = false, ObjectStorageReachable = false };
+        using var checks = new OpsSelfChecks(new TestClock(), source);
+
+        Assert.Empty(await checks.EvaluateAsync());
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
     public async Task IdentityProvider_UnreachableCachedForFiveMinutes_ThenRecoveryClearsFinding()
     {
         var clock = new TestClock();
@@ -413,5 +440,11 @@ public sealed class OpsSelfChecksTests
 
         public Task<AlertSubscriptionHealth?> ReadAlertSubscriptionAsync(CancellationToken cancellationToken)
             => Task.FromResult(AlertSubscription);
+
+        public bool MonitorsObjectStorage { get; init; }
+        public bool ObjectStorageReachable { get; set; } = true;
+
+        public Task<bool> ReadObjectStorageReachableAsync(CancellationToken cancellationToken)
+            => Task.FromResult(ObjectStorageReachable);
     }
 }

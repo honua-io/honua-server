@@ -86,6 +86,7 @@ public sealed partial class LicenseFailureContractTests
         services.AddSingleton(Substitute.For<IExecutionLogStore>());
         services.AddSingleton(executor);
         services.AddSingleton<ExecutionJobCancellationTokens>();
+        services.AddJobExecutionDependencies();
         services.AddSingleton<JobExecutionService>();
         await using var provider = services.BuildServiceProvider();
         var licensing = provider.GetRequiredService<FileBackedLicenseService>();
