@@ -18,7 +18,7 @@ public sealed partial class WorkflowSchedulerBackgroundServiceTests
         var definition = BuildCronDefinition(start, "0 * * * *") with { AuthorSecurityContext = null };
         await harness.Definitions.TryCreateAsync(definition);
         var notices = new RecordingOpsNoticeSink();
-        var scheduler = SchedulerWithNotices(harness, notices);
+        using var scheduler = SchedulerWithNotices(harness, notices);
 
         harness.Clock.Advance(TimeSpan.FromMinutes(65));
         await scheduler.TickAsync(CancellationToken.None);
@@ -45,7 +45,7 @@ public sealed partial class WorkflowSchedulerBackgroundServiceTests
         await harness.Definitions.TryCreateAsync(definition);
         harness.JobService.DenyExecutionAuthorizationForPlanIds.Add("plan-a");
         var notices = new RecordingOpsNoticeSink();
-        var scheduler = SchedulerWithNotices(harness, notices);
+        using var scheduler = SchedulerWithNotices(harness, notices);
         harness.Clock.Advance(TimeSpan.FromMinutes(65));
 
         for (var tick = 1; tick < WorkflowSchedulerBackgroundService.MaxFiringAttempts; tick++)
@@ -75,7 +75,7 @@ public sealed partial class WorkflowSchedulerBackgroundServiceTests
         var definition = BuildCronDefinition(start, "0 * * * *") with { AuthorSecurityContext = null };
         await harness.Definitions.TryCreateAsync(definition);
         var notices = new RecordingOpsNoticeSink();
-        var scheduler = SchedulerWithNotices(harness, notices);
+        using var scheduler = SchedulerWithNotices(harness, notices);
         harness.Clock.Advance(TimeSpan.FromMinutes(65));
         harness.RunStore.NextTryCreateFailure = new InvalidOperationException("run store unavailable");
 

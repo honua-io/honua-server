@@ -20,9 +20,8 @@ public static partial class FeatureAttributeValidator
         AttributeValidationOptions options = default)
     {
         ArgumentNullException.ThrowIfNull(resource);
-        var subtypeDomainFields = attributes is null
-            ? FrozenSet<string>.Empty
-            : SubtypeDomainValidator.FieldsWithSubtypeDomain(resource, attributes);
+        var subtypeDomainFields = options.SubtypeDomainFields
+            ?? (attributes is null ? FrozenSet<string>.Empty : SubtypeDomainValidator.FieldsWithSubtypeDomain(resource, attributes));
         var batch = new AttributeValidationBatch(resource, options, subtypeDomainFields);
         if (attributes != null)
         {

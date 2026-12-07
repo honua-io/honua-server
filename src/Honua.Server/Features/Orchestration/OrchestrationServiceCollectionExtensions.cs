@@ -91,14 +91,7 @@ internal static class OrchestrationServiceCollectionExtensions
         // drives it. The IScheduledTickHandler is registered in BOTH trigger modes so EventBridge
         // Scheduler can drive the tick under TriggerMode=Event; the in-process timer is hosted only
         // under TriggerMode=Poll (default, on-prem), keeping that path byte-for-byte unchanged.
-        services.TryAddSingleton(sp => new WorkflowSchedulerBackgroundService(
-            sp.GetRequiredService<IWorkflowDefinitionStore>(),
-            sp.GetRequiredService<WorkflowOrchestrationEngine>(),
-            sp.GetRequiredService<TimeProvider>(),
-            sp.GetRequiredService<ILogger<WorkflowSchedulerBackgroundService>>())
-        {
-            Notices = sp.GetService<IOpsNoticeSink>()
-        });
+        services.TryAddSingleton(CreateScheduler);
         services.AddSingleton<IScheduledTickHandler, WorkflowSchedulerScheduledTickHandler>();
         if (ControlPlaneTriggerModeResolver.ShouldHostInProcessTimers(configuration))
         {
@@ -116,4 +109,14 @@ internal static class OrchestrationServiceCollectionExtensions
 
         return services;
     }
+
+    private static WorkflowSchedulerBackgroundService CreateScheduler(IServiceProvider services)
+        => new(
+            services.GetRequiredService<IWorkflowDefinitionStore>(),
+            services.GetRequiredService<WorkflowOrchestrationEngine>(),
+            services.GetRequiredService<TimeProvider>(),
+            services.GetRequiredService<ILogger<WorkflowSchedulerBackgroundService>>())
+        {
+            Notices = services.GetService<IOpsNoticeSink>()
+        };
 }

@@ -26,23 +26,21 @@ internal static class FormTargetAttributeValidation
             return null;
         }
 
+        var effective = resource.Subtypes is not null && update is { ObjectId: { } objectId }
+            ? await MergeStoredRowAsync(new StoredRow(features, storageLayerId, objectId), attributes, cancellationToken).ConfigureAwait(false)
+            : attributes;
         var fields = FeatureAttributeValidator.Validate(resource, attributes, new AttributeValidationOptions(
             AttributeValidationProfile.GeoServices,
             update is null ? AttributeMutationOperation.Insert : AttributeMutationOperation.Update,
-            ExactValueCoercion.CanonicalText));
+            ExactValueCoercion.CanonicalText)
+        {
+            SubtypeDomainFields = SubtypeDomainValidator.FieldsWithSubtypeDomain(resource, effective),
+        });
         if (!fields.IsValid)
         {
             return fields.ErrorMessage ?? "Submission does not meet the target layer's field rules.";
         }
 
-        if (resource.Subtypes is null)
-        {
-            return null;
-        }
-
-        var effective = update is { ObjectId: { } objectId }
-            ? await MergeStoredRowAsync(new StoredRow(features, storageLayerId, objectId), attributes, cancellationToken).ConfigureAwait(false)
-            : attributes;
         return SubtypeDomainValidator.Validate(resource, effective);
     }
 

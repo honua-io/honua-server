@@ -63,6 +63,26 @@ public sealed class SubtypeDomainValidatorTests
     }
 
     [UnitTest]
+    public void Validate_LargeIntegerCodes_SelectTheExactSubtype()
+    {
+        var resource = PipeResource() with
+        {
+            Subtypes = new MetadataV2Subtypes
+            {
+                SubtypeField = "pipe_type",
+                Subtypes =
+                [
+                    LargeCodeSubtype(9007199254740992, "First", "X"),
+                    LargeCodeSubtype(9007199254740993, "Second", "Y"),
+                ],
+            },
+        };
+
+        SubtypeDomainValidator.Validate(resource, Row(9007199254740993, "Y")).Should().BeNull();
+        SubtypeDomainValidator.Validate(resource, Row(9007199254740993, "X")).Should().Contain("Subtype 'Second'");
+    }
+
+    [UnitTest]
     public void FeatureAttributeValidator_ValueTheSubtypeAllowsButTheFieldDomainDoesNot_IsAccepted()
     {
         var resource = PipeResource() with
@@ -125,6 +145,9 @@ public sealed class SubtypeDomainValidatorTests
                 static entry => new MetadataV2SubtypeFieldOverride { Domain = entry.Domain },
                 StringComparer.OrdinalIgnoreCase),
         };
+
+    private static MetadataV2Subtype LargeCodeSubtype(long code, string name, string material)
+        => Subtype(0, name, ("material", CodedValues(material))) with { Code = JsonSerializer.SerializeToElement(code) };
 
     private static MetadataV2FieldDomain CodedValues(params string[] codes)
         => new()

@@ -26,7 +26,7 @@ using System.Text.Json;
 
 namespace Honua.Server.Features.Forms;
 
-internal sealed class FormSubmissionService
+internal sealed partial class FormSubmissionService
 {
     private const string ClientIdHeader = "X-Honua-Client-Id";
     private static readonly TimeSpan _postClaimWorkTimeout = TimeSpan.FromMinutes(2);
@@ -979,67 +979,6 @@ internal sealed class FormSubmissionService
         FormSubmissionLog.AttachmentPolicyRecorded(_logger, packageVersion.FormId, packageVersion.Version, submissionId, outcome.FieldId ?? string.Empty, outcome.Status);
     }
 
-    private const string AcceptedStatus = "accepted";
-    private const string FailedStatus = "failed";
-    private const string AcceptedWithAttachmentFailuresStatus = "acceptedWithAttachmentFailures";
-
-    // The feature is saved even when a photo is not, and a keyed resend replays this response rather
-    // than storing the photo again, so the client is told to add each missing photo to the saved feature.
-    private static FormSubmissionResponse BuildAppliedResponse(
-        AppliedSubmission submission,
-        FeatureEditResult editResult,
-        AppliedAttachments attachments)
-    {
-        var (submissionId, packageVersion, request) = submission;
-        var unstored = attachments.Outcomes.Count(static outcome =>
-            !string.Equals(outcome.Status, AcceptedStatus, StringComparison.Ordinal));
-        return new FormSubmissionResponse
-        {
-            SubmissionId = submissionId,
-            Status = !editResult.IsSuccess ? FailedStatus
-                : unstored > 0 ? AcceptedWithAttachmentFailuresStatus
-                : AcceptedStatus,
-            FormId = packageVersion.FormId,
-            FormVersion = packageVersion.Version,
-            Operation = request.Operation,
-            TargetFeatureId = attachments.TargetFeatureId,
-            EditOutcome = new FormEditOutcome
-            {
-                Succeeded = editResult.IsSuccess,
-                Created = editResult.CreatedCount,
-                Updated = editResult.UpdatedCount,
-                Deleted = editResult.DeletedCount,
-                Error = editResult.HasErrors ? "One or more feature edits failed." : null
-            },
-            AttachmentOutcomes = attachments.Outcomes,
-            Retry = BuildAppliedRetryGuidance(editResult, unstored, attachments.TargetFeatureId)
-        };
-    }
-
-    private static FormSubmissionRetryGuidance? BuildAppliedRetryGuidance(
-        FeatureEditResult editResult,
-        int unstoredAttachments,
-        long? targetFeatureId)
-    {
-        if (!editResult.IsSuccess)
-        {
-            return new FormSubmissionRetryGuidance
-            {
-                Retryable = true,
-                Reason = "Feature edit did not complete successfully; attachments were not uploaded."
-            };
-        }
-
-        return unstoredAttachments == 0
-            ? null
-            : new FormSubmissionRetryGuidance
-            {
-                Retryable = true,
-                Reason = string.Create(CultureInfo.InvariantCulture,
-                    $"The feature was saved but {unstoredAttachments} attachment(s) were not stored. Add each one to feature {targetFeatureId} with addAttachment; resending this submission returns this result and does not store them.")
-            };
-    }
-
     private static FormSubmissionResponse BuildRejectedResponse(
         Guid submissionId,
         FormPackageVersion packageVersion,
@@ -1282,15 +1221,6 @@ internal sealed class FormSubmissionService
         string? Error,
         string RawRequest,
         IFormFileCollection Files);
-
-    private readonly record struct AppliedSubmission(
-        Guid SubmissionId,
-        FormPackageVersion PackageVersion,
-        FormSubmissionRequest Request);
-
-    private readonly record struct AppliedAttachments(
-        long? TargetFeatureId,
-        FormSubmissionAttachmentOutcome[] Outcomes);
 
     private readonly record struct AttachmentOutcomeRecord(
         FormSubmissionAttachmentDescriptor Descriptor,

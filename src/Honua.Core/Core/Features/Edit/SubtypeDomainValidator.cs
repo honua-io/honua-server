@@ -3,6 +3,7 @@
 
 using System.Collections.Frozen;
 using System.Globalization;
+using System.Text.Json;
 using Honua.Core.Features.Metadata.Domain.V2;
 
 namespace Honua.Core.Features.Edit;
@@ -21,7 +22,7 @@ public static class SubtypeDomainValidator
             return null;
         }
 
-        var subtype = subtypes.Subtypes.FirstOrDefault(candidate => ContingentValueValidator.JsonElementMatches(code, candidate.Code));
+        var subtype = FindSubtype(subtypes, code);
         if (subtype is null)
         {
             return string.Create(
@@ -47,7 +48,7 @@ public static class SubtypeDomainValidator
     {
         if (resource.Subtypes is not { SubtypeField.Length: > 0, Subtypes.Count: > 0 } subtypes ||
             ReadAttribute(attributes, subtypes.SubtypeField) is not { } code ||
-            subtypes.Subtypes.FirstOrDefault(candidate => ContingentValueValidator.JsonElementMatches(code, candidate.Code)) is not { } subtype)
+            FindSubtype(subtypes, code) is not { } subtype)
         {
             return FrozenSet<string>.Empty;
         }
@@ -56,6 +57,35 @@ public static class SubtypeDomainValidator
             .Where(pair => pair.Value.Domain is not null)
             .Select(pair => pair.Key)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
+    }
+
+    private static MetadataV2Subtype? FindSubtype(MetadataV2Subtypes subtypes, object code)
+        => subtypes.Subtypes.FirstOrDefault(candidate => CodeMatches(code, candidate.Code));
+
+    // Integer codes compare exactly; large BigInteger codes would collide as doubles.
+    private static bool CodeMatches(object code, JsonElement declared)
+        => declared.ValueKind == JsonValueKind.Number && declared.TryGetInt64(out var declaredInteger) && TryReadInteger(code, out var integer)
+            ? integer == declaredInteger
+            : ContingentValueValidator.JsonElementMatches(code, declared);
+
+    private static bool TryReadInteger(object value, out long integer)
+    {
+        switch (value)
+        {
+            case long or int or short or byte or sbyte or ushort or uint:
+                integer = Convert.ToInt64(value, CultureInfo.InvariantCulture);
+                return true;
+            case decimal number when number == decimal.Truncate(number) && number is >= long.MinValue and <= long.MaxValue:
+                integer = (long)number;
+                return true;
+            case string text:
+                return long.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out integer);
+            case JsonElement { ValueKind: JsonValueKind.Number } element:
+                return element.TryGetInt64(out integer);
+            default:
+                integer = 0;
+                return false;
+        }
     }
 
     private static object? ReadAttribute(IReadOnlyDictionary<string, object?> attributes, string name)

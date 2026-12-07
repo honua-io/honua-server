@@ -49,6 +49,38 @@ public sealed class FormTargetAttributeValidationTests
     }
 
     [UnitTest]
+    public async Task FindErrorAsync_PartialUpdate_AcceptsAValueTheStoredSubtypeAllowsButTheFieldDomainDoesNot()
+    {
+        var resource = Resource() with
+        {
+            SchemaFields =
+            [
+                new MetadataV2Field { Name = "kind", Type = MetadataV2FieldType.BigInteger, Editable = true },
+                new MetadataV2Field
+                {
+                    Name = "material",
+                    Type = MetadataV2FieldType.String,
+                    Editable = true,
+                    Domain = new MetadataV2FieldDomain
+                    {
+                        Type = "codedValue",
+                        CodedValues = [new MetadataV2CodedValue { Code = JsonSerializer.SerializeToElement("Z"), Name = "Z" }],
+                    },
+                },
+            ],
+        };
+        var reader = Substitute.For<IFeatureReader>();
+        reader.GetAsync(LayerId, 7, Arg.Any<CancellationToken>())
+            .Returns(Feature.Create(7, null, Attributes(("kind", 1L), ("material", "X"))));
+        var edit = UnifiedEditRequest.WithUpdates(
+            [EditFeature.ForUpdate(7, null, Attributes(("material", "X")), EditUpdateMode.Partial)]);
+
+        var error = await FormTargetAttributeValidation.FindErrorAsync(reader, new FormTargetEdit(resource, LayerId, edit), CancellationToken.None);
+
+        error.Should().BeNull();
+    }
+
+    [UnitTest]
     public async Task FindErrorAsync_ValuesWithinEveryRule_AreAccepted()
     {
         var edit = UnifiedEditRequest.WithCreates(
@@ -84,28 +116,30 @@ public sealed class FormTargetAttributeValidationTests
             new MetadataV2Field { Name = "kind", Type = MetadataV2FieldType.BigInteger, Editable = true },
             new MetadataV2Field { Name = "material", Type = MetadataV2FieldType.String, Editable = true },
         ],
-        Subtypes = new MetadataV2Subtypes
-        {
-            SubtypeField = "kind",
-            Subtypes =
-            [
-                new MetadataV2Subtype
+        Subtypes = MainMaterialSubtypes(),
+    };
+
+    private static MetadataV2Subtypes MainMaterialSubtypes() => new()
+    {
+        SubtypeField = "kind",
+        Subtypes =
+        [
+            new MetadataV2Subtype
+            {
+                Code = JsonSerializer.SerializeToElement(1),
+                Name = "Main",
+                FieldOverrides = new Dictionary<string, MetadataV2SubtypeFieldOverride>(StringComparer.OrdinalIgnoreCase)
                 {
-                    Code = JsonSerializer.SerializeToElement(1),
-                    Name = "Main",
-                    FieldOverrides = new Dictionary<string, MetadataV2SubtypeFieldOverride>(StringComparer.OrdinalIgnoreCase)
+                    ["material"] = new()
                     {
-                        ["material"] = new()
+                        Domain = new MetadataV2FieldDomain
                         {
-                            Domain = new MetadataV2FieldDomain
-                            {
-                                Type = "codedValue",
-                                CodedValues = [new MetadataV2CodedValue { Code = JsonSerializer.SerializeToElement("X"), Name = "X" }],
-                            },
+                            Type = "codedValue",
+                            CodedValues = [new MetadataV2CodedValue { Code = JsonSerializer.SerializeToElement("X"), Name = "X" }],
                         },
                     },
                 },
-            ],
-        },
+            },
+        ],
     };
 }
