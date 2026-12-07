@@ -293,6 +293,20 @@ internal static partial class FeatureServerEndpoints
             .Produces(404)
             .WithCapabilityGate("sync.offline");
 
+        endpoints.MapGet("/rest/services/{serviceId}/FeatureServer/replicas/{replicaId}/conflicts/{conflictId}", HandleReplicaConflictReceipt)
+            .WithDisplayName("Get Replica Conflict Receipt")
+            .WithName("ReplicaConflictReceipt")
+            .WithSummary("Get owner-scoped status receipt for a specific replica conflict")
+            .WithDescription("Returns the read-only resolution status receipt for a conflict belonging to the authenticated caller's replica")
+            .WithTags("FeatureServer")
+            .RequireAuthorization()
+            .Produces<ReplicaConflictReceiptResponse>(200, "application/json")
+            .Produces(400)
+            .Produces(401)
+            .Produces(403)
+            .Produces(404)
+            .WithCapabilityGate("sync.offline");
+
         endpoints.MapPost("/rest/services/{serviceId}/FeatureServer/createReplica", HandleCreateReplica)
             .WithDisplayName("Create Replica")
             .WithName("CreateReplica")
