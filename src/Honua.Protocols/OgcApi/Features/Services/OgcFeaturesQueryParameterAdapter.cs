@@ -97,8 +97,17 @@ internal sealed class OgcFeaturesQueryParameterAdapter(
                 return QueryAdapterResult.Failure(filterResult.ErrorMessage ?? "Invalid query parameters.");
             }
 
+            var maxOffset = _queryValidator.QueryLimits.MaxOffset;
+            if (parameters.Offset > maxOffset)
+            {
+                return QueryAdapterResult.Failure(
+                    $"offset cannot exceed {maxOffset} (Limits:Query:MaxOffset). " +
+                    "Narrow the request with bbox, datetime or filter, or export the collection to read every feature.");
+            }
+
             // OGC API - Features Part 1 /req/core/fc-limit-definition (d): over-maximum limits
             // must be clamped to the server maximum, not rejected with 400.
+
             var paginationResult = _queryValidator.ValidateAndNormalizePagination(
                 parameters.Offset,
                 parameters.Limit,

@@ -375,11 +375,46 @@ internal sealed class WorkflowPackageService(
             }
         }
 
+        if (scheduleDefinition?.Trigger?.Enabled == true && saved.Status == WorkflowPublicationStatus.Active)
+        {
+            await SupersedeEarlierSchedulesAsync(saved, cancellationToken).ConfigureAwait(false);
+        }
+
         WorkflowPackageLog.PackagePublished(logger, packageId, version, publicationId, request.Target.ToString());
 
         await EmitMetadataReleaseArtifactAsync(saved, principal, cancellationToken).ConfigureAwait(false);
         return saved;
     }
+
+    // A package keeps one armed schedule, so a republished workflow fires once per occurrence. The new
+    // publication is already armed. Only publications created before it are disabled, so two concurrent
+    // publishes cannot disable each other; a failure here leaves the earlier one running and is logged.
+    private async Task SupersedeEarlierSchedulesAsync(WorkflowPublication current, CancellationToken cancellationToken)
+    {
+        var publications = await store.ListPublicationsAsync(current.PackageId, cancellationToken).ConfigureAwait(false);
+        foreach (var earlier in publications.Where(publication =>
+                     publication.Target == WorkflowPublicationTarget.Schedule
+                     && publication.Status == WorkflowPublicationStatus.Active
+                     && IsCreatedBefore(publication, current)))
+        {
+            try
+            {
+                await SetPublicationStatusAsync(earlier.PublicationId, WorkflowPublicationStatus.Disabled, cancellationToken)
+                    .ConfigureAwait(false);
+                WorkflowPackageLog.SchedulePublicationSuperseded(logger, earlier.PublicationId, current.PublicationId);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
+            {
+                WorkflowPackageLog.SchedulePublicationSupersedeFailed(logger, earlier.PublicationId, current.PublicationId, ex);
+            }
+        }
+    }
+
+    // Creation time, then publication id, gives every pair of publications one order.
+    private static bool IsCreatedBefore(WorkflowPublication candidate, WorkflowPublication current)
+        => candidate.CreatedAt != current.CreatedAt
+            ? candidate.CreatedAt < current.CreatedAt
+            : string.CompareOrdinal(candidate.PublicationId, current.PublicationId) < 0;
 
     // A metadata-release failure must not fail a publication that is already saved.
     private async Task EmitMetadataReleaseArtifactAsync(

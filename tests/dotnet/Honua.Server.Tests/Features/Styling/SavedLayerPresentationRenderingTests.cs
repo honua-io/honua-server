@@ -103,6 +103,29 @@ public sealed class SavedLayerPresentationRenderingTests : IAsyncLifetime
         HasRedPixel(await GetPngAsync(WmtsTileUrl)).Should().BeFalse("clearing the override restores the catalog style");
     }
 
+    [IntegrationTest]
+    [Protocol(TestProtocols.OgcApiTiles)]
+    [Operation(Operations.Tile)]
+    [Endpoint("PUT /api/v1/admin/metadata/layers/{layerId}/drawing-info")]
+    [Endpoint("GET /ogc/tiles/collections/{collectionId}/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol}")]
+    [Endpoint("GET /ogc/tiles/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol}")]
+    public async Task SavedDrawingInfo_IsDrawnByOgcTilesPng()
+    {
+        HasRedPixel(await GetPngAsync(OgcCollectionPngTileUrl)).Should().BeFalse("the default symbol is not red");
+
+        await PutDrawingInfoAsync(RedPointDrawingInfo);
+
+        HasRedPixel(await GetPngAsync(OgcCollectionPngTileUrl)).Should().BeTrue("OGC API Tiles PNG must draw the saved renderer");
+        HasRedPixel(await GetPngAsync(OgcDatasetPngTileUrl)).Should().BeTrue("dataset PNG tiles must draw the saved renderer");
+        HasRedPixel(await GetPngAsync(WmtsTileUrl)).Should().BeTrue("WMTS draws the same tile");
+    }
+
+    private static readonly string OgcCollectionPngTileUrl =
+        $"/ogc/tiles/collections/{WebAppFixture.TestLayerId}/tiles/WebMercatorQuad/4/6/2?f=png";
+
+    private static readonly string OgcDatasetPngTileUrl =
+        $"/ogc/tiles/tiles/WebMercatorQuad/4/6/2?collections={WebAppFixture.TestLayerId}&f=png";
+
     private async Task<List<byte[]>> ExportTilePackagePngsAsync()
     {
         var response = await _fixture.Client.GetAsync(

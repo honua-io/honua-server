@@ -1,7 +1,10 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Globalization;
 using System.Text.Json;
+using Honua.Core.Features.Alerts.Abstractions;
+using Honua.Core.Features.Alerts.Domain;
 using Honua.Core.Features.Infrastructure.Coordination;
 using Microsoft.Extensions.Options;
 
@@ -9,8 +12,9 @@ namespace Honua.Infrastructure.Events;
 
 // One task across the cluster delivers: the lease holder. Without a lease store the process is the
 // only deliverer. Delivery is at least once: the cursor is written after the webhook accepts an event.
-// A failed pass (5xx, 408, 429, redirect, transport) is retried with a growing delay so a down receiver is not
-// called every second. An event the receiver rejects (4xx other than 408 or 429) is logged and skipped,
+// A failed pass (5xx, 408, 429, 401, 403, 404, 405, 410, redirect, transport) holds the head and is retried with a
+// growing delay so a down receiver is not called every second; the operator is told once the head stays held.
+// An event whose payload the receiver rejects (400, 409, 413, 422 or another 4xx) is skipped with an ops notice,
 // because resending it cannot succeed and it would block every later event; replay recovers it.
 internal sealed partial class FeatureChangeWebhookDispatcher(
     IFeatureChangeEventStore store,
@@ -22,6 +26,8 @@ internal sealed partial class FeatureChangeWebhookDispatcher(
 {
     internal const string StreamName = "feature-change-webhook";
     private const int BatchSize = 100;
+    private const string NoticeSource = "feature-change-webhook";
+    internal const int HeldHeadNoticeAfterFailedPasses = 6;
     private static readonly TimeSpan IdlePollInterval = TimeSpan.FromSeconds(1);
     private static readonly TimeSpan FailedPassMaxDelay = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan DispatchLeaseDuration = TimeSpan.FromMinutes(10);
@@ -35,6 +41,8 @@ internal sealed partial class FeatureChangeWebhookDispatcher(
     private int _invalidConfigurationLogged;
     private int _unsafeWebhookUrlLogged;
     private int _consecutiveFailedPasses;
+
+    public IOpsNoticeSink? Notices { get; init; }
 
     // Null until read under the lease; cleared when the lease is lost, because another holder may have moved it.
     private long? _deliveredCursor;
@@ -191,17 +199,66 @@ internal sealed partial class FeatureChangeWebhookDispatcher(
         if (outcome == WebhookDeliveryOutcome.Failed)
         {
             _consecutiveFailedPasses++;
+            // Raised on every pass from the threshold on; the notice's dedupe identifier keeps it to one.
+            if (_consecutiveFailedPasses >= HeldHeadNoticeAfterFailedPasses)
+            {
+                await RaiseNoticeAsync(HeldHeadNotice(featureEvent), cancellationToken).ConfigureAwait(false);
+            }
+
             return false;
         }
 
+        _consecutiveFailedPasses = 0;
         if (outcome == WebhookDeliveryOutcome.Rejected)
         {
             LogEventRejected(_logger, featureEvent.EventId, featureEvent.Cursor);
         }
 
-        _consecutiveFailedPasses = 0;
-        return await TryAdvanceCursorAsync(featureEvent.Cursor, cancellationToken).ConfigureAwait(false);
+        var advanced = await TryAdvanceCursorAsync(featureEvent.Cursor, cancellationToken).ConfigureAwait(false);
+        if (advanced && outcome == WebhookDeliveryOutcome.Rejected)
+        {
+            await RaiseNoticeAsync(SkippedEventNotice(featureEvent), cancellationToken).ConfigureAwait(false);
+        }
+
+        return advanced;
     }
+
+    private Task RaiseNoticeAsync(OpsNotice notice, CancellationToken cancellationToken)
+        => Notices?.RaiseAsync(notice, cancellationToken) ?? Task.CompletedTask;
+
+    internal static OpsNotice SkippedEventNotice(FeatureChangeEvent featureEvent)
+        => new()
+        {
+            Source = NoticeSource,
+            Severity = AlertSeverity.Warning,
+            Title = "Webhook receiver refused a feature change",
+            Body = string.Create(CultureInfo.InvariantCulture,
+                $"The webhook receiver refused event {featureEvent.EventId} at cursor {featureEvent.Cursor}. It was skipped so later changes keep flowing; the receiver no longer has this change."),
+            WhatToDo = "Fix how the receiver handles this payload, then re-read the change from the feature-events replay endpoint at that cursor.",
+            DedupeIdentifier = $"skipped:{featureEvent.EventId}",
+            Attributes = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["eventId"] = featureEvent.EventId,
+                ["cursor"] = featureEvent.Cursor.ToString(CultureInfo.InvariantCulture),
+            },
+        };
+
+    internal static OpsNotice HeldHeadNotice(FeatureChangeEvent featureEvent)
+        => new()
+        {
+            Source = NoticeSource,
+            Severity = AlertSeverity.Warning,
+            Title = "Webhook deliveries are held",
+            Body = string.Create(CultureInfo.InvariantCulture,
+                $"The webhook receiver has not accepted event {featureEvent.EventId} at cursor {featureEvent.Cursor} for {HeldHeadNoticeAfterFailedPasses} passes. Later changes wait behind it and are delivered in order once it is accepted."),
+            WhatToDo = "Check that the receiver is up and that its URL and signing secret match the Honua webhook settings. Delivery resumes on its own.",
+            DedupeIdentifier = $"held:{featureEvent.EventId}",
+            Attributes = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["eventId"] = featureEvent.EventId,
+                ["cursor"] = featureEvent.Cursor.ToString(CultureInfo.InvariantCulture),
+            },
+        };
 
     // 1 s while idle or after the first failure, then doubling per consecutive failed pass up to 5 minutes.
     internal static TimeSpan ComputeFailedPassDelay(int consecutiveFailedPasses)

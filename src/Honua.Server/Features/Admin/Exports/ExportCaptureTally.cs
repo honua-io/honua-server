@@ -20,7 +20,7 @@ internal sealed class ExportCaptureTally(ExportFields fields, long expectedCount
     private readonly WKBReader _wkbReader = new();
     private readonly List<Feature> _thumbnailFeatures = [];
     private readonly long _thumbnailStride = Math.Max(1, (expectedCount + ExportThumbnail.MaxFeatures - 1) / ExportThumbnail.MaxFeatures);
-    private readonly bool _identityIsObjectId = string.Equals(fields.IdentityField, fields.ObjectIdField, StringComparison.OrdinalIgnoreCase);
+    private readonly bool _identityIsObjectId = fields.IdentityIsObjectId;
 
     public int FeatureCount { get; private set; }
 
@@ -71,7 +71,7 @@ internal sealed class ExportCaptureTally(ExportFields fields, long expectedCount
     private void RequireUniqueIdentity(Feature feature)
     {
         var value = feature.Attributes.TryGetValue(fields.IdentityField, out var raw)
-            ? raw?.ToString()
+            ? Convert.ToString(raw, CultureInfo.InvariantCulture)
             : _identityIsObjectId && feature.Id > 0
                 ? feature.Id.ToString(CultureInfo.InvariantCulture)
                 : null;

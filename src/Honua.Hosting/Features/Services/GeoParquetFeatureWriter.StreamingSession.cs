@@ -243,7 +243,10 @@ public static partial class GeoParquetFeatureWriter
                 encoding.Resource, encoding.Options.ObjectIdFieldName, encoding.Options.ReturnGeometry,
                 encoding.Options.OutFields, encoding.Options.OutputSrid, _runtimeFields, _geometryTypes,
                 includeCovering: _includeCovering);
-            _schema = DocumentedSchema(built.schema, new ArtifactNotes
+            var schema = encoding.Options.ObjectIdAsText
+                ? WithTextObjectId(built.schema, built.objectIdFieldName)
+                : built.schema;
+            _schema = DocumentedSchema(schema, new ArtifactNotes
             {
                 FileMetadata = encoding.Options.FileMetadata,
                 Limits = encoding.Limits,

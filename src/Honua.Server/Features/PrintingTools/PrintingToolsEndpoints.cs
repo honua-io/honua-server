@@ -377,7 +377,7 @@ internal static partial class PrintingToolsEndpoints
         var featureReader = context.RequestServices.GetRequiredService<IFeatureReader>();
         var styleCatalog = context.RequestServices.GetRequiredService<ILayerStyleCatalog>();
 
-        (byte[] OutputBytes, string ContentType, string FileName)? result;
+        PrintExecution? result;
         try
         {
             result = await PrintingToolsRequestHandlers.ExecuteAsync(
@@ -410,7 +410,7 @@ internal static partial class PrintingToolsEndpoints
                 "Print composition failed. Check template, format, and edition compatibility.");
         }
 
-        var (outputBytes, contentType, fileName) = result.Value;
+        var (outputBytes, contentType, fileName) = result;
         sw.Stop();
         PrintingToolsLog.ExecuteCompleted(req.Logger, req.TemplateName, req.Format, outputBytes.LongLength, sw.Elapsed.TotalMilliseconds);
 
@@ -444,7 +444,7 @@ internal static partial class PrintingToolsEndpoints
                     ex.RetryAfterSeconds);
             }
 
-            var warnings = PrintingToolsRequestHandlers.CollectWarnings(req.WebMap, req.Logger);
+            PrintJobMessage[] warnings = [.. PrintingToolsRequestHandlers.CollectWarnings(req.WebMap, req.Logger), .. result.Warnings];
             var jsonResponse = new PrintExecuteResponse
             {
                 Results =

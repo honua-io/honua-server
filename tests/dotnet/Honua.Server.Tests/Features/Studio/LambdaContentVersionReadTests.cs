@@ -30,6 +30,7 @@ public sealed class LambdaContentVersionReadTests : IAsyncLifetime
     public async Task InitializeAsync()
     {
         _fixture
+            .UsePrivateDatabase()
             .ConfigureWebHost(builder =>
             {
                 builder.UseEnvironment("Development");

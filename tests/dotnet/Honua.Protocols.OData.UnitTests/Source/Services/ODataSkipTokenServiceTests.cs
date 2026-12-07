@@ -77,4 +77,43 @@ public sealed class ODataSkipTokenServiceTests
         decoded.Should().BeTrue(error);
         offset.Should().Be(25);
     }
+
+    [Fact]
+    public void DecodeKeyset_SameScope_ReturnsCursor()
+    {
+        var scope = new ODataSkipTokenScope("name ne null", "tenant:alpha|subject:user:one", Bbox: null);
+        var token = ODataSkipTokenService.EncodeKeyset(1_000_123, scope);
+
+        ODataSkipTokenService.IsKeysetToken(token).Should().BeTrue();
+        ODataSkipTokenService.DecodeKeyset(token, scope).Should().Be(1_000_123);
+    }
+
+    [Fact]
+    public void DecodeKeyset_DifferentFilter_ReturnsNull()
+    {
+        var token = ODataSkipTokenService.EncodeKeyset(
+            42,
+            new ODataSkipTokenScope("name ne null", "tenant:alpha|subject:user:one", Bbox: null));
+
+        ODataSkipTokenService.DecodeKeyset(
+            token,
+            new ODataSkipTokenScope(Filter: null, "tenant:alpha|subject:user:one", Bbox: null)).Should().BeNull();
+    }
+
+    [Fact]
+    public void IsKeysetToken_OffsetToken_ReturnsFalse()
+    {
+        var offsetToken = ODataSkipTokenService.Encode(25, filter: null, orderby: null, requestDiscriminator: "tenant:alpha");
+
+        ODataSkipTokenService.IsKeysetToken(offsetToken).Should().BeFalse();
+        ODataSkipTokenService.IsKeysetToken("10").Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData(null, "objectid gt 7")]
+    [InlineData("name eq 'a' or name eq 'b'", "(name eq 'a' or name eq 'b') and objectid gt 7")]
+    public void ApplyCursor_WithCursor_AppendsObjectIdPredicate(string? filter, string expected)
+    {
+        ODataKeysetPaging.ApplyCursor(filter, 7).Should().Be(expected);
+    }
 }

@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Collections.Immutable;
 using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
@@ -186,7 +187,6 @@ internal sealed partial class ODataQueryHandler(
                     orderby,
                     countValue,
                     expand: null,
-                    useSkipToken: false,
                     compute: null,
                     format: format);
             }
@@ -385,7 +385,7 @@ internal sealed partial class ODataQueryHandler(
         [FromQuery(Name = "$skip")] int? skip = null,
         [FromQuery(Name = "$count")] bool? count = null,
         [FromQuery(Name = "$expand")] string? expand = null,
-        bool useSkipToken = false,
+        ODataPageCursor pageCursor = default,
         [FromQuery(Name = "$compute")] string? compute = null,
         [FromQuery(Name = "$format")] string? format = null,
         DateTimeOffset? deltaSince = null,
@@ -493,9 +493,11 @@ internal sealed partial class ODataQueryHandler(
                 publicLayerId.ToString(CultureInfo.InvariantCulture),
                 context.TraceIdentifier);
 
-            var effectiveFilter = deltaSince.HasValue
-                ? ODataDeltaService.BuildDeltaFilter(filter, deltaSince.Value, deltaState?.UpperBoundTimestamp)
-                : filter;
+            var effectiveFilter = ODataKeysetPaging.ApplyCursor(
+                deltaSince.HasValue
+                    ? ODataDeltaService.BuildDeltaFilter(filter, deltaSince.Value, deltaState?.UpperBoundTimestamp)
+                    : filter,
+                pageCursor.AfterObjectId);
 
             // OData v4 allows $top=0: a deliberately empty page. Short-circuit before
             // building/executing the data query so the empty page never emits an
@@ -628,6 +630,9 @@ internal sealed partial class ODataQueryHandler(
             var layerSrid = resource.ReadSrid() ?? 4326;
             var axisOrder = await ResolveAxisOrderAsync(layerSrid, effectiveToken);
             var hiddenFields = resource.HiddenSchemaFieldNames();
+            var propertyTypes = ODataUtilityService.ShouldIncludeContext(context.Request, format)
+                ? ODataDynamicPropertyTypes.From(resource)
+                : ODataDynamicPropertyTypes.None;
 
             // Convert features to OData format
             var featuresData = queryResult.Items.Select(f =>
@@ -637,13 +642,15 @@ internal sealed partial class ODataQueryHandler(
                     f.Geometry,
                     layerSrid,
                     axisOrder);
-                var dict = ODataUtilityService.BuildFeaturePayload(new ODataUtilityService.ODataFeaturePayloadRequest
+                var payloadRequest = new ODataUtilityService.ODataFeaturePayloadRequest
                 {
                     LayerId = publicLayerId,
                     Feature = f,
                     Geometry = geometry,
-                    HiddenFields = hiddenFields
-                });
+                    HiddenFields = hiddenFields,
+                    PropertyTypes = propertyTypes
+                };
+                var dict = ODataUtilityService.BuildFeaturePayload(payloadRequest);
 
                 // Add expanded relations if available
                 if (expandedRelations != null && expandedRelations.TryGetValue(f.Id, out var relations))
@@ -654,7 +661,7 @@ internal sealed partial class ODataQueryHandler(
                     }
                 }
 
-                ODataComputeService.ApplyCompute(dict, computeExpressions);
+                ApplyComputeOverStoredValues(dict, payloadRequest, computeExpressions);
                 return dict;
             }).ToArray();
 
@@ -683,7 +690,7 @@ internal sealed partial class ODataQueryHandler(
                         deltaState ?? throw new InvalidOperationException("Delta state is required for delta paging."),
                         nextSkip,
                         pagination.Limit,
-                        useSkipToken,
+                        pageCursor.UseSkipToken,
                         deltaState.Filter,
                         deltaState.OrderBy)
                     : ODataUtilityService.GenerateNextLink(
@@ -695,7 +702,7 @@ internal sealed partial class ODataQueryHandler(
                         orderby,
                         count,
                         expand,
-                        useSkipToken,
+                        new ODataPageCursor { UseSkipToken = pageCursor.UseSkipToken, AfterObjectId = !isDeltaPaging && ODataKeysetPaging.AppliesToDefaultOrder(orderby) ? queryResult.Items[^1].Id : null },
                         compute,
                         format,
                         trackChangesRequested,
@@ -769,7 +776,7 @@ internal sealed partial class ODataQueryHandler(
         {
             throw;
         }
-        catch (ArgumentException ex)
+        catch (Exception ex) when (ODataUtilityService.IsInvalidQueryException(ex))
         {
             Log.InvalidFeaturesQuery(_logger, layerId, ex);
             var safeDetail = ExceptionMapper.Map(ex).Detail;
@@ -787,6 +794,33 @@ internal sealed partial class ODataQueryHandler(
         finally
         {
             DeferredDisposal.Dispose(featureActivity);
+        }
+    }
+
+    // $compute evaluates over the stored values, as the streaming writer does; the typed
+    // representation (decimal, ISO dates) is only for the wire.
+    internal static void ApplyComputeOverStoredValues(
+        Dictionary<string, object?> payload,
+        ODataUtilityService.ODataFeaturePayloadRequest payloadRequest,
+        ImmutableArray<ODataComputeExpression> computeExpressions)
+    {
+        if (computeExpressions.IsDefaultOrEmpty)
+        {
+            return;
+        }
+
+        var computeSource = ODataUtilityService.BuildFeaturePayload(new ODataUtilityService.ODataFeaturePayloadRequest
+        {
+            LayerId = payloadRequest.LayerId,
+            Feature = payloadRequest.Feature,
+            Geometry = payloadRequest.Geometry,
+            HiddenFields = payloadRequest.HiddenFields
+        });
+        ODataComputeService.ApplyCompute(computeSource, computeExpressions);
+        foreach (var expression in computeExpressions)
+        {
+            payload.Remove(ODataDynamicPropertyTypes.AnnotationName(expression.Alias));
+            payload[expression.Alias] = computeSource[expression.Alias];
         }
     }
 

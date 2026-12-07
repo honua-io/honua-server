@@ -85,7 +85,8 @@ internal sealed class RepositoryReplicaStore(IReplicaRepository repository) : IR
         LastSyncTime = state.LastSyncTime,
         LastSyncGeneration = state.LastSyncGeneration,
         UploadBaseGeneration = state.UploadBaseGeneration,
-        ScopeDefinition = state.ScopeDefinition
+        ScopeDefinition = state.ScopeDefinition,
+        StorageLayerIds = state.StorageLayerIds
     };
 
     private static ReplicaState ToState(ReplicaRecord record) => new(
@@ -100,6 +101,7 @@ internal sealed class RepositoryReplicaStore(IReplicaRepository repository) : IR
         LastSyncTime = record.LastSyncTime,
         LastSyncGeneration = record.LastSyncGeneration,
         UploadBaseGeneration = record.UploadBaseGeneration,
-        ScopeDefinition = record.ScopeDefinition
+        ScopeDefinition = record.ScopeDefinition,
+        StorageLayerIds = record.StorageLayerIds
     };
 }

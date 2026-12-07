@@ -17,7 +17,7 @@ using NSubstitute;
 namespace Honua.Server.Tests.Features.Infrastructure.Events;
 
 [Protocol(TestProtocols.TestQuality)]
-public sealed class FeatureChangeWebhookDispatcherTests
+public sealed partial class FeatureChangeWebhookDispatcherTests
 {
     private const string PublicIpLiteralWebhookUrl = "https://1.1.1.1/feature-change";
     private const string CursorName = FeatureChangeWebhookDispatcher.StreamName;
@@ -203,7 +203,7 @@ public sealed class FeatureChangeWebhookDispatcherTests
         logger.IsEnabled(Arg.Any<LogLevel>()).Returns(true);
         var stores = new DispatcherStores(new ListFeatureChangeEventStore(CreateEvent(1), CreateEvent(2), CreateEvent(3))) { Logger = logger };
         stores.Cursors.Seed(CursorName, 0);
-        using var handler = new StatusHandler(eventId => eventId == "evt-1" ? HttpStatusCode.MethodNotAllowed : HttpStatusCode.OK);
+        using var handler = new StatusHandler(eventId => eventId == "evt-1" ? HttpStatusCode.UnprocessableEntity : HttpStatusCode.OK);
         using var httpClient = new HttpClient(handler, disposeHandler: false);
         using var dispatcher = CreateDispatcher(stores, CreateHttpClientFactory(httpClient));
 
@@ -295,7 +295,10 @@ public sealed class FeatureChangeWebhookDispatcherTests
                 MaxAttempts = 1,
                 RequestTimeoutSeconds = 30
             }),
-            stores.Logger);
+            stores.Logger)
+        {
+            Notices = stores.Notices
+        };
 
     private static IHttpClientFactory CreateHttpClientFactory(HttpClient httpClient)
     {
@@ -395,6 +398,8 @@ public sealed class FeatureChangeWebhookDispatcherTests
         public InMemoryStreamCursorStore Cursors { get; } = new();
 
         public ILogger<FeatureChangeWebhookDispatcher> Logger { get; init; } = NullLogger<FeatureChangeWebhookDispatcher>.Instance;
+
+        public RecordingOpsNoticeSink Notices { get; } = new();
     }
 
     // LoggerMessage state formats to the rendered message.
