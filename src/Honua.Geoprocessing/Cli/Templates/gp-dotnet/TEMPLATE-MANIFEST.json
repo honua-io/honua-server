@@ -89,8 +89,8 @@
     },
     {
       "path": "tests/SummaryTool.Tests/packages.lock.json",
-      "sha256": "0e65776866a9fd46645ccc26541a908c1fd248d517016e58a944cd253e671005",
-      "sizeBytes": 20458
+      "sha256": "7f5f33e389fcd8db02be6b472e705b2b46db8e256b8756e8f6d1109e5ad98f5b",
+      "sizeBytes": 22147
     },
     {
       "path": "tests/SummaryTool.Tests/SummaryTool.Tests.csproj",
