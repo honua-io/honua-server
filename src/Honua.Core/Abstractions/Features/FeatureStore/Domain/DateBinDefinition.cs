@@ -7,6 +7,10 @@ namespace Honua.Core.Features.FeatureStore.Domain;
 
 public readonly record struct DateBinDefinition
 {
+    // The calendar units every date-bin provider truncates to, named in the singular.
+    public static readonly ImmutableArray<string> CalendarUnits =
+        ["year", "quarter", "month", "week", "day", "hour", "minute", "second"];
+
     public required string BinField { get; init; }
 
     public string? CalendarUnit { get; init; }

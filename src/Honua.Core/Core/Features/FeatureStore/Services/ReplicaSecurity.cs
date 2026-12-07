@@ -8,8 +8,11 @@ namespace Honua.Core.Features.FeatureStore.Services;
 public static class ReplicaSecurity
 {
     public static bool CanAccess(string? ownerId, string? principalId, bool isAdmin)
-        => isAdmin ||
-           ownerId is not null &&
+        => isAdmin || IsOwner(ownerId, principalId);
+
+    public static bool IsOwner(string? ownerId, string? principalId)
+        => !string.IsNullOrWhiteSpace(ownerId) &&
+           !string.IsNullOrWhiteSpace(principalId) &&
            string.Equals(ownerId, principalId, StringComparison.OrdinalIgnoreCase);
 
     public static (long[] InsertIds, long[] UpdateIds, long[] DeleteIds) FilterChangeIds(

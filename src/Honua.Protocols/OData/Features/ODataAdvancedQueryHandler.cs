@@ -105,7 +105,7 @@ internal sealed partial class ODataAdvancedQueryHandler(
             var safeDetail = ExceptionMapper.Map(ex).Detail;
             return ODataUtilityService.CreateODataError(context, "ResourceNotFound", safeDetail, 404);
         }
-        catch (Exception ex) when (ex is ArgumentException or Honua.Core.Exceptions.ValidationException)
+        catch (Exception ex) when (ODataUtilityService.IsInvalidQueryException(ex))
         {
             HonuaTelemetry.RecordException(activity, ex);
             Log.InvalidApplyExpression(_logger, layerId, ex);
@@ -260,7 +260,7 @@ internal sealed partial class ODataAdvancedQueryHandler(
             var safeDetail = ExceptionMapper.Map(ex).Detail;
             return ODataUtilityService.CreateODataError(context, "ResourceNotFound", safeDetail, 404);
         }
-        catch (Exception ex) when (ex is ArgumentException or Honua.Core.Exceptions.ValidationException)
+        catch (Exception ex) when (ODataUtilityService.IsInvalidQueryException(ex))
         {
             HonuaTelemetry.RecordException(activity, ex);
             Log.SearchFailed(_logger, layerId, ex);

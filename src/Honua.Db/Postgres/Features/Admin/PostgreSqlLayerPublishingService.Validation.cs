@@ -584,7 +584,8 @@ internal sealed partial class PostgreSqlLayerPublishingService
         checks[mixedIndex] = rows > 0
             ? Warning(
                 "mixed-geometry",
-                $"Publishing only the {family} rows ({rows.ToString(CultureInfo.InvariantCulture)}). Other geometry types remain in the source table.",
+                $"Publishing only the {family} rows ({rows.ToString(CultureInfo.InvariantCulture)}). Other geometry types remain in the source table." +
+                (value.NullGeometryCount > 0 ? " Rows without geometry publish in every per-type layer." : string.Empty),
                 "1",
                 value.DistinctGeometryTypeCount.ToString(CultureInfo.InvariantCulture))
             : Error("mixed-geometry", $"Source table has no {family} geometries to publish.", family, "0");

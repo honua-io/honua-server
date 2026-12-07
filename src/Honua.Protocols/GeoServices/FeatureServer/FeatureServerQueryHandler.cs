@@ -2,7 +2,6 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Immutable;
-using System.Data.Common;
 using System.Diagnostics;
 using System.Globalization;
 using System.Text;
@@ -358,17 +357,11 @@ internal sealed partial class FeatureServerQueryHandler(
             HonuaTelemetry.RecordException(featureActivity, ex);
             return (null, StandardErrorHelpers.CreateBadRequest(context, ErrorMessages.Validation.InvalidParameter));
         }
-        catch (DbException ex) when (IsClientDataException(ex))
+        catch (Exception ex) when (ExceptionMapper.IsDataException(ex))
         {
-            // Eval-time SQL data exceptions (e.g. division-by-zero or numeric
-            // overflow in a `where` arithmetic expression, a bad CAST) are caused
-            // by malformed client input, not a server fault. They surface only at
-            // execution time, after up-front validation, so map their data-exception
-            // SQL states to a structured 400 instead of letting them fall through to
-            // the generic 500 path. Provider-agnostic via DbException.SqlState.
             FeatureServerLog.QueryFailed(_logger, serviceId, layerId, ex.Message, ex);
             HonuaTelemetry.RecordException(featureActivity, ex);
-            return (null, StandardErrorHelpers.CreateBadRequest(context, ErrorMessages.Validation.InvalidParameter));
+            return (null, StandardErrorHelpers.CreateFromException(context, ex));
         }
         // Intentionally generic: this is the top-level request handler boundary; any
         // unanticipated failure must map to a generic 500 rather than crash the request.
@@ -742,6 +735,12 @@ internal sealed partial class FeatureServerQueryHandler(
                 var statisticsResponse = BuildStatisticsResponse(
                     queryLayer.Resource, statisticsDefs, groupByFields, boundedStatisticsRows, statisticsExceeded);
                 HonuaTelemetry.SetSuccess(featureActivity, statisticsResponse.Features!.Length);
+                if (string.Equals(format, "pbf", StringComparison.OrdinalIgnoreCase))
+                {
+                    var (statisticsPayload, statisticsContentType) = PbfQueryFormatter.FormatStatisticsAsPbf(statisticsResponse);
+                    return await CreateCachedBytesResultAsync(statisticsPayload, statisticsContentType);
+                }
+
                 return await CreateCachedResultAsync(statisticsResponse, FeatureServerJsonContext.Default.QueryResponse, "application/json");
             }
 
@@ -1318,12 +1317,8 @@ internal sealed partial class FeatureServerQueryHandler(
 
             return StandardErrorHelpers.CreateBadRequest(context, ErrorMessages.Validation.InvalidParameter);
         }
-        catch (DbException ex) when (IsClientDataException(ex))
+        catch (Exception ex) when (ExceptionMapper.IsDataException(ex))
         {
-            // Eval-time SQL data exceptions (division/mod-by-zero, numeric overflow,
-            // invalid LOG/POWER/SQRT argument, bad CAST) raised by client `where`
-            // arithmetic are malformed-input errors surfacing only at execution time.
-            // Map their SQLSTATE class-22 codes to a structured 400 rather than 500.
             FeatureServerLog.QueryFailed(_logger, serviceId, layerId, ex.Message, ex);
             HonuaTelemetry.RecordException(featureActivity, ex);
 
@@ -1332,7 +1327,7 @@ internal sealed partial class FeatureServerQueryHandler(
                 return _streamingResult;
             }
 
-            return StandardErrorHelpers.CreateBadRequest(context, ErrorMessages.Validation.InvalidParameter);
+            return StandardErrorHelpers.CreateFromException(context, ex);
         }
         catch (ParquetRuntimeUnavailableException ex)
         {
@@ -3026,6 +3021,25 @@ internal sealed partial class FeatureServerQueryHandler(
     // aggregate must already be declared in outStatistics. Count and the numeric
     // aggregates compare a number. Min/max compare a literal of the statistic
     // field's type, so a string or date is not sent to the provider as a double.
+    // count(*) counts rows, so it maps to the object-id field as the row-count statistic does.
+    private static (string Field, string? Error) ResolveHavingField(
+        string field,
+        StatisticType statisticType,
+        MetadataV2Object resource)
+    {
+        if (field == "*")
+        {
+            return statisticType == StatisticType.Count
+                ? (StatisticsObjectIdField(resource), null)
+                : (field, "having may use * only with count.");
+        }
+
+        return resource.VisibleSchemaFields().Any(candidate => string.Equals(candidate.Name, field, StringComparison.OrdinalIgnoreCase))
+            || string.Equals(field, AggregatableObjectIdField(resource), StringComparison.OrdinalIgnoreCase)
+            ? (field, null)
+            : (field, $"Field '{field}' referenced in having does not exist on the layer.");
+    }
+
     internal static bool TryParseHavingConditions(
         string having,
         ImmutableArray<StatisticDefinition> statistics,
@@ -3066,11 +3080,10 @@ internal sealed partial class FeatureServerQueryHandler(
                 return false;
             }
 
-            var field = match.Groups["field"].Value;
-            if (!fieldTypes.ContainsKey(field) &&
-                !string.Equals(field, AggregatableObjectIdField(resource), StringComparison.OrdinalIgnoreCase))
+            var (field, fieldError) = ResolveHavingField(match.Groups["field"].Value, statisticType, resource);
+            if (fieldError is not null)
             {
-                error = $"Field '{field}' referenced in having does not exist on the layer.";
+                error = fieldError;
                 return false;
             }
 
@@ -3398,21 +3411,6 @@ internal sealed partial class FeatureServerQueryHandler(
         return false;
     }
 
-    // A SQL "data exception" (SQLSTATE class 22) is raised by the database when a
-    // value in the executed statement is malformed or out of range — division/mod by
-    // zero (22012/22020), numeric overflow (22003), invalid argument to LOG/POWER/SQRT
-    // (2201E/2201F/2201G), bad text-to-number CAST (22P02), etc. For a read query these
-    // are always driven by client `where`/arithmetic input, so they are client errors
-    // (400), not server faults (500). DbException.SqlState is provider-agnostic, so this
-    // adapter stays free of any concrete provider dependency.
-    private static bool IsClientDataException(DbException exception)
-    {
-        var sqlState = exception.SqlState;
-        return !string.IsNullOrEmpty(sqlState)
-            && sqlState.Length >= 2
-            && sqlState.StartsWith("22", StringComparison.Ordinal);
-    }
-
     private static bool IsClientSafeInvalidOperation(InvalidOperationException exception)
     {
         if (string.IsNullOrWhiteSpace(exception.Message))
@@ -3681,11 +3679,11 @@ internal sealed partial class FeatureServerQueryHandler(
             && char.IsWhiteSpace(text[index + 3]);
     }
 
-    // Matches one 'AGG(field) <op> value' term. The value is a number, a quoted
+    // Matches one 'AGG(field) <op> value' term; the field may be * for a row count. The value is a number, a quoted
     // string, or a date/time literal. It is validated against the statistic type
     // and bound as a parameter; none of the token is concatenated into SQL.
     [GeneratedRegex(
-        @"^(?<agg>count|sum|min|max|avg|stddev|var)\s*\(\s*(?<field>(?:[\p{L}_]|[\uD800-\uDBFF][\uDC00-\uDFFF])(?:[\p{L}\p{Mn}\p{Mc}\p{Nd}_]|[\uD800-\uDBFF][\uDC00-\uDFFF])*)\s*\)\s*(?<op>!=|<>|<=|>=|=|<|>)\s*(?<value>-?\d+(?:\.\d+)?|'(?:''|[^'])*'|(?:timestamp|date|time)\s+'(?:''|[^'])*')$",
+        @"^(?<agg>count|sum|min|max|avg|stddev|var)\s*\(\s*(?<field>\*|(?:[\p{L}_]|[\uD800-\uDBFF][\uDC00-\uDFFF])(?:[\p{L}\p{Mn}\p{Mc}\p{Nd}_]|[\uD800-\uDBFF][\uDC00-\uDFFF])*)\s*\)\s*(?<op>!=|<>|<=|>=|=|<|>)\s*(?<value>-?\d+(?:\.\d+)?|'(?:''|[^'])*'|(?:timestamp|date|time)\s+'(?:''|[^'])*')$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex HavingTermRegex();
 

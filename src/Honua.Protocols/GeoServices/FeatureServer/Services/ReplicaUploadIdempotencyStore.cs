@@ -22,9 +22,12 @@ internal sealed class ReplicaUploadRecord
     [JsonPropertyName("fingerprint")]
     public string Fingerprint { get; set; } = string.Empty;
 
-    // A partial failure is replayed as that failure, so a retry does not apply the already-committed rows again.
+    // A layer that committed some rows and rejected others is replayed as that failure, so a retry does not apply the committed rows again.
     [JsonPropertyName("failed")]
     public bool Failed { get; set; }
+
+    [JsonPropertyName("failureDetails")]
+    public string[]? FailureDetails { get; set; }
 
     [JsonPropertyName("appliedAdds")]
     public int AppliedAdds { get; set; }

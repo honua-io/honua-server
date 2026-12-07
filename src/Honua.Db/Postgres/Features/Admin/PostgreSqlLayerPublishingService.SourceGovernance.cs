@@ -19,30 +19,68 @@ internal sealed partial class PostgreSqlLayerPublishingService
         }
 
         var (graph, _) = await LoadCurrentOrEmptyGraphAsync(cancellationToken).ConfigureAwait(false);
-        var metadataByLayerId = IndexSourceGovernanceByStorageLayer(graph, serviceName, storageScope);
-        var indexByLayerId = IndexServiceLayerIndicesByStorageLayer(graph, serviceName, storageScope);
-        return layers
-            .Select(layer =>
-            {
-                var serviceLayerIndex = indexByLayerId.TryGetValue(layer.StorageLayerId, out var idx) ? idx : layer.ServiceLayerIndex;
-                return metadataByLayerId.TryGetValue(layer.StorageLayerId, out var metadata)
-                    ? HydrateSourceGovernance(layer, metadata, serviceLayerIndex)
-                    : layer;
-            })
-            .ToArray();
+        var index = ServiceGovernanceIndex.Build(graph, serviceName, storageScope);
+        return layers.Select(index.Hydrate).ToArray();
     }
 
     internal static PublishedLayerSummary HydrateSourceGovernance(
         PublishedLayerSummary layer,
         MetadataV2Graph graph,
         string serviceName, LayerStorageScope? storageScope = null)
+        => ServiceGovernanceIndex.Build(graph, serviceName, storageScope).Hydrate(layer);
+
+    private sealed record ServiceGovernanceIndex(
+        IReadOnlyDictionary<int, MetadataV2ObjectMetadata> MetadataByLayerId,
+        Dictionary<int, int?> LayerIndexByLayerId,
+        Dictionary<int, bool> EnabledByLayerId)
     {
-        var metadataByLayerId = IndexSourceGovernanceByStorageLayer(graph, serviceName, storageScope);
-        var indexByLayerId = IndexServiceLayerIndicesByStorageLayer(graph, serviceName, storageScope);
-        var serviceLayerIndex = indexByLayerId.TryGetValue(layer.StorageLayerId, out var idx) ? idx : layer.ServiceLayerIndex;
-        return metadataByLayerId.TryGetValue(layer.StorageLayerId, out var metadata)
-            ? HydrateSourceGovernance(layer, metadata, serviceLayerIndex)
-            : layer;
+        public static ServiceGovernanceIndex Build(MetadataV2Graph graph, string serviceName, LayerStorageScope? storageScope)
+            => new(
+                IndexSourceGovernanceByStorageLayer(graph, serviceName, storageScope),
+                IndexServiceLayerIndicesByStorageLayer(graph, serviceName, storageScope),
+                IndexServicePublicationEnabledByStorageLayer(graph, serviceName, storageScope));
+
+        public PublishedLayerSummary Hydrate(PublishedLayerSummary layer)
+        {
+            var serviceLayerIndex = LayerIndexByLayerId.TryGetValue(layer.StorageLayerId, out var idx) ? idx : layer.ServiceLayerIndex;
+            var hydrated = MetadataByLayerId.TryGetValue(layer.StorageLayerId, out var metadata)
+                ? HydrateSourceGovernance(layer, metadata, serviceLayerIndex)
+                : layer;
+            return EnabledByLayerId.TryGetValue(layer.StorageLayerId, out var enabled) && enabled != hydrated.Enabled
+                ? CloneWithEnabled(hydrated, enabled)
+                : hydrated;
+        }
+    }
+
+    // Enablement is per service: the storage-wide flag stays on while another service publishes the layer.
+    private static Dictionary<int, bool> IndexServicePublicationEnabledByStorageLayer(
+        MetadataV2Graph graph,
+        string serviceName,
+        LayerStorageScope? storageScope)
+    {
+        var service = ResolveUniquePublishedFeatureService(graph, serviceName, layerId: null);
+        if (service is null)
+        {
+            return new Dictionary<int, bool>();
+        }
+
+        var snapshot = new MetadataV2GraphSnapshot(graph, "\"service-layer-enabled\"", DateTimeOffset.UtcNow);
+        var result = new Dictionary<int, bool>();
+        foreach (var publication in graph.Publications.Where(publication =>
+                     string.Equals(publication.ServiceId, service.Metadata.Id, StringComparison.Ordinal) &&
+                     publication.PublicationType == MetadataV2LayerType.EsriFeatureLayer))
+        {
+            var binding = snapshot.ResolveStorageBinding(publication);
+            if (binding?.StorageLayerId is not { } layerId || !BindingMatchesStorageScope(binding, storageScope))
+            {
+                continue;
+            }
+
+            var publicationEnabled = publication.Status.Lifecycle is MetadataV2LifecycleStatus.Active or MetadataV2LifecycleStatus.Deprecated;
+            result[layerId] = publicationEnabled || result.GetValueOrDefault(layerId);
+        }
+
+        return result;
     }
 
     private static Dictionary<int, int?> IndexServiceLayerIndicesByStorageLayer(
@@ -146,6 +184,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
             FieldCount = layer.FieldCount,
             Enabled = layer.Enabled,
             ServiceName = layer.ServiceName,
+            Extent = layer.Extent,
             License = metadata.License,
             Attribution = metadata.Attribution,
             Publisher = metadata.Publisher,

@@ -39,12 +39,14 @@ internal sealed partial class ODataStreamingQueryHandler
         public bool IncludeContext { get; init; }
         public ImmutableArray<ODataComputeExpression> ComputeExpressions { get; init; }
         public required IGeometryService GeometryService { get; init; }
+        public required ODataDynamicPropertyTypes PropertyTypes { get; init; }
     }
 
     private readonly record struct StreamedPageSummary
     {
         public int StreamedCount { get; init; }
         public bool HasMoreResults { get; init; }
+        public long? LastObjectId { get; init; }
     }
 
     private static async Task StreamODataFeaturesAsync(
@@ -101,19 +103,10 @@ internal sealed partial class ODataStreamingQueryHandler
         CancellationToken cancellationToken)
     {
         var (features, request) = input;
-        var writeContext = new ODataFeatureWriteContext
-        {
-            LayerId = request.LayerId,
-            LayerSrid = request.LayerSrid,
-            AxisOrder = request.AxisOrder,
-            Select = request.SelectedFields,
-            HiddenFields = request.HiddenFields,
-            ComputeExpressions = request.ComputeExpressions,
-            GeometryService = request.GeometryService,
-            CancellationToken = cancellationToken
-        };
+        var writeContext = CreateFeatureWriteContext(request, cancellationToken);
         var streamedCount = 0;
         var hasMoreResults = false;
+        long? lastObjectId = null;
         var featuresSinceFlush = 0;
         await foreach (var feature in features.WithCancellation(cancellationToken))
         {
@@ -124,6 +117,7 @@ internal sealed partial class ODataStreamingQueryHandler
             }
 
             WriteODataFeature(writer, feature, writeContext);
+            lastObjectId = feature.Id;
             streamedCount++;
             if (++featuresSinceFlush >= FlushInterval)
             {
@@ -133,7 +127,12 @@ internal sealed partial class ODataStreamingQueryHandler
             }
         }
 
-        return new StreamedPageSummary { StreamedCount = streamedCount, HasMoreResults = hasMoreResults };
+        return new StreamedPageSummary
+        {
+            StreamedCount = streamedCount,
+            HasMoreResults = hasMoreResults,
+            LastObjectId = lastObjectId
+        };
     }
 
     private static void WriteStreamedContinuationLink(
@@ -152,7 +151,7 @@ internal sealed partial class ODataStreamingQueryHandler
 
         if (shouldPaginate)
         {
-            writer.WriteString("@odata.nextLink", BuildNextLink(request, continuationTop));
+            writer.WriteString("@odata.nextLink", BuildNextLink(request, continuationTop, page));
             return;
         }
 
@@ -171,8 +170,26 @@ internal sealed partial class ODataStreamingQueryHandler
         }
     }
 
-    private static string BuildNextLink(ODataFeatureStreamRequest request, int? continuationTop)
+    private static ODataFeatureWriteContext CreateFeatureWriteContext(
+        ODataFeatureStreamRequest request,
+        CancellationToken cancellationToken) => new()
+        {
+            LayerId = request.LayerId,
+            LayerSrid = request.LayerSrid,
+            AxisOrder = request.AxisOrder,
+            Select = request.SelectedFields,
+            HiddenFields = request.HiddenFields,
+            ComputeExpressions = request.ComputeExpressions,
+            GeometryService = request.GeometryService,
+            PropertyTypes = request.PropertyTypes,
+            CancellationToken = cancellationToken
+        };
+
+    private static string BuildNextLink(ODataFeatureStreamRequest request, int? continuationTop, StreamedPageSummary page)
     {
+        var keysetAfterObjectId = !request.TrackChangesRequested && ODataKeysetPaging.AppliesToDefaultOrder(request.OrderBy)
+            ? page.LastObjectId
+            : null;
         var nextSkip = ODataUtilityService.CalculateNextSkip(request.Pagination.Offset, request.Pagination.Limit);
         return !string.IsNullOrWhiteSpace(request.DeltaToken)
             ? ODataUtilityService.GenerateDeltaNextLink(
@@ -192,7 +209,7 @@ internal sealed partial class ODataStreamingQueryHandler
                 request.OrderBy,
                 request.Count,
                 request.Expand,
-                request.UseSkipToken,
+                new ODataPageCursor { UseSkipToken = request.UseSkipToken, AfterObjectId = keysetAfterObjectId },
                 request.Compute,
                 request.Format,
                 request.TrackChangesRequested,

@@ -23,8 +23,23 @@ internal sealed partial class PostgresRasterStore
         public required long[] RasterIds { get; init; }
         public required RasterMergeStrategy MergeStrategy { get; init; }
         public RasterIdentifyRendering? Rendering { get; init; }
-        public string SourceRasterExpression { get; init; } = "raster";
+
+        // Built over mosaic_source.pixels and the rd row of each source raster.
+        public string SourceRasterExpression { get; init; } = MosaicSourcePixels;
+
+        // The blocks each source reads; every native block when unset.
+        public string? SourcePixels { get; init; }
     }
+
+    private readonly record struct MosaicSourceRequest(
+        string SourceRasterExpression,
+        string Pixels,
+        RasterMosaicOrdering Ordering)
+    {
+        public RasterMosaicAttributeSort? AttributeSort { get; init; }
+    }
+
+    private const string MosaicSourcePixels = "mosaic_source.pixels";
 
     private readonly record struct RasterInfoOrdinals
     {
@@ -124,12 +139,12 @@ internal sealed partial class PostgresRasterStore
                 cancellationToken).ConfigureAwait(false)
             : "merged.rast";
 
-        var rastCte = FormatRenderedMosaicCteSql(request.SourceRasterExpression, mergedExpr, renderedMergedExpr);
+        var rastCte = FormatRenderedMosaicCteSql(request, mergedExpr, renderedMergedExpr);
         return (rastCte, renderExtraParams);
     }
 
     private string FormatRenderedMosaicCteSql(
-        string sourceRasterExpression,
+        RenderedMosaicCteRequest request,
         string mergedExpr,
         string renderedMergedExpr)
         => $"""
@@ -137,12 +152,13 @@ internal sealed partial class PostgresRasterStore
                 SELECT unnest(@rasterIds) AS raster_id
             ),
             source AS (
-                SELECT {sourceRasterExpression} AS rast,
-                       id,
-                       created_at,
-                       COALESCE(acquisition_date, created_at) AS effective_acquisition
-                FROM {_rasterDataTable}
-                WHERE layer_id = @layerId AND id IN (SELECT raster_id FROM requested)
+                SELECT {request.SourceRasterExpression} AS rast,
+                       rd.id,
+                       rd.created_at,
+                       COALESCE(rd.acquisition_date, rd.created_at) AS effective_acquisition
+                FROM {_rasterDataTable} rd,
+                     LATERAL (SELECT {request.SourcePixels ?? _blocks.All("rd")} AS pixels) AS mosaic_source
+                WHERE rd.layer_id = @layerId AND rd.id IN (SELECT raster_id FROM requested)
             ),
             merged AS (
                 SELECT {mergedExpr} AS rast

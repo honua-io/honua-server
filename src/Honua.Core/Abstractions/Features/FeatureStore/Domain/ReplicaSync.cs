@@ -61,6 +61,8 @@ public readonly record struct ReplicaLayerApplyResult(
 {
     [JsonIgnore]
     public ImmutableArray<ImmutableArray<FeatureOperationEvidence>> OperationEvidence { get; init; }
+
+    public ImmutableArray<string> FailureDetails { get; init; }
 }
 
 public readonly record struct ReplicaSyncUploadReport(

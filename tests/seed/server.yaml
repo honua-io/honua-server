@@ -1534,7 +1534,7 @@ sql:
           entry_hash       CHAR(64),
           CONSTRAINT chk_audit_log_event_type CHECK (event_type IN (
               'Authentication','Authorization','AdminAction',
-              'ConfigChange','DataExport','DataDelete')),
+              'ConfigChange','DataExport','DataDelete','DataCreate','DataUpdate')),
           CONSTRAINT chk_audit_log_actor_type CHECK (actor_type IN (
               'Anonymous','UserId','ApiKey','System')),
           CONSTRAINT chk_audit_log_outcome CHECK (outcome IN (
@@ -1840,6 +1840,8 @@ sql:
   - "ALTER TABLE honua.replicas ADD COLUMN IF NOT EXISTS upload_base_generation BIGINT NOT NULL DEFAULT 0;"
   # Replica data scope from migration 118_AddReplicaScopeDefinition.sql (#4018).
   - "ALTER TABLE honua.replicas ADD COLUMN IF NOT EXISTS scope_definition JSONB NULL;"
+  # Storage layer behind each replica layer index (migration 258_AddReplicaStorageLayerIds.sql).
+  - "ALTER TABLE honua.replicas ADD COLUMN IF NOT EXISTS storage_layer_ids INTEGER[];"
   - |
       CREATE TABLE IF NOT EXISTS honua.feature_changes (
           change_id BIGSERIAL PRIMARY KEY,
@@ -2331,6 +2333,8 @@ sql:
           id                   BIGSERIAL   NOT NULL PRIMARY KEY,
           submission_id        UUID        NOT NULL REFERENCES honua.form_submissions(submission_id) ON DELETE CASCADE,
           field_id             TEXT,
+          repeat_field_id      TEXT,
+          repeat_row_id        TEXT,
           client_attachment_id TEXT,
           filename             TEXT,
           content_type         TEXT,
@@ -2344,6 +2348,7 @@ sql:
           created_at           TIMESTAMPTZ NOT NULL DEFAULT now()
       );
   - "CREATE INDEX IF NOT EXISTS idx_form_submission_attachments_submission ON honua.form_submission_attachments(submission_id);"
+  - "CREATE INDEX IF NOT EXISTS idx_form_submission_attachments_repeat_row ON honua.form_submission_attachments(submission_id, repeat_field_id, repeat_row_id) WHERE repeat_field_id IS NOT NULL AND repeat_row_id IS NOT NULL;"
   - |
       CREATE TABLE IF NOT EXISTS honua.field_submission_reviews (
           submission_id  UUID        NOT NULL PRIMARY KEY REFERENCES honua.form_submissions(submission_id) ON DELETE CASCADE,

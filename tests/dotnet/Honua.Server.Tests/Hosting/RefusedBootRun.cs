@@ -48,6 +48,7 @@ internal sealed record RefusedBootRun(bool Exited, int ExitCode, string Output)
         start.Environment["ASPNETCORE_ENVIRONMENT"] = "Production";
         start.Environment["DOTNET_ENVIRONMENT"] = "Production";
         start.Environment["ASPNETCORE_URLS"] = "http://127.0.0.1:0";
+        UseLastingLocalStorage(start);
         foreach (var (key, value) in environment)
         {
             start.Environment[key] = value;
@@ -55,6 +56,11 @@ internal sealed record RefusedBootRun(bool Exited, int ExitCode, string Output)
 
         return start;
     }
+
+    // CI points local storage at the runner's temporary directory, which Production refuses before the
+    // refusal under test can surface; the test payload directory is a lasting path.
+    public static void UseLastingLocalStorage(ProcessStartInfo start)
+        => start.Environment["FileStorage__LocalStorage__BasePath"] = Path.Join(AppContext.BaseDirectory, "honua-storage");
 
     public static void ConfigureManagedKeys(ProcessStartInfo start)
     {

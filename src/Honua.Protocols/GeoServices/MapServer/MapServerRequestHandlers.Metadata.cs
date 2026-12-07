@@ -697,24 +697,25 @@ internal static partial class MapServerEndpoints
         };
     }
 
-    private static double? ResolveServiceMinScale(IReadOnlyList<MapServerMetadataLayerDescriptor> layers)
-    {
-        var scales = layers
-            .Select(static layer => layer.Resource.Display?.MinScale)
-            .Where(static scale => scale is > 0)
-            .Select(static scale => scale!.Value)
-            .ToArray();
-        return scales.Length > 0 ? scales.Max() : null;
-    }
+    // A service draws while any drawable Layer draws, so one unlimited Layer leaves that side unlimited.
+    internal static double? ResolveServiceMinScale(IReadOnlyList<MapServerMetadataLayerDescriptor> layers)
+        => ResolveServiceScaleLimit(layers, static display => display?.MinScale, static scales => scales.Max());
 
-    private static double? ResolveServiceMaxScale(IReadOnlyList<MapServerMetadataLayerDescriptor> layers)
+    internal static double? ResolveServiceMaxScale(IReadOnlyList<MapServerMetadataLayerDescriptor> layers)
+        => ResolveServiceScaleLimit(layers, static display => display?.MaxScale, static scales => scales.Min());
+
+    private static double? ResolveServiceScaleLimit(
+        IReadOnlyList<MapServerMetadataLayerDescriptor> layers,
+        Func<MetadataV2ObjectDisplay?, double?> layerScale,
+        Func<double[], double> widest)
     {
         var scales = layers
-            .Select(static layer => layer.Resource.Display?.MaxScale)
-            .Where(static scale => scale is > 0)
-            .Select(static scale => scale!.Value)
+            .Where(static layer => HasMapServerGeometry(layer.Resource))
+            .Select(layer => layerScale(layer.Resource.Display))
             .ToArray();
-        return scales.Length > 0 ? scales.Min() : null;
+        return scales.Length == 0 || scales.Any(static scale => scale is not > 0)
+            ? null
+            : widest(scales.Select(static scale => scale!.Value).ToArray());
     }
 
     private static MetadataV2SpatialReference ResolveLayerSpatialReference(MetadataV2Object resource)

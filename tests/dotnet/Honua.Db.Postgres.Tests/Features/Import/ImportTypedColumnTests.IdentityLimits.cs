@@ -76,10 +76,10 @@ public sealed partial class ImportTypedColumnTests
     [Operation(Operations.Import)]
     public async Task ImportFileAsync_AppendIdentityToFullTable_ReportsJsonPreservationWithoutClaimingColumn()
     {
-        var headers = string.Join(",", Enumerable.Range(0, 128).Select(index => $"optional_{index}"));
-        var values = string.Join(",", Enumerable.Repeat("1", 128));
+        var headers = string.Join(",", Enumerable.Range(0, 255).Select(index => $"optional_{index}"));
+        var values = string.Join(",", Enumerable.Repeat("1", 255));
         var imported = await ImportAsync("csv_full_identity", "full.csv", Encoding.UTF8.GetBytes($"{headers},lon,lat\n{values},-157,21"));
-        imported.Result.TypedColumns.Should().HaveCount(128);
+        imported.Result.TypedColumns.Should().HaveCount(255);
         var provider = new TestConnectionProvider(fixture.DataSource, imported.Schema);
         var service = new StreamingFileImportService(provider,
             new CrsDetectionService(provider, NullLogger<CrsDetectionService>.Instance),

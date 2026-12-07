@@ -5,7 +5,6 @@ using System.Net;
 using System.Net.Http.Json;
 using FluentAssertions;
 using Honua.Core.Features.Assets;
-using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 
@@ -24,9 +23,7 @@ public sealed partial class AssetProfileEndpointsTests : IAsyncLifetime
     public async Task InitializeAsync()
     {
         await _fixture.InitializeAsync();
-        _fixture.UpdateV2ResourceSchemaField(WebAppFixture.TestLayerId, new MetadataV2Field { Name = "sign_id", Type = MetadataV2FieldType.String });
-        _fixture.UpdateV2ResourceSchemaField(WebAppFixture.TestLayerId, new MetadataV2Field { Name = "condition_score", Type = MetadataV2FieldType.Integer, Nullable = true });
-        _fixture.UpdateV2ResourceSchemaField(WebAppFixture.TestLayerId, new MetadataV2Field { Name = "inspected_on", Type = MetadataV2FieldType.DateTime, Nullable = true });
+        ConfigureAssetFields(_fixture);
         await AssetTestData.ResetAsync(_fixture);
         await RestoreAssetIdsAsync();
     }

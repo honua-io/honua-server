@@ -210,9 +210,8 @@ internal sealed partial class FeatureQueryBuilder
             var groupByFields = bufferQuery.GroupByFields;
             var hasGroupBy = groupByFields.HasValue && !groupByFields.Value.IsDefaultOrEmpty;
 
-            var geometryOperand = _geometryProcessor.GetGeometryOperand(
-                geometryStorageType, DatabaseSchema.GeometryColumn, query.SpatialReferenceSrid);
-            var geographic = IsGeographicLayer(query.SpatialReferenceSrid);
+            var geometryOperand = GetGroundFrameOperand(geometryStorageType, query.SpatialReferenceSrid);
+            var geographic = IsGroundFrameLayer(query.SpatialReferenceSrid);
             var adaptiveGround = geographic
                 && !TryUseFixedGroundPlane(query, query.SpatialReferenceSrid!.Value, out _, out _);
             var metersGeometry = geographic
@@ -530,7 +529,7 @@ internal sealed partial class FeatureQueryBuilder
 
     private static string ScaleMetersToProjectedUnits(string metersParam, int? sourceSrid)
     {
-        if (sourceSrid is int srid && srid != 3857 && !IsGeographicLayer(srid))
+        if (sourceSrid is int srid && !IsGroundFrameLayer(srid))
         {
             return $"({metersParam} / {PostgresCrsUnitSql.MetersPerProjectedUnit(srid)})";
         }
@@ -540,6 +539,18 @@ internal sealed partial class FeatureQueryBuilder
 
     private static bool IsGeographicLayer(int? srid)
         => srid is int value && GeographicSridClassifier.IsGeographicSrid(value);
+
+    // Web Mercator metres stretch by sec(latitude), so its layers are measured in the same ground frame as geographic ones.
+    private static bool IsGroundFrameLayer(int? srid)
+        => IsGeographicLayer(srid) || (srid is int value && SpatialReferenceExtensions.IsWebMercatorSrid(value));
+
+    private string GetGroundFrameOperand(CoreGeometryStorageType geometryStorageType, int? sourceSrid)
+    {
+        var operand = _geometryProcessor.GetGeometryOperand(geometryStorageType, DatabaseSchema.GeometryColumn, sourceSrid);
+        return sourceSrid is int srid && SpatialReferenceExtensions.IsWebMercatorSrid(srid)
+            ? $"ST_Transform({operand}, 4326)"
+            : operand;
+    }
 
     private static void AppendClusterSourceColumns(
         StringBuilder sql,
@@ -614,9 +625,7 @@ internal sealed partial class FeatureQueryBuilder
             return false;
         }
 
-        if (filter.Srid is int filterSrid
-            && filterSrid != sourceSrid
-            && !GeographicSridClassifier.IsGeographicSrid(filterSrid))
+        if (!GeographicSridClassifier.IsGeographicSrid(filter.Srid ?? sourceSrid))
         {
             return false;
         }

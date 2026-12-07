@@ -782,6 +782,7 @@ internal sealed partial class TileOperationExecutionCore
             ? HiddenFieldMask(tileSources[layerId].Resource ?? resource)
             : new FeatureQuery { EnforcedMaskedFields = inputs.MaskedFields, EnforcedSqlFilter = inputs.Filter };
         var tileLimits = inputs?.Limits ?? _tileLimits;
+        var deepestZoom = tileCoordinates.Max(coordinate => coordinate.Z);
 
         var writer = new PMTilesWriter(tileCompression: tileCompression);
         foreach (var coordinate in tileCoordinates)
@@ -796,8 +797,13 @@ internal sealed partial class TileOperationExecutionCore
                     coordinate.Z,
                     tileQuery,
                     _tileOptions,
-                    tileLimits,
+                    coordinate.Z < deepestZoom && inputs?.OverviewLimits is { } overviewLimits ? overviewLimits : tileLimits,
                     cancellationToken: cancellationToken).ConfigureAwait(false);
+
+                if (tileData is { Length: > 0 } && inputs?.TextProperty is { } textProperty)
+                {
+                    tileData = MvtTextProperty.Rewrite(tileData, textProperty);
+                }
 
                 if (tileData is { Length: > 0 })
                 {
@@ -863,6 +869,10 @@ internal sealed partial class TileOperationExecutionCore
         var coverage = BuildTileCoverage(writtenCoordinates);
         var layerName = resource?.Metadata.Title ?? resource?.Metadata.Name ?? $"Layer {layerId}";
         var vectorFields = BuildVectorFields(resource);
+        if (inputs?.TextProperty is { } textField && vectorFields.TryGetValue(textField, out var declaredType) && declaredType is "integer" or "number")
+        {
+            vectorFields[textField] = "string";
+        }
 
         var metadata = new PMTilesArchiveMetadata
         {
@@ -1266,6 +1276,10 @@ internal sealed partial class TileOperationExecutionCore
         TileLimits Limits)
     {
         public SqlFragment? Filter { get; init; }
+
+        public string? TextProperty { get; init; }
+
+        public TileLimits? OverviewLimits { get; init; }
     }
 
     private sealed record PMTilesBuildResult

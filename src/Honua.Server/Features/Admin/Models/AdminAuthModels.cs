@@ -10,6 +10,12 @@ public sealed class AdminAuthConfigResponse
     public List<AdminAuthProviderInfo> Providers { get; set; } = [];
 
     public AdminAuthClientCertificateInfo? ClientCertificates { get; set; }
+
+    // Whether a built-in administrator password sign-in from this caller can succeed; says nothing else about the credential.
+    public bool BuiltinCredentialUsable { get; set; }
+
+    // "loopbackOnly" or "notConfigured" when the built-in credential is not usable; otherwise null.
+    public string? BuiltinCredentialUnavailableReason { get; set; }
 }
 
 public sealed class AdminAuthProviderInfo

@@ -72,10 +72,21 @@ public sealed record ScalarFigureOutcome(string Name, FeatureFigureKind Kind, ob
     : FeatureFigureOutcome(Name, Kind);
 
 public sealed record GroupedFigureOutcome(string Name, IReadOnlyList<FeatureFigureGroup> Groups)
-    : FeatureFigureOutcome(Name, FeatureFigureKind.GroupedCount);
+    : FeatureFigureOutcome(Name, FeatureFigureKind.GroupedCount)
+{
+    // More groups matched than the limit returned.
+    public bool Truncated { get; init; }
+
+    // Matching features in the groups past the limit, read just after the groups.
+    public long OtherCount { get; init; }
+}
 
 public sealed record DistinctFigureOutcome(string Name, IReadOnlyList<object?> Values)
-    : FeatureFigureOutcome(Name, FeatureFigureKind.Distinct);
+    : FeatureFigureOutcome(Name, FeatureFigureKind.Distinct)
+{
+    // More values matched than the limit returned.
+    public bool Truncated { get; init; }
+}
 
 public sealed record HistogramFigureOutcome(string Name, IReadOnlyList<FeatureFigureBin> Bins)
     : FeatureFigureOutcome(Name, FeatureFigureKind.Histogram);

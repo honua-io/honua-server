@@ -4,6 +4,7 @@
 using Honua.Core.Features.AuditLog.Abstractions;
 using Honua.Core.Features.Infrastructure.Logging;
 using Honua.Core.Features.Studio.Services;
+using Honua.Infrastructure.Authentication.ClientCertificates;
 using Honua.Infrastructure.Middleware;
 using Honua.Infrastructure.Models;
 using Microsoft.AspNetCore.Authorization;
@@ -76,7 +77,34 @@ internal sealed class HonuaAuthorizationMiddlewareResultHandler : IAuthorization
             return;
         }
 
+        if (authorizeResult.Forbidden && DescribeAdminPermissionDenial(context, authorizeResult) is { } adminDenial)
+        {
+            await ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status403Forbidden, adminDenial)
+                .ExecuteAsync(context).ConfigureAwait(false);
+            return;
+        }
+
         await _fallback.HandleAsync(next, context, policy, authorizeResult).ConfigureAwait(false);
+    }
+
+    // An authenticated admin credential that only lacks the permission for this request is told
+    // which permission, instead of the empty or client-certificate answer of the forbidding scheme.
+    // A presented client certificate keeps its own refusal.
+    private static string? DescribeAdminPermissionDenial(HttpContext context, PolicyAuthorizationResult authorizeResult)
+    {
+        var failed = authorizeResult.AuthorizationFailure?.FailedRequirements;
+        if (failed is null
+            || !failed.Any(static requirement => requirement is AdminPermissionRequirement)
+            || failed.Any(static requirement => requirement is not AdminPermissionRequirement)
+            || context.Items.ContainsKey(ClientCertificateHttpContextItems.ValidationResult))
+        {
+            return null;
+        }
+
+        return AdminApiKeyPermission.ResolveAccessLevel(context.User) == AdminApiKeyPermission.AdminAccessLevel.Read
+               && !AdminApiKeyPermission.IsSafeMethod(context.Request.Method)
+            ? $"This credential has read-only admin access; {context.Request.Method} requests need the 'admin:write' permission."
+            : "This credential does not have the admin permission this request needs.";
     }
 
     private static string? ResolvePolicyDenialCode(

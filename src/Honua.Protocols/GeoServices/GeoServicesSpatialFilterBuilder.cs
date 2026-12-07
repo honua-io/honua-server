@@ -57,9 +57,15 @@ internal static class GeoServicesSpatialFilterBuilder
         // intersects relationship buffers the input geometry by that distance before the
         // spatial test, matching every feature within the buffer. Without this, the distance
         // was silently ignored and an exact intersects against a point returned nothing.
-        // A `distance` paired with an explicit non-distance relationship (within/contains/...)
-        // is left to that relationship's exact predicate.
-        if (queryParams.Distance is > 0 && relationship == SpatialRelationship.Intersects)
+        // A buffer is applied only for intersects; another relationship with a distance would
+        // silently run its exact predicate, so it is refused.
+        if (queryParams.Distance is > 0 && relationship != SpatialRelationship.Intersects)
+        {
+            throw new ArgumentException(
+                $"distance is supported with esriSpatialRelIntersects only, not {queryParams.SpatialRel}.");
+        }
+
+        if (queryParams.Distance is > 0)
         {
             var (distance, unit) = NormalizeDistance(queryParams.Distance.Value, queryParams.Units, linearMetersPerUnit);
             return SpatialFilter.CreateDistanceFilter(

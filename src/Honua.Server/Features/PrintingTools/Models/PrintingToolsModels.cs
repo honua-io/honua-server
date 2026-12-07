@@ -59,6 +59,12 @@ internal sealed class WebMapOperationalLayer
 
     [JsonIgnore]
     public string? ResolvedServiceId { get; set; }
+
+    [JsonIgnore]
+    public string? ResolvedFolderName { get; set; }
+
+    [JsonIgnore]
+    public string? ResolvedServiceType { get; set; }
 }
 
 internal sealed class WebMapExportOptions

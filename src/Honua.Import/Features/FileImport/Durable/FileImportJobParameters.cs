@@ -18,6 +18,8 @@ internal static class FileImportJobParameters
     public const string DatumTransformationName = "import.datum_transformation_name";
     public const string SourceLayer = "import.source_layer";
     public const string CsvEncoding = "import.csv_encoding";
+    public const string CsvLongitudeColumn = "import.csv_longitude_column";
+    public const string CsvLatitudeColumn = "import.csv_latitude_column";
     public const string DatumTransformationWkid = "import.datum_transformation_wkid";
     public const string CoordinateEpoch = "import.coordinate_epoch";
     public const string TargetSrid = "import.target_srid";
@@ -61,9 +63,10 @@ internal static class FileImportJobParameters
             throw new InvalidOperationException("An object-store import job requires the preflight ETag.");
         }
 
-        if (request.CsvOptions is not null && request.CsvOptions != new CsvImportOptions { Encoding = request.CsvOptions.Encoding })
+        if (request.CsvOptions is { } csv
+            && csv != new CsvImportOptions { Encoding = csv.Encoding, LongitudeColumn = csv.LongitudeColumn, LatitudeColumn = csv.LatitudeColumn })
         {
-            throw new NotSupportedException("CSV import options other than the encoding are not carried by durable file-import jobs.");
+            throw new NotSupportedException("CSV import options other than the encoding and coordinate columns are not carried by durable file-import jobs.");
         }
 
         var parameters = new Dictionary<string, string>(StringComparer.Ordinal)
@@ -93,6 +96,8 @@ internal static class FileImportJobParameters
         AddIfPresent(parameters, DatumTransformationName, request.DatumTransformationName);
         AddIfPresent(parameters, SourceLayer, request.SourceLayer);
         AddIfPresent(parameters, CsvEncoding, request.CsvOptions?.Encoding);
+        AddIfPresent(parameters, CsvLongitudeColumn, request.CsvOptions?.LongitudeColumn);
+        AddIfPresent(parameters, CsvLatitudeColumn, request.CsvOptions?.LatitudeColumn);
         AddIfPresent(parameters, DatumTransformationWkid, request.DatumTransformationWkid?.ToString(CultureInfo.InvariantCulture));
         AddIfPresent(parameters, CoordinateEpoch, request.CoordinateEpoch?.ToString("R", CultureInfo.InvariantCulture));
         AddIfPresent(parameters, KeyColumns, request.KeyColumns.Count == 0 ? null : string.Join(',', request.KeyColumns));
@@ -174,7 +179,7 @@ internal static class FileImportJobParameters
             DatumTransformationWkid = datum.Wkid,
             DatumTransformationName = Get(parameters, DatumTransformationName),
             SourceLayer = Get(parameters, SourceLayer),
-            CsvOptions = Get(parameters, CsvEncoding) is { } csvEncoding ? new CsvImportOptions { Encoding = csvEncoding } : null,
+            CsvOptions = CarriedCsvOptions(Get(parameters, CsvEncoding), Get(parameters, CsvLongitudeColumn), Get(parameters, CsvLatitudeColumn)),
             CoordinateEpoch = datum.Epoch,
             TargetSrid = spatialReferences.Target,
             LoadMode = loadMode,
@@ -274,6 +279,11 @@ internal static class FileImportJobParameters
             && !string.Equals(overwrite, "true", StringComparison.OrdinalIgnoreCase);
         return (replaceWasNotAsked ? ImportLoadMode.CreateOnly : loadMode, null);
     }
+
+    private static CsvImportOptions? CarriedCsvOptions(string? encoding, string? longitudeColumn, string? latitudeColumn)
+        => encoding is null && longitudeColumn is null && latitudeColumn is null
+            ? null
+            : new CsvImportOptions { Encoding = encoding, LongitudeColumn = longitudeColumn, LatitudeColumn = latitudeColumn };
 
     private static string? Get(IReadOnlyDictionary<string, string> parameters, string key)
         => parameters.TryGetValue(key, out var value) && !string.IsNullOrWhiteSpace(value) ? value : null;
