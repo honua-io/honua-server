@@ -88,4 +88,76 @@ public sealed class OgcWfsImportEndpointTests : IAsyncLifetime
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         (await response.Content.ReadAsStringAsync()).Should().Contain("serviceUrl is required.");
     }
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/import/ogc-wfs/start")]
+    public async Task Import_AllSelectedTypesSkipped_ReturnsUnprocessableEntity()
+    {
+        var service = Substitute.For<IOgcWfsImportService>();
+        service.ImportFeaturesAsync(Arg.Any<OgcWfsImportRequest>(), Arg.Any<CancellationToken>())
+            .Returns(BuildResult(new(false, false, 2, 0, 2, null)));
+        await using var fixture = new WebAppFixture().ReplaceService<IOgcWfsImportService>(service);
+        await fixture.InitializeAsync();
+
+        using var response = await fixture.Client.PostAsJsonAsync(
+            "/api/v1/admin/import/ogc-wfs/start",
+            new { ServiceUrl = "https://example.com/wfs", ApplyMode = true, TargetSchema = "honua_data" });
+
+        response.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity, await response.Content.ReadAsStringAsync());
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/import/ogc-wfs/start")]
+    public async Task Import_PartialImportWithTargetConflict_ReturnsConflict()
+    {
+        var service = Substitute.For<IOgcWfsImportService>();
+        service.ImportFeaturesAsync(Arg.Any<OgcWfsImportRequest>(), Arg.Any<CancellationToken>())
+            .Returns(BuildResult(new(false, true, 2, 1, 1, ImportTableOwnershipException.Code)));
+        await using var fixture = new WebAppFixture().ReplaceService<IOgcWfsImportService>(service);
+        await fixture.InitializeAsync();
+
+        using var response = await fixture.Client.PostAsJsonAsync(
+            "/api/v1/admin/import/ogc-wfs/start",
+            new { ServiceUrl = "https://example.com/wfs", ApplyMode = true, OverwriteExisting = true, TargetSchema = "honua_data" });
+        var payload = await response.Content.ReadAsStringAsync();
+
+        response.StatusCode.Should().Be(HttpStatusCode.Conflict, payload);
+        payload.Should().Contain(ImportTableOwnershipException.Code);
+    }
+
+    private sealed record WfsResultSpec(
+        bool Success,
+        bool PartiallySucceeded,
+        int Planned,
+        int Imported,
+        int Skipped,
+        string? ErrorCode);
+
+    private static OgcWfsImportResult BuildResult(WfsResultSpec spec) => new()
+    {
+        Success = spec.Success,
+        PartiallySucceeded = spec.PartiallySucceeded,
+        SourceServiceUrl = "https://example.com/wfs",
+        FeatureTypesPlanned = spec.Planned,
+        FeatureTypesImported = spec.Imported,
+        FeatureTypesSkipped = spec.Skipped,
+        ErrorCode = spec.ErrorCode,
+        ErrorMessage = spec.ErrorCode is null
+            ? "No selected feature type was imported; see the per-feature-type warnings."
+            : ImportTableOwnershipException.CreateSafeMessage("honua_data.roads"),
+        Manifest = new MigrationManifestArtifact
+        {
+            SourceKind = "ogc-wfs",
+            Source = new MigrationSourceIdentity { DisplayName = "WFS", BaseUrl = "https://example.com/wfs", ServiceType = "WFS" },
+            Summary = new MigrationManifestSummary()
+        },
+        ParityEvidence = new MigrationParityEvidenceArtifact
+        {
+            SourceKind = "ogc-wfs",
+            Source = new MigrationSourceIdentity { DisplayName = "WFS", BaseUrl = "https://example.com/wfs", ServiceType = "WFS" },
+            OverallState = "fail",
+            Summary = "WFS import incomplete.",
+            CutoverReadiness = new MigrationCutoverReadinessSummary { State = "fail" }
+        }
+    };
 }

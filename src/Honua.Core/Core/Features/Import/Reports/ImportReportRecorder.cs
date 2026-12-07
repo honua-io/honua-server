@@ -68,6 +68,9 @@ public sealed partial class ImportReportRecorder(IImportReportStore store, strin
     // Rows committed straight to the live table; they stay there even if a later batch fails.
     public void RecordRowsKept(int count) => _rowsKept += count;
 
+    // Called when a newly created target table is dropped after a failed direct import.
+    public void ClearRowsKept() => _rowsKept = 0;
+
     // False once the report keeps no more source data, so callers can skip capturing it.
     public bool KeepsRowSource => !_storeFailed && _listed < MaxListedRows && _keptSourceBytes < MaxRejectedSourceBytes;
 

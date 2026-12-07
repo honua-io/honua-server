@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Data;
+using System.Runtime.CompilerServices;
 using Honua.Core.Features.Import.Abstractions;
 using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.Shared.Models;
@@ -33,7 +34,8 @@ internal sealed partial class StreamingFileImportService
         CancellationToken cancellationToken,
         ShapefileScratch? shapefileScratch = null,
         FileGdbScratch? fileGdbScratch = null,
-        double? coordinateEpoch = null)
+        double? coordinateEpoch = null,
+        bool checksUndeclaredCrsInPass = false)
     {
         await using var lease = await OpenConnectionAsync(cancellationToken);
         // The whole import holds the replace session lock below. On Lambda it runs on an unpooled
@@ -84,6 +86,18 @@ internal sealed partial class StreamingFileImportService
                 : new DirectImportGuard(target.LiveIdentity!.Value, coordinateEpoch);
             var directBatchAttempted = false;
             var directFitWarnings = new List<string>();
+            var writesDirectlyToExistingTarget = directGuard is not null && hadExistingTarget;
+            if (writesDirectlyToExistingTarget)
+            {
+                warnings = await PreflightDirectExistingTargetCrsAsync(
+                    new(fileStream, format, sourceSrid, request.SourceSrid, request.CsvOptions, warnings, checksUndeclaredCrsInPass),
+                    cancellationToken);
+                checksUndeclaredCrsInPass = false;
+            }
+            var undeclaredScan = checksUndeclaredCrsInPass ? new CoordinateScan() : null;
+            var checksMixedSourceCrsInPass = !writesDirectlyToExistingTarget
+                && format is SupportedFileFormat.Csv or SupportedFileFormat.Wkt
+                && !request.SourceSrid.HasValue;
 
             // A Replace load streams into a <table>__staging sibling (loadTableName) rather than
             // the live table. Before this try, the only path that ever reclaimed that sibling on
@@ -120,6 +134,7 @@ internal sealed partial class StreamingFileImportService
                     {
                         Limits = _limits,
                         SkippedRows = () => (wktGeometryDiagnostics?.UnparseableRecords ?? 0) + unreadableFeatures.Count,
+                        UndeclaredScan = undeclaredScan,
                     },
                     typedColumnInference);
                 var keyScreen = target.KeyField is { } keyField ? new KeyScreen(new(keyField, format, request) { Limits = _limits, Inference = typedColumnInference }) : null;
@@ -151,7 +166,12 @@ internal sealed partial class StreamingFileImportService
                 }, cancellationToken);
                 var columnNames = new ImportColumnNames(request.KeyColumns);
                 var readable = columnNames.Publish(unreadableFeatures.Readable(featureStream), cancellationToken);
-                await foreach (var feature in rowScreen.Screen(readable).WithCancellation(cancellationToken))
+                var inspected = ObserveSourceCrsPassAsync(
+                    readable,
+                    new SourceCrsPassCheck(sourceSrid, checksMixedSourceCrsInPass, undeclaredScan,
+                        () => (wktGeometryDiagnostics?.UnparseableRecords ?? 0) + unreadableFeatures.Count),
+                    cancellationToken);
+                await foreach (var feature in rowScreen.Screen(inspected).WithCancellation(cancellationToken))
                 {
                     // FileGDB included: the resolved/explicit source SRID must win over whatever the
                     // reader's geometry factory carried. CSV is the exception: an EWKT/EWKB
@@ -277,6 +297,18 @@ internal sealed partial class StreamingFileImportService
                 totalFailed += unreadableFeatures.Count + rowScreen.Rejected + (keyScreen?.Rejected ?? 0);
                 ReportReaderRows(request, sourceRows + rowScreen.Rejected, unreadableFeatures.Count + (wktGeometryDiagnostics?.UnparseableRecords ?? 0));
 
+                string? undeclaredCrsWarning = null;
+                if (undeclaredScan is not null)
+                {
+                    var decision = DecideUndeclaredCrs(undeclaredScan);
+                    if (!decision.Srid.HasValue)
+                    {
+                        throw new ImportSridValidationException(SourceSridRequiredIssues(decision.RefusalMessage!));
+                    }
+
+                    undeclaredCrsWarning = decision.Warning;
+                }
+
                 if (loadMode == ImportLoadMode.CreateValidated && csvGeometryDiagnostics is not null)
                 {
                     ThrowIfCreateOnlyCsvIncomplete(csvGeometryDiagnostics);
@@ -369,9 +401,13 @@ internal sealed partial class StreamingFileImportService
                     dataCommitted = true;
                 }
 
-                var discardsCreatedTarget = totalImported == 0 && await DiscardIfCreatedAsync(connection, createdTarget);
+                var discardsCreatedTarget = totalImported == 0 && await DiscardIfCreatedAsync(connection, createdTarget, request.RowRecorder);
                 var completionWarningsBuilder = new List<string>(warnings.Length + 2);
                 completionWarningsBuilder.AddRange(warnings);
+                if (undeclaredCrsWarning is not null)
+                {
+                    completionWarningsBuilder.Add(undeclaredCrsWarning);
+                }
                 completionWarningsBuilder.AddRange(hiddenSourceWarnings.Values);
                 completionWarningsBuilder.AddRange(columnNames.Warnings());
                 completionWarningsBuilder.AddRange(appendFitWarnings);
@@ -516,7 +552,7 @@ internal sealed partial class StreamingFileImportService
             catch when (createdTarget is not null && !appendUsesStaging && (directBatchAttempted || !dataCommitted))
             {
                 // A direct load into a table this import created; the failed import removes the table.
-                await DiscardIfCreatedAsync(connection, createdTarget);
+                await DiscardIfCreatedAsync(connection, createdTarget, request.RowRecorder);
                 throw;
             }
             catch when (directBatchAttempted)
@@ -536,7 +572,7 @@ internal sealed partial class StreamingFileImportService
                     ImportLog.StagingTableCleanupFailed(_logger, cleanupEx, targetSchema, allowedTableName);
                 }
 
-                await DiscardIfCreatedAsync(connection, createdTarget);
+                await DiscardIfCreatedAsync(connection, createdTarget, request.RowRecorder);
                 throw;
             }
         }
@@ -549,6 +585,78 @@ internal sealed partial class StreamingFileImportService
         }
     }
 
+    private sealed record DirectExistingTargetCrsPreflight(
+        Stream Stream,
+        SupportedFileFormat Format,
+        int SourceSrid,
+        int? RequestedSourceSrid,
+        CsvImportOptions? CsvOptions,
+        string[] Warnings,
+        bool ChecksUndeclaredCrs);
+
+    private sealed record SourceCrsPassCheck(
+        int SourceSrid,
+        bool ChecksMixedSourceCrs,
+        CoordinateScan? UndeclaredScan,
+        Func<int> SkippedRows);
+
+    private static async Task<string[]> PreflightDirectExistingTargetCrsAsync(
+        DirectExistingTargetCrsPreflight preflight,
+        CancellationToken cancellationToken)
+    {
+        var warnings = preflight.Warnings;
+        if (preflight.ChecksUndeclaredCrs)
+        {
+            var decision = await DecideUndeclaredCrsAsync(
+                new(preflight.Stream, preflight.Format, preflight.CsvOptions), cancellationToken);
+            if (!decision.Srid.HasValue)
+            {
+                throw new ImportSridValidationException(SourceSridRequiredIssues(decision.RefusalMessage!));
+            }
+
+            if (decision.Warning is not null)
+            {
+                warnings = [.. warnings, decision.Warning];
+            }
+        }
+
+        if (preflight.Format is SupportedFileFormat.Csv or SupportedFileFormat.Wkt
+            && !preflight.RequestedSourceSrid.HasValue
+            && await FindMixedSourceCrsAsync(
+                preflight.Stream,
+                new SourceCrsUniformityCheck(preflight.Format, preflight.SourceSrid, preflight.CsvOptions),
+                cancellationToken) is { } mixedSourceCrs)
+        {
+            throw new ImportSridValidationException(
+                [ImportValidationIssue.Create(ImportValidationErrorCodes.SourceSridHeterogeneous, mixedSourceCrs)]);
+        }
+
+        return warnings;
+    }
+
+    private static async IAsyncEnumerable<IFeature> ObserveSourceCrsPassAsync(
+        IAsyncEnumerable<IFeature> features,
+        SourceCrsPassCheck check,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        var read = 0;
+        await foreach (var feature in features.WithCancellation(cancellationToken))
+        {
+            var row = ++read + check.SkippedRows();
+            if (check.ChecksMixedSourceCrs && HasConflictingSourceSrid(feature, check.SourceSrid))
+            {
+                var message = FormattableString.Invariant(
+                    $"Row {row} is in EPSG:{feature.Geometry!.SRID}, but the file is read as EPSG:{check.SourceSrid}. ")
+                    + "Import each coordinate system separately or supply a source SRID override.";
+                throw new ImportSridValidationException(
+                    [ImportValidationIssue.Create(ImportValidationErrorCodes.SourceSridHeterogeneous, message)]);
+            }
+
+            check.UndeclaredScan?.Add(feature);
+            yield return feature;
+        }
+    }
+
     // An append or upsert that found no table creates the live table itself; replace and create modes swap theirs in.
     private static CreatedTarget? CreatedTargetOf(
         ImportTargetPreparation target, ImportLoadMode loadMode, (string Schema, string Table) name)
@@ -557,7 +665,8 @@ internal sealed partial class StreamingFileImportService
             : null;
 
     // Cleanup must not mask the import's own outcome: its error, or its no-rows result.
-    private async Task<bool> DiscardIfCreatedAsync(NpgsqlConnection connection, CreatedTarget? target)
+    private async Task<bool> DiscardIfCreatedAsync(
+        NpgsqlConnection connection, CreatedTarget? target, Honua.Core.Features.Import.Reports.ImportReportRecorder? rowRecorder)
     {
         if (target is null)
         {
@@ -566,7 +675,10 @@ internal sealed partial class StreamingFileImportService
 
         try
         {
-            await DiscardCreatedTargetAsync(connection, target, CancellationToken.None);
+            if (await DiscardCreatedTargetAsync(connection, target, CancellationToken.None))
+            {
+                rowRecorder?.ClearRowsKept();
+            }
         }
         // codeql[cs/catch-of-all-exceptions]: cleanup failure must not mask the import's own outcome
         catch (Exception cleanupEx)

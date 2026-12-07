@@ -4,6 +4,7 @@
 using Honua.Core.Features.Admin.Abstractions;
 using Honua.Core.Features.Admin.Domain;
 using Honua.Core.Features.Caching.Abstractions;
+using Honua.Core.Features.Import.Abstractions;
 using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Microsoft.Extensions.DependencyInjection;
@@ -27,7 +28,70 @@ internal static class ImportedSnapshotRefresher
 
         var refreshed = await RefreshAsync(refresh, new ImportedTable(imported.Schema, imported.PhysicalTableName), cancellationToken)
             .ConfigureAwait(false);
-        return refreshed ? imported : ImportFailureCodes.WithPublishedLayerNotRefreshed(imported);
+        if (refreshed)
+        {
+            return imported;
+        }
+
+        var failed = ImportFailureCodes.WithPublishedLayerNotRefreshed(imported);
+        await RecordPublishedLayerNotRefreshedAsync(refresh, failed, CancellationToken.None).ConfigureAwait(false);
+        return failed;
+    }
+
+    // Updates the saved import report after a post-import snapshot refresh fails so the import
+    // surfaces in needs-attention and does not clear earlier failed reports for the same table.
+    public static async Task RecordPublishedLayerNotRefreshedAsync(
+        Refresh refresh, ImportResult failed, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(refresh);
+        ArgumentNullException.ThrowIfNull(failed);
+        if (refresh.Services.GetService<IImportReportStore>() is not { } store)
+        {
+            return;
+        }
+
+        var reportId = ResolveReportId(failed);
+        if (string.IsNullOrWhiteSpace(reportId))
+        {
+            return;
+        }
+
+        try
+        {
+            var existing = await store.GetAsync(reportId, cancellationToken).ConfigureAwait(false);
+            if (existing is null)
+            {
+                return;
+            }
+
+            var updated = existing with
+            {
+                Outcome = ImportReportOutcomes.SucceededWithIssues,
+                ErrorCode = failed.ErrorCode ?? ImportFailureCodes.PublishedLayerNotRefreshed,
+                ErrorMessage = failed.ErrorMessage,
+            };
+            await store.CompleteAsync(updated, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not (OperationCanceledException or OutOfMemoryException))
+        {
+            refresh.OnError(ex);
+        }
+    }
+
+    private static string? ResolveReportId(ImportResult result)
+    {
+        if (!string.IsNullOrWhiteSpace(result.ReportId))
+        {
+            return result.ReportId;
+        }
+
+        const string prefix = ImportReportRoutes.Reports + "/";
+        if (result.ReportUrl is { } url && url.StartsWith(prefix, StringComparison.Ordinal))
+        {
+            return Uri.UnescapeDataString(url[prefix.Length..]);
+        }
+
+        return null;
     }
 
     // Failures are reported to OnError and answered with false; cancellation is thrown. Only the schema and

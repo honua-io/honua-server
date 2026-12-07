@@ -73,13 +73,13 @@ internal sealed partial class StreamingFileImportService
 
     // An append or upsert that created its target and then failed leaves nothing behind: the table and its
     // spatial facts are dropped together, but only while the name still holds the relation this import created.
-    private async Task DiscardCreatedTargetAsync(
+    private async Task<bool> DiscardCreatedTargetAsync(
         NpgsqlConnection connection, CreatedTarget target, CancellationToken cancellationToken)
     {
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
         if (!await ImportTableOwnership.AssertOwnedAsync(connection, target.Schema, target.Table, cancellationToken))
         {
-            return;
+            return false;
         }
 
         var qualifiedTable = $"{SqlIdentifier.QuoteIdentifier(target.Schema)}.{SqlIdentifier.QuoteIdentifier(target.Table)}";
@@ -88,7 +88,7 @@ internal sealed partial class StreamingFileImportService
             relation.Parameters.AddWithValue("relation", qualifiedTable);
             if (await relation.ExecuteScalarAsync(cancellationToken) is not uint oid || oid != target.Identity.RelationOid)
             {
-                return;
+                return false;
             }
         }
 
@@ -97,6 +97,7 @@ internal sealed partial class StreamingFileImportService
         await ImportedDatasetSpatialMetadata.DeleteAsync(
             transaction, (_schemaConfiguration.MetadataSchema, target.Schema, target.Table), cancellationToken);
         await transaction.CommitAsync(CancellationToken.None);
+        return true;
     }
 
     private void ReportCommittedCompletion(IProgress<ImportProgress>? progress, ImportProgress value)

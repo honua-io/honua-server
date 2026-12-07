@@ -78,8 +78,14 @@ internal sealed partial class ReportingFileImportService(
             throw;
         }
 
+        if (!result.Success && string.Equals(result.ErrorCode, ImportValidationErrorCodes.TargetExists, StringComparison.Ordinal))
+        {
+            await TryDeleteAsync(report.ReportId).ConfigureAwait(false);
+            return result;
+        }
+
         await FinishAsync(request, recorder, Completed(report, result)).ConfigureAwait(false);
-        return result with { ReportUrl = ImportReportRoutes.Report(report.ReportId) };
+        return result with { ReportId = report.ReportId, ReportUrl = ImportReportRoutes.Report(report.ReportId) };
     }
 
     private ImportReport Start(ImportRequest request) => new()
@@ -120,6 +126,18 @@ internal sealed partial class ReportingFileImportService(
         {
             Log.ReportUnavailable(logger, exception, report.ReportId);
             return false;
+        }
+    }
+
+    private async Task TryDeleteAsync(string reportId)
+    {
+        try
+        {
+            await stores.Reports.DeleteAsync(reportId, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            Log.ReportUnavailable(logger, exception, reportId);
         }
     }
 
