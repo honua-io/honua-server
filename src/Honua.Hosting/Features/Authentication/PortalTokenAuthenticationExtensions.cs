@@ -198,6 +198,7 @@ public static class PortalTokenAuthenticationExtensions
 
         services.TryAddScoped(CreatePortalOAuthBrokerDependencies);
         services.AddScoped<PortalOAuthBroker>();
+        services.TryAddScoped<IPortalOAuthIdpRefresher>(static sp => sp.GetRequiredService<PortalOAuthBroker>());
         services.AddScoped<PortalOAuthTokenService>();
 
         if (!services.Any(d => d.ServiceType == typeof(IHttpClientFactory)))

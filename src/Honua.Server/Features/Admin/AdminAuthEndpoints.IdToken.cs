@@ -21,7 +21,7 @@ internal static partial class AdminAuthEndpoints
         AllowPrivate
     }
 
-    private sealed class AdminIdTokenValidationContext
+    internal sealed class AdminIdTokenValidationContext
     {
         public required IHttpClientFactory HttpClientFactory { get; init; }
         public required AdminAuthOidcDiscoveryDocument Discovery { get; init; }
@@ -29,6 +29,7 @@ internal static partial class AdminAuthEndpoints
         public required OidcAuthenticationOptions OidcOptions { get; init; }
         public string? IdToken { get; init; }
         public string? ExpectedNonce { get; init; }
+        public bool RequireNonce { get; init; } = true;
         public required DiscoveryNetworkPolicy NetworkPolicy { get; init; }
     }
 
@@ -54,7 +55,7 @@ internal static partial class AdminAuthEndpoints
         return null;
     }
 
-    private static DateTimeOffset ResolveSessionExpiration(
+    internal static DateTimeOffset ResolveSessionExpiration(
         int expiresInSeconds,
         IReadOnlyList<Claim> validatedClaims,
         DateTimeOffset now)
@@ -70,7 +71,7 @@ internal static partial class AdminAuthEndpoints
         return sessionExpiresAt;
     }
 
-    private static async Task<IReadOnlyList<Claim>?> ValidateAdminSessionIdTokenAsync(
+    internal static async Task<IReadOnlyList<Claim>?> ValidateAdminSessionIdTokenAsync(
         AdminIdTokenValidationContext validation,
         CancellationToken cancellationToken)
     {
@@ -96,7 +97,7 @@ internal static partial class AdminAuthEndpoints
 
     private static bool HasRequiredIdTokenInputs(AdminIdTokenValidationContext validation)
         => !string.IsNullOrWhiteSpace(validation.IdToken)
-            && !string.IsNullOrWhiteSpace(validation.ExpectedNonce)
+            && (!validation.RequireNonce || !string.IsNullOrWhiteSpace(validation.ExpectedNonce))
             && !string.IsNullOrWhiteSpace(validation.Discovery.Issuer)
             && !string.IsNullOrWhiteSpace(validation.Discovery.JwksUri)
             && !string.IsNullOrWhiteSpace(validation.Provider.ClientId);
@@ -171,6 +172,11 @@ internal static partial class AdminAuthEndpoints
                 out _);
 
             var claims = principal.Claims.ToArray();
+            if (!validation.RequireNonce)
+            {
+                return claims;
+            }
+
             var tokenNonce = claims
                 .FirstOrDefault(static claim => string.Equals(claim.Type, JwtRegisteredClaimNames.Nonce, StringComparison.Ordinal))
                 ?.Value;

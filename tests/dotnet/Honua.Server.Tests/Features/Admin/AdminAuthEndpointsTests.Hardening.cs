@@ -247,4 +247,103 @@ public sealed partial class AdminAuthEndpointsTests
             stubFactory.Reset();
         }
     }
+
+    [IntegrationTest]
+    [Endpoint("GET /api/v1/admin/auth/session")]
+    public async Task AdminOidcSession_RefreshesWithIdpAfterIdTokenExpiry_AndEndsWhenAccountIsDisabled()
+    {
+        var host = await _baseHost.GetGenericOidcHostAsync();
+        var stubFactory = host.Stub!;
+
+        try
+        {
+            using var oidcClient = host.CreateBrowser();
+            var authorizeResponse = await oidcClient.PostAsJsonAsync(
+                "/api/v1/admin/auth/providers/oidc/authorize-url",
+                new { });
+            authorizeResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+            var authorizeContent = await authorizeResponse.Content.ReadFromJsonAsync(AdminAuthJsonContext.Default.AdminAuthAuthorizeUrlResponse);
+            var authorizeParameters = QueryHelpers.ParseQuery(new Uri(authorizeContent!.AuthorizeUrl).Query);
+            stubFactory.NonceOverride = authorizeParameters["nonce"].ToString();
+
+            var tokenResponse = await oidcClient.PostAsJsonAsync(
+                "/api/v1/admin/auth/providers/oidc/token",
+                new
+                {
+                    grantType = "authorization_code",
+                    code = "code-refresh-test",
+                    state = authorizeParameters["state"].ToString(),
+                });
+            tokenResponse.StatusCode.Should().Be(HttpStatusCode.NoContent);
+
+            var sessionCookie = ExtractSessionCookieValue(tokenResponse);
+            sessionCookie.Should().NotBeNullOrWhiteSpace();
+            await ExpireAdminSessionCredentialAsync(host.Services, sessionCookie!);
+
+            // Active IdP account: session request transparently re-verifies via refresh_token and extends the session.
+            var refreshedExpiry = DateTimeOffset.UtcNow.AddMinutes(60);
+            stubFactory.RefreshIdTokenOverride = CreateIdToken(new IdTokenSpec { Expires = refreshedExpiry });
+            var activeSessionResponse = await oidcClient.GetAsync("/api/v1/admin/auth/session");
+            activeSessionResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+            var activeSession = await activeSessionResponse.Content.ReadFromJsonAsync(AdminAuthJsonContext.Default.AdminAuthSessionResponse);
+            activeSession!.IsAuthenticated.Should().BeTrue();
+            activeSession.ExpiresAt!.Value.Should().BeCloseTo(refreshedExpiry, TimeSpan.FromSeconds(5));
+            stubFactory.LastTokenFormValues["grant_type"].Should().Be("refresh_token");
+
+            // Disabled IdP account: once credential expires again, refresh is rejected and session terminates.
+            await ExpireAdminSessionCredentialAsync(host.Services, sessionCookie!);
+            stubFactory.RejectRefreshGrant = true;
+            var disabledSessionResponse = await oidcClient.GetAsync("/api/v1/admin/auth/session");
+            disabledSessionResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+            var disabledSession = await disabledSessionResponse.Content.ReadFromJsonAsync(AdminAuthJsonContext.Default.AdminAuthSessionResponse);
+            disabledSession!.IsAuthenticated.Should().BeFalse();
+        }
+        finally
+        {
+            stubFactory.Reset();
+        }
+    }
+
+    private static async Task ExpireAdminSessionCredentialAsync(IServiceProvider services, string sessionId)
+    {
+        await using var scope = services.CreateAsyncScope();
+        var store = scope.ServiceProvider.GetRequiredService<AdminAuthSessionStore>();
+        var stored = await store.GetAuthenticatedSessionAsync(sessionId, CancellationToken.None);
+        stored.Should().NotBeNull();
+        stored!.RefreshToken.Should().Be("refresh-token");
+        await store.UpdateAuthenticatedSessionAsync(
+            sessionId,
+            new AdminAuthAuthenticatedSession
+            {
+                Origin = stored.Origin,
+                ProviderKey = stored.ProviderKey,
+                AccessToken = stored.AccessToken,
+                IdToken = stored.IdToken,
+                RefreshToken = stored.RefreshToken,
+                CredentialExpiresAt = DateTimeOffset.UtcNow.AddMinutes(-1),
+                Claims = stored.Claims,
+                ExpiresAt = stored.ExpiresAt,
+            },
+            CancellationToken.None);
+    }
+
+    private static string? ExtractSessionCookieValue(HttpResponseMessage response)
+    {
+        if (!response.Headers.TryGetValues("Set-Cookie", out var cookies))
+        {
+            return null;
+        }
+
+        const string prefix = AdminAuthSessionStore.AuthSessionCookieName + "=";
+        foreach (var cookie in cookies)
+        {
+            if (cookie.StartsWith(prefix, StringComparison.Ordinal))
+            {
+                var end = cookie.IndexOf(';', prefix.Length);
+                return end > prefix.Length ? cookie[prefix.Length..end] : cookie[prefix.Length..];
+            }
+        }
+
+        return null;
+    }
 }

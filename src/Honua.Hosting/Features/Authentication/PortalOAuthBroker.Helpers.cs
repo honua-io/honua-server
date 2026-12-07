@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -21,6 +22,42 @@ internal enum DiscoveryEndpointPolicy
     Strict = 0,
     AllowHttp = 1,
     AllowPrivateNetworks = 2,
+}
+
+internal enum PortalOAuthIdpRefreshStatus
+{
+    Succeeded = 0,
+    Rejected = 1,
+    Unavailable = 2,
+}
+
+internal sealed record PortalOAuthIdpRefreshRequest(
+    string ProviderKey,
+    string IdpRefreshToken,
+    PortalOAuthPrincipal ExpectedPrincipal);
+
+internal sealed record PortalOAuthIdpRefreshResult(
+    PortalOAuthIdpRefreshStatus Status,
+    PortalOAuthPrincipal? Principal = null,
+    string? IdpRefreshToken = null,
+    string? Error = null,
+    string? ErrorDescription = null)
+{
+    public static PortalOAuthIdpRefreshResult Succeeded(PortalOAuthPrincipal principal, string idpRefreshToken)
+        => new(PortalOAuthIdpRefreshStatus.Succeeded, principal, idpRefreshToken);
+
+    public static PortalOAuthIdpRefreshResult Rejected(string error, string description)
+        => new(PortalOAuthIdpRefreshStatus.Rejected, Error: error, ErrorDescription: description);
+
+    public static PortalOAuthIdpRefreshResult Unavailable(string error, string description)
+        => new(PortalOAuthIdpRefreshStatus.Unavailable, Error: error, ErrorDescription: description);
+}
+
+internal interface IPortalOAuthIdpRefresher
+{
+    Task<PortalOAuthIdpRefreshResult> RefreshAsync(
+        PortalOAuthIdpRefreshRequest request,
+        CancellationToken cancellationToken);
 }
 
 internal sealed class PortalOAuthBrokerDependencies
@@ -143,6 +180,9 @@ internal sealed partial class PortalOAuthBroker
         VerifiedCallbackIdentity identity,
         CancellationToken cancellationToken)
     {
+        var normalizedRefreshToken = string.IsNullOrWhiteSpace(identity.IdpRefreshToken)
+            ? null
+            : identity.IdpRefreshToken.Trim();
         var code = new PortalOAuthAuthorizationCode
         {
             ClientId = session.ClientId,
@@ -151,6 +191,8 @@ internal sealed partial class PortalOAuthBroker
             CodeChallengeMethod = session.ClientCodeChallengeMethod,
             ExpirationMinutes = session.ExpirationMinutes,
             Principal = PortalOAuthPrincipal.From(identity.Principal),
+            ProviderKey = normalizedRefreshToken is null ? null : identity.ProviderKey,
+            IdpRefreshToken = normalizedRefreshToken,
             ExpiresAt = DateTimeOffset.UtcNow.Add(AuthorizationCodeLifetime),
         };
 
@@ -337,5 +379,76 @@ internal sealed partial class PortalOAuthBroker
         return (session, idpChallenge);
     }
 
-    private readonly record struct VerifiedCallbackIdentity(PortalCredentialPrincipal Principal, string ProviderKey);
+    private async Task<(OidcIdpTokenResponse? Tokens, PortalOAuthIdpRefreshResult? Failure)> RequestIdpRefreshTokensAsync(
+        OidcProviderRegistration provider,
+        string idpRefreshToken,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var discovery = await GetDiscoveryDocumentAsync(provider.Authority!, cancellationToken).ConfigureAwait(false);
+            var tokenEndpointPolicy = BuildDiscoveredEndpointPolicy(discovery.TokenEndpoint, provider.Authority);
+            if (!await IsValidDiscoveryEndpointAsync(discovery.TokenEndpoint, tokenEndpointPolicy, cancellationToken).ConfigureAwait(false))
+            {
+                return (null, PortalOAuthIdpRefreshResult.Unavailable("temporarily_unavailable", "Identity provider is unavailable."));
+            }
+
+            var form = new Dictionary<string, string>
+            {
+                ["grant_type"] = "refresh_token",
+                ["client_id"] = provider.ClientId!,
+                ["refresh_token"] = idpRefreshToken,
+            };
+            if (!string.IsNullOrWhiteSpace(provider.ClientSecret))
+            {
+                form["client_secret"] = provider.ClientSecret;
+            }
+
+            var client = _httpClientFactory.CreateClient(HttpClientName);
+            using var content = new FormUrlEncodedContent(form);
+            using var response = await client.PostAsync(discovery.TokenEndpoint, content, cancellationToken).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode)
+            {
+                var status = (int)response.StatusCode;
+                return status >= 500 || status == 429
+                    ? (null, PortalOAuthIdpRefreshResult.Unavailable("temporarily_unavailable", "Identity provider is temporarily unavailable."))
+                    : (null, PortalOAuthIdpRefreshResult.Rejected("invalid_grant", "The identity provider credential is no longer valid."));
+            }
+
+            var tokens = await response.Content
+                .ReadFromJsonAsync(PortalOAuthBrokerJsonContext.Default.OidcIdpTokenResponse, cancellationToken)
+                .ConfigureAwait(false);
+            return (tokens, null);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException or InvalidOperationException)
+        {
+            PortalOAuthLog.ProviderUnavailable(_logger, provider.Key, ex);
+            return (null, PortalOAuthIdpRefreshResult.Unavailable("temporarily_unavailable", "Identity provider is temporarily unavailable."));
+        }
+    }
+
+    private static bool MatchesOriginalIdentity(PortalCredentialPrincipal refreshed, PortalOAuthPrincipal original)
+    {
+        if (!string.Equals(refreshed.PrincipalId, original.PrincipalId, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        if (!string.IsNullOrWhiteSpace(original.Source?.Reference)
+            && !string.Equals(refreshed.Source?.Reference, original.Source.Reference, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        return refreshed.Source?.ExpiresAt is not null;
+    }
+
+    private readonly record struct VerifiedCallbackIdentity(
+        PortalCredentialPrincipal Principal,
+        string ProviderKey,
+        string? IdpRefreshToken = null);
 }

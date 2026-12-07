@@ -10,7 +10,7 @@ using Microsoft.AspNetCore.WebUtilities;
 
 namespace Honua.Infrastructure.Authentication;
 
-internal sealed partial class PortalOAuthBroker(PortalOAuthBrokerDependencies dependencies)
+internal sealed partial class PortalOAuthBroker(PortalOAuthBrokerDependencies dependencies) : IPortalOAuthIdpRefresher
 {
     internal const string HttpClientName = "PortalOAuthOidc";
 
@@ -126,7 +126,50 @@ internal sealed partial class PortalOAuthBroker(PortalOAuthBrokerDependencies de
         var (verified, verifyFailure) = await VerifyCallbackIdentityAsync(session, idpTokens.IdToken, cancellationToken).ConfigureAwait(false);
         return verified is null
             ? verifyFailure!
-            : await IssueAuthorizationCodeRedirectAsync(session, new VerifiedCallbackIdentity(verified, provider.Key), cancellationToken).ConfigureAwait(false);
+            : await IssueAuthorizationCodeRedirectAsync(
+                session,
+                new VerifiedCallbackIdentity(verified, provider.Key, idpTokens.RefreshToken),
+                cancellationToken).ConfigureAwait(false);
+    }
+
+    // Re-verifies an active user with the upstream IdP using the server-side refresh token and
+    // advances the source credential expiry only when the IdP issues a fresh, matching ID token.
+    public async Task<PortalOAuthIdpRefreshResult> RefreshAsync(
+        PortalOAuthIdpRefreshRequest request,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        var provider = ResolveProvider(request.ProviderKey);
+        if (provider is null || string.IsNullOrWhiteSpace(provider.Authority) || string.IsNullOrWhiteSpace(provider.ClientId))
+        {
+            return PortalOAuthIdpRefreshResult.Rejected("invalid_grant", "Identity provider is no longer configured.");
+        }
+
+        var (idpTokens, failure) = await RequestIdpRefreshTokensAsync(provider, request.IdpRefreshToken, cancellationToken)
+            .ConfigureAwait(false);
+        if (failure is not null)
+        {
+            return failure;
+        }
+
+        if (idpTokens is null || string.IsNullOrWhiteSpace(idpTokens.IdToken))
+        {
+            return PortalOAuthIdpRefreshResult.Rejected("invalid_grant", "Identity provider returned no usable token.");
+        }
+
+        var verified = await _oidcCredentialVerifier
+            .VerifyForProviderAsync(provider.Key, idpTokens.IdToken, cancellationToken)
+            .ConfigureAwait(false);
+        if (verified is null || !MatchesOriginalIdentity(verified, request.ExpectedPrincipal))
+        {
+            return PortalOAuthIdpRefreshResult.Rejected("invalid_grant", "The refreshed identity provider credential is invalid.");
+        }
+
+        var nextRefreshToken = string.IsNullOrWhiteSpace(idpTokens.RefreshToken)
+            ? request.IdpRefreshToken
+            : idpTokens.RefreshToken.Trim();
+        return PortalOAuthIdpRefreshResult.Succeeded(PortalOAuthPrincipal.From(verified), nextRefreshToken);
     }
 
     // The broker session is consumed only when its state matches, so an IdP error cannot choose the client redirect.
@@ -307,6 +350,9 @@ internal sealed class OidcIdpTokenResponse
 
     [JsonPropertyName("id_token")]
     public string? IdToken { get; init; }
+
+    [JsonPropertyName("refresh_token")]
+    public string? RefreshToken { get; init; }
 }
 
 [JsonSerializable(typeof(OidcDiscoveryDocument))]

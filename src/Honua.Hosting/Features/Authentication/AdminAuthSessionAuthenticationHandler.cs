@@ -7,13 +7,29 @@ using Microsoft.Extensions.Options;
 
 namespace Honua.Infrastructure.Authentication;
 
+internal sealed record AdminOidcSessionRefreshRequest(
+    HttpContext Context,
+    string SessionId,
+    AdminAuthAuthenticatedSession Session);
+
+internal interface IAdminOidcSessionRefresher
+{
+    Task<AdminAuthAuthenticatedSession?> TryRefreshAsync(
+        AdminOidcSessionRefreshRequest request,
+        CancellationToken cancellationToken);
+}
+
 internal sealed class AdminAuthSessionAuthenticationHandler(
     IOptionsMonitor<AuthenticationSchemeOptions> options,
     ILoggerFactory logger,
     UrlEncoder encoder,
-    AdminAuthSessionStore sessionStore) : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
+    AdminAuthSessionStore sessionStore,
+    IAdminOidcSessionRefresher? sessionRefresher = null,
+    TimeProvider? timeProvider = null) : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
 {
     private readonly AdminAuthSessionStore _sessionStore = sessionStore ?? throw new ArgumentNullException(nameof(sessionStore));
+    private readonly IAdminOidcSessionRefresher? _sessionRefresher = sessionRefresher;
+    private readonly TimeProvider _timeProvider = timeProvider ?? TimeProvider.System;
 
     protected override async Task<AuthenticateResult> HandleAuthenticateAsync()
     {
@@ -40,11 +56,26 @@ internal sealed class AdminAuthSessionAuthenticationHandler(
             return AuthenticateResult.NoResult();
         }
 
+        if (session.RequiresIdpRefresh(_timeProvider.GetUtcNow()))
+        {
+            session = _sessionRefresher is null
+                ? null
+                : await _sessionRefresher.TryRefreshAsync(
+                    new AdminOidcSessionRefreshRequest(Context, sessionId, session),
+                    Context.RequestAborted).ConfigureAwait(false);
+            if (session is null || session.Claims is null || session.Claims.Length == 0)
+            {
+                await _sessionStore.RemoveAuthenticatedSessionAsync(sessionId, Context.RequestAborted).ConfigureAwait(false);
+                DeleteSessionCookie();
+                return AuthenticateResult.NoResult();
+            }
+        }
+
         try
         {
             var principal = AdminAuthClaimsProjector.CreatePrincipal(session.Claims, Scheme.Name,
                 session.Origin == AdminAuthSessionOrigin.Builtin ? "admin" : "oidc");
-            Context.Features.Set(LiveStreamCredentialFeature.ForSecret("AdminSession", sessionId, session.ExpiresAt));
+            Context.Features.Set(LiveStreamCredentialFeature.ForSecret("AdminSession", sessionId, session.EffectiveCredentialExpiresAt));
             return AuthenticateResult.Success(new AuthenticationTicket(principal, Scheme.Name));
         }
         catch (ArgumentException ex)

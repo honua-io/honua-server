@@ -1079,6 +1079,8 @@ public sealed partial class AdminAuthEndpointsTests : IClassFixture<AdminAuthEnd
         public string? IdTokenOverride { get; set; }
         public string? NonceOverride { get; set; }
         public string? IssuerOverride { get; set; }
+        public bool RejectRefreshGrant { get; set; }
+        public string? RefreshIdTokenOverride { get; set; }
 
         public HttpClient CreateClient(string name) =>
             new(_handler, disposeHandler: false) { BaseAddress = new Uri("https://stub.local") };
@@ -1092,6 +1094,8 @@ public sealed partial class AdminAuthEndpointsTests : IClassFixture<AdminAuthEnd
             IdTokenOverride = null;
             NonceOverride = null;
             IssuerOverride = null;
+            RejectRefreshGrant = false;
+            RefreshIdTokenOverride = null;
         }
 
         public void Dispose()
@@ -1144,8 +1148,19 @@ public sealed partial class AdminAuthEndpointsTests : IClassFixture<AdminAuthEnd
                         owner.LastTokenFormValues[pair.Key] = pair.Value.ToString();
                     }
 
+                    var isRefreshGrant = owner.LastTokenFormValues.TryGetValue("grant_type", out var grantType)
+                        && string.Equals(grantType, "refresh_token", StringComparison.Ordinal);
+                    if (isRefreshGrant && owner.RejectRefreshGrant)
+                    {
+                        return new HttpResponseMessage(HttpStatusCode.BadRequest)
+                        {
+                            Content = new StringContent("""{"error":"invalid_grant"}""", Encoding.UTF8, "application/json")
+                        };
+                    }
+
                     var accessToken = owner.AccessTokenOverride ?? owner._accessToken;
-                    var idToken = owner.IdTokenOverride
+                    var idToken = (isRefreshGrant ? owner.RefreshIdTokenOverride : null)
+                        ?? owner.IdTokenOverride
                         ?? owner._idToken
                         ?? CreateIdToken(new IdTokenSpec { Nonce = owner.NonceOverride, Issuer = owner.IssuerOverride });
                     var idTokenJson = $"\"{idToken}\"";

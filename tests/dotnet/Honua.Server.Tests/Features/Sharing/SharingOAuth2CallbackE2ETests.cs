@@ -256,6 +256,45 @@ public sealed class SharingOAuth2CallbackE2ETests : IAsyncLifetime
 
     [IntegrationTest]
     [Operation(Operations.Security)]
+    [Endpoint("POST /sharing/rest/oauth2/token")]
+    public async Task BrokerRefresh_ReverifiesWithIdpAndRejectsDisabledOrMismatchedSubject()
+    {
+        await using var scope = _fixture.Services.CreateAsyncScope();
+        var refresher = scope.ServiceProvider.GetRequiredService<IPortalOAuthIdpRefresher>();
+        var originalPrincipal = new PortalOAuthPrincipal
+        {
+            PrincipalId = "named.user@example.com",
+            Username = "named.user@example.com",
+            DisplayName = "Named User",
+            Roles = ["org_user"],
+            Source = new Honua.Core.Features.Authorization.Abstractions.PortalCredentialSource(
+                Honua.Core.Features.Authorization.Abstractions.PortalCredentialSourceKind.FederatedToken,
+                Reference: $"{IdpAuthority}|named.user@example.com",
+                ExpiresAt: DateTimeOffset.UtcNow.AddMinutes(-1)),
+        };
+
+        var active = await refresher.RefreshAsync(
+            new PortalOAuthIdpRefreshRequest("oidc", "valid-idp-refresh", originalPrincipal),
+            CancellationToken.None);
+        active.Status.Should().Be(PortalOAuthIdpRefreshStatus.Succeeded);
+        active.Principal!.Source!.ExpiresAt!.Value.Should().BeAfter(DateTimeOffset.UtcNow.AddMinutes(5));
+        active.IdpRefreshToken.Should().Be("rotated-idp-refresh");
+
+        var disabled = await refresher.RefreshAsync(
+            new PortalOAuthIdpRefreshRequest("oidc", "disabled-idp-refresh", originalPrincipal),
+            CancellationToken.None);
+        disabled.Status.Should().Be(PortalOAuthIdpRefreshStatus.Rejected);
+        disabled.Error.Should().Be("invalid_grant");
+
+        var mismatchedSubject = await refresher.RefreshAsync(
+            new PortalOAuthIdpRefreshRequest("oidc", "wrong-sub-idp-refresh", originalPrincipal),
+            CancellationToken.None);
+        mismatchedSubject.Status.Should().Be(PortalOAuthIdpRefreshStatus.Rejected);
+        mismatchedSubject.Error.Should().Be("invalid_grant");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Security)]
     [Endpoint("GET /sharing/rest/oauth2/authorize")]
     public async Task Authorize_DeletedRegisteredClient_IsRefusedWithoutRedirect()
     {
@@ -497,15 +536,15 @@ public sealed class SharingOAuth2CallbackE2ETests : IAsyncLifetime
         return state;
     }
 
-    private static string CreateIdToken(string issuer = IdpAuthority, string? nonce = null)
+    private static string CreateIdToken(string issuer = IdpAuthority, string? nonce = null, string subject = "named.user@example.com")
     {
         var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(IdpSigningKey));
         var credentials = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);
         var claims = new List<Claim>
         {
-            new("sub", "named.user@example.com"),
+            new("sub", subject),
             new("name", "Named User"),
-            new("email", "named.user@example.com"),
+            new("email", subject),
             new("roles", "org_user"),
             new(ClaimTypes.Role, "org_user"),
             new(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString()),
@@ -558,7 +597,30 @@ public sealed class SharingOAuth2CallbackE2ETests : IAsyncLifetime
             var form = request.Content is null
                 ? string.Empty
                 : request.Content.ReadAsStringAsync(cancellationToken).GetAwaiter().GetResult();
-            var code = QueryHelpers.ParseQuery(form)["code"].ToString();
+            var parsedForm = QueryHelpers.ParseQuery(form);
+            if (string.Equals(parsedForm["grant_type"].ToString(), "refresh_token", StringComparison.Ordinal))
+            {
+                var refreshToken = parsedForm["refresh_token"].ToString();
+                if (string.Equals(refreshToken, "disabled-idp-refresh", StringComparison.Ordinal))
+                {
+                    return new HttpResponseMessage(HttpStatusCode.BadRequest);
+                }
+
+                var refreshedSubject = string.Equals(refreshToken, "wrong-sub-idp-refresh", StringComparison.Ordinal)
+                    ? "different.user@example.com"
+                    : "named.user@example.com";
+                var refreshedPayload = JsonSerializer.Serialize(new
+                {
+                    access_token = "mock-idp-access-token-refreshed",
+                    id_token = CreateIdToken(IdpAuthority, nonce: null, subject: refreshedSubject),
+                    refresh_token = "rotated-idp-refresh",
+                    token_type = "Bearer",
+                    expires_in = 600,
+                });
+                return Json(refreshedPayload);
+            }
+
+            var code = parsedForm["code"].ToString();
             if (string.Equals(code, "reject", StringComparison.Ordinal))
             {
                 return new HttpResponseMessage(HttpStatusCode.BadRequest);
