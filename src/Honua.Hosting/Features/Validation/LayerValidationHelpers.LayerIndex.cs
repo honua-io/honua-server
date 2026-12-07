@@ -242,8 +242,10 @@ internal static partial class LayerValidationHelpers
             return (pub, null);
         }
 
+        // Only fall back to LayerIndex for synthetic publications without a storage layer id;
+        // storage-backed layers advertise their storage layer id and must 404 when deleted or disabled.
         var indexCandidates = snapshot.Graph.Publications
-            .Where(p => p.LayerIndex == numericId && isVisible(p))
+            .Where(p => p.LayerIndex == numericId && snapshot.ResolveStorageLayerId(p) is null && isVisible(p))
             .ToList();
         return await ResolveNumericIndexCandidatesAsync(
             context, (snapshot, numericId, requiredProtocol, indexCandidates, operation), cancellationToken).ConfigureAwait(false);

@@ -39,6 +39,13 @@ public interface ILayerPublishingService
         CancellationToken cancellationToken = default)
         => throw new NotSupportedException();
 
+    // Deletes one bounded batch of orphaned managed feature rows for layers already removed from the catalog.
+    Task<int> DeleteOrphanedFeatureRowsBatchAsync(
+        string connectionString,
+        FeatureCleanupBatchRequest request,
+        CancellationToken cancellationToken = default)
+        => Task.FromResult(0);
+
     Task<long> CountSourceRowsAsync(
         string connectionString,
         string schema,

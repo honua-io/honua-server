@@ -180,29 +180,16 @@ internal static partial class LayerPublishJobWork
             return NonRetryable(SafeFailureMessage);
         }
 
-        if (context is not null)
-        {
-            try
-            {
-                await context.RecordCommittedEffectAsync(
-                    LayerPublishCompletionReceipt.Create(
-                        summary.StorageLayerId, observedProgress.LastSnapshot, summary.MetadataRevision),
-                    CancellationToken.None).ConfigureAwait(false);
-            }
-            catch (Exception exception) when (exception is not OutOfMemoryException)
-            {
-                // The publication transaction already committed. A rejected receipt must not retry it.
-                Log.ReceiptFailed(logger, jobId, summary.StorageLayerId, exception);
-            }
-        }
+        var receipt = BuildReceiptData(summary, observedProgress.LastSnapshot);
+        await RecordCompletionReceiptAsync(context, receipt, new ReceiptLogTarget(jobId, logger))
+            .ConfigureAwait(false);
 
         // The database transaction has committed. A progress projection failure must not turn
         // this into a retry of the publication; the durable receipt also lets polling recover
         // the layer id from the execution record after a transient terminal-write failure.
         try
         {
-            await WriteTerminalAsync(progressStore, jobId, OperationStatus.Completed, summary.StorageLayerId,
-                errorMessage: null, observedProgress.LastSnapshot, summary.MetadataRevision).ConfigureAwait(false);
+            await WriteCompletedAsync(progressStore, jobId, receipt).ConfigureAwait(false);
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
@@ -214,6 +201,49 @@ internal static partial class LayerPublishJobWork
             services, exception => Log.NotificationFailed(logger, jobId, exception)).ConfigureAwait(false);
 
         return JobExecutionResult.Succeeded() with { CompletedWithCommittedEffects = true };
+    }
+
+    private readonly record struct ReceiptLogTarget(string JobId, ILogger Logger);
+
+    private static LayerPublishReceiptData BuildReceiptData(
+        PublishedLayerSummary summary,
+        (long RowsMaterialized, long RowsTotal)? lastSnapshot)
+        => new()
+        {
+            LayerId = summary.StorageLayerId,
+            Snapshot = lastSnapshot,
+            MetadataRevision = summary.MetadataRevision,
+            ServiceLayerIndex = summary.ServiceLayerIndex,
+        };
+
+    private static async Task RecordCompletionReceiptAsync(
+        IJobExecutionContext? context,
+        LayerPublishReceiptData receipt,
+        ReceiptLogTarget logTarget)
+    {
+        if (context is null)
+        {
+            return;
+        }
+
+        try
+        {
+            if (receipt.ServiceLayerIndex is >= 0)
+            {
+                await context.RecordCommittedEffectAsync(
+                    LayerPublishCompletionReceipt.CreateServiceLayerIndexReference(receipt.ServiceLayerIndex.Value),
+                    CancellationToken.None).ConfigureAwait(false);
+            }
+
+            await context.RecordCommittedEffectAsync(
+                LayerPublishCompletionReceipt.Create(receipt),
+                CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            // The publication transaction already committed. A rejected receipt must not retry it.
+            Log.ReceiptFailed(logTarget.Logger, logTarget.JobId, receipt.LayerId, exception);
+        }
     }
 
     internal static async Task WritePhaseAsync(
@@ -235,6 +265,32 @@ internal static partial class LayerPublishJobWork
             Status = status,
             CurrentPhase = phase,
             ErrorMessage = errorMessage,
+        }, ProgressRetention, CancellationToken.None).ConfigureAwait(false);
+    }
+
+    private static async Task WriteCompletedAsync(
+        IUniversalProgressStore progressStore,
+        string jobId,
+        LayerPublishReceiptData receipt)
+    {
+        var current = await progressStore.GetProgressAsync<LayerPublishJobProgress>(jobId, CancellationToken.None)
+            .ConfigureAwait(false);
+        if (current is null || (IsTerminal(current.Status) && current.Status != OperationStatus.Completed))
+        {
+            return;
+        }
+
+        await progressStore.SetProgressAsync(jobId, current with
+        {
+            Status = OperationStatus.Completed,
+            LayerId = receipt.LayerId,
+            ServiceLayerIndex = receipt.ServiceLayerIndex ?? current.ServiceLayerIndex,
+            MetadataRevision = receipt.MetadataRevision ?? current.MetadataRevision,
+            RowsMaterialized = receipt.Snapshot?.RowsMaterialized ?? current.RowsMaterialized,
+            RowsTotal = receipt.Snapshot?.RowsTotal ?? current.RowsTotal,
+            CompletedAt = DateTimeOffset.UtcNow,
+            ErrorMessage = null,
+            CurrentPhase = OperationStatus.Completed.ToString(),
         }, ProgressRetention, CancellationToken.None).ConfigureAwait(false);
     }
 

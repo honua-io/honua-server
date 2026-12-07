@@ -92,6 +92,8 @@ internal sealed partial class PostgreSqlLayerPublishingService(
         (publishingOptions ?? new LayerPublishingOptions()).GetValidatedMaterializationTimeoutSeconds();
     private readonly int _materializationBatchSize =
         (publishingOptions ?? new LayerPublishingOptions()).GetValidatedMaterializationBatchSize();
+    private readonly int _inlineFeatureDeleteLimit =
+        (publishingOptions ?? new LayerPublishingOptions()).GetValidatedInlineFeatureDeleteLimit();
     private readonly Honua.Core.Features.Styling.Abstractions.IStyleCatalog? _styleCatalog = styleCatalog;
 
     // The Honua-managed metadata schema that owns the shared `features` table

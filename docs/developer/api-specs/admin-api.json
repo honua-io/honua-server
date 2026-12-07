@@ -55691,6 +55691,12 @@
             "nullable": true,
             "description": "Published layer identifier after the transaction commits. Null on a Failed job."
           },
+          "serviceLayerIndex": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true,
+            "description": "Service-scoped layer index assigned to the published layer after the transaction commits. Null until completed."
+          },
           "layerId": {
             "type": "integer",
             "format": "int32",

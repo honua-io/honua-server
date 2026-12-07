@@ -57,7 +57,13 @@ public sealed class PublishedServicePreservationTests
         published.Metadata.Id.Should().Be("svc-publish-Roads-A");
         published.Metadata.Name.Should().Be("Roads A");
         published.ServiceType.Should().Be(MetadataV2ServiceType.EsriFeatureService);
-        published.Protocols.Should().Equal(ServiceProtocols.All);
+        published.Protocols.Should().Equal(ServiceProtocols.VectorDefaults);
+        published.Protocols.Should().NotContain(ServiceProtocols.SensorThings);
+        published.Protocols.Should().NotContain(ServiceProtocols.ImageServer);
+        published.Protocols.Should().NotContain(ServiceProtocols.OgcApiCoverages);
+        published.Protocols.Should().NotContain(ServiceProtocols.Wcs);
+        published.Protocols.Should().NotContain(ServiceProtocols.Terrain);
+        published.Protocols.Should().NotContain(ServiceProtocols.Elevation);
         published.Status.Lifecycle.Should().Be(MetadataV2LifecycleStatus.Active);
     }
 

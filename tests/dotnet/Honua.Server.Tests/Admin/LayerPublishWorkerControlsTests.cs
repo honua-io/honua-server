@@ -197,7 +197,36 @@ public sealed class LayerPublishWorkerControlsTests
         Assert.Equal(9, recovered.RowsTotal);
     }
 
-    private static ExecutionJobRecord CompletedJob(string receipt) => new()
+    [UnitTest]
+    public void Receipt_PreservesBothStorageLayerIdAndServiceLayerIndex()
+    {
+        var receipt = LayerPublishCompletionReceipt.Create(new LayerPublishReceiptData
+        {
+            LayerId = 6,
+            Snapshot = (100, 100),
+            MetadataRevision = 14,
+            ServiceLayerIndex = 0,
+        });
+        var indexRef = LayerPublishCompletionReceipt.CreateServiceLayerIndexReference(0);
+        Assert.Equal("layer-publish:6:100:100:14", receipt);
+        Assert.Equal("layer-publish-index:0", indexRef);
+
+        var progress = new LayerPublishJobProgress
+        {
+            OperationId = "publish",
+            Status = ProgressStatus.Processing,
+            RowsMaterialized = 0,
+            RowsTotal = 100,
+            StartedAt = DateTimeOffset.UtcNow,
+        };
+        var recovered = LayerPublishJobService.ProjectExecutionOutcome(progress, CompletedJob(indexRef, receipt));
+        Assert.Equal(6, recovered.StorageLayerId);
+        Assert.Equal(6, recovered.LayerId);
+        Assert.Equal(0, recovered.ServiceLayerIndex);
+        Assert.Equal(14, recovered.MetadataRevision);
+    }
+
+    private static ExecutionJobRecord CompletedJob(params string[] receipts) => new()
     {
         OperationId = "publish",
         Status = ExecutionJobStatus.Succeeded,
@@ -210,7 +239,7 @@ public sealed class LayerPublishWorkerControlsTests
             Backend = "honua-aws-batch",
             WorkloadName = "publish",
         },
-        CommittedEffectReferences = [receipt],
+        CommittedEffectReferences = receipts,
     };
 
     private static PublishedLayerSummary Summary(long? metadataRevision = null) => new()

@@ -160,7 +160,8 @@ public sealed class VectorTileServerEndpointTests : IAsyncLifetime
         foreach (var url in badCoordinates)
         {
             var response = await _fixture.Client.GetAsync(url);
-            await response.AssertGeoServicesErrorAsync(400);
+            response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+            response.Content.Headers.ContentType?.MediaType.Should().Be("application/problem+json");
         }
     }
 
@@ -169,12 +170,12 @@ public sealed class VectorTileServerEndpointTests : IAsyncLifetime
     [Endpoint("GET /rest/services/{serviceId}/VectorTileServer/tile/{z}/{y}/{x}.pbf")]
     public async Task VectorTileServer_Tile_OutOfRangeZoom_ReturnsBadRequest()
     {
-        // Zoom above LimitsOptions.Tiles.MaxTileZoom -> 400 Bad Request.
+        // Zoom above LimitsOptions.Tiles.MaxTileZoom -> real HTTP 400 Bad Request (never HTTP 200 JSON).
         var response = await _fixture.Client.GetAsync(
             $"/rest/services/{WebAppFixture.TestServiceId}/VectorTileServer/tile/30/0/0.pbf");
 
-        // GeoServices always returns HTTP 200; error code is in the JSON body.
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        response.Content.Headers.ContentType?.MediaType.Should().Be("application/problem+json");
     }
 
     [IntegrationTest]
@@ -185,8 +186,8 @@ public sealed class VectorTileServerEndpointTests : IAsyncLifetime
         var response = await _fixture.Client.GetAsync(
             "/rest/services/does-not-exist/VectorTileServer/tile/1/0/0.pbf");
 
-        // GeoServices always returns HTTP 200; error code is in the JSON body.
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        response.Content.Headers.ContentType?.MediaType.Should().Be("application/problem+json");
     }
 
     [IntegrationTest]

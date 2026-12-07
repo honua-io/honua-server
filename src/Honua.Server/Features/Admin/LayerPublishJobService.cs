@@ -244,6 +244,7 @@ internal sealed class LayerPublishJobService(
                 CompletedAt = job.CompletedAt ?? job.UpdatedAt,
                 CurrentPhase = job.CurrentPhase ?? "Completed",
                 LayerId = progress.LayerId ?? completion?.LayerId,
+                ServiceLayerIndex = progress.ServiceLayerIndex ?? completion?.ServiceLayerIndex,
                 MetadataRevision = completion?.MetadataRevision ?? progress.MetadataRevision,
                 RowsMaterialized = completion?.RowsMaterialized ?? progress.RowsMaterialized,
                 RowsTotal = completion?.RowsTotal ?? progress.RowsTotal,
@@ -286,6 +287,13 @@ internal static class LayerPublishServiceCollectionExtensions
         services.AddSingleton(static provider => LayerPublishRunnerDecision.Resolve(provider));
         services.AddScoped<LayerPublishJobDispatcher>();
         services.AddScoped<ILayerPublishJobs, LayerPublishJobService>();
+        return services;
+    }
+
+    internal static IServiceCollection AddLayerFeatureCleanupJobs(this IServiceCollection services)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IJobExecutor, LayerFeatureCleanupJobExecutor>());
         return services;
     }
 }

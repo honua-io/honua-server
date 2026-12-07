@@ -66,6 +66,25 @@ public static class ServiceProtocols
         Elevation
     ];
 
+    // Default protocols enabled when publishing a vector table. Raster-only protocols
+    // (ImageServer, Coverages, WCS, Terrain, Elevation), experimental SensorThings, and
+    // GPServer stay off until explicitly opted in or backed by matching data.
+    public static readonly string[] VectorDefaults =
+    [
+        FeatureServer,
+        MapServer,
+        VectorTileServer,
+        OgcFeatures,
+        OgcApiMaps,
+        OgcApiTiles,
+        Wfs20,
+        Wms,
+        Wmts,
+        OData,
+        Grpc,
+        Stac
+    ];
+
     // Protocols that read only imported rasters (postgis_raster). ImageServer, coverages and WCS
     // stay: they also serve cloud-optimized GeoTIFF and Zarr sources, which need no raster extension.
     public static readonly string[] RequiringRasterStorage =

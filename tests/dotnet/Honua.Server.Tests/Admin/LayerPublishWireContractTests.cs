@@ -178,13 +178,14 @@ public sealed class LayerPublishWireContractTests
         var payload = body.RootElement.GetProperty("data");
         var schema = ResponseDataSchema(spec, "/connections/{id}/layers/jobs/{jobId}", "get", "200");
         AssertDocumentedProperties(schema, payload);
-        Assert.Equal(7, schema.GetProperty("properties").EnumerateObject().Count());
+        Assert.Equal(8, schema.GetProperty("properties").EnumerateObject().Count());
         Assert.Contains(status, schema.GetProperty("properties").GetProperty("status").GetProperty("enum")
             .EnumerateArray().Select(value => value.GetString()));
         Assert.Equal(status, payload.GetProperty("status").GetString());
         Assert.Equal(storageLayerId.HasValue ? 330000 : 1000, payload.GetProperty("rowsMaterialized").GetInt64());
         Assert.Equal(330000, payload.GetProperty("rowsTotal").GetInt64());
         Assert.True(schema.GetProperty("properties").GetProperty("storageLayerId").GetProperty("nullable").GetBoolean());
+        Assert.True(schema.GetProperty("properties").GetProperty("serviceLayerIndex").GetProperty("nullable").GetBoolean());
         Assert.True(schema.GetProperty("properties").GetProperty("errorMessage").GetProperty("nullable").GetBoolean());
         var actualStorageLayerId = payload.GetProperty("storageLayerId");
         Assert.Equal(storageLayerId, actualStorageLayerId.ValueKind == JsonValueKind.Null ? null : actualStorageLayerId.GetInt32());

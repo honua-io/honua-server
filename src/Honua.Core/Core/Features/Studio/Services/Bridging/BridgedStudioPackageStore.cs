@@ -47,6 +47,9 @@ public sealed class BridgedStudioPackageStore : IStudioPackageStore
     public Task<bool> DeleteDraftAsync(Guid draftId, long expectedGeneration, CancellationToken cancellationToken = default)
         => _inner.DeleteDraftAsync(draftId, expectedGeneration, cancellationToken);
 
+    public Task<bool> DeleteContentItemAsync(Guid itemId, CancellationToken cancellationToken = default)
+        => _inner.DeleteContentItemAsync(itemId, cancellationToken);
+
     public async Task<StudioContentVersion> CreateVersionAsync(
         StudioPackageDraft draft,
         string? changeNote,

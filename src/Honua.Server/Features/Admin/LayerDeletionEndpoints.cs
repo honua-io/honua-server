@@ -65,13 +65,23 @@ internal static partial class LayerDeletionEndpoints
         var logger = context.RequestServices.GetRequiredService<ILogger<LayerDeletionEndpointsLog>>();
         try
         {
-            var result = await ExecuteAsync(call, context).ConfigureAwait(false);
+            var (connectionId, result) = await ExecuteAsync(call, context).ConfigureAwait(false);
             if (result is null)
             {
+                var recentCleanup = await LayerFeatureCleanupDispatcher
+                    .TryFindRecentCleanupAsync(connectionId, call.Target, context)
+                    .ConfigureAwait(false);
+                if (recentCleanup is not null)
+                {
+                    return Results.Json(
+                        ApiResponse<LayerDeletionResult>.CreateSuccess(recentCleanup),
+                        LayerPublishingJsonContext.Default.ApiResponseLayerDeletionResult);
+                }
+
                 return TypedResults.NotFound(ApiResponse<object>.Failure("The requested resource was not found."));
             }
 
-            result = await AfterCommitAsync(result, context, logger).ConfigureAwait(false);
+            result = await AfterCommitAsync(new(connectionId, call, result), context, logger).ConfigureAwait(false);
             return Results.Json(
                 ApiResponse<LayerDeletionResult>.CreateSuccess(result),
                 LayerPublishingJsonContext.Default.ApiResponseLayerDeletionResult);
@@ -82,7 +92,9 @@ internal static partial class LayerDeletionEndpoints
         }
     }
 
-    private static async Task<LayerDeletionResult?> ExecuteAsync(DeletionCall call, HttpContext context)
+    private sealed record CommittedDeletion(Guid ConnectionId, DeletionCall Call, LayerDeletionResult Result);
+
+    private static async Task<(Guid ConnectionId, LayerDeletionResult? Result)> ExecuteAsync(DeletionCall call, HttpContext context)
     {
         var services = context.RequestServices;
         var connectionId = await LayerPublishingEndpoints.ResolveConnectionIdAsync(call.ConnectionKey, context).ConfigureAwait(false);
@@ -96,7 +108,7 @@ internal static partial class LayerDeletionEndpoints
                 LayerPublishingErrorKind.Validation, LayerCatalogMigrationFailure.Describe(migrationResult));
         }
 
-        return await services.GetRequiredService<ILayerPublishingService>().DeleteAsync(
+        var result = await services.GetRequiredService<ILayerPublishingService>().DeleteAsync(
             connectionString,
             new LayerDeletionRequest
             {
@@ -105,15 +117,22 @@ internal static partial class LayerDeletionEndpoints
                 StudioReferences = services.GetService<IStudioSourceReferenceIndex>()
             },
             context.RequestAborted).ConfigureAwait(false);
+        return (connectionId, result);
     }
 
     // The delete has committed, so cleanup runs to the end even if the caller disconnects.
     // Cache, notification, export, attachment and audit failures are logged, never returned.
     private static async Task<LayerDeletionResult> AfterCommitAsync(
-        LayerDeletionResult result,
+        CommittedDeletion committed,
         HttpContext context,
         ILogger<LayerDeletionEndpointsLog> logger)
     {
+        var result = committed.Result;
+        if (result.PendingFeatureCleanupLayerIds.Count > 0)
+        {
+            result = await EnqueueFeatureCleanupAsync(committed, context, logger).ConfigureAwait(false);
+        }
+
         await EvictCachesAsync(result, context, logger).ConfigureAwait(false);
         await LayerPublishCatalogNotifications.BroadcastAsync(
                 context.RequestServices, exception => LayerDeletionLog.NotificationFailed(logger, exception))
@@ -125,6 +144,37 @@ internal static partial class LayerDeletionEndpoints
         await DeleteAttachmentsAsync(result, context, logger).ConfigureAwait(false);
         await RecordAuditAsync(result, context, logger).ConfigureAwait(false);
         return result;
+    }
+
+    private static async Task<LayerDeletionResult> EnqueueFeatureCleanupAsync(
+        CommittedDeletion committed,
+        HttpContext context,
+        ILogger<LayerDeletionEndpointsLog> logger)
+    {
+        try
+        {
+            var dispatch = await LayerFeatureCleanupDispatcher.EnqueueAsync(
+                new LayerFeatureCleanupEnqueueRequest
+                {
+                    ConnectionId = committed.ConnectionId,
+                    ConnectionKey = committed.Call.ConnectionKey,
+                    Target = committed.Call.Target,
+                    Result = committed.Result,
+                },
+                context,
+                logger).ConfigureAwait(false);
+            return committed.Result with
+            {
+                FeatureCleanupJobId = dispatch.JobId,
+                FeatureCleanupStatusUrl = dispatch.StatusUrl,
+                FeatureCleanupStatus = dispatch.Status,
+            };
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            LayerDeletionLog.FeatureCleanupEnqueueFailed(logger, ex);
+            return committed.Result;
+        }
     }
 
     private static async Task EvictCachesAsync(
@@ -277,5 +327,8 @@ internal static partial class LayerDeletionEndpoints
 
         [LoggerMessage(EventId = 9666, Level = LogLevel.Warning, Message = "Layer deleted but removing its attachments failed")]
         public static partial void AttachmentCleanupFailed(ILogger logger, Exception exception);
+
+        [LoggerMessage(EventId = 9667, Level = LogLevel.Error, Message = "Layer deleted but enqueueing background feature cleanup failed")]
+        public static partial void FeatureCleanupEnqueueFailed(ILogger logger, Exception exception);
     }
 }

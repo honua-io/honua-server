@@ -53,7 +53,7 @@ public sealed class LayerValidationHelpersV2Tests
 
     [UnitTest]
     [Operation(Operations.Metadata)]
-    public async Task ValidateCollectionWithAccessV2_TwoServicesWithLayerZero_ResolvesByStorageIdAndReturnsConflictOnZero()
+    public async Task ValidateCollectionWithAccessV2_TwoServicesWithLayerZero_ResolvesByStorageIdAndReturnsNotFoundOnZero()
     {
         var context = BuildTwoServiceLayerZeroContext();
 
@@ -62,10 +62,10 @@ public sealed class LayerValidationHelpersV2Tests
         storageA.IsValid.Should().BeTrue();
         storageA.Resource!.Metadata.Id.Should().Be("res-a");
 
-        var ambiguous = await LayerValidationHelpers.ValidateCollectionWithAccessV2Async(
+        var missing = await LayerValidationHelpers.ValidateCollectionWithAccessV2Async(
             context, "0", AccessScope.Read, ServiceProtocols.OgcFeatures, preferAdvertisedCollectionId: true);
-        ambiguous.IsValid.Should().BeFalse();
-        ambiguous.ErrorResult.Should().BeAssignableTo<IStatusCodeHttpResult>().Which.StatusCode.Should().Be(StatusCodes.Status409Conflict);
+        missing.IsValid.Should().BeFalse();
+        missing.ErrorResult.Should().BeAssignableTo<IStatusCodeHttpResult>().Which.StatusCode.Should().Be(StatusCodes.Status404NotFound);
 
         var snapshot = await context.RequestServices
             .GetRequiredService<IMetadataV2GraphProvider>()
@@ -74,6 +74,71 @@ public sealed class LayerValidationHelpersV2Tests
         primaryByResource.Should().ContainKeys("res-a", "res-b");
         primaryByResource["res-a"].Metadata.Id.Should().Be("svc-a");
         primaryByResource["res-b"].Metadata.Id.Should().Be("svc-b");
+    }
+
+    [UnitTest]
+    [Operation(Operations.Metadata)]
+    public async Task ValidateCollectionWithAccessV2_DeletedOrDisabledStorageId_ReturnsNotFoundEvenWhenAnotherLayerHasThatIndex()
+    {
+        var context = BuildDeletedOrDisabledCollectionContext();
+
+        // Disabled storage layer 1 must 404 rather than resolve public layer 4 (whose service index is 1).
+        var disabled = await LayerValidationHelpers.ValidateCollectionWithAccessV2Async(
+            context, "1", AccessScope.Read, ServiceProtocols.OgcFeatures, preferAdvertisedCollectionId: true);
+        disabled.IsValid.Should().BeFalse();
+        disabled.ErrorResult.Should().BeAssignableTo<IStatusCodeHttpResult>().Which.StatusCode.Should().Be(StatusCodes.Status404NotFound);
+
+        // Deleted storage layer 2 must 404 rather than resolve public layer 4 (whose service index is 2).
+        var deleted = await LayerValidationHelpers.ValidateCollectionWithAccessV2Async(
+            context, "2", AccessScope.Read, ServiceProtocols.OgcFeatures, preferAdvertisedCollectionId: true);
+        deleted.IsValid.Should().BeFalse();
+        deleted.ErrorResult.Should().BeAssignableTo<IStatusCodeHttpResult>().Which.StatusCode.Should().Be(StatusCodes.Status404NotFound);
+
+        // Storage layer 4 still resolves by its own advertised storage id.
+        var active = await LayerValidationHelpers.ValidateCollectionWithAccessV2Async(
+            context, "4", AccessScope.Read, ServiceProtocols.OgcFeatures, preferAdvertisedCollectionId: true);
+        active.IsValid.Should().BeTrue();
+        active.Resource!.Metadata.Id.Should().Be("res-new");
+    }
+
+    private static DefaultHttpContext BuildDeletedOrDisabledCollectionContext()
+    {
+        var publicPolicy = new AccessPolicy { AllowAnonymous = true };
+        var privatePolicy = new AccessPolicy { AllowAnonymous = false };
+        var graph = new TestMetadataV2GraphBuilder()
+            .AddService("svc-private", "svc-private", protocols: [ServiceProtocols.FeatureServer, ServiceProtocols.OgcFeatures])
+            .AddService("svc-public", "svc-public", protocols: [ServiceProtocols.FeatureServer, ServiceProtocols.OgcFeatures])
+            .AddResource("res-disabled", "private_layer")
+            .AddResource("res-new", "public_layer")
+            .AddStorageBinding("bind-1", "res-disabled", "public.private_layer", storageLayerId: 1)
+            .AddStorageBinding("bind-4", "res-new", "public.public_layer", storageLayerId: 4)
+            .AddPublication("pub-disabled", "svc-private", "res-disabled", null, 0, "bind-1", null, MetadataV2LayerType.EsriFeatureLayer)
+            .AddPublication("pub-public-1", "svc-public", "res-new", null, 1, "bind-4", null, MetadataV2LayerType.EsriFeatureLayer)
+            .AddPublication("pub-public-2", "svc-public", "res-new", null, 2, "bind-4", null, MetadataV2LayerType.EsriFeatureLayer)
+            .Build();
+        graph = graph with
+        {
+            Services = [graph.Services[0] with { AccessPolicy = privatePolicy }, graph.Services[1] with { AccessPolicy = publicPolicy }],
+            Resources =
+            [
+                graph.Resources[0] with
+                {
+                    AccessPolicy = privatePolicy,
+                    Status = new MetadataV2Status { Lifecycle = MetadataV2LifecycleStatus.Retired }
+                },
+                graph.Resources[1] with { AccessPolicy = publicPolicy },
+            ],
+            Publications =
+            [
+                graph.Publications[0] with { Status = new MetadataV2Status { Lifecycle = MetadataV2LifecycleStatus.Retired } },
+                graph.Publications[1],
+                graph.Publications[2],
+            ],
+        };
+        var services = new ServiceCollection();
+        services.AddSingleton<IAccessPolicyEvaluator, AccessPolicyEvaluator>();
+        services.AddSingleton<IMetadataV2GraphProvider>(new TestMetadataV2GraphProvider(graph));
+        return new DefaultHttpContext { RequestServices = services.BuildServiceProvider() };
     }
 
     [UnitTest]

@@ -111,7 +111,10 @@ public enum ExecutionJobKind
     GeoServerImport,
 
     // A tile-cache package above the in-request import size.
-    TileCachePackageImport
+    TileCachePackageImport,
+
+    // Batched background deletion of managed feature rows after a layer or service is removed from the catalog.
+    LayerFeatureCleanup
 }
 
 public enum ExecutionJobStatus

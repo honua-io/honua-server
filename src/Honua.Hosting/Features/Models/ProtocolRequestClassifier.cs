@@ -133,6 +133,24 @@ internal static class ProtocolRequestClassifier
         return span[ranges[1]].Equals("admin", StringComparison.OrdinalIgnoreCase);
     }
 
+    // Binary vector tile routes expect protobuf bytes or a real HTTP error status, never HTTP 200 JSON.
+    internal static bool IsVectorTileRoute(PathString path)
+    {
+        if (path.StartsWithSegments("/rest/services", out var restRemaining))
+        {
+            return MatchesRestServiceAlias(restRemaining, "VectorTileServer", "tile");
+        }
+
+        if (path.StartsWithSegments("/tiles", out var tilesRemaining))
+        {
+            var value = tilesRemaining.Value;
+            return !string.IsNullOrEmpty(value) &&
+                !value.EndsWith("/tile.json", StringComparison.OrdinalIgnoreCase);
+        }
+
+        return false;
+    }
+
     internal static bool IsGeoServices(PathString path) =>
         path.StartsWithSegments("/rest/services") ||
         path.StartsWithSegments("/tiles") ||

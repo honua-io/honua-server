@@ -950,7 +950,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
             Metadata = metadata,
             ServiceType = MetadataV2ServiceType.EsriFeatureService,
             Route = $"/rest/services/{serviceName}/FeatureServer",
-            Protocols = MetadataV2ServiceProtocols.All,
+            Protocols = MetadataV2ServiceProtocols.VectorDefaults,
             SpatialReference = CreateSpatialReference(srid),
             Status = ActiveReadyStatus(now)
         };

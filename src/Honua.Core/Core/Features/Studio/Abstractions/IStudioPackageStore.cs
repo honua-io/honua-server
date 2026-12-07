@@ -23,6 +23,9 @@ public interface IStudioPackageStore
 
     Task<bool> DeleteDraftAsync(Guid draftId, long expectedGeneration, CancellationToken cancellationToken = default);
 
+    Task<bool> DeleteContentItemAsync(Guid itemId, CancellationToken cancellationToken = default)
+        => throw new NotSupportedException();
+
     Task<StudioContentVersion> CreateVersionAsync(StudioPackageDraft draft, string? changeNote, string? actorId, CancellationToken cancellationToken = default);
 
     Task AdvanceDraftBaseVersionAsync(Guid draftId, Guid versionId, CancellationToken cancellationToken = default)
@@ -139,6 +142,26 @@ public sealed class StudioPublicationRouteConflictException : InvalidOperationEx
     public Guid OwningItemId { get; }
 }
 
+public sealed record StudioContentItemReference(string Family, Guid ItemId, string PackageKey);
+
+public sealed class StudioContentItemInUseException : InvalidOperationException
+{
+    public StudioContentItemInUseException(IReadOnlyList<StudioContentItemReference> references)
+        : base(Describe(references))
+    {
+        References = references;
+    }
+
+    public IReadOnlyList<StudioContentItemReference> References { get; }
+
+    private static string Describe(IReadOnlyList<StudioContentItemReference> references)
+    {
+        ArgumentNullException.ThrowIfNull(references);
+        var named = string.Join(", ", references.Select(reference => $"{reference.Family} '{reference.PackageKey}'"));
+        return $"Still used by {named}. Remove these references first.";
+    }
+}
+
 public interface IStudioPackageValidator
 {
     StudioValidationSummary Validate(StudioPackageEnvelope envelope);
@@ -165,6 +188,9 @@ public interface IStudioPackageLifecycleService
     Task<bool> DeleteDraftAsync(Guid draftId, CancellationToken cancellationToken = default);
 
     Task<bool> DeleteDraftAsync(Guid draftId, long expectedGeneration, CancellationToken cancellationToken = default);
+
+    Task<bool> DeleteContentItemAsync(Guid itemId, CancellationToken cancellationToken = default)
+        => throw new NotSupportedException();
 
     Task<StudioValidationSummary?> ValidateDraftAsync(Guid draftId, string? actorId, CancellationToken cancellationToken = default);
 

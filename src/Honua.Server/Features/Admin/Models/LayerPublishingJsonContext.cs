@@ -21,6 +21,7 @@ namespace Honua.Server.Features.Admin.Models;
 [JsonSerializable(typeof(LayerPublishAcceptedResponse))]
 [JsonSerializable(typeof(LayerPublishJobStatusResponse))]
 [JsonSerializable(typeof(LayerPublishJobPayload))]
+[JsonSerializable(typeof(LayerFeatureCleanupJobPayload))]
 [JsonSerializable(typeof(ApiResponse<TablePublishValidationResult>))]
 [JsonSerializable(typeof(ApiResponse<LayerExtentRefreshResult>))]
 [JsonSerializable(typeof(ApiResponse<MaterializedFeatureRefreshResult>))]

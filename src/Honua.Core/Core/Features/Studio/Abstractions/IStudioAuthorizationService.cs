@@ -16,6 +16,8 @@ public enum StudioAuthorizationOperation
 
     DeleteDraft,
 
+    DeleteContentItem,
+
     ValidateDraft,
 
     CreateVersion,

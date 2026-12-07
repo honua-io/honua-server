@@ -138,6 +138,8 @@ public sealed class LayerPublishJobStatusResponse
     // Deprecated wire alias of StorageLayerId; published clients still read layerId.
     public int? LayerId => StorageLayerId;
 
+    public int? ServiceLayerIndex { get; init; }
+
     public string? ErrorMessage { get; init; }
 }
 

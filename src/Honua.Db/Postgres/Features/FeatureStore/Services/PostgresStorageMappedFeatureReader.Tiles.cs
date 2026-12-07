@@ -41,6 +41,9 @@ internal sealed partial class PostgresStorageMappedFeatureReader : ITileProvider
         return pooled is null ? null : pooled.Span.ToArray();
     }
 
+    private bool IsPointLayer
+        => _resource.ReadGeometryType() is MetadataV2GeometryType.Point or MetadataV2GeometryType.MultiPoint;
+
     public async Task<PooledTileData?> GetMvtTilePooledAsync(
         MvtTileRequest request,
         CancellationToken cancellationToken = default)
@@ -66,16 +69,16 @@ internal sealed partial class PostgresStorageMappedFeatureReader : ITileProvider
                 step => BuildMvtTileSql(spec, step),
                 ExecuteTilePooledAsync)
             {
-                HasPointTypmod = effectiveQuery.VersionContext is not { IsDefault: false } &&
-                    _resource.ReadGeometryType() == MetadataV2GeometryType.Point
+                HasPointTypmod = effectiveQuery.VersionContext is not { IsDefault: false } && IsPointLayer
                     ? HasPointTypmodAsync
                     : null
             },
             cancellationToken).ConfigureAwait(false);
     }
 
-    // Publication metadata is only a hint. A generic geometry column can contain lines or
-    // polygons even on a published Point layer. Branch overlays can also have a different type.
+    // Publication metadata is only a hint. A table with an explicit non-point typmod (lines or
+    // polygons) keeps topology simplification; Point/MultiPoint or untyped geometry columns on a
+    // published point layer switch to spatial grid thinning once attribute omission still overflows.
     private async Task<bool> HasPointTypmodAsync(CancellationToken cancellationToken)
     {
         await using var lease = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
@@ -85,8 +88,9 @@ internal sealed partial class PostgresStorageMappedFeatureReader : ITileProvider
                 JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
                 WHERE a.attrelid = pg_catalog.to_regclass($1) AND a.attname = $2
                   AND c.relkind IN ('r', 'p') AND NOT a.attisdropped
-                  AND a.atttypid = 'geometry'::regtype AND a.atttypmod >= 0
-                  AND pg_catalog.format_type(a.atttypid, a.atttypmod) ~ '^geometry[(]Point(,[0-9]+)?[)]$')
+                  AND a.atttypid = 'geometry'::regtype
+                  AND (a.atttypmod < 0
+                       OR pg_catalog.format_type(a.atttypid, a.atttypmod) ~ '^geometry[(](Multi)?Point(,[0-9]+)?[)]$'))
             """, lease.Connection, lease.Transaction);
         command.Parameters.AddWithValue(_qualifiedTableName);
         command.Parameters.AddWithValue(_mapping.GeometryColumn!);
@@ -165,10 +169,12 @@ internal sealed partial class PostgresStorageMappedFeatureReader : ITileProvider
         var selection = ResolveTileDatumSelection(spec);
         var geometryForTile = TransformGeometryForTile(FiniteGeometrySql.NullIfNonFinite(geometry), spec.TargetSrid, selection);
         var unsimplifiedTileGeometry = geometryForTile;
-        geometryForTile = ApplyPassOneSimplification(sql, spec, geometryForTile);
+        geometryForTile = IsPointLayer
+            ? geometryForTile
+            : ApplyPassOneSimplification(sql, spec, geometryForTile);
 
         var originalGeometryForTile = geometryForTile;
-        if (!step.IsFull)
+        if (!step.IsFull && !step.HasPointThinning)
         {
             geometryForTile = MvtTileBudget.Generalize(
                 geometryForTile,
@@ -272,36 +278,173 @@ internal sealed partial class PostgresStorageMappedFeatureReader : ITileProvider
             value => sql.AddParameter(value));
     }
 
+    private readonly record struct TileSelectParameters(
+        string ExtentParam,
+        string BufferParam,
+        int EffectiveLimit);
+
     private void AppendTileSelectSql(SqlBuilder sql, TileBuildSpec spec, TileGeometryExpressions geom)
     {
         var req = spec.Request;
-        var extentParam = sql.AddParameter(spec.TileExtent);
-        var bufferParam = sql.AddParameter(req.TileOptions.TileBuffer);
-        var attributes = geom.Step.OmitAttributes ? null : BuildAttributesJsonbExpression(spec.EffectiveQuery, sql);
-        var geomSql = MvtTileBudget.EncodeGeometry(geom.GeometryForTile, geom.OriginalGeometryForTile, new(geom.TileEnvelope, extentParam, bufferParam));
-        var attrColumn = attributes is null ? string.Empty : $",\n                        {attributes} AS attributes";
+        var selectParams = new TileSelectParameters(
+            sql.AddParameter(spec.TileExtent),
+            sql.AddParameter(req.TileOptions.TileBuffer),
+            MvtTileBudget.EffectiveFeatureLimit(req.TileLimits.MaxFeaturesPerTile, geom.Step));
+        var gridCells = geom.Step.PointGridCells is int cells && cells > 0
+            ? MvtTileBudget.BuildPointGridCellExpressions(new("_tile_geom", spec.Bounds, cells), value => sql.AddParameter(value))
+            : null;
+        if (gridCells is { } grid)
+        {
+            AppendPointGridTileSql(sql, (spec, geom, selectParams), grid);
+            return;
+        }
+
+        if (selectParams.EffectiveLimit > 0)
+        {
+            AppendBoundedTileSql(sql, spec, (geom, selectParams));
+            return;
+        }
+
+        AppendUnboundedTileSql(sql, spec, (geom, selectParams));
+    }
+
+    private void AppendPointGridTileSql(
+        SqlBuilder sql,
+        (TileBuildSpec Spec, TileGeometryExpressions Geom, TileSelectParameters Select) tile,
+        (string CellX, string CellY) grid)
+    {
+        sql.Append(CultureInfo.InvariantCulture, $"""
+            SELECT ST_AsMVT(tile, 'layer', {tile.Select.ExtentParam}, 'geom')
+            FROM (
+                SELECT DISTINCT ON ({grid.CellX}, {grid.CellY})
+                    _mvt.objectid,
+                    ST_AsMVTGeom(_mvt._tile_geom, {tile.Geom.TileEnvelope}, {tile.Select.ExtentParam}, {tile.Select.BufferParam}) AS geom
+                FROM (
+                    SELECT
+                        {_primaryKeyColumn}::bigint AS objectid,
+                        {tile.Geom.GeometryForTile} AS _tile_geom
+                    FROM (
+                        SELECT {_primaryKeyColumn}, {_geometryColumn}
+                        FROM {BuildFeatureSource(tile.Spec.EffectiveQuery, sql)}
+            """);
+        AppendTileSpatialFilter(sql, tile.Spec, tile.Geom);
+        if (tile.Select.EffectiveLimit > 0)
+        {
+            sql.Append(CultureInfo.InvariantCulture,
+                $" ORDER BY {MvtTileBudget.ThinningOrder(_primaryKeyColumn)} LIMIT {sql.AddParameter(tile.Select.EffectiveLimit)}");
+        }
 
         sql.Append(CultureInfo.InvariantCulture, $"""
-            SELECT ST_AsMVT(tile, 'layer', {extentParam}, 'geom')
+                    ) AS _honua_tile_src
+                ) AS _mvt
+                WHERE _mvt._tile_geom IS NOT NULL
+                ORDER BY {grid.CellX}, {grid.CellY}, hashint8(_mvt.objectid), _mvt.objectid
+            ) AS tile
+            """);
+    }
+
+    private void AppendBoundedTileSql(
+        SqlBuilder sql,
+        TileBuildSpec spec,
+        (TileGeometryExpressions Geom, TileSelectParameters Select) tile)
+    {
+        var attributes = tile.Geom.Step.OmitAttributes ? null : BuildAttributesJsonbExpression(spec.EffectiveQuery, sql);
+        var attrColumn = attributes is null ? string.Empty : $",\n                        {attributes} AS attributes";
+        var geomSql = MvtTileBudget.EncodeGeometry(
+            tile.Geom.GeometryForTile, tile.Geom.OriginalGeometryForTile,
+            new(tile.Geom.TileEnvelope, tile.Select.ExtentParam, tile.Select.BufferParam));
+        var rawColumns = tile.Geom.Step.OmitAttributes
+            ? BuildTileGeometrySourceProjection()
+            : BuildTileFullSourceProjection(spec.EffectiveQuery);
+        sql.Append(CultureInfo.InvariantCulture, $"""
+            SELECT ST_AsMVT(tile, 'layer', {tile.Select.ExtentParam}, 'geom')
+            FROM (
+                SELECT
+                    {_primaryKeyColumn}::bigint AS objectid{attrColumn},
+                    {geomSql} AS geom
+                FROM (
+                    SELECT {rawColumns}
+                    FROM {BuildFeatureSource(spec.EffectiveQuery, sql)}
+            """);
+        AppendTileSpatialFilter(sql, spec, tile.Geom);
+        sql.Append(CultureInfo.InvariantCulture,
+            $" ORDER BY {MvtTileBudget.ThinningOrder(_primaryKeyColumn)} LIMIT {sql.AddParameter(tile.Select.EffectiveLimit)}");
+        sql.Append(CultureInfo.InvariantCulture, " ) AS _honua_tile_src ) AS tile");
+    }
+
+    private void AppendUnboundedTileSql(
+        SqlBuilder sql,
+        TileBuildSpec spec,
+        (TileGeometryExpressions Geom, TileSelectParameters Select) tile)
+    {
+        var attributes = tile.Geom.Step.OmitAttributes ? null : BuildAttributesJsonbExpression(spec.EffectiveQuery, sql);
+        var attrColumn = attributes is null ? string.Empty : $",\n                        {attributes} AS attributes";
+        var geomSql = MvtTileBudget.EncodeGeometry(
+            tile.Geom.GeometryForTile, tile.Geom.OriginalGeometryForTile,
+            new(tile.Geom.TileEnvelope, tile.Select.ExtentParam, tile.Select.BufferParam));
+        sql.Append(CultureInfo.InvariantCulture, $"""
+            SELECT ST_AsMVT(tile, 'layer', {tile.Select.ExtentParam}, 'geom')
             FROM (
                 SELECT
                     {_primaryKeyColumn}::bigint AS objectid{attrColumn},
                     {geomSql} AS geom
                 FROM {BuildFeatureSource(spec.EffectiveQuery, sql)}
             """);
+        AppendTileSpatialFilter(sql, spec, tile.Geom);
+        sql.Append(CultureInfo.InvariantCulture, " ) AS tile");
+    }
 
+    private void AppendTileSpatialFilter(
+        SqlBuilder sql,
+        TileBuildSpec spec,
+        TileGeometryExpressions geom)
+    {
+        var filterEnvelopeSql = $"(SELECT {geom.EnvelopeForFilter})";
         AppendFilter(sql, spec.EffectiveQuery);
         sql.Append(CultureInfo.InvariantCulture,
-            $" {BuildWhereJoiner(sql)} {geom.FilterGeometry} && {geom.EnvelopeForFilter} AND ST_Intersects({geom.FilterGeometry}, {geom.EnvelopeForFilter})"
+            $" {BuildWhereJoiner(sql)} {geom.FilterGeometry} && {filterEnvelopeSql} AND ST_Intersects({geom.FilterGeometry}, {filterEnvelopeSql})"
             + $" AND {FiniteGeometrySql.IsFinite(geom.Geometry)}");
+    }
 
-        if (req.TileLimits.MaxFeaturesPerTile > 0)
+    private string BuildTileGeometrySourceProjection()
+        => _geometryColumn is null || string.Equals(_geometryColumn, _primaryKeyColumn, StringComparison.Ordinal)
+            ? _primaryKeyColumn
+            : $"{_primaryKeyColumn}, {_geometryColumn}";
+
+    private string BuildTileFullSourceProjection(FeatureQuery query)
+    {
+        var columns = new List<string> { _primaryKeyColumn };
+        var names = new HashSet<string>(columns, StringComparer.Ordinal);
+        void AddColumn(string column)
         {
-            sql.Append(CultureInfo.InvariantCulture,
-                $" ORDER BY {MvtTileBudget.ThinningOrder(_primaryKeyColumn)} LIMIT {sql.AddParameter(req.TileLimits.MaxFeaturesPerTile)}");
+            if (names.Add(column))
+            {
+                columns.Add(column);
+            }
         }
 
-        sql.Append(CultureInfo.InvariantCulture, " ) AS tile");
+        if (_geometryColumn is not null)
+        {
+            AddColumn(_geometryColumn);
+        }
+
+        if (!query.ExcludeAttributes)
+        {
+            var fields = ResolveAttributeFields(query);
+            if (string.IsNullOrWhiteSpace(_mapping.AttributesColumn))
+            {
+                foreach (var field in fields)
+                {
+                    AddColumn(QuoteSourceColumn(field));
+                }
+            }
+            else if (fields.Any(field => !field.Name.Equals(_primaryIdFieldName, StringComparison.OrdinalIgnoreCase)))
+            {
+                AddColumn(ValidateAndQuoteIdentifier(_mapping.AttributesColumn));
+            }
+        }
+
+        return string.Join(", ", columns);
     }
 
     private async Task<PooledTileData?> ExecuteTilePooledAsync(SqlBuilder sql, long maxTileSize, CancellationToken token)

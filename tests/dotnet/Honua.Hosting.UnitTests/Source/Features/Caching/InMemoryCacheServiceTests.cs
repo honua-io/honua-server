@@ -297,6 +297,20 @@ public sealed partial class InMemoryCacheServiceTests : IDisposable
 
     [UnitTest]
     [Operation(Operations.Cache)]
+    public async Task GetAsync_InternalVersionSentinelKeys_DoNotRecordCacheMisses()
+    {
+        _performanceMonitor.ClearReceivedCalls();
+
+        var version = await _cacheService.GetAsync<string>("response-version:featureserver:service:*");
+        var generation = await _cacheService.GetAsync<string>(CatalogCacheKeys.MetadataGenerationKey);
+
+        version.Should().BeNull();
+        generation.Should().BeNull();
+        _performanceMonitor.DidNotReceive().RecordCacheMetrics(Arg.Any<string>(), Arg.Any<string>());
+    }
+
+    [UnitTest]
+    [Operation(Operations.Cache)]
     public async Task SetAsync_EnforcesMaxEntries()
     {
         // Arrange - Create cache with small limit

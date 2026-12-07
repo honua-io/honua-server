@@ -24,13 +24,18 @@ internal sealed partial class PostgreSqlLayerPublishingService
 
     private string LayerSourceChangesTable => SchemaSearchPath.QualifyTable("layer_source_changes", MetadataSchemaName);
 
+    private string StylesTable => SchemaSearchPath.QualifyTable("styles", MetadataSchemaName);
+
+    private string LayerStyleRefsTable => SchemaSearchPath.QualifyTable("layer_style_refs", MetadataSchemaName);
+
     private async Task<LayerDeletionResult> DeleteServedStateAsync(
         DeletionSession session,
         DeletionPlan plan,
         CancellationToken cancellationToken)
     {
         var deletedLayerIds = plan.Membership.DeletedLayerIds.Order().ToArray();
-        var featureRows = await DeleteFeatureRowsAsync(session, deletedLayerIds, cancellationToken).ConfigureAwait(false);
+        var (featureRows, pendingCleanupLayerIds) = await DeleteOrDeferFeatureRowsAsync(
+            session, deletedLayerIds, cancellationToken).ConfigureAwait(false);
         var replicaIds = new List<string>();
         var exportIds = await DeleteExportsByResourceAsync(session, plan.Graph.ResourceIds, cancellationToken)
             .ConfigureAwait(false);
@@ -48,6 +53,8 @@ internal sealed partial class PostgreSqlLayerPublishingService
             ServiceNames = plan.Membership.ServiceNames,
             DeletedServiceName = plan.Scope.ServiceName,
             DeletedFeatureRows = featureRows,
+            PendingFeatureCleanupLayerIds = pendingCleanupLayerIds,
+            FeatureCleanupStatus = pendingCleanupLayerIds.Length > 0 ? "queued" : "completed",
             DeletedReplicaIds = replicaIds.Distinct(StringComparer.Ordinal).ToArray(),
             DeletedExportIds = exportIds.Distinct(StringComparer.Ordinal).ToArray(),
             DeletedExportSources = plan.Graph.Publications
@@ -76,26 +83,119 @@ internal sealed partial class PostgreSqlLayerPublishingService
             .ToArray();
     }
 
-    private async Task<long> DeleteFeatureRowsAsync(
+    private readonly record struct FeatureRowsTarget(string FeaturesTable, int[] LayerIds);
+
+    // Small layers delete their managed rows inside the request transaction. Large layers
+    // defer row deletion to a background batched job so the catalog delete never times out.
+    private async Task<(long DeletedRows, int[] PendingCleanupLayerIds)> DeleteOrDeferFeatureRowsAsync(
         DeletionSession session,
         int[] layerIds,
         CancellationToken cancellationToken)
     {
         if (layerIds.Length == 0)
         {
-            return 0;
+            return (0, []);
         }
 
         var featuresTable = await ResolveCanonicalFeaturesTableAsync(session.Connection, session.Transaction, cancellationToken)
             .ConfigureAwait(false);
-        var sql = $"""
-            WITH deleted AS (DELETE FROM {featuresTable} WHERE layer_id = ANY(@layerIds) RETURNING 1)
+        var target = new FeatureRowsTarget(featuresTable, layerIds);
+        var observed = await ProbeFeatureRowCountAsync(session, target, cancellationToken).ConfigureAwait(false);
+        if (observed == 0)
+        {
+            return (0, []);
+        }
+
+        if (observed > _inlineFeatureDeleteLimit)
+        {
+            return (0, layerIds);
+        }
+
+        var deleted = await DeleteInlineFeatureRowsAsync(session, target, cancellationToken).ConfigureAwait(false);
+        return (deleted, []);
+    }
+
+    private async Task<long> ProbeFeatureRowCountAsync(
+        DeletionSession session,
+        FeatureRowsTarget target,
+        CancellationToken cancellationToken)
+    {
+        var probeSql = $"""
+            SELECT COUNT(*) FROM (
+                SELECT 1 FROM {target.FeaturesTable} WHERE layer_id = ANY(@layerIds) LIMIT @probeLimit
+            ) AS probe;
+            """;
+        await using var probeCommand = new NpgsqlCommand(probeSql, session.Connection, session.Transaction);
+        probeCommand.Parameters.AddWithValue("@layerIds", target.LayerIds);
+        probeCommand.Parameters.AddWithValue("@probeLimit", _inlineFeatureDeleteLimit + 1);
+        var scalar = await probeCommand.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
+        return Convert.ToInt64(scalar, CultureInfo.InvariantCulture);
+    }
+
+    private async Task<long> DeleteInlineFeatureRowsAsync(
+        DeletionSession session,
+        FeatureRowsTarget target,
+        CancellationToken cancellationToken)
+    {
+        var deleteSql = $"""
+            WITH deleted AS (DELETE FROM {target.FeaturesTable} WHERE layer_id = ANY(@layerIds) RETURNING 1)
             SELECT COUNT(*) FROM deleted;
             """;
-        await using var command = new NpgsqlCommand(sql, session.Connection, session.Transaction);
-        command.Parameters.AddWithValue("@layerIds", layerIds);
+        await using var command = new NpgsqlCommand(deleteSql, session.Connection, session.Transaction);
+        command.Parameters.AddWithValue("@layerIds", target.LayerIds);
         var deleted = await ExecuteSnapshotCommandAsync(command, cancellationToken).ConfigureAwait(false);
         return Convert.ToInt64(deleted, CultureInfo.InvariantCulture);
+    }
+
+    public async Task<int> DeleteOrphanedFeatureRowsBatchAsync(
+        string connectionString,
+        FeatureCleanupBatchRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
+        ArgumentNullException.ThrowIfNull(request);
+        if (request.LayerIds.Count == 0 || request.BatchSize <= 0)
+        {
+            return 0;
+        }
+
+        var layerIds = request.LayerIds.Distinct().ToArray();
+        await using var connection = new NpgsqlConnection(connectionString);
+        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        var featuresTable = await ResolveCanonicalFeaturesTableAsync(connection, transaction, cancellationToken)
+            .ConfigureAwait(false);
+        var deleted = await ExecuteFeatureCleanupBatchAsync(
+            new DeletionSession(connection, transaction),
+            new FeatureBatchTarget(featuresTable, layerIds, request.BatchSize),
+            cancellationToken).ConfigureAwait(false);
+        await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
+        return Math.Max(0, deleted);
+    }
+
+    private readonly record struct FeatureBatchTarget(string FeaturesTable, int[] LayerIds, int BatchSize);
+
+    private static async Task<int> ExecuteFeatureCleanupBatchAsync(
+        DeletionSession session,
+        FeatureBatchTarget target,
+        CancellationToken cancellationToken)
+    {
+        var sql = $"""
+            WITH batch AS (
+                SELECT objectid
+                FROM {target.FeaturesTable}
+                WHERE layer_id = ANY(@layerIds)
+                ORDER BY objectid
+                LIMIT @batchSize
+            )
+            DELETE FROM {target.FeaturesTable} AS target
+            USING batch
+            WHERE target.objectid = batch.objectid;
+            """;
+        await using var command = new NpgsqlCommand(sql, session.Connection, session.Transaction);
+        command.Parameters.AddWithValue("@layerIds", target.LayerIds);
+        command.Parameters.AddWithValue("@batchSize", target.BatchSize);
+        return await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
     private async Task<List<string>> DeleteReplicasAsync(
@@ -186,20 +286,28 @@ internal sealed partial class PostgreSqlLayerPublishingService
         DeletionPlan plan,
         CancellationToken cancellationToken)
     {
+        var deletedLayerIds = plan.Membership.DeletedLayerIds.ToArray();
         var deleteServiceSql = plan.Scope.ServiceName is null
             ? string.Empty
             : $"DELETE FROM {ServicesTable} WHERE service_name = @serviceName;";
         var deleteSourceChangesSql = await RelationExistsAsync(session, LayerSourceChangesTable, cancellationToken).ConfigureAwait(false)
             ? $"DELETE FROM {LayerSourceChangesTable} WHERE layer_id = ANY(@layerIds);"
             : string.Empty;
+        var deleteMirroredStylesSql = deletedLayerIds.Length > 0
+            ? await BuildMirroredStyleDeleteSqlAsync(session, cancellationToken).ConfigureAwait(false)
+            : string.Empty;
         var sql = $"""
             {deleteSourceChangesSql}
             DELETE FROM {LayersTable} WHERE layer_id = ANY(@layerIds);
+            {deleteMirroredStylesSql}
             {deleteServiceSql}
             """;
         await using (var command = new NpgsqlCommand(sql, session.Connection, session.Transaction))
         {
-            command.Parameters.AddWithValue("@layerIds", plan.Membership.DeletedLayerIds.ToArray());
+            command.Parameters.AddWithValue("@layerIds", deletedLayerIds);
+            command.Parameters.AddWithValue(
+                "@mirroredStyleIds",
+                deletedLayerIds.Select(id => FormattableString.Invariant($"style-layer-{id}")).ToArray());
             command.Parameters.AddWithValue("@serviceName", plan.Scope.ServiceName ?? string.Empty);
             await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         }
@@ -212,5 +320,26 @@ internal sealed partial class PostgreSqlLayerPublishingService
                     .ConfigureAwait(false);
             }
         }
+    }
+
+    private async Task<string> BuildMirroredStyleDeleteSqlAsync(
+        DeletionSession session,
+        CancellationToken cancellationToken)
+    {
+        if (!await RelationExistsAsync(session, StylesTable, cancellationToken).ConfigureAwait(false)
+            || !await RelationExistsAsync(session, LayerStyleRefsTable, cancellationToken).ConfigureAwait(false))
+        {
+            return string.Empty;
+        }
+
+        return $"""
+            DELETE FROM {StylesTable} s
+            WHERE s.style_id = ANY(@mirroredStyleIds)
+              AND NOT EXISTS (
+                  SELECT 1 FROM {LayerStyleRefsTable} r
+                  WHERE r.style_id = s.style_id
+                    AND NOT (r.layer_id = ANY(@layerIds))
+              );
+            """;
     }
 }

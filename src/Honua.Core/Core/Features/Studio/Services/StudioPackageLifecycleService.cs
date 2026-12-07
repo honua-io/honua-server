@@ -151,6 +151,13 @@ public sealed partial class StudioPackageLifecycleService : IStudioPackageLifecy
         return await _store.DeleteDraftAsync(draftId, expectedGeneration, cancellationToken).ConfigureAwait(false);
     }
 
+    public async Task<bool> DeleteContentItemAsync(Guid itemId, CancellationToken cancellationToken = default)
+    {
+        using var activity = ActivitySource.StartActivity("studio.package.content-item.delete");
+        activity?.SetTag("studio.item.id", itemId.ToString("D"));
+        return await _store.DeleteContentItemAsync(itemId, cancellationToken).ConfigureAwait(false);
+    }
+
     public async Task<StudioValidationSummary?> ValidateDraftAsync(
         Guid draftId,
         string? actorId,
