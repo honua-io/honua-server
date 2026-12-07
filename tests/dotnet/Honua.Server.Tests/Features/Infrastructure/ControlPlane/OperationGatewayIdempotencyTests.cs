@@ -188,24 +188,7 @@ public sealed class OperationGatewayIdempotencyTests
     {
         var store = new MultiProposalStore();
         var keys = new List<string?>();
-        var envelopes = Substitute.For<IOperationEnvelopeFactory>();
-        envelopes.CreateAcceptedAsync(Arg.Any<string>(), Arg.Any<OperationPolicyContext>(), Arg.Any<CancellationToken>())
-            .Returns(call =>
-            {
-                var operationId = call.ArgAt<string>(0);
-                var context = call.ArgAt<OperationPolicyContext>(1);
-                keys.Add(context.IdempotencyKey);
-                var now = DateTimeOffset.UtcNow;
-                return Task.FromResult(new OperationHandle
-                {
-                    OperationInstanceId = "instance-" + keys.Count.ToString(System.Globalization.CultureInfo.InvariantCulture),
-                    OperationId = operationId,
-                    Status = keys.Count == 1 ? OperationHandleStatus.Failed : OperationHandleStatus.Accepted,
-                    CorrelationId = "correlation",
-                    CreatedAt = now,
-                    UpdatedAt = now,
-                });
-            });
+        var envelopes = CreateFailingFirstEnvelopeFactory(keys);
         var sut = CanonicalOperationGatewayTestComposition.Build(
             store,
             ApprovalLadder(),
@@ -230,6 +213,28 @@ public sealed class OperationGatewayIdempotencyTests
         keys.Should().HaveCount(2);
         keys[0].Should().Be("finding-5");
         keys[1].Should().StartWith("finding-5:renewal:");
+    }
+
+    private static IOperationEnvelopeFactory CreateFailingFirstEnvelopeFactory(List<string?> keys)
+    {
+        var envelopes = Substitute.For<IOperationEnvelopeFactory>();
+        envelopes.CreateAcceptedAsync(Arg.Any<string>(), Arg.Any<OperationPolicyContext>(), Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                var context = call.ArgAt<OperationPolicyContext>(1);
+                keys.Add(context.IdempotencyKey);
+                var now = DateTimeOffset.UtcNow;
+                return Task.FromResult(new OperationHandle
+                {
+                    OperationInstanceId = "instance-" + keys.Count.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    OperationId = call.ArgAt<string>(0),
+                    Status = keys.Count == 1 ? OperationHandleStatus.Failed : OperationHandleStatus.Accepted,
+                    CorrelationId = "correlation",
+                    CreatedAt = now,
+                    UpdatedAt = now,
+                });
+            });
+        return envelopes;
     }
 
     [Fact]

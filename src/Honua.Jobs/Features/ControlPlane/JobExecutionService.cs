@@ -121,25 +121,6 @@ internal sealed partial class JobExecutionService(
     // Constructed without options (tests, tools) the service claims one job at a time.
     internal int MaxConcurrentJobs { get; set; } = 1;
 
-    [ActivatorUtilitiesConstructor]
-    public JobExecutionService(
-        JobExecutionStorage storage,
-        JobExecutionCallbacks callbacks,
-        JobExecutionRuntime runtime)
-        : this(
-            storage.JobQueue,
-            storage.JobStore,
-            callbacks.Executors,
-            runtime.Coordination.CancellationTokens,
-            callbacks.TerminalCallbacks,
-            storage.LogStore,
-            runtime.Logger,
-            callbacks.LicensePolicy,
-            runtime.Coordination.Wake)
-    {
-        MaxConcurrentJobs = runtime.Coordination.WorkerOptions?.Value.MaxConcurrentJobs ?? 1;
-    }
-
     internal JobExecutionService(
         IJobQueue jobQueue,
         IExecutionJobStore jobStore,
@@ -240,22 +221,6 @@ internal sealed partial class JobExecutionService(
 
         await Task.WhenAll(BuildClaimLoopKinds().Select(kinds => RunClaimLoopAsync(kinds, claimToken, stoppingToken)))
             .ConfigureAwait(false);
-    }
-
-    // Every loop claims and runs one job at a time. With room for more than one, the last loop takes
-    // only short kinds, so a Layer publish or export never waits behind a run of long imports.
-    internal IReadOnlyList<IReadOnlySet<ExecutionJobKind>> BuildClaimLoopKinds()
-    {
-        var loopCount = Math.Max(1, MaxConcurrentJobs);
-        var shortKinds = _acceptedKinds.Intersect(ShortJobKinds).ToHashSet();
-        var reserveShortLoop = loopCount > 1 && shortKinds.Count > 0;
-        var loops = new List<IReadOnlySet<ExecutionJobKind>>(loopCount);
-        for (var index = 0; index < loopCount; index++)
-        {
-            loops.Add(reserveShortLoop && index == loopCount - 1 ? shortKinds : _acceptedKinds);
-        }
-
-        return loops;
     }
 
     private async Task RunClaimLoopAsync(
