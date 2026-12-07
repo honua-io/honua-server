@@ -49,9 +49,18 @@ public sealed class ServerOwnedTableGuardTests : IAsyncLifetime
         var discovery = CreateDiscovery();
 
         var listed = await discovery.DiscoverPostGisTablesAsync(_database.ConnectionString);
-        var lookup = await discovery.DiscoverPostGisTableAsync(_database.ConnectionString, "public", "features");
+        var lookup = await discovery.DiscoverPostGisTableAsync(_database.ConnectionString, "honua", "features");
+        await using var connection = await _database.ServerDataSource.OpenConnectionAsync();
+        await using var check = new NpgsqlCommand(
+            "SELECT to_regclass('public.features') IS NULL, to_regclass('honua.features') IS NOT NULL",
+            connection);
+        await using var reader = await check.ExecuteReaderAsync();
+        (await reader.ReadAsync()).Should().BeTrue();
+        reader.GetBoolean(0).Should().BeTrue("a default install must not create public.features");
+        reader.GetBoolean(1).Should().BeTrue("a default install creates the managed feature store in honua.features");
 
-        listed.Select(table => $"{table.Schema}.{table.Table}").Should().NotContain("public.features");
+        listed.Select(table => $"{table.Schema}.{table.Table}")
+            .Should().NotContain("honua.features").And.NotContain("public.features");
         lookup.Should().BeNull();
     }
 
@@ -64,7 +73,7 @@ public sealed class ServerOwnedTableGuardTests : IAsyncLifetime
 
         var publish = () => publisher.PublishLayerAsync(_database.ConnectionString, new LayerPublishRequest
         {
-            Schema = "public",
+            Schema = "honua",
             Table = "features",
             LayerName = "Everything",
             ServiceName = "open_data",
@@ -79,7 +88,7 @@ public sealed class ServerOwnedTableGuardTests : IAsyncLifetime
 
         var refusal = await publish.Should().ThrowAsync<LayerPublishingException>();
         refusal.Which.ErrorKind.Should().Be(LayerPublishingErrorKind.Validation);
-        refusal.Which.Message.Should().Be("'public.features' is a server-owned table and cannot be published as a source.");
+        refusal.Which.Message.Should().Be("Table 'features' cannot be published from reserved schema 'honua'.");
     }
 
     [IntegrationTest]
@@ -89,7 +98,7 @@ public sealed class ServerOwnedTableGuardTests : IAsyncLifetime
     {
         var publisher = CreatePublisher(CreateDiscovery());
 
-        var count = () => publisher.CountSourceRowsAsync(_database.ConnectionString, "public", "features");
+        var count = () => publisher.CountSourceRowsAsync(_database.ConnectionString, "honua", "features");
 
         var refusal = await count.Should().ThrowAsync<LayerPublishingException>();
         refusal.Which.ErrorKind.Should().Be(LayerPublishingErrorKind.Validation);
@@ -102,17 +111,19 @@ public sealed class ServerOwnedTableGuardTests : IAsyncLifetime
     {
         var publisher = CreatePublisher(CreateDiscovery());
 
-        var validate = () => publisher.ValidateTableForPublishAsync(_database.ConnectionString, new TablePublishValidationRequest
+        var validation = await publisher.ValidateTableForPublishAsync(_database.ConnectionString, new TablePublishValidationRequest
         {
-            Schema = "public",
+            Schema = "honua",
             Table = "features",
             ServiceName = "open_data",
             GeometryColumn = "geometry",
             AllowEmptyTable = true
         });
 
-        var refusal = await validate.Should().ThrowAsync<LayerPublishingException>();
-        refusal.Which.ErrorKind.Should().Be(LayerPublishingErrorKind.Validation);
+        validation.IsValid.Should().BeFalse();
+        validation.Checks.Should().Contain(check =>
+            check.Severity == "error" &&
+            check.Message.Contains("reserved schema 'honua'", StringComparison.Ordinal));
     }
 
     [IntegrationTest]
@@ -149,17 +160,69 @@ public sealed class ServerOwnedTableGuardTests : IAsyncLifetime
 
     [IntegrationTest]
     [Operation(Operations.Create)]
+    [Endpoint("POST /api/v1/admin/connections/{id}/layers")]
+    public async Task DefaultInstall_WithPreExistingCustomerPublicFeatures_MigratesCleanlyAndPublishesCustomerTable()
+    {
+        await using var existingCustomerDb = await DefaultInstallDatabase.CreateAsync(
+            nameof(DefaultInstall_WithPreExistingCustomerPublicFeatures_MigratesCleanlyAndPublishesCustomerTable),
+            beforeMigrate: async connectionString =>
+            {
+                await using var connection = new NpgsqlConnection(connectionString);
+                await connection.OpenAsync();
+                await using var command = new NpgsqlCommand("""
+                    CREATE EXTENSION IF NOT EXISTS postgis;
+                    CREATE TABLE public.features (
+                        id integer PRIMARY KEY,
+                        label text NOT NULL,
+                        geom geometry(Point, 4326) NOT NULL
+                    );
+                    INSERT INTO public.features (id, label, geom)
+                    VALUES (1, 'existing-customer-row', ST_SetSRID(ST_MakePoint(-157.85, 21.30), 4326));
+                    """, connection);
+                await command.ExecuteNonQueryAsync();
+            });
+
+        (await existingCustomerDb.CountAsync("public.features")).Should().Be(1);
+        (await existingCustomerDb.CountAsync("honua.features")).Should().Be(0);
+
+        var discovery = CreateDiscovery(existingCustomerDb);
+        var publisher = CreatePublisher(existingCustomerDb, discovery);
+
+        var listed = await discovery.DiscoverPostGisTablesAsync(existingCustomerDb.ConnectionString);
+        listed.Select(table => $"{table.Schema}.{table.Table}")
+            .Should().Contain("public.features").And.NotContain("honua.features");
+
+        var layer = await publisher.PublishLayerAsync(existingCustomerDb.ConnectionString, new LayerPublishRequest
+        {
+            Schema = "public",
+            Table = "features",
+            LayerName = "Pre-existing public features",
+            ServiceName = "customer_public",
+            PrimaryKey = "id",
+            GeometryColumn = "geom",
+            GeometryType = "Point",
+            Srid = 4326,
+            StorageMode = LayerStorageMode.Source,
+            Enabled = true
+        });
+
+        layer.Schema.Should().Be("public");
+        layer.Table.Should().Be("features");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Create)]
     [Endpoint("POST /ogc/processes/processes/{processId}/execution")]
     public async Task HonuaLayerSink_DefaultInstallServerFeaturesTable_RefusedAsInvalidInputAndUnchanged()
     {
-        var before = await _database.CountAsync("public.features");
+        var before = await _database.CountAsync("honua.features");
 
-        var result = await RunHonuaLayerSinkAsync("public", "features", _database.ServerDataSource);
+        var result = await RunHonuaLayerSinkAsync("honua", "features", _database.ServerDataSource);
 
         result.Status.Should().Be(ExecutionJobStatus.Failed);
         result.IsRetryable.Should().BeFalse();
-        result.ErrorMessage.Should().Contain("'public.features' is a server-owned table");
-        (await _database.CountAsync("public.features")).Should().Be(before);
+        result.ErrorMessage.Should().Contain("schema 'honua' is reserved for the server");
+        (await _database.CountAsync("honua.features")).Should().Be(before);
     }
 
     [IntegrationTest]
@@ -298,17 +361,24 @@ public sealed class ServerOwnedTableGuardTests : IAsyncLifetime
         lookup.Should().BeNull();
     }
 
-    private PostgreSqlTableDiscoveryService CreateDiscovery()
+    private PostgreSqlTableDiscoveryService CreateDiscovery() => CreateDiscovery(_database);
+
+    private static PostgreSqlTableDiscoveryService CreateDiscovery(DefaultInstallDatabase database)
         => new(
             NullLogger<PostgreSqlTableDiscoveryService>.Instance,
-            new PostgreSqlTableDiscoveryOptions(SchemaConfiguration: _database.SchemaConfiguration)
+            new PostgreSqlTableDiscoveryOptions(SchemaConfiguration: database.SchemaConfiguration)
             {
-                ServerFeatureTable = new ServerFeatureTable(_database.ServerConnections, metadataSchema: null)
+                ServerFeatureTable = new ServerFeatureTable(database.ServerConnections, metadataSchema: null)
             });
 
     private PostgreSqlLayerPublishingService CreatePublisher(PostgreSqlTableDiscoveryService discovery)
+        => CreatePublisher(_database, discovery);
+
+    private static PostgreSqlLayerPublishingService CreatePublisher(
+        DefaultInstallDatabase database,
+        PostgreSqlTableDiscoveryService discovery)
     {
-        var connections = _database.ServerConnections;
+        var connections = database.ServerConnections;
         var graphStore = new PostgresMetadataV2GraphStore(
             connections, "guard", FixtureBypassDatabaseSchemaGuard.Instance, schemaName: null);
         return new PostgreSqlLayerPublishingService(
@@ -317,6 +387,6 @@ public sealed class ServerOwnedTableGuardTests : IAsyncLifetime
             NullLogger<PostgreSqlLayerPublishingService>.Instance,
             metadataSchema: null,
             featureStoreConnections: connections,
-            schemaConfiguration: _database.SchemaConfiguration);
+            schemaConfiguration: database.SchemaConfiguration);
     }
 }

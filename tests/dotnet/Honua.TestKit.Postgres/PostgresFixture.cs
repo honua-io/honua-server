@@ -719,7 +719,7 @@ public sealed partial class PostgresFixture : IAsyncLifetime, IIsolatedSchemaFix
                 throw new InvalidOperationException("OData pilot database provisioning failed.", upgrade.Error);
             }
             await using var dataSource = NpgsqlDataSource.Create(connectionString);
-            await SeedRunner.ApplyAsync(dataSource, seedPath, "public", profileName: null).ConfigureAwait(false);
+            await SeedRunner.ApplyAsync(dataSource, seedPath, "honua", profileName: null).ConfigureAwait(false);
             return connectionString;
         }
         catch

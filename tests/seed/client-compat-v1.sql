@@ -291,7 +291,7 @@ CREATE TABLE IF NOT EXISTS honua.metadata_v2_current (
         ON DELETE RESTRICT
 );
 
-CREATE TABLE IF NOT EXISTS features (
+CREATE TABLE IF NOT EXISTS honua.features (
     objectid BIGSERIAL PRIMARY KEY,
     layer_id INT NOT NULL,
     geometry GEOMETRY,
@@ -320,9 +320,9 @@ CREATE INDEX IF NOT EXISTS idx_service_layers_layer_id ON honua.service_layers(l
 CREATE INDEX IF NOT EXISTS idx_layer_fields_layer_id ON honua.layer_fields(layer_id);
 CREATE INDEX IF NOT EXISTS idx_relationships_layer_id ON honua.relationships(layer_id);
 CREATE INDEX IF NOT EXISTS idx_relationships_related_layer_id ON honua.relationships(related_layer_id);
-CREATE INDEX IF NOT EXISTS idx_features_layer_id ON features(layer_id);
-CREATE INDEX IF NOT EXISTS idx_features_geometry ON features USING GIST(geometry);
-CREATE INDEX IF NOT EXISTS idx_features_attributes ON features USING GIN(attributes);
+CREATE INDEX IF NOT EXISTS idx_features_layer_id ON honua.features(layer_id);
+CREATE INDEX IF NOT EXISTS idx_features_geometry ON honua.features USING GIST(geometry);
+CREATE INDEX IF NOT EXISTS idx_features_attributes ON honua.features USING GIN(attributes);
 CREATE INDEX IF NOT EXISTS idx_raster_data_layer_id ON honua.raster_data(layer_id);
 CREATE INDEX IF NOT EXISTS idx_raster_data_layer_id_id ON honua.raster_data(layer_id, id);
 CREATE INDEX IF NOT EXISTS idx_raster_data_acquisition_date ON honua.raster_data(acquisition_date);
@@ -423,7 +423,7 @@ BEGIN
                 CASE
                     WHEN l.table_name = 'features' THEN
                         COALESCE(l.storage_options, '{}'::jsonb) || jsonb_build_object(
-                            'schemaName', COALESCE(NULLIF(l.table_schema, ''), 'public'),
+                            'schemaName', COALESCE(NULLIF(l.table_schema, ''), 'honua'),
                             'tableName', l.table_name,
                             'primaryKeyColumn', COALESCE(NULLIF(l.primary_key_column, ''), 'objectid'),
                             'attributesColumn', 'attributes',
@@ -1012,25 +1012,26 @@ SET metadata = jsonb_build_object(
 WHERE service_name = 'test_service';
 
 INSERT INTO honua.layers (
-    layer_id, layer_name, description, table_name,
+    layer_id, layer_name, description, table_schema, table_name,
     geometry_type, srid, extent, temporal_column, default_visibility
 )
 VALUES
     (0, 'Test Layer', 'Client compatibility certification layer',
-     'features', 'Point', 4326,
+     'honua', 'features', 'Point', 4326,
      ST_MakeEnvelope(-122.5, 37.7, -122.35, 37.84, 4326), 'created_at', true),
     (10, 'WFS-T Insert Scratch', 'Per-test OWSLib Insert certification layer',
-     'features', 'Point', 4326,
+     'honua', 'features', 'Point', 4326,
      ST_MakeEnvelope(-122.5, 37.7, -122.35, 37.84, 4326), NULL, true),
     (11, 'WFS-T Update Scratch', 'Per-test OWSLib Update certification layer',
-     'features', 'Point', 4326,
+     'honua', 'features', 'Point', 4326,
      ST_MakeEnvelope(-122.5, 37.7, -122.35, 37.84, 4326), NULL, true),
     (12, 'WFS-T Delete Scratch', 'Per-test OWSLib Delete certification layer',
-     'features', 'Point', 4326,
+     'honua', 'features', 'Point', 4326,
      ST_MakeEnvelope(-122.5, 37.7, -122.35, 37.84, 4326), NULL, true)
 ON CONFLICT (layer_id) DO UPDATE SET
     layer_name = EXCLUDED.layer_name,
     description = EXCLUDED.description,
+    table_schema = EXCLUDED.table_schema,
     table_name = EXCLUDED.table_name,
     geometry_type = EXCLUDED.geometry_type,
     srid = EXCLUDED.srid,
@@ -1137,7 +1138,7 @@ WITH seeded_features AS (
         cloud_cover
     )
 )
-INSERT INTO features (layer_id, geometry, attributes)
+INSERT INTO honua.features (layer_id, geometry, attributes)
 SELECT
     0,
     CASE
@@ -1162,11 +1163,11 @@ SELECT
 FROM seeded_features
 WHERE NOT EXISTS (
     SELECT 1
-    FROM features
+    FROM honua.features
     WHERE layer_id = 0
 );
 
-INSERT INTO features (layer_id, geometry, attributes)
+INSERT INTO honua.features (layer_id, geometry, attributes)
 SELECT layer_id,
        ST_SetSRID(ST_MakePoint(-122.42, 37.76), 4326),
        jsonb_build_object('name', feature_name)
@@ -1174,7 +1175,7 @@ FROM (VALUES
     (11, 'owslib-update-before'),
     (12, 'owslib-delete-target')
 ) AS scratch(layer_id, feature_name)
-WHERE NOT EXISTS (SELECT 1 FROM features existing WHERE existing.layer_id = scratch.layer_id);
+WHERE NOT EXISTS (SELECT 1 FROM honua.features existing WHERE existing.layer_id = scratch.layer_id);
 
 -- Keep layer 0's COG source aligned with the ImageServer/Maps fixture in
 -- base-schema.sql. The standalone PyQGIS workflow applies this SQL directly,
@@ -1232,22 +1233,23 @@ VALUES (
 ON CONFLICT (service_name) DO NOTHING;
 
 INSERT INTO honua.layers (
-    layer_id, layer_name, description, table_name,
+    layer_id, layer_name, description, table_schema, table_name,
     geometry_type, srid, extent, temporal_column, default_visibility
 )
 VALUES
     (20, 'Attachment Fixture', 'Attachment-enabled certification layer',
-     'features', 'Point', 4326,
+     'honua', 'features', 'Point', 4326,
      ST_MakeEnvelope(-122.5, 37.7, -122.35, 37.84, 4326), NULL, true),
     (21, 'Related Assets', 'Related-records origin certification layer',
-     'features', 'Point', 4326,
+     'honua', 'features', 'Point', 4326,
      ST_MakeEnvelope(-122.5, 37.7, -122.35, 37.84, 4326), NULL, true),
     (22, 'Related Inspections', 'Related-records destination certification layer',
-     'features', 'Point', 4326,
+     'honua', 'features', 'Point', 4326,
      ST_MakeEnvelope(-122.5, 37.7, -122.35, 37.84, 4326), NULL, true)
 ON CONFLICT (layer_id) DO UPDATE SET
     layer_name = EXCLUDED.layer_name,
     description = EXCLUDED.description,
+    table_schema = EXCLUDED.table_schema,
     table_name = EXCLUDED.table_name,
     geometry_type = EXCLUDED.geometry_type,
     srid = EXCLUDED.srid,
@@ -1305,7 +1307,7 @@ ON CONFLICT (service_name, layer_id) DO NOTHING;
 -- attachment is two halves -- the honua.attachments row AND the bytes in the
 -- configured file storage -- and only the server can write the second half, so
 -- a SQL-only seed would advertise attachments whose download path 404s.
-INSERT INTO features (objectid, layer_id, geometry, attributes)
+INSERT INTO honua.features (objectid, layer_id, geometry, attributes)
 VALUES
     (9001, 20, ST_SetSRID(ST_MakePoint(-122.4200, 37.7600), 4326),
      jsonb_build_object('name', 'attachment-parent-a')),
@@ -1313,7 +1315,7 @@ VALUES
      jsonb_build_object('name', 'attachment-parent-b'))
 ON CONFLICT (objectid) DO NOTHING;
 
-INSERT INTO features (objectid, layer_id, geometry, attributes)
+INSERT INTO honua.features (objectid, layer_id, geometry, attributes)
 VALUES
     (9101, 21, ST_SetSRID(ST_MakePoint(-122.4300, 37.7700), 4326),
      jsonb_build_object('asset_id', 'A-100', 'name', 'pump-station-a')),
@@ -1324,7 +1326,7 @@ ON CONFLICT (objectid) DO NOTHING;
 -- Two inspections for A-100 and one for A-200, so a relatedRecords response that
 -- ignores the foreign key (returning every row, or one row per origin) is
 -- distinguishable from a correct one.
-INSERT INTO features (objectid, layer_id, geometry, attributes)
+INSERT INTO honua.features (objectid, layer_id, geometry, attributes)
 VALUES
     (9201, 22, ST_SetSRID(ST_MakePoint(-122.4300, 37.7710), 4326),
      jsonb_build_object('asset_id', 'A-100', 'note', 'annual inspection')),
@@ -1358,8 +1360,8 @@ ON CONFLICT (layer_id, relationship_id) DO UPDATE SET
     description = EXCLUDED.description;
 
 -- Explicit fixture ids must not collide with later sequence-assigned client edits.
-SELECT setval(pg_get_serial_sequence('features', 'objectid'),
-              GREATEST((SELECT max(objectid) FROM features),
-                       (SELECT last_value FROM features_objectid_seq)));
+SELECT setval(pg_get_serial_sequence('honua.features', 'objectid'),
+              GREATEST((SELECT max(objectid) FROM honua.features),
+                       (SELECT last_value FROM honua.features_objectid_seq)));
 
 SELECT honua.seed_metadata_v2_compat_snapshot();

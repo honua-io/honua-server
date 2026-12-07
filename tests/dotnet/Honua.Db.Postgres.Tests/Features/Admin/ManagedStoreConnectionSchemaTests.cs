@@ -40,7 +40,7 @@ public sealed class ManagedStoreConnectionSchemaTests(PostgresFixture fixture)
             {
                 SearchPath = "pg_catalog"
             }.ConnectionString;
-            var service = CreateService(serverConnectionString);
+            var service = CreateService(serverConnectionString, metadataSchema: schema);
 
             await using var publishing = new NpgsqlConnection(publishingConnectionString);
             await publishing.OpenAsync();
@@ -93,40 +93,44 @@ public sealed class ManagedStoreConnectionSchemaTests(PostgresFixture fixture)
     }
 
     [Fact]
-    public async Task ExplicitDefaultHonuaSchema_ResolvesUnqualifiedFeaturesTableAcrossPublishAndManagedCopy()
+    public async Task ExplicitDefaultHonuaSchema_ResolvesHonuaFeaturesTableAcrossPublishAndManagedCopy()
     {
-        var schema = await fixture.CreateIsolatedSchemaAsync("explicit_default_honua");
+        var dbConnectionString = await fixture.CreateIsolatedDatabaseAsync("explicit_default_honua");
+        var databaseName = new NpgsqlConnectionStringBuilder(dbConnectionString).Database!;
         try
         {
-            await CreateFeaturesTableAsync(schema);
-            var serverConnectionString = new NpgsqlConnectionStringBuilder(fixture.ConnectionString)
+            await using (var setup = new NpgsqlConnection(dbConnectionString))
             {
-                SearchPath = $"{schema},public"
+                await setup.OpenAsync();
+                await using var command = setup.CreateCommand();
+                command.CommandText = "CREATE SCHEMA honua; CREATE TABLE honua.features (objectid bigint);";
+                await command.ExecuteNonQueryAsync();
+            }
+
+            var serverConnectionString = new NpgsqlConnectionStringBuilder(dbConnectionString)
+            {
+                SearchPath = "public"
             }.ConnectionString;
-            var publishingConnectionString = new NpgsqlConnectionStringBuilder(fixture.ConnectionString)
+            var publishingConnectionString = new NpgsqlConnectionStringBuilder(dbConnectionString)
             {
                 SearchPath = "pg_catalog"
             }.ConnectionString;
-            var service = CreateService(serverConnectionString, metadataSchema: "honua");
+            var explicitHonua = CreateService(serverConnectionString, metadataSchema: "honua");
+            var unsetSchema = CreateService(serverConnectionString, metadataSchema: null);
 
             await using var publishing = new NpgsqlConnection(publishingConnectionString);
             await publishing.OpenAsync();
-            await FluentActions.Awaiting(() => VerifyAsync(service, publishing)).Should().NotThrowAsync(
-                "explicit Database:Schema=honua leaves features on the connection search path just like unset");
-            (await ValidateManagedCopyAsync(service, publishing)).Should().Be(schema);
+            await FluentActions.Awaiting(() => VerifyAsync(explicitHonua, publishing)).Should().NotThrowAsync(
+                "explicit Database:Schema=honua addresses honua.features regardless of search_path");
+            await FluentActions.Awaiting(() => VerifyAsync(unsetSchema, publishing)).Should().NotThrowAsync(
+                "unset Database:Schema also addresses honua.features regardless of search_path");
+            (await ValidateManagedCopyAsync(explicitHonua, publishing)).Should().Be("honua");
+            (await ValidateManagedCopyAsync(unsetSchema, publishing)).Should().Be("honua");
         }
         finally
         {
-            await fixture.DropSchemaAsync(schema);
+            await fixture.DropDatabaseAsync(databaseName);
         }
-    }
-
-    private async Task CreateFeaturesTableAsync(string schema)
-    {
-        await using var setup = await fixture.DataSource.OpenConnectionAsync();
-        await using var command = setup.CreateCommand();
-        command.CommandText = $"CREATE TABLE \"{schema}\".features (objectid bigint);";
-        await command.ExecuteNonQueryAsync();
     }
 
     private static async Task<string> ValidateManagedCopyAsync(

@@ -68,18 +68,23 @@ internal static class ServiceCollectionExtensions
         {
             var connectionProvider = provider.GetRequiredService<IAdoNetDatabaseConnectionProvider>();
             var logger = provider.GetRequiredService<ILogger<FeatureCacheManager>>();
-            return new FeatureCacheManager(connectionProvider, logger, schemaName);
+            return new FeatureCacheManager(connectionProvider, logger, schemaName)
+            {
+                FeatureSchemaName = provider.GetService<ISchemaContext>()?.CurrentSchema ?? schemaName
+            };
         });
 
         services.AddScoped<IFeatureQueryBuilder>(provider =>
         {
             var stringBuilderPool = provider.GetRequiredService<ObjectPool<StringBuilder>>();
             var geometryProcessor = provider.GetRequiredService<IGeometryProcessor>();
-            return new FeatureQueryBuilder(stringBuilderPool, geometryProcessor, schemaName);
+            var featureSchema = provider.GetService<ISchemaContext>()?.CurrentSchema ?? schemaName;
+            return new FeatureQueryBuilder(stringBuilderPool, geometryProcessor, featureSchema);
         });
 
         services.AddScoped<IFeatureDataAccess>(provider =>
         {
+            var featureSchema = provider.GetService<ISchemaContext>()?.CurrentSchema ?? schemaName;
             var dependencies = new FeatureDataAccessDependencies(
                 provider.GetRequiredService<IAdoNetDatabaseConnectionProvider>(),
                 provider.GetRequiredService<IGeometryProcessor>(),
@@ -92,7 +97,8 @@ internal static class ServiceCollectionExtensions
                 provider.GetService<IPerformanceMonitor>(),
                 schemaName,
                 provider.GetService<Honua.Db.Postgres.Features.Infrastructure.Events.Outbox.IFeatureChangeOutboxWriter>(),
-                provider.GetService<IFeatureAttachmentCleanup>());
+                provider.GetService<IFeatureAttachmentCleanup>(),
+                featureSchema);
 
             return new FeatureDataAccess(dependencies);
         });
@@ -113,7 +119,8 @@ internal static class ServiceCollectionExtensions
                 provider.GetService<ILogger<PostgresStorageMappedFeatureReader>>(),
                 provider.GetService<Honua.Core.Features.Authorization.Abstractions.IRowLevelSecurityFilterSource>(),
                 provider.GetService<Honua.Core.Features.Authorization.Abstractions.IFieldMaskSource>(),
-                PostgresSchemaConfiguration.ResolveFeatureStoreSchema(schemaName),
+                PostgresSchemaConfiguration.ResolveFeatureStoreSchema(
+                    provider.GetService<ISchemaContext>()?.CurrentSchema ?? schemaName),
                 provider.GetRequiredService<PostgresBoundConnectionProvider>(),
                 planner.PreferSerialBoundedSpatialReads,
                 planner.DisableJitForSourceSpatialCounts,

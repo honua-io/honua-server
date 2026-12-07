@@ -239,6 +239,12 @@ internal sealed class PostgresCoreSchemaGuard : IDatabaseSchemaGuard
         "layer_fields",
     ];
 
+    private static readonly string[] _initialSchemaAndFeatureTables =
+    [
+        .. _initialSchemaTables,
+        ConfiguredFeatureStoreTable,
+    ];
+
     private static readonly (string Table, string Column)[] _initialSchemaColumns =
     [
         ("services", "service_name"),
@@ -255,6 +261,10 @@ internal sealed class PostgresCoreSchemaGuard : IDatabaseSchemaGuard
         ("layer_fields", "field_name"),
         ("layer_fields", "field_type"),
         ("layer_fields", "field_order"),
+        ("features", "objectid"),
+        ("features", "layer_id"),
+        ("features", "geometry"),
+        ("features", "attributes"),
     ];
 
     private static readonly (string Table, string Column)[] _metadataV2ReleasePackageColumns =
@@ -353,7 +363,7 @@ internal sealed class PostgresCoreSchemaGuard : IDatabaseSchemaGuard
         .. _sensorThingsIdSequences,
         .. _sensorThingsSensingTables,
         .. _governedLineageTables,
-        .. _initialSchemaTables,
+        .. _initialSchemaAndFeatureTables,
         "raster_layer_statistics",
         .. _rasterBaselineTables,
         .. _rasterOverviewsTables,
@@ -509,7 +519,7 @@ internal sealed class PostgresCoreSchemaGuard : IDatabaseSchemaGuard
             VerifyRequiredMigration(
                 state,
                 initialSchemaMigration,
-                _initialSchemaTables,
+                _initialSchemaAndFeatureTables,
                 _initialSchemaColumns,
                 []);
         }
@@ -908,7 +918,7 @@ internal sealed class PostgresCoreSchemaGuard : IDatabaseSchemaGuard
             VerifyExclusiveMigrationConsistency(
                 state,
                 initialSchemaMigration,
-                _initialSchemaTables,
+                _initialSchemaAndFeatureTables,
                 _initialSchemaColumns,
                 [],
                 state.CanAwaitConfiguredSchemaAdoption);
@@ -1481,7 +1491,8 @@ internal sealed class PostgresCoreSchemaGuard : IDatabaseSchemaGuard
                     OR
                     (n.nspname = @canonical_schema AND
                         (c.relname = ANY(@lineage_tables) OR c.relname = ANY(@lineage_indexes) OR
-                         (@legacy_registry AND c.relname = ANY(@initial_schema_tables))))
+                         (@legacy_registry AND c.relname = ANY(@initial_schema_tables)) OR
+                         (@legacy_feature_store AND c.relname = 'features')))
                 )
                   AND (c.relname = ANY(@tables) OR c.relname = ANY(@indexes))
                   AND c.relkind IN ('r', 'p', 'i', 'I', 'S')
@@ -1506,6 +1517,11 @@ internal sealed class PostgresCoreSchemaGuard : IDatabaseSchemaGuard
                 _migrations.ConfiguredRegistryAdoptionMigration is not { } registryAdoption ||
                 !appliedScripts.Contains(registryAdoption)));
 
+            schemaCommand.Parameters.Add(new NpgsqlParameter("legacy_feature_store",
+                _schemaName != PostgresSchemaConfiguration.DefaultMetadataSchema &&
+                (_migrations.ConfiguredFeatureStoreAdoptionMigration is not { } featureStoreAdoption ||
+                 !appliedScripts.Contains(featureStoreAdoption))));
+
             var initialSchemaTablesParameter = schemaCommand.CreateParameter();
             initialSchemaTablesParameter.ParameterName = "initial_schema_tables";
             initialSchemaTablesParameter.Value = _initialSchemaTables;
@@ -1517,10 +1533,7 @@ internal sealed class PostgresCoreSchemaGuard : IDatabaseSchemaGuard
 
             var tablesParameter = schemaCommand.CreateParameter();
             tablesParameter.ParameterName = "tables";
-            tablesParameter.Value = _schemaName == PostgresSchemaConfiguration.DefaultMetadataSchema ||
-                _migrations.ConfiguredFeatureStoreAdoptionMigration is null
-                    ? _guardedTables
-                    : _guardedTables.Append(ConfiguredFeatureStoreTable).ToArray();
+            tablesParameter.Value = _guardedTables;
             if (tablesParameter is NpgsqlParameter npgsqlTablesParameter)
             {
                 npgsqlTablesParameter.NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Text;

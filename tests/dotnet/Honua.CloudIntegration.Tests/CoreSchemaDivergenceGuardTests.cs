@@ -267,6 +267,12 @@ public sealed partial class CoreSchemaDivergenceGuardTests(LocalSubstratePostgre
         foreach (var path in SeedCreationScripts)
         {
             var sql = await File.ReadAllTextAsync(RepositoryPaths.Resolve(path.Split('/')));
+            if (path.EndsWith("001_CreateHonuaSchema.sql", StringComparison.Ordinal))
+            {
+                sql = FeatureStoreSchemaScriptProvider.Render(
+                    new SqlScript(ServerCoreSchemaMigrations.Manifest.InitialSchemaMigration, sql)).Contents;
+            }
+
             await ExecuteAsync(connectionString, sql.Replace("$HonuaSchema$", $"\"{schema}\"", StringComparison.Ordinal));
         }
     }
@@ -347,8 +353,12 @@ public sealed partial class CoreSchemaDivergenceGuardTests(LocalSubstratePostgre
         Skip.IfNot(postgres.Available, "Docker/PostgreSQL is not available for the seeded-schema lane.");
 
         var connectionString = await postgres.CreateFreshDatabaseAsync(enablePostGisRaster: true);
-        await ExecuteAsync(connectionString, await File.ReadAllTextAsync(
-            RepositoryPaths.Resolve("src", "Honua.Server", "Migrations", "001_CreateHonuaSchema.sql")));
+        var initialSchemaSql = FeatureStoreSchemaScriptProvider.Render(
+            new SqlScript(
+                ServerCoreSchemaMigrations.Manifest.InitialSchemaMigration,
+                await File.ReadAllTextAsync(
+                    RepositoryPaths.Resolve("src", "Honua.Server", "Migrations", "001_CreateHonuaSchema.sql")))).Contents;
+        await ExecuteAsync(connectionString, initialSchemaSql);
         await ExecuteAsync(connectionString, PreSeededSchemaSql);
         var before = await CaptureUnmigratedStateAsync(connectionString);
         var runner = new PostgresDatabaseMigrationRunner(
@@ -375,8 +385,12 @@ public sealed partial class CoreSchemaDivergenceGuardTests(LocalSubstratePostgre
         Skip.IfNot(postgres.Available, "Docker/PostgreSQL is not available for the seeded-schema lane.");
 
         var connectionString = await postgres.CreateFreshDatabaseAsync(enablePostGisRaster: true);
-        await ExecuteAsync(connectionString, await File.ReadAllTextAsync(
-            RepositoryPaths.Resolve("src", "Honua.Server", "Migrations", "001_CreateHonuaSchema.sql")));
+        var initialSchemaSql = FeatureStoreSchemaScriptProvider.Render(
+            new SqlScript(
+                ServerCoreSchemaMigrations.Manifest.InitialSchemaMigration,
+                await File.ReadAllTextAsync(
+                    RepositoryPaths.Resolve("src", "Honua.Server", "Migrations", "001_CreateHonuaSchema.sql")))).Contents;
+        await ExecuteAsync(connectionString, initialSchemaSql);
         await ExecuteAsync(connectionString, PreSeededSchemaSql);
         var configuration = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?> { ["Database:AdoptSeededSchemaOnFirstMigration"] = "true" })

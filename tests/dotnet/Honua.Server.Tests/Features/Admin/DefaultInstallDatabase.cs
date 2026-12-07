@@ -30,12 +30,18 @@ internal sealed class DefaultInstallDatabase : IAsyncDisposable
 
     public PostgresSchemaConfiguration SchemaConfiguration => PostgresSchemaConfiguration.FromConfiguration(Configuration);
 
-    public static async Task<DefaultInstallDatabase> CreateAsync(string testClassName)
+    public static async Task<DefaultInstallDatabase> CreateAsync(
+        string testClassName,
+        Func<string, Task>? beforeMigrate = null)
     {
         var database = new DefaultInstallDatabase();
         await database._postgres.InitializeAsync();
         database.ConnectionString = await database._postgres.CreateIsolatedDatabaseAsync(testClassName);
         database._databaseName = new NpgsqlConnectionStringBuilder(database.ConnectionString).Database!;
+        if (beforeMigrate is not null)
+        {
+            await beforeMigrate(database.ConnectionString);
+        }
         await database.MigrateAsync();
         database.ServerDataSource = PostgresDataSourceFactory.Create(
             database.ConnectionString,

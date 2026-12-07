@@ -32,7 +32,7 @@ from typing import Any
 import psycopg
 
 SERVICE_NAME = "test"
-FEATURES_SCHEMA = "public"
+FEATURES_SCHEMA = "honua"
 
 # The spatial scenario in tests/dotnet/Honua.TestKit/Performance/LoadTestScenarios.cs
 # generates envelopes inside this box, so features have to live here for the soak to
@@ -50,10 +50,8 @@ def _layer_rows(layer_count: int) -> list[tuple[Any, ...]]:
                 layer_id,
                 f"Capacity Soak Layer {layer_id}",
                 "Capacity envelope layer seeded by scripts/soak/seed_envelope.py",
-                # Explicit, never current_schema(): migration 001 creates `features` in the
-                # database's default schema (public), while the seeding session's search_path can
-                # resolve to honua. A layer row pointing at honua.features compiles into the served
-                # catalog and then 500s on every query with 42P01.
+                # Explicit, never current_schema(): migrations create `features` in the
+                # canonical honua schema.
                 FEATURES_SCHEMA,
                 "features",
                 "Point",
@@ -152,8 +150,8 @@ def seed(connection, *, layer_count: int, features_per_layer: int, maximum_featu
             # Deterministic, evenly distributed points across the seeded extent, generated
             # server-side so 10k rows/layer cost one statement rather than 10k round trips.
             cur.execute(
-                """
-                INSERT INTO public.features (layer_id, geometry, attributes)
+                f"""
+                INSERT INTO {FEATURES_SCHEMA}.features (layer_id, geometry, attributes)
                 SELECT
                     %s,
                     ST_SetSRID(ST_MakePoint(
@@ -185,7 +183,7 @@ def observe(connection, *, layer_count: int) -> dict[str, Any]:
         cur.execute("SELECT COUNT(*) FROM honua.service_layers WHERE service_name = %s;", (SERVICE_NAME,))
         layers = cur.fetchone()[0]
         cur.execute(
-            "SELECT layer_id, COUNT(*) FROM public.features WHERE layer_id = ANY(%s) GROUP BY layer_id ORDER BY layer_id;",
+            f"SELECT layer_id, COUNT(*) FROM {FEATURES_SCHEMA}.features WHERE layer_id = ANY(%s) GROUP BY layer_id ORDER BY layer_id;",
             (list(range(layer_count)),),
         )
         per_layer = {str(row[0]): row[1] for row in cur.fetchall()}

@@ -612,9 +612,10 @@ internal sealed partial class PostgresDatabaseMigrationRunner : IDatabaseMigrati
                       !string.Equals(name, configuredRegistryAdoptionMigration, StringComparison.Ordinal) &&
                       !string.Equals(name, configuredFeatureStoreAdoptionMigration, StringComparison.Ordinal) &&
                       !string.Equals(name, configuredFeatureStoreMetadataAdoptionMigration, StringComparison.Ordinal))));
+            IScriptProvider featureStoreBoundProvider = new FeatureStoreSchemaScriptProvider(provider);
             IScriptProvider schemaBoundProvider = bindsResidentTablesToHonua && residentTableBindings is { Count: > 0 }
-                ? new HonuaResidentTableScriptProvider(provider, residentTableBindings)
-                : provider;
+                ? new HonuaResidentTableScriptProvider(featureStoreBoundProvider, residentTableBindings)
+                : featureStoreBoundProvider;
             if (registrySchema is not null && registrySchema != PostgresSchemaConfiguration.DefaultMetadataSchema)
             {
                 schemaBoundProvider = new RegistrySchemaScriptProvider(schemaBoundProvider, registrySchema);

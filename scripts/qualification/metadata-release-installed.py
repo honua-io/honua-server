@@ -150,7 +150,7 @@ class Harness:
         self.created.append(self.server)
         self.base = "http://" + run("docker", "port", self.server, "8080/tcp")
         self.ready()
-        self.sql("CREATE TABLE IF NOT EXISTS public.features (objectid bigserial PRIMARY KEY, layer_id int NOT NULL, geometry geometry, attributes jsonb, created_at timestamptz DEFAULT now(), updated_at timestamptz DEFAULT now());")
+        self.sql("CREATE TABLE IF NOT EXISTS honua.features (objectid bigserial PRIMARY KEY, layer_id int NOT NULL, geometry geometry, attributes jsonb, created_at timestamptz DEFAULT now(), updated_at timestamptz DEFAULT now());")
         self.sql(self.seed.decode())
         run("docker", "restart", self.server)
         self.ready()
@@ -284,7 +284,7 @@ class Harness:
         assert self.current()["revision"] == release["candidateRevision"], "candidate did not activate atomically"
         assert activated["metadataRelease"]["activatedAt"]
         # An independently specified committed edit must survive metadata-only recovery.
-        self.sql("UPDATE public.features SET attributes=jsonb_set(attributes,'{population}','1000007') WHERE layer_id=1000 AND attributes->>'name'='Harbor City';")
+        self.sql("UPDATE honua.features SET attributes=jsonb_set(attributes,'{population}','1000007') WHERE layer_id=1000 AND attributes->>'name'='Harbor City';")
         result = self.terminal(operation_id)
         assert result["status"].lower() == "rolledback", result
         assert self.current() == before, "rollback did not restore the immutable prior graph"

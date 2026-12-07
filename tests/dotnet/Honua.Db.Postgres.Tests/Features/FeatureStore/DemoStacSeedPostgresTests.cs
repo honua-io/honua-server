@@ -1168,7 +1168,8 @@ public sealed class DemoStacSeedPostgresTests(PostgresFixture fixture)
             last_sync_time TIMESTAMPTZ NOT NULL,
             last_sync_generation BIGINT NOT NULL DEFAULT 0,
             upload_base_generation BIGINT NOT NULL DEFAULT 0,
-            scope_definition JSONB NULL
+            scope_definition JSONB NULL,
+            storage_layer_ids INTEGER[] NULL
         );
         CREATE TABLE honua.feature_changes (
             change_id BIGSERIAL PRIMARY KEY,

@@ -45,7 +45,12 @@ public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsInte
     private async Task<Dictionary<long, long>> StreamSceneIdsAsync(SceneSourceLayer layer, string keyField)
     {
         var connectionString = new NpgsqlConnectionStringBuilder(_fixture.ConnectionString) { SearchPath = $"{_schema},public" }.ConnectionString;
-        var source = new PostgresSceneFeatureSource(new FixtureConnectionProvider(connectionString), NullLogger<PostgresSceneFeatureSource>.Instance);
+        var source = new PostgresSceneFeatureSource(
+            new FixtureConnectionProvider(connectionString),
+            NullLogger<PostgresSceneFeatureSource>.Instance)
+        {
+            SchemaName = _schema,
+        };
         var ids = new Dictionary<long, long>();
         await foreach (var feature in source.StreamAsync(layer, []))
         {

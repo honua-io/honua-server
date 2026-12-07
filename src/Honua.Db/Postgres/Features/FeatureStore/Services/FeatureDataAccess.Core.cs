@@ -30,7 +30,8 @@ internal sealed record FeatureDataAccessDependencies(
     IPerformanceMonitor? PerformanceMonitor,
     string? SchemaName,
     Honua.Db.Postgres.Features.Infrastructure.Events.Outbox.IFeatureChangeOutboxWriter? OutboxRepository = null,
-    IFeatureAttachmentCleanup? AttachmentCleanup = null);
+    IFeatureAttachmentCleanup? AttachmentCleanup = null,
+    string? FeatureSchemaName = null);
 
 internal sealed partial class FeatureDataAccess : IFeatureDataAccess
 {
@@ -74,10 +75,9 @@ internal sealed partial class FeatureDataAccess : IFeatureDataAccess
         _queryTimeoutSeconds = GetTimeoutSeconds(limits.Query.QueryTimeout, TimeConstants.ThirtySeconds);
         _tileTimeoutSeconds = GetTimeoutSeconds(limits.Tiles.TileTimeout, 10);
 
-        var featureSchema = Infrastructure.PostgresSchemaConfiguration.ResolveFeatureStoreSchema(dependencies.SchemaName);
-        _tableName = featureSchema is null
-            ? "features"
-            : Infrastructure.SchemaSearchPath.QualifyTable("features", featureSchema);
+        var featureSchema = Infrastructure.PostgresSchemaConfiguration.ResolveFeatureStoreSchema(
+            dependencies.FeatureSchemaName ?? dependencies.SchemaName);
+        _tableName = Infrastructure.SchemaSearchPath.QualifyTable("features", featureSchema);
         _grpcEditReceiptTable = Infrastructure.SchemaSearchPath.QualifyTable(
             "grpc_apply_edits_receipt",
             dependencies.SchemaName);

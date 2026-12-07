@@ -79,18 +79,19 @@ sql:
   # --- Layers (one Point layer per tier; access policy mirrors its service) ---
   - |
       INSERT INTO honua.layers (
-          layer_id, layer_name, description, table_name,
+          layer_id, layer_name, description, table_schema, table_name,
           geometry_type, srid, extent, default_visibility, metadata
       )
       VALUES (
           3000, 'Portal Public Points', 'Public tier layer for Portal facade tests',
-          'features', 'Point', 4326,
+          'honua', 'features', 'Point', 4326,
           ST_MakeEnvelope(-122.44, 37.76, -122.40, 37.79, 4326), true,
           jsonb_build_object('accessPolicy', jsonb_build_object('allowAnonymous', true))
       )
       ON CONFLICT (layer_id) DO UPDATE SET
           layer_name = EXCLUDED.layer_name,
           description = EXCLUDED.description,
+          table_schema = EXCLUDED.table_schema,
           table_name = EXCLUDED.table_name,
           geometry_type = EXCLUDED.geometry_type,
           extent = EXCLUDED.extent,
@@ -98,18 +99,19 @@ sql:
 
   - |
       INSERT INTO honua.layers (
-          layer_id, layer_name, description, table_name,
+          layer_id, layer_name, description, table_schema, table_name,
           geometry_type, srid, extent, default_visibility, metadata
       )
       VALUES (
           3001, 'Portal Org Points', 'Org tier layer for Portal facade tests',
-          'features', 'Point', 4326,
+          'honua', 'features', 'Point', 4326,
           ST_MakeEnvelope(-122.44, 37.76, -122.40, 37.79, 4326), true,
           jsonb_build_object('accessPolicy', jsonb_build_object('allowAnonymous', false))
       )
       ON CONFLICT (layer_id) DO UPDATE SET
           layer_name = EXCLUDED.layer_name,
           description = EXCLUDED.description,
+          table_schema = EXCLUDED.table_schema,
           table_name = EXCLUDED.table_name,
           geometry_type = EXCLUDED.geometry_type,
           extent = EXCLUDED.extent,
@@ -117,12 +119,12 @@ sql:
 
   - |
       INSERT INTO honua.layers (
-          layer_id, layer_name, description, table_name,
+          layer_id, layer_name, description, table_schema, table_name,
           geometry_type, srid, extent, default_visibility, metadata
       )
       VALUES (
           3002, 'Portal Private Points', 'Private tier layer for Portal facade tests',
-          'features', 'Point', 4326,
+          'honua', 'features', 'Point', 4326,
           ST_MakeEnvelope(-122.44, 37.76, -122.40, 37.79, 4326), true,
           jsonb_build_object('accessPolicy', jsonb_build_object(
               'allowAnonymous', false,
@@ -131,6 +133,7 @@ sql:
       ON CONFLICT (layer_id) DO UPDATE SET
           layer_name = EXCLUDED.layer_name,
           description = EXCLUDED.description,
+          table_schema = EXCLUDED.table_schema,
           table_name = EXCLUDED.table_name,
           geometry_type = EXCLUDED.geometry_type,
           extent = EXCLUDED.extent,
@@ -162,22 +165,22 @@ sql:
 
   # --- One feature per layer so queries return a non-empty set ---
   - |
-      INSERT INTO features (layer_id, geometry, attributes)
+      INSERT INTO honua.features (layer_id, geometry, attributes)
       SELECT 3000, ST_SetSRID(ST_GeomFromText('POINT(-122.4194 37.7749)'), 4326),
              jsonb_build_object('name', 'public-alpha')
-      WHERE NOT EXISTS (SELECT 1 FROM features WHERE layer_id = 3000);
+      WHERE NOT EXISTS (SELECT 1 FROM honua.features WHERE layer_id = 3000);
 
   - |
-      INSERT INTO features (layer_id, geometry, attributes)
+      INSERT INTO honua.features (layer_id, geometry, attributes)
       SELECT 3001, ST_SetSRID(ST_GeomFromText('POINT(-122.4180 37.7760)'), 4326),
              jsonb_build_object('name', 'org-alpha')
-      WHERE NOT EXISTS (SELECT 1 FROM features WHERE layer_id = 3001);
+      WHERE NOT EXISTS (SELECT 1 FROM honua.features WHERE layer_id = 3001);
 
   - |
-      INSERT INTO features (layer_id, geometry, attributes)
+      INSERT INTO honua.features (layer_id, geometry, attributes)
       SELECT 3002, ST_SetSRID(ST_GeomFromText('POINT(-122.4210 37.7735)'), 4326),
              jsonb_build_object('name', 'private-alpha')
-      WHERE NOT EXISTS (SELECT 1 FROM features WHERE layer_id = 3002);
+      WHERE NOT EXISTS (SELECT 1 FROM honua.features WHERE layer_id = 3002);
 
   # Refresh Metadata v2 so the Portal item projector (IMetadataV2GraphProvider)
   # sees the tiered services. Mirrors browser-compat.yaml: the base SQL seed

@@ -152,7 +152,7 @@ pg="$(compose ps -q postgres)"
 docker cp "$SEED_FILE" "$pg:/tmp/cng-seed.sql"
 docker exec -i "$pg" psql -v ON_ERROR_STOP=1 -U postgres -d honua_cng -f /tmp/cng-seed.sql >/dev/null
 docker exec -i "$pg" psql -v ON_ERROR_STOP=1 -U postgres -d honua_cng < "$REPO_ROOT/scripts/ci/seed-serving-formats.sql" >/dev/null
-seeded_feature_count="$(docker exec "$pg" psql -tA -U postgres -d honua_cng -c 'SELECT COUNT(*) FROM public.features WHERE layer_id=1000')"
+seeded_feature_count="$(docker exec "$pg" psql -tA -U postgres -d honua_cng -c 'SELECT COUNT(*) FROM honua.features WHERE layer_id=1000')"
 printf '%s\n' "$seeded_feature_count" > "$OUT/expected-feature-count.txt"
 compose up -d --no-build honua-server
 wait_healthy honua-server 300

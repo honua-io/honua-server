@@ -15,7 +15,7 @@ WHERE layer_id IN (68810, 68820, 68830);
 DELETE FROM honua.services
 WHERE service_name = 'stac_ops_demo';
 
-DELETE FROM features
+DELETE FROM honua.features
 WHERE layer_id IN (68810, 68820, 68830);
 
 INSERT INTO honua.services (
@@ -57,7 +57,7 @@ VALUES
         68810,
         'Sentinel Reef Watch',
         'Healthy STAC collection with declared EO, Projection, and View extensions.',
-        'public',
+        'honua',
         'features',
         'Point',
         4326,
@@ -81,7 +81,7 @@ VALUES
         68820,
         'Harbor Drift Watch',
         'Warning STAC collection with observed extension fields but incomplete declarations.',
-        'public',
+        'honua',
         'features',
         'Point',
         4326,
@@ -133,7 +133,7 @@ VALUES
     (68820, 'platform', 'String', 7, 64, true, 'Platform'),
     (68820, 'shape', 'Geometry', 8, NULL, true, 'Geometry');
 
-INSERT INTO features (objectid, layer_id, geometry, attributes)
+INSERT INTO honua.features (objectid, layer_id, geometry, attributes)
 VALUES
     (
         6881001,

@@ -2,7 +2,7 @@
   "schema": "honua.sdk-protocol-fixture/v1",
   "coreFixture": {
     "path": "docs/gis/data/client-certification-fixture.v1.json",
-    "sha256": "1f2236c84e89536235c580c4feee8ec3e9798fafdbce2413e7e1be568c60bbbd"
+    "sha256": "1f3a8ddc155f7799895364e2f5c337b1c7a692d5b1ef8690d9e00ea3cc280d71"
   },
   "inputs": [
     {
@@ -57,18 +57,39 @@
     "networkDatasetId": "default",
     "vertices": 9,
     "edges": 12,
-    "origin": [0.0, 0.0],
-    "destination": [0.02, 0.02],
-    "serviceAreaCenter": [0.01, 0.01],
-    "incident": [0.0, 0.0],
-    "facilityA": [0.02, 0.0],
-    "facilityB": [0.02, 0.02]
+    "origin": [
+      0.0,
+      0.0
+    ],
+    "destination": [
+      0.02,
+      0.02
+    ],
+    "serviceAreaCenter": [
+      0.01,
+      0.01
+    ],
+    "incident": [
+      0.0,
+      0.0
+    ],
+    "facilityA": [
+      0.02,
+      0.0
+    ],
+    "facilityB": [
+      0.02,
+      0.02
+    ]
   },
   "geocoding": {
     "locatorName": "RedlandsStreets",
     "forwardText": "380 New York St Redlands",
     "suggestText": "1 Microsoft",
-    "reverse": [-117.1956, 34.0566],
+    "reverse": [
+      -117.1956,
+      34.0566
+    ],
     "records": 2
   },
   "scene": {

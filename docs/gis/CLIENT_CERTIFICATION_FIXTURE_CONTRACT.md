@@ -18,8 +18,8 @@ Expansion (explicitly out of scope here):
 
 | Revision | Value |
 |---|---|
-| `fixtureRevision` | `sha256:0a7b21c007ed1b6d82e9081d81565f3de563d822164331239f6530d812a9942d` |
-| `serverConfigRevision` | `sha256:bd69ed5e606f8e2bcac3603d7d5d1ef9fdde5c5e07b6f693870efa631d0f6bf2` |
+| `fixtureRevision` | `sha256:ff88ab12075b10b4085ab15476641bc08b6b4da2f7039614fb81747770a5a453` |
+| `serverConfigRevision` | `sha256:86d998ea03183b92f43a4f207e94498806c02aa50acdcb685618d6baf1eb71cf` |
 | `authPolicyRevision` | `sha256:9068f9d255f917b14ba5cff7c9a9defc268f69892e7605923f9d3f5dc3f5fea9` |
 
 Any change to an input file changes at least one of these values. Publishing a changed input
@@ -49,7 +49,7 @@ $ LC_ALL=C sha256sum docker/client-compat/seed/publish-attachments.py \
     tests/seed/browser-compat.yaml tests/seed/client-compat-auth-wave1.yaml \
     tests/seed/client-compat-v1.sql tests/seed/portal-compat.yaml \
     | sha256sum
-0a7b21c007ed1b6d82e9081d81565f3de563d822164331239f6530d812a9942d  -
+ff88ab12075b10b4085ab15476641bc08b6b4da2f7039614fb81747770a5a453  -
 $ LC_ALL=C sha256sum tests/config/client-compat-server-v1.json | sha256sum
 f48cc5a6ac26320a7d181a32ce7a67aa14a627542c13db595fc9b1a6e053bf32  -
 ```

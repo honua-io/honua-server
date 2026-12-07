@@ -1131,7 +1131,7 @@ public sealed partial class LayerPublishingIntegrationTests : IClassFixture<Laye
         var publishedLayer = await PublishLayerAsync(publishRequest);
         TrackPublishedLayer(publishedLayer);
 
-        await using (var connection = await _fixture.Postgres.GetConnectionAsync())
+        await using (var connection = await _fixture.Postgres.GetConnectionAsync(_fixture.CurrentSchema))
         await using (var command = connection.CreateCommand())
         {
             command.CommandText = """
@@ -1989,7 +1989,7 @@ public sealed partial class LayerPublishingIntegrationTests : IClassFixture<Laye
 
     private async Task<int> GetCanonicalSnapshotCountAsync(int layerId)
     {
-        await using var connection = await _fixture.Postgres.GetConnectionAsync();
+        await using var connection = await _fixture.Postgres.GetConnectionAsync(_fixture.CurrentSchema);
         await using var command = connection.CreateCommand();
         command.CommandText = "SELECT COUNT(*)::int FROM features WHERE layer_id = @layerId;";
         command.Parameters.AddWithValue("layerId", layerId);
@@ -2967,7 +2967,7 @@ public sealed partial class LayerPublishingIntegrationTests : IClassFixture<Laye
 
     private async Task PoisonCanonicalFeatureStoreAsync(int layerId)
     {
-        await using var connection = await _fixture.Postgres.GetConnectionAsync();
+        await using var connection = await _fixture.Postgres.GetConnectionAsync(_fixture.CurrentSchema);
         await using var command = connection.CreateCommand();
         command.CommandText = """
             UPDATE features

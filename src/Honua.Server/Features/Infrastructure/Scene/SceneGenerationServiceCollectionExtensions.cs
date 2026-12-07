@@ -1,8 +1,11 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Publishing.Abstractions;
 using Honua.Core.Features.Scene.Abstractions;
+using Honua.Core.Queries.Filters;
+using Honua.Db.Postgres.Features.Infrastructure;
 using Honua.Db.Postgres.Features.Scene;
 using Honua.Server.Features.Admin.Scene;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -34,7 +37,13 @@ internal static class SceneGenerationServiceCollectionExtensions
         services.Configure<SceneGenerationServerOptions>(
             configuration.GetSection(SceneGenerationServerOptions.SectionName));
 
-        services.TryAddScoped<ISceneFeatureSource, PostgresSceneFeatureSource>();
+        services.TryAddScoped<ISceneFeatureSource>(serviceProvider => new PostgresSceneFeatureSource(
+            serviceProvider.GetRequiredService<IPrimaryDatabaseConnectionProvider>(),
+            serviceProvider.GetRequiredService<ILogger<PostgresSceneFeatureSource>>(),
+            serviceProvider.GetService<IFilterExpressionService>())
+        {
+            SchemaName = serviceProvider.GetService<ISchemaContext>()?.CurrentSchema ?? configuration["Database:Schema"]
+        });
         services.TryAddSingleton<SceneJobCoordinator>();
         if (scene3dTilesEnabled)
         {

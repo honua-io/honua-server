@@ -7,12 +7,13 @@ CREATE EXTENSION IF NOT EXISTS postgis;
 
 -- Ensure deterministic layer and feature identifiers for CITE runs.
 TRUNCATE honua.layers RESTART IDENTITY CASCADE;
-TRUNCATE features RESTART IDENTITY;
+TRUNCATE honua.features RESTART IDENTITY;
 
 WITH layer AS (
     INSERT INTO honua.layers (
         layer_name,
         description,
+    table_schema,
     table_name,
     geometry_type,
     srid,
@@ -23,6 +24,7 @@ WITH layer AS (
 VALUES (
     'CITE Features',
     'Seeded features for OGC API Features conformance tests',
+    'honua',
     'features',
     'Point',
     4326,
@@ -32,7 +34,7 @@ VALUES (
 )
     RETURNING layer_id
 )
-INSERT INTO features (layer_id, geometry, attributes)
+INSERT INTO honua.features (layer_id, geometry, attributes)
 SELECT layer.layer_id,
        ST_SetSRID(ST_MakePoint(-122.4194, 37.7749), 4326),
        jsonb_build_object('name', 'Harbor City', 'category', 'city', 'population', 1000000, 'active', true)

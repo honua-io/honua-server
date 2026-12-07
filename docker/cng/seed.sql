@@ -45,7 +45,7 @@ ON CONFLICT (service_name) DO UPDATE SET
     metadata = EXCLUDED.metadata,
     updated_at = NOW();
 
--- CNG Point layer backed by the `features` table (public schema). The legacy
+-- CNG Point layer backed by the `honua.features` table. The legacy
 -- feature path keys rows by (layer_id) in `features`, with the object id in the
 -- `objectid` column and attributes in the `attributes` jsonb column.
 INSERT INTO honua.layers (
@@ -57,7 +57,7 @@ VALUES (
     1000,
     'CNG Features',
     'Seeded point features for cloud-native export conformance (GeoParquet / FlatGeobuf)',
-    'public', 'features', 'objectid', 'geometry',
+    'honua', 'features', 'objectid', 'geometry',
     'Point', 4326,
     ST_MakeEnvelope(-180, -90, 180, 90, 4326),
     true, true,
@@ -101,7 +101,7 @@ ON CONFLICT (service_name, layer_id) DO NOTHING;
 -- Deterministic features spanning antimeridian / equator / poles so the export
 -- validators see a representative coordinate envelope. Uses real attribute values
 -- for every declared column.
-INSERT INTO features (layer_id, geometry, attributes)
+INSERT INTO honua.features (layer_id, geometry, attributes)
 SELECT 1000,
        ST_SetSRID(ST_MakePoint(lon, lat), 4326),
        jsonb_build_object(
@@ -120,7 +120,7 @@ FROM (
         ( 179.5000,  0.5000, 'Dateline Post',   'reference',       0, 0.75, false, '2026-05-09T18:45:00Z'),
         (   0.0000, 86.0000, 'Polar Outpost',   'reference',       0, 0.10, true,  '2026-06-15T09:15:00Z')
 ) AS seed(lon, lat, name, category, population, ratio, active, observed_at)
-WHERE NOT EXISTS (SELECT 1 FROM features WHERE layer_id = 1000);
+WHERE NOT EXISTS (SELECT 1 FROM honua.features WHERE layer_id = 1000);
 
 -- The runtime catalog is sourced from the active Metadata v2 graph, not the
 -- legacy service/layer tables above. Publish the same store-backed resource in
@@ -196,13 +196,13 @@ BEGIN
                 'resourceId', 'res-cng-1000',
                 'connectionId', NULL,
                 'storageType', 'relational-table',
-                'locator', 'public.features',
+                'locator', 'honua.features',
                 'storageLayerId', 1000,
                 'capabilities', jsonb_build_array(
                     'query', 'filter', 'sort', 'aggregate', 'edit', 'transactions',
                     'render', 'tile', 'search'),
                 'options', jsonb_build_object(
-                    'schemaName', 'public',
+                    'schemaName', 'honua',
                     'tableName', 'features',
                     'primaryKeyColumn', 'objectid',
                     'attributesColumn', 'attributes',

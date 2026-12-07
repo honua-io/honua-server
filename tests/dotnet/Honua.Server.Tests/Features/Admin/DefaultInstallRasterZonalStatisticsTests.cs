@@ -35,7 +35,7 @@ public sealed class DefaultInstallRasterZonalStatisticsTests : IAsyncLifetime
             VALUES ({{RasterLayerId}}, 'dem', ST_SetValues(
                 ST_AddBand(ST_MakeEmptyRaster(3, 3, 0, 3, 1, -1, 0, 0, 4326), 1, '32BF', 0, -9999),
                 1, 1, 1, ARRAY[ARRAY[1.0::float8, 2.0, 3.0], ARRAY[4.0::float8, 5.0, 6.0], ARRAY[7.0::float8, 8.0, 9.0]]));
-            INSERT INTO public.features (layer_id, geometry, attributes) VALUES
+            INSERT INTO honua.features (layer_id, geometry, attributes) VALUES
                 ({{ZonesLayerId}}, ST_GeomFromText('POLYGON((0 0, 2 0, 2 3, 0 3, 0 0))', 4326), '{}'::jsonb),
                 ({{ZonesLayerId}}, ST_GeomFromText('POLYGON((2 0, 3 0, 3 3, 2 3, 2 0))', 4326), '{}'::jsonb);
             """);

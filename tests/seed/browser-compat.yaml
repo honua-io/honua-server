@@ -23,19 +23,20 @@ sql:
   # Layer 2000 — Point (circle style)
   - |
       INSERT INTO honua.layers (
-          layer_id, layer_name, description, table_name,
+          layer_id, layer_name, description, table_schema, table_name,
           geometry_type, srid, extent, default_visibility,
           metadata
       )
       VALUES (
           2000, 'Browser Points', 'Point layer for browser compat tests',
-          'features', 'Point', 4326,
+          'honua', 'features', 'Point', 4326,
           ST_MakeEnvelope(-122.44, 37.76, -122.40, 37.79, 4326), true,
           jsonb_build_object('accessPolicy', jsonb_build_object('allowAnonymous', true))
       )
       ON CONFLICT (layer_id) DO UPDATE SET
           layer_name = EXCLUDED.layer_name,
           description = EXCLUDED.description,
+          table_schema = EXCLUDED.table_schema,
           table_name = EXCLUDED.table_name,
           geometry_type = EXCLUDED.geometry_type,
           extent = EXCLUDED.extent,
@@ -52,19 +53,20 @@ sql:
   # Layer 2001 — LineString (line style)
   - |
       INSERT INTO honua.layers (
-          layer_id, layer_name, description, table_name,
+          layer_id, layer_name, description, table_schema, table_name,
           geometry_type, srid, extent, default_visibility,
           metadata
       )
       VALUES (
           2001, 'Browser Lines', 'Line layer for browser compat tests',
-          'features', 'LineString', 4326,
+          'honua', 'features', 'LineString', 4326,
           ST_MakeEnvelope(-122.44, 37.76, -122.40, 37.79, 4326), true,
           jsonb_build_object('accessPolicy', jsonb_build_object('allowAnonymous', true))
       )
       ON CONFLICT (layer_id) DO UPDATE SET
           layer_name = EXCLUDED.layer_name,
           description = EXCLUDED.description,
+          table_schema = EXCLUDED.table_schema,
           table_name = EXCLUDED.table_name,
           geometry_type = EXCLUDED.geometry_type,
           extent = EXCLUDED.extent,
@@ -73,19 +75,20 @@ sql:
   # Layer 2002 — Polygon (fill style)
   - |
       INSERT INTO honua.layers (
-          layer_id, layer_name, description, table_name,
+          layer_id, layer_name, description, table_schema, table_name,
           geometry_type, srid, extent, default_visibility,
           metadata
       )
       VALUES (
           2002, 'Browser Polygons', 'Polygon layer for browser compat tests',
-          'features', 'Polygon', 4326,
+          'honua', 'features', 'Polygon', 4326,
           ST_MakeEnvelope(-122.44, 37.76, -122.40, 37.79, 4326), true,
           jsonb_build_object('accessPolicy', jsonb_build_object('allowAnonymous', true))
       )
       ON CONFLICT (layer_id) DO UPDATE SET
           layer_name = EXCLUDED.layer_name,
           description = EXCLUDED.description,
+          table_schema = EXCLUDED.table_schema,
           table_name = EXCLUDED.table_name,
           geometry_type = EXCLUDED.geometry_type,
           extent = EXCLUDED.extent,
@@ -117,7 +120,7 @@ sql:
 
   # Seed features — Point layer 2000 (cluster near SF center)
   - |
-      INSERT INTO features (layer_id, geometry, attributes)
+      INSERT INTO honua.features (layer_id, geometry, attributes)
       SELECT 2000, ST_SetSRID(ST_GeomFromText(wkt), 4326),
              jsonb_build_object('name', name)
       FROM (VALUES
@@ -126,12 +129,12 @@ sql:
           ('pt-gamma',   'POINT(-122.4210 37.7735)')
       ) AS seed(name, wkt)
       WHERE NOT EXISTS (
-          SELECT 1 FROM features WHERE layer_id = 2000
+          SELECT 1 FROM honua.features WHERE layer_id = 2000
       );
 
   # Seed features — Line layer 2001
   - |
-      INSERT INTO features (layer_id, geometry, attributes)
+      INSERT INTO honua.features (layer_id, geometry, attributes)
       SELECT 2001, ST_SetSRID(ST_GeomFromText(wkt), 4326),
              jsonb_build_object('name', name)
       FROM (VALUES
@@ -139,12 +142,12 @@ sql:
           ('line-beta',  'LINESTRING(-122.4250 37.7750, -122.4050 37.7850)')
       ) AS seed(name, wkt)
       WHERE NOT EXISTS (
-          SELECT 1 FROM features WHERE layer_id = 2001
+          SELECT 1 FROM honua.features WHERE layer_id = 2001
       );
 
   # Seed features — Polygon layer 2002
   - |
-      INSERT INTO features (layer_id, geometry, attributes)
+      INSERT INTO honua.features (layer_id, geometry, attributes)
       SELECT 2002, ST_SetSRID(ST_GeomFromText(wkt), 4326),
              jsonb_build_object('name', name)
       FROM (VALUES
@@ -152,7 +155,7 @@ sql:
           ('poly-beta',  'POLYGON((-122.4200 37.7720, -122.4100 37.7720, -122.4100 37.7780, -122.4200 37.7780, -122.4200 37.7720))')
       ) AS seed(name, wkt)
       WHERE NOT EXISTS (
-          SELECT 1 FROM features WHERE layer_id = 2002
+          SELECT 1 FROM honua.features WHERE layer_id = 2002
       );
 
   # Seed raster — Point layer 2000 for OGC API Maps image-source compatibility.

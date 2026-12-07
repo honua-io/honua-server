@@ -33,7 +33,7 @@ internal sealed class ServerFeatureTable(IAdoNetDatabaseConnectionProvider serve
         WHERE database.datname = current_database();
         """;
 
-    private readonly string? _configuredSchema = PostgresSchemaConfiguration.ResolveFeatureStoreSchema(metadataSchema);
+    private readonly string _configuredSchema = PostgresSchemaConfiguration.ResolveFeatureStoreSchema(metadataSchema);
     private ServerFeatureTableIdentity? _captured;
 
     internal string QualifiedName() => Qualify(_configuredSchema);
