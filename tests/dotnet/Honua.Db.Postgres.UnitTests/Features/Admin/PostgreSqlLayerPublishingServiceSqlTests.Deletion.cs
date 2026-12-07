@@ -99,6 +99,31 @@ public sealed partial class PostgreSqlLayerPublishingServiceSqlTests
             .Should().BeFalse();
     }
 
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void LayerDeletion_OrphanedMirroredStyleResource_IsRemovedWithItsLayer()
+    {
+        var styleId = MetadataV2StyleResourceFactory.BuildStyleResourceId("style-layer-7");
+        var styleResource = MetadataV2StyleResourceFactory.BuildStyleResource(
+            "style-layer-7", "{}", "Parcels Style", null, null, 1, DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch);
+        var graph = CreateTwoServiceDeletionGraph();
+        graph = graph with
+        {
+            Resources =
+            [
+                graph.Resources[0] with { StyleResourceIds = [styleId] },
+                graph.Resources[1],
+                styleResource,
+            ],
+        };
+        var scope = new PostgreSqlLayerPublishingService.LayerDeletionScope(new HashSet<int> { 7 }, _sourceScope);
+
+        var plan = PostgreSqlLayerPublishingService.PlanLayerDeletionGraph(graph, scope);
+        var updated = PostgreSqlLayerPublishingService.BuildLayerDeletionMetadataV2Graph(graph, plan, DateTimeOffset.UnixEpoch);
+
+        updated.Resources.Select(r => r.Metadata.Id).Should().Equal("resource-8");
+    }
+
     // Layer 7 is published in both services; layer 8 only in service B.
     private static MetadataV2Graph CreateTwoServiceDeletionGraph() => new()
     {

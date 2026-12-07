@@ -185,8 +185,8 @@ internal static partial class LayerPublishJobWork
             try
             {
                 await context.RecordCommittedEffectAsync(
-                    LayerPublishCompletionReceipt.Create(
-                        summary.StorageLayerId, observedProgress.LastSnapshot, summary.MetadataRevision),
+                    LayerPublishCompletionReceipt.Create(new LayerPublishReceiptData(
+                        summary.StorageLayerId, observedProgress.LastSnapshot, summary.MetadataRevision, summary.ServiceLayerIndex)),
                     CancellationToken.None).ConfigureAwait(false);
             }
             catch (Exception exception) when (exception is not OutOfMemoryException)
@@ -201,8 +201,12 @@ internal static partial class LayerPublishJobWork
         // the layer id from the execution record after a transient terminal-write failure.
         try
         {
-            await WriteTerminalAsync(progressStore, jobId, OperationStatus.Completed, summary.StorageLayerId,
-                errorMessage: null, observedProgress.LastSnapshot, summary.MetadataRevision).ConfigureAwait(false);
+            await WriteCompletedAsync(
+                progressStore,
+                jobId,
+                new LayerPublishReceiptData(
+                    summary.StorageLayerId, observedProgress.LastSnapshot, summary.MetadataRevision, summary.ServiceLayerIndex))
+                .ConfigureAwait(false);
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
@@ -235,6 +239,32 @@ internal static partial class LayerPublishJobWork
             Status = status,
             CurrentPhase = phase,
             ErrorMessage = errorMessage,
+        }, ProgressRetention, CancellationToken.None).ConfigureAwait(false);
+    }
+
+    private static async Task WriteCompletedAsync(
+        IUniversalProgressStore progressStore,
+        string jobId,
+        LayerPublishReceiptData receipt)
+    {
+        var current = await progressStore.GetProgressAsync<LayerPublishJobProgress>(jobId, CancellationToken.None)
+            .ConfigureAwait(false);
+        if (current is null || (IsTerminal(current.Status) && current.Status != OperationStatus.Completed))
+        {
+            return;
+        }
+
+        await progressStore.SetProgressAsync(jobId, current with
+        {
+            Status = OperationStatus.Completed,
+            LayerId = receipt.LayerId,
+            ServiceLayerIndex = receipt.ServiceLayerIndex ?? current.ServiceLayerIndex,
+            MetadataRevision = receipt.MetadataRevision ?? current.MetadataRevision,
+            RowsMaterialized = receipt.Snapshot?.RowsMaterialized ?? current.RowsMaterialized,
+            RowsTotal = receipt.Snapshot?.RowsTotal ?? current.RowsTotal,
+            CompletedAt = DateTimeOffset.UtcNow,
+            ErrorMessage = null,
+            CurrentPhase = OperationStatus.Completed.ToString(),
         }, ProgressRetention, CancellationToken.None).ConfigureAwait(false);
     }
 

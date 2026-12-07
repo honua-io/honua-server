@@ -194,13 +194,18 @@ internal sealed partial class InMemoryCacheService : ICacheService, ICacheHealth
     private CacheEntryMetadata<T> GetLive<T>(string prefixedKey, IOperationScope operationScope)
         where T : class
     {
+        var trackMetrics = !IsInternalVersionKey(prefixedKey);
         if (_entries.TryGetValue(prefixedKey, out var entry))
         {
             var remaining = entry.ExpiresAt - UtcNow;
             var value = remaining > TimeSpan.Zero ? Deserialize<T>(entry.Data, prefixedKey) : null;
             if (value != null)
             {
-                RecordCacheMetric("hit");
+                if (trackMetrics)
+                {
+                    RecordCacheMetric("hit");
+                }
+
                 operationScope.WithTag("result", "hit").WithTag("source", StorageBackend);
                 return new CacheEntryMetadata<T>(value, remaining);
             }
@@ -208,10 +213,20 @@ internal sealed partial class InMemoryCacheService : ICacheService, ICacheHealth
             _entries.TryRemove(new KeyValuePair<string, CacheEntry>(prefixedKey, entry));
         }
 
-        RecordCacheMetric("miss");
+        if (trackMetrics)
+        {
+            RecordCacheMetric("miss");
+        }
+
         operationScope.WithTag("result", "miss").WithTag("source", StorageBackend);
         return CacheEntryMetadata<T>.Miss();
     }
+
+    // Namespace version sentinels are absent until an invalidation writes them; probing an
+    // un-invalidated sentinel is not a cache miss and must not drag down the cache hit ratio.
+    private static bool IsInternalVersionKey(string prefixedKey)
+        => prefixedKey.Contains("response-version:", StringComparison.Ordinal)
+           || prefixedKey.Contains(CatalogCacheKeys.MetadataGenerationKey, StringComparison.Ordinal);
 
     private void EvictEntriesIfNeeded()
     {

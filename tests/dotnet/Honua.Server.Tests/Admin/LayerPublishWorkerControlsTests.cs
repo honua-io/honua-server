@@ -197,6 +197,31 @@ public sealed class LayerPublishWorkerControlsTests
         Assert.Equal(9, recovered.RowsTotal);
     }
 
+    [UnitTest]
+    public void Receipt_PreservesBothStorageLayerIdAndServiceLayerIndex()
+    {
+        var receipt = LayerPublishCompletionReceipt.Create(new LayerPublishReceiptData(
+            LayerId: 6,
+            Snapshot: (100, 100),
+            MetadataRevision: 14,
+            ServiceLayerIndex: 0));
+        Assert.Equal("layer-publish:6:100:100:14:i0", receipt);
+
+        var progress = new LayerPublishJobProgress
+        {
+            OperationId = "publish",
+            Status = ProgressStatus.Processing,
+            RowsMaterialized = 0,
+            RowsTotal = 100,
+            StartedAt = DateTimeOffset.UtcNow,
+        };
+        var recovered = LayerPublishJobService.ProjectExecutionOutcome(progress, CompletedJob(receipt));
+        Assert.Equal(6, recovered.StorageLayerId);
+        Assert.Equal(6, recovered.LayerId);
+        Assert.Equal(0, recovered.ServiceLayerIndex);
+        Assert.Equal(14, recovered.MetadataRevision);
+    }
+
     private static ExecutionJobRecord CompletedJob(string receipt) => new()
     {
         OperationId = "publish",

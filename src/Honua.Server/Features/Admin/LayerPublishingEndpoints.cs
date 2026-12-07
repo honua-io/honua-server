@@ -403,6 +403,7 @@ internal static class LayerPublishingEndpoints
                 RowsMaterialized = progress.RowsMaterialized,
                 RowsTotal = progress.RowsTotal,
                 StorageLayerId = progress.LayerId,
+                ServiceLayerIndex = progress.ServiceLayerIndex,
                 ErrorMessage = progress.ErrorMessage,
             }));
         }

@@ -24,6 +24,10 @@ internal sealed partial class PostgreSqlLayerPublishingService
 
     private string LayerSourceChangesTable => SchemaSearchPath.QualifyTable("layer_source_changes", MetadataSchemaName);
 
+    private string StylesTable => SchemaSearchPath.QualifyTable("styles", MetadataSchemaName);
+
+    private string LayerStyleRefsTable => SchemaSearchPath.QualifyTable("layer_style_refs", MetadataSchemaName);
+
     private async Task<LayerDeletionResult> DeleteServedStateAsync(
         DeletionSession session,
         DeletionPlan plan,
@@ -258,20 +262,38 @@ internal sealed partial class PostgreSqlLayerPublishingService
         DeletionPlan plan,
         CancellationToken cancellationToken)
     {
+        var deletedLayerIds = plan.Membership.DeletedLayerIds.ToArray();
         var deleteServiceSql = plan.Scope.ServiceName is null
             ? string.Empty
             : $"DELETE FROM {ServicesTable} WHERE service_name = @serviceName;";
         var deleteSourceChangesSql = await RelationExistsAsync(session, LayerSourceChangesTable, cancellationToken).ConfigureAwait(false)
             ? $"DELETE FROM {LayerSourceChangesTable} WHERE layer_id = ANY(@layerIds);"
             : string.Empty;
+        var deleteMirroredStylesSql = deletedLayerIds.Length > 0
+            && await RelationExistsAsync(session, StylesTable, cancellationToken).ConfigureAwait(false)
+            && await RelationExistsAsync(session, LayerStyleRefsTable, cancellationToken).ConfigureAwait(false)
+            ? $"""
+                DELETE FROM {StylesTable} s
+                WHERE s.style_id = ANY(@mirroredStyleIds)
+                  AND NOT EXISTS (
+                      SELECT 1 FROM {LayerStyleRefsTable} r
+                      WHERE r.style_id = s.style_id
+                        AND NOT (r.layer_id = ANY(@layerIds))
+                  );
+                """
+            : string.Empty;
         var sql = $"""
             {deleteSourceChangesSql}
             DELETE FROM {LayersTable} WHERE layer_id = ANY(@layerIds);
+            {deleteMirroredStylesSql}
             {deleteServiceSql}
             """;
         await using (var command = new NpgsqlCommand(sql, session.Connection, session.Transaction))
         {
-            command.Parameters.AddWithValue("@layerIds", plan.Membership.DeletedLayerIds.ToArray());
+            command.Parameters.AddWithValue("@layerIds", deletedLayerIds);
+            command.Parameters.AddWithValue(
+                "@mirroredStyleIds",
+                deletedLayerIds.Select(id => FormattableString.Invariant($"style-layer-{id}")).ToArray());
             command.Parameters.AddWithValue("@serviceName", plan.Scope.ServiceName ?? string.Empty);
             await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         }

@@ -41,6 +41,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
             .Where(group => group.All(binding => bindingIds.Contains(binding.Metadata.Id)))
             .Select(group => group.Key)
             .ToHashSet(StringComparer.Ordinal);
+        AddOrphanedMirroredStyleResourceIds(graph, scope.DeletedLayerIds, resourceIds);
         var service = scope.ServiceName is { } serviceName ? FindService(graph, serviceName) : null;
         var resourcesById = graph.Resources.ToDictionary(resource => resource.Metadata.Id, StringComparer.Ordinal);
         var publications = graph.Publications.Where(publication =>
@@ -153,6 +154,36 @@ internal sealed partial class PostgreSqlLayerPublishingService
         }
 
         return new StudioSourceReferenceQuery { SourceIds = sourceIds, Locators = locators.Distinct().ToArray() };
+    }
+
+    private static void AddOrphanedMirroredStyleResourceIds(
+        MetadataV2Graph graph,
+        IReadOnlySet<int> deletedLayerIds,
+        HashSet<string> deletedResourceIds)
+    {
+        if (deletedLayerIds.Count == 0)
+        {
+            return;
+        }
+
+        var candidateStyleResourceIds = deletedLayerIds
+            .Select(id => MetadataV2StyleResourceFactory.BuildStyleResourceId(
+                FormattableString.Invariant($"style-layer-{id}")))
+            .ToHashSet(StringComparer.Ordinal);
+        var retainedStyleResourceIds = graph.Resources
+            .Where(resource => !deletedResourceIds.Contains(resource.Metadata.Id))
+            .SelectMany(resource => resource.StyleResourceIds)
+            .ToHashSet(StringComparer.Ordinal);
+
+        foreach (var resource in graph.Resources)
+        {
+            if (resource.Type == MetadataV2ObjectType.Style
+                && candidateStyleResourceIds.Contains(resource.Metadata.Id)
+                && !retainedStyleResourceIds.Contains(resource.Metadata.Id))
+            {
+                deletedResourceIds.Add(resource.Metadata.Id);
+            }
+        }
     }
 
     private static MetadataV2Service? FindService(MetadataV2Graph graph, string serviceName)

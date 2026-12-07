@@ -28,6 +28,24 @@ public sealed partial class LayerPublishingIntegrationTests
         var layer = await PublishLayerAsync(BuildDeleteGuardPublishRequest("Layer delete"));
         _layerId = layer.StorageLayerId;
 
+        // Seed a mirrored style-layer-{storageId} catalog style and associate it with the layer.
+        var mirroredStyleId = $"style-layer-{layer.StorageLayerId}";
+        await using (var styleConn = new Npgsql.NpgsqlConnection(_fixture.ConnectionString))
+        {
+            await styleConn.OpenAsync();
+            await using var seedStyle = new Npgsql.NpgsqlCommand("""
+                INSERT INTO honua.styles (style_id, title, maplibre_style)
+                VALUES (@styleId, 'Mirrored style', '{"version":8,"sources":{},"layers":[]}'::jsonb)
+                ON CONFLICT (style_id) DO NOTHING;
+                INSERT INTO honua.layer_style_refs (layer_id, style_id, ordinal)
+                VALUES (@layerId, @styleId, 0)
+                ON CONFLICT (layer_id, style_id) DO NOTHING;
+                """, styleConn);
+            seedStyle.Parameters.AddWithValue("@styleId", mirroredStyleId);
+            seedStyle.Parameters.AddWithValue("@layerId", layer.StorageLayerId);
+            await seedStyle.ExecuteNonQueryAsync();
+        }
+
         using var deleteLayer = await _client.DeleteAsync(
             $"/api/v1/admin/connections/{_connectionId}/layers/{layer.StorageLayerId}");
         var payload = await deleteLayer.Content.ReadAsStringAsync();
@@ -35,6 +53,16 @@ public sealed partial class LayerPublishingIntegrationTests
         var deleted = JsonSerializer.Deserialize<ApiResponse<LayerDeletionResult>>(payload, _jsonOptions)!.Data!;
         deleted.DeletedStorageLayerIds.Should().Equal(layer.StorageLayerId);
         deleted.ServiceNames.Should().Equal(_serviceName);
+
+        await using (var verifyConn = new Npgsql.NpgsqlConnection(_fixture.ConnectionString))
+        {
+            await verifyConn.OpenAsync();
+            await using var checkStyle = new Npgsql.NpgsqlCommand(
+                "SELECT COUNT(*) FROM honua.styles WHERE style_id = @styleId", verifyConn);
+            checkStyle.Parameters.AddWithValue("@styleId", mirroredStyleId);
+            Convert.ToInt64(await checkStyle.ExecuteScalarAsync(), System.Globalization.CultureInfo.InvariantCulture)
+                .Should().Be(0, "the mirrored style-layer-{storageId} catalog style must be removed with the layer");
+        }
 
         using var items = await _client.GetAsync($"/ogc/features/collections/{layer.StorageLayerId}/items?f=json");
         items.StatusCode.Should().Be(HttpStatusCode.NotFound, await items.Content.ReadAsStringAsync());

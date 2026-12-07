@@ -6,6 +6,12 @@ using Honua.Core.Features.ControlPlane.Domain;
 
 namespace Honua.Server.Features.Admin;
 
+internal readonly record struct LayerPublishReceiptData(
+    int LayerId,
+    (long RowsMaterialized, long RowsTotal)? Snapshot = null,
+    long? MetadataRevision = null,
+    int? ServiceLayerIndex = null);
+
 internal static class LayerPublishCompletionReceipt
 {
     private const string Prefix = "layer-publish:";
@@ -14,26 +20,34 @@ internal static class LayerPublishCompletionReceipt
         int layerId,
         (long RowsMaterialized, long RowsTotal)? snapshot,
         long? metadataRevision = null)
+        => Create(new LayerPublishReceiptData(layerId, snapshot, metadataRevision));
+
+    internal static string Create(LayerPublishReceiptData data)
     {
-        var value = snapshot is { } observed
-            ? FormattableString.Invariant($"{Prefix}{layerId}:{observed.RowsMaterialized}:{observed.RowsTotal}")
-            : Prefix + layerId.ToString(CultureInfo.InvariantCulture);
-        if (metadataRevision is not > 0)
+        var value = data.Snapshot is { } observed
+            ? FormattableString.Invariant($"{Prefix}{data.LayerId}:{observed.RowsMaterialized}:{observed.RowsTotal}")
+            : Prefix + data.LayerId.ToString(CultureInfo.InvariantCulture);
+        if (data.MetadataRevision is > 0)
         {
-            return value;
+            // A layer-only receipt with a revision needs a marker: an older
+            // two-field numeric receipt was malformed and must stay invalid.
+            value = data.Snapshot is null
+                ? value + ":r" + data.MetadataRevision.Value.ToString(CultureInfo.InvariantCulture)
+                : value + ":" + data.MetadataRevision.Value.ToString(CultureInfo.InvariantCulture);
         }
 
-        // A layer-only receipt with a revision needs a marker: an older
-        // two-field numeric receipt was malformed and must stay invalid.
-        return snapshot is null
-            ? value + ":r" + metadataRevision.Value.ToString(CultureInfo.InvariantCulture)
-            : value + ":" + metadataRevision.Value.ToString(CultureInfo.InvariantCulture);
+        if (data.ServiceLayerIndex is >= 0)
+        {
+            value += ":i" + data.ServiceLayerIndex.Value.ToString(CultureInfo.InvariantCulture);
+        }
+
+        return value;
     }
 
-    internal static (int LayerId, long? RowsMaterialized, long? RowsTotal, long? MetadataRevision)? Read(
+    internal static (int LayerId, long? RowsMaterialized, long? RowsTotal, long? MetadataRevision, int? ServiceLayerIndex)? Read(
         ExecutionJobRecord job)
     {
-        (int LayerId, long? RowsMaterialized, long? RowsTotal, long? MetadataRevision)? legacy = null;
+        (int LayerId, long? RowsMaterialized, long? RowsTotal, long? MetadataRevision, int? ServiceLayerIndex)? legacy = null;
         foreach (var reference in job.CommittedEffectReferences.Concat(job.ArtifactReferences))
         {
             if (!reference.StartsWith(Prefix, StringComparison.Ordinal))
@@ -42,6 +56,19 @@ internal static class LayerPublishCompletionReceipt
             }
 
             var fields = reference[Prefix.Length..].Split(':');
+            int? serviceLayerIndex = null;
+            if (fields.Length >= 2 && fields[^1].StartsWith('i'))
+            {
+                if (!int.TryParse(fields[^1].AsSpan(1), NumberStyles.None, CultureInfo.InvariantCulture, out var parsedIndex) ||
+                    parsedIndex < 0)
+                {
+                    continue;
+                }
+
+                serviceLayerIndex = parsedIndex;
+                fields = fields[..^1];
+            }
+
             if (!int.TryParse(fields[0], NumberStyles.None, CultureInfo.InvariantCulture, out var layerId) || layerId <= 0)
             {
                 continue;
@@ -50,14 +77,14 @@ internal static class LayerPublishCompletionReceipt
             if (fields.Length == 1)
             {
                 // Older workers recorded only the layer id. Do not infer unrecorded row counts.
-                legacy ??= (layerId, null, null, null);
+                legacy ??= (layerId, null, null, null, serviceLayerIndex);
             }
             else if (fields.Length == 2 &&
                 fields[1].StartsWith('r') &&
                 long.TryParse(fields[1].AsSpan(1), NumberStyles.None, CultureInfo.InvariantCulture, out var revision) &&
                 revision > 0)
             {
-                legacy = (layerId, null, null, revision);
+                legacy = (layerId, null, null, revision, serviceLayerIndex);
             }
             else if ((fields.Length == 3 || fields.Length == 4)
                 && long.TryParse(fields[1], NumberStyles.None, CultureInfo.InvariantCulture, out var materialized)
@@ -72,10 +99,10 @@ internal static class LayerPublishCompletionReceipt
                         continue;
                     }
 
-                    return (layerId, materialized, total, richRevision);
+                    return (layerId, materialized, total, richRevision, serviceLayerIndex);
                 }
 
-                return (layerId, materialized, total, null);
+                return (layerId, materialized, total, null, serviceLayerIndex);
             }
         }
 

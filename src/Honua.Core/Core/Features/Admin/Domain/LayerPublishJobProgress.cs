@@ -17,6 +17,10 @@ public sealed record LayerPublishJobProgress : IOperationProgress, ITenantOwnedP
 
     public int? LayerId { get; init; }
 
+    public int? StorageLayerId => LayerId;
+
+    public int? ServiceLayerIndex { get; init; }
+
     public long? MetadataRevision { get; init; }
 
     public Guid ConnectionId { get; init; }

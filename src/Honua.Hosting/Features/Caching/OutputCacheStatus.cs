@@ -3,8 +3,10 @@
 
 using System.Globalization;
 using System.Text;
+using Honua.Core.Features.Infrastructure.Monitoring;
 using Honua.Infrastructure.SharedCaching;
 using Microsoft.AspNetCore.OutputCaching;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Net.Http.Headers;
 
 namespace Honua.Infrastructure.Caching;
@@ -37,7 +39,13 @@ internal static class OutputCacheStatus
             context.Response.Headers[HeaderName] = status;
             if (context.Items.TryAdd(MetricRecordedKey, true))
             {
-                SharedCacheMetrics.RecordOutput(context, Outcome(context)!);
+                var outcome = Outcome(context)!;
+                SharedCacheMetrics.RecordOutput(context, outcome);
+                if (outcome is "hit" or "miss" &&
+                    ResponseCacheUtilities.TryGetRequestServices(context, out var services))
+                {
+                    services.GetService<IPerformanceMonitor>()?.RecordCacheMetrics("output-cache", outcome);
+                }
             }
         }
     }
