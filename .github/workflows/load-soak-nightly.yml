@@ -71,6 +71,8 @@ jobs:
       # OGC, OData and FeatureServer queries with 503, which measures the shedder, not the server.
       Limits__Connections__AnonymousPressureAdmissionEnabled: "false"
       Security__DisableHttpsRedirection: "true"
+      # Production startup refuses local file storage under a temporary directory.
+      FileStorage__LocalStorage__BasePath: ${{ github.workspace }}/artifacts/load-soak/storage
       # Production startup requires the canonical operation policy to be active
       # and fail closed for unmatched operations. The load topology has no
       # approval operator, so deny is the honest safe default.
