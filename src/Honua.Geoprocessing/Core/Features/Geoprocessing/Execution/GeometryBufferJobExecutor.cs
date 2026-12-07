@@ -506,7 +506,8 @@ internal sealed partial class GeometryBufferJobExecutor(
         public double MetersPerUnit => Unit.MetersPerUnit;
     }
 
-    private readonly record struct BufferOutcome(Geometry? Geometry, string? Error)
+    // A class rather than a struct so no value type crosses this async ValueTask chain on Native AOT.
+    private sealed record BufferOutcome(Geometry? Geometry, string? Error)
     {
         public static BufferOutcome Of(Geometry geometry) => new(geometry, null);
 

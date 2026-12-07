@@ -112,9 +112,7 @@ internal sealed partial class Wfs20Handler
         // FES uses the CRS axis order. Rewrite legacy XY ordinates only after the
         // target layer's default CRS is known, including filters without srsName.
         var canonical = new XElement(filter);
-        foreach (var geometry in canonical.Descendants().Where(element =>
-                     element.Name.NamespaceName == Wfs20Utilities.GmlNamespace &&
-                     element.Parent?.Name.NamespaceName != Wfs20Utilities.GmlNamespace))
+        foreach (var geometry in GmlOrdinateAxes.TopLevelGeometries(canonical))
         {
             var axisOrder = SpatialReference.Create(defaultSrid).IsGeographic
                 ? AxisOrder.NorthEast
@@ -130,29 +128,9 @@ internal sealed partial class Wfs20Handler
                 axisOrder = crs.AxisOrder;
             }
 
-            if (axisOrder != AxisOrder.NorthEast)
+            if (axisOrder == AxisOrder.NorthEast)
             {
-                continue;
-            }
-
-            foreach (var coordinates in geometry.Descendants().Where(element =>
-                         element.Name.NamespaceName == Wfs20Utilities.GmlNamespace &&
-                         element.Name.LocalName is "pos" or "posList" or "lowerCorner" or "upperCorner"))
-            {
-                Fes20Parser.EnsureGeometryTextWithinLimits(coordinates.Value);
-                var ordinates = coordinates.Value.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-                if (ordinates.Length % 2 != 0)
-                {
-                    throw Fes20ParseException.Reportable("Legacy filter coordinates require two dimensions.");
-                }
-
-                Fes20Parser.EnsureCoordinateCountWithinLimits(ordinates.Length / 2);
-                for (var index = 0; index < ordinates.Length; index += 2)
-                {
-                    (ordinates[index], ordinates[index + 1]) = (ordinates[index + 1], ordinates[index]);
-                }
-
-                coordinates.Value = string.Join(' ', ordinates);
+                GmlOrdinateAxes.SwapHorizontalAxes(geometry);
             }
         }
 
