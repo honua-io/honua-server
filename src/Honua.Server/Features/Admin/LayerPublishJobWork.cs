@@ -180,50 +180,16 @@ internal static partial class LayerPublishJobWork
             return NonRetryable(SafeFailureMessage);
         }
 
-        if (context is not null)
-        {
-            try
-            {
-                if (summary.ServiceLayerIndex is >= 0)
-                {
-                    await context.RecordCommittedEffectAsync(
-                        LayerPublishCompletionReceipt.CreateServiceLayerIndexReference(summary.ServiceLayerIndex.Value),
-                        CancellationToken.None).ConfigureAwait(false);
-                }
-
-                await context.RecordCommittedEffectAsync(
-                    LayerPublishCompletionReceipt.Create(new LayerPublishReceiptData
-                    {
-                        LayerId = summary.StorageLayerId,
-                        Snapshot = observedProgress.LastSnapshot,
-                        MetadataRevision = summary.MetadataRevision,
-                        ServiceLayerIndex = summary.ServiceLayerIndex,
-                    }),
-                    CancellationToken.None).ConfigureAwait(false);
-            }
-            catch (Exception exception) when (exception is not OutOfMemoryException)
-            {
-                // The publication transaction already committed. A rejected receipt must not retry it.
-                Log.ReceiptFailed(logger, jobId, summary.StorageLayerId, exception);
-            }
-        }
+        var receipt = BuildReceiptData(summary, observedProgress.LastSnapshot);
+        await RecordCompletionReceiptAsync(context, receipt, new ReceiptLogTarget(jobId, logger))
+            .ConfigureAwait(false);
 
         // The database transaction has committed. A progress projection failure must not turn
         // this into a retry of the publication; the durable receipt also lets polling recover
         // the layer id from the execution record after a transient terminal-write failure.
         try
         {
-            await WriteCompletedAsync(
-                progressStore,
-                jobId,
-                new LayerPublishReceiptData
-                {
-                    LayerId = summary.StorageLayerId,
-                    Snapshot = observedProgress.LastSnapshot,
-                    MetadataRevision = summary.MetadataRevision,
-                    ServiceLayerIndex = summary.ServiceLayerIndex,
-                })
-                .ConfigureAwait(false);
+            await WriteCompletedAsync(progressStore, jobId, receipt).ConfigureAwait(false);
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
@@ -235,6 +201,49 @@ internal static partial class LayerPublishJobWork
             services, exception => Log.NotificationFailed(logger, jobId, exception)).ConfigureAwait(false);
 
         return JobExecutionResult.Succeeded() with { CompletedWithCommittedEffects = true };
+    }
+
+    private readonly record struct ReceiptLogTarget(string JobId, ILogger Logger);
+
+    private static LayerPublishReceiptData BuildReceiptData(
+        PublishedLayerSummary summary,
+        (long RowsMaterialized, long RowsTotal)? lastSnapshot)
+        => new()
+        {
+            LayerId = summary.StorageLayerId,
+            Snapshot = lastSnapshot,
+            MetadataRevision = summary.MetadataRevision,
+            ServiceLayerIndex = summary.ServiceLayerIndex,
+        };
+
+    private static async Task RecordCompletionReceiptAsync(
+        IJobExecutionContext? context,
+        LayerPublishReceiptData receipt,
+        ReceiptLogTarget logTarget)
+    {
+        if (context is null)
+        {
+            return;
+        }
+
+        try
+        {
+            if (receipt.ServiceLayerIndex is >= 0)
+            {
+                await context.RecordCommittedEffectAsync(
+                    LayerPublishCompletionReceipt.CreateServiceLayerIndexReference(receipt.ServiceLayerIndex.Value),
+                    CancellationToken.None).ConfigureAwait(false);
+            }
+
+            await context.RecordCommittedEffectAsync(
+                LayerPublishCompletionReceipt.Create(receipt),
+                CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            // The publication transaction already committed. A rejected receipt must not retry it.
+            Log.ReceiptFailed(logTarget.Logger, logTarget.JobId, receipt.LayerId, exception);
+        }
     }
 
     internal static async Task WritePhaseAsync(

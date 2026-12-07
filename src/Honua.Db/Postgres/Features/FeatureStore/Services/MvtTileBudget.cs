@@ -222,7 +222,7 @@ internal static class MvtTileBudgetFitter
 
         var step = MvtTileBudgetStep.Full;
         TileSizeLimitExceededException? refusal = null;
-        bool? isPointLayer = null;
+        Func<MvtTileBudgetStep, MvtTileBudgetStep?> advanceStep = static current => current.Next();
         while (true)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -235,17 +235,19 @@ internal static class MvtTileBudgetFitter
                 }
 
                 tile?.Dispose();
-                step = NextStep(step, isPointLayer)
+                step = advanceStep(step)
                     ?? throw (refusal ?? new TileSizeLimitExceededException(-1, read.MaxTileSize));
             }
             catch (TileSizeLimitExceededException ex)
             {
-                if (step.Index == 1 && isPointLayer is null && read.HasPointTypmod is { } hasPointTypmod)
+                if (step.Index == 1
+                    && read.HasPointTypmod is { } hasPointTypmod
+                    && await hasPointTypmod(cancellationToken).ConfigureAwait(false))
                 {
-                    isPointLayer = await hasPointTypmod(cancellationToken).ConfigureAwait(false);
+                    advanceStep = static current => current.NextPointStep();
                 }
 
-                if (NextStep(step, isPointLayer) is not { } nextStep)
+                if (advanceStep(step) is not { } nextStep)
                 {
                     throw;
                 }
@@ -255,7 +257,4 @@ internal static class MvtTileBudgetFitter
             }
         }
     }
-
-    private static MvtTileBudgetStep? NextStep(MvtTileBudgetStep step, bool? isPointLayer)
-        => isPointLayer == true ? step.NextPointStep() : step.Next();
 }
