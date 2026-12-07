@@ -5,7 +5,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { collectPages, discoverInstalledTools, openInstalledClient, sourceSha256 } from './installed-client.mjs';
 
 const distance = 25.5;
-const srid = 3857;
+const srid = 32618;
 const maxBytes = 512 * 1024;
 
 class JobJourneyFailure extends Error {}
@@ -70,7 +70,8 @@ async function listJobs(client) {
 
 async function artifactBytes({ artifact, owner, apiKey, jobId }) {
   const prefix = 'data:application/geo+json;base64,';
-  if (artifact.uri?.startsWith(prefix)) {
+  if (typeof artifact.uri !== 'string' || !artifact.uri.length) throw new JobJourneyFailure('invalid-artifact-reference');
+  if (artifact.uri.startsWith(prefix)) {
     if (artifact.uri.length > maxBytes * 2) throw new JobJourneyFailure('oversized-artifact');
     return Buffer.from(artifact.uri.slice(prefix.length), 'base64');
   }

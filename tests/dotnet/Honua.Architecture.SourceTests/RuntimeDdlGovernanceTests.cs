@@ -35,6 +35,8 @@ public sealed partial class RuntimeDdlGovernanceTests
                 new(RuntimeDdlCategory.GeneratedImportTarget, 1, "ImportKeyFields drops only the import's own fixed-name upsert key index on an import-owned table, inside the import transaction, when a Dataset's key field is set for the first time; the index is rebuilt over the new key in the same transaction. It never changes core schema or tables the importer does not own."),
             ["src/Honua.Db/Postgres/Features/FileImport/ImportAppendColumnFit.cs"] =
                 new(RuntimeDdlCategory.GeneratedImportTarget, 1, "ImportAppendColumnFit widens whole-number columns of an import-owned table to double precision inside the staged append's transaction, only when every existing and appended value stays exact; its geometry-family views are dropped and recreated around the change. It never changes core schema or tables the importer does not own."),
+            ["src/Honua.Db/Postgres/Features/FileImport/ReplaceImportFieldDrift.cs"] =
+                new(RuntimeDdlCategory.GeneratedImportTarget, 1, "ReplaceImportFieldDrift retypes drifted columns on the import's own staging table inside the replace transaction before promotion, only when every stored value converts losslessly to the published field type. It never changes core schema or tables the importer does not own."),
             ["src/Honua.Db/Postgres/Features/Migration/OgcWfsImportService.cs"] =
                 new(RuntimeDdlCategory.GeneratedImportTarget, 7, "OgcWfsImportService owns atomic staging promotion and rollback/drop cleanup for its generated target table."),
             ["src/Honua.Db/Postgres/Features/Migration/GeoservicesImportService.cs"] =

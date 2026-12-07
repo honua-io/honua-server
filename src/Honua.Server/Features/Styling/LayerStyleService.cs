@@ -15,9 +15,6 @@ namespace Honua.Server.Features.Styling;
 
 internal sealed class LayerStyleService : ILayerStyleService
 {
-    private static readonly IReadOnlyList<UnsupportedSymbolizerInfo> NoUnsupportedSymbolizers =
-        Array.Empty<UnsupportedSymbolizerInfo>();
-
     private readonly ILayerStyleCatalog _styleCatalog;
     private readonly ILogger<LayerStyleService> _logger;
     private readonly IMetadataV2GraphProvider? _metadataV2GraphProvider;
@@ -209,7 +206,8 @@ internal sealed class LayerStyleService : ILayerStyleService
             return new LayerStyleUpdateResult(LayerStyleUpdateStatus.NotFound, null, null);
         }
 
-        var generatedDrawingInfoJson = MapLibreToGeoServicesConverter.Convert(normalized, styleLayer);
+        var generatedDrawingInfo = MapLibreToGeoServicesConverter.ConvertWithDowngrades(normalized, styleLayer);
+        var generatedDrawingInfoJson = generatedDrawingInfo.DrawingInfoJson;
 
         await RetireSavedPresentationAsync(resource, styleLayer.Id).ConfigureAwait(false);
         await SyncIndependentStyleCatalogAsync(
@@ -225,7 +223,7 @@ internal sealed class LayerStyleService : ILayerStyleService
             LayerStyleUpdateStatus.Updated,
             BuildSnapshot(await ReadSavedStyleAsync(updated, cancellationToken).ConfigureAwait(false), normalized, generatedDrawingInfoJson),
             null,
-            NoUnsupportedSymbolizers);
+            generatedDrawingInfo.Downgrades);
     }
 
     private sealed record MapLibreStyleStore

@@ -142,9 +142,9 @@ internal static partial class WmsRequestHandlers
             Math.Max(1, (int)Math.Round(logicalHeight)));
     }
 
-    private static async Task<int> DrawWmsRasterLayerUnscaledAsync(
+    private static async Task<(int Drawn, IResult? Error)> DrawWmsRasterLayerUnscaledAsync(
         HttpContext context,
-        (SKCanvas Canvas, (int StorageLayerId, SkiaMapRenderer.RenderExtent Extent, int RequestSrid, int Width, int Height) Input) target,
+        (SKCanvas Canvas, OgcClassicRasterSupport.RasterMapRenderInput Input) target,
         CancellationToken cancellationToken)
     {
         target.Canvas.Save();

@@ -3188,8 +3188,8 @@ public sealed partial class LayerPublishingIntegrationTests : IClassFixture<Laye
         }
 
         var sql = $"""
-            DROP TABLE IF EXISTS public.{_tableName};
-            DROP TABLE IF EXISTS public.{_nonCanonicalIdTableName};
+            DROP TABLE IF EXISTS public.{_tableName} CASCADE;
+            DROP TABLE IF EXISTS public.{_nonCanonicalIdTableName} CASCADE;
             """;
         await _fixture.Postgres.ExecuteDdlUnderLockAsync(sql);
     }

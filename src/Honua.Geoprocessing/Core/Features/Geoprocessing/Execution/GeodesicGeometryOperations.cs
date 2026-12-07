@@ -191,7 +191,7 @@ internal static class GeodesicGeometryOperations
         cancellationToken.ThrowIfCancellationRequested();
 
         var centroid = geometry.Centroid;
-        var originLon = centroid.IsEmpty ? 0.0 : centroid.X;
+        var originLon = ComputeOriginLongitude(geometry, centroid);
         var originLat = centroid.IsEmpty ? 0.0 : Math.Clamp(centroid.Y, -89.9, 89.9);
         var cosOriginLat = Math.Max(1e-6, Math.Cos(originLat * DegreesToRadians));
         var metersPerDegLat = 111_132.92 - 559.82 * Math.Cos(2.0 * originLat * DegreesToRadians)
@@ -216,6 +216,32 @@ internal static class GeodesicGeometryOperations
         var wrapped = SplitAtAntimeridian(bufferedGeo);
         wrapped.SRID = geometry.SRID;
         return wrapped;
+    }
+
+    // Circular mean longitude keeps geometries whose segments cross the antimeridian centred near
+    // +/-180 degrees instead of snapping the local tangent origin to 0 degrees.
+    private static double ComputeOriginLongitude(Geometry geometry, Point centroid)
+    {
+        var sumSin = 0.0;
+        var sumCos = 0.0;
+        foreach (var coordinate in geometry.Coordinates)
+        {
+            if (!double.IsFinite(coordinate.X))
+            {
+                continue;
+            }
+
+            var radians = coordinate.X * DegreesToRadians;
+            sumSin += Math.Sin(radians);
+            sumCos += Math.Cos(radians);
+        }
+
+        if (Math.Abs(sumSin) > 1e-12 || Math.Abs(sumCos) > 1e-12)
+        {
+            return Math.Atan2(sumSin, sumCos) * RadiansToDegrees;
+        }
+
+        return centroid.IsEmpty ? 0.0 : centroid.X;
     }
 
     // Longitudes stay continuous through the inverse projection; the ring is then cut at every

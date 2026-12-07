@@ -152,9 +152,46 @@ internal sealed partial class SlackAlertDeliverySink : IAlertDeliverySink
     {
         var text = new StringBuilder();
         text.Append("*Severity:* ").Append(alertEvent.Severity).Append("\n*Source:* ").Append(ops.Source);
+        AppendOpsDetails(text, ops);
+
+        var titlePrefix = string.IsNullOrWhiteSpace(ops.InstallName) ? string.Empty : $"{ops.InstallName} - ";
+        return new SlackAlertAttachment
+        {
+            Color = color,
+            Fallback = OpsNotificationPresentation.Subject(ops),
+            Title = $"{OpsNotificationPresentation.SeverityEmoji(alertEvent.Severity)} {titlePrefix}{ops.Title}",
+            Text = text.ToString(),
+            Footer = "Honua Ops",
+            Timestamp = alertEvent.OccurredAt.ToUnixTimeSeconds()
+        };
+    }
+
+    private static void AppendOpsDetails(StringBuilder text, OpsAlertPayload ops)
+    {
+        if (!string.IsNullOrWhiteSpace(ops.InstallName))
+        {
+            text.Append("\n*Instance:* ").Append(ops.InstallName);
+        }
+
+        if (ops.OpenSince is { } openSince)
+        {
+            text.Append("\n*Open since:* ").Append(OpsNotificationPresentation.FormatOpenSince(openSince));
+        }
+
         if (!string.IsNullOrWhiteSpace(ops.Body))
         {
             text.Append('\n').Append(ops.Body);
+        }
+
+        if (!string.IsNullOrWhiteSpace(ops.WhatToDo))
+        {
+            text.Append("\n*What to do:* ").Append(ops.WhatToDo);
+        }
+
+        AppendOpsConsoleLine(text, ops);
+        if (!string.IsNullOrWhiteSpace(ops.ReminderGuidance))
+        {
+            text.Append("\n*Reminders:* ").Append(ops.ReminderGuidance);
         }
 
         var attributes = OpsNotificationPresentation.FormatAttributes(ops.Attributes, "\n");
@@ -162,16 +199,18 @@ internal sealed partial class SlackAlertDeliverySink : IAlertDeliverySink
         {
             text.Append('\n').Append(attributes);
         }
+    }
 
-        return new SlackAlertAttachment
+    private static void AppendOpsConsoleLine(StringBuilder text, OpsAlertPayload ops)
+    {
+        if (!string.IsNullOrWhiteSpace(ops.ConsoleUrl))
         {
-            Color = color,
-            Fallback = $"Honua Ops: {ops.Title} ({alertEvent.Severity})",
-            Title = $"{OpsNotificationPresentation.SeverityEmoji(alertEvent.Severity)} {ops.Title}",
-            Text = text.ToString(),
-            Footer = "Honua Ops",
-            Timestamp = alertEvent.OccurredAt.ToUnixTimeSeconds()
-        };
+            text.Append("\n*Open ").Append(ops.ConsolePage ?? "the Honua Console").Append(":* <").Append(ops.ConsoleUrl).Append('>');
+        }
+        else if (!string.IsNullOrWhiteSpace(ops.ConsolePage))
+        {
+            text.Append("\n*Where to look:* sign in to the Honua Console and open ").Append(ops.ConsolePage).Append('.');
+        }
     }
 
     [LoggerMessage(EventId = 9442, Level = LogLevel.Warning, Message = "Slack alert delivery failed for event {DedupeKey}.")]

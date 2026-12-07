@@ -89,6 +89,56 @@ public sealed class ExportCreateDefaultsTests
         invalid.StatusCode.Should().Be(400);
     }
 
+    [UnitTest]
+    public void Resolve_SourceBackedRelationalBinding_ReturnsAcceptedPlan()
+    {
+        var resource = Layer("Parcels", Field("name", MetadataV2FieldType.String)) with
+        {
+            StorageBindingIds = ["bind-source"]
+        };
+        var binding = new MetadataV2StorageBinding
+        {
+            Metadata = new MetadataV2ObjectMetadata { Id = "bind-source", Name = "bind-source" },
+            ResourceId = resource.Metadata.Id,
+            StorageType = MetadataV2StorageType.RelationalTable,
+            StorageLayerId = 3,
+            Options = new Dictionary<string, System.Text.Json.JsonElement>
+            {
+                ["schemaName"] = System.Text.Json.JsonSerializer.SerializeToElement("public"),
+                ["tableName"] = System.Text.Json.JsonSerializer.SerializeToElement("parcels"),
+                ["primaryKeyColumn"] = System.Text.Json.JsonSerializer.SerializeToElement("id"),
+                ["geometryColumn"] = System.Text.Json.JsonSerializer.SerializeToElement("shape"),
+                ["sourceBacked"] = System.Text.Json.JsonSerializer.SerializeToElement(true)
+            }
+        };
+
+        var plan = ExportCreateDefaults.Resolve(Request(), Snapshot(resource, binding));
+
+        plan.Problem.Should().BeNull();
+        plan.StatusCode.Should().Be(202);
+    }
+
+    [UnitTest]
+    public void Resolve_UnsupportedFileStorageBinding_ReturnsUnprocessableEntitySynchronously()
+    {
+        var resource = Layer("GeoJsonLayer", Field("name", MetadataV2FieldType.String)) with
+        {
+            StorageBindingIds = ["bind-geojson"]
+        };
+        var binding = new MetadataV2StorageBinding
+        {
+            Metadata = new MetadataV2ObjectMetadata { Id = "bind-geojson", Name = "bind-geojson" },
+            ResourceId = resource.Metadata.Id,
+            StorageType = MetadataV2StorageType.GeoJson,
+            StorageLayerId = 3
+        };
+
+        var plan = ExportCreateDefaults.Resolve(Request(), Snapshot(resource, binding));
+
+        plan.StatusCode.Should().Be(422);
+        plan.Problem.Should().Contain("PostgreSQL/PostGIS");
+    }
+
     private static ExportCreateRequest Request() => new()
     {
         Source = new ExportSourceRequest { Kind = "layer", ServiceId = "roads", LayerId = 3 }
@@ -113,7 +163,7 @@ public sealed class ExportCreateDefaultsTests
         }
     };
 
-    private static MetadataV2GraphSnapshot Snapshot(MetadataV2Object resource)
+    private static MetadataV2GraphSnapshot Snapshot(MetadataV2Object resource, params MetadataV2StorageBinding[] bindings)
     {
         var service = new MetadataV2Service
         {
@@ -132,7 +182,8 @@ public sealed class ExportCreateDefaultsTests
             Revision = 1,
             Resources = [resource],
             Services = [service],
-            Publications = [publication]
+            Publications = [publication],
+            StorageBindings = bindings
         };
         return new MetadataV2GraphSnapshot(graph, "test", DateTimeOffset.Parse("2026-11-18T00:00:00Z", CultureInfo.InvariantCulture));
     }

@@ -27,4 +27,9 @@ internal static class OpsNotificationCadence
 
         return now.AddHours(12);
     }
+
+    public static string DescribeCadence(OpsFindingSeverity severity)
+        => severity == OpsFindingSeverity.Critical
+            ? "Reminders repeat at 30 minutes, 2 hours, and every 12 hours while this finding remains open."
+            : "Reminders repeat every 24 hours while this finding remains open.";
 }

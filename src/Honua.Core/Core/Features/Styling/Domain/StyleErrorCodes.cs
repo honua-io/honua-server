@@ -15,4 +15,6 @@ public static class StyleErrorCodes
     public const string PictureMarkerServerFallback = "PICTURE_MARKER_SERVER_FALLBACK";
 
     public const string RendererPayloadIncomplete = "RENDERER_PAYLOAD_INCOMPLETE";
+
+    public const string DrawingInfoDowngraded = "DRAWING_INFO_DOWNGRADED";
 }

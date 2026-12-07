@@ -283,6 +283,27 @@ public sealed class MvtTileBudgetTests
         full.Sql.Should().Contain(DatabaseSchema.AttributesColumn);
     }
 
+    [Theory]
+    [InlineData(7)]
+    [InlineData(8)]
+    [InlineData(10)]
+    [InlineData(12)]
+    public void BuildMvtTileQuery_FullPassBelowSimplifyZoom_NeverSimplifiesBeyondOneTileUnit(int zoom)
+    {
+        var builder = CreateBuilder();
+        var full = builder.BuildMvtTileQuery(
+            1, 0, 0, zoom,
+            new FeatureQuery { SpatialReferenceSrid = 3857 },
+            new TileOptions { SimplifyZoom = 12, TileBuffer = 0, TileExtent = 4096 },
+            new TileLimits { MaxFeaturesPerTile = 0 });
+
+        var tileUnit = 2 * 20037508.342789244d / (1 << zoom) / 4096d;
+        var numbers = full.WhereParameters.OfType<double>().ToList();
+        full.Sql.Should().Contain("ST_SimplifyPreserveTopology");
+        numbers.Should().Contain(number => Math.Abs(number - tileUnit) < 1e-6);
+        numbers.Should().NotContain(TileMath.GetSimplificationTolerance(zoom));
+    }
+
     [Fact]
     public void BuildMvtTileQuery_Retries_OmitAttributesWithoutAdaptiveLimits()
     {

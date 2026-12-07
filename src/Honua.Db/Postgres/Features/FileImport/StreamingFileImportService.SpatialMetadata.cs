@@ -189,7 +189,7 @@ internal sealed partial class StreamingFileImportService
     }
     // A direct write goes straight into the live table, so each batch is checked against it first: the
     // recorded identity and coordinate system, the declared geometry kind, and on import-owned tables
-    // the typed columns. Returns the import geometry constraint it lifted for the write.
+    // the typed columns, widening a whole-number column whose new values are exact decimals. Returns the import geometry constraint it lifted for the write.
     private async Task<string?> PrepareDirectWriteAsync(
         NpgsqlTransaction transaction, ImportBatchRequest batch, CancellationToken cancellationToken)
     {
@@ -206,10 +206,10 @@ internal sealed partial class StreamingFileImportService
             return previousType;
         }
 
-        await ImportAppendColumnFit.ThrowIfDirectRowsDoNotFitAsync(
+        batch.FitWarnings.AddRange(await ImportAppendColumnFit.CheckAndWidenDirectRowsAsync(
             transaction,
             new(schema, table, batch.Features.Select(BuildPropertiesJson).ToArray()) { FirstFeature = batch.FirstFeature },
-            cancellationToken);
+            cancellationToken));
         if (previousType is not null)
         {
             await ClearImportedGeometryTypeAsync(connection, transaction, schema, table, cancellationToken);

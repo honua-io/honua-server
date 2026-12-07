@@ -269,4 +269,119 @@ internal static partial class OgcClassicRasterSupport
         var bytes = SkiaMapRenderer.EncodeSurface(surface, "png");
         return RasterTileRenderResult.Success(bytes, 0);
     }
+
+    private static List<CogTileAddress> CoverCogRegistration(
+        CogRegistration registration,
+        CogMercatorExtent canvas,
+        double resolution)
+    {
+        var metadata = registration.Metadata!;
+        var zooms = ServableCogZooms(metadata);
+        if (IntersectMercator(canvas, metadata.Extent) is not { } covered || zooms.Length == 0)
+        {
+            return [];
+        }
+
+        var needed = NeededCogZoom(resolution, metadata.TileWidth);
+        var zoom = zooms.Where(candidate => candidate >= needed).DefaultIfEmpty(zooms[^1]).Min();
+        var tiles = CoverMercatorExtent(covered, zoom, MaxCogMapTiles);
+        foreach (var coarser in zooms.Where(candidate => candidate < zoom).OrderDescending())
+        {
+            if (tiles.Count <= MaxCogMapTiles)
+            {
+                break;
+            }
+
+            tiles = CoverMercatorExtent(covered, coarser, MaxCogMapTiles);
+        }
+
+        return tiles;
+    }
+
+    private static int ChooseFallbackCogZoom(CogMercatorExtent extent, double resolution)
+    {
+        var zoom = Math.Min(NeededCogZoom(resolution, 256), 18);
+        while (zoom > 0 && CoverMercatorExtent(extent, zoom, MaxFallbackCogTiles).Count > MaxFallbackCogTiles)
+        {
+            zoom--;
+        }
+
+        return zoom;
+    }
+
+    private static CogMercatorExtent? IntersectMercator(CogMercatorExtent canvas, RasterExtent rasterExtent)
+    {
+        var xMin = Math.Max(canvas.XMin, rasterExtent.XMin);
+        var yMin = Math.Max(canvas.YMin, rasterExtent.YMin);
+        var xMax = Math.Min(canvas.XMax, rasterExtent.XMax);
+        var yMax = Math.Min(canvas.YMax, rasterExtent.YMax);
+        return xMax > xMin && yMax > yMin
+            ? new CogMercatorExtent { XMin = xMin, YMin = yMin, XMax = xMax, YMax = yMax }
+            : null;
+    }
+
+    private static int[] ServableCogZooms(CogMetadata metadata)
+    {
+        IEnumerable<int> widths = metadata.OverviewLevels.Length > 0
+            ? metadata.OverviewLevels.Select(static overview => overview.Width)
+            : [metadata.Width];
+        return widths
+            .Select(width => GridZoomForWidth(metadata, width))
+            .OfType<int>()
+            .Distinct()
+            .Order()
+            .ToArray();
+    }
+
+    private static int? GridZoomForWidth(CogMetadata metadata, int overviewWidth)
+    {
+        if (overviewWidth <= 0)
+        {
+            return null;
+        }
+
+        var tileSpan = (metadata.Extent.XMax - metadata.Extent.XMin) / overviewWidth * metadata.TileWidth;
+        var zoom = Math.Log2(CogWorldSpan / tileSpan);
+        var rounded = (int)Math.Round(zoom);
+        return Math.Abs(zoom - rounded) < CogEdgeTolerance && rounded is >= 0 and <= TileMath.MaxSupportedZoomLevel
+            ? rounded
+            : null;
+    }
+
+    private static int NeededCogZoom(double resolution, int tileWidth)
+        => (int)Math.Clamp(
+            Math.Ceiling(Math.Log2(CogWorldSpan / (tileWidth * resolution)) - 1e-9),
+            0,
+            TileMath.MaxSupportedZoomLevel);
+
+    private static List<CogTileAddress> CoverMercatorExtent(CogMercatorExtent extent, int zoom, int maxTiles)
+    {
+        var count = 1 << zoom;
+        var span = CogWorldSpan / count;
+        var origin = CogWorldSpan / 2;
+        var minX = Math.Clamp((int)Math.Floor(((extent.XMin + origin) / span) + CogEdgeTolerance), 0, count - 1);
+        var maxX = Math.Clamp((int)Math.Ceiling(((extent.XMax + origin) / span) - CogEdgeTolerance) - 1, 0, count - 1);
+        var minY = Math.Clamp((int)Math.Floor(((origin - extent.YMax) / span) + CogEdgeTolerance), 0, count - 1);
+        var maxY = Math.Clamp((int)Math.Ceiling(((origin - extent.YMin) / span) - CogEdgeTolerance) - 1, 0, count - 1);
+        var xCount = (long)maxX - minX + 1;
+        var yCount = (long)maxY - minY + 1;
+        if (xCount <= 0 || yCount <= 0)
+        {
+            return [];
+        }
+
+        var cappedCount = xCount > maxTiles || yCount > maxTiles || (xCount * yCount) > maxTiles
+            ? maxTiles + 1
+            : (int)(xCount * yCount);
+        var tiles = new List<CogTileAddress>(cappedCount);
+        for (var y = minY; y <= maxY && tiles.Count < cappedCount; y++)
+        {
+            for (var x = minX; x <= maxX && tiles.Count < cappedCount; x++)
+            {
+                tiles.Add(new CogTileAddress(zoom, x, y));
+            }
+        }
+
+        return tiles;
+    }
 }

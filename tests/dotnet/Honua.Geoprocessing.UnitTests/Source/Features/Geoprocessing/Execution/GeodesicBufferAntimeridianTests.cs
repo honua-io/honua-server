@@ -43,4 +43,28 @@ public sealed class GeodesicBufferAntimeridianTests
         buffered.Should().BeOfType<Polygon>();
         buffered.EnvelopeInternal.Width.Should().BeLessThan(1.0);
     }
+
+    [UnitTest]
+    public void BufferGeodesic_LineCrossingTheAntimeridian_StaysLocalAndSplitsAcross180()
+    {
+        var line = Wgs84.CreateLineString([new Coordinate(179.9, 0.0), new Coordinate(-179.9, 0.0)]);
+
+        var buffered = GeodesicGeometryOperations.BufferGeodesic(line, BufferMeters, CancellationToken.None);
+
+        buffered.Should().BeOfType<MultiPolygon>();
+        buffered.SRID.Should().Be(4326);
+        buffered.NumGeometries.Should().Be(2);
+        for (var index = 0; index < buffered.NumGeometries; index++)
+        {
+            var part = buffered.GetGeometryN(index).EnvelopeInternal;
+            part.Width.Should().BeLessThan(1.0, "a line across 180 degrees must not span the globe");
+            part.MinX.Should().BeGreaterThanOrEqualTo(-180.0);
+            part.MaxX.Should().BeLessThanOrEqualTo(180.0);
+        }
+
+        var lineLength = GeodesicGeometryOperations.ComputeEllipsoidalDistanceMeters(0.0, 179.9, 0.0, -179.9);
+        var expectedArea = 2.0 * BufferMeters * lineLength + Math.PI * BufferMeters * BufferMeters;
+        GeodesicGeometryOperations.ComputeGeodesicAreaSquareMeters(buffered)
+            .Should().BeApproximately(expectedArea, expectedArea * 0.03);
+    }
 }

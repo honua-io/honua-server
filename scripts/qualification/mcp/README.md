@@ -49,7 +49,7 @@ The workflow retains separate control-count/source evidence with
 lock. Through default discovery it finds `honua_execute_plan`, `honua_list_jobs`
 and `honua_get_job_results`. Every MCP caller is an agent, so `honua_execute_plan`
 must refuse the plan with `approvalRequired` and the `operator.agent.plan-execute`
-policy. The administrator then submits the same point buffer in EPSG:3857 as a
+policy. The administrator then submits the same point buffer in EPSG:32618 as a
 person through OGC API Processes, polls their job list over MCP to `Succeeded`,
 and reads the completed result package.
 It verifies the returned GeoJSON bytes, input parameters, polygon radius,

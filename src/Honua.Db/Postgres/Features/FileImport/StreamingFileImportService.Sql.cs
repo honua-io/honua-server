@@ -291,6 +291,7 @@ internal sealed partial class StreamingFileImportService
         internal double? CoordinateEpoch { get; init; }
         internal ImportedDatasetSpatialMetadata.Identity? ExpectedIdentity { get; init; }
         internal ImportKeyField? KeyField { get; init; }
+        internal string? JobId { get; init; }
     }
 
     private static GeometryFamilyViews.TableScope FamilyViewScope(NpgsqlTransaction transaction, StagingPromotion promotion) => new()
@@ -340,6 +341,7 @@ internal sealed partial class StreamingFileImportService
             var previousType = expectedIdentity is null ? null : await ReadImportedGeometryTypeAsync(
                 connection, transaction, schemaName, tableName, cancellationToken);
             IReadOnlyList<GeometryFamilyViews.Detached> familyViews = [];
+            ImportAddedColumns.AppendedTable? replacedTable = null;
             // Only create-only promotes a uniquely named table; replace keeps the shared swap,
             // including when its target does not exist yet.
             if (promotion.LoadMode == ImportLoadMode.CreateValidated)
@@ -348,7 +350,7 @@ internal sealed partial class StreamingFileImportService
             }
             else
             {
-                familyViews = await ReplaceLiveTableAsync(transaction, (promotion, previousType), cancellationToken);
+                (familyViews, replacedTable) = await ReplaceLiveTableAsync(transaction, (promotion, previousType), cancellationToken);
             }
 
             if (expectedIdentity is null || previousType is not null)
@@ -358,6 +360,7 @@ internal sealed partial class StreamingFileImportService
             }
 
             await GeometryFamilyViews.AttachAsync(FamilyViewScope(transaction, promotion), familyViews, cancellationToken);
+            await ImportAddedColumns.MarkIfPublishedAsync(transaction, replacedTable, cancellationToken);
 
             var identity = await ImportedDatasetSpatialMetadata.LockAndResolveAsync(
                 connection, transaction, schemaName, tableName, "geometry", cancellationToken);
@@ -365,6 +368,12 @@ internal sealed partial class StreamingFileImportService
                 connection, transaction, _schemaConfiguration.MetadataSchema, schemaName, tableName,
                 "geometry", identity, promotion.StorageSrid, promotion.CoordinateEpoch, cancellationToken);
             await RecordKeyFieldAsync(transaction, promotion, cancellationToken);
+
+            if (promotion.JobId is { } jobId)
+            {
+                await ImportedDatasetSpatialMetadata.RecordCommittingJobAsync(
+                    new(transaction, new(_schemaConfiguration.MetadataSchema, schemaName, tableName)), jobId, cancellationToken);
+            }
 
             await InvokeCommitParticipantAsync(
                 promotion.CommitParticipant, transaction, schemaName, tableName, promotion.FeatureCount, cancellationToken);

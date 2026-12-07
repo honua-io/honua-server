@@ -58,40 +58,47 @@ internal static class ProximityNearSupport
         return ordinal;
     }
 
+    internal sealed record NearSearchRequest
+    {
+        public required FeatureCollection NearLayer { get; init; }
+
+        public required StepInputReader Inputs { get; init; }
+
+        public CrsMeasurementFrame? MeasurementFrame { get; init; }
+    }
+
     // On a geographic CRS the nearest neighbour is chosen by ellipsoidal distance and reported in metres;
     // a degree of longitude shrinks with latitude, so planar degrees rank neighbours wrongly.
     public sealed class NearSearch
     {
         private readonly FeatureCollection _nearLayer;
         private readonly long[] _nearIds;
-        private readonly STRtree<IFeature>? _groundIndex;
-        private readonly Dictionary<IFeature, long>? _groundIds;
+        private readonly NearGroundIndex? _ground;
 
-        private NearSearch(FeatureCollection nearLayer, StepInputReader inputs, CancellationToken cancellationToken)
+        private NearSearch(FeatureCollection nearLayer, NearSearchConfig config, NearGroundIndex? ground)
         {
-            var idField = inputs.GetOrDefault("nearIdField", string.Empty);
             _nearLayer = nearLayer;
-            _nearIds = ResolveIds(nearLayer, string.IsNullOrWhiteSpace(idField) ? null : idField);
-            SearchRadius = ReadSearchRadius(inputs);
-            if (!IsGeographic(nearLayer))
-            {
-                return;
-            }
-
-            _groundIndex = SpatialJoinSupport.BuildIndex(nearLayer, cancellationToken);
-            _groundIds = new Dictionary<IFeature, long>(ReferenceEqualityComparer.Instance);
-            for (var i = 0; i < nearLayer.Count; i++)
-            {
-                _groundIds[nearLayer[i]] = _nearIds[i];
-            }
+            _nearIds = config.NearIds;
+            SearchRadius = config.SearchRadius;
+            _ground = ground;
         }
 
         public double SearchRadius { get; }
 
-        public bool IsOnGround => _groundIndex is not null;
+        public bool IsOnGround => _ground is not null;
 
-        public static NearSearch Create(FeatureCollection nearLayer, StepInputReader inputs, CancellationToken cancellationToken)
-            => new(nearLayer, inputs, cancellationToken);
+        public static async ValueTask<NearSearch> CreateAsync(
+            NearSearchRequest request,
+            CancellationToken cancellationToken)
+        {
+            var idField = request.Inputs.GetOrDefault("nearIdField", string.Empty);
+            var nearIds = ResolveIds(request.NearLayer, string.IsNullOrWhiteSpace(idField) ? null : idField);
+            var config = new NearSearchConfig(nearIds, ReadSearchRadius(request.Inputs));
+            var isGeographic = await IsGeographicAsync(request.NearLayer, request.MeasurementFrame, cancellationToken)
+                .ConfigureAwait(false);
+            var ground = isGeographic ? BuildGroundIndex(request.NearLayer, nearIds, cancellationToken) : null;
+            return new NearSearch(request.NearLayer, config, ground);
+        }
 
         public NearResult FindNearest(NetTopologySuite.Geometries.Geometry? inputGeometry)
         {
@@ -111,10 +118,10 @@ internal static class ProximityNearSupport
 
         private (long Fid, double Distance) NearestOnGround(NetTopologySuite.Geometries.Geometry inputGeometry)
         {
-            var nearest = SpatialJoinSupport.NearestOnGround(_groundIndex!, inputGeometry);
+            var nearest = SpatialJoinSupport.NearestOnGround(_ground!.Index, inputGeometry, SearchRadius);
             return nearest is null
                 ? (NoNeighbourFid, double.PositiveInfinity)
-                : (_groundIds![nearest], SpatialJoinSupport.GeodesicDistanceMeters(inputGeometry, nearest.Geometry));
+                : (_ground.Ids[nearest], SpatialJoinSupport.GeodesicDistanceMeters(inputGeometry, nearest.Geometry));
         }
 
         private (long Fid, double Distance) NearestPlanar(NetTopologySuite.Geometries.Geometry inputGeometry)
@@ -140,9 +147,41 @@ internal static class ProximityNearSupport
             return (bestFid, bestDist);
         }
 
-        private static bool IsGeographic(FeatureCollection nearLayer)
-            => nearLayer.Select(feature => feature.Geometry?.SRID ?? 0).FirstOrDefault(srid => srid > 0) is > 0 and var srid
-                && GeodesicGeometryOperations.IsGeographicSrid(srid);
+        private static NearGroundIndex BuildGroundIndex(
+            FeatureCollection nearLayer,
+            long[] nearIds,
+            CancellationToken cancellationToken)
+        {
+            var index = SpatialJoinSupport.BuildIndex(nearLayer, cancellationToken);
+            var ids = new Dictionary<IFeature, long>(ReferenceEqualityComparer.Instance);
+            for (var i = 0; i < nearLayer.Count; i++)
+            {
+                ids[nearLayer[i]] = nearIds[i];
+            }
+
+            return new NearGroundIndex(index, ids);
+        }
+
+        private static async ValueTask<bool> IsGeographicAsync(
+            FeatureCollection nearLayer,
+            CrsMeasurementFrame? measurementFrame,
+            CancellationToken cancellationToken)
+        {
+            var srid = nearLayer.Select(feature => feature.Geometry?.SRID ?? 0).FirstOrDefault(code => code > 0);
+            if (srid <= 0)
+            {
+                return false;
+            }
+
+            var units = await (measurementFrame ?? new CrsMeasurementFrame())
+                .ResolveUnitsAsync(srid, cancellationToken)
+                .ConfigureAwait(false);
+            return units.IsGeographic;
+        }
+
+        private readonly record struct NearSearchConfig(long[] NearIds, double SearchRadius);
+
+        private sealed record NearGroundIndex(STRtree<IFeature> Index, Dictionary<IFeature, long> Ids);
     }
 
     private static NearResult NotFound => new(NoNeighbourFid, NoNeighbourFid, false);

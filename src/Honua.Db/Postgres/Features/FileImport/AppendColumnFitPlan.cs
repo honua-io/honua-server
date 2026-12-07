@@ -13,7 +13,6 @@ namespace Honua.Db.Postgres.Features.FileImport;
 internal sealed class AppendColumnFitPlan
 {
     private readonly List<string> _refusals = [];
-    private readonly List<string> _widenings = [];
 
     private AppendColumnFitPlan()
     {
@@ -22,6 +21,8 @@ internal sealed class AppendColumnFitPlan
     public List<string> ColumnsToWidenToDecimal { get; } = [];
 
     public List<string> Warnings { get; } = [];
+
+    public List<string> WideningWarnings { get; } = [];
 
     public static AppendColumnFitPlan From(IEnumerable<AppendColumnFit> fits)
     {
@@ -45,18 +46,15 @@ internal sealed class AppendColumnFitPlan
         }
     }
 
-    // A direct write cannot widen a column, so values that would widen one are refused too.
+    // Earlier batches of a direct write may already be stored, so the refusal names what was not written.
     public void ThrowIfDirectWriteRefused()
     {
-        if (_refusals.Count + _widenings.Count > 0)
+        if (_refusals.Count > 0)
         {
             throw new InvalidDataException(
                 "The import stopped before writing these rows because some values do not fit the existing columns: "
-                + string.Join("; ", _refusals.Concat(_widenings))
-                + ". Correct those values, or replace the dataset so the column types follow the new file."
-                + (_widenings.Count > 0
-                    ? " Appending the rows instead changes a whole-number column to decimal numbers when every value stays exact."
-                    : string.Empty));
+                + string.Join("; ", _refusals)
+                + ". Correct those values, or replace the dataset so the column types follow the new file.");
         }
     }
 
@@ -79,10 +77,11 @@ internal sealed class AppendColumnFitPlan
             $"column '{fit.Column}' holds {Describe(fit.PostgresType)}, and {fit.Misfits} value(s) do not fit, first {examples}");
         if (WidensToDecimal(fit))
         {
-            _widenings.Add(refusal);
             ColumnsToWidenToDecimal.Add(fit.Column);
-            Warnings.Add(string.Create(CultureInfo.InvariantCulture,
-                $"Column '{fit.Column}' now holds decimal numbers instead of whole numbers, because {fit.Misfits} appended value(s) such as '{fit.Examples[0].Value}' are not whole numbers; published layers follow."));
+            var widening = string.Create(CultureInfo.InvariantCulture,
+                $"Column '{fit.Column}' now holds decimal numbers instead of whole numbers, because {fit.Misfits} imported value(s) such as '{fit.Examples[0].Value}' are not whole numbers; published layers follow.");
+            Warnings.Add(widening);
+            WideningWarnings.Add(widening);
             return;
         }
 
