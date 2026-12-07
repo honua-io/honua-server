@@ -3177,12 +3177,8 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         return statistics;
     }
 
-    // Also used by the provider integration test to inspect the actual rejected execution plan.
-    internal string CreateMosaicStatisticsCommandText(RasterMergeStrategy mergeStrategy)
+    private string CreateMosaicStatisticsSourceCte()
         => $"""
-            WITH requested AS (
-                SELECT unnest(@rasterIds) AS raster_id
-            ),
             source AS MATERIALIZED (
                 SELECT CASE
                            WHEN width IS NULL OR height IS NULL
@@ -3203,7 +3199,16 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
                 FROM {_rasterDataTable}
                 WHERE layer_id = @layerId
                   AND id IN (SELECT raster_id FROM requested)
+            )
+            """;
+
+    // Also used by the provider integration test to inspect the actual rejected execution plan.
+    internal string CreateMosaicStatisticsCommandText(RasterMergeStrategy mergeStrategy)
+        => $"""
+            WITH requested AS (
+                SELECT unnest(@rasterIds) AS raster_id
             ),
+            {CreateMosaicStatisticsSourceCte()},
             {RasterStatisticsAllocationSql.CreateHeaderCtes()},
             admitted_pixels AS MATERIALIZED (
                 SELECT {_blocks.All("s")} AS rast, s.id, s.created_at, s.effective_acquisition
