@@ -63,6 +63,9 @@ public sealed partial class McpPublishedServicePostgresDurabilityTests : IAsyncL
                 builder.UseSetting("HONUA_DEV_AUTH", "false");
                 // Without the bypass, the post-restart admin client needs the configured admin key.
                 builder.UseSetting("HONUA_ADMIN_PASSWORD", WebAppFixture.SharedAdminPassword);
+                // Keep startup GP default-service seeding disabled across RestartHostAsync
+                // so the private durability-test environment keeps its published revision.
+                builder.UseSetting("Geoprocessing:SeedDefaultService", "false");
             });
         _fixture.ConfigureServices(services =>
         {

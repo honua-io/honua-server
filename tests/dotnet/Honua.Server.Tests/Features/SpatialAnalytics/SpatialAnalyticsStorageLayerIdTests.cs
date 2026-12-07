@@ -66,8 +66,7 @@ public sealed class SpatialAnalyticsStorageLayerIdTests
             .Returns(ImmutableArray<IReadOnlyDictionary<string, object?>>.Empty);
         var context = await BuildJsonPostContextAsync("""{"algorithm":"dbscan","eps":500,"minPoints":2}""", reader);
 
-        var result = await SpatialAnalyticsRequestHandlers.HandleOgcClustersPost(
-            PublishedTargetLayerIndex.ToString(System.Globalization.CultureInfo.InvariantCulture), context);
+        var result = await SpatialAnalyticsRequestHandlers.HandleOgcClustersPost("target", context);
         await result.ExecuteAsync(context);
 
         context.Response.StatusCode.Should().Be(StatusCodes.Status200OK);
