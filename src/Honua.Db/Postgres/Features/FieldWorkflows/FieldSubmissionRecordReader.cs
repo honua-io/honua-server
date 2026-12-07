@@ -34,6 +34,7 @@ internal static class FieldSubmissionRecordReader
             AttachmentCount = (int)reader.GetInt64(20),
             HasConflict = reader.GetBoolean(19),
             SubmittedAt = reader.GetFieldValue<DateTimeOffset>(11),
+            RepeatRowIds = ExtractRepeatRowIds(requestSummaryJson),
             Review = new FieldReviewState
             {
                 Status = reader.GetString(12),
@@ -85,6 +86,50 @@ internal static class FieldSubmissionRecordReader
         {
             return null;
         }
+    }
+
+    public static Dictionary<string, string[]>? ExtractRepeatRowIds(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            return null;
+        }
+
+        try
+        {
+            using var document = JsonDocument.Parse(json);
+            if (document.RootElement.ValueKind != JsonValueKind.Object ||
+                !document.RootElement.TryGetProperty("repeatRowIds", out var repeatRowIds) ||
+                repeatRowIds.ValueKind != JsonValueKind.Object)
+            {
+                return null;
+            }
+
+            return ReadRepeatRowIdMap(repeatRowIds);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    private static Dictionary<string, string[]>? ReadRepeatRowIdMap(JsonElement repeatRowIds)
+    {
+        var result = new Dictionary<string, string[]>(StringComparer.Ordinal);
+        foreach (var section in repeatRowIds.EnumerateObject())
+        {
+            if (section.Value.ValueKind != JsonValueKind.Array)
+            {
+                continue;
+            }
+
+            result[section.Name] = section.Value.EnumerateArray()
+                .Where(static item => item.ValueKind == JsonValueKind.String)
+                .Select(static item => item.GetString()!)
+                .ToArray();
+        }
+
+        return result.Count > 0 ? result : null;
     }
 
     public static string MapSubmissionStatusToSyncStatus(string submissionStatus)

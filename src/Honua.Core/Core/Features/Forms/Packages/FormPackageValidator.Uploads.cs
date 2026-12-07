@@ -93,7 +93,10 @@ public sealed partial class FormPackageValidator
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
         long totalSize = request.Attachments.Sum(attachment =>
-            ValidateAttachmentDescriptor(package.AttachmentPolicy, (attachment, attachmentFieldIds, fieldPolicies), issues));
+        {
+            ValidateAttachmentRepeatIdentity(package, (request, attachment), issues);
+            return ValidateAttachmentDescriptor(package.AttachmentPolicy, (attachment, attachmentFieldIds, fieldPolicies), issues);
+        });
         var maxTotal = Math.Min(package.AttachmentPolicy.MaxTotalBytes ?? _attachmentLimits.MaxTotalAttachmentSize, _attachmentLimits.MaxTotalAttachmentSize);
         if (totalSize > maxTotal)
         {
@@ -126,15 +129,19 @@ public sealed partial class FormPackageValidator
     {
         foreach (var group in attachments
                      .Where(static attachment => !string.IsNullOrWhiteSpace(attachment.FieldId))
-                     .GroupBy(static attachment => attachment.FieldId!, StringComparer.OrdinalIgnoreCase))
+                     .GroupBy(static attachment => (
+                         FieldId: attachment.FieldId!.ToUpperInvariant(),
+                         RepeatFieldId: attachment.RepeatFieldId?.ToUpperInvariant() ?? string.Empty,
+                         RepeatRowId: attachment.RepeatRowId ?? string.Empty)))
         {
-            if (fieldPolicies.TryGetValue(group.Key, out var policy) && policy.MaxCount is int fieldMaxCount && group.Count() > fieldMaxCount)
+            var fieldId = group.First().FieldId!;
+            if (fieldPolicies.TryGetValue(fieldId, out var policy) && policy.MaxCount is int fieldMaxCount && group.Count() > fieldMaxCount)
             {
                 AddError(
                     issues,
                     "attachmentFieldCountExceeded",
-                    $"Attachment field '{group.Key}' includes {group.Count()} attachments; maximum is {fieldMaxCount}.",
-                    group.Key);
+                    $"Attachment field '{fieldId}' includes {group.Count()} attachments; maximum is {fieldMaxCount}.",
+                    fieldId);
             }
         }
     }
@@ -186,15 +193,48 @@ public sealed partial class FormPackageValidator
         List<FormValidationIssue> issues)
     {
         var fieldPolicies = BuildAttachmentFieldPolicies(package.AttachmentPolicy);
+        var repeatableSectionIds = package.Sections
+            .Where(static section => section.Repeatable && !string.IsNullOrWhiteSpace(section.SectionId))
+            .Select(static section => section.SectionId!)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
         var requiredAttachmentFields = package.Fields
             .Where(IsAttachmentField)
             .Where(static field => !string.IsNullOrWhiteSpace(field.FieldId))
             .Where(field => (!FormXlsFormExpressions.IsEnabled(package) && field.Required) ||
-                (fieldPolicies.TryGetValue(field.FieldId!, out var fieldPolicy) && fieldPolicy.Required))
-            .Select(static field => field.FieldId!);
+                (fieldPolicies.TryGetValue(field.FieldId!, out var fieldPolicy) && fieldPolicy.Required));
 
-        foreach (var fieldId in requiredAttachmentFields.Where(fieldId =>
-            !request.Attachments.Any(attachment => string.Equals(attachment.FieldId, fieldId, StringComparison.OrdinalIgnoreCase))))
+        foreach (var field in requiredAttachmentFields)
+        {
+            ValidateRequiredAttachmentField(field, (request, repeatableSectionIds), issues);
+        }
+    }
+
+    private static void ValidateRequiredAttachmentField(
+        FormFieldDefinition field,
+        (FormSubmissionRequest Request, HashSet<string> RepeatableSectionIds) context,
+        List<FormValidationIssue> issues)
+    {
+        var (request, repeatableSectionIds) = context;
+        var fieldId = field.FieldId!;
+        if (!string.IsNullOrWhiteSpace(field.SectionId) && repeatableSectionIds.Contains(field.SectionId))
+        {
+            var rowIds = ResolveRepeatRowIds(request, field.SectionId);
+            if (rowIds is { Length: > 0 })
+            {
+                var missingRow = rowIds.Any(rowId => !request.Attachments.Any(attachment =>
+                    string.Equals(attachment.FieldId, fieldId, StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(attachment.RepeatFieldId, field.SectionId, StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(attachment.RepeatRowId, rowId, StringComparison.Ordinal)));
+                if (missingRow)
+                {
+                    AddError(issues, "requiredAttachmentMissing", $"Required attachment field '{fieldId}' is missing for one or more repeat rows.", fieldId);
+                }
+            }
+            return;
+        }
+
+        if (!request.Attachments.Any(attachment => string.Equals(attachment.FieldId, fieldId, StringComparison.OrdinalIgnoreCase)))
         {
             AddError(issues, "requiredAttachmentMissing", $"Required attachment field '{fieldId}' is missing.", fieldId);
         }

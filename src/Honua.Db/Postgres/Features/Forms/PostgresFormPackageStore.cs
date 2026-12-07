@@ -14,7 +14,7 @@ using NpgsqlTypes;
 
 namespace Honua.Db.Postgres.Features.Forms;
 
-internal sealed class PostgresFormPackageStore : IFormPackageStore
+internal sealed partial class PostgresFormPackageStore : IFormPackageStore
 {
     private readonly IAdoNetDatabaseConnectionProvider _connectionProvider;
     private readonly string _packagesTable;
@@ -529,11 +529,11 @@ internal sealed class PostgresFormPackageStore : IFormPackageStore
 
         var sql = $"""
             INSERT INTO {_attachmentsTable} (
-                submission_id, field_id, client_attachment_id, filename, content_type,
+                submission_id, field_id, repeat_field_id, repeat_row_id, client_attachment_id, filename, content_type,
                 size_bytes, sha256, part_name, attachment_id, privacy_policy,
                 status, failure_reason, created_at)
             VALUES (
-                @submission_id, @field_id, @client_attachment_id, @filename, @content_type,
+                @submission_id, @field_id, @repeat_field_id, @repeat_row_id, @client_attachment_id, @filename, @content_type,
                 @size_bytes, @sha256, @part_name, @attachment_id, @privacy_policy,
                 @status, @failure_reason, now())
             """;
@@ -542,11 +542,13 @@ internal sealed class PostgresFormPackageStore : IFormPackageStore
         await using var command = new NpgsqlCommand(sql, connection);
         command.Parameters.AddWithValue("submission_id", NpgsqlDbType.Uuid, submissionId);
         command.Parameters.AddWithValue("field_id", NpgsqlDbType.Text, (object?)descriptor.FieldId ?? DBNull.Value);
+        command.Parameters.AddWithValue("repeat_field_id", NpgsqlDbType.Text, (object?)(outcome.RepeatFieldId ?? descriptor.RepeatFieldId) ?? DBNull.Value);
+        command.Parameters.AddWithValue("repeat_row_id", NpgsqlDbType.Text, (object?)(outcome.RepeatRowId ?? descriptor.RepeatRowId) ?? DBNull.Value);
         command.Parameters.AddWithValue("client_attachment_id", NpgsqlDbType.Text, (object?)descriptor.ClientAttachmentId ?? DBNull.Value);
         command.Parameters.AddWithValue("filename", NpgsqlDbType.Text, (object?)descriptor.Filename ?? DBNull.Value);
         command.Parameters.AddWithValue("content_type", NpgsqlDbType.Text, (object?)descriptor.ContentType ?? DBNull.Value);
         command.Parameters.AddWithValue("size_bytes", NpgsqlDbType.Bigint, (object?)descriptor.SizeBytes ?? DBNull.Value);
-        command.Parameters.AddWithValue("sha256", NpgsqlDbType.Text, (object?)descriptor.Sha256 ?? DBNull.Value);
+        command.Parameters.AddWithValue("sha256", NpgsqlDbType.Text, (object?)(outcome.Sha256 ?? descriptor.Sha256) ?? DBNull.Value);
         command.Parameters.AddWithValue("part_name", NpgsqlDbType.Text, (object?)descriptor.PartName ?? DBNull.Value);
         command.Parameters.AddWithValue("attachment_id", NpgsqlDbType.Bigint, (object?)outcome.AttachmentId ?? DBNull.Value);
         command.Parameters.AddWithValue("privacy_policy", NpgsqlDbType.Jsonb, JsonSerializer.Serialize(packageVersion.Package.PrivacyPolicy, FormPackageJsonContext.Default.FormPrivacyPolicy));
@@ -891,6 +893,7 @@ internal sealed class PostgresFormPackageStore : IFormPackageStore
             }
 
             writer.WriteEndArray();
+            WriteRepeatRowIdsSummary(writer, request.RepeatRowIds);
             writer.WriteNumber("attachmentCount", request.Attachments.Length);
             writer.WriteBoolean("privacyApplied", privateFields.Count > 0 || package.PrivacyPolicy.RequiredTransformations.Length > 0);
             writer.WriteEndObject();
