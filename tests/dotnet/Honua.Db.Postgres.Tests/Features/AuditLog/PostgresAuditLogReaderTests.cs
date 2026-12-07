@@ -182,11 +182,11 @@ public sealed class PostgresAuditLogReaderTests(PostgresFixture fixture)
             agentsPage.NextCursor.Should().BeNull();
 
             var peoplePage1 = await reader.ListAsync(new AuditLogFilter { ActorTypes = [AuditActorType.UserId], HasAgent = false, PageSize = 25 });
-            peoplePage1.Items.Should().HaveCount(25).And.OnlyContain(item => item.ActorAgent is null);
+            peoplePage1.Items.Should().HaveCount(25).And.OnlyContain(item => item.ActorAgent == null);
             peoplePage1.NextCursor.Should().NotBeNull();
 
             var peoplePage2 = await reader.ListAsync(new AuditLogFilter { ActorTypes = [AuditActorType.UserId], HasAgent = false, PageSize = 25, Cursor = peoplePage1.NextCursor });
-            peoplePage2.Items.Should().HaveCount(5).And.OnlyContain(item => item.ActorAgent is null);
+            peoplePage2.Items.Should().HaveCount(5).And.OnlyContain(item => item.ActorAgent == null);
 
             await AssertHasAgentExportsAsync(new PostgresAuditLogExporter(connectionProvider, schema));
         }
@@ -230,7 +230,7 @@ public sealed class PostgresAuditLogReaderTests(PostgresFixture fixture)
             exportedHumans.Add(record);
         }
 
-        exportedHumans.Should().HaveCount(30).And.OnlyContain(item => item.ActorAgent is null);
+        exportedHumans.Should().HaveCount(30).And.OnlyContain(item => item.ActorAgent == null);
     }
 
     private static AuditEvent BuildEvent(DateTimeOffset timestamp, string correlation,
