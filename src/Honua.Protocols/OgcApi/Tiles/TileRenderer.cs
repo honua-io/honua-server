@@ -18,6 +18,7 @@ internal static class TileRenderer
     // Features drawn near a tile edge (a point symbol, a stroke) spill over the seam, so the
     // query reaches this many pixels past the tile on every side.
     private const int QueryBufferPixels = 16;
+    private const int GeographicSrid = 4326;
 
     internal readonly record struct TileRenderLayer(
         ImmutableArray<Feature> Features,
@@ -47,15 +48,24 @@ internal static class TileRenderer
         return new TileCanvas(bounds, zoom);
     }
 
-    internal static TileBounds BufferForQuery(TileBounds bounds)
+    // A geographic buffer stays inside the valid range: a latitude past 90 degrees makes the
+    // database transform into another storage CRS fail.
+    internal static TileBounds BufferForQuery(TileBounds bounds, int srid)
     {
         var marginX = (bounds.XMax - bounds.XMin) * QueryBufferPixels / TileSize;
         var marginY = (bounds.YMax - bounds.YMin) * QueryBufferPixels / TileSize;
-        return new TileBounds(
+        var buffered = new TileBounds(
             bounds.XMin - marginX,
             bounds.YMin - marginY,
             bounds.XMax + marginX,
             bounds.YMax + marginY);
+        return srid == GeographicSrid
+            ? new TileBounds(
+                Math.Max(buffered.XMin, -180),
+                Math.Max(buffered.YMin, -90),
+                Math.Min(buffered.XMax, 180),
+                Math.Min(buffered.YMax, 90))
+            : buffered;
     }
 
     internal static byte[] RenderTilePng(IReadOnlyList<TileRenderLayer> layers, TileCanvas tile)

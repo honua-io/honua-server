@@ -827,7 +827,7 @@ internal static partial class TilesEndpoints
         }
 
         var projection = CreateRasterQueryProjection(
-            TileRenderer.BufferForQuery(bounds), filterSrid, sourceSrid, usesRoutedReader);
+            TileRenderer.BufferForQuery(bounds, filterSrid), filterSrid, sourceSrid, usesRoutedReader);
         var spatialFilter = CreateBboxSpatialFilter(projection.QueryBounds, projection.QuerySrid);
 
         var featureQuery = new FeatureQuery
@@ -928,7 +928,7 @@ internal static partial class TilesEndpoints
                 ? readerResolution.StorageSrid ?? layer.SpatialReferenceSrid
                 : filterSrid;
             var projection = CreateRasterQueryProjection(
-                TileRenderer.BufferForQuery(bounds), filterSrid, sourceSrid, usesRoutedReader);
+                TileRenderer.BufferForQuery(bounds, filterSrid), filterSrid, sourceSrid, usesRoutedReader);
             var spatialFilter = CreateBboxSpatialFilter(projection.QueryBounds, projection.QuerySrid);
             var featureQuery = new FeatureQuery
             {

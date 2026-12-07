@@ -1998,7 +1998,8 @@ internal sealed partial class OgcFeaturesTransactionHandler(
 
         return failureStatuses.Any(static status => status is StatusCodes.Status404NotFound
                 or StatusCodes.Status409Conflict
-                or StatusCodes.Status412PreconditionFailed)
+                or StatusCodes.Status412PreconditionFailed
+                or StatusCodes.Status423Locked)
             ? StatusCodes.Status409Conflict
             : StatusCodes.Status422UnprocessableEntity;
     }

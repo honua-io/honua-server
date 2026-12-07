@@ -884,7 +884,7 @@
             "description": "Collection not found"
           },
           "409": {
-            "description": "Nothing was saved: an operation targets a missing or changed feature",
+            "description": "Nothing was saved: an operation targets a missing, changed or locked feature",
             "content": {
               "application/json": {
                 "schema": {
