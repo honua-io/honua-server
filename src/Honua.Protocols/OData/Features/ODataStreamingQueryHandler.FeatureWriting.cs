@@ -116,17 +116,25 @@ internal sealed partial class ODataStreamingQueryHandler
             if ((context.Select is null || context.Select.Contains(kvp.Key)) &&
                 (writtenProperties is null || writtenProperties.Add(kvp.Key)))
             {
-                var typed = context.PropertyTypes.Convert(kvp.Key, kvp.Value);
-                if (typed.TypeName is not null)
-                {
-                    writer.WriteString(ODataDynamicPropertyTypes.AnnotationName(kvp.Key), typed.TypeName);
-                }
-
-                WriteODataJsonValue(writer, kvp.Key, typed.Value);
+                WriteTypedAttribute(writer, context.PropertyTypes, kvp);
             }
         }
 
         return computeSource;
+    }
+
+    private static void WriteTypedAttribute(
+        Utf8JsonWriter writer,
+        ODataDynamicPropertyTypes propertyTypes,
+        KeyValuePair<string, object?> attribute)
+    {
+        var typed = propertyTypes.Convert(attribute.Key, attribute.Value);
+        if (typed.TypeName is not null)
+        {
+            writer.WriteString(ODataDynamicPropertyTypes.AnnotationName(attribute.Key), typed.TypeName);
+        }
+
+        WriteODataJsonValue(writer, attribute.Key, typed.Value);
     }
 
     private static Dictionary<string, object?> CreateComputeSource(Feature feature, int layerId)

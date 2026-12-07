@@ -103,18 +103,7 @@ internal sealed partial class ODataStreamingQueryHandler
         CancellationToken cancellationToken)
     {
         var (features, request) = input;
-        var writeContext = new ODataFeatureWriteContext
-        {
-            LayerId = request.LayerId,
-            LayerSrid = request.LayerSrid,
-            AxisOrder = request.AxisOrder,
-            Select = request.SelectedFields,
-            HiddenFields = request.HiddenFields,
-            ComputeExpressions = request.ComputeExpressions,
-            GeometryService = request.GeometryService,
-            PropertyTypes = request.PropertyTypes,
-            CancellationToken = cancellationToken
-        };
+        var writeContext = CreateFeatureWriteContext(request, cancellationToken);
         var streamedCount = 0;
         var hasMoreResults = false;
         long? lastObjectId = null;
@@ -181,9 +170,24 @@ internal sealed partial class ODataStreamingQueryHandler
         }
     }
 
+    private static ODataFeatureWriteContext CreateFeatureWriteContext(
+        ODataFeatureStreamRequest request,
+        CancellationToken cancellationToken) => new()
+    {
+        LayerId = request.LayerId,
+        LayerSrid = request.LayerSrid,
+        AxisOrder = request.AxisOrder,
+        Select = request.SelectedFields,
+        HiddenFields = request.HiddenFields,
+        ComputeExpressions = request.ComputeExpressions,
+        GeometryService = request.GeometryService,
+        PropertyTypes = request.PropertyTypes,
+        CancellationToken = cancellationToken
+    };
+
     private static string BuildNextLink(ODataFeatureStreamRequest request, int? continuationTop, StreamedPageSummary page)
     {
-        var keysetAfterObjectId = ODataKeysetPaging.AppliesTo(request.OrderBy, request.TrackChangesRequested)
+        var keysetAfterObjectId = !request.TrackChangesRequested && ODataKeysetPaging.AppliesToDefaultOrder(request.OrderBy)
             ? page.LastObjectId
             : null;
         var nextSkip = ODataUtilityService.CalculateNextSkip(request.Pagination.Offset, request.Pagination.Limit);
@@ -205,7 +209,7 @@ internal sealed partial class ODataStreamingQueryHandler
                 request.OrderBy,
                 request.Count,
                 request.Expand,
-                new ODataPageCursor(request.UseSkipToken, keysetAfterObjectId),
+                new ODataPageCursor { UseSkipToken = request.UseSkipToken, AfterObjectId = keysetAfterObjectId },
                 request.Compute,
                 request.Format,
                 request.TrackChangesRequested,

@@ -702,9 +702,7 @@ internal sealed partial class ODataQueryHandler(
                         orderby,
                         count,
                         expand,
-                        new ODataPageCursor(
-                            pageCursor.UseSkipToken,
-                            ODataKeysetPaging.AppliesTo(orderby, isDeltaPaging) ? queryResult.Items[^1].Id : null),
+                        new ODataPageCursor { UseSkipToken = pageCursor.UseSkipToken, AfterObjectId = !isDeltaPaging && ODataKeysetPaging.AppliesToDefaultOrder(orderby) ? queryResult.Items[^1].Id : null },
                         compute,
                         format,
                         trackChangesRequested,

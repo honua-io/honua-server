@@ -147,32 +147,10 @@ internal static class ODataUtilityService
         string? search = null)
     {
         var baseUrl = BaseUrlResolver.GetBaseUrl(request);
-        var queryParams = new List<string>();
-
-        if (cursor.AfterObjectId is { } afterObjectId)
+        var queryParams = new List<string>
         {
-            var keysetToken = ODataSkipTokenService.EncodeKeyset(
-                afterObjectId,
-                new ODataSkipTokenScope(
-                    filter,
-                    ODataRequestValidation.ResolveSkipTokenDiscriminator(request.HttpContext),
-                    request.Query["bbox"].ToString()));
-            queryParams.Add($"$skiptoken={Uri.EscapeDataString(keysetToken)}");
-        }
-        else if (cursor.UseSkipToken)
-        {
-            var opaqueToken = ODataSkipTokenService.Encode(
-                nextSkip,
-                filter,
-                orderby,
-                ODataRequestValidation.ResolveSkipTokenDiscriminator(request.HttpContext),
-                request.Query["bbox"].ToString());
-            queryParams.Add($"$skiptoken={Uri.EscapeDataString(opaqueToken)}");
-        }
-        else
-        {
-            queryParams.Add($"$skip={nextSkip}");
-        }
+            BuildContinuationParameter(request, nextSkip, (cursor, filter, orderby))
+        };
 
         if (top.HasValue)
         {
@@ -237,6 +215,36 @@ internal static class ODataUtilityService
         }
 
         return $"{baseUrl}{request.Path}?{string.Join("&", queryParams)}";
+    }
+
+    private static string BuildContinuationParameter(
+        HttpRequest request,
+        int nextSkip,
+        (ODataPageCursor Cursor, string? Filter, string? OrderBy) continuation)
+    {
+        if (continuation.Cursor.AfterObjectId is { } afterObjectId)
+        {
+            var keysetToken = ODataSkipTokenService.EncodeKeyset(
+                afterObjectId,
+                new ODataSkipTokenScope(
+                    continuation.Filter,
+                    ODataRequestValidation.ResolveSkipTokenDiscriminator(request.HttpContext),
+                    request.Query["bbox"].ToString()));
+            return $"$skiptoken={Uri.EscapeDataString(keysetToken)}";
+        }
+
+        if (continuation.Cursor.UseSkipToken)
+        {
+            var opaqueToken = ODataSkipTokenService.Encode(
+                nextSkip,
+                continuation.Filter,
+                continuation.OrderBy,
+                ODataRequestValidation.ResolveSkipTokenDiscriminator(request.HttpContext),
+                request.Query["bbox"].ToString());
+            return $"$skiptoken={Uri.EscapeDataString(opaqueToken)}";
+        }
+
+        return $"$skip={nextSkip}";
     }
 
     public static string GenerateDeltaLink(

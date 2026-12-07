@@ -11,8 +11,7 @@ namespace Honua.Protocols.OData.Services;
 // when rows change between pages. An explicit $orderby keeps offset paging.
 internal static class ODataKeysetPaging
 {
-    public static bool AppliesTo(string? orderby, bool isChangeTracking) =>
-        string.IsNullOrWhiteSpace(orderby) && !isChangeTracking;
+    public static bool AppliesToDefaultOrder(string? orderby) => string.IsNullOrWhiteSpace(orderby);
 
     public static string? ApplyCursor(string? filter, long? afterObjectId)
     {
@@ -26,4 +25,9 @@ internal static class ODataKeysetPaging
     }
 }
 
-internal readonly record struct ODataPageCursor(bool UseSkipToken, long? AfterObjectId);
+internal readonly record struct ODataPageCursor
+{
+    public bool UseSkipToken { get; init; }
+
+    public long? AfterObjectId { get; init; }
+}

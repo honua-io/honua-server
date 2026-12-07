@@ -47,7 +47,7 @@ public sealed class ODataCloudNativeRegressionTests
         context.Request.QueryString = new QueryString("?bbox=-123,37,-121,39");
 
         var link = ODataUtilityService.GenerateNextLink(
-            context.Request, 2, 2, null, null, null, null, cursor: new ODataPageCursor(useSkipToken, AfterObjectId: null));
+            context.Request, 2, 2, null, null, null, null, cursor: new ODataPageCursor { UseSkipToken = useSkipToken });
 
         QueryHelpers.ParseQuery(new Uri(link).Query)["bbox"].ToString()
             .Should().Be("-123,37,-121,39");
@@ -93,7 +93,7 @@ public sealed class ODataCloudNativeRegressionTests
         context.Request.Path = "/odata/Layers(4)/Features";
         context.Request.QueryString = new QueryString("?bbox=-123,37,-121,39");
         var link = ODataUtilityService.GenerateNextLink(context.Request, 2, 2,
-            null, null, null, null, cursor: new ODataPageCursor(UseSkipToken: true, AfterObjectId: null));
+            null, null, null, null, cursor: new ODataPageCursor { UseSkipToken = true });
         var token = QueryHelpers.ParseQuery(new Uri(link).Query)["$skiptoken"].ToString();
         var validation = new ODataValidationService(
             new Honua.Core.Features.Validation.CommonQueryValidator(

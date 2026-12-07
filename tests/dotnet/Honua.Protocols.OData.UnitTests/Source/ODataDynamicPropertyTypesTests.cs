@@ -78,14 +78,24 @@ public sealed class ODataDynamicPropertyTypesTests
         typed.Value.Should().Be(JsonElement.Parse(json).GetString());
     }
 
-    [Theory]
-    [InlineData("opened@odata.type", true)]
-    [InlineData("name@odata.type", false)]
-    [InlineData("@odata.type", false)]
-    public void IsAnnotationOf_MatchesOnlySelectedProperties(string key, bool expected)
+    [Fact]
+    public void IsAnnotationOf_SelectedPropertyAnnotation_ReturnsTrue()
     {
-        ODataDynamicPropertyTypes.IsAnnotationOf(key, new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "opened" })
-            .Should().Be(expected);
+        ODataDynamicPropertyTypes.IsAnnotationOf(
+                "opened@odata.type",
+                new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "opened" })
+            .Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData("name@odata.type")]
+    [InlineData("@odata.type")]
+    public void IsAnnotationOf_UnselectedOrBareAnnotation_ReturnsFalse(string key)
+    {
+        ODataDynamicPropertyTypes.IsAnnotationOf(
+                key,
+                new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "opened" })
+            .Should().BeFalse();
     }
 
     private static JsonElement Element(string json) => JsonElement.Parse(json);

@@ -120,38 +120,13 @@ internal static class ODataRequestValidation
         // Decode opaque $skiptoken: a keyset cursor, a Base64Url-encoded offset or a legacy integer.
         int? skipTokenValue = null;
         long? afterObjectId = null;
-        if (!string.IsNullOrWhiteSpace(skiptoken) && ODataSkipTokenService.IsKeysetToken(skiptoken))
+        if (!string.IsNullOrWhiteSpace(skiptoken))
         {
-            afterObjectId = string.IsNullOrWhiteSpace(orderby)
-                ? ODataSkipTokenService.DecodeKeyset(
-                    skiptoken,
-                    new ODataSkipTokenScope(filter, ResolveSkipTokenDiscriminator(context), context.Request.Query["bbox"].ToString()))
-                : null;
-            if (!afterObjectId.HasValue)
+            (skipTokenValue, afterObjectId, error) = DecodeSkipToken(context, (skiptoken, filter, orderby));
+            if (error is not null)
             {
-                error = ODataUtilityService.CreateODataError(
-                    context,
-                    "InvalidQueryOption",
-                    "$skiptoken is not valid for this request. The token may have been generated for a different filter, orderby clause, bbox, tenant, or principal.");
                 return false;
             }
-        }
-        else if (!string.IsNullOrWhiteSpace(skiptoken))
-        {
-            if (!ODataSkipTokenService.TryDecode(
-                    skiptoken,
-                    filter,
-                    orderby,
-                    ResolveSkipTokenDiscriminator(context),
-                    out var decodedOffset,
-                    out var tokenError,
-                    context.Request.Query["bbox"].ToString()))
-            {
-                error = ODataUtilityService.CreateODataError(context, "InvalidQueryOption", tokenError!);
-                return false;
-            }
-
-            skipTokenValue = decodedOffset;
         }
 
         if (skipValue.HasValue && (skipTokenValue.HasValue || afterObjectId.HasValue))
@@ -190,6 +165,31 @@ internal static class ODataRequestValidation
             AfterObjectId = afterObjectId
         };
         return true;
+    }
+
+    private static (int? SkipTokenValue, long? AfterObjectId, IResult? Error) DecodeSkipToken(
+        HttpContext context,
+        (string SkipToken, string? Filter, string? OrderBy) query)
+    {
+        var discriminator = ResolveSkipTokenDiscriminator(context);
+        var bbox = context.Request.Query["bbox"].ToString();
+        if (ODataSkipTokenService.IsKeysetToken(query.SkipToken))
+        {
+            var afterObjectId = string.IsNullOrWhiteSpace(query.OrderBy)
+                ? ODataSkipTokenService.DecodeKeyset(query.SkipToken, new ODataSkipTokenScope(query.Filter, discriminator, bbox))
+                : null;
+            return afterObjectId.HasValue
+                ? (null, afterObjectId, null)
+                : (null, null, ODataUtilityService.CreateODataError(
+                    context,
+                    "InvalidQueryOption",
+                    "$skiptoken is not valid for this request. The token may have been generated for a different filter, orderby clause, bbox, tenant, or principal."));
+        }
+
+        return ODataSkipTokenService.TryDecode(
+            query.SkipToken, query.Filter, query.OrderBy, discriminator, out var decodedOffset, out var tokenError, bbox)
+            ? (decodedOffset, null, null)
+            : (null, null, ODataUtilityService.CreateODataError(context, "InvalidQueryOption", tokenError!));
     }
 
     public static IResult? TryGetPagingValues(

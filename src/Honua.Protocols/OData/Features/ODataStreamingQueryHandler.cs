@@ -198,29 +198,17 @@ internal sealed partial class ODataStreamingQueryHandler(
             }
 
             if (!ODataRequestValidation.TryParsePaging(
-                    context,
-                    _validationService,
-                    top,
-                    skip,
-                    skiptoken,
-                    count,
-                    filter,
-                    orderby,
-                    out var paging,
-                    out var pagingError))
+                    context, _validationService, top, skip, skiptoken, count, filter, orderby,
+                    out var paging, out var pagingError))
             {
                 return pagingError!;
             }
 
             var (topValue, skipValue, countValue, pagination, useSkipToken) = paging!;
-            var pageCursor = new ODataPageCursor(useSkipToken, paging!.AfterObjectId);
-            if (pageCursor.AfterObjectId.HasValue &&
-                (!string.IsNullOrWhiteSpace(apply) || !string.IsNullOrWhiteSpace(search)))
+            var pageCursor = new ODataPageCursor { UseSkipToken = useSkipToken, AfterObjectId = paging!.AfterObjectId };
+            if (pageCursor.AfterObjectId.HasValue && (!string.IsNullOrWhiteSpace(apply) || !string.IsNullOrWhiteSpace(search)))
             {
-                return ODataUtilityService.CreateODataError(
-                    context,
-                    "InvalidQueryOption",
-                    "$skiptoken is not valid for this request.");
+                return ODataUtilityService.CreateODataError(context, "InvalidQueryOption", "$skiptoken is not valid for this request.");
             }
 
             if (!ODataComputeService.TryParse(compute, out var computeExpressions, out var computeError))
