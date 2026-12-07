@@ -36,14 +36,20 @@ internal sealed class AdminOidcSessionRefresher(
 
         var lockKey = LogValueRedactor.Hash(request.SessionId);
         var entry = AcquireLockEntry(lockKey);
-        await entry.Semaphore.WaitAsync(cancellationToken).ConfigureAwait(false);
+        var acquired = false;
         try
         {
+            await entry.Semaphore.WaitAsync(cancellationToken).ConfigureAwait(false);
+            acquired = true;
             return await RefreshLockedAsync(request, cancellationToken).ConfigureAwait(false);
         }
         finally
         {
-            entry.Semaphore.Release();
+            if (acquired)
+            {
+                entry.Semaphore.Release();
+            }
+
             ReleaseLockEntry(lockKey, entry);
         }
     }
