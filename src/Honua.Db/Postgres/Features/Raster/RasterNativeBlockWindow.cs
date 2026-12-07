@@ -3,6 +3,7 @@
 
 using System.Data.Common;
 using Honua.Core.Features.Raster.Domain;
+using Honua.Core.Queries.Filters;
 using Honua.Db.Postgres.Features.Infrastructure;
 using NetTopologySuite.IO;
 
@@ -94,7 +95,7 @@ internal sealed class RasterNativeBlockWindow
 
         try
         {
-            var clip = new WKBReader().Read(query.ClipRegion!.Value.Geometry);
+            var clip = FilterParserGeometryGuard.ParseWkbGeometry(query.ClipRegion!.Value.Geometry, "Raster clip region");
             var box = clip.EnvelopeInternal;
             if (!clip.IsRectangle || box.Width <= 0 || box.Height <= 0)
             {
