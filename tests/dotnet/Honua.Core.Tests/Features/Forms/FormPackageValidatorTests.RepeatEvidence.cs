@@ -120,7 +120,7 @@ public sealed partial class FormPackageValidatorTests
         };
     }
 
-    [Fact]
+    [UnitTest]
     public async Task ValidateSubmission_RequiredRepeatAttachmentWithoutRepeatRowIds_RejectsWhenMissing()
     {
         var packageVersion = CreateRequiredRepeatAttachmentPackageVersion(minInstances: 1);
@@ -139,7 +139,7 @@ public sealed partial class FormPackageValidatorTests
         result.Issues.Should().Contain(issue => issue.Code == "requiredAttachmentMissing" && issue.FieldId == "defect_photo");
     }
 
-    [Fact]
+    [UnitTest]
     public async Task ValidateSubmission_RequiredRepeatAttachmentWithZeroRepeatRows_AllowsZeroAttachments()
     {
         var packageVersion = CreateRequiredRepeatAttachmentPackageVersion(minInstances: 0);
