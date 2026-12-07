@@ -137,6 +137,12 @@ class HealthProbeTests(unittest.TestCase):
         self.assertNotEqual(subprocess.run([self.binary], env={**os.environ, 'HONUA_HEALTH_PORT': '65536'},
                                           capture_output=True, timeout=8).returncode, 0)
 
+    def test_security_probe_reports_reason_when_constraints_fail(self):
+        result = subprocess.run([self.binary, '--security'], capture_output=True, text=True, timeout=8)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, '')
+        self.assertIn('security probe:', result.stderr)
+
 
 if __name__ == '__main__':
     unittest.main()

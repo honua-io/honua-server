@@ -189,6 +189,13 @@ class StoreProfileWorkflowTests(unittest.TestCase):
         self.assertIn('/app/honua-healthcheck --security', security)
         self.assertNotIn(' sh -c ', security)
         self.assertNotIn(' whoami', security)
+        start = next(step['run'] for step in steps if step.get('name') == 'Start container for runtime security analysis')
+        self.assertIn('--read-only', start)
+        self.assertIn('--cap-drop ALL', start)
+        self.assertIn('--security-opt no-new-privileges:true', start)
+        self.assertIn('--tmpfs /tmp/honua:rw,noexec,nosuid,size=256m,uid=1001,gid=1001,mode=750', start)
+        self.assertIn('--tmpfs /var/lib/honua/storage:rw,noexec,nosuid,uid=1001,gid=1001,mode=750', start)
+        self.assertNotRegex(start, r'--tmpfs\s+/tmp(?:\s|\\|$)')
         structure = next(step['run'] for step in steps if step.get('name') == 'Create structure test config')
         self.assertNotIn('commandTests:', structure)
         for name in ('wfs', 'wcs'):

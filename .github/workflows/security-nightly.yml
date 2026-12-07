@@ -565,7 +565,7 @@ jobs:
           RUNTIME_APP_ID="$(docker run -d \
             --network "$RUNTIME_NETWORK" \
             --read-only \
-            --tmpfs /tmp \
+            --tmpfs /tmp/honua:rw,noexec,nosuid,size=256m,uid=1001,gid=1001,mode=750 \
             --tmpfs /var/lib/honua/storage:rw,noexec,nosuid,uid=1001,gid=1001,mode=750 \
             --cap-drop ALL \
             --security-opt no-new-privileges:true \

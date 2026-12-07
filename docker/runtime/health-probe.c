@@ -68,23 +68,49 @@ static int probe_unix_socket(const char *path)
 
 static int probe_security(void)
 {
-    struct statvfs root;
-    if (getuid() != 1001 || getgid() != 1001 ||
-        statvfs("/", &root) != 0 || !(root.f_flag & ST_RDONLY))
+    uid_t uid = getuid();
+    gid_t gid = getgid();
+    if (uid != 1001 || gid != 1001) {
+        fprintf(stderr, "security probe: expected uid/gid 1001:1001, got %u:%u\n",
+            (unsigned)uid, (unsigned)gid);
         return 1;
+    }
+    struct statvfs root;
+    if (statvfs("/", &root) != 0) {
+        fprintf(stderr, "security probe: statvfs(\"/\") failed: %s\n", strerror(errno));
+        return 1;
+    }
+    if (!(root.f_flag & ST_RDONLY)) {
+        fputs("security probe: root filesystem is not mounted read-only\n", stderr);
+        return 1;
+    }
     const char *temporary_root = getenv("TMPDIR");
     if (temporary_root == NULL || temporary_root[0] == '\0')
         temporary_root = "/tmp";
     char temporary[4096];
     int length = snprintf(temporary, sizeof(temporary), "%s/honua-security-XXXXXX", temporary_root);
-    if (length < 0 || (size_t)length >= sizeof(temporary))
+    if (length < 0 || (size_t)length >= sizeof(temporary)) {
+        fputs("security probe: TMPDIR path is invalid or too long\n", stderr);
         return 1;
+    }
     int file = mkstemp(temporary);
-    if (file < 0)
+    if (file < 0) {
+        fprintf(stderr, "security probe: mkstemp in %s failed: %s\n", temporary_root, strerror(errno));
         return 1;
+    }
     int written = write(file, "ok", 2) == 2;
+    int write_error = written ? 0 : errno;
     close(file);
-    return unlink(temporary) == 0 && written ? 0 : 1;
+    if (unlink(temporary) != 0) {
+        fprintf(stderr, "security probe: unlink(%s) failed: %s\n", temporary, strerror(errno));
+        return 1;
+    }
+    if (!written) {
+        fprintf(stderr, "security probe: write in %s failed: %s\n", temporary_root,
+            write_error != 0 ? strerror(write_error) : "short write");
+        return 1;
+    }
+    return 0;
 }
 
 static long health_port(void)
