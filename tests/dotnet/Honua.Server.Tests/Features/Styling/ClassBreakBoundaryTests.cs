@@ -139,14 +139,14 @@ public class ClassBreakBoundaryTests
 
     [UnitTest]
     public void GeoServicesToMapLibre_ClassBreaksWithoutDefaultSymbol_DrawsOutlineForClassifiedValues()
-        => EvaluateOutlineLayersFilter(3d).Should().AllSatisfy(result => result.Should().BeTrue());
+        => EvaluateOutlineLayersFilter(3d).Should().AllSatisfy(result => result.Should().Be(true));
 
     [UnitTheory]
     [InlineData(0d)]
     [InlineData(11d)]
     [InlineData(null)]
     public void GeoServicesToMapLibre_ClassBreaksWithoutDefaultSymbol_DrawsNoOutlineForUnclassifiedValues(double? value)
-        => EvaluateOutlineLayersFilter(value).Should().AllSatisfy(result => result.Should().BeFalse());
+        => EvaluateOutlineLayersFilter(value).Should().AllSatisfy(result => result.Should().Be(false));
 
     private static IReadOnlyList<object?> EvaluateOutlineLayersFilter(double? value)
     {
@@ -177,6 +177,36 @@ public class ClassBreakBoundaryTests
         renderer.GetProperty("type").GetString().Should().Be("classBreaks");
         renderer.GetProperty("minValue").GetDouble().Should().Be(0d);
         renderer.GetProperty("classBreakInfos").EnumerateArray().Last().GetProperty("classMaxValue").GetDouble().Should().Be(400d);
+    }
+
+    [UnitTest]
+    public void MapLibreToGeoServices_ClassBreaksUpperGuardBeforeLaterStop_TrimsUnreachableClasses()
+    {
+        const string styleJson = """
+            {
+              "version": 8,
+              "layers": [
+                {
+                  "id": "pop-fill",
+                  "type": "fill",
+                  "paint": {
+                    "fill-color": [
+                      "case",
+                      ["all", ["has", "pop"], ["==", ["typeof", ["get", "pop"]], "number"], [">=", ["get", "pop"], 0], ["<=", ["get", "pop"], 15]],
+                      ["step", ["get", "pop"], "#ff0000", 10, "#00ff00", 20, "#0000ff"],
+                      "#808080"
+                    ]
+                  }
+                }
+              ]
+            }
+            """;
+
+        using var converted = JsonDocument.Parse(MapLibreToGeoServicesConverter.Convert(styleJson, Polygons));
+        var breaks = converted.RootElement.GetProperty("renderer").GetProperty("classBreakInfos");
+        breaks.GetArrayLength().Should().Be(2);
+        breaks[0].GetProperty("classMaxValue").GetDouble().Should().BeLessThan(10d);
+        breaks[1].GetProperty("classMaxValue").GetDouble().Should().Be(15d);
     }
 
     private static SKColor EvaluateFillColor(string styleJson, double? value)

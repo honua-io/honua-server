@@ -86,6 +86,20 @@ public sealed class CategorisedStyleDrawingInfoTests
     }
 
     [UnitTest]
+    public void ConvertWithDowngrades_ClassifiedSldWithoutElseFilter_OmitsDefaultSymbol()
+    {
+        var conversion = ConvertSld(Rules(
+            EqualityRule("R1", "#ff0000"),
+            EqualityRule("C1", "#0000ff")));
+
+        var renderer = Renderer(conversion);
+        renderer.GetProperty("type").GetString().Should().Be("uniqueValue");
+        renderer.TryGetProperty("defaultSymbol", out _).Should().BeFalse();
+        renderer.TryGetProperty("defaultLabel", out _).Should().BeFalse();
+        conversion.Downgrades.Should().BeEmpty();
+    }
+
+    [UnitTest]
     public void ConvertWithDowngrades_UnconditionalRuleBesideClasses_ReportsTheDowngrade()
     {
         var conversion = ConvertSld(Rules(

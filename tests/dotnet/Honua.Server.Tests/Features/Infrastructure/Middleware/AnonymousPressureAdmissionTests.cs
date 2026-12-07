@@ -60,6 +60,7 @@ public sealed class AnonymousPressureAdmissionTests
     [InlineData("GET", "/ogc/services/test/wmts?SERVICE=WMTS&REQUEST=GetTile")]
     [InlineData("GET", "/ogc/tiles/collections/test/tiles/WebMercatorQuad/8/90/40")]
     [InlineData("GET", "/ogc/tiles/tiles/WebMercatorQuad/8/90/40")]
+    [InlineData("GET", "/ogc/tiles/tiles/WebMercatorQuad/8/+90/+40")]
     [InlineData("GET", "/tiles/1/8/40/90.mvt")]
     [Operation(Operations.Infrastructure)]
     public async Task InvokeAsync_AnonymousWorkUnderPressure_ReturnsRetryWithoutReachingDatabase(string method, string path)

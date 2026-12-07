@@ -54,10 +54,22 @@ internal static partial class MapLibreToGeoServicesConverter
                     renderer["minValue"] = lower.Value;
                     break;
                 case { } upper:
-                    classBreakInfos[^1]["classMaxValue"] = upper.Value;
-                    classBreakInfos[^1]["label"] = FormatClassLabel(upper.Value);
+                    ApplyUpperClassBound(classBreakInfos, upper.Value);
                     break;
             }
         }
+    }
+
+    private static void ApplyUpperClassBound(List<Dictionary<string, object?>> classBreakInfos, double upperValue)
+    {
+        while (classBreakInfos.Count > 1
+            && classBreakInfos[^2]["classMaxValue"] is double previousMax
+            && previousMax >= upperValue)
+        {
+            classBreakInfos.RemoveAt(classBreakInfos.Count - 1);
+        }
+
+        classBreakInfos[^1]["classMaxValue"] = upperValue;
+        classBreakInfos[^1]["label"] = FormatClassLabel(upperValue);
     }
 }

@@ -39,9 +39,9 @@ internal static partial class MapLibreToGeoServicesConverter
                 : null;
 
             var downgrades = new List<UnsupportedSymbolizerInfo>();
-            var drawnLayer = FoldFilteredLayers(new FilteredLayerScan(layersElement, primaryLayer, layer), downgrades);
-            RecordUnrepresentableColor(drawnLayer, layer, downgrades);
-            return new DrawingInfoConversion(BuildDrawingInfo(drawnLayer, outlineLayer, layer, metadata), downgrades);
+            var foldedLayer = FoldFilteredLayers(new FilteredLayerScan(layersElement, primaryLayer, layer), downgrades);
+            RecordUnrepresentableColor(foldedLayer.Layer, layer, downgrades);
+            return new DrawingInfoConversion(BuildDrawingInfo(foldedLayer, outlineLayer, layer, metadata), downgrades);
         }
         catch (JsonException)
         {
@@ -50,11 +50,12 @@ internal static partial class MapLibreToGeoServicesConverter
     }
 
     private static string BuildDrawingInfo(
-        JsonElement primaryLayer,
+        FoldedLayer foldedLayer,
         JsonElement? outlineLayer,
         StyleLayerDescriptor layer,
         JsonElement? metadata)
     {
+        var primaryLayer = foldedLayer.Layer;
         if (layer.GeometryType is GeometryType.Point or GeometryType.MultiPoint
             && TryGetLayerType(primaryLayer, out var layerType)
             && string.Equals(layerType, "symbol", StringComparison.OrdinalIgnoreCase)
@@ -94,7 +95,7 @@ internal static partial class MapLibreToGeoServicesConverter
                     layer.GeometryType,
                     matchField,
                     matchStops,
-                    fallbackColor,
+                    foldedLayer.OmitDefaultSymbol ? null : fallbackColor,
                     opacity,
                     outline,
                     lineWidth,
@@ -109,7 +110,7 @@ internal static partial class MapLibreToGeoServicesConverter
                     stepField,
                     baseColor,
                     stepStops,
-                    caseFallback,
+                    foldedLayer.OmitDefaultSymbol ? null : caseFallback,
                     opacity,
                     outline,
                     lineWidth,

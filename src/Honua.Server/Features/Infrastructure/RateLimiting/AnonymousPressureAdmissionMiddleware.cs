@@ -113,7 +113,7 @@ internal sealed class AnonymousPressureAdmissionMiddleware(RequestDelegate next)
     }
 
     private static bool IsTileIndex(string segment)
-        => int.TryParse(segment, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out _);
+        => int.TryParse(segment, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out _);
 
     private static bool IsVectorTileServerTileRead(HttpContext context)
         => context.Request.Path.Value?.Contains("/VectorTileServer/tile/", StringComparison.OrdinalIgnoreCase) == true;

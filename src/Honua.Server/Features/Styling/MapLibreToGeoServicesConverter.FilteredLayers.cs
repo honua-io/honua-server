@@ -24,7 +24,19 @@ internal static partial class MapLibreToGeoServicesConverter
 {
     private readonly record struct FilteredRule(JsonElement? Filter, StyleColor Color);
 
-    private sealed record RuleSplit(List<FilteredRule> Classes, string FallbackColor);
+    private readonly record struct FoldedLayer(JsonElement Layer)
+    {
+        public bool OmitDefaultSymbol { get; init; }
+    }
+
+    private sealed record RuleSplit
+    {
+        public required List<FilteredRule> Classes { get; init; }
+
+        public required string FallbackColor { get; init; }
+
+        public bool HasDefaultRule { get; init; }
+    }
 
     private readonly record struct RangeBound
     {
@@ -46,7 +58,7 @@ internal static partial class MapLibreToGeoServicesConverter
 
     private readonly record struct FieldComparison(string Field, string Operator, JsonElement Value);
 
-    private static JsonElement FoldFilteredLayers(FilteredLayerScan scan, List<UnsupportedSymbolizerInfo> downgrades)
+    private static FoldedLayer FoldFilteredLayers(FilteredLayerScan scan, List<UnsupportedSymbolizerInfo> downgrades)
     {
         var layers = CollectSameTypeLayers(scan);
         if (layers.Any(layer => layer.TryGetProperty("minzoom", out _) || layer.TryGetProperty("maxzoom", out _)))
@@ -58,7 +70,7 @@ internal static partial class MapLibreToGeoServicesConverter
         var rules = ReadFilteredRules(layers, colorProperty);
         if (layers.Count == 1 && !layers[0].TryGetProperty("filter", out _))
         {
-            return scan.PrimaryLayer;
+            return new FoldedLayer(scan.PrimaryLayer);
         }
 
         if (rules is not null
@@ -71,12 +83,15 @@ internal static partial class MapLibreToGeoServicesConverter
                     "Classes differ in width, size, opacity or outline; the GeoServices renderer draws every class with the first class's values."));
             }
 
-            return WithColor(scan.PrimaryLayer, colorProperty, foldedColor);
+            return new FoldedLayer(WithColor(scan.PrimaryLayer, colorProperty, foldedColor))
+            {
+                OmitDefaultSymbol = !split.HasDefaultRule
+            };
         }
 
         downgrades.Add(Downgrade(
             "Layer filters that do not each test one field for equality or a numeric range cannot become a GeoServices renderer; GeoServices clients draw every feature with the first layer's symbol."));
-        return scan.PrimaryLayer;
+        return new FoldedLayer(scan.PrimaryLayer);
     }
 
     private static void RecordUnrepresentableColor(
@@ -175,7 +190,12 @@ internal static partial class MapLibreToGeoServicesConverter
             return null;
         }
 
-        return new RuleSplit(classes, defaults.Count == 1 ? defaults[0].Color.ToRgbaString() : StyleDefaults.NoSymbolColor);
+        return new RuleSplit
+        {
+            Classes = classes,
+            FallbackColor = defaults.Count == 1 ? defaults[0].Color.ToRgbaString() : StyleDefaults.NoSymbolColor,
+            HasDefaultRule = defaults.Count == 1
+        };
     }
 
     private static bool NegatesEvery(JsonElement negation, List<FilteredRule> classes)
