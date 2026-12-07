@@ -97,8 +97,10 @@ internal static class ServiceCollectionExtensions
                 provider.GetService<IPerformanceMonitor>(),
                 schemaName,
                 provider.GetService<Honua.Db.Postgres.Features.Infrastructure.Events.Outbox.IFeatureChangeOutboxWriter>(),
-                provider.GetService<IFeatureAttachmentCleanup>(),
-                featureSchema);
+                provider.GetService<IFeatureAttachmentCleanup>())
+            {
+                FeatureSchemaName = featureSchema,
+            };
 
             return new FeatureDataAccess(dependencies);
         });

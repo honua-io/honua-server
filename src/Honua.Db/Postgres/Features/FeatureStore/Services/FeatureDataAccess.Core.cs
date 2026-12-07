@@ -30,8 +30,10 @@ internal sealed record FeatureDataAccessDependencies(
     IPerformanceMonitor? PerformanceMonitor,
     string? SchemaName,
     Honua.Db.Postgres.Features.Infrastructure.Events.Outbox.IFeatureChangeOutboxWriter? OutboxRepository = null,
-    IFeatureAttachmentCleanup? AttachmentCleanup = null,
-    string? FeatureSchemaName = null);
+    IFeatureAttachmentCleanup? AttachmentCleanup = null)
+{
+    public string? FeatureSchemaName { get; init; }
+}
 
 internal sealed partial class FeatureDataAccess : IFeatureDataAccess
 {

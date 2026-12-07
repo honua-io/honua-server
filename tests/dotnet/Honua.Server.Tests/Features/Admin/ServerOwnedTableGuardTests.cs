@@ -165,22 +165,7 @@ public sealed class ServerOwnedTableGuardTests : IAsyncLifetime
     {
         await using var existingCustomerDb = await DefaultInstallDatabase.CreateAsync(
             nameof(DefaultInstall_WithPreExistingCustomerPublicFeatures_MigratesCleanlyAndPublishesCustomerTable),
-            beforeMigrate: async connectionString =>
-            {
-                await using var connection = new NpgsqlConnection(connectionString);
-                await connection.OpenAsync();
-                await using var command = new NpgsqlCommand("""
-                    CREATE EXTENSION IF NOT EXISTS postgis;
-                    CREATE TABLE public.features (
-                        id integer PRIMARY KEY,
-                        label text NOT NULL,
-                        geom geometry(Point, 4326) NOT NULL
-                    );
-                    INSERT INTO public.features (id, label, geom)
-                    VALUES (1, 'existing-customer-row', ST_SetSRID(ST_MakePoint(-157.85, 21.30), 4326));
-                    """, connection);
-                await command.ExecuteNonQueryAsync();
-            });
+            beforeMigrate: SeedCustomerPublicFeaturesAsync);
 
         (await existingCustomerDb.CountAsync("public.features")).Should().Be(1);
         (await existingCustomerDb.CountAsync("honua.features")).Should().Be(0);
@@ -208,6 +193,23 @@ public sealed class ServerOwnedTableGuardTests : IAsyncLifetime
 
         layer.Schema.Should().Be("public");
         layer.Table.Should().Be("features");
+    }
+
+    private static async Task SeedCustomerPublicFeaturesAsync(string connectionString)
+    {
+        await using var connection = new NpgsqlConnection(connectionString);
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand("""
+            CREATE EXTENSION IF NOT EXISTS postgis;
+            CREATE TABLE public.features (
+                id integer PRIMARY KEY,
+                label text NOT NULL,
+                geom geometry(Point, 4326) NOT NULL
+            );
+            INSERT INTO public.features (id, label, geom)
+            VALUES (1, 'existing-customer-row', ST_SetSRID(ST_MakePoint(-157.85, 21.30), 4326));
+            """, connection);
+        await command.ExecuteNonQueryAsync();
     }
 
     [IntegrationTest]
