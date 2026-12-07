@@ -114,6 +114,7 @@ public sealed class GatedBootExitTests
         start.Environment["ConnectionStrings__DefaultConnection"] = connectionString;
         start.Environment["DataSource__Provider"] = "postgis";
         start.Environment["HONUA_ADMIN_PASSWORD"] = "GatedBoot-Refusal-1a";
+        RefusedBootRun.UseLastingLocalStorage(start);
         start.Environment["DOTNET_DbgEnableMiniDump"] = "1";
         start.Environment["DOTNET_DbgMiniDumpName"] = dumpPath;
         start.Environment["COMPlus_DbgEnableMiniDump"] = "1";

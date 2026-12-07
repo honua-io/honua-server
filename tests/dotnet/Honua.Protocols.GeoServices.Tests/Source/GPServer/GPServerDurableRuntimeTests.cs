@@ -211,7 +211,7 @@ public sealed partial class GPServerDurableRuntimeTests(WebAppFixture featureSch
                 {
                     ["f"] = "json",
                     ["wkb"] = PolygonWkb((0, 0), (width, 0), (width, 4), (0, 4), (0, 0)),
-                    ["srid"] = "3857",
+                    ["srid"] = "32610",
                     ["env:workspace"] = label,
                     ["env:overwriteOutput"] = overwrite ? "true" : "false"
                 });
@@ -292,7 +292,7 @@ public sealed partial class GPServerDurableRuntimeTests(WebAppFixture featureSch
             using var decoded = JsonDocument.Parse(Convert.FromBase64String(uri[prefix.Length..]));
             decoded.RootElement.GetProperty("value").GetDouble().Should().Be(expected);
             decoded.RootElement.GetProperty("processId").GetString().Should().Be("geometry.area");
-            decoded.RootElement.GetProperty("inputSrid").GetInt32().Should().Be(3857);
+            decoded.RootElement.GetProperty("inputSrid").GetInt32().Should().Be(32610);
         }
     }
 
@@ -344,7 +344,7 @@ public sealed partial class GPServerDurableRuntimeTests(WebAppFixture featureSch
             var arguments = $"""
                 <ToolName>Honua_67656F6D657472792E61726561</ToolName><Values xsi:type="tns:GPValues">
                 <GPValue xsi:type="tns:GPString"><Value>{Convert.ToBase64String(bytes.ToArray())}</Value></GPValue>
-                <GPValue xsi:type="tns:GPLong"><Value>3857</Value></GPValue></Values>
+                <GPValue xsi:type="tns:GPLong"><Value>32610</Value></GPValue></Values>
                 """;
             arguments += GPServerSoapRequestFixtures.ArcPyDefaultControls;
             var result = await SendSoapAsync(client, operation, arguments);
@@ -373,7 +373,7 @@ public sealed partial class GPServerDurableRuntimeTests(WebAppFixture featureSch
             measure.GetProperty("processId").GetString().Should().Be("geometry.area");
             measure.GetProperty("measure").GetString().Should().Be("area");
             measure.GetProperty("unit").GetString().Should().Be("square-meters");
-            measure.GetProperty("inputSrid").GetInt32().Should().Be(3857);
+            measure.GetProperty("inputSrid").GetInt32().Should().Be(32610);
             measure.GetProperty("inputGeometryType").GetString().Should().Be("Polygon");
         }
         finally
@@ -397,12 +397,12 @@ public sealed partial class GPServerDurableRuntimeTests(WebAppFixture featureSch
             client.Timeout = GPServerJobWait.RequestTimeout;
             var result = await SubmitSoapAndReadResultAsync(client, "Honua_67656F6D657472792E627566666572", $"""
                 <GPValue xsi:type="tns:GPString"><Value>{PolygonWkb((0, 0), (3, 0), (3, 4), (0, 4), (0, 0))}</Value></GPValue>
-                <GPValue xsi:type="tns:GPLong"><Value>3857</Value></GPValue>
+                <GPValue xsi:type="tns:GPLong"><Value>32610</Value></GPValue>
                 <GPValue xsi:type="tns:GPDouble"><Value>1</Value></GPValue>
                 """, "outputFeatureLayer");
 
             var ring = ReadSingleRing(result, out var wkid);
-            wkid.Should().Be("3857");
+            wkid.Should().Be("32610");
             // A distance-1 buffer of the 3 by 4 rectangle: the rectangle grown by
             // 1 on every side, with quarter-circle corners of radius 1.
             ring.Min(point => point.X).Should().BeApproximately(-1, 1e-9);

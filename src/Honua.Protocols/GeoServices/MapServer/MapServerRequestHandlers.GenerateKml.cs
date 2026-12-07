@@ -248,7 +248,7 @@ internal static partial class MapServerEndpoints
                     {
                         SpatialReferenceSrid = resource.ReadSrid() ?? SpatialReference.WGS84.Wkid,
                         OutputSrid = 4326,
-                        Limit = maxFeaturesPerLayer,
+                        Limit = maxFeaturesPerLayer + 1,
                         SqlFilter = sqlFilter
                     };
 
@@ -264,6 +264,10 @@ internal static partial class MapServerEndpoints
                     if (featureReader is IKmlFeatureStore kmlFeatureStore)
                     {
                         var queryResult = await kmlFeatureStore.QueryKmlAsync(renderLayer.StorageLayerId, featureQuery, cancellationToken);
+                        if (queryResult.Items.Length > maxFeaturesPerLayer)
+                        {
+                            return CreateLayerTooLargeError(context, renderLayer.Name, maxFeaturesPerLayer);
+                        }
                         totalFeatureCount += queryResult.Items.Length;
 
                         foreach (var feature in queryResult.Items)
@@ -278,6 +282,10 @@ internal static partial class MapServerEndpoints
                     else
                     {
                         var queryResult = await featureReader.QueryAsync(renderLayer.StorageLayerId, featureQuery, cancellationToken);
+                        if (queryResult.Items.Length > maxFeaturesPerLayer)
+                        {
+                            return CreateLayerTooLargeError(context, renderLayer.Name, maxFeaturesPerLayer);
+                        }
                         totalFeatureCount += queryResult.Items.Length;
 
                         foreach (var feature in queryResult.Items)
@@ -525,6 +533,11 @@ internal static partial class MapServerEndpoints
 
         return (renderLayers.ToArray(), null);
     }
+
+    // generateKml reads one row past the per-layer cap, so a layer over it is refused rather than truncated.
+    private static IResult CreateLayerTooLargeError(HttpContext context, string layerName, int maxFeaturesPerLayer)
+        => StandardErrorHelpers.CreateBadRequest(context, string.Create(CultureInfo.InvariantCulture,
+            $"Layer '{layerName}' has more than {maxFeaturesPerLayer} features, the generateKml limit per layer. Narrow it with layerDefs or time."));
 
     private static bool HasGenerateKmlGeometry(MetadataV2Object resource)
     {

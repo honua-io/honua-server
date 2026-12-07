@@ -190,6 +190,14 @@ internal sealed partial class PostgresTerrainTileService
             ORDER BY COALESCE(acquisition_date, created_at) DESC, created_at DESC, id DESC
             """;
 
+    // Web Mercator cannot place points beyond its latitude limit, so they are skipped untransformed.
+    private const string GeographicPointInRasterCrs = """
+        CASE WHEN r.srid = 4326 THEN p.geom
+             WHEN r.srid = 3857 AND ABS(p.lat) > @mercatorMaxLat THEN NULL
+             ELSE ST_Transform(p.geom, r.srid)
+        END
+        """;
+
     private string GeographicElevationGridSql => $"""
             WITH points AS (
                 SELECT gx,
@@ -206,35 +214,10 @@ internal sealed partial class PostgresTerrainTileService
                        ST_SetSRID(ST_MakePoint(lon, lat), 4326) AS geom
                 FROM points
             ),
-            samples AS (
-                SELECT p.gx,
-                       p.gy,
-                       r.id,
-                       r.created_at,
-                       COALESCE(r.acquisition_date, r.created_at) AS effective_acquisition,
-                       ST_Value(
-                           r.raster,
-                           1,
-                           CASE
-                               WHEN r.srid = 4326 THEN p.geom
-                               WHEN r.srid = 3857 THEN ST_Transform(p.geom, 3857)
-                               ELSE ST_Transform(p.geom, r.srid)
-                           END,
-                           true
-                       ) AS value
-                FROM projected p
-                JOIN {_rasterDataTable} r
-                  ON r.layer_id = @layerId
-                 AND r.id = ANY(@rasterIds)
-                WHERE (r.srid <> 3857 OR ABS(p.lat) <= @mercatorMaxLat)
-                  AND ST_Intersects(
-                      ST_ConvexHull(r.raster),
-                      CASE
-                          WHEN r.srid = 4326 THEN p.geom
-                          WHEN r.srid = 3857 THEN ST_Transform(p.geom, 3857)
-                          ELSE ST_Transform(p.geom, r.srid)
-                      END)
-            )
+            {SampleCtes(new SampleGrid(
+                "projected",
+                ["gx", "gy"],
+                GeographicPointInRasterCrs))}
             SELECT p.gx,
                    p.gy,
                    CASE @mergeStrategy
