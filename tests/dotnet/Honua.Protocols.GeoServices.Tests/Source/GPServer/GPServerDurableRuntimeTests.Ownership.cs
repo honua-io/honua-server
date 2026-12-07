@@ -81,7 +81,7 @@ public sealed partial class GPServerDurableRuntimeTests
             var submitted = await SendSoapAsync(owner, "SubmitJob",
                 "<ToolName>Honua_67656F6D657472792E61726561</ToolName><Values xsi:type=\"tns:GPValues\">" +
                 $"<GPValue xsi:type=\"tns:GPString\"><Value>{PolygonWkb((0, 0), (3, 0), (3, 4), (0, 4), (0, 0))}</Value></GPValue>" +
-                "<GPValue xsi:type=\"tns:GPLong\"><Value>3857</Value></GPValue></Values>" +
+                "<GPValue xsi:type=\"tns:GPLong\"><Value>32610</Value></GPValue></Values>" +
                 GPServerSoapRequestFixtures.ArcPyDefaultControls);
             var jobId = submitted.Value;
             await WaitForSoapJobSucceededAsync(owner, jobId, jobStore);

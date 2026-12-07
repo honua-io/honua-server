@@ -112,6 +112,38 @@ public sealed class EnrichmentJobExecutorTests
     }
 
     [UnitTest]
+    public async Task Enrich_InlineWebMercatorSource_JoinsInGroundCoordinatesAndKeepsItsCrs()
+    {
+        var services = DefaultServices(
+            dataset: Dataset(),
+            datasetFeatures:
+            [
+                BoxFeature(-122.01, 44.99, -121.99, 45.01, ("region", "A")),
+            ]);
+
+        var inline = InlineFeatureCollection(
+            WebMercatorPointNtsFeature(-122, 45, ("name", "inside")),
+            WebMercatorPointNtsFeature(-121, 45, ("name", "outside")));
+
+        var (status, uri) = await RunAsync(
+            services,
+            ("datasetId", DatasetId),
+            ("input", inline),
+            ("method", "point-in-polygon"),
+            ("outputFields", "region"));
+
+        status.Should().Be(ExecutionJobStatus.Succeeded);
+        var features = ReadFeatures(uri!);
+        var inside = features.Single(f => Equals(f.Attributes.GetOptionalValue("name"), "inside"));
+        Convert.ToInt64(inside.Attributes.GetOptionalValue(SpatialJoinSupport.JoinCountAttribute), CultureInfo.InvariantCulture)
+            .Should().Be(1, "the staged point lies inside the dataset polygon once both are in the same CRS");
+        var outside = features.Single(f => Equals(f.Attributes.GetOptionalValue("name"), "outside"));
+        Convert.ToInt64(outside.Attributes.GetOptionalValue(SpatialJoinSupport.JoinCountAttribute), CultureInfo.InvariantCulture)
+            .Should().Be(0);
+        inside.Geometry.Coordinate.X.Should().BeApproximately(WebMercatorX(-122), 1e-3, "the output keeps the staged collection's CRS");
+    }
+
+    [UnitTest]
     public async Task Enrich_NearestNeighborMethod_AnnotatesClosestDatasetFeature()
     {
         var services = DefaultServices(
@@ -857,6 +889,17 @@ public sealed class EnrichmentJobExecutorTests
         }
 
         return new Feature(factory.CreatePoint(new NetTopologySuite.Geometries.Coordinate(x, y)), attrs);
+    }
+
+    private static double WebMercatorX(double longitude) => 6_378_137d * longitude * Math.PI / 180d;
+
+    private static double WebMercatorY(double latitude) => 6_378_137d * Math.Log(Math.Tan((Math.PI / 4d) + (latitude * Math.PI / 360d)));
+
+    private static Feature WebMercatorPointNtsFeature(double longitude, double latitude, params (string Name, object Value)[] attributes)
+    {
+        var factory = NetTopologySuite.NtsGeometryServices.Instance.CreateGeometryFactory(srid: 3857);
+        var point = factory.CreatePoint(new NetTopologySuite.Geometries.Coordinate(WebMercatorX(longitude), WebMercatorY(latitude)));
+        return new Feature(point, PointNtsFeature(longitude, latitude, attributes).Attributes);
     }
 
     private static DagSourceFeature PointFeature(double x, double y, params (string Name, object Value)[] attributes)

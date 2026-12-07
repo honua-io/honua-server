@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Diagnostics;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
@@ -142,6 +143,13 @@ public sealed class FeatureProviderQueryRouter
             {
                 throw new InvalidOperationException(
                     $"Connection '{missingConnectionId}' for publication '{publication.Metadata.Id}' on service '{service.Metadata.Id}' was not found.");
+            }
+
+            if (connection is { IsActive: false })
+            {
+                activity?.SetStatus(ActivityStatusCode.Error, "Data connection inactive");
+                throw new DataConnectionInactiveException(
+                    $"Connection '{connection.Name}' for publication '{publication.Metadata.Id}' is inactive.");
             }
 
             if (!_providerRegistry.TryGetProvider(providerName, out var provider))
