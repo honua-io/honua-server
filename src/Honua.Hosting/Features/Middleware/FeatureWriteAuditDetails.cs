@@ -86,23 +86,15 @@ internal static class FeatureWriteAuditDetails
     public static string Compose(JsonObject details, AuditedLayer layer, ClaimsPrincipal? principal)
     {
         details["storageLayerId"] = layer.StorageLayerId;
-        AddIfPresent(details, "layerName", layer.LayerName);
+        AuditEvent.AddDetailIfPresent(details, "layerName", layer.LayerName);
         if (layer.ServiceNames.Count > 0)
         {
             details["serviceNames"] = new JsonArray(layer.ServiceNames.Select(static name => (JsonNode?)name).ToArray());
         }
 
-        AddIfPresent(details, AuditEvent.ActorNameDetail, AuditActorIdentity.DisplayName(principal));
-        AddIfPresent(details, AuditEvent.ActorSubjectDetail, AuditActorIdentity.Subject(principal));
+        AuditEvent.AddDetailIfPresent(details, AuditEvent.ActorNameDetail, AuditActorIdentity.DisplayName(principal));
+        AuditEvent.AddDetailIfPresent(details, AuditEvent.ActorSubjectDetail, AuditActorIdentity.Subject(principal));
         return details.ToJsonString();
-    }
-
-    private static void AddIfPresent(JsonObject details, string key, string? value)
-    {
-        if (!string.IsNullOrWhiteSpace(value))
-        {
-            details[key] = value;
-        }
     }
 
     private static ImmutableArray<T> OrEmpty<T>(ImmutableArray<T> items) => items.IsDefault ? [] : items;
