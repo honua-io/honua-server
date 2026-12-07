@@ -30,9 +30,9 @@ internal sealed partial class ImportColumnNames(IEnumerable<string>? keptNames =
     {
         await foreach (var feature in features.WithCancellation(cancellationToken))
         {
-            if (feature.Attributes is { } attributes)
+            if (feature.Attributes is not null)
             {
-                Rename(attributes);
+                Rename(feature);
             }
 
             yield return feature;
@@ -54,8 +54,9 @@ internal sealed partial class ImportColumnNames(IEnumerable<string>? keptNames =
         return warnings;
     }
 
-    private void Rename(IAttributesTable attributes)
+    private void Rename(IFeature feature)
     {
+        var attributes = feature.Attributes;
         var names = attributes.GetNames();
         if (Array.TrueForAll(names, IsColumnName))
         {
@@ -64,17 +65,15 @@ internal sealed partial class ImportColumnNames(IEnumerable<string>? keptNames =
 
         var values = attributes.GetValues();
         var present = new HashSet<string>(names, StringComparer.OrdinalIgnoreCase);
-        foreach (var name in names)
-        {
-            attributes.DeleteAttribute(name);
-        }
-
+        var renamed = new AttributesTable();
         for (var index = 0; index < names.Length; index++)
         {
             var published = PublishedName(names[index], present);
-            var free = published is not null && !present.Contains(published) && !attributes.Exists(published);
-            attributes.Add(free ? published! : names[index], values[index]);
+            var free = published is not null && !present.Contains(published) && !renamed.Exists(published);
+            renamed.Add(free ? published! : names[index], values[index]);
         }
+
+        feature.Attributes = renamed;
     }
 
     private bool IsColumnName(string name)

@@ -228,7 +228,7 @@ public sealed class ImportTypedColumnInferenceTests
         }
 
         inference.SkippedNameWarnings().Should().ContainSingle()
-            .Which.Should().StartWith("Source properties not published as columns (past the 128-column limit or refused by the existing table): 2,")
+            .Which.Should().StartWith("Source properties not published as columns (past the 255-column limit or refused by the existing table): 2,")
             .And.Contain("'c128', 'c129'");
     }
 
