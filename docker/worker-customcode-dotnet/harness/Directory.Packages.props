@@ -24,7 +24,7 @@
       native payload for linux-x64. Init via GdalBase.ConfigureAll() (see the
       RasterTool sample + the README).
     -->
-    <PackageVersion Include="MaxRev.Gdal.Core" Version="3.13.3.611" />
+    <PackageVersion Include="MaxRev.Gdal.Core" Version="3.13.3.661" />
     <PackageVersion Include="MaxRev.Gdal.LinuxRuntime.Minimal" Version="3.13.3.611" />
   </ItemGroup>
 
