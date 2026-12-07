@@ -25,6 +25,9 @@ public interface IStudioPackageStore
 
     Task<StudioContentVersion> CreateVersionAsync(StudioPackageDraft draft, string? changeNote, string? actorId, CancellationToken cancellationToken = default);
 
+    Task AdvanceDraftBaseVersionAsync(Guid draftId, Guid versionId, CancellationToken cancellationToken = default)
+        => Task.CompletedTask;
+
     Task<StudioContentVersion> CreateCheckpointVersionAsync(
         StudioPackageDraft draft,
         string? changeNote,
@@ -96,6 +99,28 @@ public sealed class StudioPublicationPointerConflictException : InvalidOperation
     public Guid? ActualCurrentVersionId { get; }
 
     private static string Describe(Guid? versionId) => versionId?.ToString("D") ?? "(none)";
+}
+
+/// <summary>
+/// Thrown when a draft attempts to save a version on top of an outdated base version.
+/// </summary>
+public sealed class StudioVersionBaseConflictException : InvalidOperationException
+{
+    public StudioVersionBaseConflictException(Guid itemId, Guid? baseVersionId, Guid currentVersionId)
+        : base(
+            $"Studio content item '{itemId:D}' has a newer version '{currentVersionId:D}' than this draft was opened from " +
+            $"('{baseVersionId?.ToString("D") ?? "(none)"}'). Open the current version and reapply the changes.")
+    {
+        ItemId = itemId;
+        BaseVersionId = baseVersionId;
+        CurrentVersionId = currentVersionId;
+    }
+
+    public Guid ItemId { get; }
+
+    public Guid? BaseVersionId { get; }
+
+    public Guid CurrentVersionId { get; }
 }
 
 public sealed class StudioPublicationRouteConflictException : InvalidOperationException

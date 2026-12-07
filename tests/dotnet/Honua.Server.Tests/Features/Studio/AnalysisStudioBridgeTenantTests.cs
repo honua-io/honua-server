@@ -6,8 +6,10 @@ using FluentAssertions;
 using Honua.Ai.AnalysisContent;
 using Honua.Core.Features.AnalysisContent;
 using Honua.Core.Features.AnalysisContent.Domain;
+using Honua.Core.Features.Forms.Packages;
 using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Core.Features.MultiTenancy;
+using Honua.Core.Features.Studio.Abstractions;
 using Honua.Core.Features.Studio.Domain;
 using Honua.Core.Features.Studio.Services;
 using Honua.Core.Features.Studio.Services.Bridging;
@@ -36,9 +38,82 @@ public sealed class AnalysisStudioBridgeTenantTests
         (await bridge.GetVersionAsync(draft.ItemId, saved.VersionId))!.TenantId.Should().Be(TenantB);
         (await bridge.ListItemSummariesAsync()).Single().TenantId.Should().Be(TenantB);
 
-        var appended = await bridge.SaveVersionAsync(draft, changeNote: "second", actorId: "user-b");
+        var appended = await bridge.SaveVersionAsync(draft with { BaseVersionId = saved.VersionId }, changeNote: "second", actorId: "user-b");
         appended.VersionNumber.Should().Be(2);
         appended.TenantId.Should().Be(TenantB, "a later version never moves the item between tenants");
+    }
+
+    [UnitTest]
+    public async Task BridgedLifecycle_AnalysisAndFormStaleDraftSaves_ThrowVersionBaseConflictAndKeepCurrentVersion()
+    {
+        var analysisStore = new InMemoryAnalysisContentStore(TimeProvider.System);
+        var formStore = new InMemoryFormPackageStore();
+        var bridges = new IStudioFamilyPersistenceBridge[]
+        {
+            new AnalysisStudioPackageBridge(analysisStore, TimeProvider.System),
+            new FormStudioPackageBridge(formStore, new FormPackageValidator()),
+        };
+        var bridgedStore = new BridgedStudioPackageStore(new InMemoryStudioPackageStore(), bridges);
+        var lifecycle = new StudioPackageLifecycleService(
+            bridgedStore,
+            new StudioPackageValidator(),
+            new StudioPackageFamilyRegistry(bridgedStore, new StudioFamilyPersistenceBridgeCatalog(bridges)),
+            TimeProvider.System);
+
+        // Analysis family: draft -> v1 -> reopen v1 (D2) -> save v2 from D1 -> save from D2 -> 409, current stays v2.
+        var analysisDraft1 = await lifecycle.CreateDraftAsync(new CreateStudioPackageDraftCommand
+        {
+            PackageKey = "analysis-stale-check",
+            OwnerId = "owner",
+            ActorId = "owner",
+            Envelope = new StudioPackageEnvelope
+            {
+                Family = StudioPackageFamily.Analysis,
+                SchemaVersion = "1.0",
+                Format = AnalysisStudioPackageBridge.NativeFormat,
+                Body = JsonSerializer.SerializeToElement(BuildContent(), AnalysisContentJsonContext.Default.AnalysisPackageContent),
+            },
+        });
+        var analysisV1 = (await lifecycle.SaveDraftAsVersionAsync(analysisDraft1.DraftId, "v1", "owner"))!;
+        var analysisDraft2 = (await lifecycle.ReopenVersionAsync(analysisDraft1.ItemId, analysisV1.VersionId, "owner"))!;
+        var analysisV2 = (await lifecycle.SaveDraftAsVersionAsync(analysisDraft1.DraftId, "v2", "owner"))!;
+
+        var staleAnalysisSave = () => lifecycle.SaveDraftAsVersionAsync(analysisDraft2.DraftId, "stale", "owner");
+        await staleAnalysisSave.Should().ThrowAsync<StudioVersionBaseConflictException>();
+        (await lifecycle.GetPointersAsync(analysisDraft1.ItemId))!.CurrentVersionId.Should().Be(analysisV2.VersionId);
+
+        // Form family: draft -> v1 -> reopen v1 (D2) -> save v2 from D1 -> save from D2 -> 409, current stays v2.
+        var formDoc = new FormPackageDocument
+        {
+            SchemaVersion = "1.0",
+            FormId = "placeholder",
+            Title = "Hydrant Inspection",
+            Target = new FormPackageTarget { ServiceId = "svc", LayerId = 0 },
+            Fields =
+            [
+                new FormPackageField { Id = "notes", FieldName = "notes", Label = "Notes", Type = "text" },
+            ],
+        };
+        var formDraft1 = await lifecycle.CreateDraftAsync(new CreateStudioPackageDraftCommand
+        {
+            PackageKey = "form-stale-check",
+            OwnerId = "owner",
+            ActorId = "owner",
+            Envelope = new StudioPackageEnvelope
+            {
+                Family = StudioPackageFamily.Form,
+                SchemaVersion = "1.0",
+                Format = FormStudioPackageBridge.NativeFormat,
+                Body = JsonSerializer.SerializeToElement(formDoc, FormPackageJsonContext.Default.FormPackageDocument),
+            },
+        });
+        var formV1 = (await lifecycle.SaveDraftAsVersionAsync(formDraft1.DraftId, "v1", "owner"))!;
+        var formDraft2 = (await lifecycle.ReopenVersionAsync(formDraft1.ItemId, formV1.VersionId, "owner"))!;
+        var formV2 = (await lifecycle.SaveDraftAsVersionAsync(formDraft1.DraftId, "v2", "owner"))!;
+
+        var staleFormSave = () => lifecycle.SaveDraftAsVersionAsync(formDraft2.DraftId, "stale", "owner");
+        await staleFormSave.Should().ThrowAsync<StudioVersionBaseConflictException>();
+        (await lifecycle.GetPointersAsync(formDraft1.ItemId))!.CurrentVersionId.Should().Be(formV2.VersionId);
     }
 
     [UnitTest]

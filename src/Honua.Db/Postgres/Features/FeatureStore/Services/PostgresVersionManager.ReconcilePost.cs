@@ -425,7 +425,9 @@ internal sealed partial class PostgresVersionManager
         CancellationToken cancellationToken)
     {
         await using var command = new NpgsqlCommand(
-            "SELECT COALESCE(MAX(generation), 0)::BIGINT FROM honua.feature_changes", connection, transaction);
+            "SELECT GREATEST(honua.feature_change_read_horizon(), COALESCE(MAX(generation), 0))::BIGINT FROM honua.feature_changes",
+            connection,
+            transaction);
         return (long)(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false))!;
     }
 

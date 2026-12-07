@@ -27,6 +27,8 @@ public sealed record AuditLogFilter
 
     public string? ActorAgent { get; init; }
 
+    public bool? HasAgent { get; init; }
+
     public IReadOnlyList<AuditActorType>? ActorTypes { get; init; }
 
     public string? ResourceType { get; init; }

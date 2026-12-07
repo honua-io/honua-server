@@ -199,21 +199,42 @@ public sealed class AnalysisStudioPackageBridge : IStudioFamilyPersistenceBridge
                 UpdatedAt = now,
                 CreatedBy = actorId,
             };
-            var createdItem = await _store.CreateItemAsync(item, version, cancellationToken).ConfigureAwait(false);
-            return ToContentVersion(draft.ItemId, createdItem, version) with
+            try
             {
-                SourceDraftId = draft.DraftId,
-                ChangeNote = changeNote,
-                WorkspaceId = draft.WorkspaceId,
-            };
+                var createdItem = await _store.CreateItemAsync(item, version, cancellationToken).ConfigureAwait(false);
+                return ToContentVersion(draft.ItemId, createdItem, version) with
+                {
+                    SourceDraftId = draft.DraftId,
+                    ChangeNote = changeNote,
+                    WorkspaceId = draft.WorkspaceId,
+                };
+            }
+            catch (AnalysisContentStoreConflictException)
+            {
+                var concurrent = await ResolveItemAsync(draft.ItemId, cancellationToken).ConfigureAwait(false);
+                if (concurrent is not null)
+                {
+                    throw new StudioVersionBaseConflictException(
+                        draft.ItemId,
+                        draft.BaseVersionId,
+                        VersionGuid(concurrent.CurrentVersionId));
+                }
+
+                throw;
+            }
         }
 
-        // Append with the same monotonic numbering + optimistic conflict retry the native
-        // analysis content service uses.
+        // Refuse saves from a stale base version instead of silently appending on top of newer work.
         for (var attempt = 1; ; attempt++)
         {
             var latest = await _store.GetVersionAsync(existing.ItemId, version: null, cancellationToken).ConfigureAwait(false)
                 ?? throw new KeyNotFoundException("Analysis content item has no versions.");
+            var latestVersionId = VersionGuid(latest.VersionId);
+            if (latestVersionId != draft.BaseVersionId)
+            {
+                throw new StudioVersionBaseConflictException(draft.ItemId, draft.BaseVersionId, latestVersionId);
+            }
+
             var next = BuildVersion(existing.ItemId, latest.Version + 1, content, latest.VersionId, jobId, artifactIds, actorId, now);
             try
             {
@@ -228,7 +249,7 @@ public sealed class AnalysisStudioPackageBridge : IStudioFamilyPersistenceBridge
             }
             catch (AnalysisContentStoreConflictException) when (attempt < MaxVersionCreateAttempts)
             {
-                // Another writer took this version number; re-read latest and retry.
+                // Another writer took this version number; re-read latest so the base check surfaces a conflict.
             }
         }
     }

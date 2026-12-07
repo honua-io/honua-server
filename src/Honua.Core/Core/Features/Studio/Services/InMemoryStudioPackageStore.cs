@@ -151,6 +151,20 @@ public sealed partial class InMemoryStudioPackageStore : IStudioPackageStore
         CancellationToken cancellationToken = default) =>
         CreateVersionCoreAsync(draft, changeNote, actorId, checkpoint: null, cancellationToken);
 
+    public Task AdvanceDraftBaseVersionAsync(Guid draftId, Guid versionId, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        lock (_gate)
+        {
+            if (_drafts.TryGetValue(draftId, out var existing))
+            {
+                _drafts[draftId] = existing with { BaseVersionId = versionId };
+            }
+        }
+
+        return Task.CompletedTask;
+    }
+
     public Task<StudioContentVersion> CreateCheckpointVersionAsync(
         StudioPackageDraft draft,
         string? changeNote,

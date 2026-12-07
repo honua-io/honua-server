@@ -211,6 +211,13 @@ internal static class ObservabilityAuditEndpoints
             return false;
         }
 
+        var (hasAgent, hasAgentError) = QueryFilterParsers.ParseBool(query, "hasAgent");
+        if (hasAgentError is not null)
+        {
+            error = hasAgentError;
+            return false;
+        }
+
         var requestedFormat = QueryFilterParsers.GetString(query, "format");
         if (!string.IsNullOrWhiteSpace(requestedFormat))
         {
@@ -230,6 +237,7 @@ internal static class ObservabilityAuditEndpoints
             To = to,
             Actor = QueryFilterParsers.GetString(query, "actor"),
             ActorAgent = QueryFilterParsers.GetString(query, "actorAgent"),
+            HasAgent = hasAgent,
             ResourceType = QueryFilterParsers.GetString(query, "resourceType"),
             Action = QueryFilterParsers.GetString(query, "action"),
             Limit = limit,
@@ -259,12 +267,20 @@ internal static class ObservabilityAuditEndpoints
             return false;
         }
 
+        var (hasAgent, hasAgentError) = QueryFilterParsers.ParseBool(query, "hasAgent");
+        if (hasAgentError is not null)
+        {
+            error = hasAgentError;
+            return false;
+        }
+
         filter = filter with
         {
             From = from,
             To = to,
             Actor = QueryFilterParsers.GetString(query, "actor"),
             ActorAgent = QueryFilterParsers.GetString(query, "actorAgent"),
+            HasAgent = hasAgent,
             ActorTypes = actorTypes,
             ResourceType = QueryFilterParsers.GetString(query, "resourceType"),
             ResourceId = QueryFilterParsers.GetString(query, "resourceId"),

@@ -37,6 +37,21 @@ internal static class QueryFilterParsers
         return true;
     }
 
+    public static (bool? Value, string? Error) ParseBool(IQueryCollection query, string key)
+    {
+        if (!query.TryGetValue(key, out var raw) || string.IsNullOrWhiteSpace(raw))
+        {
+            return (null, null);
+        }
+
+        if (!bool.TryParse(raw.ToString(), out var parsed))
+        {
+            return (null, $"'{key}' must be 'true' or 'false'.");
+        }
+
+        return (parsed, null);
+    }
+
     public static bool TryParseLong(IQueryCollection query, string key, out long? value, out string error)
     {
         value = null;

@@ -1,12 +1,16 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.ControlPlane;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Observability.Domain;
 using Honua.Infrastructure.Monitoring;
+using Honua.ServiceDefaults;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
+using Microsoft.Extensions.Options;
 using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Infrastructure.Monitoring;
@@ -15,12 +19,13 @@ public sealed partial class OpsFindingsServiceTests
 {
     [UnitTest]
     [Operation(Operations.TestInfrastructure)]
-    public async Task Evaluate_FailedSystemJobs_BecomeOneFindingPerWorkloadAndSkipUserImports()
+    public async Task Evaluate_FailedJobsIncludingFileImports_BecomeOneFindingPerWorkload()
     {
         var jobStore = Substitute.For<IExecutionJobStore>();
         var import = BuildJob("import", ExecutionJobStatus.Failed, "local") with
         {
             Spec = BuildJob("import", ExecutionJobStatus.Failed, "local").Spec with { Kind = ExecutionJobKind.FileImport, WorkloadName = "file-import:parcels" },
+            ErrorMessage = "Invalid geometry",
         };
         jobStore.QueryAsync(Arg.Is<ExecutionJobQuery>(query => query.Statuses.SequenceEqual(new[] { ExecutionJobStatus.Failed })),
                 Arg.Any<CancellationToken>())
@@ -38,21 +43,28 @@ public sealed partial class OpsFindingsServiceTests
 
         var findings = await service.EvaluateAsync();
 
-        var finding = Assert.Single(findings, f => f.Rule == OpsFindingsService.RuleBackgroundJobFailed);
-        Assert.Equal(OpsFindingSeverity.Warning, finding.Severity);
-        Assert.Equal("test-workload", finding.Subject.WorkloadId);
-        Assert.Contains("2 runs", finding.Explanation, StringComparison.Ordinal);
-        Assert.Equal(2, finding.EvidenceRefs.Count);
+        var jobFindings = findings.Where(f => f.Rule == OpsFindingsService.RuleBackgroundJobFailed).ToArray();
+        Assert.Equal(2, jobFindings.Length);
+
+        var systemFinding = Assert.Single(jobFindings, f => f.Subject.WorkloadId == "test-workload");
+        Assert.Equal(OpsFindingSeverity.Warning, systemFinding.Severity);
+        Assert.Contains("2 runs", systemFinding.Explanation, StringComparison.Ordinal);
+        Assert.Equal(2, systemFinding.EvidenceRefs.Count);
+
+        var importFinding = Assert.Single(jobFindings, f => f.Subject.WorkloadId == "file-import:parcels");
+        Assert.Equal(OpsFindingSeverity.Warning, importFinding.Severity);
+        Assert.Contains("Invalid geometry", importFinding.Explanation, StringComparison.Ordinal);
+        Assert.Single(importFinding.EvidenceRefs);
     }
 
     [UnitTest]
     [Operation(Operations.TestInfrastructure)]
-    public async Task Evaluate_FailedSystemJobBehindAPageOfImports_IsStillReported()
+    public async Task Evaluate_FailedJobsAcrossPages_ReportsAllWorkloads()
     {
         var jobStore = Substitute.For<IExecutionJobStore>();
         var import = BuildJob("import", ExecutionJobStatus.Failed, "local") with
         {
-            Spec = BuildJob("import", ExecutionJobStatus.Failed, "local").Spec with { Kind = ExecutionJobKind.FileImport },
+            Spec = BuildJob("import", ExecutionJobStatus.Failed, "local").Spec with { Kind = ExecutionJobKind.FileImport, WorkloadName = "file-import:roads" },
         };
         jobStore.QueryAsync(Arg.Is<ExecutionJobQuery>(query => query.Cursor == null), Arg.Any<CancellationToken>())
             .Returns(new ExecutionJobPage { Items = [import], NextCursor = "next" });
@@ -61,6 +73,49 @@ public sealed partial class OpsFindingsServiceTests
 
         var findings = await CreateService(jobStore: jobStore).EvaluateAsync();
 
-        Assert.Single(findings, f => f.Rule == OpsFindingsService.RuleBackgroundJobFailed);
+        var jobFindings = findings.Where(f => f.Rule == OpsFindingsService.RuleBackgroundJobFailed).ToArray();
+        Assert.Equal(2, jobFindings.Length);
+        Assert.Contains(jobFindings, f => f.Subject.WorkloadId == "file-import:roads");
+        Assert.Contains(jobFindings, f => f.Subject.WorkloadId == "test-workload");
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task OpsHealthSnapshot_WithFailedFileImportInLast24h_ReportsFailedCountsAndDegradesOverallStatus()
+    {
+        var jobStore = Substitute.For<IExecutionJobStore>();
+        jobStore.ListActiveAsync(kind: null, cancellationToken: Arg.Any<CancellationToken>())
+            .Returns(Array.Empty<ExecutionJobRecord>());
+        var failedImport = BuildJob("import-fail", ExecutionJobStatus.Failed, "local") with
+        {
+            Spec = BuildJob("import-fail", ExecutionJobStatus.Failed, "local").Spec with { Kind = ExecutionJobKind.FileImport, WorkloadName = "file-import:parcels" },
+        };
+        var staleFailure = BuildJob("stale-fail", ExecutionJobStatus.Failed, "local") with
+        {
+            UpdatedAt = DateTimeOffset.UtcNow.AddDays(-2),
+        };
+        jobStore.QueryAsync(Arg.Is<ExecutionJobQuery>(query => query.Statuses.SequenceEqual(new[] { ExecutionJobStatus.Failed })),
+                Arg.Any<CancellationToken>())
+            .Returns(new ExecutionJobPage { Items = [failedImport, staleFailure] });
+
+        var healthCheckService = Substitute.For<HealthCheckService>();
+        healthCheckService.CheckHealthAsync(Arg.Any<Func<HealthCheckRegistration, bool>?>(), Arg.Any<CancellationToken>())
+            .Returns(new HealthReport(new Dictionary<string, HealthReportEntry>(), HealthStatus.Healthy, TimeSpan.FromMilliseconds(5)));
+
+        var snapshotService = new OpsHealthSnapshotService(
+            healthCheckService,
+            new FakeDeployPreflightProbe(BuildDeploySnapshot()),
+            new StaticOptionsMonitor<ControlPlaneOptions>(new()),
+            new FakeAlertDispatchHealth(),
+            new ProductionMetricsCollector(),
+            Options.Create(new OpsHealthRollupOptions()),
+            TimeProvider.System,
+            jobStore: jobStore);
+
+        var snapshot = await snapshotService.GetAsync();
+
+        Assert.Equal(1, snapshot.Geoprocessing.FailedLast24h);
+        Assert.Equal(1, snapshot.Geoprocessing.FailedByKindLast24h[nameof(ExecutionJobKind.FileImport)]);
+        Assert.Equal("Degraded", snapshot.OverallStatus);
     }
 }

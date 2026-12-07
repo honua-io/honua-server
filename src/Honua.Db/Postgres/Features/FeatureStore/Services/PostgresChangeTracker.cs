@@ -28,11 +28,43 @@ internal sealed class PostgresChangeTracker : IChangeTracker
         return await FeatureChangePrefix.SettleAndReadHorizonAsync(connection, cancellationToken).ConfigureAwait(false);
     }
 
+    public async Task<long> GetCompactedThroughGenerationAsync(CancellationToken cancellationToken = default)
+    {
+        const string sql = """
+            SELECT COALESCE((
+                SELECT compacted_through
+                FROM honua.feature_change_prefix
+                WHERE singleton
+            ), 0)::BIGINT
+            """;
+        await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using var command = new NpgsqlCommand(sql, connection);
+        try
+        {
+            var result = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
+            return result is long compacted ? compacted : 0L;
+        }
+        catch (PostgresException ex) when (ex.SqlState is PostgresErrorCodes.UndefinedColumn or PostgresErrorCodes.UndefinedTable)
+        {
+            return 0L;
+        }
+    }
+
     public async Task<long> GetCommittedGenerationAsync(CancellationToken cancellationToken = default)
     {
         // Covers committed writes visible to this snapshot even while an unrelated writer holds the
-        // download prefix back; never use this value as a resumable download cursor.
-        const string sql = "SELECT COALESCE(MAX(generation), 0)::BIGINT FROM honua.feature_changes";
+        // download prefix back, and keeps MAX(generation) monotonic after change-log compaction.
+        const string sql = """
+            SELECT GREATEST(
+                CASE
+                    WHEN to_regproc('honua.feature_change_read_horizon()') IS NOT NULL
+                    THEN honua.feature_change_read_horizon()
+                    ELSE 0
+                END,
+                COALESCE(MAX(generation), 0)
+            )::BIGINT
+            FROM honua.feature_changes
+            """;
         await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var command = new NpgsqlCommand(sql, connection);
         var result = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);

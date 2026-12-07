@@ -109,7 +109,12 @@ internal static partial class ServiceSettingsEndpoints
 
         try
         {
-            listQuery = await ResolveLayerScopeOwnerAsync(listQuery, context).ConfigureAwait(false);
+            var managedConnectionId = await Services.ManagedImportConnection.ResolveOwnerAsync(
+                context.RequestServices, context.RequestAborted).ConfigureAwait(false);
+            if (listQuery.ConnectionId is not null)
+            {
+                listQuery = listQuery with { ManagedConnectionId = managedConnectionId };
+            }
 
             var snapshot = await graphProvider.GetCurrentAsync(context.RequestAborted).ConfigureAwait(false);
             var tenantId = context.RequestServices.GetService<ITenantContext>()?.TenantId;
@@ -121,7 +126,8 @@ internal static partial class ServiceSettingsEndpoints
             var scope = new ServiceListScope
             {
                 TenantId = tenantId,
-                UnlistedProtocols = await ServableProtocolsAsync(context).ConfigureAwait(false)
+                UnlistedProtocols = await ServableProtocolsAsync(context).ConfigureAwait(false),
+                ManagedConnectionId = managedConnectionId
             };
             context.Response.Headers.ETag = snapshot.Etag;
             return TypedResults.Ok(ApiResponse<ServiceListPage>.CreateSuccess(
@@ -135,20 +141,6 @@ internal static partial class ServiceSettingsEndpoints
                 detail: "An internal error occurred while listing services.",
                 statusCode: StatusCodes.Status500InternalServerError);
         }
-    }
-
-    private static async Task<AdminListQuery> ResolveLayerScopeOwnerAsync(AdminListQuery query, HttpContext context)
-    {
-        if (query.ConnectionId is null)
-        {
-            return query;
-        }
-
-        return query with
-        {
-            ManagedConnectionId = await Services.ManagedImportConnection.ResolveOwnerAsync(
-                context.RequestServices, context.RequestAborted).ConfigureAwait(false)
-        };
     }
 
     private static async Task<Results<Ok<ApiResponse<ServiceSettingsResponse>>, NotFound<ApiResponse<object>>, ProblemHttpResult>>

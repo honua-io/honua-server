@@ -47,17 +47,37 @@ public sealed class BridgedStudioPackageStore : IStudioPackageStore
     public Task<bool> DeleteDraftAsync(Guid draftId, long expectedGeneration, CancellationToken cancellationToken = default)
         => _inner.DeleteDraftAsync(draftId, expectedGeneration, cancellationToken);
 
-    public Task<StudioContentVersion> CreateVersionAsync(
+    public async Task<StudioContentVersion> CreateVersionAsync(
         StudioPackageDraft draft,
         string? changeNote,
         string? actorId,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(draft);
-        return _bridges.TryGetValue(draft.Family, out var bridge)
-            ? bridge.SaveVersionAsync(draft, changeNote, actorId, cancellationToken)
-            : _inner.CreateVersionAsync(draft, changeNote, actorId, cancellationToken);
+        if (!_bridges.TryGetValue(draft.Family, out var bridge))
+        {
+            return await _inner.CreateVersionAsync(draft, changeNote, actorId, cancellationToken).ConfigureAwait(false);
+        }
+
+        var storedDraft = await _inner.GetDraftAsync(draft.DraftId, cancellationToken).ConfigureAwait(false)
+            ?? throw new KeyNotFoundException("Studio package draft was not found.");
+        if (storedDraft.Generation != draft.Generation)
+        {
+            throw new InvalidOperationException("Stale draft generation; refresh and retry.");
+        }
+
+        var authoritativeDraft = draft with { BaseVersionId = storedDraft.BaseVersionId };
+        var version = await bridge
+            .SaveVersionAsync(authoritativeDraft, changeNote, actorId, cancellationToken)
+            .ConfigureAwait(false);
+        await _inner
+            .AdvanceDraftBaseVersionAsync(storedDraft.DraftId, version.VersionId, cancellationToken)
+            .ConfigureAwait(false);
+        return version;
     }
+
+    public Task AdvanceDraftBaseVersionAsync(Guid draftId, Guid versionId, CancellationToken cancellationToken = default)
+        => _inner.AdvanceDraftBaseVersionAsync(draftId, versionId, cancellationToken);
 
     public Task<StudioContentVersion> CreateCheckpointVersionAsync(
         StudioPackageDraft draft,

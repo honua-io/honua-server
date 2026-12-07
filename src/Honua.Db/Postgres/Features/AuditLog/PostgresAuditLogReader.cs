@@ -133,6 +133,11 @@ internal sealed class PostgresAuditLogReader : IAuditLogReader
             command.Parameters.AddWithValue("actor_agent", NpgsqlDbType.Text, filter.ActorAgent);
         }
 
+        if (filter.HasAgent is { } hasAgent)
+        {
+            sql.Append(hasAgent ? " AND actor_agent IS NOT NULL" : " AND actor_agent IS NULL");
+        }
+
         if (!string.IsNullOrWhiteSpace(filter.ResourceType))
         {
             sql.Append(" AND resource_type = @resource_type");

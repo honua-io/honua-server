@@ -9506,6 +9506,15 @@
             }
           },
           {
+            "name": "hasAgent",
+            "in": "query",
+            "required": false,
+            "description": "When true, return only entries recorded with an acting agent; when false, return only entries without an acting agent.",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
             "name": "actorType",
             "in": "query",
             "required": false,
@@ -9651,6 +9660,15 @@
             "description": "Restrict to a single actor identifier.",
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "hasAgent",
+            "in": "query",
+            "required": false,
+            "description": "When true, export only entries recorded with an acting agent; when false, export only entries without an acting agent.",
+            "schema": {
+              "type": "boolean"
             }
           },
           {
@@ -32146,6 +32164,11 @@
           "serviceName": {
             "type": "string"
           },
+          "connectionId": {
+            "type": "string",
+            "nullable": true,
+            "description": "Owning data connection identifier for the service."
+          },
           "description": {
             "type": "string"
           },
@@ -41138,6 +41161,19 @@
             "description": "Active-job counts bucketed by status and backend.",
             "items": {
               "$ref": "#/components/schemas/ObservabilityOpsGpQueueBucket"
+            }
+          },
+          "failedLast24h": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Total background jobs that failed in the last 24 hours."
+          },
+          "failedByKindLast24h": {
+            "type": "object",
+            "description": "Failed job counts in the last 24 hours grouped by execution job kind.",
+            "additionalProperties": {
+              "type": "integer",
+              "format": "int32"
             }
           }
         }

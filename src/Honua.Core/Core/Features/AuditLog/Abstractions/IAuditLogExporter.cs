@@ -20,6 +20,8 @@ public sealed record AuditExportFilter
 
     public string? ActorAgent { get; init; }
 
+    public bool? HasAgent { get; init; }
+
     public string? ResourceType { get; init; }
 
     public string? Action { get; init; }
