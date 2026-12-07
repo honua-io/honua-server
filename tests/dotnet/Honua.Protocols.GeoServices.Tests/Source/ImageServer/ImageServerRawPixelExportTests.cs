@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Globalization;
 using System.Net;
 using System.Text;
 using System.Text.Json;
@@ -130,7 +131,7 @@ public sealed class ImageServerRawPixelExportTests : IClassFixture<WebAppFixture
             insert.Parameters.AddWithValue("layerId", WebAppFixture.TestLayerId);
             insert.Parameters.AddWithValue("ulx", overlaps ? XMin : XMax + CellX);
             insert.Parameters.AddWithValue("uly", YMax);
-            Convert.ToInt64(await insert.ExecuteScalarAsync()).Should().Be(1);
+            Convert.ToInt64(await insert.ExecuteScalarAsync(), CultureInfo.InvariantCulture).Should().Be(1);
 
             // Metadata computes whole-catalog statistics: keep the unused source disjoint
             // without making a tiny band-layout fixture allocate a world-sized mosaic.
@@ -224,7 +225,7 @@ public sealed class ImageServerRawPixelExportTests : IClassFixture<WebAppFixture
                 {
                     Value = sourceScenario == "missing-nodata" ? DBNull.Value : 255d
                 });
-                Convert.ToInt64(await insert.ExecuteScalarAsync()).Should().Be(1);
+                Convert.ToInt64(await insert.ExecuteScalarAsync(), CultureInfo.InvariantCulture).Should().Be(1);
                 await using var readback = connection.CreateCommand();
                 readback.CommandText = $"""
                     SELECT ST_Value({RasterBlockStorage.AssembleRasterSql("rd", "honua")}, 1, 1, 1, true)
@@ -349,7 +350,7 @@ public sealed class ImageServerRawPixelExportTests : IClassFixture<WebAppFixture
             command.Parameters.AddWithValue("layerId", WebAppFixture.TestLayerId);
             command.Parameters.AddWithValue("x", NoDataColumn + 1);
             command.Parameters.AddWithValue("y", NoDataRow + 1);
-            Convert.ToInt64(await command.ExecuteScalarAsync()).Should().Be(1);
+            Convert.ToInt64(await command.ExecuteScalarAsync(), CultureInfo.InvariantCulture).Should().Be(1);
             using var response = await PostSoapAsync(fixture, BuildSoapExportImage(
                 XMin, YMin, XMax, YMax, Size, Size, "RSP_NearestNeighbor", "esriImageReturnMimeData", interpretation));
             var body = await response.Content.ReadAsStringAsync();
@@ -713,7 +714,7 @@ public sealed class ImageServerRawPixelExportTests : IClassFixture<WebAppFixture
         insert.Parameters.AddWithValue("celly", CellY);
         insert.Parameters.AddWithValue("nodataX", NoDataColumn + 1);
         insert.Parameters.AddWithValue("nodataY", NoDataRow + 1);
-        Convert.ToInt64(await insert.ExecuteScalarAsync()).Should().Be(1);
+        Convert.ToInt64(await insert.ExecuteScalarAsync(), CultureInfo.InvariantCulture).Should().Be(1);
     }
 
     private static async Task<JsonDocument> SetPartialNoDataAndReadSamplesAsync(Npgsql.NpgsqlConnection connection)
@@ -723,7 +724,7 @@ public sealed class ImageServerRawPixelExportTests : IClassFixture<WebAppFixture
         update.Parameters.AddWithValue("layerId", WebAppFixture.TestLayerId);
         update.Parameters.AddWithValue("x", NoDataColumn + 1);
         update.Parameters.AddWithValue("y", NoDataRow + 1);
-        Convert.ToInt64(await update.ExecuteScalarAsync()).Should().Be(1);
+        Convert.ToInt64(await update.ExecuteScalarAsync(), CultureInfo.InvariantCulture).Should().Be(1);
 
         await using var readback = connection.CreateCommand();
         readback.CommandText = $"""

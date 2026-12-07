@@ -347,7 +347,7 @@ public sealed class ImageServerHistogramBinEdgesTests
         command.Parameters.AddWithValue("layerId", WebAppFixture.TestLayerId);
         command.Parameters.AddWithValue("parts", mosaic ? 2 : 1);
         command.Parameters.AddWithValue("noData", noDataPixels);
-        Convert.ToInt64(await command.ExecuteScalarAsync()).Should().BeGreaterThan(0);
+        Convert.ToInt64(await command.ExecuteScalarAsync(), CultureInfo.InvariantCulture).Should().BeGreaterThan(0);
     }
 
     private sealed record SqlBand(long Count, double Sum, double Center);
