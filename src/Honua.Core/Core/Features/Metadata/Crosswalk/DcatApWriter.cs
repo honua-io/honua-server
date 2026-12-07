@@ -13,6 +13,7 @@ public static class DcatApWriter
 {
     private const string EuAuthority = "http://publications.europa.eu/resource/authority/";
     private const string WktLiteral = "http://www.opengis.net/ont/geosparql#wktLiteral";
+    private const string HonuaNamespace = "https://honua.io/ns/metadata#";
 
     public static JsonObject Write(DescriptiveMetadata metadata, string itemUrl)
     {
@@ -32,8 +33,8 @@ public static class DcatApWriter
             ["dct:title"] = metadata.Title,
             ["dct:modified"] = Typed(XmlConvert.ToString(metadata.MetadataDate.UtcDateTime, XmlDateTimeSerializationMode.Utc), "xsd:dateTime"),
         };
-        Add(node, "dct:description", metadata.Description);
-        Add(node, "dcat:keyword", Strings(metadata.Keywords));
+        Add(node, "dct:description", metadata.Description ?? (metadata.Title.Length == 0 ? null : metadata.Title));
+        Add(node, "dcat:keyword", Strings(Keywords(metadata)));
         Add(node, "dcat:theme", Themes(metadata.Themes));
         Add(node, "dct:language", MetadataCrosswalk.EuLanguageCode(metadata.Language) is { } language ? Reference(EuAuthority + "language/" + language) : null);
         Add(node, "dct:rights", metadata.AccessConstraints.Length == 0 ? null : Statement("dct:RightsStatement", metadata.AccessConstraints));
@@ -58,7 +59,14 @@ public static class DcatApWriter
             return;
         }
 
-        node["@context"]!.AsObject()["honua"] = "https://honua.io/ns/metadata#";
+        var context = node["@context"]!.AsObject();
+        context["@version"] = 1.1;
+        context["honua"] = HonuaNamespace;
+        context["honua:customFields"] = new JsonObject
+        {
+            ["@id"] = "honua:customFields",
+            ["@context"] = new JsonObject { ["@vocab"] = HonuaNamespace },
+        };
         var custom = new JsonObject();
         foreach (var (key, value) in metadata.CustomFields.OrderBy(static pair => pair.Key, StringComparer.Ordinal))
         {
@@ -122,6 +130,11 @@ public static class DcatApWriter
             .ToArray();
         return points.Length == 0 ? null : new JsonArray(points);
     }
+
+    // dcat:theme takes concept IRIs only, so a theme with no IRI is published as a keyword instead.
+    private static IReadOnlyList<string> Keywords(DescriptiveMetadata metadata)
+        => DescriptiveMetadataResolver.NormalizedTerms(
+            [.. metadata.Keywords, .. metadata.Themes.Where(theme => MetadataCrosswalk.ThemeIri(theme) is null)]);
 
     private static JsonArray? Themes(IReadOnlyList<string> themes)
     {

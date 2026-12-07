@@ -24,6 +24,8 @@ public sealed class GenerateSceneRequest
 
     public string? EditionGate { get; set; }
 
+    public string? VerticalUnit { get; set; }
+
     public bool Async { get; set; }
 }
 

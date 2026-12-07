@@ -36,7 +36,7 @@ public static class Iso19115Part3Writer
             new XElement(Mdb + "defaultLocale", Locale(iso, metadata.Language)),
             new XElement(Mdb + "metadataScope", new XElement(Mdb + "MD_MetadataScope",
                 new XElement(Mdb + "resourceScope", iso.Code(Mcc + "MD_ScopeCode", Scope)))),
-            Responsibility(iso, Mdb + "contact", metadata.PointOfContact ?? PublisherParty(metadata)),
+            Responsibility(iso, Mdb + "contact", IsoXml.Named(metadata.PointOfContact ?? PublisherParty(metadata), metadata.Title)),
             new XElement(Mdb + "dateInfo", Date(iso, metadata.MetadataDate)),
             new XElement(Mdb + "metadataStandard", new XElement(Cit + "CI_Citation",
                 new XElement(Cit + "title", iso.Text("ISO 19115-3")),
@@ -57,7 +57,7 @@ public static class Iso19115Part3Writer
                 new XElement(Cit + "date", Date(iso, metadata.MetadataDate)))),
             new XElement(Mri + "abstract", iso.Text(metadata.Description ?? metadata.Title)),
             metadata.Attribution is { } credit ? new XElement(Mri + "credit", iso.Text(credit)) : null,
-            Parties(metadata).Select(party => Responsibility(iso, Mri + "pointOfContact", party)),
+            Parties(metadata).Select(party => Responsibility(iso, Mri + "pointOfContact", IsoXml.Named(party, metadata.Title))),
             iso.Resolution(metadata.SpatialResolution),
             metadata.TemporalResolution is { } duration
                 ? new XElement(Mri + "temporalResolution", new XElement(Gco + "TM_PeriodDuration", duration))
@@ -105,9 +105,11 @@ public static class Iso19115Part3Writer
 
     private static XElement Responsibility(IsoXml iso, XName property, MetadataV2ResponsibleParty party)
     {
-        var contact = party.Email is null && party.Url is null
+        var contact = party.Phone is null && party.Email is null && party.Url is null
             ? null
             : new XElement(Cit + "contactInfo", new XElement(Cit + "CI_Contact",
+                party.Phone is null ? null : new XElement(Cit + "phone", new XElement(Cit + "CI_Telephone",
+                    new XElement(Cit + "number", iso.Text(party.Phone)))),
                 party.Email is null ? null : new XElement(Cit + "address", new XElement(Cit + "CI_Address",
                     new XElement(Cit + "electronicMailAddress", iso.Text(party.Email)))),
                 party.Url is null ? null : new XElement(Cit + "onlineResource", OnlineResource(iso, new(party.Url)))));

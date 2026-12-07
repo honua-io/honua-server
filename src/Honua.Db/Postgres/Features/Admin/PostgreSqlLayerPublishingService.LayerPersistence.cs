@@ -7,8 +7,8 @@
 // inserting honua.layer_fields, ensuring honua.services + honua.service_layers wiring,
 // resolving persisted data_connections, advancing the layer_id sequence, materializing
 // features into the canonical features table, and the small read paths that hydrate
-// PublishedLayerSummary (single-layer and by-id). Also hosts SetLayerEnabledCoreAsync and
-// the CloneWithEnabled DTO helper used by the enable/disable surface. Grouped here so the
+// PublishedLayerSummary (single-layer and by-id). Also hosts the CloneWithEnabled DTO
+// helper used by the enable/disable surface. Grouped here so the
 // catalog-mutating SQL stays together and is easy to review for transactional consistency.
 
 using System.Globalization;
@@ -943,30 +943,12 @@ internal sealed partial class PostgreSqlLayerPublishingService
         return ReadPublishedLayer(reader, DefaultServiceName);
     }
 
-    private async Task SetLayerEnabledCoreAsync(
-        NpgsqlConnection connection,
-        NpgsqlTransaction transaction,
-        int layerId,
-        bool enabled,
-        CancellationToken cancellationToken)
-    {
-        var sql = $"""
-            UPDATE {LayersTable}
-            SET enabled = @enabled
-            WHERE layer_id = @layerId;
-            """;
-
-        await using var command = new NpgsqlCommand(sql, connection, transaction);
-        command.Parameters.AddWithValue("@enabled", enabled);
-        command.Parameters.AddWithValue("@layerId", layerId);
-        await command.ExecuteNonQueryAsync(cancellationToken);
-    }
-
     private static PublishedLayerSummary CloneWithEnabled(PublishedLayerSummary layer, bool enabled)
     {
         return new PublishedLayerSummary
         {
             StorageLayerId = layer.StorageLayerId,
+            ServiceLayerIndex = layer.ServiceLayerIndex,
             LayerName = layer.LayerName,
             Description = layer.Description,
             Schema = layer.Schema,
@@ -982,7 +964,12 @@ internal sealed partial class PostgreSqlLayerPublishingService
             Attribution = layer.Attribution,
             Publisher = layer.Publisher,
             LicenseUrl = layer.LicenseUrl,
-            SourceUrl = layer.SourceUrl
+            SourceUrl = layer.SourceUrl,
+            MetadataRevision = layer.MetadataRevision,
+            StorageMode = layer.StorageMode,
+            Capabilities = layer.Capabilities,
+            Warnings = layer.Warnings,
+            InvalidGeometryCheck = layer.InvalidGeometryCheck
         };
     }
 }

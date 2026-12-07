@@ -114,7 +114,7 @@ public sealed partial class PostgreSqlLayerPublishingServiceSqlTests
     {
         var (graph, scope, targetResourceId) = CreateCollidingStorageGraph(managed);
         var updated = PostgreSqlLayerPublishingService.BuildLayerEnabledMetadataV2Graph(
-            graph, [1], false, DateTimeOffset.UtcNow, scope);
+            graph, new() { LayerIds = [1], Enabled = false, StorageScope = scope }, DateTimeOffset.UtcNow);
 
         updated.StorageBindings.Single(binding => binding.ResourceId == targetResourceId).Status.Lifecycle
             .Should().Be(MetadataV2LifecycleStatus.Retired);
@@ -130,7 +130,7 @@ public sealed partial class PostgreSqlLayerPublishingServiceSqlTests
             .Should().BeEquivalentTo(graph.Publications.Where(publication => publication.ResourceId != targetResourceId));
 
         var reenabled = PostgreSqlLayerPublishingService.BuildLayerEnabledMetadataV2Graph(
-            updated, [1], true, DateTimeOffset.UtcNow, scope);
+            updated, new() { LayerIds = [1], Enabled = true, StorageScope = scope }, DateTimeOffset.UtcNow);
         reenabled.Resources.Single(resource => resource.Metadata.Id == targetResourceId).Status.Lifecycle
             .Should().Be(MetadataV2LifecycleStatus.Active);
         reenabled.Resources.Where(resource => resource.Metadata.Id != targetResourceId)
@@ -348,7 +348,7 @@ public sealed partial class PostgreSqlLayerPublishingServiceSqlTests
             "UpdateLayerLifecycleMetadataV2Async",
             BindingFlags.Instance | BindingFlags.NonPublic)!;
 
-        await (Task)method.Invoke(service, [new PostgreSqlLayerPublishingService.LayerLifecycleChange([1], false, scope), null, CancellationToken.None])!;
+        await (Task)method.Invoke(service, [new PostgreSqlLayerPublishingService.LayerLifecycleChange { LayerIds = [1], Enabled = false, StorageScope = scope }, null, CancellationToken.None])!;
 
         saved.Value.Should().NotBeNull();
         saved.Value!.Resources.Should().Contain(resource => resource.Metadata.Id == "other-resource");
@@ -1320,8 +1320,7 @@ public sealed partial class PostgreSqlLayerPublishingServiceSqlTests
 
         var disabled = PostgreSqlLayerPublishingService.BuildLayerEnabledMetadataV2Graph(
             graph,
-            [7],
-            enabled: false,
+            new() { LayerIds = [7], Enabled = false },
             disabledAt);
 
         disabled.Revision.Should().Be(8);
@@ -1340,8 +1339,7 @@ public sealed partial class PostgreSqlLayerPublishingServiceSqlTests
         var enabledAt = DateTimeOffset.Parse("2026-08-11T18:05:00Z", CultureInfo.InvariantCulture);
         var enabled = PostgreSqlLayerPublishingService.BuildLayerEnabledMetadataV2Graph(
             disabled,
-            [7, 8],
-            enabled: true,
+            new() { LayerIds = [7, 8], Enabled = true },
             enabledAt);
 
         enabled.Revision.Should().Be(9);
@@ -1367,8 +1365,7 @@ public sealed partial class PostgreSqlLayerPublishingServiceSqlTests
 
         var firstDisabled = PostgreSqlLayerPublishingService.BuildLayerEnabledMetadataV2Graph(
             graph,
-            [7],
-            enabled: false,
+            new() { LayerIds = [7], Enabled = false },
             disabledAt);
 
         firstDisabled.StorageBindings.Single(binding => binding.Metadata.Id == "binding-7")
@@ -1399,8 +1396,7 @@ public sealed partial class PostgreSqlLayerPublishingServiceSqlTests
         var targetDisabledWithDeprecatedSibling =
             PostgreSqlLayerPublishingService.BuildLayerEnabledMetadataV2Graph(
                 deprecatedSiblingGraph,
-                [7],
-                enabled: false,
+                new() { LayerIds = [7], Enabled = false },
                 disabledAt);
         targetDisabledWithDeprecatedSibling.Resources.Should().ContainSingle().Which.Status.Lifecycle
             .Should().Be(MetadataV2LifecycleStatus.Deprecated);
@@ -1409,8 +1405,7 @@ public sealed partial class PostgreSqlLayerPublishingServiceSqlTests
 
         var allDisabled = PostgreSqlLayerPublishingService.BuildLayerEnabledMetadataV2Graph(
             firstDisabled,
-            [8],
-            enabled: false,
+            new() { LayerIds = [8], Enabled = false },
             disabledAt.AddMinutes(1));
 
         allDisabled.StorageBindings.Should().AllSatisfy(binding =>
@@ -1614,60 +1609,9 @@ public sealed partial class PostgreSqlLayerPublishingServiceSqlTests
 
     [global::Xunit.Trait("Tier", "Fast")]
     [Fact]
-    public void BuildLinkedLayerMetadataV2Graph_ReactivatesPublicationsAcrossServices()
+    public void BuildLinkedLayerMetadataV2Graph_ReactivatesOnlyTheTargetServicePublication()
     {
-        var retiredStatus = new MetadataV2Status
-        {
-            Lifecycle = MetadataV2LifecycleStatus.Retired,
-            State = MetadataV2OperationalState.Ready,
-        };
-        var graph = new MetadataV2Graph
-        {
-            Revision = 7,
-            Services =
-            [
-                new MetadataV2Service
-                {
-                    Metadata = new MetadataV2ObjectMetadata { Id = "service-alpha", Name = "alpha" },
-                    ServiceType = MetadataV2ServiceType.EsriFeatureService,
-                    Protocols = [ServiceProtocols.FeatureServer],
-                    PublicationIds = ["pub-alpha"],
-                },
-                new MetadataV2Service
-                {
-                    Metadata = new MetadataV2ObjectMetadata { Id = "service-beta", Name = "beta" },
-                    ServiceType = MetadataV2ServiceType.EsriFeatureService,
-                    Protocols = [ServiceProtocols.FeatureServer],
-                    PublicationIds = ["pub-beta"],
-                },
-            ],
-            Resources =
-            [
-                new MetadataV2Object
-                {
-                    Metadata = new MetadataV2ObjectMetadata { Id = "resource-shared" },
-                    StorageBindingIds = ["binding-shared"],
-                    PrimaryStorageBindingId = "binding-shared",
-                    Status = retiredStatus,
-                },
-            ],
-            StorageBindings =
-            [
-                new MetadataV2StorageBinding
-                {
-                    Metadata = new MetadataV2ObjectMetadata { Id = "binding-shared" },
-                    ResourceId = "resource-shared",
-                    StorageLayerId = 101,
-                },
-            ],
-            Publications =
-            [
-                CreatePublication("pub-alpha", "service-alpha", "resource-shared", "binding-shared", 101,
-                    MetadataV2LayerType.EsriFeatureLayer) with { Status = retiredStatus },
-                CreatePublication("pub-beta", "service-beta", "resource-shared", "binding-shared", 101,
-                    MetadataV2LayerType.EsriFeatureLayer) with { Status = retiredStatus },
-            ],
-        };
+        var graph = RetireSharedLayerEverywhere(CreateSharedLayerGraph());
         var enabledAt = DateTimeOffset.Parse("2026-08-11T18:10:00Z", CultureInfo.InvariantCulture);
 
         var updated = PostgreSqlLayerPublishingService.BuildLinkedLayerMetadataV2Graph(
@@ -1681,12 +1625,14 @@ public sealed partial class PostgreSqlLayerPublishingServiceSqlTests
 
         updated.Resources.Should().ContainSingle().Which.Status.Lifecycle
             .Should().Be(MetadataV2LifecycleStatus.Active);
+        updated.StorageBindings.Should().ContainSingle().Which.Status.Lifecycle
+            .Should().Be(MetadataV2LifecycleStatus.Active);
         updated.Publications.Should().HaveCount(2);
-        updated.Publications.Should().AllSatisfy(publication =>
-        {
-            publication.Status.Lifecycle.Should().Be(MetadataV2LifecycleStatus.Active);
-            publication.Status.ObservedAt.Should().Be(enabledAt);
-        });
+        var beta = updated.Publications.Single(publication => publication.Metadata.Id == "pub-beta");
+        beta.Status.Lifecycle.Should().Be(MetadataV2LifecycleStatus.Active);
+        beta.Status.ObservedAt.Should().Be(enabledAt);
+        updated.Publications.Single(publication => publication.Metadata.Id == "pub-alpha")
+            .Status.Lifecycle.Should().Be(MetadataV2LifecycleStatus.Retired);
     }
 
     [global::Xunit.Trait("Tier", "Fast")]
