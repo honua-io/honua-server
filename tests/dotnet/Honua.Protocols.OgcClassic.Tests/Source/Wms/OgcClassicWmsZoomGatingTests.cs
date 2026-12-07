@@ -18,7 +18,6 @@ public sealed class OgcClassicWmsZoomGatingTests : IAsyncLifetime
     private const string Bbox3857 = "-13692297.3676,4439106.7873,-13580977.8768,4579425.8129";
     private const int ZoomedOutPixels = 256;   // derived MapLibre zoom ~7.158
     private const int ZoomedInPixels = 1024;   // derived MapLibre zoom ~9.158
-    private const int CircleRadiusPixels = 10;
 
     private readonly WebAppFixture _fixture = new();
 
@@ -141,7 +140,8 @@ public sealed class OgcClassicWmsZoomGatingTests : IAsyncLifetime
         return document.RootElement.GetProperty("features").GetArrayLength();
     }
 
-    // The first styled pixel in scan order is the top of a circle; its centre is one radius below.
+    // Locate the centre of the topmost rendered circle by taking the midpoint of its top chord
+    // and vertical span, keeping the identify click within WMS's 3-pixel tolerance.
     private static (int X, int Y) FindTopmostCircleCentre(byte[] pngBytes)
     {
         using var bitmap = SKBitmap.Decode(pngBytes);
@@ -149,16 +149,33 @@ public sealed class OgcClassicWmsZoomGatingTests : IAsyncLifetime
         {
             for (var x = 0; x < bitmap.Width; x++)
             {
-                var pixel = bitmap.GetPixel(x, y);
-                if (pixel.Alpha > 0 && pixel.Red > 150 && pixel.Green < 80 && pixel.Blue < 80)
+                if (!IsStyledRed(bitmap.GetPixel(x, y)))
                 {
-                    return (x, y + CircleRadiusPixels);
+                    continue;
                 }
+
+                var right = x;
+                while (right + 1 < bitmap.Width && IsStyledRed(bitmap.GetPixel(right + 1, y)))
+                {
+                    right++;
+                }
+
+                var centerX = (x + right) / 2;
+                var bottom = y;
+                while (bottom + 1 < bitmap.Height && IsStyledRed(bitmap.GetPixel(centerX, bottom + 1)))
+                {
+                    bottom++;
+                }
+
+                return (centerX, (y + bottom) / 2);
             }
         }
 
         throw new InvalidOperationException("GetMap drew no styled pixel to identify.");
     }
+
+    private static bool IsStyledRed(SKColor pixel)
+        => pixel.Alpha > 0 && pixel.Red > 150 && pixel.Green < 80 && pixel.Blue < 80;
 
     private static bool HasStyledPixel(byte[] pngBytes)
     {
