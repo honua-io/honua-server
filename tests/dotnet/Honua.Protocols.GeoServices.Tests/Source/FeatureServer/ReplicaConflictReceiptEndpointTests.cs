@@ -79,25 +79,15 @@ public sealed class ReplicaConflictReceiptEndpointTests : IAsyncLifetime
         var aliceReplica = await CreateReplicaAsync(_alice, "AliceReceiptLifecycle");
         await UpdateFeatureAsync(objectId, "concurrent-server-edit");
 
-        var conflictId = await UploadConflictingUpdateAsync(_alice, aliceReplica, objectId, "alice-held-edit");
+        var conflictId = await UploadConflictingUpdateAsync(_alice, aliceReplica, new(objectId, "alice-held-edit"));
 
         var pendingResponse = await _alice.GetAsync(ReceiptPath(aliceReplica, conflictId));
         pendingResponse.StatusCode.Should().Be(HttpStatusCode.OK);
         pendingResponse.Headers.CacheControl?.NoStore.Should().BeTrue();
-
         using (var pendingDoc = JsonDocument.Parse(await pendingResponse.Content.ReadAsStringAsync()))
         {
-            var root = pendingDoc.RootElement;
-            root.GetProperty("conflictId").GetString().Should().Be(conflictId);
-            root.GetProperty("replicaID").GetString().Should().Be(aliceReplica);
-            root.GetProperty("layerId").GetInt32().Should().Be(0);
-            root.GetProperty("objectId").GetInt64().Should().Be(objectId);
-            root.GetProperty("status").GetString().Should().Be("pending");
-            root.GetProperty("resolved").GetBoolean().Should().BeFalse();
-            root.GetProperty("detectedAt").GetInt64().Should().BeGreaterThan(0);
-            root.TryGetProperty("resolvedAt", out _).Should().BeFalse();
-            root.TryGetProperty("resolvedServerGeneration", out _).Should().BeFalse();
-            AssertNoOperatorOnlyFields(root);
+            AssertReceiptIdentity(pendingDoc.RootElement, new(conflictId, aliceReplica, objectId));
+            AssertUnresolvedReceipt(pendingDoc.RootElement, "pending");
         }
 
         using var resolveContent = JsonBody(new { action = "acceptClient" });
@@ -109,20 +99,10 @@ public sealed class ReplicaConflictReceiptEndpointTests : IAsyncLifetime
         var resolvedResponse = await _alice.GetAsync(ReceiptPath(aliceReplica, conflictId));
         resolvedResponse.StatusCode.Should().Be(HttpStatusCode.OK);
         resolvedResponse.Headers.CacheControl?.NoStore.Should().BeTrue();
-
         using (var resolvedDoc = JsonDocument.Parse(await resolvedResponse.Content.ReadAsStringAsync()))
         {
-            var root = resolvedDoc.RootElement;
-            root.GetProperty("conflictId").GetString().Should().Be(conflictId);
-            root.GetProperty("replicaID").GetString().Should().Be(aliceReplica);
-            root.GetProperty("layerId").GetInt32().Should().Be(0);
-            root.GetProperty("objectId").GetInt64().Should().Be(objectId);
-            root.GetProperty("status").GetString().Should().Be("resolved");
-            root.GetProperty("resolved").GetBoolean().Should().BeTrue();
-            root.GetProperty("detectedAt").GetInt64().Should().BeGreaterThan(0);
-            root.GetProperty("resolvedAt").GetInt64().Should().BeGreaterThan(0);
-            root.GetProperty("resolvedServerGeneration").GetInt64().Should().BeGreaterThan(0);
-            AssertNoOperatorOnlyFields(root);
+            AssertReceiptIdentity(resolvedDoc.RootElement, new(conflictId, aliceReplica, objectId));
+            AssertResolvedReceipt(resolvedDoc.RootElement);
         }
     }
 
@@ -136,7 +116,7 @@ public sealed class ReplicaConflictReceiptEndpointTests : IAsyncLifetime
         var bobReplica = await CreateReplicaAsync(_bob, "BobIsolated");
         await UpdateFeatureAsync(objectId, "server-edit-isolation");
 
-        var aliceConflictId = await UploadConflictingUpdateAsync(_alice, aliceReplica, objectId, "alice-edit");
+        var aliceConflictId = await UploadConflictingUpdateAsync(_alice, aliceReplica, new(objectId, "alice-edit"));
 
         using var anonymous = _fixture.CreateClient();
         var unauthenticated = await anonymous.GetAsync(ReceiptPath(aliceReplica, aliceConflictId));
@@ -167,8 +147,14 @@ public sealed class ReplicaConflictReceiptEndpointTests : IAsyncLifetime
         var objectId = await AddFeatureAsync("state-check-site");
         var aliceReplica = await CreateReplicaAsync(_alice, "AliceStates");
 
-        var deferredId = await SeedConflictRecordAsync(new ConflictSeed(
-            aliceReplica, objectId, ReplicaConflictStatus.Deferred, ReplicaConflictResolutionAction.Defer, null, FinalizationPending: false));
+        var deferredId = await SeedConflictRecordAsync(new ConflictSeed
+        {
+            ReplicaId = aliceReplica,
+            ObjectId = objectId,
+            Status = ReplicaConflictStatus.Deferred,
+            Action = ReplicaConflictResolutionAction.Defer,
+            FinalizationPending = false,
+        });
         var deferredResponse = await _alice.GetAsync(ReceiptPath(aliceReplica, deferredId));
         deferredResponse.StatusCode.Should().Be(HttpStatusCode.OK);
         using (var deferredDoc = JsonDocument.Parse(await deferredResponse.Content.ReadAsStringAsync()))
@@ -176,8 +162,15 @@ public sealed class ReplicaConflictReceiptEndpointTests : IAsyncLifetime
             AssertUnresolvedReceipt(deferredDoc.RootElement, "deferred");
         }
 
-        var inFlightId = await SeedConflictRecordAsync(new ConflictSeed(
-            aliceReplica, objectId, ReplicaConflictStatus.Resolved, ReplicaConflictResolutionAction.AcceptClient, 99, FinalizationPending: true));
+        var inFlightId = await SeedConflictRecordAsync(new ConflictSeed
+        {
+            ReplicaId = aliceReplica,
+            ObjectId = objectId,
+            Status = ReplicaConflictStatus.Resolved,
+            Action = ReplicaConflictResolutionAction.AcceptClient,
+            ResolvedGeneration = 99,
+            FinalizationPending = true,
+        });
         var inFlightResponse = await _alice.GetAsync(ReceiptPath(aliceReplica, inFlightId));
         inFlightResponse.StatusCode.Should().Be(HttpStatusCode.OK);
         using (var inFlightDoc = JsonDocument.Parse(await inFlightResponse.Content.ReadAsStringAsync()))
@@ -186,13 +179,37 @@ public sealed class ReplicaConflictReceiptEndpointTests : IAsyncLifetime
         }
     }
 
-    private sealed record ConflictSeed(
-        string ReplicaId,
-        long ObjectId,
-        ReplicaConflictStatus Status,
-        ReplicaConflictResolutionAction Action,
-        long? ResolvedGeneration,
-        bool FinalizationPending);
+    private sealed class ConflictSeed
+    {
+        public required string ReplicaId { get; init; }
+        public required long ObjectId { get; init; }
+        public required ReplicaConflictStatus Status { get; init; }
+        public required ReplicaConflictResolutionAction Action { get; init; }
+        public long? ResolvedGeneration { get; init; }
+        public bool FinalizationPending { get; init; }
+    }
+
+    private readonly record struct ConflictingEdit(long ObjectId, string Name);
+
+    private readonly record struct ExpectedReceiptIdentity(string ConflictId, string ReplicaId, long ObjectId);
+
+    private static void AssertReceiptIdentity(JsonElement root, ExpectedReceiptIdentity expected)
+    {
+        root.GetProperty("conflictId").GetString().Should().Be(expected.ConflictId);
+        root.GetProperty("replicaID").GetString().Should().Be(expected.ReplicaId);
+        root.GetProperty("layerId").GetInt32().Should().Be(0);
+        root.GetProperty("objectId").GetInt64().Should().Be(expected.ObjectId);
+        root.GetProperty("detectedAt").GetInt64().Should().BeGreaterThan(0);
+    }
+
+    private static void AssertResolvedReceipt(JsonElement root)
+    {
+        root.GetProperty("status").GetString().Should().Be("resolved");
+        root.GetProperty("resolved").GetBoolean().Should().BeTrue();
+        root.GetProperty("resolvedAt").GetInt64().Should().BeGreaterThan(0);
+        root.GetProperty("resolvedServerGeneration").GetInt64().Should().BeGreaterThan(0);
+        AssertNoOperatorOnlyFields(root);
+    }
 
     private static void AssertUnresolvedReceipt(JsonElement root, string expectedStatus)
     {
@@ -309,7 +326,7 @@ public sealed class ReplicaConflictReceiptEndpointTests : IAsyncLifetime
     }
 
     private static async Task<string> UploadConflictingUpdateAsync(
-        HttpClient client, string replicaId, long objectId, string name)
+        HttpClient client, string replicaId, ConflictingEdit edit)
     {
         var edits = JsonSerializer.Serialize(new object[]
         {
@@ -318,7 +335,7 @@ public sealed class ReplicaConflictReceiptEndpointTests : IAsyncLifetime
                 id = 0,
                 updates = new[]
                 {
-                    new { attributes = new Dictionary<string, object?> { ["objectid"] = objectId, ["name"] = name } }
+                    new { attributes = new Dictionary<string, object?> { ["objectid"] = edit.ObjectId, ["name"] = edit.Name } }
                 }
             }
         });
