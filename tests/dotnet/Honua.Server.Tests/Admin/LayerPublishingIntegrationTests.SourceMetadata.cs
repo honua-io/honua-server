@@ -106,7 +106,7 @@ public sealed partial class LayerPublishingIntegrationTests
     }
 
     [IntegrationTheory]
-    [InlineData("codedValues", "fieldDomains coded-value domains are limited to 100 coded values.")]
+    [InlineData("codedValues", "fieldDomains coded-value domains are limited to 2000 coded values.")]
     [InlineData("subtypes", "subtypes are limited to 100 per layer.")]
     [InlineData("attributeRules", "attributeRules are limited to 200 per layer.")]
     [InlineData("nullFieldOverrides", "subtypes fieldOverrides must not be null.")]

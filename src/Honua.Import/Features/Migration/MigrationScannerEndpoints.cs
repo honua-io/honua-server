@@ -210,6 +210,11 @@ internal static partial class MigrationScannerEndpoints
                             return;
                         }
 
+                        if (!await ValidateGeoservicesTokenUrlAsync(context, request.Credentials?.TokenUrl, allowedHostSuffixes).ConfigureAwait(false))
+                        {
+                            return;
+                        }
+
                         var importService = context.RequestServices.GetRequiredService<IGeoservicesImportService>();
                         var credentialValidationError = GeoservicesCredentialResolution.ValidateDiscoveryCredentialRequest(
                             request.Credentials,
@@ -462,6 +467,29 @@ internal static partial class MigrationScannerEndpoints
         }
 
         return builder.Length == 0 ? Fallback : builder.ToString();
+    }
+
+    private static async Task<bool> ValidateGeoservicesTokenUrlAsync(
+        HttpContext context,
+        string? tokenUrl,
+        IReadOnlyCollection<string>? allowedHostSuffixes)
+    {
+        if (string.IsNullOrWhiteSpace(tokenUrl))
+        {
+            return true;
+        }
+
+        var validation = await GeoservicesServiceUrlValidation.ValidateTokenUrlAsync(
+            tokenUrl,
+            allowedHostSuffixes,
+            context.RequestAborted).ConfigureAwait(false);
+        if (!validation.IsValid)
+        {
+            await AdminResponseWriter.WriteErrorAsync(context, validation.ErrorMessage!, StatusCodes.Status400BadRequest);
+            return false;
+        }
+
+        return true;
     }
 
     private static ILogger<MigrationScannerEndpointsLog> GetLogger(HttpContext context) =>

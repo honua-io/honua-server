@@ -9,7 +9,7 @@ using Honua.TestKit.Attributes;
 
 namespace Honua.Core.Tests.Features.Import;
 
-public sealed class MigrationFidelityEvaluatorTests
+public sealed partial class MigrationFidelityEvaluatorTests
 {
     [Trait("Tier", "Fast")]
     [Fact]

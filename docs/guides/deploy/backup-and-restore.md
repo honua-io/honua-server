@@ -212,6 +212,48 @@ production restore sequence above revokes every restored operation credential.
    ready in both denial cases. Destroy the disposable copies and credentials
    after recording the result.
 
+### Recovering from permanently lost wrapping keys
+
+Normal key rotation happens in place inside AWS KMS or Vault Transit under the
+same immutable key ARN or Transit key name while retaining historical key
+versions for surviving rows and backups.
+
+If the operation key-ring wrapping key is permanently destroyed and no backup
+can be decrypted, startup refuses to run so unreadable secrets and policies are
+not silently orphaned. To start over with a replacement managed key ring without
+dropping spatial data, stop all serving replicas and workers, configure the
+replacement managed wrapping key, and run a one-off container task with explicit
+confirmation:
+
+```bash
+docker run --rm \
+  -e ConnectionStrings__DefaultConnection="$HONUA_DSN" \
+  -e Operations__SecretChannel__KeyRingProvider=AwsKms \
+  -e Operations__SecretChannel__AwsKmsKeyArn="$REPLACEMENT_RING_KEY_ARN" \
+  -e Operations__SecretChannel__AwsKmsConnectionKeyArn="$CONNECTION_KEY_ARN" \
+  -e AuditLog__ChainVerification__Key="$AUDIT_CHAIN_KEY" \
+  -e HONUA_RESET_KEY_RING=true \
+  -e HONUA_RESET_KEY_RING_CONFIRM=RESET-OPERATION-KEY-RING \
+  -e HONUA_RESET_KEY_RING_ACTOR="ops-lead" \
+  -e HONUA_RESET_KEY_RING_REASON="Replacement key ring after KMS key loss" \
+  ghcr.io/honua-io/honua-server:latest
+```
+
+The command verifies the replacement wrapping key before modifying the database,
+refuses to run without `HONUA_RESET_KEY_RING_CONFIRM=RESET-OPERATION-KEY-RING`,
+atomically clears the operation key ring and every table it protects
+(`data_protection_keys`, `operation_secrets`, `configuration_documents`,
+`configuration_document_revisions`, `security_tokens`, `execution_jobs`,
+`workflow_definitions`, `workflow_runs`, and `operation_proposals`), records a
+hash-chained `key_ring.reset` audit event in `honua.audit_log`, and prints a
+JSON summary with per-table discarded counts and the exact `reentryChecklist`:
+
+- Re-configure OIDC / external sign-in providers and rate-limit or agent-authority policies.
+- Re-apply principal and API-key revocations from independent audit records.
+- Require users to sign in again (sessions, pending sign-ins, OAuth grants, and temporary download handles are cleared).
+- Re-issue one-time operation credentials and reconcile/re-submit queued jobs, workflows, and pending proposals.
+- Saved connection credentials use their separate managed wrapping key and are not modified by an operation key-ring reset.
+
 ### Expectations after destructive state loss
 
 | Work at the recovery boundary | Operator expectation and required disposition |
@@ -261,6 +303,8 @@ recovered; restore the matching file-storage backup instead.
 - **Server starts but layers are empty** — the dump predates the data, or you restored into the wrong database; check `ConnectionStrings__DefaultConnection` matches the restored host.
 - **Startup migration failure after restore** — the restored schema is newer than the deployed image (you restored a dump taken under a later release); deploy the matching or newer application version.
 - **Attachments 404 after restore** — file-storage snapshot not restored or `FileStorage__*` settings point at a different bucket/volume.
+- **Startup refused: `Managed-key startup validation could not verify ...`** — the configured workload identity cannot access the wrapping key, the wrapping key identifier does not match the key that protected the restored database, or a persisted key-ring row is missing for existing protected records. Confirm `Operations__SecretChannel__*` matches the original immutable KMS key ARNs or Vault Transit key names and that the workload identity has encrypt/decrypt permission. If the operation key-ring wrapping key is permanently lost, follow [Recovering from permanently lost wrapping keys](#recovering-from-permanently-lost-wrapping-keys).
+- **Startup refused: `this database holds protected records ... written under earlier process-local keys`** — protected state was written without a managed wrapping key (for example in `Development` mode), so the process-local keys no longer exist. Start from an empty database (or run [Recovering from permanently lost wrapping keys](#recovering-from-permanently-lost-wrapping-keys) for operation-ring rows) and configure `Operations__SecretChannel__KeyRingProvider` before saving durable protected state.
 
 ## Launch Stack (AWS)
 

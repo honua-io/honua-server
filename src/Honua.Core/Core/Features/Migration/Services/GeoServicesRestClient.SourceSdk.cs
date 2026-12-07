@@ -3,6 +3,7 @@
 
 using System.Net;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Honua.Core.Features.Infrastructure.Resilience;
 using Honua.Core.Features.Migration.Domain;
 using Honua.Sdk.GeoServices.FeatureServer;
@@ -52,16 +53,257 @@ internal sealed partial class GeoServicesRestClient
         Func<HonuaFeatureServerClient, string, CancellationToken, Task<T>> operation,
         CancellationToken cancellationToken)
     {
-        using var sourceHttpClient = CreateSourceHttpClient(credentials);
+        var effectiveCredentials = await PrepareCredentialsAsync(
+            new TokenMintTarget(normalizedUrl, timeoutSeconds),
+            credentials,
+            cancellationToken).ConfigureAwait(false);
+        using var sourceHttpClient = CreateSourceHttpClient(effectiveCredentials);
         return await ExecuteSourceRequestAsync(
             sourceHttpClient,
             normalizedUrl,
             resourceUrl,
             timeoutSeconds,
             maxRetries,
-            credentials,
+            effectiveCredentials,
             operation,
             cancellationToken).ConfigureAwait(false);
+    }
+
+    private readonly record struct TokenMintTarget(string NormalizedServiceUrl, int TimeoutSeconds);
+
+    private readonly record struct TokenMintRequest(
+        string TokenUrl,
+        int TimeoutSeconds,
+        GeoservicesCredentialDescriptor Credentials);
+
+    private readonly record struct CachedGeoServicesToken(string Token, DateTimeOffset ExpiresAt);
+
+    private async Task<GeoservicesCredentialDescriptor?> PrepareCredentialsAsync(
+        TokenMintTarget target,
+        GeoservicesCredentialDescriptor? credentials,
+        CancellationToken cancellationToken)
+    {
+        if (credentials is null ||
+            credentials.GetNormalizedMode() != GeoservicesAuthenticationModes.ArcGisToken ||
+            !string.IsNullOrWhiteSpace(credentials.AccessToken))
+        {
+            return credentials;
+        }
+
+        if (string.IsNullOrWhiteSpace(credentials.Username) || string.IsNullOrWhiteSpace(credentials.Password))
+        {
+            throw new GeoServicesAuthenticationException(
+                GeoServicesAuthenticationFailureKind.CredentialRequired,
+                401,
+                "ArcGIS token authentication requires a username and password.");
+        }
+
+        var tokenUrl = ResolveGeoServicesTokenUrl(target.NormalizedServiceUrl, credentials.TokenUrl);
+        await EnsureSafeOutboundUriAsync(tokenUrl, cancellationToken).ConfigureAwait(false);
+
+        var cacheKey = ComputeTokenCacheKey(tokenUrl, credentials);
+        var now = DateTimeOffset.UtcNow;
+        if (_mintedTokens.TryGetValue(cacheKey, out var cached) && now < cached.ExpiresAt)
+        {
+            return WithMintedToken(credentials, cached.Token);
+        }
+
+        var minted = await MintGeoServicesTokenAsync(
+                new TokenMintRequest(tokenUrl, target.TimeoutSeconds, credentials),
+                cancellationToken)
+            .ConfigureAwait(false);
+        StoreMintedToken(cacheKey, minted, now);
+        return WithMintedToken(credentials, minted.Token);
+    }
+
+    private static GeoservicesCredentialDescriptor WithMintedToken(
+        GeoservicesCredentialDescriptor credentials,
+        string token)
+        => credentials with
+        {
+            Mode = GeoservicesAuthenticationModes.Token,
+            AccessToken = token,
+            Password = null
+        };
+
+    private async Task<CachedGeoServicesToken> MintGeoServicesTokenAsync(
+        TokenMintRequest mintRequest,
+        CancellationToken cancellationToken)
+    {
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeoutCts.CancelAfter(TimeSpan.FromSeconds(Math.Max(1, mintRequest.TimeoutSeconds)));
+        using var request = new HttpRequestMessage(HttpMethod.Post, mintRequest.TokenUrl)
+        {
+            Content = new FormUrlEncodedContent(BuildGenerateTokenForm(mintRequest.Credentials))
+        };
+        using var response = await _httpClient
+            .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeoutCts.Token)
+            .ConfigureAwait(false);
+        var statusCode = (int)response.StatusCode;
+        var redactedUrl = RedactGeoServicesTokenParameters(mintRequest.TokenUrl);
+        if (!response.IsSuccessStatusCode)
+        {
+            throw new GeoServicesAuthenticationException(
+                GeoServicesAuthenticationFailureKind.CredentialDenied,
+                statusCode,
+                $"ArcGIS token request was rejected (HTTP {statusCode}) for '{redactedUrl}'.");
+        }
+
+        var payload = await MigrationHttpContentReader.ReadStringWithLimitAsync(
+            response,
+            MigrationHttpContentReader.DefaultMaxResponseBytes,
+            timeoutCts.Token).ConfigureAwait(false);
+        return ParseMintedTokenResponse(payload, statusCode, redactedUrl);
+    }
+
+    private static List<KeyValuePair<string, string>> BuildGenerateTokenForm(GeoservicesCredentialDescriptor credentials)
+    {
+        var form = new List<KeyValuePair<string, string>>(capacity: 6)
+        {
+            new("username", credentials.Username!),
+            new("password", credentials.Password!),
+            new("f", "json"),
+            new("expiration", "60")
+        };
+        if (!string.IsNullOrWhiteSpace(credentials.Referer))
+        {
+            form.Add(new("referer", credentials.Referer.Trim()));
+            form.Add(new("client", "referer"));
+        }
+        else
+        {
+            form.Add(new("client", "requestip"));
+        }
+
+        return form;
+    }
+
+    private static CachedGeoServicesToken ParseMintedTokenResponse(string payload, int statusCode, string redactedUrl)
+    {
+        GeoServicesGenerateTokenResponse? parsed;
+        try
+        {
+            parsed = JsonSerializer.Deserialize(payload, GeoServicesJsonContext.Default.GeoServicesGenerateTokenResponse);
+        }
+        catch (JsonException)
+        {
+            throw new GeoServicesAuthenticationException(
+                GeoServicesAuthenticationFailureKind.CredentialDenied,
+                statusCode,
+                $"ArcGIS token endpoint returned an invalid response for '{redactedUrl}'.");
+        }
+
+        if (parsed?.Error is not null || string.IsNullOrWhiteSpace(parsed?.Token))
+        {
+            throw new GeoServicesAuthenticationException(
+                GeoServicesAuthenticationFailureKind.CredentialDenied,
+                parsed?.Error?.Code is > 0 ? parsed.Error.Code : statusCode,
+                $"ArcGIS token request was rejected for '{redactedUrl}'.");
+        }
+
+        var now = DateTimeOffset.UtcNow;
+        var maxExpiry = now.AddMinutes(50);
+        var expiresAt = parsed.Expires is > 0
+            ? DateTimeOffset.FromUnixTimeMilliseconds(parsed.Expires.Value).AddMinutes(-2)
+            : now.AddMinutes(45);
+        return new CachedGeoServicesToken(parsed.Token.Trim(), expiresAt > maxExpiry ? maxExpiry : expiresAt);
+    }
+
+    internal static GeoservicesEditFieldsInfo? ParseEditFieldsInfo(IDictionary<string, JsonElement>? additionalProperties)
+    {
+        if (additionalProperties is null || additionalProperties.Count == 0)
+        {
+            return null;
+        }
+
+        JsonElement editFieldsElement = default;
+        var found = false;
+        foreach (var pair in additionalProperties)
+        {
+            if (string.Equals(pair.Key, "editFieldsInfo", StringComparison.OrdinalIgnoreCase))
+            {
+                editFieldsElement = pair.Value;
+                found = true;
+                break;
+            }
+        }
+
+        if (!found || editFieldsElement.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+
+        var info = new GeoservicesEditFieldsInfo
+        {
+            CreatorField = GetOptionalTrimmedString(editFieldsElement, "creatorField"),
+            CreationDateField = GetOptionalTrimmedString(editFieldsElement, "creationDateField"),
+            EditorField = GetOptionalTrimmedString(editFieldsElement, "editorField"),
+            EditDateField = GetOptionalTrimmedString(editFieldsElement, "editDateField")
+        };
+        return info.HasAny ? info : null;
+    }
+
+    private static string? GetOptionalTrimmedString(JsonElement element, string propertyName)
+    {
+        if (!element.TryGetProperty(propertyName, out var value) || value.ValueKind != JsonValueKind.String)
+        {
+            return null;
+        }
+
+        var trimmed = value.GetString()?.Trim();
+        return string.IsNullOrEmpty(trimmed) ? null : trimmed;
+    }
+
+    private void StoreMintedToken(string cacheKey, CachedGeoServicesToken token, DateTimeOffset now)
+    {
+        if (_mintedTokens.Count >= 64)
+        {
+            foreach (var entry in _mintedTokens)
+            {
+                if (now >= entry.Value.ExpiresAt)
+                {
+                    _mintedTokens.TryRemove(entry.Key, out _);
+                }
+            }
+
+            if (_mintedTokens.Count >= 64)
+            {
+                _mintedTokens.Clear();
+            }
+        }
+
+        _mintedTokens[cacheKey] = token;
+    }
+
+    internal static string ResolveGeoServicesTokenUrl(string normalizedServiceUrl, string? configuredTokenUrl)
+    {
+        if (!string.IsNullOrWhiteSpace(configuredTokenUrl))
+        {
+            return configuredTokenUrl.Trim();
+        }
+
+        if (!Uri.TryCreate(normalizedServiceUrl, UriKind.Absolute, out var serviceUri))
+        {
+            throw new HttpRequestException("ArcGIS service URL must be a valid HTTPS URL.");
+        }
+
+        var segments = serviceUri.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        var instance = segments.Length > 0 ? segments[0] : "arcgis";
+        return $"{serviceUri.GetLeftPart(UriPartial.Authority)}/{instance}/tokens/generateToken";
+    }
+
+    private static string ComputeTokenCacheKey(string tokenUrl, GeoservicesCredentialDescriptor credentials)
+    {
+        var material = $"{tokenUrl}\n{credentials.Username}\n{credentials.Referer?.Trim() ?? string.Empty}\n{credentials.Password}";
+        var bytes = System.Text.Encoding.UTF8.GetBytes(material);
+        try
+        {
+            return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes));
+        }
+        finally
+        {
+            System.Security.Cryptography.CryptographicOperations.ZeroMemory(bytes);
+        }
     }
 
     private async Task<T> ExecuteSourceRequestAsync<T>(
@@ -244,3 +486,17 @@ internal sealed partial class GeoServicesRestClient
         }
     }
 }
+
+#pragma warning disable CA1812
+internal sealed record GeoServicesGenerateTokenResponse
+{
+    [JsonPropertyName("token")]
+    public string? Token { get; init; }
+
+    [JsonPropertyName("expires")]
+    public long? Expires { get; init; }
+
+    [JsonPropertyName("error")]
+    public GeoServicesSourceError? Error { get; init; }
+}
+#pragma warning restore CA1812

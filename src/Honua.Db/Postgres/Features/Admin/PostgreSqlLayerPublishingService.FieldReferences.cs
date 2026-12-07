@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Features.Admin.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Scene.Domain;
 
@@ -81,4 +82,55 @@ internal sealed partial class PostgreSqlLayerPublishingService
 
     private static MetadataV2ExtrusionInfo? ReconcileExtrusion(MetadataV2ExtrusionInfo? extrusion, IReadOnlyList<MetadataV2Field> fields)
         => extrusion is not null && MetadataV2ExtrusionValidator.Validate(extrusion, fields).Count > 0 ? null : extrusion;
+
+    private static readonly MetadataV2FieldType[] EditorTrackingTimeFieldTypes =
+    [
+        MetadataV2FieldType.Date,
+        MetadataV2FieldType.DateTime,
+        MetadataV2FieldType.TimestampOffset,
+        MetadataV2FieldType.String,
+        MetadataV2FieldType.BigInteger,
+        MetadataV2FieldType.Double
+    ];
+
+    private readonly record struct TrackingFieldRequest(
+        string? RequestedName,
+        string SlotName,
+        MetadataV2FieldType[] AllowedTypes);
+
+    private static LayerEditorTracking ResolvePublishedEditorTracking(
+        LayerEditorTracking? requested, IReadOnlyList<LayerFieldInsert> fields)
+    {
+        if (requested is null || !requested.HasAny)
+        {
+            return new LayerEditorTracking();
+        }
+
+        return new LayerEditorTracking
+        {
+            CreatorField = ResolvePublishedTrackingField(fields, new(requested.CreatorField, "creatorField", [MetadataV2FieldType.String])),
+            CreatedAtField = ResolvePublishedTrackingField(fields, new(requested.CreatedAtField, "createdAtField", EditorTrackingTimeFieldTypes)),
+            EditorField = ResolvePublishedTrackingField(fields, new(requested.EditorField, "editorField", [MetadataV2FieldType.String])),
+            UpdatedAtField = ResolvePublishedTrackingField(fields, new(requested.UpdatedAtField, "updatedAtField", EditorTrackingTimeFieldTypes))
+        };
+    }
+
+    private static string? ResolvePublishedTrackingField(
+        IReadOnlyList<LayerFieldInsert> fields,
+        TrackingFieldRequest request)
+    {
+        if (string.IsNullOrWhiteSpace(request.RequestedName))
+        {
+            return null;
+        }
+
+        var field = fields.FirstOrDefault(candidate => candidate.Publishes(request.RequestedName));
+        if (field is null || !request.AllowedTypes.Contains(field.Type))
+        {
+            throw new LayerPublishingException(LayerPublishingErrorKind.Validation,
+                $"EditorTracking.{request.SlotName} must reference a published field of type {string.Join(", ", request.AllowedTypes)}.");
+        }
+
+        return field.Name;
+    }
 }

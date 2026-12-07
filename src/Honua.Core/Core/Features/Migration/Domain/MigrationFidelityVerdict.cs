@@ -82,6 +82,12 @@ public static class MigrationFidelityDifferenceCodes
 
     // Replacing a null or invalid source geometry is neither transfer loss nor a successful repair, so parity is not proven.
     public const string GeometrySourceNotRepaired = "fidelity.geometry.source-not-repaired";
+
+    // A source domain, subtype set, or attribute rule set exceeded the capture cap and was not persisted.
+    public const string MetadataTruncated = "fidelity.metadata.truncated";
+
+    // One or more source editFieldsInfo tracking columns could not be mapped onto the published layer.
+    public const string EditorTrackingIncomplete = "fidelity.editor-tracking.incomplete";
 }
 
 public sealed record MigrationFidelityDifference

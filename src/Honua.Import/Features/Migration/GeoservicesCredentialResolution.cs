@@ -2,40 +2,51 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Features.Configuration;
-using Honua.Core.Features.Import.Domain;
+using Honua.Core.Features.Migration.Domain;
+using Honua.Core.Features.Operations.Abstractions;
+using Honua.Core.Features.Operations.Domain;
 using Honua.Core.Features.Security.Abstractions;
 using Honua.Infrastructure.Helpers;
 using Microsoft.Extensions.DependencyInjection;
-using Honua.Core.Features.Import.Abstractions;
-using Honua.Core.Features.Migration.Abstractions;
-using Honua.Core.Features.Migration.Domain;
-using Honua.Core.Features.Migration.Services;
-using Honua.Core.Features.FileImport.Abstractions;
-using Honua.Core.Features.FileImport.Domain;
-using Honua.Core.Features.FileImport.Services;
-using Honua.Import;
-using Honua.Migration;
-using Honua.Import.FileImport;
-using Honua.Import.RasterImport;
 
 namespace Honua.Migration;
 
+internal readonly record struct GeoservicesSecretScope(string JobId, string? PrincipalId, string? TenantId);
+
 internal static class GeoservicesCredentialResolution
 {
+    internal const string ImportOperationId = "migration.geoservices.import";
+    internal const string AccessTokenSecretName = "accessToken";
+    internal const string PasswordSecretName = "password";
+
+    private static readonly TimeSpan QueuedCredentialTtl = TimeSpan.FromHours(1);
+
+    private enum CredentialValidationPolicy
+    {
+        Discovery,
+        QueuedWithSecretStore,
+        QueuedReferencesOnly
+    }
+
     public static string? ValidateDiscoveryCredentialRequest(
         GeoservicesCredentialDescriptor? credentials,
         IServiceProvider serviceProvider)
-        => ValidateCredentialRequest(credentials, serviceProvider, requireSecretReferences: false);
+        => ValidateCredentialRequest(credentials, serviceProvider, CredentialValidationPolicy.Discovery);
 
     public static string? ValidateQueuedCredentialRequest(
         GeoservicesCredentialDescriptor? credentials,
         IServiceProvider serviceProvider)
-        => ValidateCredentialRequest(credentials, serviceProvider, requireSecretReferences: true);
+        => ValidateCredentialRequest(
+            credentials,
+            serviceProvider,
+            HasAvailableSecretStore(serviceProvider)
+                ? CredentialValidationPolicy.QueuedWithSecretStore
+                : CredentialValidationPolicy.QueuedReferencesOnly);
 
     private static string? ValidateCredentialRequest(
         GeoservicesCredentialDescriptor? credentials,
         IServiceProvider serviceProvider,
-        bool requireSecretReferences)
+        CredentialValidationPolicy policy)
     {
         ArgumentNullException.ThrowIfNull(serviceProvider);
 
@@ -44,10 +55,15 @@ internal static class GeoservicesCredentialResolution
             return null;
         }
 
+        if (credentials.HasOperationSecretReference)
+        {
+            return "Internal operation secret references cannot be supplied directly.";
+        }
+
         var mode = credentials.GetNormalizedMode();
         if (!IsKnownExplicitMode(credentials.Mode, mode))
         {
-            return "GeoServices credential mode must be token, oauth, or basic.";
+            return "GeoServices credential mode must be token, oauth, basic, or arcgis-token.";
         }
 
         if (!credentials.HasCredentialMaterial && mode == GeoservicesAuthenticationModes.Anonymous)
@@ -55,60 +71,227 @@ internal static class GeoservicesCredentialResolution
             return null;
         }
 
-        if (credentials.HasPlaintextSecret && requireSecretReferences)
+        if (ValidateConflictingSecretInputs(credentials) is { } conflictError)
+        {
+            return conflictError;
+        }
+
+        if (credentials.HasPlaintextSecret && policy == CredentialValidationPolicy.QueuedReferencesOnly)
         {
             return "GeoServices credential secrets must be provided as secret references for queued imports.";
         }
 
+        return ValidateModeRequirements(credentials, mode, policy)
+            ?? RequestSecretReferenceValidation.Validate(
+                serviceProvider, credentials.AccessTokenSecretReference, "AccessTokenSecretReference")
+            ?? RequestSecretReferenceValidation.Validate(
+                serviceProvider, credentials.PasswordSecretReference, "PasswordSecretReference");
+    }
+
+    private static string? ValidateConflictingSecretInputs(GeoservicesCredentialDescriptor credentials)
+    {
+        if (!string.IsNullOrWhiteSpace(credentials.AccessToken) &&
+            !string.IsNullOrWhiteSpace(credentials.AccessTokenSecretReference))
+        {
+            return "Provide either accessToken or accessTokenSecretReference, not both.";
+        }
+
+        if (!string.IsNullOrWhiteSpace(credentials.Password) &&
+            !string.IsNullOrWhiteSpace(credentials.PasswordSecretReference))
+        {
+            return "Provide either password or passwordSecretReference, not both.";
+        }
+
+        return null;
+    }
+
+    private static string? ValidateModeRequirements(
+        GeoservicesCredentialDescriptor credentials,
+        string mode,
+        CredentialValidationPolicy policy)
+    {
         switch (mode)
         {
             case GeoservicesAuthenticationModes.Token:
             case GeoservicesAuthenticationModes.OAuth:
-                if (requireSecretReferences && string.IsNullOrWhiteSpace(credentials.AccessTokenSecretReference))
-                {
-                    return "Token and OAuth GeoServices imports require accessTokenSecretReference.";
-                }
-
-                if (!requireSecretReferences &&
-                    string.IsNullOrWhiteSpace(credentials.AccessToken) &&
-                    string.IsNullOrWhiteSpace(credentials.AccessTokenSecretReference))
-                {
-                    return "Token and OAuth GeoServices discovery requires accessToken or accessTokenSecretReference.";
-                }
-
-                break;
+                return ValidateTokenModeRequirements(credentials, policy);
 
             case GeoservicesAuthenticationModes.Basic:
-                if (string.IsNullOrWhiteSpace(credentials.Username))
-                {
-                    return "Basic GeoServices credentials require username.";
-                }
-
-                if (requireSecretReferences && string.IsNullOrWhiteSpace(credentials.PasswordSecretReference))
-                {
-                    return "Basic GeoServices imports require username and passwordSecretReference.";
-                }
-
-                if (!requireSecretReferences &&
-                    string.IsNullOrWhiteSpace(credentials.Password) &&
-                    string.IsNullOrWhiteSpace(credentials.PasswordSecretReference))
-                {
-                    return "Basic GeoServices discovery requires password or passwordSecretReference.";
-                }
-
-                break;
+            case GeoservicesAuthenticationModes.ArcGisToken:
+                return ValidatePasswordModeRequirements(credentials, mode, policy);
 
             case GeoservicesAuthenticationModes.Anonymous:
                 return "Anonymous GeoServices credentials must not include credential material.";
 
             default:
-                return "GeoServices credential mode must be token, oauth, or basic.";
+                return "GeoServices credential mode must be token, oauth, basic, or arcgis-token.";
+        }
+    }
+
+    private static string? ValidateTokenModeRequirements(
+        GeoservicesCredentialDescriptor credentials,
+        CredentialValidationPolicy policy)
+    {
+        if (policy == CredentialValidationPolicy.QueuedReferencesOnly &&
+            string.IsNullOrWhiteSpace(credentials.AccessTokenSecretReference))
+        {
+            return "Token and OAuth GeoServices imports require accessTokenSecretReference.";
         }
 
-        return RequestSecretReferenceValidation.Validate(
-                serviceProvider, credentials.AccessTokenSecretReference, "AccessTokenSecretReference")
-            ?? RequestSecretReferenceValidation.Validate(
-                serviceProvider, credentials.PasswordSecretReference, "PasswordSecretReference");
+        if (string.IsNullOrWhiteSpace(credentials.AccessToken) &&
+            string.IsNullOrWhiteSpace(credentials.AccessTokenSecretReference))
+        {
+            return policy == CredentialValidationPolicy.Discovery
+                ? "Token and OAuth GeoServices discovery requires accessToken or accessTokenSecretReference."
+                : "Token and OAuth GeoServices imports require accessToken or accessTokenSecretReference.";
+        }
+
+        return null;
+    }
+
+    private static string? ValidatePasswordModeRequirements(
+        GeoservicesCredentialDescriptor credentials,
+        string mode,
+        CredentialValidationPolicy policy)
+    {
+        var label = mode == GeoservicesAuthenticationModes.ArcGisToken ? "ArcGIS token" : "Basic";
+        if (string.IsNullOrWhiteSpace(credentials.Username))
+        {
+            return $"{label} GeoServices credentials require username.";
+        }
+
+        if (policy == CredentialValidationPolicy.QueuedReferencesOnly &&
+            string.IsNullOrWhiteSpace(credentials.PasswordSecretReference))
+        {
+            return $"{label} GeoServices imports require username and passwordSecretReference.";
+        }
+
+        if (string.IsNullOrWhiteSpace(credentials.Password) &&
+            string.IsNullOrWhiteSpace(credentials.PasswordSecretReference))
+        {
+            return policy == CredentialValidationPolicy.Discovery
+                ? $"{label} GeoServices discovery requires password or passwordSecretReference."
+                : $"{label} GeoServices imports require password or passwordSecretReference.";
+        }
+
+        return null;
+    }
+
+    public static GeoservicesCredentialDescriptor? ProtectInlineSecretsForJob(
+        GeoservicesCredentialDescriptor? credentials,
+        GeoservicesSecretScope scope,
+        IServiceProvider serviceProvider)
+    {
+        ArgumentNullException.ThrowIfNull(serviceProvider);
+
+        if (credentials is null || !credentials.HasPlaintextSecret)
+        {
+            return credentials;
+        }
+
+        var store = serviceProvider.GetService<IOperationSecretStore>();
+        if (store is null || !store.IsAvailable)
+        {
+            throw new InvalidOperationException(
+                "Inline GeoServices credentials cannot be queued because the operation secret store is unavailable.");
+        }
+
+        var (accessTokenSecretId, passwordSecretId) = StoreInlineSecrets(store, CreateBinding(scope), credentials);
+        return credentials with
+        {
+            AccessToken = null,
+            Password = null,
+            AccessTokenOperationSecretId = accessTokenSecretId,
+            PasswordOperationSecretId = passwordSecretId,
+            SecretPrincipalId = scope.PrincipalId
+        };
+    }
+
+    private static (string? AccessTokenSecretId, string? PasswordSecretId) StoreInlineSecrets(
+        IOperationSecretStore store,
+        OperationSecretBinding binding,
+        GeoservicesCredentialDescriptor credentials)
+    {
+        string? accessTokenSecretId = null;
+        string? passwordSecretId = null;
+        try
+        {
+            if (!string.IsNullOrWhiteSpace(credentials.AccessToken))
+            {
+                accessTokenSecretId = store
+                    .Store(binding, AccessTokenSecretName, credentials.AccessToken, QueuedCredentialTtl)
+                    .ReferenceId;
+            }
+
+            if (!string.IsNullOrWhiteSpace(credentials.Password))
+            {
+                passwordSecretId = store
+                    .Store(binding, PasswordSecretName, credentials.Password, QueuedCredentialTtl)
+                    .ReferenceId;
+            }
+
+            return (accessTokenSecretId, passwordSecretId);
+        }
+        catch
+        {
+            TryConsumeSecret(store, binding, new OperationSecretReference { ReferenceId = accessTokenSecretId ?? string.Empty, Name = AccessTokenSecretName });
+            TryConsumeSecret(store, binding, new OperationSecretReference { ReferenceId = passwordSecretId ?? string.Empty, Name = PasswordSecretName });
+            throw;
+        }
+    }
+
+    public static void TryScrubQueuedSecrets(
+        GeoservicesCredentialDescriptor? credentials,
+        GeoservicesSecretScope scope,
+        IServiceProvider serviceProvider)
+    {
+        if (credentials is null || !credentials.HasOperationSecretReference)
+        {
+            return;
+        }
+
+        var store = serviceProvider.GetService<IOperationSecretStore>();
+        if (store is null || !store.IsAvailable)
+        {
+            return;
+        }
+
+        var binding = CreateBinding(scope with { PrincipalId = credentials.SecretPrincipalId ?? scope.PrincipalId });
+        if (!string.IsNullOrWhiteSpace(credentials.AccessTokenOperationSecretId))
+        {
+            TryConsumeSecret(store, binding, new OperationSecretReference { ReferenceId = credentials.AccessTokenOperationSecretId, Name = AccessTokenSecretName });
+        }
+
+        if (!string.IsNullOrWhiteSpace(credentials.PasswordOperationSecretId))
+        {
+            TryConsumeSecret(store, binding, new OperationSecretReference { ReferenceId = credentials.PasswordOperationSecretId, Name = PasswordSecretName });
+        }
+    }
+
+    private static bool HasAvailableSecretStore(IServiceProvider serviceProvider)
+        => serviceProvider.GetService<IOperationSecretStore>() is { IsAvailable: true };
+
+    private static OperationSecretBinding CreateBinding(GeoservicesSecretScope scope)
+        => new(scope.JobId, ImportOperationId, scope.PrincipalId, scope.TenantId);
+
+    private static void TryConsumeSecret(
+        IOperationSecretStore store,
+        OperationSecretBinding binding,
+        OperationSecretReference reference)
+    {
+        if (string.IsNullOrWhiteSpace(reference.ReferenceId))
+        {
+            return;
+        }
+
+        try
+        {
+            _ = store.Consume(reference, binding);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            // Best-effort cleanup of a secret whose job was never queued; TTL sweep covers any remainder.
+        }
     }
 
     private static bool IsKnownExplicitMode(string? requestedMode, string normalizedMode)
@@ -131,7 +314,7 @@ internal static class GeoservicesCredentialResolution
 
         var credentials = await ResolveSecretReferencesAsync(
             request.Credentials,
-            serviceProvider,
+            new SecretResolutionContext(serviceProvider, Scope: null),
             cancellationToken).ConfigureAwait(false);
 
         return ReferenceEquals(credentials, request.Credentials)
@@ -146,9 +329,12 @@ internal static class GeoservicesCredentialResolution
     {
         ArgumentNullException.ThrowIfNull(request);
 
+        GeoservicesSecretScope? scope = string.IsNullOrWhiteSpace(request.JobId)
+            ? null
+            : new GeoservicesSecretScope(request.JobId, request.Credentials?.SecretPrincipalId, request.TenantId);
         var credentials = await ResolveSecretReferencesAsync(
             request.Credentials,
-            serviceProvider,
+            new SecretResolutionContext(serviceProvider, scope),
             cancellationToken).ConfigureAwait(false);
 
         return ReferenceEquals(credentials, request.Credentials)
@@ -156,40 +342,25 @@ internal static class GeoservicesCredentialResolution
             : request with { Credentials = credentials };
     }
 
+    private readonly record struct SecretResolutionContext(IServiceProvider Services, GeoservicesSecretScope? Scope);
+
     private static async Task<GeoservicesCredentialDescriptor?> ResolveSecretReferencesAsync(
         GeoservicesCredentialDescriptor? credentials,
-        IServiceProvider serviceProvider,
+        SecretResolutionContext resolution,
         CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(serviceProvider);
+        ArgumentNullException.ThrowIfNull(resolution.Services);
 
         if (credentials == null)
         {
             return null;
         }
 
-        var resolvedToken = credentials.AccessToken;
-        if (!string.IsNullOrWhiteSpace(credentials.AccessTokenSecretReference))
-        {
-            resolvedToken = await ResolveRequiredSecretAsync(
-                serviceProvider,
-                credentials.AccessTokenSecretReference,
-                "ArcGIS access token",
-                cancellationToken).ConfigureAwait(false);
-        }
-
-        var resolvedPassword = credentials.Password;
-        if (!string.IsNullOrWhiteSpace(credentials.PasswordSecretReference))
-        {
-            resolvedPassword = await ResolveRequiredSecretAsync(
-                serviceProvider,
-                credentials.PasswordSecretReference,
-                "ArcGIS Basic password",
-                cancellationToken).ConfigureAwait(false);
-        }
-
+        var resolvedToken = await ResolveAccessTokenAsync(credentials, resolution, cancellationToken).ConfigureAwait(false);
+        var resolvedPassword = await ResolvePasswordAsync(credentials, resolution, cancellationToken).ConfigureAwait(false);
         if (string.Equals(resolvedToken, credentials.AccessToken, StringComparison.Ordinal) &&
-            string.Equals(resolvedPassword, credentials.Password, StringComparison.Ordinal))
+            string.Equals(resolvedPassword, credentials.Password, StringComparison.Ordinal) &&
+            !credentials.HasOperationSecretReference)
         {
             return credentials;
         }
@@ -197,18 +368,91 @@ internal static class GeoservicesCredentialResolution
         return credentials with
         {
             AccessToken = resolvedToken,
-            Password = resolvedPassword
+            Password = resolvedPassword,
+            AccessTokenOperationSecretId = null,
+            PasswordOperationSecretId = null
         };
     }
 
-    private static Task<string> ResolveRequiredSecretAsync(
+    private static Task<string?> ResolveAccessTokenAsync(
+        GeoservicesCredentialDescriptor credentials,
+        SecretResolutionContext resolution,
+        CancellationToken cancellationToken)
+    {
+        if (!string.IsNullOrWhiteSpace(credentials.AccessTokenSecretReference))
+        {
+            return ResolveRequiredSecretAsync(resolution.Services, credentials.AccessTokenSecretReference, "ArcGIS access token", cancellationToken);
+        }
+
+        if (!string.IsNullOrWhiteSpace(credentials.AccessTokenOperationSecretId))
+        {
+            return Task.FromResult<string?>(ConsumeRequiredOperationSecret(
+                resolution,
+                new OperationSecretReference { ReferenceId = credentials.AccessTokenOperationSecretId, Name = AccessTokenSecretName }));
+        }
+
+        return Task.FromResult(credentials.AccessToken);
+    }
+
+    private static Task<string?> ResolvePasswordAsync(
+        GeoservicesCredentialDescriptor credentials,
+        SecretResolutionContext resolution,
+        CancellationToken cancellationToken)
+    {
+        if (!string.IsNullOrWhiteSpace(credentials.PasswordSecretReference))
+        {
+            return ResolveRequiredSecretAsync(resolution.Services, credentials.PasswordSecretReference, "ArcGIS password", cancellationToken);
+        }
+
+        if (!string.IsNullOrWhiteSpace(credentials.PasswordOperationSecretId))
+        {
+            return Task.FromResult<string?>(ConsumeRequiredOperationSecret(
+                resolution,
+                new OperationSecretReference { ReferenceId = credentials.PasswordOperationSecretId, Name = PasswordSecretName }));
+        }
+
+        return Task.FromResult(credentials.Password);
+    }
+
+    private static string ConsumeRequiredOperationSecret(
+        SecretResolutionContext resolution,
+        OperationSecretReference reference)
+    {
+        var secretLabel = $"operation-secret:{reference.Name}";
+        if (resolution.Scope is null || string.IsNullOrWhiteSpace(resolution.Scope.Value.JobId))
+        {
+            throw new SecretNotFoundException(
+                secretLabel,
+                "Queued GeoServices import credentials require a job binding.");
+        }
+
+        var store = resolution.Services.GetService<IOperationSecretStore>();
+        if (store is null || !store.IsAvailable)
+        {
+            throw new SecretNotFoundException(
+                secretLabel,
+                "Queued GeoServices import credentials cannot be read because the operation secret store is unavailable.");
+        }
+
+        var value = store.Consume(reference, CreateBinding(resolution.Scope.Value));
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            throw new SecretNotFoundException(
+                secretLabel,
+                "Queued GeoServices import credentials are no longer available; re-submit the import.");
+        }
+
+        return value;
+    }
+
+    private static async Task<string?> ResolveRequiredSecretAsync(
         IServiceProvider serviceProvider,
         string secretReference,
         string secretDescription,
         CancellationToken cancellationToken)
-        => RequestSecretReferenceValidation.ResolveRequiredAsync(
+        => await RequestSecretReferenceValidation.ResolveRequiredAsync(
             serviceProvider,
             secretReference,
             secretDescription,
-            cancellationToken);
+            cancellationToken).ConfigureAwait(false);
 }

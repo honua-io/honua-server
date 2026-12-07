@@ -9,7 +9,7 @@ namespace Honua.Core.Features.Migration.Services;
 // A coded-value domain past the cap is reported as truncated and not persisted, so later reconciliation does not compare a halved domain.
 public static class GeoServicesFieldDomainParser
 {
-    public const int CodedValueDomainCap = 100;
+    public const int CodedValueDomainCap = 2000;
 
     public const string CodedValueDomainType = "codedValue";
 
@@ -97,10 +97,19 @@ public static class GeoServicesFieldDomainParser
                 continue;
             }
 
-            var entryName = GetString(entry, "name");
-            if (string.IsNullOrWhiteSpace(entryName) || !IsSupportedCode(codeElement))
+            if (!IsSupportedCode(codeElement))
             {
                 continue;
+            }
+
+            var entryName = GetString(entry, "name");
+            if (string.IsNullOrWhiteSpace(entryName))
+            {
+                entryName = CodeAsLabel(codeElement);
+                if (string.IsNullOrWhiteSpace(entryName))
+                {
+                    continue;
+                }
             }
 
             if (entries.Count >= CodedValueDomainCap)
@@ -203,6 +212,16 @@ public static class GeoServicesFieldDomainParser
             or JsonValueKind.Number
             or JsonValueKind.True
             or JsonValueKind.False;
+
+    private static string? CodeAsLabel(JsonElement codeElement)
+        => codeElement.ValueKind switch
+        {
+            JsonValueKind.String => codeElement.GetString(),
+            JsonValueKind.Number => codeElement.GetRawText(),
+            JsonValueKind.True => "true",
+            JsonValueKind.False => "false",
+            _ => null
+        };
 
     private static string? GetString(JsonElement element, string propertyName)
         => element.TryGetProperty(propertyName, out var value) && value.ValueKind == JsonValueKind.String

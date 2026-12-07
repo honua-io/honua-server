@@ -77,7 +77,7 @@ public sealed class LayerPublishSourceMetadataBoundsTests
 
         AssertRejected(
             new Dictionary<string, MetadataV2FieldDomain> { ["status"] = domain }, null, null,
-            "fieldDomains coded-value domains are limited to 100 coded values.");
+            $"fieldDomains coded-value domains are limited to {GeoServicesFieldDomainParser.CodedValueDomainCap} coded values.");
     }
 
     [Trait("Tier", "Fast")]
@@ -108,7 +108,7 @@ public sealed class LayerPublishSourceMetadataBoundsTests
         };
 
         AssertRejected(null, withOversizedOverride, null,
-            "subtypes fieldOverrides coded-value domains are limited to 100 coded values.");
+            $"subtypes fieldOverrides coded-value domains are limited to {GeoServicesFieldDomainParser.CodedValueDomainCap} coded values.");
     }
 
     [Trait("Tier", "Fast")]
