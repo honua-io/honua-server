@@ -158,7 +158,11 @@ public sealed partial class InMemoryStudioPackageStore : IStudioPackageStore
         {
             if (_drafts.TryGetValue(draftId, out var existing))
             {
-                _drafts[draftId] = existing with { BaseVersionId = versionId };
+                _drafts[draftId] = existing with
+                {
+                    BaseVersionId = versionId,
+                    ExpectedCurrentVersionId = versionId,
+                };
             }
         }
 
@@ -280,7 +284,11 @@ public sealed partial class InMemoryStudioPackageStore : IStudioPackageStore
                 UpdatedBy = actorId,
                 UpdatedAt = version.CreatedAt,
             };
-            _drafts[draft.DraftId] = _drafts[draft.DraftId] with { BaseVersionId = version.VersionId };
+            _drafts[draft.DraftId] = _drafts[draft.DraftId] with
+            {
+                BaseVersionId = version.VersionId,
+                ExpectedCurrentVersionId = version.VersionId,
+            };
             return Task.FromResult(version);
         }
     }
@@ -293,17 +301,18 @@ public sealed partial class InMemoryStudioPackageStore : IStudioPackageStore
         }
     }
 
-    // The current version must be the one this draft was opened from or one it saved.
+    // The current version must match the version recorded when the draft was opened, or one it saved.
     private static void EnsureDraftBuildsOnCurrentVersion(
         StudioPackageDraft storedDraft,
         StudioContentItemRecord item,
         List<StudioContentVersion> versions)
     {
+        var expectedCurrentVersionId = storedDraft.ExpectedCurrentVersionId ?? storedDraft.BaseVersionId;
         if (item.CurrentVersionId is { } currentVersionId
-            && currentVersionId != storedDraft.BaseVersionId
+            && currentVersionId != expectedCurrentVersionId
             && versions.FirstOrDefault(existing => existing.VersionId == currentVersionId)?.SourceDraftId != storedDraft.DraftId)
         {
-            throw new StudioVersionBaseConflictException(storedDraft.ItemId, storedDraft.BaseVersionId, currentVersionId);
+            throw new StudioVersionBaseConflictException(storedDraft.ItemId, expectedCurrentVersionId, currentVersionId);
         }
     }
 

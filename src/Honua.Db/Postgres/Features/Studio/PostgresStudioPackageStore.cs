@@ -90,11 +90,11 @@ internal sealed partial class PostgresStudioPackageStore : IStudioPackageStore
             var sql = $"""
                 INSERT INTO {_draftsTable}
                     (draft_id, item_id, package_key, workspace_id, owner_id, tenant_id, family,
-                     envelope, validation, base_version_id, generation,
+                     envelope, validation, base_version_id, expected_current_version_id, generation,
                      created_by, updated_by, created_at, updated_at)
                 VALUES
                     (@draft_id, @item_id, @package_key, @workspace_id, @owner_id, @tenant_id, @family,
-                     @envelope, @validation, @base_version_id, @generation,
+                     @envelope, @validation, @base_version_id, @expected_current_version_id, @generation,
                      @created_by, @updated_by, @created_at, @updated_at)
                 """;
             await using var command = new NpgsqlCommand(sql, connection, transaction);
@@ -108,6 +108,12 @@ internal sealed partial class PostgresStudioPackageStore : IStudioPackageStore
             command.Parameters.Add(new NpgsqlParameter("@envelope", NpgsqlDbType.Jsonb) { Value = envelopeJson });
             command.Parameters.Add(new NpgsqlParameter("@validation", NpgsqlDbType.Jsonb) { Value = validationJson });
             command.Parameters.AddWithValue("@base_version_id", (object?)draft.BaseVersionId ?? DBNull.Value);
+            command.Parameters.Add(new NpgsqlParameter("@expected_current_version_id", NpgsqlDbType.Uuid)
+            {
+                Value = draft.ExpectedCurrentVersionId.HasValue
+                    ? draft.ExpectedCurrentVersionId.Value
+                    : DBNull.Value,
+            });
             command.Parameters.AddWithValue("@generation", draft.Generation);
             command.Parameters.AddWithValue("@created_by", (object?)draft.CreatedBy ?? DBNull.Value);
             command.Parameters.AddWithValue("@updated_by", (object?)draft.UpdatedBy ?? DBNull.Value);
@@ -137,7 +143,7 @@ internal sealed partial class PostgresStudioPackageStore : IStudioPackageStore
         var sql = $"""
             SELECT draft_id, item_id, package_key, workspace_id, owner_id, family,
                    envelope, validation, base_version_id, generation,
-                   created_by, updated_by, created_at, updated_at, tenant_id
+                   created_by, updated_by, created_at, updated_at, tenant_id, expected_current_version_id
             FROM {_draftsTable}
             WHERE draft_id = @draft_id
             """;
@@ -175,7 +181,7 @@ internal sealed partial class PostgresStudioPackageStore : IStudioPackageStore
               AND generation = @generation
             RETURNING draft_id, item_id, package_key, workspace_id, owner_id, family,
                       envelope, validation, base_version_id, generation,
-                      created_by, updated_by, created_at, updated_at, tenant_id
+                      created_by, updated_by, created_at, updated_at, tenant_id, expected_current_version_id
             """;
 
         await using var lease = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
@@ -344,7 +350,7 @@ internal sealed partial class PostgresStudioPackageStore : IStudioPackageStore
 
     public async Task AdvanceDraftBaseVersionAsync(Guid draftId, Guid versionId, CancellationToken cancellationToken = default)
     {
-        var sql = $"UPDATE {_draftsTable} SET base_version_id = @version_id WHERE draft_id = @draft_id";
+        var sql = $"UPDATE {_draftsTable} SET base_version_id = @version_id, expected_current_version_id = @version_id WHERE draft_id = @draft_id";
         await using var lease = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var command = new NpgsqlCommand(sql, lease.Connection);
         command.Parameters.AddWithValue("@draft_id", draftId);
@@ -704,7 +710,7 @@ internal sealed partial class PostgresStudioPackageStore : IStudioPackageStore
         sql.Append("""
             SELECT draft_id, item_id, package_key, workspace_id, owner_id, family,
                    envelope, validation, base_version_id, generation,
-                   created_by, updated_by, created_at, updated_at, tenant_id
+                   created_by, updated_by, created_at, updated_at, tenant_id, expected_current_version_id
             FROM
             """);
         sql.Append(' ').Append(_draftsTable).Append(' ').Append(filter.Sql);
@@ -1655,6 +1661,7 @@ internal sealed partial class PostgresStudioPackageStore : IStudioPackageStore
             CreatedAt = reader.GetFieldValue<DateTimeOffset>(12),
             UpdatedAt = reader.GetFieldValue<DateTimeOffset>(13),
             TenantId = reader.IsDBNull(14) ? null : reader.GetString(14),
+            ExpectedCurrentVersionId = reader.IsDBNull(15) ? null : reader.GetGuid(15),
         };
     }
 

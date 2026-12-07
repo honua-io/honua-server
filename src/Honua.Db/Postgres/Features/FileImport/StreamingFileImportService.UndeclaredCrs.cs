@@ -39,14 +39,17 @@ internal sealed partial class StreamingFileImportService
         public required string[] Warnings { get; init; }
     }
 
-    private sealed record SourceCrsResolution(int? Srid, string[] Warnings, string RefusalMessage);
+    private sealed record SourceCrsResolution(int? Srid, string[] Warnings, string RefusalMessage)
+    {
+        public bool ChecksUndeclaredCrsInPass { get; init; }
+    }
 
     // Formats whose reader or CRS check reads the source more than once.
     private static bool NeedsSeekableSource(SupportedFileFormat format)
         => format is SupportedFileFormat.FlatGeobuf or SupportedFileFormat.GeoJson or SupportedFileFormat.GeoServicesJson
             or SupportedFileFormat.Csv or SupportedFileFormat.Wkt or SupportedFileFormat.Gml;
 
-    private static async Task<SourceCrsResolution> ResolveSourceCrsAsync(SourceCrsInputs inputs, CancellationToken cancellationToken)
+    private static SourceCrsResolution ResolveSourceCrs(SourceCrsInputs inputs)
     {
         if (DescribeSourceSridIgnoredForGeocoding(inputs.Format, inputs.Request) is { } geocodedWarning)
         {
@@ -67,9 +70,15 @@ internal sealed partial class StreamingFileImportService
             return new SourceCrsResolution(null, inputs.Warnings, DescribeMissingSourceCrs(inputs.Format, inputs.Shapefile));
         }
 
-        var undeclared = await DecideUndeclaredCrsAsync(new(inputs.Stream, inputs.Format, inputs.Request.CsvOptions), cancellationToken);
-        string[] warnings = undeclared.Warning is null ? inputs.Warnings : [.. inputs.Warnings, undeclared.Warning];
-        return new SourceCrsResolution(undeclared.Srid, warnings, undeclared.RefusalMessage ?? DescribeMissingSourceCrs(inputs.Format, inputs.Shapefile));
+        if (inputs.Format == SupportedFileFormat.Csv && inputs.Request.CsvOptions?.AddressColumn is not null)
+        {
+            return new SourceCrsResolution(WorldGeodeticSrid, inputs.Warnings, string.Empty);
+        }
+
+        return new SourceCrsResolution(WorldGeodeticSrid, inputs.Warnings, string.Empty)
+        {
+            ChecksUndeclaredCrsInPass = true,
+        };
     }
 
     // A stated sourceSrid wins over the file's declaration, so a plausible wrong pick (a neighbouring State Plane

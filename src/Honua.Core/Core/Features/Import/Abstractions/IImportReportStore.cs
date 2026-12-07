@@ -13,6 +13,8 @@ public interface IImportReportStore
 
     Task CompleteAsync(ImportReport report, CancellationToken cancellationToken);
 
+    Task DeleteAsync(string reportId, CancellationToken cancellationToken) => Task.CompletedTask;
+
     Task<ImportReport?> GetAsync(string reportId, CancellationToken cancellationToken);
 
     Task<IReadOnlyList<ImportReport>> ListForDatasetAsync(ImportReportDatasetQuery query, CancellationToken cancellationToken);

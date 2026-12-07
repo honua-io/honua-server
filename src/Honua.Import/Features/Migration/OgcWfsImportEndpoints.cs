@@ -160,17 +160,32 @@ internal static partial class OgcWfsImportEndpoints
             return;
         }
 
-        if (!result.Success && !result.PartiallySucceeded)
+        if (!result.Success && TryFailureStatusCode(result) is { } failureStatusCode)
         {
             await Results.Json(result, OgcWfsImportJsonContext.Default.OgcWfsImportResult,
-                    statusCode: result.ErrorCode is ImportTableOwnershipException.Code or ImportFailureCodes.TargetHasDependencies
-                        ? StatusCodes.Status409Conflict
-                        : StatusCodes.Status502BadGateway)
+                    statusCode: failureStatusCode)
                 .ExecuteAsync(context).ConfigureAwait(false);
             return;
         }
 
         await Results.Json(result, OgcWfsImportJsonContext.Default.OgcWfsImportResult).ExecuteAsync(context).ConfigureAwait(false);
+    }
+
+    private static int? TryFailureStatusCode(OgcWfsImportResult result)
+    {
+        if (result.ErrorCode is ImportTableOwnershipException.Code or ImportFailureCodes.TargetHasDependencies)
+        {
+            return StatusCodes.Status409Conflict;
+        }
+
+        if (result.PartiallySucceeded)
+        {
+            return null;
+        }
+
+        return result.FeatureTypesSkipped > 0 && result.FeatureTypesImported == 0
+            ? StatusCodes.Status422UnprocessableEntity
+            : StatusCodes.Status502BadGateway;
     }
 
     private static ILogger<OgcWfsImportEndpointsLog> GetLogger(HttpContext context) =>

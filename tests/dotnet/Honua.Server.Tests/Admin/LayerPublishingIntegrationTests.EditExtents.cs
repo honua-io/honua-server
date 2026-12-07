@@ -1,17 +1,26 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Net;
 using System.Text;
 using System.Text.Json;
 using FluentAssertions;
+using Honua.Core.Features.Caching.Abstractions;
+using Honua.Core.Features.Infrastructure.Abstractions;
+using Honua.Core.Features.Infrastructure.Caching;
+using Honua.Infrastructure.Caching;
 using Honua.Infrastructure.Middleware;
+using Honua.Infrastructure.SharedCaching;
 using Honua.Server.Features.Admin;
 using Honua.Server.Features.Admin.Models;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
+using Microsoft.AspNetCore.OutputCaching;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Honua.Server.Tests.Admin;
 
@@ -120,6 +129,117 @@ public sealed partial class LayerPublishingIntegrationTests
         await RunEditedExtentPassAsync();
 
         CatalogResourceExtent().Covers(10, 20).Should().BeTrue("a layer served without a service link still serves its extent");
+    }
+
+    [IntegrationTest]
+    [Protocol(TestProtocols.FeatureServer)]
+    [Operation(Operations.Create)]
+    [Endpoint("POST /api/v1/admin/connections/{id}/layers")]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/applyEdits")]
+    public async Task ApplyEdits_InsideCurrentExtent_RefreshOnceAsyncNeverSendsFullCdnFlush()
+    {
+        await PublishEditableCopyAsync();
+
+        // Establish a wider extent [1,1..10,20] before recording edits inside it.
+        await AddFeatureAsync("""{"attributes":{"name":"Corner","population":1},"geometry":{"x":10,"y":20}}""");
+        await RunEditedExtentPassAsync();
+
+        var recorder = new RecordingCdnInvalidator();
+        var invalidator = CreateRecordingCacheInvalidator(recorder);
+
+        await AddFeatureAsync("""{"attributes":{"name":"Inside","population":2},"geometry":{"x":5,"y":5}}""");
+        await RunEditedExtentPassWithCdnAsync(invalidator);
+        await RunEditedExtentPassWithCdnAsync(invalidator);
+
+        recorder.Submissions.Should().BeEmpty(
+            "an edit inside the current extent does not change the served extent and must not purge the CDN");
+
+        // A widening edit refreshes with targeted paths and never emits /*.
+        await AddFeatureAsync("""{"attributes":{"name":"Outside","population":3},"geometry":{"x":25,"y":30}}""");
+        await RunEditedExtentPassWithCdnAsync(invalidator);
+        await RunEditedExtentPassWithCdnAsync(invalidator);
+
+        recorder.Submissions.Should().ContainSingle(
+            "a widening edit emits one targeted purge and subsequent idle passes emit none");
+        recorder.Submissions[0].Should().NotContain("/*",
+            "edited-layer extent refresh must never emit an administrative full CDN flush");
+        recorder.Submissions[0].Should().Contain($"/tiles/{_layerId}/*",
+            "the targeted purge must cover the widened layer");
+    }
+
+    private OutputCacheInvalidationService CreateRecordingCacheInvalidator(RecordingCdnInvalidator recorder)
+    {
+        var cdn = new CdnInvalidationService(recorder, NullLogger<CdnInvalidationService>.Instance);
+        return new OutputCacheInvalidationService(
+            _fixture.Services.GetService<IOutputCacheStore>(),
+            _fixture.Services.GetService<IResponseCache>(),
+            _fixture.Services.GetService<ICacheService>(),
+            _fixture.Services.GetRequiredService<IServiceScopeFactory>(),
+            _fixture.Services.GetService<ICacheRefreshCoordinator>(),
+            NullLogger<OutputCacheInvalidationService>.Instance,
+            cdn);
+    }
+
+    private async Task RunEditedExtentPassWithCdnAsync(OutputCacheInvalidationService invalidator)
+    {
+        _ = new SchemaContext { CurrentSchema = _fixture.CurrentSchema };
+        var scopeFactory = new OverridingScopeFactory(
+            _fixture.Services.GetRequiredService<IServiceScopeFactory>(),
+            invalidator);
+        using var pass = new EditedLayerExtentRefreshService(
+            scopeFactory,
+            _fixture.Services.GetRequiredService<ILogger<EditedLayerExtentRefreshService>>());
+        await pass.RefreshOnceAsync(CancellationToken.None);
+    }
+
+    private sealed class RecordingCdnInvalidator : ICdnInvalidator
+    {
+        private readonly ConcurrentQueue<string[]> _submissions = new();
+
+        public IReadOnlyList<string[]> Submissions => [.. _submissions];
+
+        public Task<CdnInvalidationResult> InvalidateAsync(
+            IReadOnlyCollection<string> paths,
+            CancellationToken cancellationToken = default)
+        {
+            _submissions.Enqueue([.. paths]);
+            return Task.FromResult(new CdnInvalidationResult(CdnInvalidationOutcome.Submitted, "inv-test"));
+        }
+    }
+
+    private sealed class OverridingScopeFactory(
+        IServiceScopeFactory inner,
+        OutputCacheInvalidationService invalidator) : IServiceScopeFactory
+    {
+        public IServiceScope CreateScope() => new OverridingScope(inner.CreateScope(), invalidator);
+
+        private sealed class OverridingScope(
+            IServiceScope inner,
+            OutputCacheInvalidationService invalidator) : IServiceScope, IAsyncDisposable
+        {
+            public IServiceProvider ServiceProvider { get; } = new OverridingProvider(inner.ServiceProvider, invalidator);
+
+            public void Dispose() => inner.Dispose();
+
+            public ValueTask DisposeAsync()
+            {
+                if (inner is IAsyncDisposable asyncDisposable)
+                {
+                    return asyncDisposable.DisposeAsync();
+                }
+
+                inner.Dispose();
+                return ValueTask.CompletedTask;
+            }
+        }
+
+        private sealed class OverridingProvider(
+            IServiceProvider inner,
+            OutputCacheInvalidationService invalidator) : IServiceProvider
+        {
+            public object? GetService(Type serviceType)
+                => serviceType == typeof(OutputCacheInvalidationService) ? invalidator : inner.GetService(serviceType);
+        }
     }
 
     private ServedExtent CatalogResourceExtent()

@@ -9,6 +9,7 @@ using FluentAssertions;
 using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Migration.Abstractions;
+using Honua.Server.Tests.Infrastructure;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
@@ -20,16 +21,18 @@ namespace Honua.Server.Tests.Import;
 
 // A package above the in-request import size is accepted as a durable job: the request answers 202
 // while the import is still running, and the job completes and serves the package afterwards.
-[Collection("Database")]
+[Collection(WebAppFixtureJobSubstrateExtensions.JobSubstrateCollection)]
 [Protocol(TestProtocols.Admin)]
 [Operation(Operations.Import)]
 public sealed class TileCachePackageImportJobTests : IAsyncLifetime
 {
+    private readonly DatabaseFixtureAdapter _database;
     private readonly TaskCompletionSource _importMayFinish = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly WebAppFixture _fixture;
 
-    public TileCachePackageImportJobTests()
+    public TileCachePackageImportJobTests(DatabaseFixtureAdapter database)
     {
+        _database = database;
         _fixture = new WebAppFixture().WithProductionJobSubstrate()
             .ConfigureServices(services =>
             {
@@ -39,9 +42,17 @@ public sealed class TileCachePackageImportJobTests : IAsyncLifetime
             });
     }
 
-    public Task InitializeAsync() => _fixture.InitializeAsync();
+    public async Task InitializeAsync()
+    {
+        await _database.DataSource.ClearJobSubstrateAsync();
+        await _fixture.InitializeAsync();
+    }
 
-    public Task DisposeAsync() => _fixture.DisposeAsync();
+    public async Task DisposeAsync()
+    {
+        await _fixture.DisposeAsync();
+        await _database.DataSource.ClearJobSubstrateAsync();
+    }
 
     [IntegrationTest]
     [Endpoint("POST /api/v1/admin/import/tile-package")]

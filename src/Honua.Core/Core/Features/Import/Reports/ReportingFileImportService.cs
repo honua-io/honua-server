@@ -78,8 +78,22 @@ internal sealed partial class ReportingFileImportService(
             throw;
         }
 
-        await FinishAsync(request, recorder, Completed(report, result)).ConfigureAwait(false);
-        return result with { ReportUrl = ImportReportRoutes.Report(report.ReportId) };
+        return await FinalizeResultAsync(request, (report, recorder), result).ConfigureAwait(false);
+    }
+
+    private async Task<ImportResult> FinalizeResultAsync(
+        ImportRequest request,
+        (ImportReport Report, ImportReportRecorder Recorder) tracking,
+        ImportResult result)
+    {
+        if (!result.Success && string.Equals(result.ErrorCode, ImportValidationErrorCodes.TargetExists, StringComparison.Ordinal))
+        {
+            await TryDeleteAsync(tracking.Report.ReportId).ConfigureAwait(false);
+            return result;
+        }
+
+        await FinishAsync(request, tracking.Recorder, Completed(tracking.Report, result)).ConfigureAwait(false);
+        return result with { ReportId = tracking.Report.ReportId, ReportUrl = ImportReportRoutes.Report(tracking.Report.ReportId) };
     }
 
     private ImportReport Start(ImportRequest request) => new()
@@ -120,6 +134,18 @@ internal sealed partial class ReportingFileImportService(
         {
             Log.ReportUnavailable(logger, exception, report.ReportId);
             return false;
+        }
+    }
+
+    private async Task TryDeleteAsync(string reportId)
+    {
+        try
+        {
+            await stores.Reports.DeleteAsync(reportId, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            Log.ReportUnavailable(logger, exception, reportId);
         }
     }
 

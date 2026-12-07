@@ -19,6 +19,25 @@ public sealed class CdnInvalidationTests
     private readonly ManualTimeProvider _time = new();
 
     [UnitTest]
+    public async Task InvalidateEditedServiceCatalogAsync_RepeatedExtentRefreshes_CoalesceTargetedPurgesWithoutFullFlush()
+    {
+        var exports = new CountingExportAccessListener();
+        var invalidation = Invalidation(exports);
+
+        await invalidation.InvalidateEditedServiceCatalogAsync("Parcels", [3], CancellationToken.None);
+        await invalidation.InvalidateEditedServiceCatalogAsync("Parcels", [3], CancellationToken.None);
+
+        _cloudFront.Accepted.Should().ContainSingle().Which.Should().BeEquivalentTo(
+            "/tiles/3/*", "/ogc/*", "/stac/*", "/rest/services/Parcels/*", "/rest/services/parcels/*");
+        _cloudFront.Accepted.Should().NotContain(batch => batch.Contains("/*"));
+        exports.Calls.Should().Be(0);
+
+        _time.Advance(CdnInvalidationService.CoalescingWindow);
+        await _cloudFront.AcceptedCountReaches(2);
+        _cloudFront.Accepted[1].Should().NotContain("/*");
+    }
+
+    [UnitTest]
     public async Task InvalidateEditedLayerAsync_OneEdit_SubmitsAFewWildcardPathsForThatLayer()
     {
         await Invalidation().InvalidateEditedLayerAsync("Parcels", 3, CancellationToken.None);

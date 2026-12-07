@@ -246,6 +246,9 @@ public sealed record StudioPackageDraft
     [JsonPropertyName("baseVersionId")]
     public Guid? BaseVersionId { get; init; }
 
+    [JsonIgnore]
+    public Guid? ExpectedCurrentVersionId { get; init; }
+
     [JsonPropertyName("generation")]
     public long Generation { get; init; }
 
