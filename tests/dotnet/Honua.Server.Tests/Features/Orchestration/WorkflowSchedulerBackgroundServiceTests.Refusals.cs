@@ -4,13 +4,14 @@
 using Honua.Core.Features.Alerts.Abstractions;
 using Honua.Core.Features.Orchestration.Domain;
 using Honua.Server.Features.Orchestration;
+using Honua.TestKit.Attributes;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Honua.Server.Tests.Features.Orchestration;
 
 public sealed partial class WorkflowSchedulerBackgroundServiceTests
 {
-    [Fact]
+    [UnitTest]
     public async Task TickAsync_RefusedFiring_RecordsAFailedRunAndRaisesAnOpsNotice()
     {
         var start = new DateTimeOffset(2026, 4, 16, 12, 0, 0, TimeSpan.Zero);
@@ -36,7 +37,7 @@ public sealed partial class WorkflowSchedulerBackgroundServiceTests
         Assert.Contains(definition.Name, notice.Title, StringComparison.Ordinal);
     }
 
-    [Fact]
+    [UnitTest]
     public async Task TickAsync_FiringThatKeepsFailing_IsRetriedThenRecordedAsFailed()
     {
         var start = new DateTimeOffset(2026, 4, 16, 12, 0, 0, TimeSpan.Zero);
@@ -67,7 +68,7 @@ public sealed partial class WorkflowSchedulerBackgroundServiceTests
         Assert.Single(harness.RunStore.Snapshot);
     }
 
-    [Fact]
+    [UnitTest]
     public async Task TickAsync_RefusalThatCannotBeStored_KeepsTheOccurrenceForTheNextTick()
     {
         var start = new DateTimeOffset(2026, 4, 16, 12, 0, 0, TimeSpan.Zero);
