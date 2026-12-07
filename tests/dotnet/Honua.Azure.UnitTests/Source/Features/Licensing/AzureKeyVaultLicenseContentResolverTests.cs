@@ -200,7 +200,7 @@ public sealed class AzureKeyVaultLicenseContentResolverTests
             [resolver]);
 
         var error = await Assert.ThrowsAsync<InvalidOperationException>(() => service.StartAsync(CancellationToken.None));
-        Assert.Contains("Honua Pro startup refused: license missing.", error.Message);
+        Assert.Contains("Honua Pro startup refused: the license secret could not be read", error.Message);
 
         var snapshot = service.GetSnapshot();
         snapshot.Edition.Should().Be(HonuaEdition.Pro);
