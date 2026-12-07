@@ -220,7 +220,7 @@ public sealed partial class FormPackageValidator
         if (!string.IsNullOrWhiteSpace(field.SectionId) && repeatableSectionIds.Contains(field.SectionId))
         {
             var rowIds = ResolveRepeatRowIds(request, field.SectionId);
-            if (rowIds is { Length: > 0 })
+            if (rowIds is not null)
             {
                 var missingRow = rowIds.Any(rowId => !request.Attachments.Any(attachment =>
                     string.Equals(attachment.FieldId, fieldId, StringComparison.OrdinalIgnoreCase) &&
@@ -230,8 +230,9 @@ public sealed partial class FormPackageValidator
                 {
                     AddError(issues, "requiredAttachmentMissing", $"Required attachment field '{fieldId}' is missing for one or more repeat rows.", fieldId);
                 }
+
+                return;
             }
-            return;
         }
 
         if (!request.Attachments.Any(attachment => string.Equals(attachment.FieldId, fieldId, StringComparison.OrdinalIgnoreCase)))

@@ -909,39 +909,18 @@ internal sealed partial class FormSubmissionService
                 continue;
             }
 
-            try
-            {
-                var computedSha256 = await ComputeSha256Async(file, cancellationToken).ConfigureAwait(false);
-                await using var stream = file.OpenReadStream();
-                var attachment = await _attachmentStore.UploadAsync(
-                    storageLayerId,
-                    targetFeatureId.Value,
-                    FileUploadSecurity.SanitizeFileName(GetEffectiveFileName(descriptor, file)),
-                    GetEffectiveContentType(descriptor, file),
-                    stream,
-                    BuildAttachmentKeywords(descriptor),
-                    cancellationToken).ConfigureAwait(false);
-
-                outcomes.Add(await RecordOutcomeAsync(
-                    new() { HttpContext = context, SubmissionId = submissionId, PackageVersion = packageVersion, Descriptor = descriptor },
-                    CreateOutcome(descriptor, new() { Status = "accepted", AttachmentId = attachment.Id, ComputedSha256 = computedSha256 }),
-                    cancellationToken).ConfigureAwait(false));
-            }
-            catch (OperationCanceledException)
-            {
-                throw;
-            }
-            // Intentional catch-all: this is a per-attachment loop where one
-            // attachment's upload failure must not abort the rest of the batch;
-            // the failure is recorded as a "failed" outcome for this item instead.
-            catch (Exception ex) when (ex is not OutOfMemoryException)
-            {
-                FormSubmissionLog.AttachmentUploadFailed(_logger, ex, packageVersion.FormId, packageVersion.Version, submissionId, descriptor.FieldId ?? string.Empty);
-                outcomes.Add(await RecordOutcomeAsync(
-                    new() { HttpContext = context, SubmissionId = submissionId, PackageVersion = packageVersion, Descriptor = descriptor },
-                    CreateOutcome(descriptor, new() { Status = "failed", Reason = "Attachment could not be persisted." }),
-                    cancellationToken).ConfigureAwait(false));
-            }
+            var outcome = await UploadAttachmentPartAsync(
+                new()
+                {
+                    HttpContext = context,
+                    SubmissionId = submissionId,
+                    PackageVersion = packageVersion,
+                    StorageLayerId = storageLayerId,
+                    TargetFeatureId = targetFeatureId.Value
+                },
+                (descriptor, file),
+                cancellationToken).ConfigureAwait(false);
+            outcomes.Add(outcome);
         }
 
         return outcomes.ToArray();

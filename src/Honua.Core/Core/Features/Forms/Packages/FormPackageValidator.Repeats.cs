@@ -144,12 +144,7 @@ public sealed partial class FormPackageValidator
 
         if (hasRepeatField != hasRepeatRow)
         {
-            AddError(
-                issues,
-                "attachmentRepeatIdentityIncomplete",
-                "Attachment repeatFieldId and repeatRowId must either both be provided or both be omitted.",
-                attachment.FieldId,
-                "attachments");
+            AddError(issues, "attachmentRepeatIdentityIncomplete", "Attachment repeatFieldId and repeatRowId must either both be provided or both be omitted.", attachment.FieldId, "attachments");
             return;
         }
 
@@ -158,12 +153,7 @@ public sealed partial class FormPackageValidator
             string.Equals(candidate.SectionId, attachment.RepeatFieldId, StringComparison.OrdinalIgnoreCase));
         if (section is null)
         {
-            AddError(
-                issues,
-                "attachmentRepeatSectionNotFound",
-                $"Attachment repeat section '{attachment.RepeatFieldId}' is not a repeatable section in this package.",
-                attachment.FieldId,
-                "attachments");
+            AddError(issues, "attachmentRepeatSectionNotFound", $"Attachment repeat section '{attachment.RepeatFieldId}' is not a repeatable section in this package.", attachment.FieldId, "attachments");
             return;
         }
 

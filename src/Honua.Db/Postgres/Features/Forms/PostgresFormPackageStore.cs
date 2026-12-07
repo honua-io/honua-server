@@ -540,21 +540,7 @@ internal sealed partial class PostgresFormPackageStore : IFormPackageStore
 
         await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var command = new NpgsqlCommand(sql, connection);
-        command.Parameters.AddWithValue("submission_id", NpgsqlDbType.Uuid, submissionId);
-        command.Parameters.AddWithValue("field_id", NpgsqlDbType.Text, (object?)descriptor.FieldId ?? DBNull.Value);
-        command.Parameters.AddWithValue("repeat_field_id", NpgsqlDbType.Text, (object?)(outcome.RepeatFieldId ?? descriptor.RepeatFieldId) ?? DBNull.Value);
-        command.Parameters.AddWithValue("repeat_row_id", NpgsqlDbType.Text, (object?)(outcome.RepeatRowId ?? descriptor.RepeatRowId) ?? DBNull.Value);
-        command.Parameters.AddWithValue("client_attachment_id", NpgsqlDbType.Text, (object?)descriptor.ClientAttachmentId ?? DBNull.Value);
-        command.Parameters.AddWithValue("filename", NpgsqlDbType.Text, (object?)descriptor.Filename ?? DBNull.Value);
-        command.Parameters.AddWithValue("content_type", NpgsqlDbType.Text, (object?)descriptor.ContentType ?? DBNull.Value);
-        command.Parameters.AddWithValue("size_bytes", NpgsqlDbType.Bigint, (object?)descriptor.SizeBytes ?? DBNull.Value);
-        command.Parameters.AddWithValue("sha256", NpgsqlDbType.Text, (object?)(outcome.Sha256 ?? descriptor.Sha256) ?? DBNull.Value);
-        command.Parameters.AddWithValue("part_name", NpgsqlDbType.Text, (object?)descriptor.PartName ?? DBNull.Value);
-        command.Parameters.AddWithValue("attachment_id", NpgsqlDbType.Bigint, (object?)outcome.AttachmentId ?? DBNull.Value);
-        command.Parameters.AddWithValue("privacy_policy", NpgsqlDbType.Jsonb, JsonSerializer.Serialize(packageVersion.Package.PrivacyPolicy, FormPackageJsonContext.Default.FormPrivacyPolicy));
-        command.Parameters.AddWithValue("status", NpgsqlDbType.Text, outcome.Status);
-        command.Parameters.AddWithValue("failure_reason", NpgsqlDbType.Text, (object?)outcome.Reason ?? DBNull.Value);
-
+        BindAttachmentOutcomeParameters(command, (submissionId, descriptor, outcome, packageVersion));
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 

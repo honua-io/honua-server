@@ -120,6 +120,63 @@ public sealed partial class FormPackageValidatorTests
         };
     }
 
+    [Fact]
+    public async Task ValidateSubmission_RequiredRepeatAttachmentWithoutRepeatRowIds_RejectsWhenMissing()
+    {
+        var packageVersion = CreateRequiredRepeatAttachmentPackageVersion(minInstances: 1);
+        var validator = CreateValidator(targetResource: CreateResourceWithDefectsColumn());
+        var request = new FormSubmissionRequest
+        {
+            Operation = FormSubmissionOperations.Create,
+            Values = new Dictionary<string, JsonElement>(StringComparer.Ordinal) { ["name"] = Json("\"Legacy Hydrant\"") },
+            Geometry = Json("""{"x":-122.4,"y":37.7,"spatialReference":{"wkid":4326}}"""),
+            Attachments = []
+        };
+
+        var result = await validator.ValidateSubmissionAsync(packageVersion, request, CancellationToken.None);
+
+        result.IsValid.Should().BeFalse();
+        result.Issues.Should().Contain(issue => issue.Code == "requiredAttachmentMissing" && issue.FieldId == "defect_photo");
+    }
+
+    [Fact]
+    public async Task ValidateSubmission_RequiredRepeatAttachmentWithZeroRepeatRows_AllowsZeroAttachments()
+    {
+        var packageVersion = CreateRequiredRepeatAttachmentPackageVersion(minInstances: 0);
+        var validator = CreateValidator(targetResource: CreateResourceWithDefectsColumn());
+        var request = CreateRepeatAttachmentRequest([], []);
+
+        var result = await validator.ValidateSubmissionAsync(packageVersion, request, CancellationToken.None);
+
+        result.IsValid.Should().BeTrue(string.Join("; ", result.Issues.Select(i => $"{i.Code}:{i.Message}")));
+    }
+
+    private static FormPackageVersion CreateRequiredRepeatAttachmentPackageVersion(int minInstances)
+        => new()
+        {
+            FormId = "repeat-evidence-form",
+            Version = 1,
+            Status = FormPackageStatus.Published,
+            Package = new FormPackageDocument
+            {
+                FormId = "repeat-evidence-form",
+                Title = "Repeat Evidence",
+                Target = new FormTargetDefinition { ServiceId = "test", LayerId = 0 },
+                Sections =
+                [
+                    new FormSectionDefinition { SectionId = "main", Label = "Main", FieldIds = ["name"] },
+                    new FormSectionDefinition { SectionId = "defects", Label = "Defects", Repeatable = true, MinInstances = minInstances, MaxInstances = 5, FieldIds = ["defect_photo"] }
+                ],
+                Fields =
+                [
+                    new FormFieldDefinition { FieldId = "name", Label = "Name", Type = "text", TargetField = "name", Required = true, SectionId = "main" },
+                    new FormFieldDefinition { FieldId = "defect_photo", Label = "Defect Photo", Type = "attachment", Required = true, SectionId = "defects" }
+                ],
+                SubmitPolicy = CreateRepeatSubmitPolicy(),
+                AttachmentPolicy = CreateRepeatAttachmentPolicy(maxCountPerField: 1)
+            }
+        };
+
     private static FormSubmissionRequest CreateRepeatAttachmentRequest(
         string[] rowIds,
         FormSubmissionAttachmentDescriptor[] attachments)
