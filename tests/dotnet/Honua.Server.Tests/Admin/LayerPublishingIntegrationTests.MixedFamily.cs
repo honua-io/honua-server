@@ -100,6 +100,123 @@ public sealed partial class LayerPublishingIntegrationTests
         }
     }
 
+    [IntegrationTest]
+    [Operation(Operations.Create)]
+    [Operation(Operations.GetMetadata)]
+    [Operation(Operations.Query)]
+    [Endpoint("POST /api/v1/admin/connections/{id}/layers")]
+    [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}")]
+    [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
+    public async Task PublishGenericGeometryColumn_OnlyPolygonsWithoutGeometryType_PublishesAsEsriPolygon()
+    {
+        var table = $"generic_poly_{Guid.NewGuid():N}";
+        try
+        {
+            await _fixture.Postgres.ExecuteDdlUnderLockAsync($"""
+                CREATE TABLE public.{table} (
+                    id integer PRIMARY KEY,
+                    name text NOT NULL,
+                    geom geometry(Geometry, 4326));
+                INSERT INTO public.{table} (id, name, geom) VALUES
+                    (1, 'parcel-a', ST_GeomFromText('POLYGON((0 0, 1 0, 1 1, 0 1, 0 0))', 4326)),
+                    (2, 'parcel-b', ST_GeomFromText('POLYGON((2 2, 3 2, 3 3, 2 3, 2 2))', 4326));
+                """);
+
+            var request = new PublishLayerRequest
+            {
+                Schema = "public",
+                Table = table,
+                LayerName = "Generic Polygons",
+                ServiceName = _serviceName,
+                GeometryColumn = "geom",
+                GeometryType = null,
+                Srid = 4326,
+                PrimaryKey = "id",
+                Fields = _idNameFields,
+                Enabled = true
+            };
+
+            var published = await PublishLayerAsync(request);
+            TrackPublishedLayer(published);
+            published.GeometryType.Should().Be("Polygon");
+
+            using var featureMetadata = await GetGeometryJsonAsync($"/rest/services/{_serviceName}/FeatureServer/{_layerIndex}?f=json");
+            featureMetadata.RootElement.GetProperty("geometryType").GetString().Should().Be("esriGeometryPolygon");
+
+            using var items = JsonDocument.Parse(await ReadOgcItemsAsync("limit=10"));
+            var features = items.RootElement.GetProperty("features").EnumerateArray().ToList();
+            features.Should().HaveCount(2);
+            features.Select(f => f.GetProperty("geometry").GetProperty("type").GetString())
+                .Should().OnlyContain(t => t == "Polygon");
+        }
+        finally
+        {
+            await _fixture.Postgres.ExecuteDdlUnderLockAsync($"""
+                DROP VIEW IF EXISTS public.{table}__honua_pg;
+                DROP TABLE IF EXISTS public.{table};
+                """);
+        }
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Create)]
+    [Endpoint("POST /api/v1/admin/connections/{id}/layers")]
+    public async Task PublishGenericGeometryColumn_MixedOrNullOnlyWithoutGeometryType_RefusesAndNamesGeometryType()
+    {
+        var mixedTable = $"generic_mixed_{Guid.NewGuid():N}";
+        var nullOnlyTable = $"generic_nulls_{Guid.NewGuid():N}";
+        try
+        {
+            await _fixture.Postgres.ExecuteDdlUnderLockAsync($"""
+                CREATE TABLE public.{mixedTable} (
+                    id integer PRIMARY KEY,
+                    name text NOT NULL,
+                    geom geometry(Geometry, 4326));
+                INSERT INTO public.{mixedTable} (id, name, geom) VALUES
+                    (1, 'point', ST_SetSRID(ST_Point(1, 2), 4326)),
+                    (2, 'poly', ST_GeomFromText('POLYGON((0 0, 1 0, 1 1, 0 1, 0 0))', 4326));
+
+                CREATE TABLE public.{nullOnlyTable} (
+                    id integer PRIMARY KEY,
+                    name text NOT NULL,
+                    geom geometry(Geometry, 4326));
+                INSERT INTO public.{nullOnlyTable} (id, name, geom) VALUES (1, 'empty', NULL);
+                """);
+
+            var mixedRequest = new PublishLayerRequest
+            {
+                Schema = "public",
+                Table = mixedTable,
+                LayerName = "Generic Mixed",
+                ServiceName = _serviceName,
+                GeometryColumn = "geom",
+                GeometryType = null,
+                Srid = 4326,
+                PrimaryKey = "id",
+                Fields = _idNameFields,
+                Enabled = true
+            };
+            var mixedResponse = await PostPublishLayerAsync(mixedRequest);
+            mixedResponse.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+            mixedResponse.Payload.Should().Contain("mixed-geometry").And.Contain("geometryType");
+
+            var nullOnlyResponse = await PostPublishLayerAsync(mixedRequest with
+            {
+                Table = nullOnlyTable,
+                LayerName = "Generic Null Only"
+            });
+            nullOnlyResponse.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+            nullOnlyResponse.Payload.Should().Contain("geometryType");
+        }
+        finally
+        {
+            await _fixture.Postgres.ExecuteDdlUnderLockAsync($"""
+                DROP TABLE IF EXISTS public.{mixedTable};
+                DROP TABLE IF EXISTS public.{nullOnlyTable};
+                """);
+        }
+    }
+
     private PublishLayerRequest MixedFamilyRequest(string table, string family) => new()
     {
         Schema = "public",

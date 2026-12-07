@@ -34,15 +34,18 @@ internal sealed partial class PostgreSqlLayerPublishingService
                     command.Parameters.AddWithValue("sampleRows", _validationSampleRows);
                     await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
                     _ = await reader.ReadAsync(cancellationToken).ConfigureAwait(false);
+                    var featureCount = reader.GetInt64(0);
+                    var nullCount = reader.GetInt64(1);
                     return (GeometryHealth?)new GeometryHealth(
-                        reader.GetInt64(0),
-                        reader.GetInt64(1),
+                        featureCount,
+                        nullCount,
                         reader.GetInt64(2),
                         reader.IsDBNull(3) ? 0 : reader.GetInt32(3),
                         reader.IsDBNull(4) ? null : reader.GetInt32(4),
                         reader.IsDBNull(5) ? null : reader.GetInt32(5))
                     {
-                        FamilyRowCounts = reader.GetFieldValue<long[]>(6)
+                        FamilyRowCounts = reader.GetFieldValue<long[]>(6),
+                        SampledNonNullRows = Math.Max(0L, featureCount - nullCount)
                     };
                 },
                 cancellationToken)
@@ -115,7 +118,12 @@ internal sealed partial class PostgreSqlLayerPublishingService
         }
 
         var request = inspection.Request;
-        var family = request.ManagedStore ? null : MixedGeometryFamily(request.GeometryType);
+        var requestedFamily = MixedGeometryFamily(request.GeometryType);
+        var family = request.ManagedStore
+            ? null
+            : requestedFamily ?? (IsGenericGeometryColumn(inspection.TableInfo.GeometryType)
+                ? health?.SingleSampledFamily()
+                : null);
         AddGeometryHealthChecks(health, inspection.Checks, request.AllowEmptyTable);
         await AddInvalidGeometryCheckAsync(inspection, health, cancellationToken).ConfigureAwait(false);
         SelectGeometryFamily(health, inspection.Checks, family);
@@ -128,7 +136,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
     private void AddUnsampledFamilyFilter(SourceRowInspection inspection, long? sampledRows, string? family)
     {
         var sampleTruncated = sampledRows is { } rows && rows >= _validationSampleRows;
-        var genericColumn = string.Equals(inspection.TableInfo.GeometryType, "GEOMETRY", StringComparison.OrdinalIgnoreCase);
+        var genericColumn = IsGenericGeometryColumn(inspection.TableInfo.GeometryType);
         var singleTypeIndex = inspection.Checks.FindIndex(
             check => check.Code == "mixed-geometry" && check.Severity == SeverityPass);
         if (family is null || !sampleTruncated || !genericColumn || singleTypeIndex < 0)

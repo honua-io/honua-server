@@ -376,9 +376,14 @@ internal sealed partial class PostgreSqlLayerPublishingService(
                 "An attribute-only table cannot declare geometry type or dimensions.");
         }
 
-        var geometryTypeRaw = string.IsNullOrWhiteSpace(request.GeometryType)
+        var requestedOrInferredGeometryType = !string.IsNullOrWhiteSpace(request.GeometryType)
+            ? request.GeometryType
+            : IsGenericGeometryColumn(tableInfo.GeometryType)
+                ? validation.GeometryType
+                : null;
+        var geometryTypeRaw = string.IsNullOrWhiteSpace(requestedOrInferredGeometryType)
             ? tableInfo.GeometryType
-            : request.GeometryType;
+            : requestedOrInferredGeometryType;
 
         if (!string.IsNullOrWhiteSpace(geometryColumn) && string.IsNullOrWhiteSpace(geometryTypeRaw))
         {
@@ -526,8 +531,8 @@ internal sealed partial class PostgreSqlLayerPublishingService(
                         .ConfigureAwait(false);
                 }
 
-                // One type from a mixed table publishes through its own view, so each type is its own layer.
-                if (!isManagedStore && GeometryFamilyViewFor(validation, request.GeometryType) is { } familyView)
+                // One type from a mixed or generic table publishes through its own view, so each type is its own layer.
+                if (!isManagedStore && GeometryFamilyViewFor(validation, requestedOrInferredGeometryType) is { } familyView)
                 {
                     (effectiveTable, effectiveGeometryType) = await PrepareGeometryFamilyViewAsync(transaction, familyView, cancellationToken)
                         .ConfigureAwait(false);
@@ -930,6 +935,7 @@ internal sealed partial class PostgreSqlLayerPublishingService(
             geometryColumn!.Equals(tableInfo.GeometryColumn, StringComparison.OrdinalIgnoreCase))
         {
             geometryHealth = await InspectSpatialRowsAsync(inspection, cancellationToken).ConfigureAwait(false);
+            geometryType = ResolveGenericGeometryTypeForValidation(inspection, geometryHealth, geometryType);
         }
         else if (string.IsNullOrWhiteSpace(geometryColumn))
         {
@@ -942,9 +948,9 @@ internal sealed partial class PostgreSqlLayerPublishingService(
         // layer over the same table is not a conflict.
         if (!request.ManagedStore)
         {
-            // A layer published from one geometry type of a mixed table is keyed by its view.
+            // A layer published from one geometry type of a mixed or generic table is keyed by its view.
             var publishedFamily = checks.Any(check => check.Code == "mixed-geometry" && check.Severity == SeverityWarning)
-                ? MixedGeometryFamily(request.GeometryType)
+                ? MixedGeometryFamily(request.GeometryType) ?? MixedGeometryFamily(geometryType)
                 : null;
             var layerTable = publishedFamily is null ? table : GeometryFamilyViews.ViewName(table, publishedFamily);
             await AddExistingLayerCheckAsync(connection, schema, layerTable, checks, cancellationToken)
@@ -1233,6 +1239,8 @@ internal sealed partial class PostgreSqlLayerPublishingService(
         // Point, LineString and Polygon row counts, single and multi parts together.
         public long[] FamilyRowCounts { get; init; } = [0L, 0L, 0L];
 
+        public long SampledNonNullRows { get; init; }
+
         public long RowsOfFamily(string family) => family switch
         {
             "Point" => FamilyRowCounts[0],
@@ -1240,6 +1248,31 @@ internal sealed partial class PostgreSqlLayerPublishingService(
             "Polygon" => FamilyRowCounts[2],
             _ => 0
         };
+
+        public string? SingleSampledFamily()
+        {
+            if (SampledNonNullRows <= 0 || FamilyRowCounts.Length < 3)
+            {
+                return null;
+            }
+
+            var familyTotal = FamilyRowCounts[0] + FamilyRowCounts[1] + FamilyRowCounts[2];
+            if (familyTotal != SampledNonNullRows)
+            {
+                return null;
+            }
+
+            var hasPoint = FamilyRowCounts[0] > 0;
+            var hasLine = FamilyRowCounts[1] > 0;
+            var hasPolygon = FamilyRowCounts[2] > 0;
+            return (hasPoint, hasLine, hasPolygon) switch
+            {
+                (true, false, false) => "Point",
+                (false, true, false) => "LineString",
+                (false, false, true) => "Polygon",
+                _ => null
+            };
+        }
     }
 
     private sealed record GeometryFamilyView
