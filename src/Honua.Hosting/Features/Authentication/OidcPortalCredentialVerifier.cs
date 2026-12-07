@@ -153,9 +153,10 @@ internal sealed class OidcPortalCredentialVerifier : IPortalCredentialVerifier
             return null;
         }
 
+        var readableLogin = ServiceDataEditorAuthorization.ResolveReadableLogin(principal);
         var displayName = principal.FindFirstValue(ClaimTypes.Name)
             ?? principal.FindFirstValue("name")
-            ?? principal.FindFirstValue("preferred_username");
+            ?? readableLogin;
 
         var tenantClaim = principal.FindFirst(TenantIdClaimType)
             ?? principal.FindFirst(AzureTenantClaimType);
@@ -234,6 +235,7 @@ internal sealed class OidcPortalCredentialVerifier : IPortalCredentialVerifier
             })
         {
             RolesDependOnlyOnRoleClaimSelection = rolesDependOnlyOnRoleClaimSelection,
+            Username = readableLogin,
         };
     }
 

@@ -443,8 +443,41 @@ internal static class ServiceDataEditorAuthorization
         return string.IsNullOrWhiteSpace(qualifiedOwner) ? ResolveBareOwnerSubject(principal) : qualifiedOwner;
     }
 
+    internal static string? ResolveReadableLogin(ClaimsPrincipal? principal)
+    {
+        if (principal is null)
+        {
+            return null;
+        }
+
+        var preferredUsername = TrimOrNull(principal.FindFirst("preferred_username")?.Value);
+        if (preferredUsername is not null)
+        {
+            return preferredUsername;
+        }
+
+        if (IsEmailClaimTrusted(principal))
+        {
+            var email = TrimOrNull(principal.FindFirst("email")?.Value)
+                ?? TrimOrNull(principal.FindFirst(ClaimTypes.Email)?.Value);
+            if (email is not null)
+            {
+                return email;
+            }
+        }
+
+        return TrimOrNull(principal.FindFirst("upn")?.Value)
+            ?? TrimOrNull(principal.FindFirst("cognito:username")?.Value);
+    }
+
     internal static string? ResolveBareOwnerSubject(ClaimsPrincipal principal)
     {
+        var readableLogin = ResolveReadableLogin(principal);
+        if (readableLogin is not null)
+        {
+            return readableLogin;
+        }
+
         var subject = principal.FindFirst(ClaimTypes.NameIdentifier)?.Value;
         if (!string.IsNullOrWhiteSpace(subject))
         {
@@ -465,6 +498,18 @@ internal static class ServiceDataEditorAuthorization
 
         subject = principal.Identity?.Name;
         return string.IsNullOrWhiteSpace(subject) ? null : subject;
+    }
+
+    private static bool IsEmailClaimTrusted(ClaimsPrincipal principal)
+    {
+        var verified = TrimOrNull(principal.FindFirst("email_verified")?.Value);
+        return !string.Equals(verified, "false", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string? TrimOrNull(string? value)
+    {
+        var trimmed = value?.Trim();
+        return string.IsNullOrEmpty(trimmed) ? null : trimmed;
     }
 
     internal static EditPrincipal ResolveEditPrincipal(HttpContext? httpContext)

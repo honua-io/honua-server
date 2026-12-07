@@ -51,6 +51,52 @@ public sealed class OidcPortalCredentialVerifierTests
     }
 
     [UnitTest]
+    public async Task VerifyAndIssue_UuidSubWithEmail_KeepsSubjectReferenceAndProjectsReadableUsername()
+    {
+        const string subjectUuid = "8418b428-90b1-701b-1234-567890abcdef";
+        var verifier = CreateVerifier(enabled: true);
+        var token = CreateToken(
+            subject: subjectUuid,
+            name: string.Empty,
+            roles: ["editor"],
+            tenantId: null,
+            additionalClaims: [new Claim("email", "a@b")]);
+
+        var verified = await verifier.VerifyAsync(string.Empty, token, CancellationToken.None);
+
+        verified.Should().NotBeNull();
+        verified!.PrincipalId.Should().Be(subjectUuid);
+        verified.Username.Should().Be("a@b");
+        verified.DisplayName.Should().Be("a@b");
+        verified.Source!.Reference.Should().Be($"{Issuer}|{subjectUuid}");
+
+        var issuer = new PortalTokenIssuer(
+            new Honua.Infrastructure.Security.InMemorySecurityTokenStore(),
+            NullLogger<PortalTokenIssuer>.Instance,
+            serviceProvider: EnterpriseEntitledServices());
+        var issuance = await issuer.IssueAsync(
+            new PortalTokenIssueRequest(
+                PrincipalId: verified.PrincipalId,
+                DisplayName: verified.DisplayName,
+                TenantId: verified.TenantId,
+                Roles: verified.Roles,
+                ClientType: PortalTokenClientType.Bearer,
+                BindingValue: string.Empty,
+                ExpiresAt: DateTimeOffset.UtcNow.AddMinutes(10),
+                Source: verified.Source)
+            {
+                Username = verified.Username,
+            },
+            CancellationToken.None);
+
+        var validated = await issuer.ValidateAsync(issuance.Token, new PortalTokenBinding(null, null), CancellationToken.None);
+        validated.Should().NotBeNull();
+        validated!.Principal.FindFirstValue(ClaimTypes.NameIdentifier).Should().Be(subjectUuid);
+        validated.Principal.FindFirstValue(ClaimTypes.Name).Should().Be("a@b");
+        ServiceDataEditorAuthorization.ResolveOwnerSubject(validated.Principal).Should().Be("a@b");
+    }
+
+    [UnitTest]
     public async Task VerifyAsync_ValidOidcToken_RecordsBridgedTokenAsSourceWithItsOwnExpiry()
     {
         var verifier = CreateVerifier(enabled: true);

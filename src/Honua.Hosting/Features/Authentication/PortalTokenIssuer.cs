@@ -50,6 +50,7 @@ internal sealed partial class PortalTokenIssuer(
         var record = new PortalTokenRecord
         {
             PrincipalId = request.PrincipalId,
+            Username = request.Username,
             DisplayName = request.DisplayName,
             TenantId = request.TenantId,
             Roles = request.Roles.ToArray(),
@@ -136,6 +137,7 @@ internal sealed partial class PortalTokenIssuer(
         var record = new PortalTokenRecord
         {
             PrincipalId = presented.PrincipalId,
+            Username = presented.Username,
             DisplayName = presented.DisplayName,
             TenantId = presented.TenantId,
             Roles = presented.Roles,
@@ -399,14 +401,22 @@ internal sealed partial class PortalTokenIssuer(
         PortalTokenRecord record,
         string[] roles)
     {
+        var effectiveName = !string.IsNullOrWhiteSpace(record.Username)
+            ? record.Username
+            : record.PrincipalId;
         List<Claim> claims =
         [
-            new(ClaimTypes.Name, record.PrincipalId),
+            new(ClaimTypes.Name, effectiveName),
             new(ClaimTypes.NameIdentifier, Subject(record)),
             .. AuthenticationTypeClaims(record, roles),
             new(BindingClaimType, record.ClientType.ToString()),
             .. FederatedIdentityClaims(record.Source),
         ];
+
+        if (!string.IsNullOrWhiteSpace(record.Username))
+        {
+            claims.Add(new Claim("preferred_username", record.Username));
+        }
 
         if (!string.IsNullOrWhiteSpace(record.DisplayName))
         {
@@ -525,6 +535,8 @@ internal sealed partial class PortalTokenIssuer(
 internal sealed class PortalTokenRecord
 {
     public required string PrincipalId { get; init; }
+
+    public string? Username { get; init; }
 
     public string? DisplayName { get; init; }
 

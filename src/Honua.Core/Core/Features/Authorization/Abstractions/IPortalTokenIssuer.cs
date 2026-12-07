@@ -54,6 +54,11 @@ public sealed record PortalTokenIssueRequest(
     public bool RolesDependOnlyOnRoleClaimSelection { get; init; }
 
     public IReadOnlyList<string> Permissions { get; init; } = [];
+
+    /// <summary>
+    /// Optional human-readable login claim preserved alongside PrincipalId for portal usernames and editor tracking.
+    /// </summary>
+    public string? Username { get; init; }
 }
 
 public sealed record PortalTokenExchangeRequest(

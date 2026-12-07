@@ -307,6 +307,8 @@ internal sealed class PortalOAuthPrincipal
 {
     public required string PrincipalId { get; init; }
 
+    public string? Username { get; init; }
+
     public string? DisplayName { get; init; }
 
     public string? TenantId { get; init; }
@@ -330,6 +332,7 @@ internal sealed class PortalOAuthPrincipal
         => new()
         {
             PrincipalId = principal.PrincipalId,
+            Username = principal.Username,
             DisplayName = principal.DisplayName,
             TenantId = principal.TenantId,
             Roles = principal.Roles.ToArray(),

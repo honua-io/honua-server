@@ -563,6 +563,7 @@ internal sealed class PortalOAuthTokenService(
                 Source: principal.Source)
             {
                 RolesDependOnlyOnRoleClaimSelection = principal.RolesDependOnlyOnRoleClaimSelection,
+                Username = principal.Username,
             },
             cancellationToken).ConfigureAwait(false);
 
@@ -599,7 +600,10 @@ internal sealed class PortalOAuthTokenService(
         // `expires` in milliseconds); we honor the per-endpoint convention.
         var expiresInSeconds = (long)Math.Max(0, (issuance.ExpiresAt - DateTimeOffset.UtcNow).TotalSeconds);
 
-        return PortalOAuthTokenResult.Success(issuance.Token, expiresInSeconds, refreshToken, username: principal.PrincipalId);
+        var effectiveUsername = !string.IsNullOrWhiteSpace(principal.Username)
+            ? principal.Username
+            : principal.PrincipalId;
+        return PortalOAuthTokenResult.Success(issuance.Token, expiresInSeconds, refreshToken, username: effectiveUsername);
     }
 
     private async Task<bool> IsRefreshRevokedAsync(
@@ -671,6 +675,7 @@ internal sealed class PortalOAuthTokenService(
         return new PortalOAuthPrincipal
         {
             PrincipalId = principal.PrincipalId,
+            Username = principal.Username,
             DisplayName = principal.DisplayName,
             TenantId = principal.TenantId,
             Roles = roles,

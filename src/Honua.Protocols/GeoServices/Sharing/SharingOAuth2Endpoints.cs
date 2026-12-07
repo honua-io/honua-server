@@ -525,8 +525,8 @@ internal static class SharingOAuth2Endpoints
     }
 
     private static string ResolveUserInfoUsername(ClaimsPrincipal principal)
-        => principal.FindFirstValue(ClaimTypes.NameIdentifier)
-            ?? principal.FindFirstValue("preferred_username")
+        => ServiceDataEditorAuthorization.ResolveReadableLogin(principal)
+            ?? principal.FindFirstValue(ClaimTypes.NameIdentifier)
             ?? principal.FindFirstValue("sub")
             ?? principal.Identity?.Name
             ?? "user";
