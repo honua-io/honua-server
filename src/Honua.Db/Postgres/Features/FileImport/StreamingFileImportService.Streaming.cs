@@ -132,13 +132,9 @@ internal sealed partial class StreamingFileImportService
                 // Collects WKT records that could not be parsed (bad WKT/EWKT, stray header lines, a
                 // truncated multi-line tail). Surfaced as a completion warning so the loss is never silent.
                 var wktGeometryDiagnostics = format == SupportedFileFormat.Wkt ? new WktGeometryDiagnostics() : null;
+                Func<int> skippedRows = () => (wktGeometryDiagnostics?.UnparseableRecords ?? 0) + unreadableFeatures.Count;
                 var rowScreen = new SourceRowScreen(
-                    new(request, format, sourceSrid)
-                    {
-                        Limits = _limits,
-                        SkippedRows = () => (wktGeometryDiagnostics?.UnparseableRecords ?? 0) + unreadableFeatures.Count,
-                        UndeclaredScan = undeclaredScan,
-                    },
+                    new(request, format, sourceSrid) { Limits = _limits, SkippedRows = skippedRows, UndeclaredScan = undeclaredScan },
                     typedColumnInference);
                 var keyScreen = target.KeyField is { } keyField ? new KeyScreen(new(keyField, format, request) { Limits = _limits, Inference = typedColumnInference }) : null;
                 var startTime = DateTimeOffset.UtcNow;
@@ -169,14 +165,7 @@ internal sealed partial class StreamingFileImportService
                 }, cancellationToken);
                 var columnNames = new ImportColumnNames(request.KeyColumns);
                 var readable = columnNames.Publish(unreadableFeatures.Readable(featureStream, cancellationToken), cancellationToken);
-                var inspected = ObserveSourceCrsPassAsync(
-                    readable,
-                    new SourceCrsPassCheck(sourceSrid, () => (wktGeometryDiagnostics?.UnparseableRecords ?? 0) + unreadableFeatures.Count)
-                    {
-                        ChecksMixedSourceCrs = checksMixedSourceCrsInPass,
-                        UndeclaredScan = undeclaredScan,
-                    },
-                    cancellationToken);
+                var inspected = ObserveSourceCrsPassAsync(readable, new SourceCrsPassCheck(sourceSrid, skippedRows) { ChecksMixedSourceCrs = checksMixedSourceCrsInPass, UndeclaredScan = undeclaredScan }, cancellationToken);
                 await foreach (var feature in rowScreen.Screen(inspected, cancellationToken).WithCancellation(cancellationToken))
                 {
                     // FileGDB included: the resolved/explicit source SRID must win over whatever the
