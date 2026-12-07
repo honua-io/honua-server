@@ -10,23 +10,23 @@
       },
       "MaxRev.Gdal.LinuxRuntime.Minimal": {
         "type": "Direct",
-        "requested": "[3.13.3.611, )",
-        "resolved": "3.13.3.611",
-        "contentHash": "nwFdYc//woYlQr+VmKxWAg9WFs1/6sBWvbvxMt9mri8HJO4o2jlr0IEDbIzOCDAZJKD13wN5k8UspfVqiqEFxw==",
+        "requested": "[3.13.3.661, )",
+        "resolved": "3.13.3.661",
+        "contentHash": "j0P7nMpAgLTsGMo697fWeOSGG8fJ+dy6ZK7+LJujI1/ZvyIkDD6OyWaUsm5uzFooAavSsnyQxdzMu1KDjrPEiQ==",
         "dependencies": {
-          "MaxRev.Gdal.LinuxRuntime.Minimal.arm64": "3.13.3.611",
-          "MaxRev.Gdal.LinuxRuntime.Minimal.x64": "3.13.3.611"
+          "MaxRev.Gdal.LinuxRuntime.Minimal.arm64": "3.13.3.661",
+          "MaxRev.Gdal.LinuxRuntime.Minimal.x64": "3.13.3.661"
         }
       },
       "MaxRev.Gdal.LinuxRuntime.Minimal.arm64": {
         "type": "Transitive",
-        "resolved": "3.13.3.611",
-        "contentHash": "gkBotOx4o78VJmcQrifRmGEEFIvEtZLLBl1TEM66QseJSOgwr01p3oibgqVAPLP3sWxkN4GNV76IcWlPb77J2Q=="
+        "resolved": "3.13.3.661",
+        "contentHash": "YK1Mbm1s73lH9Yn1nrGDkuTlZiBeJADTu8dsWjvLEfDX0AppFziXVu58PhUcolhJcX+Pq3iHGtUVMu4WTV65og=="
       },
       "MaxRev.Gdal.LinuxRuntime.Minimal.x64": {
         "type": "Transitive",
-        "resolved": "3.13.3.611",
-        "contentHash": "IpJaHMg3G7Uh7Y9jb6W7FhnD2sXWf/oRlnlCUNdwCoV9SaNXGHQbtvm85ZFY+J/N3pIysju/Jw7v5vlF6EJxLQ=="
+        "resolved": "3.13.3.661",
+        "contentHash": "JSJmRZHqQB3GS0FvzgNsd2xzohNG1TszOAHw/RIPZh24cO6LudqSv6Z2IHzMePLgXqbsm9y0E6aWteymqcNQAQ=="
       },
       "honua.customcode.sdk": {
         "type": "Project"
@@ -41,13 +41,13 @@
       },
       "MaxRev.Gdal.LinuxRuntime.Minimal.arm64": {
         "type": "Transitive",
-        "resolved": "3.13.3.611",
-        "contentHash": "gkBotOx4o78VJmcQrifRmGEEFIvEtZLLBl1TEM66QseJSOgwr01p3oibgqVAPLP3sWxkN4GNV76IcWlPb77J2Q=="
+        "resolved": "3.13.3.661",
+        "contentHash": "YK1Mbm1s73lH9Yn1nrGDkuTlZiBeJADTu8dsWjvLEfDX0AppFziXVu58PhUcolhJcX+Pq3iHGtUVMu4WTV65og=="
       },
       "MaxRev.Gdal.LinuxRuntime.Minimal.x64": {
         "type": "Transitive",
-        "resolved": "3.13.3.611",
-        "contentHash": "IpJaHMg3G7Uh7Y9jb6W7FhnD2sXWf/oRlnlCUNdwCoV9SaNXGHQbtvm85ZFY+J/N3pIysju/Jw7v5vlF6EJxLQ=="
+        "resolved": "3.13.3.661",
+        "contentHash": "JSJmRZHqQB3GS0FvzgNsd2xzohNG1TszOAHw/RIPZh24cO6LudqSv6Z2IHzMePLgXqbsm9y0E6aWteymqcNQAQ=="
       }
     }
   }
