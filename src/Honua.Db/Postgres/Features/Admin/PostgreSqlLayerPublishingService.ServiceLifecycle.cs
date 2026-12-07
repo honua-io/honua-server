@@ -191,7 +191,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         return lifecycles.Count == 0 ? null : MostLiveLifecycle(lifecycles);
     }
 
-    private static MetadataV2LifecycleStatus MostLiveLifecycle(IReadOnlySet<MetadataV2LifecycleStatus> lifecycles)
+    private static MetadataV2LifecycleStatus MostLiveLifecycle(HashSet<MetadataV2LifecycleStatus> lifecycles)
     {
         if (lifecycles.Contains(MetadataV2LifecycleStatus.Active))
         {
