@@ -3,7 +3,6 @@
 
 using Honua.Core.Exceptions;
 using Honua.Core.Features.Studio.Abstractions;
-using Honua.Core.Features.Studio.Domain;
 using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Security;
 using Honua.Server.Features.Studio.Models;
@@ -12,18 +11,18 @@ namespace Honua.Server.Features.Studio;
 
 internal static partial class StudioPackageEndpoints
 {
-    private readonly record struct DeleteArtifactTarget(StudioPackageFamily Family, string KindSlug, Guid Id);
+    private readonly record struct DeleteArtifactTarget(string KindSlug, Guid Id);
 
     private static async Task<IResult> HandleDeleteStudioArtifact(string kind, Guid id, HttpContext context)
     {
-        var parsedKind = ParseDeletableStudioKind(kind);
-        if (parsedKind is null)
+        var kindSlug = ParseDeletableStudioKind(kind);
+        if (kindSlug is null)
         {
             return BadRequest(context, "kind must be one of: map, app, dashboard, report, form, query, analysis, workflow, gp, etl.");
         }
 
         var logger = context.RequestServices.GetRequiredService<ILogger<StudioPackageEndpointsMarker>>();
-        var target = new DeleteArtifactTarget(parsedKind.Value.Family, parsedKind.Value.Slug, id);
+        var target = new DeleteArtifactTarget(kindSlug, id);
         try
         {
             return await AuthorizeAndDeleteStudioArtifactAsync(target, context).ConfigureAwait(false);
@@ -55,7 +54,7 @@ internal static partial class StudioPackageEndpoints
         var targetId = target.Id.ToString("D");
 
         var pointers = await service.GetPointersAsync(target.Id, context.RequestAborted).ConfigureAwait(false);
-        if (pointers is null || pointers.Family != target.Family)
+        if (pointers is null)
         {
             return await NotFoundAfterAuthorizationAsync(
                 authorization, context,
@@ -81,19 +80,19 @@ internal static partial class StudioPackageEndpoints
             : NotFound(context, $"Studio {target.KindSlug} was not found.");
     }
 
-    private static (StudioPackageFamily Family, string Slug)? ParseDeletableStudioKind(string? kind)
+    private static string? ParseDeletableStudioKind(string? kind)
         => kind?.Trim().ToLowerInvariant() switch
         {
-            "map" or "maps" => (StudioPackageFamily.Map, "map"),
-            "app" or "apps" => (StudioPackageFamily.App, "app"),
-            "dashboard" or "dashboards" => (StudioPackageFamily.Dashboard, "dashboard"),
-            "report" or "reports" => (StudioPackageFamily.Report, "report"),
-            "form" or "forms" => (StudioPackageFamily.Form, "form"),
-            "query" or "queries" => (StudioPackageFamily.Query, "query"),
-            "analysis" or "analyses" => (StudioPackageFamily.Analysis, "analysis"),
-            "workflow" or "workflows" => (StudioPackageFamily.Workflow, "workflow"),
-            "gp" or "geoprocessing" => (StudioPackageFamily.Geoprocessing, "gp"),
-            "etl" => (StudioPackageFamily.Etl, "etl"),
+            "map" or "maps" => "map",
+            "app" or "apps" => "app",
+            "dashboard" or "dashboards" => "dashboard",
+            "report" or "reports" => "report",
+            "form" or "forms" => "form",
+            "query" or "queries" => "query",
+            "analysis" or "analyses" => "analysis",
+            "workflow" or "workflows" => "workflow",
+            "gp" or "geoprocessing" => "gp",
+            "etl" => "etl",
             _ => null,
         };
 }
