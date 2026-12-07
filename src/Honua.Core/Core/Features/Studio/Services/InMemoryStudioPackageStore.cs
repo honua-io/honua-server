@@ -144,6 +144,98 @@ public sealed partial class InMemoryStudioPackageStore : IStudioPackageStore
         }
     }
 
+    public Task<bool> DeleteContentItemAsync(Guid itemId, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        lock (_gate)
+        {
+            if (!_items.TryGetValue(itemId, out var target))
+            {
+                return Task.FromResult(false);
+            }
+
+            var references = FindReferencingItemsLocked(target);
+            if (references.Count > 0)
+            {
+                throw new StudioContentItemInUseException(references);
+            }
+
+            foreach (var draftId in _drafts.Values.Where(d => d.ItemId == itemId).Select(d => d.DraftId).ToArray())
+            {
+                _drafts.Remove(draftId);
+                _draftRevisions.Remove(draftId);
+            }
+
+            if (_versionsByItem.TryGetValue(itemId, out var versions))
+            {
+                foreach (var version in versions)
+                {
+                    _checkpointVersions.Remove(version.VersionId);
+                    _acknowledgedCheckpointVersions.Remove(version.VersionId);
+                }
+
+                _versionsByItem.Remove(itemId);
+            }
+
+            foreach (var reqId in _publicationRequests.Values.Where(r => r.ItemId == itemId).Select(r => r.RequestId).ToArray())
+            {
+                _publicationRequests.Remove(reqId);
+            }
+
+            foreach (var reqId in _rollbackRequests.Values.Where(r => r.ItemId == itemId).Select(r => r.RequestId).ToArray())
+            {
+                _rollbackRequests.Remove(reqId);
+            }
+
+            _items.Remove(itemId);
+            return Task.FromResult(true);
+        }
+    }
+
+    private List<StudioContentItemReference> FindReferencingItemsLocked(StudioContentItemRecord target)
+    {
+        var targetId = target.ItemId.ToString("D");
+        var references = new Dictionary<Guid, StudioContentItemReference>();
+        bool Matches(string? value)
+            => !string.IsNullOrWhiteSpace(value)
+                && (string.Equals(value, targetId, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(value, target.PackageKey, StringComparison.Ordinal));
+
+        foreach (var item in _items.Values.Where(candidate => candidate.ItemId != target.ItemId))
+        {
+            if (!_versionsByItem.TryGetValue(item.ItemId, out var versions))
+            {
+                continue;
+            }
+
+            foreach (var versionId in new[] { item.CurrentVersionId, item.PublishedVersionId }.OfType<Guid>().Distinct())
+            {
+                var version = versions.FirstOrDefault(v => v.VersionId == versionId);
+                if (version is not null && version.Dependencies.Any(dep => Matches(dep.Ref)))
+                {
+                    references[item.ItemId] = new StudioContentItemReference(
+                        StudioPackageFamilyParsing.ToWireValue(item.Family), item.ItemId, item.PackageKey);
+                    break;
+                }
+            }
+        }
+
+        foreach (var draft in _drafts.Values.Where(candidate => candidate.ItemId != target.ItemId))
+        {
+            if (!references.ContainsKey(draft.ItemId)
+                && draft.Envelope.Dependencies.Any(dep => Matches(dep.Ref)))
+            {
+                references[draft.ItemId] = new StudioContentItemReference(
+                    StudioPackageFamilyParsing.ToWireValue(draft.Family), draft.ItemId, draft.PackageKey);
+            }
+        }
+
+        return references.Values
+            .OrderBy(r => r.PackageKey, StringComparer.Ordinal)
+            .ThenBy(r => r.ItemId)
+            .ToList();
+    }
+
     public Task<StudioContentVersion> CreateVersionAsync(
         StudioPackageDraft draft,
         string? changeNote,

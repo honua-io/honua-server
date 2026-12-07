@@ -342,7 +342,8 @@ public sealed class StudioAuthorizationService : IStudioAuthorizationService
             StudioAuthorizationOperation.Generate => OperatorOperation.Execute,
             StudioAuthorizationOperation.Rollback => OperatorOperation.Rollback,
             StudioAuthorizationOperation.UpdateDraft => OperatorOperation.Update,
-            StudioAuthorizationOperation.DeleteDraft => OperatorOperation.Delete,
+            StudioAuthorizationOperation.DeleteDraft
+                or StudioAuthorizationOperation.DeleteContentItem => OperatorOperation.Delete,
             _ => OperatorOperation.Create,
         };
 

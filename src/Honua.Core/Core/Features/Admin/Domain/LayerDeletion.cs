@@ -95,6 +95,10 @@ public sealed class LayerInUseException : Exception
     {
         ArgumentNullException.ThrowIfNull(references);
         var named = string.Join(", ", references.Select(reference => $"{reference.Kind} '{reference.Name}'"));
-        return $"Still used by {named}. Remove these references first.";
+        var hasStudioReference = references.Any(reference =>
+            !string.Equals(reference.Kind, "relationship", StringComparison.OrdinalIgnoreCase));
+        return hasStudioReference
+            ? $"Still used by {named}. Open the referencing item in Studio to remove the layer (and save or republish), or delete the item, then retry."
+            : $"Still used by {named}. Remove these references first.";
     }
 }

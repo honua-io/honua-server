@@ -63,7 +63,7 @@ internal static partial class StudioPackageEndpoints
 
     private static string? ResolveKnownStudioConflictDetail(InvalidOperationException ex)
     {
-        if (ex is StudioVersionBaseConflictException)
+        if (ex is StudioVersionBaseConflictException or StudioContentItemInUseException)
         {
             return ex.Message;
         }

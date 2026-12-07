@@ -94,6 +94,11 @@ internal static partial class StudioPackageEndpoints
             .WithSummary("Lists Studio content items with filters (family, workspace, owner, state), cursor pagination, and publication-registry lifecycle badges.")
             .WithMetadata(new HttpMethodMetadata(new[] { HttpMethods.Get }));
 
+        group.MapDelete("/content-items/{itemId:guid}", HandleDeleteContentItem)
+            .WithDisplayName("Delete Studio Content Item")
+            .WithSummary("Deletes a Studio content item along with its drafts, versions, and publication pointers when no other Studio item references it.")
+            .WithMetadata(new HttpMethodMetadata(new[] { HttpMethods.Delete }));
+
         group.MapGet("/content-items/{itemId:guid}/versions", HandleListVersions)
             .WithDisplayName("List Studio Content Versions")
             .WithMetadata(new HttpMethodMetadata(new[] { HttpMethods.Get }));
@@ -832,6 +837,56 @@ internal static partial class StudioPackageEndpoints
         {
             StudioEndpointsLog.EndpointFailed(logger, "draft.delete", ex);
             return ServerError(context, "Studio package draft could not be deleted.");
+        }
+    }
+
+    private static async Task<IResult> HandleDeleteContentItem(Guid itemId, HttpContext context)
+    {
+        var services = context.RequestServices;
+        var service = services.GetRequiredService<IStudioPackageLifecycleService>();
+        var authorization = services.GetRequiredService<StudioEndpointAuthorization>();
+        var logger = services.GetRequiredService<ILogger<StudioPackageEndpointsMarker>>();
+        try
+        {
+            var pointers = await service.GetPointersAsync(itemId, context.RequestAborted).ConfigureAwait(false);
+            if (pointers is null)
+            {
+                return await NotFoundAfterAuthorizationAsync(
+                    authorization, context,
+                    StudioAuthorizationOperation.DeleteContentItem,
+                    resourceType: "studio-content-item", resourceId: itemId.ToString("D"),
+                    "Studio content item was not found.").ConfigureAwait(false);
+            }
+
+            var authResult = await EnsureAuthorizedAsync(
+                authorization, context,
+                StudioAuthorizationOperation.DeleteContentItem, pointers.OwnerId, pointers.TenantId,
+                resourceType: "studio-content-item", resourceId: itemId.ToString("D")).ConfigureAwait(false);
+            if (authResult is not null)
+            {
+                return authResult;
+            }
+
+            var deleted = await service.DeleteContentItemAsync(itemId, context.RequestAborted).ConfigureAwait(false);
+            return deleted
+                ? Results.Json(
+                    ApiResponse<object>.SuccessWithMessage("Studio content item deleted."),
+                    StudioApiJsonContext.Default.ApiResponseObject)
+                : NotFound(context, "Studio content item was not found.");
+        }
+        catch (CapabilityUnavailableException ex)
+        {
+            return CapabilityUnavailable(context, ex);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return MapStudioInvalidOperationException(
+                StudioOperationError(context, logger, "content-item.delete"), ex);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException and not OperationCanceledException)
+        {
+            StudioEndpointsLog.EndpointFailed(logger, "content-item.delete", ex);
+            return ServerError(context, "Studio content item could not be deleted.");
         }
     }
 

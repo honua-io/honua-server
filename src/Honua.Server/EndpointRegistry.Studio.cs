@@ -33,6 +33,7 @@ public static partial class EndpointRegistry
         new("POST", "/api/v1/studio/package-drafts"),
         // v1 Studio content-item and draft enumeration endpoints
         new("GET", "/api/v1/studio/content-items"),
+        new("DELETE", "/api/v1/studio/content-items/{itemId}"),
         new("GET", "/api/v1/studio/package-drafts"),
         new("GET", "/api/v1/studio/package-drafts/{draftId}"),
         new("GET", "/api/v1/studio/drafts/{draftId}/revisions"),
