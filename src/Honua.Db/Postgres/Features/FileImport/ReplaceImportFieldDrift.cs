@@ -29,6 +29,14 @@ internal static class ReplaceImportFieldDrift
             return;
         }
 
+        var catalog = (
+            SchemaSearchPath.QualifyTable("layers", staged.Live.MetadataSchema),
+            SchemaSearchPath.QualifyTable("layer_fields", staged.Live.MetadataSchema));
+        if (!await CatalogExistsAsync(transaction, catalog, cancellationToken).ConfigureAwait(false))
+        {
+            return;
+        }
+
         foreach (var field in await ReadDriftedFieldsAsync(transaction, staged, cancellationToken).ConfigureAwait(false))
         {
             if (await AllValuesConvertAsync(transaction, (staged, field), cancellationToken).ConfigureAwait(false))
@@ -36,6 +44,19 @@ internal static class ReplaceImportFieldDrift
                 await RetypeAsync(transaction, (staged, field), cancellationToken).ConfigureAwait(false);
             }
         }
+    }
+
+    private static async Task<bool> CatalogExistsAsync(
+        NpgsqlTransaction transaction,
+        (string Layers, string LayerFields) catalog,
+        CancellationToken cancellationToken)
+    {
+        await using var exists = new NpgsqlCommand(
+            "SELECT to_regclass(@layers) IS NOT NULL AND to_regclass(@layerFields) IS NOT NULL",
+            transaction.Connection, transaction);
+        exists.Parameters.AddWithValue("@layers", catalog.Layers);
+        exists.Parameters.AddWithValue("@layerFields", catalog.LayerFields);
+        return await exists.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is true;
     }
 
     private static async Task<List<DriftedField>> ReadDriftedFieldsAsync(
