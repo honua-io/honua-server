@@ -212,6 +212,33 @@ public sealed class FeatureQuerySecurityMatrixTests
     }
 
     [Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData("alice", "alice")]
+    [InlineData("alice", "ALICE")]
+    public void ReplicaStrictOwnerPolicyMatchesSameIdentityIgnoringCase(
+        string ownerId,
+        string principalId)
+    {
+        ReplicaSecurity.IsOwner(ownerId, principalId).Should().BeTrue();
+    }
+
+    [Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData("alice", "bob")]
+    [InlineData(null, "alice")]
+    [InlineData("", "alice")]
+    [InlineData("   ", "alice")]
+    [InlineData("alice", null)]
+    [InlineData("alice", "")]
+    [InlineData("alice", "   ")]
+    public void ReplicaStrictOwnerPolicyRejectsMissingOrDifferentIdentity(
+        string? ownerId,
+        string? principalId)
+    {
+        ReplicaSecurity.IsOwner(ownerId, principalId).Should().BeFalse();
+    }
+
+    [Trait("Tier", "Fast")]
     [Fact]
     public void ReplicaChangeMatrixFiltersCurrentRowsAndFailsClosedForDeletes()
     {
