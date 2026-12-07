@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Immutable;
+using System.Net;
 using FluentAssertions;
 using Honua.Alerts;
 using Honua.Alerts.Ops;
@@ -37,6 +38,7 @@ public sealed partial class OpsNotificationServiceTests
             .And.Contain("Open since: 2026-12-03 22:15 UTC")
             .And.Contain("What to do: Open the finding, check its evidence and decide what to change.")
             .And.Contain("Open the Findings page under Operate: https://maps.example.org/console/operate/copilot#finding-")
+            .And.Contain("Reminders: Acknowledge or resolve the finding in the Honua Console to stop reminders. Reminders repeat every 24 hours while this finding remains open.")
             .And.NotContainAny("{", "}", "null");
         email.Body.Split('\n').Where(line => !line.Contains("https://", StringComparison.Ordinal))
             .Should().NotContain(line => line.Contains("copilot", StringComparison.OrdinalIgnoreCase)
@@ -76,7 +78,88 @@ public sealed partial class OpsNotificationServiceTests
             .Validate(null, new AlertOptions { Ops = new AlertOpsOptions { ConsoleBaseUrl = url } });
     }
 
-    private static async Task<AlertEventEnvelope> PersistLatencyReminderAsync(string? consoleBaseUrl)
+    [UnitTest]
+    public async Task LatencyReminder_CriticalFinding_IncludesEscalatingReminderCadence()
+    {
+        var envelope = await PersistLatencyReminderAsync("https://maps.example.org/console", OpsFindingSeverity.Critical);
+
+        var email = EmailAlertDeliverySink.BuildContent(envelope);
+
+        email.Body.Should().Contain("Reminders: Acknowledge or resolve the finding in the Honua Console to stop reminders. Reminders repeat at 30 minutes, 2 hours, and every 12 hours while this finding remains open.");
+    }
+
+    [UnitTest]
+    public async Task LatencyReminder_SlackAndTeams_MatchEmailFields()
+    {
+        var envelope = await PersistLatencyReminderAsync("https://maps.example.org/console");
+
+        var slackBody = await DeliverToSlackAsync(envelope);
+        slackBody.Should().Contain("maps.example.org")
+            .And.Contain("2026-12-03 22:15 UTC")
+            .And.Contain("Open the finding, check its evidence and decide what to change.")
+            .And.Contain("https://maps.example.org/console/operate/copilot#finding-")
+            .And.Contain("Acknowledge or resolve the finding in the Honua Console to stop reminders.");
+
+        var teamsBody = await DeliverToTeamsAsync(envelope);
+        teamsBody.Should().Contain("maps.example.org")
+            .And.Contain("2026-12-03 22:15 UTC")
+            .And.Contain("Open the finding, check its evidence and decide what to change.")
+            .And.Contain("https://maps.example.org/console/operate/copilot#finding-")
+            .And.Contain("Acknowledge or resolve the finding in the Honua Console to stop reminders.");
+    }
+
+    private static async Task<string> DeliverToSlackAsync(AlertEventEnvelope envelope)
+    {
+        using var handler = new CaptureWebhookHandler();
+        using var client = new HttpClient(handler);
+        var factory = Substitute.For<IHttpClientFactory>();
+        factory.CreateClient("alerts-slack").Returns(client);
+        var options = Options.Create(new AlertDeliveryOptions
+        {
+            Dispatch = new AlertDeliveryDispatchOptions
+            {
+                Slack = new SlackChannelOptions { WebhookUrl = AlertTestFixtures.RoutableWebhookBaseUrl + "/services/T00/B00/xxx" }
+            }
+        });
+        var sink = new SlackAlertDeliverySink(factory, options);
+        var result = await sink.DeliverAsync(AlertTestFixtures.CreateDispatchItem(AlertChannelType.Slack), envelope);
+        result.Succeeded.Should().BeTrue();
+        return handler.LastBody!;
+    }
+
+    private static async Task<string> DeliverToTeamsAsync(AlertEventEnvelope envelope)
+    {
+        using var handler = new CaptureWebhookHandler();
+        using var client = new HttpClient(handler);
+        var factory = Substitute.For<IHttpClientFactory>();
+        factory.CreateClient("alerts-teams").Returns(client);
+        var options = Options.Create(new AlertDeliveryOptions
+        {
+            Dispatch = new AlertDeliveryDispatchOptions
+            {
+                Teams = new TeamsChannelOptions { WebhookUrl = AlertTestFixtures.RoutableWebhookBaseUrl + "/webhook/xxx" }
+            }
+        });
+        var sink = new TeamsAlertDeliverySink(factory, options);
+        var result = await sink.DeliverAsync(AlertTestFixtures.CreateDispatchItem(AlertChannelType.MicrosoftTeams), envelope);
+        result.Succeeded.Should().BeTrue();
+        return handler.LastBody!;
+    }
+
+    private sealed class CaptureWebhookHandler : HttpMessageHandler
+    {
+        public string? LastBody { get; private set; }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            LastBody = request.Content is null ? null : await request.Content.ReadAsStringAsync(cancellationToken);
+            return new HttpResponseMessage(HttpStatusCode.OK);
+        }
+    }
+
+    private static async Task<AlertEventEnvelope> PersistLatencyReminderAsync(
+        string? consoleBaseUrl,
+        OpsFindingSeverity severity = OpsFindingSeverity.Warning)
     {
         var outbox = Substitute.For<IAlertOutboxWriter>();
         IReadOnlyList<AlertOutboxEntry> persisted = [];
@@ -93,11 +176,11 @@ public sealed partial class OpsNotificationServiceTests
             new AlertChannelCircuitBreaker(options), options, TestTelemetry.CreateAlertPipelineMetrics(),
             NullLogger<OpsNotificationService>.Instance);
 
-        (await service.TryNotifyAsync(LatencyReminder(), CancellationToken.None)).Should().BeTrue();
+        (await service.TryNotifyAsync(LatencyReminder(severity), CancellationToken.None)).Should().BeTrue();
         return persisted.Should().ContainSingle().Which.AlertEvent;
     }
 
-    private static OpsNotification LatencyReminder()
+    private static OpsNotification LatencyReminder(OpsFindingSeverity severity)
     {
         var slowAdmin = new OpsHealthLatencyPoint
         {
@@ -116,7 +199,7 @@ public sealed partial class OpsNotificationServiceTests
             SubjectId = finding.Id,
             EpisodeId = Guid.NewGuid(),
             FirstSeenAt = LatencyOpenSince,
-            Severity = OpsFindingSeverity.Warning,
+            Severity = severity,
             NoticeNumber = 0,
             Revision = 1,
         };

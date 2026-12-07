@@ -131,6 +131,7 @@ internal sealed partial class OpsNotificationService
             WhatToDo = notification.WhatToDo,
             ConsoleUrl = notification.ConsolePage is { } page ? console?.Link(page) : null,
             ConsolePage = notification.ConsolePage?.Name,
+            ReminderGuidance = notification.ReminderGuidance,
             Attributes = notification.Attributes,
             JobId = notification.JobId,
             OperationInstanceId = notification.OperationInstanceId,

@@ -75,7 +75,9 @@ internal static class SpatialJoinSupport
         var isGeographic = effectiveSrid > 0 && GeodesicGeometryOperations.IsGeographicSrid(effectiveSrid);
         if (geometry is not null && !geometry.IsEmpty)
         {
-            foreach (var candidate in index.Query(QueryEnvelope(geometry, predicate, distance, isGeographic)))
+            var queryEnvelope = QueryEnvelope(geometry, predicate, distance, isGeographic);
+            var candidates = isGeographic ? QueryWrapped(index, queryEnvelope) : index.Query(queryEnvelope);
+            foreach (var candidate in candidates)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 budget?.ChargeCandidate();
@@ -260,9 +262,13 @@ internal static class SpatialJoinSupport
 
         // A degree of longitude shrinks with latitude, so the nearest pair is chosen with longitude
         // scaled to ground length; picking it in raw degrees can measure a farther member instead.
-        var longitudeScale = LongitudeGroundScale(first, second);
+        var shiftX = AntimeridianShiftDegrees(first, second);
+        var alignedSecond = shiftX == 0.0
+            ? second
+            : AffineTransformation.TranslationInstance(shiftX, 0.0).Transform(second);
+        var longitudeScale = LongitudeGroundScale(first, alignedSecond);
         var toGround = AffineTransformation.ScaleInstance(longitudeScale, 1);
-        var nearest = DistanceOp.NearestPoints(toGround.Transform(first), toGround.Transform(second));
+        var nearest = DistanceOp.NearestPoints(toGround.Transform(first), toGround.Transform(alignedSecond));
         if (nearest is null || nearest.Length < 2)
         {
             return double.PositiveInfinity;
@@ -270,14 +276,14 @@ internal static class SpatialJoinSupport
 
         var meters = GeodesicGeometryOperations.ComputeEllipsoidalDistanceMeters(
             nearest[0].Y, nearest[0].X / longitudeScale,
-            nearest[1].Y, nearest[1].X / longitudeScale);
+            nearest[1].Y, nearest[1].X / longitudeScale - shiftX);
         return double.IsFinite(meters) ? meters : double.PositiveInfinity;
     }
 
     // The index ranks in degrees, which do not order ground distance, so the planar nearest only
     // bounds the search: its ellipsoidal distance, turned into degrees with the shortest degree of
     // latitude and the shortest degree of longitude in the band, encloses every closer feature.
-    internal static IFeature? NearestOnGround(STRtree<IFeature> index, NtsGeometry geometry)
+    internal static IFeature? NearestOnGround(STRtree<IFeature> index, NtsGeometry geometry, double maxDistanceMeters = 0d)
     {
         var planar = index.NearestNeighbour(geometry.EnvelopeInternal, new Feature(geometry, null), FeatureDistance.Instance);
         if (planar?.Geometry is not { IsEmpty: false } planarGeometry)
@@ -291,14 +297,69 @@ internal static class SpatialJoinSupport
             return planar;
         }
 
-        var search = geometry.EnvelopeInternal.Copy();
+        if (maxDistanceMeters > 0d)
+        {
+            reachMeters = Math.Min(reachMeters, maxDistanceMeters);
+        }
+
+        var search = ExpandGroundEnvelope(geometry.EnvelopeInternal, reachMeters);
+        return QueryWrapped(index, search)
+            .Where(candidate => candidate.Geometry is { IsEmpty: false })
+            .MinBy(candidate => GeodesicDistanceMeters(geometry, candidate.Geometry));
+    }
+
+    private static NtsEnvelope ExpandGroundEnvelope(NtsEnvelope source, double reachMeters)
+    {
+        var search = source.Copy();
         var latitudeReach = reachMeters / MinimumMetersPerDegreeOfLatitude;
         var polewardLatitude = Math.Min(Math.Max(Math.Abs(search.MinY - latitudeReach), Math.Abs(search.MaxY + latitudeReach)), 90.0);
         var longitudeScale = Math.Max(Math.Cos(polewardLatitude * Math.PI / 180.0), MinimumLongitudeGroundScale);
         search.ExpandBy(reachMeters / (EquatorialMetersPerDegreeOfLongitude * longitudeScale), latitudeReach);
-        return index.Query(search)
-            .Where(candidate => candidate.Geometry is { IsEmpty: false })
-            .MinBy(candidate => GeodesicDistanceMeters(geometry, candidate.Geometry));
+        return search;
+    }
+
+    private static IEnumerable<IFeature> QueryWrapped(STRtree<IFeature> index, NtsEnvelope envelope)
+    {
+        if (envelope.MinX >= -180.0 && envelope.MaxX <= 180.0)
+        {
+            return index.Query(envelope);
+        }
+
+        if (envelope.Width >= 360.0)
+        {
+            return index.Query(new NtsEnvelope(-180.0, 180.0, envelope.MinY, envelope.MaxY));
+        }
+
+        var seen = new HashSet<IFeature>(ReferenceEqualityComparer.Instance);
+        CollectRange(index, new NtsEnvelope(Math.Max(-180.0, envelope.MinX), Math.Min(180.0, envelope.MaxX), envelope.MinY, envelope.MaxY), seen);
+        if (envelope.MaxX > 180.0)
+        {
+            CollectRange(index, new NtsEnvelope(-180.0, Math.Min(180.0, envelope.MaxX - 360.0), envelope.MinY, envelope.MaxY), seen);
+        }
+
+        if (envelope.MinX < -180.0)
+        {
+            CollectRange(index, new NtsEnvelope(Math.Max(-180.0, envelope.MinX + 360.0), 180.0, envelope.MinY, envelope.MaxY), seen);
+        }
+
+        return seen;
+    }
+
+    private static void CollectRange(STRtree<IFeature> index, NtsEnvelope range, HashSet<IFeature> seen)
+    {
+        if (range.MinX <= range.MaxX)
+        {
+            foreach (var feature in index.Query(range))
+            {
+                seen.Add(feature);
+            }
+        }
+    }
+
+    private static double AntimeridianShiftDegrees(NtsGeometry first, NtsGeometry second)
+    {
+        var delta = second.EnvelopeInternal.Centre.X - first.EnvelopeInternal.Centre.X;
+        return delta > 180.0 ? -360.0 : delta < -180.0 ? 360.0 : 0.0;
     }
 
     private static double LongitudeGroundScale(NtsGeometry first, NtsGeometry second)

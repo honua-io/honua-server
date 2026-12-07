@@ -34,6 +34,28 @@ public sealed partial class ImportTypedColumnTests
 
     [IntegrationTest]
     [Operation(Operations.Import)]
+    public async Task ImportFileAsync_UpsertDecimalsIntoWholeNumberColumn_WidensColumnLikeAppendAndWarnsOnce()
+    {
+        var target = await CreateAppendTargetAsync("direct_widened", "places.geojson", WholeNumberPopulation);
+        const string decimals = """
+            {"type":"FeatureCollection","features":[
+              {"type":"Feature","geometry":{"type":"Point","coordinates":[1,2]},"properties":{"name":"base-1","pop":1.5}},
+              {"type":"Feature","geometry":{"type":"Point","coordinates":[1,2]},"properties":{"name":"added","pop":7}}]}
+            """;
+
+        var upserted = await target.LoadAsync(ImportLoadMode.Upsert, "next.geojson", decimals);
+
+        upserted.Success.Should().BeTrue(upserted.ErrorMessage);
+        upserted.Warnings.Should().ContainSingle(warning => warning.Contains("'pop'", StringComparison.Ordinal)
+            && warning.Contains("decimal", StringComparison.Ordinal));
+        (await ScalarAsync(target, "SELECT data_type FROM information_schema.columns WHERE table_schema = '{1}' AND table_name = '{2}' AND column_name = 'pop'"))
+            .Should().Be("double precision");
+        (await ScalarAsync(target, "SELECT string_agg(name || '=' || pop::text, ',' ORDER BY name) FROM {0}"))
+            .Should().Be("added=7,base-1=1.5,base-2=2");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Import)]
     public async Task ImportFileAsync_AppendPolygonsIntoPointTableTheImporterDoesNotOwn_RefusesWithGeometryKindsNamed()
     {
         var target = await CreateAppendTargetAsync("direct_kind", "places.geojson", WholeNumberPopulation);

@@ -51,6 +51,11 @@ internal static class ExportCreateDefaults
             return Refuse("The source is not a routable Layer of that Service.", StatusCodes.Status404NotFound);
         }
 
+        if (ValidateStorageBinding(snapshot, published) is { } storageProblem)
+        {
+            return Refuse(storageProblem, StatusCodes.Status422UnprocessableEntity);
+        }
+
         var resource = published.Resource;
         var start = BuildStartRequest(request, resource, bounds);
         var title = string.IsNullOrWhiteSpace(resource.Metadata.Title) ? null : resource.Metadata.Title.Trim();
@@ -58,6 +63,31 @@ internal static class ExportCreateDefaults
             ? Refuse(problem, StatusCodes.Status400BadRequest)
             : new ExportCreatePlan { Start = start, Source = published, Title = title, StatusCode = StatusCodes.Status202Accepted };
     }
+
+    private static string? ValidateStorageBinding(MetadataV2GraphSnapshot snapshot, PMTilesPublishedSource published)
+    {
+        var binding = snapshot.ResolveStorageBinding(published.Publication);
+        if (binding is not null
+            && !IsMinimalManagedBinding(binding)
+            && !ExportLayerSource.IsSupportedBinding(published.Resource, binding))
+        {
+            return "This Layer's storage backend cannot be exported as files yet; publish it from PostgreSQL/PostGIS or import it into managed storage first.";
+        }
+
+        if (binding is null && snapshot.Graph.StorageBindings.Count > 0)
+        {
+            return "This Layer has no exportable storage binding; publish it from PostgreSQL/PostGIS or import it into managed storage first.";
+        }
+
+        return null;
+    }
+
+    private static bool IsMinimalManagedBinding(MetadataV2StorageBinding binding)
+        => binding.StorageType == MetadataV2StorageType.RelationalTable
+            && string.IsNullOrWhiteSpace(binding.ConnectionId)
+            && binding.StorageLayerId.HasValue
+            && string.IsNullOrWhiteSpace(binding.Locator)
+            && binding.Options.Count == 0;
 
     private static TileOperationStartRequest BuildStartRequest(
         ExportCreateRequest request, MetadataV2Object resource, ExportZoomBounds bounds)

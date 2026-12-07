@@ -275,7 +275,7 @@ With a system database, MCP session records are shared through the `mcp_sessions
 | `Limits__Tiles__MaxFeaturesPerTile` | see `.env.example` | Max features rendered into one vector tile. A denser tile keeps an even sample of its features (ordered by a hash of the object id), so it is thinned across its whole area rather than by import order. |
 | `Limits__Tiles__TileTimeout` | see `.env.example` | Per-tile generation timeout. |
 | `Limits__Tiles__MaxTileZoom` / `Limits__Tiles__MinTileZoom` | `22` / `0` | Served zoom range. |
-| `TileOptions__SimplifyZoom` | see `.env.example` | Zoom below which geometries are simplified. |
+| `TileOptions__SimplifyZoom` | see `.env.example` | Zoom at or below which each geometry is simplified, by at most one tile grid cell, before encoding. |
 | `TileOptions__CacheMaxAge` | see `.env.example` | `Cache-Control: max-age` for tile responses (seconds). |
 | `TileOptions__TileExtent` / `TileOptions__TileBuffer` | `4096` / `256` | MVT tile extent and buffer. |
 | `Limits__Analytics__MaxInputFeatures` | `100000` | Max input features for spatial analytics queries. |

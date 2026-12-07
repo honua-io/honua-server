@@ -208,6 +208,37 @@ internal static class ImportedDatasetSpatialMetadata
         }
     }
 
+    // Written in the transaction that commits a replace or create, so it is present exactly when that data is. The
+    // most recent jobs are kept, so a job that stopped before recording its outcome is found after later imports.
+    private const int CommittedJobsKept = 50;
+
+    internal static async Task RecordCommittingJobAsync(
+        ImportKeyScope scope, string jobId, CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand($"""
+            UPDATE {RegistryTable(scope.Target.MetadataSchema)}
+            SET committed_job_ids = (array_append(committed_job_ids, @job))[greatest(cardinality(committed_job_ids) + 2 - @kept, 1):]
+            WHERE schema_name = @schema AND table_name = @table AND geometry_column = @geometry
+            """, scope.Transaction.Connection, scope.Transaction);
+        AddTarget(command, scope.Target.Schema, scope.Target.Table, "geometry");
+        command.Parameters.AddWithValue("job", jobId);
+        command.Parameters.AddWithValue("kept", CommittedJobsKept);
+        await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    internal static async Task<bool> JobCommittedAsync(
+        NpgsqlConnection connection, (ImportKeyTarget Target, string JobId) lookup, CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand($"""
+            SELECT EXISTS (SELECT 1 FROM {RegistryTable(lookup.Target.MetadataSchema)}
+                           WHERE schema_name = @schema AND table_name = @table AND geometry_column = @geometry
+                             AND @job = ANY(committed_job_ids))
+            """, connection);
+        AddTarget(command, lookup.Target.Schema, lookup.Target.Table, "geometry");
+        command.Parameters.AddWithValue("job", lookup.JobId);
+        return (bool)(await command.ExecuteScalarAsync(cancellationToken))!;
+    }
+
     private static string TargetLockKey(string schema, string table) => $"honua.file-import.replace:{schema}.{table}";
 
     internal static string RegistryTable(string metadataSchema) =>

@@ -8,19 +8,22 @@ namespace Honua.Db.Postgres.Features.FileImport;
 internal sealed partial class StreamingFileImportService
 {
     // The published contract is checked, and a keyed replacement takes the object ids of the keys it keeps, before the swap.
-    private async Task<IReadOnlyList<GeometryFamilyViews.Detached>> ReplaceLiveTableAsync(
+    private async Task<(IReadOnlyList<GeometryFamilyViews.Detached> FamilyViews, ImportAddedColumns.AppendedTable? ReplacedTable)> ReplaceLiveTableAsync(
         NpgsqlTransaction transaction, (StagingPromotion Promotion, string? PreviousType) replacement, CancellationToken cancellationToken)
     {
         var promotion = replacement.Promotion;
-        await ImportPublishedGeometryGuard.ThrowIfContractChangesAsync(
-            transaction, ReplacementContract(promotion, replacement.PreviousType), cancellationToken);
+        var contract = ReplacementContract(promotion, replacement.PreviousType);
+        await ReplaceImportFieldDrift.FollowPublishedTypesAsync(transaction, contract, cancellationToken);
+        await ImportPublishedGeometryGuard.ThrowIfContractChangesAsync(transaction, contract, cancellationToken);
         if (promotion.KeyField is { } key && promotion.ExpectedIdentity is not null)
         {
             await ImportKeyFields.KeepObjectIdsAsync(
                 new(transaction, promotion.Schema, (promotion.Table, promotion.StagingTable)), key, cancellationToken);
         }
 
-        return await SwapIntoTargetAsync(transaction, promotion, cancellationToken);
+        var replacedTable = promotion.ExpectedIdentity is null ? null
+            : await ImportAddedColumns.ReadBeforeAppendAsync(transaction.Connection!, contract.Live, cancellationToken);
+        return (await SwapIntoTargetAsync(transaction, promotion, cancellationToken), replacedTable);
     }
 
     private async Task RecordKeyFieldAsync(

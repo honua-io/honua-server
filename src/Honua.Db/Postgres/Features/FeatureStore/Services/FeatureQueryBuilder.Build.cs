@@ -683,13 +683,10 @@ internal sealed partial class FeatureQueryBuilder : IFeatureQueryBuilder
                     geometryForTile = selection is null
                         ? DatumTransformSql.CachedTransformExpression(geometryOperand, layerSrid, targetTileSrid)
                         : DatumTransformSql.BuildTransformExpression(geometryOperand, targetTileSrid, selection, layerSrid);
-                    tileEnvelopeForFilter = selection is null
-                        ? $"ST_Transform({tileEnvelopeWithBuffer}, {layerSrid})"
-                        : DatumTransformSql.BuildTransformExpression(
-                            tileEnvelopeWithBuffer,
-                            layerSrid,
-                            DatumOutputSelection.Inverse(selection),
-                            targetTileSrid);
+                    (filterGeometryOperand, tileEnvelopeForFilter) = MvtTileFilterSql.ResolveTileFilter(
+                        new MvtTileFilterContext { LayerSrid = layerSrid, TargetTileSrid = targetTileSrid, IsGeographicTile = isGeographicTile, Zoom = z, IsCustomGrid = false },
+                        new MvtTileEnvelopeTransform { BufferedEnvelope = tileEnvelopeWithBuffer, TileWidth = tileWidth, LayerSrid = layerSrid, TargetTileSrid = targetTileSrid, Selection = selection },
+                        (geometryOperand, geometryForTile));
                 }
             }
             else

@@ -143,6 +143,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : ITileProvider
         internal required string TileEnvelope { get; init; }
         internal required string EnvelopeForFilter { get; init; }
         internal required string Geometry { get; init; }
+        internal required string FilterGeometry { get; init; }
         internal required string GeometryForTile { get; init; }
         internal required string OriginalGeometryForTile { get; init; }
     }
@@ -163,6 +164,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : ITileProvider
         var geometry = $"{_geometryColumn}::geometry";
         var selection = ResolveTileDatumSelection(spec);
         var geometryForTile = TransformGeometryForTile(FiniteGeometrySql.NullIfNonFinite(geometry), spec.TargetSrid, selection);
+        var unsimplifiedTileGeometry = geometryForTile;
         geometryForTile = ApplyPassOneSimplification(sql, spec, geometryForTile);
 
         var originalGeometryForTile = geometryForTile;
@@ -174,16 +176,46 @@ internal sealed partial class PostgresStorageMappedFeatureReader : ITileProvider
                 value => sql.AddParameter(value));
         }
 
-        var envelopeForFilter = TransformEnvelopeForFilter(bufferedEnvelope, spec.TargetSrid, selection);
+        var (filterGeometry, envelopeForFilter) = ResolveTileFilter(spec, (bufferedEnvelope, geometry, unsimplifiedTileGeometry), selection);
         return new TileGeometryExpressions
         {
             Step = step,
             TileEnvelope = tileEnvelope,
             EnvelopeForFilter = envelopeForFilter,
             Geometry = geometry,
+            FilterGeometry = filterGeometry,
             GeometryForTile = geometryForTile,
             OriginalGeometryForTile = originalGeometryForTile
         };
+    }
+
+    private (string FilterGeometry, string FilterEnvelope) ResolveTileFilter(
+        TileBuildSpec spec,
+        (string BufferedEnvelope, string StorageGeometry, string TileGeometry) expressions,
+        DatumTransformationSelection? selection)
+    {
+        if (_storageSrid == spec.TargetSrid)
+        {
+            return (expressions.StorageGeometry, expressions.BufferedEnvelope);
+        }
+
+        var context = new MvtTileFilterContext
+        {
+            LayerSrid = _storageSrid,
+            TargetTileSrid = spec.TargetSrid,
+            IsGeographicTile = spec.Geographic,
+            Zoom = spec.Request.Z,
+            IsCustomGrid = spec.Request.GridGeometry is not null
+        };
+        var transform = new MvtTileEnvelopeTransform
+        {
+            BufferedEnvelope = expressions.BufferedEnvelope,
+            TileWidth = spec.TileWidth,
+            LayerSrid = _storageSrid,
+            TargetTileSrid = spec.TargetSrid,
+            Selection = selection
+        };
+        return MvtTileFilterSql.ResolveTileFilter(context, transform, (expressions.StorageGeometry, expressions.TileGeometry));
     }
 
     private static string BuildBufferedTileEnvelope(SqlBuilder sql, TileBuildSpec spec, string tileEnvelope)
@@ -240,18 +272,6 @@ internal sealed partial class PostgresStorageMappedFeatureReader : ITileProvider
             value => sql.AddParameter(value));
     }
 
-    private string TransformEnvelopeForFilter(string bufferedEnvelope, int targetSrid, DatumTransformationSelection? selection)
-    {
-        if (_storageSrid == targetSrid)
-        {
-            return bufferedEnvelope;
-        }
-
-        return selection is null
-            ? $"ST_Transform({bufferedEnvelope}, {_storageSrid})"
-            : DatumTransformSql.BuildTransformExpression(bufferedEnvelope, _storageSrid, DatumOutputSelection.Inverse(selection), targetSrid);
-    }
-
     private void AppendTileSelectSql(SqlBuilder sql, TileBuildSpec spec, TileGeometryExpressions geom)
     {
         var req = spec.Request;
@@ -272,7 +292,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : ITileProvider
 
         AppendFilter(sql, spec.EffectiveQuery);
         sql.Append(CultureInfo.InvariantCulture,
-            $" {BuildWhereJoiner(sql)} {geom.Geometry} && {geom.EnvelopeForFilter} AND ST_Intersects({geom.Geometry}, {geom.EnvelopeForFilter})"
+            $" {BuildWhereJoiner(sql)} {geom.FilterGeometry} && {geom.EnvelopeForFilter} AND ST_Intersects({geom.FilterGeometry}, {geom.EnvelopeForFilter})"
             + $" AND {FiniteGeometrySql.IsFinite(geom.Geometry)}");
 
         if (req.TileLimits.MaxFeaturesPerTile > 0)

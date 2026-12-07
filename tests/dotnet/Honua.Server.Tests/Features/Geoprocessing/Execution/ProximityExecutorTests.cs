@@ -4,10 +4,15 @@
 using System.Globalization;
 using FluentAssertions;
 using Honua.Core.Features.ControlPlane.Domain;
+using Honua.Core.Features.Infrastructure.Abstractions;
+using Honua.Core.Features.Shared.Models;
+using Honua.Core.Features.Shared.Services;
 using Honua.Geoprocessing.Execution;
 using Honua.TestKit.Attributes;
+using Microsoft.Extensions.DependencyInjection;
 using NetTopologySuite.Features;
 using NetTopologySuite.Geometries;
+using NSubstitute;
 using static Honua.Server.Tests.Features.Geoprocessing.Execution.ManagedExecutorTestHarness;
 
 namespace Honua.Server.Tests.Features.Geoprocessing.Execution;
@@ -170,5 +175,71 @@ public sealed class ProximityExecutorTests
 
         status.Should().Be(ExecutionJobStatus.Succeeded);
         ReadFeatures(uri!).Should().BeEmpty();
+    }
+
+    [UnitTest]
+    public async Task Near_AcrossAntimeridian_FindsCloserNeighbourOnOtherSideOf180()
+    {
+        var input = Uri(Feature(Point(179.9, 0)));
+        var near = Uri(Feature(Point(179, 0)), Feature(Point(-179.9, 0)));
+
+        var (status, uri) = await RunAsync(
+            new ProximityNearExecutor(Options()),
+            ProximityNearExecutor.HandledProcessId,
+            ("input", input),
+            ("near", near));
+
+        status.Should().Be(ExecutionJobStatus.Succeeded);
+        var feature = ReadFeatures(uri!).Should().ContainSingle().Subject;
+        Fid(feature, "NEAR_FID").Should().Be(1, "(-179.9, 0) is ~22.3 km across 180 degrees, much nearer than (179, 0) at ~100 km");
+        Dist(feature).Should().BeApproximately(GroundMeters((179.9, 0), (-179.9, 0)), 10);
+    }
+
+    [UnitTest]
+    public async Task Near_AcrossAntimeridianWithSearchRadius_FindsNeighbourWithinRadius()
+    {
+        var input = Uri(Feature(Point(179.9, 0)));
+        var near = Uri(Feature(Point(179, 0)), Feature(Point(-179.9, 0)));
+
+        var (status, uri) = await RunAsync(
+            new ProximityNearTableExecutor(Options()),
+            ProximityNearTableExecutor.HandledProcessId,
+            ("input", input),
+            ("near", near),
+            ("searchRadius", "30000"));
+
+        status.Should().Be(ExecutionJobStatus.Succeeded);
+        var row = ReadFeatures(uri!).Should().ContainSingle().Subject;
+        Fid(row, "NEAR_FID").Should().Be(1);
+        Dist(row).Should().BeApproximately(GroundMeters((179.9, 0), (-179.9, 0)), 10);
+    }
+
+    [UnitTest]
+    public async Task Near_RegistryGeographicSrid6318_ClassifiesAsGeographicAndMeasuresInMetres()
+    {
+        var factory = NetTopologySuite.NtsGeometryServices.Instance.CreateGeometryFactory(6318);
+        var input = InProjectedCrs(Feature(factory.CreatePoint(new Coordinate(0, 45))));
+        var near = InProjectedCrs(
+            Feature(factory.CreatePoint(new Coordinate(0.9, 45))),
+            Feature(factory.CreatePoint(new Coordinate(0, 45.8))));
+
+        var registry = Substitute.For<ICrsRegistry>();
+        registry.ResolveBySridAsync(6318, Arg.Any<CancellationToken>())
+            .Returns(new CrsDefinition("http://www.opengis.net/def/crs/EPSG/0/6318", 6318, AxisOrder.NorthEast, true));
+        await using var services = new ServiceCollection()
+            .AddSingleton<IGeographicSridClassifier>(new RegistryGeographicSridClassifier(registry))
+            .BuildServiceProvider();
+        var frame = new CrsMeasurementFrame(services.GetRequiredService<IServiceScopeFactory>());
+
+        var (status, uri) = await RunAsync(
+            new ProximityNearExecutor(Options(), frame),
+            ProximityNearExecutor.HandledProcessId,
+            ("input", input),
+            ("near", near));
+
+        status.Should().Be(ExecutionJobStatus.Succeeded);
+        var feature = ReadFeatures(uri!).Should().ContainSingle().Subject;
+        Fid(feature, "NEAR_FID").Should().Be(0, "EPSG:6318 resolved via the CRS registry ranks by ground metres");
+        Dist(feature).Should().BeApproximately(70_900, 709);
     }
 }

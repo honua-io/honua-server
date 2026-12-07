@@ -48,6 +48,9 @@ internal sealed partial class StreamingFileImportService
         public DatumTransformationSelection? RequestedDatumSelection { get; init; }
         public ImportReportRecorder? RowRecorder { get; init; }
         public List<int> SourceRows { get; init; } = [];
+
+        // Shared by every batch of one import, so widenings made batch by batch reach the import result.
+        public List<string> FitWarnings { get; init; } = [];
     }
 
     private sealed record ImportBatchWriteRequest

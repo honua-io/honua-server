@@ -72,6 +72,17 @@ public sealed class WebMercatorMvtPolarClampIntegrationTests : IAsyncLifetime
             );
             INSERT INTO {{_schema}}.continents (objectid, geom, name)
             VALUES (1, ST_GeomFromText('{{PolarPolygonWkt}}', 4326), 'Antarctica');
+
+            INSERT INTO {{_schema}}.features (layer_id, objectid, geometry, attributes)
+            VALUES (2, 10, ST_Transform(ST_SetSRID(ST_Point(-157.8583, 21.3069), 4326), 3760), '{"name":"Honolulu"}'::jsonb);
+
+            CREATE TABLE {{_schema}}.hawaii_points (
+                objectid bigint PRIMARY KEY,
+                geom geometry(Point, 3760),
+                name text
+            );
+            INSERT INTO {{_schema}}.hawaii_points (objectid, geom, name)
+            VALUES (10, ST_Transform(ST_SetSRID(ST_Point(-157.8583, 21.3069), 4326), 3760), 'Honolulu');
             """);
     }
 
@@ -127,6 +138,31 @@ public sealed class WebMercatorMvtPolarClampIntegrationTests : IAsyncLifetime
         AssertSinglePolarFeature(payload);
     }
 
+    [IntegrationTheory]
+    [InlineData(0, 0, 0)]
+    [InlineData(1, 14, 5)]
+    public async Task ManagedAndSourceBackedMvtTile_StatePlaneEpsg3760_ReturnsHawaiiPointAtZ0AndZ5(int x, int y, int z)
+    {
+        var query = CreateQueryBuilder().BuildMvtTileQuery(
+            2, x, y, z,
+            new FeatureQuery { SpatialReferenceSrid = 3760 },
+            Options,
+            new TileLimits(),
+            CoreGeometryStorageType.Geometry);
+
+        var managedPayload = await ExecuteManagedTileAsync(query);
+        managedPayload.Should().NotBeNullOrEmpty();
+        MvtTileDecoder.Decode(managedPayload!).Layer("layer").Features.Should().ContainSingle();
+
+        var sourcePayload = await CreateReader("hawaii_points", 3760).GetMvtTileAsync(
+            2, x, y, z,
+            new FeatureQuery(),
+            Options,
+            new TileLimits());
+        sourcePayload.Should().NotBeNullOrEmpty();
+        MvtTileDecoder.Decode(sourcePayload!).Layer("layer").Features.Should().ContainSingle();
+    }
+
     private static void AssertSinglePolarFeature(byte[]? payload)
     {
         payload.Should().NotBeNullOrEmpty();
@@ -153,16 +189,16 @@ public sealed class WebMercatorMvtPolarClampIntegrationTests : IAsyncLifetime
         return new FeatureQueryBuilder(pool, new GeometryProcessor(), _schema);
     }
 
-    private PostgresStorageMappedFeatureReader CreateReader()
+    private PostgresStorageMappedFeatureReader CreateReader(string tableName = "continents", int srid = 4326)
     {
         var resource = new MetadataV2Object
         {
-            Metadata = new MetadataV2ObjectMetadata { Id = "res-continents", Name = "Continents" },
+            Metadata = new MetadataV2ObjectMetadata { Id = $"res-{tableName}", Name = tableName },
             Type = MetadataV2ObjectType.FeatureDataset,
             Spatial = new MetadataV2ObjectSpatial
             {
-                SpatialReference = MetadataV2SpatialReference.Wgs84,
-                GeometryType = MetadataV2GeometryType.Polygon,
+                SpatialReference = new MetadataV2SpatialReference { Srid = srid, Crs = $"EPSG:{srid}", IsGeographic = srid == 4326 },
+                GeometryType = tableName == "continents" ? MetadataV2GeometryType.Polygon : MetadataV2GeometryType.Point,
                 PrimaryGeometryField = "geom",
             },
             SchemaFields =
@@ -174,11 +210,11 @@ public sealed class WebMercatorMvtPolarClampIntegrationTests : IAsyncLifetime
         };
 
         var mapping = new FeatureStorageMapping(
-            TableName: "continents",
+            TableName: tableName,
             SchemaName: _schema,
             PrimaryKeyColumn: "objectid",
             GeometryColumn: "geom",
-            StorageSrid: 4326,
+            StorageSrid: srid,
             AttributesColumn: null,
             ProviderOptions: null);
 

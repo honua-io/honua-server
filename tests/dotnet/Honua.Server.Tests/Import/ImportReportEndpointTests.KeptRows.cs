@@ -16,7 +16,7 @@ public sealed partial class ImportReportEndpointTests
     {
         var table = NewTable();
         var seed = await ImportThroughServiceAsync(
-            new ImportReportUpload("seed.csv", "name,n,wkt\nseed,1,\"POINT (1 2)\"\n", table), ImportLoadMode.Replace);
+            new ImportReportUpload("seed.csv", "name,n,wkt\nseed,9007199254740993,\"POINT (1 2)\"\n", table), ImportLoadMode.Replace);
         seed.Success.Should().BeTrue(seed.ErrorMessage);
         var rows = new StringBuilder("name,n,wkt\n");
         for (var row = 1; row <= 6_000; row++)
@@ -28,7 +28,7 @@ public sealed partial class ImportReportEndpointTests
         var upsert = await ImportThroughServiceAsync(
             new ImportReportUpload("rows.csv", rows.ToString(), table), ImportLoadMode.Upsert);
 
-        upsert.Success.Should().BeFalse("an upsert never widens the whole-number column for a late decimal");
+        upsert.Success.Should().BeFalse("widening column 'n' to double precision would round existing whole number 9007199254740993");
         var kept = (await ImportReportTestFiles.StoredNamesAsync(_fixture, seed.PhysicalTableName!)).Count - 1;
         kept.Should().BePositive("the upsert writes each batch straight to the table");
         var report = await GetJsonAsync(upsert.ReportUrl!);

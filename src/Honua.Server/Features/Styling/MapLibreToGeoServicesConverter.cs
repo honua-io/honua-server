@@ -4,22 +4,22 @@
 using System.Globalization;
 using System.Linq;
 using System.Text.Json;
+using Honua.Core.Features.Styling.Domain;
 using GeometryType = Honua.Core.Features.Metadata.Domain.V2.MetadataV2GeometryType;
 
 namespace Honua.Server.Features.Styling;
 
-internal static class MapLibreToGeoServicesConverter
+internal static partial class MapLibreToGeoServicesConverter
 {
     public static string Convert(string mapLibreStyleJson, StyleLayerDescriptor layer)
-    {
-        if (string.IsNullOrWhiteSpace(mapLibreStyleJson))
-        {
-            return StyleJsonUtilities.Serialize(StyleDefaults.BuildDefaultDrawingInfo(layer));
-        }
+        => ConvertWithDowngrades(mapLibreStyleJson, layer).DrawingInfoJson;
 
-        if (layer.GeometryType is GeometryType.None)
+    // Downgrades name what the drawingInfo cannot carry, so a GeoServices client draws differently from server maps.
+    public static DrawingInfoConversion ConvertWithDowngrades(string mapLibreStyleJson, StyleLayerDescriptor layer)
+    {
+        if (string.IsNullOrWhiteSpace(mapLibreStyleJson) || layer.GeometryType is GeometryType.None)
         {
-            return StyleJsonUtilities.Serialize(StyleDefaults.BuildDefaultDrawingInfo(layer));
+            return DrawingInfoConversion.Default(layer);
         }
 
         try
@@ -27,34 +27,35 @@ internal static class MapLibreToGeoServicesConverter
             using var document = JsonDocument.Parse(mapLibreStyleJson);
             var root = document.RootElement;
 
-            if (!root.TryGetProperty("layers", out var layersElement) || layersElement.ValueKind != JsonValueKind.Array)
+            if (!root.TryGetProperty("layers", out var layersElement)
+                || layersElement.ValueKind != JsonValueKind.Array
+                || !TrySelectLayers(layersElement, layer, out var primaryLayer, out var outlineLayer))
             {
-                return StyleJsonUtilities.Serialize(StyleDefaults.BuildDefaultDrawingInfo(layer));
-            }
-
-            if (!TrySelectLayers(layersElement, layer, out var primaryLayer, out var outlineLayer))
-            {
-                return StyleJsonUtilities.Serialize(StyleDefaults.BuildDefaultDrawingInfo(layer));
+                return DrawingInfoConversion.Default(layer);
             }
 
             JsonElement? metadata = root.TryGetProperty("metadata", out var metadataElement)
                 ? metadataElement
                 : null;
 
-            return BuildDrawingInfo(primaryLayer, outlineLayer, layer, metadata);
+            var downgrades = new List<UnsupportedSymbolizerInfo>();
+            var foldedLayer = FoldFilteredLayers(new FilteredLayerScan(layersElement, primaryLayer, layer), downgrades);
+            RecordUnrepresentableColor(foldedLayer.Layer, layer, downgrades);
+            return new DrawingInfoConversion(BuildDrawingInfo(foldedLayer, outlineLayer, layer, metadata), downgrades);
         }
         catch (JsonException)
         {
-            return StyleJsonUtilities.Serialize(StyleDefaults.BuildDefaultDrawingInfo(layer));
+            return DrawingInfoConversion.Default(layer);
         }
     }
 
     private static string BuildDrawingInfo(
-        JsonElement primaryLayer,
+        FoldedLayer foldedLayer,
         JsonElement? outlineLayer,
         StyleLayerDescriptor layer,
         JsonElement? metadata)
     {
+        var primaryLayer = foldedLayer.Layer;
         if (layer.GeometryType is GeometryType.Point or GeometryType.MultiPoint
             && TryGetLayerType(primaryLayer, out var layerType)
             && string.Equals(layerType, "symbol", StringComparison.OrdinalIgnoreCase)
@@ -94,7 +95,7 @@ internal static class MapLibreToGeoServicesConverter
                     layer.GeometryType,
                     matchField,
                     matchStops,
-                    fallbackColor,
+                    foldedLayer.OmitDefaultSymbol ? null : fallbackColor,
                     opacity,
                     outline,
                     lineWidth,
@@ -104,17 +105,19 @@ internal static class MapLibreToGeoServicesConverter
 
             if (TryParseStepExpression(colorElement, out var stepField, out var baseColor, out var stepStops, out var caseFallback))
             {
-                return StyleJsonUtilities.Serialize(BuildClassBreakDrawingInfo(
+                var classBreakDrawingInfo = BuildClassBreakDrawingInfo(
                     layer.GeometryType,
                     stepField,
                     baseColor,
                     stepStops,
-                    caseFallback,
+                    foldedLayer.OmitDefaultSymbol ? null : caseFallback,
                     opacity,
                     outline,
                     lineWidth,
                     size,
-                    lineStyle));
+                    lineStyle);
+                ApplyClassRange(classBreakDrawingInfo, colorElement);
+                return StyleJsonUtilities.Serialize(classBreakDrawingInfo);
             }
         }
 
@@ -1539,15 +1542,18 @@ internal static class MapLibreToGeoServicesConverter
         }
 
         var items = guardExpression.EnumerateArray().ToArray();
-        if (items.Length != 3
+        var isMatch = string.Equals(expectedInnerOperator, "match", StringComparison.OrdinalIgnoreCase);
+        if (items.Length < 3
+            || (isMatch && items.Length != 3)
             || items[0].ValueKind != JsonValueKind.String
             || !string.Equals(items[0].GetString(), "all", StringComparison.OrdinalIgnoreCase)
-            || !IsHasGuard(items[1], field))
+            || !IsHasGuard(items[1], field)
+            || !items.Skip(3).All(term => ParseClassRangeBound(term, field) is not null))
         {
             return false;
         }
 
-        return string.Equals(expectedInnerOperator, "match", StringComparison.OrdinalIgnoreCase)
+        return isMatch
             ? IsTypeofComparison(items[2], field, "!=", "null")
             : IsTypeofComparison(items[2], field, "==", "number")
                 || IsTypeofComparison(items[2], field, "!=", "string");

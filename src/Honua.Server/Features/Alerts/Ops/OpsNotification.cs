@@ -23,6 +23,8 @@ internal sealed record OpsNotification
 
     public OpsConsolePage? ConsolePage { get; init; }
 
+    public string? ReminderGuidance { get; init; }
+
     public string? JobId { get; init; }
     public string? OperationInstanceId { get; init; }
     public string? CorrelationId { get; init; }

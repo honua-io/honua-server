@@ -3,6 +3,7 @@
 
 using System.Globalization;
 using System.Text;
+using Honua.Core.Features.FileImport.Domain;
 using Honua.Core.Features.FileImport.Services;
 using Honua.Core.Features.Import.Domain;
 using Honua.Db.Postgres.Features.FileImport;
@@ -61,7 +62,7 @@ public sealed partial class ImportTypedColumnTests
               {"type":"Feature","geometry":{"type":"Point","coordinates":[1,2]},"properties":{"parcel":2,"name":"two"}},
               {"type":"Feature","geometry":{"type":"Point","coordinates":[1,2]},"properties":{"parcel":3,"name":"three"}},
               {"type":"Feature","geometry":{"type":"Point","coordinates":[1,2]},"properties":{"parcel":4,"name":"four"}},
-              {"type":"Feature","geometry":{"type":"Point","coordinates":[1,2]},"properties":{"parcel":"01","name":"text"}},
+              {"type":"Feature","geometry":{"type":"Point","coordinates":[1,2]},"properties":{"parcel":"text","name":"text"}},
               {"type":"Feature","geometry":{"type":"Point","coordinates":[1,2]},"properties":{"parcel":1,"name":"repeat"}},
               {"type":"Feature","geometry":{"type":"Point","coordinates":[1,2]},"properties":{"parcel":null,"name":"empty"}}]}
             """;
@@ -70,6 +71,11 @@ public sealed partial class ImportTypedColumnTests
 
         created.Success.Should().BeTrue(created.ErrorMessage);
         created.FeatureCount.Should().Be(4);
+        const string leadingZeroText = """
+            {"type":"FeatureCollection","features":[
+              {"type":"Feature","geometry":{"type":"Point","coordinates":[1,2]},"properties":{"parcel":"01","name":"leading-zero"}}]}
+            """;
+        (await dataset.LoadAsync(ImportLoadMode.Append, leadingZeroText)).FeatureCount.Should().Be(0);
         (await dataset.ScalarAsync("SELECT string_agg(parcel::text || ':' || name, ',' ORDER BY parcel) FROM {0}"))
             .Should().Be("1:one,2:two,3:three,4:four");
     }
@@ -128,8 +134,9 @@ public sealed partial class ImportTypedColumnTests
     {
         var dataset = await CreateKeyedDatasetAsync("keyed_adopt");
         (await dataset.LoadAsync(
-            ImportLoadMode.CreateOnly, new SourceFile("parcel,name,longitude,latitude\n10.0,a,-157.1,21.3\n20,b,-157.2,21.3\n", "base.csv")))
+            ImportLoadMode.CreateOnly, new SourceFile("parcel,name,longitude,latitude\n10,a,-157.1,21.3\n20,b,-157.2,21.3\n", "base.csv")))
             .Success.Should().BeTrue();
+        await dataset.ScalarAsync("UPDATE {0} SET properties = jsonb_set(properties, '{{parcel}}', '\"10.0\"') WHERE name = 'a'");
 
         var upserted = await dataset.LoadAsync(ImportLoadMode.Upsert, Parcels((10, "a2")), "parcel");
 
@@ -167,20 +174,32 @@ public sealed partial class ImportTypedColumnTests
     {
         private string _physicalTable = string.Empty;
 
+        public StreamingFileImportService Service => service;
+
+        public string Schema => target.Schema;
+
+        public ImportRequest Request(Stream stream, ImportLoadMode mode, string fileName = "parcels.geojson") => new()
+        {
+            FileStream = stream,
+            FileName = fileName,
+            TableName = target.LogicalName,
+            TargetSchema = target.Schema,
+            SourceSrid = 4326,
+            TargetSrid = 4326,
+            LoadMode = mode
+        };
+
+        public ImportProgress Job(string jobId)
+            => ImportProgress.CreateInitial(jobId, target.LogicalName, SupportedFileFormat.GeoJson) with
+            {
+                TargetSchema = target.Schema,
+                LoadMode = ImportLoadMode.Replace
+            };
+
         public async Task<ImportResult> LoadAsync(ImportLoadMode mode, SourceFile file, string? keyField = null)
         {
             await using var stream = new MemoryStream(Encoding.UTF8.GetBytes(file.Content));
-            var result = await service.ImportFileAsync(new ImportRequest
-            {
-                FileStream = stream,
-                FileName = file.Name,
-                TableName = target.LogicalName,
-                TargetSchema = target.Schema,
-                SourceSrid = 4326,
-                TargetSrid = 4326,
-                LoadMode = mode,
-                KeyColumns = keyField is null ? [] : [keyField]
-            });
+            var result = await service.ImportFileAsync(Request(stream, mode, file.Name) with { KeyColumns = keyField is null ? [] : [keyField] });
             _physicalTable = result.PhysicalTableName ?? _physicalTable;
             return result;
         }

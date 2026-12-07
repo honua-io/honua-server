@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Features.FeatureStore.Abstractions;
+using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Domain.V2;
 
@@ -134,9 +135,13 @@ public sealed class TileFeatureProviderResolver(FeatureProviderQueryRouter? prov
 
         var binding = snapshot.ResolveStorageBinding(publication);
         return binding is not null
-            ? !string.IsNullOrWhiteSpace(binding.ConnectionId)
+            ? !string.IsNullOrWhiteSpace(binding.ConnectionId) || IsSourceBacked(binding)
             : !string.IsNullOrWhiteSpace(publication.StorageBindingId);
     }
+
+    private static bool IsSourceBacked(MetadataV2StorageBinding binding)
+        => bool.TryParse(binding.ReadStringOption(FeatureStorageMapping.SourceBackedOption), out var sourceBacked)
+           && sourceBacked;
 
     private FeatureProviderQueryRouter RequireRouter()
     {
