@@ -60,18 +60,27 @@ internal static partial class GPServerEndpoints
             CapabilityMessage: null);
     }
 
-    private static GPServerOutputReprojection.ReprojectionOutcome? TryResolveAsyncFeatureStreamOutSr(
+    private static GPServerOutputReprojection.ReprojectionOutcome ResolveAsyncOutSrOutcome(
         HttpContext context,
         ExecutionJobRecord job,
         (string Value, int WorkingSrid, int OutSrid) target)
-        => TryResolveFeatureStreamOutSr(new FeatureStreamOutSrRequest
+    {
+        if (TryResolveFeatureStreamOutSr(new FeatureStreamOutSrRequest
+            {
+                Job = job,
+                Value = target.Value,
+                WorkingSrid = target.WorkingSrid,
+                OutSrid = target.OutSrid,
+                Transforms = context.RequestServices.GetService<ICoordinateTransformService>(),
+            }) is { } streamOutcome)
         {
-            Job = job,
-            Value = target.Value,
-            WorkingSrid = target.WorkingSrid,
-            OutSrid = target.OutSrid,
-            Transforms = context.RequestServices.GetService<ICoordinateTransformService>(),
-        });
+            return streamOutcome;
+        }
+
+        var logger = context.RequestServices.GetService<ILoggerFactory>()?.CreateLogger(typeof(GPServerEndpoints));
+        return GPServerOutputReprojection.TryReprojectGeoJsonValue(
+            new() { Value = target.Value, FromSrid = target.WorkingSrid, OutSrid = target.OutSrid, Logger = logger });
+    }
 
     private static bool IsLinkedFeatureStreamRoute(ExecutionJobRecord job, string value)
     {

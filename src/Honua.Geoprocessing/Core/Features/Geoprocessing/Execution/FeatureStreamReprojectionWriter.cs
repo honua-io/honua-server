@@ -70,7 +70,7 @@ internal static class FeatureStreamReprojectionWriter
     }
 
     private static async ValueTask<IFeature> ReprojectRowAsync(
-        FeatureStreamRow row,
+        VerifiedFeatureRow row,
         RowReprojectContext context,
         CancellationToken cancellationToken)
     {

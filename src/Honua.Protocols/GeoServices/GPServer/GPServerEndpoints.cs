@@ -2121,10 +2121,7 @@ internal static partial class GPServerEndpoints
             int.TryParse(workingRaw, NumberStyles.Integer, CultureInfo.InvariantCulture, out workingSrid);
         }
 
-        var logger = context.RequestServices.GetService<ILoggerFactory>()?.CreateLogger(typeof(GPServerEndpoints));
-        var outcome = TryResolveAsyncFeatureStreamOutSr(context, job, (value, workingSrid, outSr))
-            ?? GPServerOutputReprojection.TryReprojectGeoJsonValue(
-                new() { Value = value, FromSrid = workingSrid, OutSrid = outSr, Logger = logger });
+        var outcome = ResolveAsyncOutSrOutcome(context, job, (value, workingSrid, outSr));
         if (outcome.Reprojected)
         {
             value = outcome.Value ?? value;
