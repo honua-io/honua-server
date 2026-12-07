@@ -51,6 +51,21 @@ internal static class ExportCreateDefaults
             return Refuse("The source is not a routable Layer of that Service.", StatusCodes.Status404NotFound);
         }
 
+        var binding = snapshot.ResolveStorageBinding(published.Publication);
+        if (binding is not null && !ExportLayerSource.IsSupportedBinding(published.Resource, binding))
+        {
+            return Refuse(
+                "This Layer's storage backend cannot be exported as files yet; publish it from PostgreSQL/PostGIS or import it into managed storage first.",
+                StatusCodes.Status422UnprocessableEntity);
+        }
+
+        if (binding is null && snapshot.Graph.StorageBindings.Count > 0)
+        {
+            return Refuse(
+                "This Layer has no exportable storage binding; publish it from PostgreSQL/PostGIS or import it into managed storage first.",
+                StatusCodes.Status422UnprocessableEntity);
+        }
+
         var resource = published.Resource;
         var start = BuildStartRequest(request, resource, bounds);
         var title = string.IsNullOrWhiteSpace(resource.Metadata.Title) ? null : resource.Metadata.Title.Trim();
