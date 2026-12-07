@@ -32,14 +32,14 @@ internal sealed class GrpcFeaturePageBuffer
     internal bool TryAdd(Proto.Feature feature)
     {
         var size = WireSize(feature);
+        if (Features.Count >= _maxFeatures || (Features.Count > 0 && _featureBytes + size > _featureByteBudget))
+        {
+            return false;
+        }
+
         if (size > _featureByteBudget)
         {
             throw OversizedFeature(feature.Id, _featureByteBudget);
-        }
-
-        if (Features.Count >= _maxFeatures || _featureBytes + size > _featureByteBudget)
-        {
-            return false;
         }
 
         Features.Add(feature);

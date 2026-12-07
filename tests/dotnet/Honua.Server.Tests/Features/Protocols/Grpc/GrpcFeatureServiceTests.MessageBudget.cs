@@ -76,6 +76,31 @@ public sealed partial class GrpcFeatureServiceTests
         failure.Which.Status.Detail.Should().Contain("Feature 1 ");
     }
 
+    [UnitTest]
+    [Endpoint("POST /grpc/geospatial.v1.FeatureService/QueryFeaturesStream")]
+    public void TryAdd_PopulatedFirstPageBuffer_ReturnsFalseSoCallerCanRetryOnContinuationPage()
+    {
+        var firstEnvelope = new Proto.FeaturePage
+        {
+            ObjectIdFieldName = "objectid",
+            Fields = { Enumerable.Range(0, 200).Select(i => new Proto.FieldDefinition { Name = $"field_{i:D3}" }) },
+        };
+        var continuationEnvelope = new Proto.FeaturePage();
+        var firstPage = new GrpcFeaturePageBuffer(SmallSendLimitBytes, 100, firstEnvelope);
+        var smallFeature = new Proto.Feature { Id = 1 };
+        var fitsOnlyContinuation = new Proto.Feature
+        {
+            Id = 2,
+            Attributes = { ["payload"] = new Proto.AttributeValue { StringValue = new string('x', SmallSendLimitBytes - (4 * 1024) - 512) } },
+        };
+
+        firstPage.TryAdd(smallFeature).Should().BeTrue();
+        firstPage.TryAdd(fitsOnlyContinuation).Should().BeFalse();
+
+        var continuationPage = new GrpcFeaturePageBuffer(SmallSendLimitBytes, 100, continuationEnvelope);
+        continuationPage.TryAdd(fitsOnlyContinuation).Should().BeTrue();
+    }
+
     private HonuaFeatureService CreateSmallSendLimitService(GrpcApplyEditsReceipts receipts)
         => CreateServiceWithGrpcOptions(new GrpcOptions { MaxSendMessageSize = SmallSendLimitBytes }, receipts);
 
