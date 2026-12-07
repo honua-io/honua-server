@@ -746,7 +746,7 @@ internal sealed class PostgresCoreSchemaGuard : IDatabaseSchemaGuard
             .ConfigureAwait(false);
     }
 
-    private static bool IsPostDropPayloadRasterData(IReadOnlyDictionary<(string Table, string Item), string> definitions)
+    private static bool IsPostDropPayloadRasterData(Dictionary<(string Table, string Property), string> definitions)
         => !definitions.ContainsKey(("raster_data", "column raster"))
             && definitions.ContainsKey(("raster_data", "column convex_hull"))
             && definitions.ContainsKey(("raster_data", "column envelope"))
@@ -754,18 +754,18 @@ internal sealed class PostgresCoreSchemaGuard : IDatabaseSchemaGuard
             && definitions.ContainsKey(("raster_data", "index idx_raster_data_envelope_geom"));
 
     private static bool RasterBaselineEntryMatches(
-        KeyValuePair<(string Table, string Item), string> entry,
-        IReadOnlyDictionary<(string Table, string Item), string> definitions,
+        KeyValuePair<(string Table, string Property), string> entry,
+        Dictionary<(string Table, string Property), string> definitions,
         bool postDropPayload)
     {
         if (postDropPayload && entry.Key.Table == "raster_data")
         {
-            if (_postDropPayloadOmittedRasterDataItems.Contains(entry.Key.Item))
+            if (_postDropPayloadOmittedRasterDataItems.Contains(entry.Key.Property))
             {
                 return true;
             }
 
-            if (_postDropPayloadStoredRasterDataColumns.TryGetValue(entry.Key.Item, out var expectedStored))
+            if (_postDropPayloadStoredRasterDataColumns.TryGetValue(entry.Key.Property, out var expectedStored))
             {
                 return definitions.TryGetValue(entry.Key, out var actualStored) && actualStored == expectedStored;
             }
