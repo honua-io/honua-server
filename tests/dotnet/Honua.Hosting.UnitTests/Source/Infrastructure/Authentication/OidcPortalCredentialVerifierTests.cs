@@ -79,10 +79,13 @@ public sealed class OidcPortalCredentialVerifierTests
 
     private static async Task<PortalTokenValidation?> IssueAndValidateBearerAsync(PortalCredentialPrincipal verified)
     {
+        var services = new ServiceCollection();
+        services.AddSingleton<ILicenseEntitlementService>(new MutableLicenseEntitlementService(HonuaEdition.Enterprise));
+        services.AddSingleton<IPortalTokenSourceValidator>(sp => new PortalTokenSourceValidator(sp));
         var issuer = new PortalTokenIssuer(
             new Honua.Infrastructure.Security.InMemorySecurityTokenStore(),
             NullLogger<PortalTokenIssuer>.Instance,
-            serviceProvider: EnterpriseEntitledServices());
+            serviceProvider: services.BuildServiceProvider());
         var issuance = await issuer.IssueAsync(
             new PortalTokenIssueRequest(
                 verified.PrincipalId, verified.DisplayName, verified.TenantId, verified.Roles,
