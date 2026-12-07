@@ -173,6 +173,35 @@ public sealed class PgRoutingProviderIntegrationTests : IClassFixture<PgRoutingF
     }
 
     [RoutingTest(RoutingTestEnv)]
+    public async Task SolveRoute_StopBeyondSnapTolerance_IsUnlocatedAndDoesNotSolve()
+    {
+        // 0.45 degrees east of the lattice's east edge is about 50 km at the equator.
+        var request = new RouteSolveRequest(
+        [
+            new RoutePoint(0.00, 0.00),
+            new RoutePoint(0.47, 0.00),
+        ]);
+
+        var result = await _provider.SolveRouteAsync(request, CancellationToken.None);
+
+        Assert.False(result.Solved, "A stop farther than the snap tolerance from the network is unlocated.");
+    }
+
+    [RoutingTest(RoutingTestEnv)]
+    public async Task SolveRoute_StopTenMetresOffTheNetwork_StillRoutes()
+    {
+        var request = new RouteSolveRequest(
+        [
+            new RoutePoint(0.00, 0.00),
+            new RoutePoint(0.02, 0.02 + 0.00009),
+        ]);
+
+        var result = await _provider.SolveRouteAsync(request, CancellationToken.None);
+
+        Assert.True(result.Solved, "A stop within the snap tolerance snaps to its nearest vertex.");
+    }
+
+    [RoutingTest(RoutingTestEnv)]
     public async Task SolveServiceArea_TinyBreak_DoesNotEmitDegenerateEmptyRingsPolygon()
     {
         // A break of 0.5 over the uniform cost-1 lattice reaches only the facility

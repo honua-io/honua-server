@@ -215,6 +215,52 @@ public sealed class WkbGeometryReaderTests
         parsedMp.Vertices[1].Latitude.Should().BeApproximately(37.8, 1e-9);
     }
 
+    [Fact]
+    public void Parse_PolygonWithOneHole_KeepsOuterRingAndCountsInteriorRing()
+    {
+        var outer = new[] { (0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0), (0.0, 0.0) };
+        var hole = new[] { (4.0, 4.0), (6.0, 4.0), (6.0, 6.0), (4.0, 6.0), (4.0, 4.0) };
+
+        var geometry = WkbGeometryReader.Parse(BuildXyPolygon(outer, hole));
+
+        geometry.Should().NotBeNull();
+        geometry!.Kind.Should().Be(SceneGeometryKind.Polygon);
+        geometry.Vertices.Should().HaveCount(outer.Length);
+        geometry.Vertices[1].Longitude.Should().Be(10.0);
+        geometry.InteriorRingCount.Should().Be(1);
+    }
+
+    [Fact]
+    public void Parse_PolygonWithoutHoles_ReportsNoInteriorRings()
+    {
+        var outer = new[] { (0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 0.0) };
+
+        var geometry = WkbGeometryReader.Parse(BuildXyPolygon(outer));
+
+        geometry!.InteriorRingCount.Should().Be(0);
+    }
+
+    private static byte[] BuildXyPolygon(params (double X, double Y)[][] rings)
+    {
+        var size = 1 + 4 + 4 + rings.Sum(ring => 4 + (ring.Length * 16));
+        var buffer = new byte[size];
+        var span = buffer.AsSpan();
+        span[0] = 1;
+        BinaryPrimitives.WriteUInt32LittleEndian(span.Slice(1, 4), 3u);
+        BinaryPrimitives.WriteUInt32LittleEndian(span.Slice(5, 4), (uint)rings.Length);
+        var pos = 9;
+        foreach (var ring in rings)
+        {
+            BinaryPrimitives.WriteUInt32LittleEndian(span.Slice(pos, 4), (uint)ring.Length); pos += 4;
+            foreach (var (x, y) in ring)
+            {
+                BinaryPrimitives.WriteDoubleLittleEndian(span.Slice(pos, 8), x); pos += 8;
+                BinaryPrimitives.WriteDoubleLittleEndian(span.Slice(pos, 8), y); pos += 8;
+            }
+        }
+        return buffer;
+    }
+
     private static byte[] BuildLineString(
         (double X, double Y, double M)[] vertices,
         int? isoType = null,

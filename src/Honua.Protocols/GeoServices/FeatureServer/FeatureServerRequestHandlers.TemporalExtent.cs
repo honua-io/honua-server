@@ -4,6 +4,7 @@
 using System.Globalization;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.FeatureStore.Abstractions;
+using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Validation.Abstractions;
@@ -121,6 +122,7 @@ internal static partial class FeatureServerEndpoints
         }
 
         var range = temporalRange.Value;
+        DateTimeOffset? max = range.Max is { } rangeMax ? TemporalExtentResult.CeilingToMillisecond(rangeMax) : null;
         var response = new TemporalExtentResponse
         {
             LayerId = layerId,
@@ -128,9 +130,9 @@ internal static partial class FeatureServerEndpoints
             StartTimeField = range.StartFieldName,
             EndTimeField = range.EndFieldName,
             Min = range.Min?.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ss.fffZ", CultureInfo.InvariantCulture),
-            Max = range.Max?.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ss.fffZ", CultureInfo.InvariantCulture),
+            Max = max?.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ss.fffZ", CultureInfo.InvariantCulture),
             MinEpochMs = range.Min?.ToUnixTimeMilliseconds(),
-            MaxEpochMs = range.Max?.ToUnixTimeMilliseconds()
+            MaxEpochMs = max?.ToUnixTimeMilliseconds()
         };
 
         activity?.SetTag("featureserver.temporal.has_extent", range.HasExtent);

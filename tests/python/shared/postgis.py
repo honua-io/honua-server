@@ -27,6 +27,9 @@ from testcontainers.postgres import PostgresContainer
 
 
 MIGRATIONS_DIR = Path(__file__).resolve().parents[3] / "src/Honua.Server/Migrations"
+RASTER_BLOCKS_MIGRATION = (
+    Path(__file__).resolve().parents[3] / "src/Honua.Db/Postgres/Migrations/009_CreateRasterBlocks.sql"
+)
 
 
 class PostGISFixture:
@@ -777,6 +780,9 @@ class PostGISFixture:
                     );
                     """
                 )
+
+                # Raster reads assemble pixels from raster_blocks; its write trigger fills them on insert.
+                conn.execute(RASTER_BLOCKS_MIGRATION.read_text().replace("$HonuaSchema$", "honua"))
 
                 # Migration-owned storage policy (055_SetRasterDataExternalStorage.sql); the core
                 # schema guard rejects a raster table without it on the next server boot (#4889).

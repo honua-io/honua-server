@@ -17,7 +17,7 @@ import xml.etree.ElementTree as ET
 ROOT = Path(__file__).resolve().parents[2]
 GDAL_IMAGE = "ghcr.io/osgeo/gdal:ubuntu-full-3.13.1@sha256:aff1d5515aa0e9b50be34ab11d6c0c2cfabc23cdcb7a2e0bc5748101eedb3e4a"
 FILE_IMPORTS = [
-    "ImportFileAsync_ExistingTarget_WithOverwriteTrue_ReplacesLiveRows",
+    "ImportFileAsync_ExistingTarget_WithReplace_ReplacesLiveRows",
     "ImportFileAsync_WithoutOverwrite_CreatesStagingTableAndSucceeds",
     "ImportFileAsync_GeoPackageWithLocalSrsId_ResolvesEpsgAndTransformsGeometry",
 ]

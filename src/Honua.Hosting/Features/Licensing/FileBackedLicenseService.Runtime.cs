@@ -16,6 +16,7 @@ internal sealed partial class FileBackedLicenseService
     private CancellationTokenSource _operationCancellation = new();
     private Task? _revalidationTask;
     private bool _suppressExpiryWarnings;
+    private string? _unreadableLicenseSecret;
     private bool _disposed;
 
     public bool IsBlocked => GetSnapshot() is { Edition: > HonuaEdition.Community, IsValid: false };
@@ -56,6 +57,13 @@ internal sealed partial class FileBackedLicenseService
             return;
         }
         var edition = options.Edition ?? (snapshot.Edition > HonuaEdition.Community ? snapshot.Edition : HonuaEdition.Pro);
+        if (_unreadableLicenseSecret is { } secretFailure
+            && snapshot.ValidationState is LicenseValidationState.NoLicenseConfigured or LicenseValidationState.MissingFile)
+        {
+            throw new InvalidOperationException(
+                $"Honua {edition} startup refused: the license secret could not be read ({secretFailure}). Check {LicenseOptions.SectionName}:{nameof(LicenseOptions.LicenseContentSecretRef)} and the server's access to that secret, then restart. Community fallback is disabled.");
+        }
+
         var state = snapshot.ValidationState switch
         {
             LicenseValidationState.NoLicenseConfigured or LicenseValidationState.MissingFile => "missing",

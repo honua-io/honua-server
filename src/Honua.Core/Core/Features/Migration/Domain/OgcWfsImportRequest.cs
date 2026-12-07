@@ -67,6 +67,8 @@ public sealed record OgcWfsImportResult
 {
     public required bool Success { get; init; }
 
+    public bool PartiallySucceeded { get; init; }
+
     public bool WasDryRun { get; init; }
 
     public required string SourceServiceUrl { get; init; }

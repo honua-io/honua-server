@@ -33,7 +33,7 @@ services:
   # Named volumes are created as root. Initialize the storage volume for the
   # non-root server UID before Honua starts so imports work on a clean install.
   storage-init:
-    image: alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+    image: alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
     entrypoint: ["sh", "-c"]
     command: ["chown -R ${HONUA_CONTAINER_UID:-1001}:${HONUA_CONTAINER_UID:-1001} /storage"]
     user: "0:0"
@@ -98,8 +98,6 @@ services:
       FileStorage__AwsS3__ForcePathStyle: "${HONUA_S3_FORCE_PATH_STYLE:-true}"
       FileStorage__AwsS3__AccessKeyId: "${HONUA_S3_ACCESS_KEY_ID:-}"
       FileStorage__AwsS3__SecretAccessKey: "${HONUA_S3_SECRET_ACCESS_KEY:-}"
-      Security__ConnectionEncryption__MasterKey: "${HONUA_CONNECTION_ENCRYPTION_MASTER_KEY:-honua-compose-dev-master-key-0123456789}"
-      Security__ConnectionEncryption__Salt: "${HONUA_CONNECTION_ENCRYPTION_SALT:-aG9udWEtY29tcG9zZS1kZXYtc2FsdC0yMDI2}"
       Cors__AllowedOrigins__0: "${HONUA_DEV_CORS_ORIGIN:-http://localhost:3000}"
       Cors__AllowedOrigins__1: "${HONUA_DEV_ADMIN_CORS_ORIGIN:-http://localhost:5174}"
       Kestrel__Endpoints__Http__Url: "http://+:8080"
