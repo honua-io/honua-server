@@ -13,5 +13,7 @@ public sealed record SceneGenerationOptions
 
     public MetadataV2ExtrusionInfo? ExtrusionOverride { get; init; }
 
+    public string VerticalUnit { get; init; } = MetadataV2VerticalUnits.Meters;
+
     public int CacheMaxAgeSeconds { get; init; } = 3600;
 }

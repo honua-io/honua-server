@@ -26617,13 +26617,32 @@
           "Metadata"
         ],
         "summary": "Sync Layer Schema With Its Source Table",
-        "description": "Refreshes a layer read from a table on a registered connection: published fields the table no longer has are removed, retyped and added columns are followed, and the feature snapshot is rebuilt, in the same refresh as the connection's feature refresh. Returns the added, removed and updated field names and the resulting field configuration.",
+        "description": "Refreshes a layer read from a table on a registered connection: published fields the table no longer has are removed, retyped and import-added columns are followed, and the feature snapshot is rebuilt, in the same refresh as the connection's feature refresh. Any other new or renamed column is never published on its own: the response lists it in unpublishedSourceColumns, and naming it in addFields publishes it as a field. Returns the added, removed and updated field names, the unpublished source columns and the resulting field configuration.",
         "operationId": "syncAdminLayerSchema",
         "parameters": [
           {
             "$ref": "#/components/parameters/AdminAuthoringLayerId"
           }
         ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "addFields": {
+                    "type": "array",
+                    "description": "Source columns the layer does not publish yet, to publish as fields. A name that is not an unpublished column of the source table is refused with 400 and nothing changes.",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Schema sync summary and refreshed field configuration.",
@@ -29654,6 +29673,35 @@
             ],
             "nullable": true,
             "description": "The invalid-geometry check for the storage mode the publish used, naming invalid rows and whether they are served as stored or stored repaired. When validation sampled the source, the message names the rows checked. Set on publish responses; omitted on listings."
+          },
+          "extent": {
+            "type": "object",
+            "nullable": true,
+            "required": [
+              "minX",
+              "minY",
+              "maxX",
+              "maxY"
+            ],
+            "properties": {
+              "minX": {
+                "type": "number",
+                "format": "double"
+              },
+              "minY": {
+                "type": "number",
+                "format": "double"
+              },
+              "maxX": {
+                "type": "number",
+                "format": "double"
+              },
+              "maxY": {
+                "type": "number",
+                "format": "double"
+              }
+            },
+            "description": "Stored layer extent in EPSG:4326 longitude/latitude; null when the layer has no geometry extent."
           }
         }
       },
@@ -39737,7 +39785,12 @@
         ],
         "properties": {
           "success": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "True only when every selected feature type was imported."
+          },
+          "partiallySucceeded": {
+            "type": "boolean",
+            "description": "True when some selected feature types were imported and others were skipped or need review."
           },
           "wasDryRun": {
             "type": "boolean"
@@ -50561,6 +50614,11 @@
           "editionGate": {
             "type": "string",
             "description": "Optional edition gate slug forwarded to the registration.",
+            "nullable": true
+          },
+          "verticalUnit": {
+            "type": "string",
+            "description": "Unit of the source geometry Z values: meters (default), feet or usSurveyFeet. Z values are converted to metres and treated as ellipsoidal heights. Other values are rejected by the generation executor.",
             "nullable": true
           }
         }

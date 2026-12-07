@@ -66,11 +66,34 @@ public sealed class LayerSchemaSyncTests
         LayerFieldConfiguration[] settings = [new("parcel_name", "Parcel Name", null, Hidden: false)];
 
         var response = AdminLayerFieldConfigurationEndpoints.DescribeSchemaSync(
-            new SchemaSyncBaseline(ParcelsLayerId, before), synced, settings);
+            new SchemaSyncBaseline(ParcelsLayerId, before), new SyncedLayer(synced, []), settings);
 
         response.AddedFields.Should().Equal("zoning_code");
         response.RemovedFields.Should().Equal("legacy_notes");
         response.UpdatedFields.Should().Equal("parcel_name");
+        response.UnpublishedSourceColumns.Should().BeEmpty();
         response.Fields.Single(field => field.Name == "parcel_name").Alias.Should().Be("Parcel Name");
+    }
+
+    [UnitTest]
+    public void DescribeSchemaSync_SourceColumnRenamed_RemovesTheOldFieldAndNamesTheNewColumnAsUnpublished()
+    {
+        MetadataV2Field[] before =
+        [
+            new() { Name = "objectid", Type = MetadataV2FieldType.Integer },
+            new() { Name = "status", Type = MetadataV2FieldType.String },
+        ];
+        var synced = new MetadataV2Object
+        {
+            Metadata = new MetadataV2ObjectMetadata { Id = ParcelsResourceId, Name = "Parcels" },
+            SchemaFields = [before[0]],
+        };
+
+        var response = AdminLayerFieldConfigurationEndpoints.DescribeSchemaSync(
+            new SchemaSyncBaseline(ParcelsLayerId, before), new SyncedLayer(synced, ["state"]), []);
+
+        response.RemovedFields.Should().Equal("status");
+        response.AddedFields.Should().BeEmpty();
+        response.UnpublishedSourceColumns.Should().Equal("state");
     }
 }

@@ -491,7 +491,7 @@ public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsInte
             .Invoke(null, [wire, decoder]);
         // Prepare the same page-scoped decoder and attribute cache as the production read loops.
         contextType.GetProperty("NativeAttributes")!.SetValue(context, decoder);
-        attributesReader.SetValue(context, Activator.CreateInstance(attributesReader.PropertyType));
+        attributesReader.SetValue(context, Activator.CreateInstance(attributesReader.PropertyType, [null]));
         contextType.GetProperty("DistanceOrdinal")!.SetValue(context, distanceOrdinal);
         object?[] arguments = [wire, context];
         features = new Feature[100];

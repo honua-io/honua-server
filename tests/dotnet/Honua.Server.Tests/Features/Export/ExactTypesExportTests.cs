@@ -23,9 +23,9 @@ public sealed class ExactTypesExportTests
     [UnitTest]
     public void GeoPackage_DecimalTextInDoubleColumn_StoresInvariantDouble()
     {
-        Invoke(typeof(GeoPackageExportWriter), "NormalizeSqliteValue", "-12.50", ExportFieldType.Double)
+        NormalizeSqliteValue("-12.50", ExportFieldType.Double)
             .Should().Be(-12.5d);
-        Invoke(typeof(GeoPackageExportWriter), "NormalizeSqliteValue", 3.25d, ExportFieldType.Double)
+        NormalizeSqliteValue(3.25d, ExportFieldType.Double)
             .Should().Be(3.25d);
     }
 
@@ -54,8 +54,15 @@ public sealed class ExactTypesExportTests
     [InlineData('\uD800')]
     public void GeoPackage_TextWithNulOrUnpairedSurrogate_StoresTheReplacementCharacter(char unencodable)
     {
-        Invoke(typeof(GeoPackageExportWriter), "NormalizeSqliteValue", $"a{unencodable}b", ExportFieldType.String)
+        NormalizeSqliteValue($"a{unencodable}b", ExportFieldType.String)
             .Should().Be("a\uFFFDb");
+    }
+
+    private static object? NormalizeSqliteValue(object value, ExportFieldType type)
+    {
+        var method = typeof(GeoPackageExportWriter).GetMethod("NormalizeSqliteValue", BindingFlags.NonPublic | BindingFlags.Static)!;
+        var outOfRange = Activator.CreateInstance(method.GetParameters()[2].ParameterType, nonPublic: true);
+        return method.Invoke(null, [value, new ExportField("value", type, true), outOfRange]);
     }
 
     private static object? Invoke(Type type, string method, params object?[] arguments)

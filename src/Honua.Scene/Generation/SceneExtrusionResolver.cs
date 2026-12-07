@@ -19,7 +19,7 @@ internal static class SceneExtrusionResolver
     {
         if (string.IsNullOrEmpty(extrusion.BaseHeightField))
         {
-            return 0.0;
+            return LowestVertexHeight(feature.Geometry) ?? 0.0;
         }
 
         var raw = LookupNumericAttribute(feature, extrusion.BaseHeightField) ?? 0.0;
@@ -55,5 +55,19 @@ internal static class SceneExtrusionResolver
             MetadataV2VerticalUnits.UsSurveyFeet => value * (1200.0 / 3937.0),
             _ => value
         };
+    }
+
+    private static double? LowestVertexHeight(SceneFeatureGeometry geometry)
+    {
+        double? lowest = null;
+        foreach (var vertex in geometry.Vertices)
+        {
+            if (vertex.Height is { } height && (lowest is null || height < lowest))
+            {
+                lowest = height;
+            }
+        }
+
+        return lowest;
     }
 }

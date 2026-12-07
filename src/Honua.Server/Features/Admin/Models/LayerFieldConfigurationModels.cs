@@ -74,6 +74,12 @@ public sealed class LayerFieldConfigurationItem
     public bool Hidden { get; init; }
 }
 
+public sealed class LayerSyncSchemaRequest
+{
+    // Source columns the layer does not publish yet, published as fields by this sync.
+    public IReadOnlyList<string> AddFields { get; init; } = Array.Empty<string>();
+}
+
 public sealed class LayerSyncSchemaResponse
 {
     public int StorageLayerId { get; init; }
@@ -83,6 +89,9 @@ public sealed class LayerSyncSchemaResponse
     public IReadOnlyList<string> RemovedFields { get; init; } = Array.Empty<string>();
 
     public IReadOnlyList<string> UpdatedFields { get; init; } = Array.Empty<string>();
+
+    // Source columns the layer does not publish; name them in addFields to publish them.
+    public IReadOnlyList<string> UnpublishedSourceColumns { get; init; } = Array.Empty<string>();
 
     public IReadOnlyList<LayerFieldConfigurationItem> Fields { get; init; } = Array.Empty<LayerFieldConfigurationItem>();
 }

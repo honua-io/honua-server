@@ -12,6 +12,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
+using Honua.TestKit.Attributes;
 using Moq;
 
 namespace Honua.Server.Tests.Features.Admin;
@@ -100,6 +101,41 @@ public sealed class RowLevelSecurityPolicyEnforceabilityTests
 
         result.Result.Should().BeOfType<Created<ApiResponse<FieldMaskPolicyResponse>>>();
         (await store.ListPoliciesAsync()).Should().ContainSingle();
+    }
+
+    [UnitTest]
+    public async Task CreateRlsPolicy_UnknownLayer_ReturnsBadRequestAndStoresNothing()
+    {
+        var store = new InMemoryRlsPolicyStore();
+
+        var result = await RlsPolicyEndpoints.HandleCreatePolicy(
+            CreateRlsRequest(layer: "nope"),
+            store,
+            ReadPolicyEnforceabilityTestGraph.CreateChecker(),
+            Mock.Of<IFilterExpressionService>(),
+            NullLogger<RlsPolicyEndpoints.RlsPolicyEndpointsLog>.Instance,
+            new DefaultHttpContext());
+
+        var badRequest = result.Result.Should().BeOfType<BadRequest<ApiResponse<object>>>().Subject;
+        badRequest.Value!.Message.Should().Be("No layer named 'nope'.");
+        (await store.ListPoliciesAsync()).Should().BeEmpty();
+    }
+
+    [UnitTest]
+    public async Task CreateFieldMaskPolicy_UnknownField_ReturnsBadRequestAndStoresNothing()
+    {
+        var store = new InMemoryFieldMaskPolicyStore();
+
+        var result = await FieldMaskPolicyEndpoints.HandleCreatePolicy(
+            new CreateFieldMaskPolicyRequest { Role = "analyst", Service = "*", Layer = "parcels", Attribute = "ssn_typo" },
+            store,
+            ReadPolicyEnforceabilityTestGraph.CreateChecker(),
+            NullLogger<FieldMaskPolicyEndpoints.FieldMaskPolicyEndpointsLog>.Instance,
+            new DefaultHttpContext());
+
+        var badRequest = result.Result.Should().BeOfType<BadRequest<ApiResponse<object>>>().Subject;
+        badRequest.Value!.Message.Should().Be("No field named 'ssn_typo' on the targeted layers.");
+        (await store.ListPoliciesAsync()).Should().BeEmpty();
     }
 
     [Fact]
