@@ -523,6 +523,7 @@ internal static partial class StudioPackageEndpoints
                     OwnerId = ownerId,
                     ExpectedExistingItemOwnerId = existingPointers?.OwnerId,
                     ExpectedExistingItemPresent = existingPointers is not null,
+                    BaseVersionId = existingPointers?.CurrentVersionId,
                     Envelope = request.Envelope,
                     ActorId = actor,
                 }, BuildMutationContext(context, actor),

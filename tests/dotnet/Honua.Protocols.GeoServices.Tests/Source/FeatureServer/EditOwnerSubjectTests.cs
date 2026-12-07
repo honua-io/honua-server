@@ -134,8 +134,8 @@ public sealed class EditOwnerSubjectTests
         Guid.TryParse(inserted.Attributes["GlobalID"]!.ToString(), out _).Should().BeTrue();
         inserted.Attributes["created_user"].Should().Be("subject-a");
         inserted.Attributes["editor"].Should().Be("subject-a");
-        inserted.Attributes["created_date"].Should().Be(clock.ToUnixTimeMilliseconds());
-        inserted.Attributes["updated_date"].Should().Be(clock.ToUnixTimeMilliseconds());
+        inserted.Attributes["created_date"].Should().Be("2026-10-14T03:04:05Z");
+        inserted.Attributes["updated_date"].Should().Be("2026-10-14T03:04:05Z");
         inserted.Attributes.ContainsKey("locked_code").Should().BeFalse();
 
         var kept = await CreateHandler().BuildFeatureFromGeoServicesAsync(
@@ -196,7 +196,7 @@ public sealed class EditOwnerSubjectTests
         updated.Attributes["created_user"].Should().Be("subject-a");
         updated.Attributes["created_date"].Should().Be(10L);
         updated.Attributes["editor"].Should().Be("subject-b");
-        updated.Attributes["updated_date"].Should().Be(clock.ToUnixTimeMilliseconds());
+        updated.Attributes["updated_date"].Should().Be("2026-10-14T08:00:00Z");
         updated.Attributes["name"].Should().Be("after");
     }
 
