@@ -105,51 +105,37 @@ public sealed partial class OpsFindingsServiceTests
         var healthCheckService = Substitute.For<HealthCheckService>();
         healthCheckService.CheckHealthAsync(Arg.Any<Func<HealthCheckRegistration, bool>?>(), Arg.Any<CancellationToken>())
             .Returns(new HealthReport(new Dictionary<string, HealthReportEntry>(), HealthStatus.Healthy, TimeSpan.FromMilliseconds(5)));
-        using var metricsHost = CreateMetricsCollectorHost();
 
-        var snapshotService = new OpsHealthSnapshotService(
-            healthCheckService,
-            new FakeDeployPreflightProbe(BuildDeploySnapshot()),
-            new StaticOptionsMonitor<ControlPlaneOptions>(new()),
-            new FakeAlertDispatchHealth(),
-            metricsHost.Collector,
-            Options.Create(new OpsHealthRollupOptions()),
-            TimeProvider.System,
-            jobStore: jobStore);
-
-        var snapshot = await snapshotService.GetAsync();
+        var snapshot = await RunWithMetricsCollectorAsync(collector =>
+        {
+            var snapshotService = new OpsHealthSnapshotService(
+                healthCheckService,
+                new FakeDeployPreflightProbe(BuildDeploySnapshot()),
+                new StaticOptionsMonitor<ControlPlaneOptions>(new()),
+                new FakeAlertDispatchHealth(),
+                collector,
+                Options.Create(new OpsHealthRollupOptions()),
+                TimeProvider.System,
+                jobStore: jobStore);
+            return snapshotService.GetAsync();
+        });
 
         Assert.Equal(1, snapshot.Geoprocessing.FailedLast24h);
         Assert.Equal(1, snapshot.Geoprocessing.FailedByKindLast24h[nameof(ExecutionJobKind.FileImport)]);
         Assert.Equal("Degraded", snapshot.OverallStatus);
     }
 
-    private static MetricsCollectorHost CreateMetricsCollectorHost()
+    private static async Task<T> RunWithMetricsCollectorAsync<T>(Func<ProductionMetricsCollector, Task<T>> action)
     {
         var tracker = Substitute.For<IActiveDbConnectionTracker>();
-        var pool = new ConnectionPoolMetrics(tracker);
+        using var pool = new ConnectionPoolMetrics(tracker);
         var cache = Substitute.For<ICacheMetricsSnapshotProvider>();
         cache.GetCacheMetricsSnapshot().Returns(new CacheMetricsSnapshot());
         var requests = Substitute.For<IHttpRequestMetricsSnapshotProvider>();
         requests.GetHttpRequestMetricsSnapshot().Returns(new HttpRequestMetricsSnapshot());
-        var services = new ServiceCollection().AddOptions<OpsFindingsOptions>().Services.BuildServiceProvider();
-        var collector = new ProductionMetricsCollector(pool, tracker, cache, requests,
+        using var services = new ServiceCollection().AddOptions<OpsFindingsOptions>().Services.BuildServiceProvider();
+        using var collector = new ProductionMetricsCollector(pool, tracker, cache, requests,
             NullLogger<ProductionMetricsCollector>.Instance, services);
-        return new MetricsCollectorHost(pool, services, collector);
-    }
-
-    private sealed class MetricsCollectorHost(
-        ConnectionPoolMetrics pool,
-        ServiceProvider services,
-        ProductionMetricsCollector collector) : IDisposable
-    {
-        public ProductionMetricsCollector Collector => collector;
-
-        public void Dispose()
-        {
-            collector.Dispose();
-            pool.Dispose();
-            services.Dispose();
-        }
+        return await action(collector);
     }
 }
