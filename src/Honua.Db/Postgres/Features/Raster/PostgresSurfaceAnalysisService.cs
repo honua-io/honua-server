@@ -143,17 +143,20 @@ internal sealed class PostgresSurfaceAnalysisService : ISurfaceAnalysisService
                 FROM {_rasterDataTable} rd
                 WHERE rd.layer_id = @sourceLayerId AND rd.id = @sourceRasterId
             ),
-            inserted AS MATERIALIZED (
-                SELECT {_blocks.InsertRasterFunction}(
-                    @outputLayerId,
-                    @outputName,
-                    {rasterExpression},
-                    @description) AS id
+            derived AS MATERIALIZED (
+                SELECT {rasterExpression} AS rast
                 FROM src
             )
-            SELECT rd.id, rd.layer_id, rd.width, rd.height, rd.srid
-            FROM {_rasterDataTable} rd
-            JOIN inserted ON inserted.id = rd.id
+            SELECT {_blocks.InsertRasterFunction}(
+                       @outputLayerId,
+                       @outputName,
+                       d.rast,
+                       @description) AS id,
+                   @outputLayerId::integer AS layer_id,
+                   ST_Width(d.rast) AS width,
+                   ST_Height(d.rast) AS height,
+                   ST_SRID(d.rast) AS srid
+            FROM derived d
             """;
         AddParameter(command, "@sourceLayerId", request.SourceLayerId);
         AddParameter(command, "@sourceRasterId", request.SourceRasterId);
