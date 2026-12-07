@@ -287,10 +287,12 @@ internal static class GeoServicesToMapLibreConverter
         }
 
         var fallbackStr = StyleDefaults.NoSymbolColor;
+        var hasDefaultSymbol = false;
         if (renderer.TryGetProperty("defaultSymbol", out var defaultSymbol)
             && defaultSymbol.ValueKind == JsonValueKind.Object
             && TryGetSymbolColor(defaultSymbol, out var defaultColor))
         {
+            hasDefaultSymbol = true;
             fallbackStr = defaultColor.ToRgbaString();
             outlinePaint = TryBuildOutlinePaint(layer, defaultSymbol) ?? outlinePaint;
         }
@@ -308,7 +310,7 @@ internal static class GeoServicesToMapLibreConverter
             : null;
 
         var layers = BuildExpressionLayers(layer, sourceId, expression, size, lineWidth, outlinePaint, lineDashArray);
-        if (fallbackStr == StyleDefaults.NoSymbolColor)
+        if (!hasDefaultSymbol)
         {
             DrawOnlyClassifiedFeatures(layers, BuildUniqueValueMembership(fieldName, matchExpr));
         }
@@ -407,13 +409,14 @@ internal static class GeoServicesToMapLibreConverter
             return StyleJsonUtilities.Serialize(StyleDefaults.BuildDefaultMapLibreStyle(layer));
         }
 
+        var defaultSymbolColor = DefaultSymbolColor(renderer);
         var classLayout = new ClassBreakLayout
         {
             Field = fieldName,
             Classes = [.. breaks.Select((classBreak, index) => new ClassRange(
                 index == 0 ? null : classBreak.MinValue, classBreak.MaxValue, classBreak.Color.ToRgbaString()))],
             MinValue = TryGetNumber(renderer, "minValue") ?? breaks[0].MinValue,
-            FallbackColor = DefaultSymbolColor(renderer)?.ToRgbaString() ?? StyleDefaults.NoSymbolColor,
+            FallbackColor = defaultSymbolColor?.ToRgbaString() ?? StyleDefaults.NoSymbolColor,
         };
         var expression = ClassBreakExpression.Build(classLayout);
 
@@ -427,7 +430,7 @@ internal static class GeoServicesToMapLibreConverter
             : null;
 
         var layers = BuildExpressionLayers(layer, sourceId, expression, size, lineWidth, outlinePaint, lineDashArray);
-        if (classLayout.FallbackColor == StyleDefaults.NoSymbolColor)
+        if (defaultSymbolColor is null)
         {
             DrawOnlyClassifiedFeatures(layers, ClassBreakExpression.BuildMembership(classLayout));
         }

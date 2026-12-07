@@ -42,7 +42,7 @@ internal static partial class MapLibreToGeoServicesConverter
 
         var colorProperty = PrimaryColorProperty(scan.Descriptor.GeometryType);
         var rules = ReadFilteredRules(layers, colorProperty);
-        if (layers.Count == 1 && (rules is null || rules[0].Filter is null))
+        if (layers.Count == 1 && !layers[0].TryGetProperty("filter", out _))
         {
             return scan.PrimaryLayer;
         }
@@ -225,6 +225,7 @@ internal static partial class MapLibreToGeoServicesConverter
         ranges.Sort((left, right) => (left.Lower?.Value ?? double.MinValue).CompareTo(right.Lower?.Value ?? double.MinValue));
         var minValue = ranges[0].Lower is { } lower ? (lower.Inclusive ? lower.Value : Math.BitIncrement(lower.Value)) : (double?)null;
         if (ranges.Count < 2
+            || ranges.Any(range => !double.IsFinite(range.Lower?.Value ?? 0d) || !double.IsFinite(range.Upper?.Value ?? 0d))
             || BuildClassRanges(ranges) is not { } classes
             || !double.IsFinite(minValue ?? 0d)
             || classes.Any(range => !double.IsFinite(range.MaxValue) || !double.IsFinite(range.ExclusiveLowerBound ?? 0d)))
