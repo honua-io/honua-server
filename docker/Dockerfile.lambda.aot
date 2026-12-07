@@ -126,6 +126,7 @@ RUN --mount=type=cache,target=/root/.nuget/packages \
     attempt=1 && \
     max_attempts="${AOT_PUBLISH_MAX_ATTEMPTS:-3}" && \
     until \
+        rm -f /tmp/aot-build.log /tmp/aot-publish.log && \
         sh scripts/docker/restore-dotnet-with-github-packages.sh src/Honua.Server/Honua.Server.csproj ${LOCK_ARG:+"$LOCK_ARG"} \
           --runtime "$RUNTIME_ID" \
           -p:RuntimeIdentifier="$RUNTIME_ID" \
@@ -151,7 +152,8 @@ RUN --mount=type=cache,target=/root/.nuget/packages \
           ${ARM64_FOLD_ARG:+"$ARM64_FOLD_ARG"} \
           -p:IlcSingleThreaded=true \
           -p:HonuaSkipOracleForAotVerification=true \
-          -p:HonuaSkipSnowflakeForAotVerification=true && \
+          -p:HonuaSkipSnowflakeForAotVerification=true \
+          "-flp:LogFile=/tmp/aot-build.log;Verbosity=minimal" && \
         dotnet publish src/Honua.Server/Honua.Server.csproj \
           ${VERSION:+-p:Version="$VERSION"} \
           ${VERSION:+-p:InformationalVersion="$VERSION$(if [ -n "$HONUA_GIT_SHA" ]; then printf '+%.7s' "$HONUA_GIT_SHA"; fi)"} \
@@ -176,9 +178,14 @@ RUN --mount=type=cache,target=/root/.nuget/packages \
           ${ARM64_FOLD_ARG:+"$ARM64_FOLD_ARG"} \
           -p:IlcSingleThreaded=true \
           -p:HonuaSkipOracleForAotVerification=true \
-          -p:HonuaSkipSnowflakeForAotVerification=true ; \
+          -p:HonuaSkipSnowflakeForAotVerification=true \
+          "-flp:LogFile=/tmp/aot-publish.log;Verbosity=minimal" ; \
     do \
         status=$? ; \
+        if sh scripts/docker/is-deterministic-aot-failure.sh /tmp/aot-build.log /tmp/aot-publish.log; then \
+            echo "AOT build/publish hit deterministic compiler/ILC error (exit ${status}); not retrying." >&2 ; \
+            exit "$status" ; \
+        fi ; \
         if [ "$attempt" -ge "$max_attempts" ]; then \
             echo "AOT restore+build+publish failed after ${attempt} attempts (last exit ${status})" >&2 ; \
             exit "$status" ; \

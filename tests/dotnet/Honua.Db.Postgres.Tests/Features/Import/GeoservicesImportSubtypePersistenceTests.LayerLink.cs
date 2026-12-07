@@ -53,9 +53,9 @@ public sealed partial class GeoservicesImportSubtypePersistenceTests
             result.Should().NotBeNull();
             var after = await CreateLinkGraphStore(environment).GetCurrentAsync();
             after.Revision.Should().BeGreaterThan(before.Revision);
-            AssertLinkedStatusRetention(before.Graph, after.Graph, layer.StorageLayerId);
+            AssertLinkedStatusRetention(before.Graph, after.Graph, (layer.StorageLayerId, targetService, lifecycle));
             after.Graph.StorageBindings.Single(binding => binding.StorageLayerId == layer.StorageLayerId)
-                .Status.Lifecycle.Should().Be(lifecycle);
+                .Status.Lifecycle.Should().Be(MetadataV2LifecycleStatus.Active);
         }
         finally
         {
@@ -131,33 +131,17 @@ public sealed partial class GeoservicesImportSubtypePersistenceTests
             ]
         };
 
-    private static void AssertLinkedStatusRetention(MetadataV2Graph before, MetadataV2Graph after, int storageLayerId)
+    private static void AssertLinkedStatusRetention(
+        MetadataV2Graph before,
+        MetadataV2Graph after,
+        (int StorageLayerId, string TargetServiceName, MetadataV2LifecycleStatus TargetLifecycle) target)
     {
-        var binding = after.StorageBindings.Single(candidate => candidate.StorageLayerId == storageLayerId);
+        var binding = after.StorageBindings.Single(candidate => candidate.StorageLayerId == target.StorageLayerId);
         var expectedBinding = before.StorageBindings.Single(candidate => candidate.Metadata.Id == binding.Metadata.Id);
         AssertRetainedStatus(expectedBinding.Status, binding.Status);
         binding.Status.ObservedAt.Should().BeAfter(DateTimeOffset.UnixEpoch);
         binding.Status.State.Should().Be(MetadataV2OperationalState.Ready);
-        foreach (var previous in before.Publications)
-        {
-            var layer = after.Publications.Single(candidate => candidate.Metadata.Id == previous.Metadata.Id);
-            AssertRetainedStatus(previous.Status, layer.Status);
-            if (layer.StorageBindingId == binding.Metadata.Id)
-            {
-                layer.Status.Lifecycle.Should().Be(binding.Status.Lifecycle);
-                layer.Status.ObservedAt.Should().Be(binding.Status.ObservedAt);
-            }
-            else
-            {
-                AssertUnchangedMetadata(previous, layer, MetadataV2JsonContext.Default.MetadataV2Layer);
-            }
-        }
-        foreach (var layer in after.Publications.Where(candidate => before.Publications.All(
-                     previous => previous.Metadata.Id != candidate.Metadata.Id)))
-        {
-            layer.Status.AdditionalProperties.Should().BeNullOrEmpty();
-            layer.Status.Conditions.Should().BeEmpty();
-        }
+        AssertLinkedPublicationsRetention(before, after, (binding, target.TargetServiceName, target.TargetLifecycle));
         foreach (var previous in before.Resources)
         {
             AssertRetainedStatus(previous.Status, after.Resources.Single(
@@ -168,6 +152,41 @@ public sealed partial class GeoservicesImportSubtypePersistenceTests
         {
             var unchanged = after.StorageBindings.Single(candidate => candidate.Metadata.Id == previous.Metadata.Id);
             AssertUnchangedMetadata(previous, unchanged, MetadataV2JsonContext.Default.MetadataV2StorageBinding);
+        }
+    }
+
+    private static void AssertLinkedPublicationsRetention(
+        MetadataV2Graph before,
+        MetadataV2Graph after,
+        (MetadataV2StorageBinding Binding, string TargetServiceName, MetadataV2LifecycleStatus TargetLifecycle) target)
+    {
+        var targetServiceId = after.Services.Single(service =>
+            string.Equals(service.Metadata.Name, target.TargetServiceName, StringComparison.Ordinal)).Metadata.Id;
+        foreach (var previous in before.Publications)
+        {
+            var layer = after.Publications.Single(candidate => candidate.Metadata.Id == previous.Metadata.Id);
+            AssertRetainedStatus(previous.Status, layer.Status);
+            if (layer.StorageBindingId == target.Binding.Metadata.Id &&
+                string.Equals(layer.ServiceId, targetServiceId, StringComparison.Ordinal))
+            {
+                layer.Status.Lifecycle.Should().Be(target.TargetLifecycle);
+                layer.Status.ObservedAt.Should().Be(target.Binding.Status.ObservedAt);
+            }
+            else
+            {
+                AssertUnchangedMetadata(previous, layer, MetadataV2JsonContext.Default.MetadataV2Layer);
+            }
+        }
+        var targetPublication = after.Publications.Single(candidate =>
+            candidate.StorageBindingId == target.Binding.Metadata.Id &&
+            string.Equals(candidate.ServiceId, targetServiceId, StringComparison.Ordinal));
+        targetPublication.Status.Lifecycle.Should().Be(target.TargetLifecycle);
+        targetPublication.Status.ObservedAt.Should().Be(target.Binding.Status.ObservedAt);
+        foreach (var layer in after.Publications.Where(candidate => before.Publications.All(
+                     previous => previous.Metadata.Id != candidate.Metadata.Id)))
+        {
+            layer.Status.AdditionalProperties.Should().BeNullOrEmpty();
+            layer.Status.Conditions.Should().BeEmpty();
         }
     }
 

@@ -300,6 +300,18 @@ public sealed class AuditingFeatureWriterTests
         _auditLog.Events.Should().ContainSingle().Which.Outcome.Should().Be(expectedAudit);
     }
 
+    [UnitTest]
+    public void ObjectIds_SerializesDistinctPositiveIdsAsJsonArray()
+    {
+        var batch = FeatureEditBatch.Create(
+            updates: [NewFeature(id: 2), NewFeature(id: 0), NewFeature(id: -1)],
+            deletes: [3L, 2L]);
+
+        var ids = FeatureWriteAuditDetails.ObjectIds(batch, createdIds: [1L, 1L]);
+
+        ids.ToJsonString().Should().Be("[1,2,3]");
+    }
+
     private static Feature NewFeature(long id = 0) => new()
     {
         Id = id,
