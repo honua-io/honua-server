@@ -191,6 +191,38 @@ public sealed class OpsNotificationReminderRunnerTests(DatabaseFixtureAdapter da
     }
 
     [IntegrationTest]
+    public async Task WatchdogIncident_SkipsTheStageNoticeTheWatchdogSentAndKeepsLaterReminders()
+    {
+        await using var harness = await ControlPlaneStateHarness.CreateAsync(database, nameof(OpsNotificationReminderRunnerTests));
+        var start = DateTimeOffset.UtcNow;
+        var clock = new ReminderClock(start);
+        var findings = CreateFindings();
+        findings.EvaluateAsync(Arg.Any<CancellationToken>()).Returns(new[]
+        {
+            Finding(start, OpsFindingSeverity.Critical) with { Rule = OpsWatchdogEventMapper.Rule },
+        });
+        var outbox = Substitute.For<IAlertOutboxWriter>();
+        var notifications = CreateNotifications(outbox, new AlertOptions
+        {
+            Enabled = true,
+            Ops = new AlertOpsOptions { Enabled = true, Channels = ["webhook"] }
+        });
+        var runner = new OpsNotificationReminderRunner(harness.CreateNotificationStore(), findings,
+            harness.CreateProposalStore(), notifications, clock, Substitute.For<IAlertDispatchHealth>());
+
+        await runner.RunAsync(CancellationToken.None);
+        clock.Now = start.AddMinutes(1);
+        await runner.RunAsync(CancellationToken.None);
+        await outbox.DidNotReceive().CommitEvaluationAsync(Arg.Any<IReadOnlyCollection<AlertStateSnapshot>>(),
+            Arg.Any<IReadOnlyList<AlertOutboxEntry>>(), Arg.Any<CancellationToken>());
+
+        clock.Now = start.AddMinutes(31);
+        await runner.RunAsync(CancellationToken.None);
+        await outbox.Received(1).CommitEvaluationAsync(Arg.Any<IReadOnlyCollection<AlertStateSnapshot>>(),
+            Arg.Any<IReadOnlyList<AlertOutboxEntry>>(), Arg.Any<CancellationToken>());
+    }
+
+    [IntegrationTest]
     public async Task Escalation_AfterOutboxCommitBeforeAdvance_UsesDistinctIdentityOnRestart()
     {
         await using var harness = await ControlPlaneStateHarness.CreateAsync(database, nameof(OpsNotificationReminderRunnerTests));

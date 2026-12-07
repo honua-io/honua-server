@@ -233,6 +233,36 @@ public sealed partial class PostgresStorageMappedFeatureReaderVersionIntegration
     }
 
     [Fact]
+    public async Task GetEstimates_AppliesReadFiltersOnceAndCountsRowsWithNullGeometry()
+    {
+        await fixture.ExecuteAsync($$"""
+            INSERT INTO {{_schema}}.features VALUES
+                (1,5,NULL,'{"count":5,"tenant":"a"}'),
+                (1,6,ST_SetSRID(ST_MakePoint(60,60),4326),'{"count":60,"tenant":"a"}');
+            """);
+        var provider = new FixtureConnectionProvider(fixture.ConnectionString);
+        var reader = CreateReader(secured: true, connectionProvider: provider);
+        // Resolve any initial binding metadata before counting data connections.
+        await reader.CountAsync(1, new FeatureQuery());
+        var before = provider.OpenCount;
+
+        var estimates = await reader.GetEstimatesAsync(1);
+        provider.OpenCount.Should().Be(before + 1);
+        estimates.EstimatedCount.Should().Be(3);
+        estimates.Extent.Should().Be(FeatureExtent.Create(1, 1, 2, 2, 4326));
+
+        await fixture.ExecuteAsync($"UPDATE {_schema}.features SET geometry = NULL WHERE layer_id = 1");
+        var allNull = await reader.GetEstimatesAsync(1);
+        allNull.EstimatedCount.Should().Be(3);
+        allNull.Extent.Should().BeNull();
+
+        await fixture.ExecuteAsync($"DELETE FROM {_schema}.features WHERE layer_id = 1");
+        var empty = await reader.GetEstimatesAsync(1);
+        empty.EstimatedCount.Should().Be(0);
+        empty.Extent.Should().BeNull();
+    }
+
+    [Fact]
     public async Task ExtentAndStatistics_UseBranchGeometryAndAttributeImages()
     {
         var reader = CreateReader();

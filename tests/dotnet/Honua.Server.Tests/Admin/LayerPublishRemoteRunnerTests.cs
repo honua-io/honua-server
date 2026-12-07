@@ -40,7 +40,7 @@ public sealed class LayerPublishRemoteRunnerTests
         Assert.Equal(ExecutionJobKind.LayerPublish, job.Spec.Kind);
         Assert.Equal("honua-aws-batch", job.Spec.Backend);
         Assert.Equal(BatchComputeTargetKind.AwsBatch, job.Spec.TargetKind);
-        Assert.Equal("managed-gp", job.Spec.WorkloadId);
+        Assert.Equal("managed-layer-publish", job.Spec.WorkloadId);
         Assert.Equal("managed", job.Spec.RuntimeProfile);
         Assert.Equal("image@sha256:reviewed", job.Spec.Artifact);
         Assert.Equal("queue", job.Spec.Parameters["batch.job_queue_arn"]);
@@ -262,9 +262,9 @@ public sealed class LayerPublishRemoteRunnerTests
                 {
                     options.ExecutionWorkloads.Add(new ExecutionWorkloadOptions
                     {
-                        WorkloadId = "managed-gp",
-                        WorkloadName = "managed-gp",
-                        Kind = ExecutionJobKind.Geoprocessing,
+                        WorkloadId = "managed-layer-publish",
+                        WorkloadName = "managed-layer-publish",
+                        Kind = ExecutionJobKind.LayerPublish,
                         Backend = "honua-aws-batch",
                         TargetKind = BatchComputeTargetKind.AwsBatch,
                         RuntimeProfile = profile,

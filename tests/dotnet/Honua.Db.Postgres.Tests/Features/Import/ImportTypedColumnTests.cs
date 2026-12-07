@@ -864,6 +864,7 @@ public sealed partial class ImportTypedColumnTests(PostgresFixture fixture)
             "108_FixLongImportIndexNames.sql",
             "129_ProtectImportTableOwnership.sql",
             "143_PromoteImportTypedColumns.sql",
+            "252_WidenImportTypedColumnLimit.sql",
         })
         {
             await fixture.ApplyGlobalSeedSqlAsync(ReadMigration(name));

@@ -28,7 +28,7 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Honua.Protocols.Ogc.Api.Features;
 
 internal sealed partial class OgcFeaturesCrudHandler(
-    OgcFeaturesCrudDependencies dependencies,
+    OgcFeaturesEditDependencies dependencies,
     ILogger<OgcFeaturesCrudHandler> logger)
 {
     private readonly IFeatureReader _featureReader = dependencies?.FeatureReader ?? throw new ArgumentNullException(nameof(dependencies));
@@ -64,13 +64,13 @@ internal sealed partial class OgcFeaturesCrudHandler(
             var resource = layerValidation.Resource!;
             var publication = layerValidation.Publication!;
 
-            var graphProvider = context.RequestServices.GetRequiredService<IMetadataV2GraphProvider>();
-            var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
-            var storageLayerId = snapshot.ResolveStorageLayerId(publication, resource);
-            if (storageLayerId is not { } layerId)
+            var (layerId, snapshot, bound, bindingError) = await dependencies.BindAsync(context, layerValidation, cancellationToken)
+                .ConfigureAwait(false);
+            if (bindingError is not null)
             {
-                return StandardErrorHelpers.CreateNotFound(context, $"Collection '{collectionId}' has no storage binding.");
+                return bindingError;
             }
+            var handler = ReferenceEquals(bound, dependencies) ? this : new OgcFeaturesCrudHandler(bound, _logger);
 
             using var activity = HonuaTelemetry.ActivitySource.StartActivity(
                 HonuaTelemetry.Activities.FeatureEdit, ActivityKind.Internal);
@@ -117,7 +117,7 @@ internal sealed partial class OgcFeaturesCrudHandler(
             var feature = buildResult.Feature
                 ?? throw new InvalidOperationException("Feature build result was missing the feature payload.");
 
-            var editResult = await ExecuteEditAsync(
+            var editResult = await handler.ExecuteEditAsync(
                 context,
                 layerId,
                 resource,
@@ -141,14 +141,14 @@ internal sealed partial class OgcFeaturesCrudHandler(
                 return StandardErrorHelpers.CreateInternalServerError(context, "An error occurred while creating the feature.");
             }
 
-            var created = await _featureReader.GetAsync(layerId, createResult.ObjectId.Value, cancellationToken);
+            var created = await handler._featureReader.GetAsync(layerId, createResult.ObjectId.Value, cancellationToken);
             if (!created.HasValue)
             {
                 return StandardErrorHelpers.CreateInternalServerError(context, "Created feature could not be reloaded.");
             }
 
             var responseFeature = await OgcFeaturesResponseHelpers.LoadFeatureForResponseAsync(
-                _featureReader,
+                handler._featureReader,
                 layerId,
                 resource,
                 createResult.ObjectId.Value,
@@ -160,7 +160,7 @@ internal sealed partial class OgcFeaturesCrudHandler(
             }
 
             await _mutationEventService.InvalidatePublishedLayerAsync(publication, layerId);
-            await TryPublishFeatureChangeAsync(
+            await handler.TryPublishFeatureChangeAsync(
                 context,
                 layerId,
                 created.Value.Id,
@@ -198,6 +198,11 @@ internal sealed partial class OgcFeaturesCrudHandler(
             HonuaTelemetry.RecordException(Activity.Current, ex);
             return StandardErrorHelpers.CreateFromException(context, ex);
         }
+        catch (NotSupportedException ex)
+        {
+            HonuaTelemetry.RecordException(Activity.Current, ex);
+            return StandardErrorHelpers.CreateFromException(context, ex);
+        }
         // Intentionally generic: this is the top-level request handler boundary; any
         // unanticipated failure not already handled by the specific catches above must map
         // to a generic 500 rather than crash the request.
@@ -229,13 +234,13 @@ internal sealed partial class OgcFeaturesCrudHandler(
             var resource = layerValidation.Resource!;
             var publication = layerValidation.Publication!;
 
-            var graphProvider = context.RequestServices.GetRequiredService<IMetadataV2GraphProvider>();
-            var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
-            var storageLayerId = snapshot.ResolveStorageLayerId(publication, resource);
-            if (storageLayerId is not { } layerId)
+            var (layerId, snapshot, bound, bindingError) = await dependencies.BindAsync(context, layerValidation, cancellationToken)
+                .ConfigureAwait(false);
+            if (bindingError is not null)
             {
-                return StandardErrorHelpers.CreateNotFound(context, $"Collection '{collectionId}' has no storage binding.");
+                return bindingError;
             }
+            var handler = ReferenceEquals(bound, dependencies) ? this : new OgcFeaturesCrudHandler(bound, _logger);
 
             using var activity = HonuaTelemetry.ActivitySource.StartActivity(
                 HonuaTelemetry.Activities.FeatureEdit, ActivityKind.Internal);
@@ -244,7 +249,7 @@ internal sealed partial class OgcFeaturesCrudHandler(
             activity?.SetTag(HonuaTelemetry.Tags.LayerId, layerId);
 
             var resolvedFeature = await OgcFeatureIdentifierResolver.ResolveAsync(
-                _featureReader,
+                handler._featureReader,
                 _queryProcessor,
                 snapshot,
                 publication,
@@ -302,7 +307,7 @@ internal sealed partial class OgcFeaturesCrudHandler(
                 expectedStateToken = FeatureStateToken.FromReadSnapshot(existing);
             }
 
-            var editResult = await ExecuteEditAsync(
+            var editResult = await handler.ExecuteEditAsync(
                 context,
                 layerId,
                 resource,
@@ -324,7 +329,7 @@ internal sealed partial class OgcFeaturesCrudHandler(
             }
 
             await _mutationEventService.InvalidatePublishedLayerAsync(publication, layerId);
-            await TryPublishFeatureChangeAsync(
+            await handler.TryPublishFeatureChangeAsync(
                 context,
                 layerId,
                 objectId,
@@ -341,6 +346,11 @@ internal sealed partial class OgcFeaturesCrudHandler(
         {
             HonuaTelemetry.RecordException(Activity.Current, ex);
             return StandardErrorHelpers.CreateValidationError(context, ex);
+        }
+        catch (NotSupportedException ex)
+        {
+            HonuaTelemetry.RecordException(Activity.Current, ex);
+            return StandardErrorHelpers.CreateFromException(context, ex);
         }
         // Intentionally generic: this is the top-level request handler boundary; any
         // unanticipated failure not already handled by the specific catches above must map

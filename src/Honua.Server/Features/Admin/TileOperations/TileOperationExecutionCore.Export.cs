@@ -118,7 +118,8 @@ internal sealed partial class TileOperationExecutionCore
         }, cancellationToken).ConfigureAwait(false);
         var inputs = new PMTilesBuildInputs(extensions, [.. context.Fields.Hidden, .. capture.UndeclaredAttributes], UnbudgetedTileLimits())
         {
-            OverviewLimits = _tileLimits
+            OverviewLimits = _tileLimits,
+            TextProperty = context.Fields.IdentityIsObjectId ? context.Fields.IdentityField : null
         };
         var build = await BuildPMTilesArchiveAsync(
             TileCacheExecutionSpecBuilder.ExportOperation, progress, CapturedTileRequest(request, capture.Bounds),

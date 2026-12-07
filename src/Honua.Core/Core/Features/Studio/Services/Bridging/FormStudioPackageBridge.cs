@@ -131,6 +131,11 @@ public sealed class FormStudioPackageBridge : IStudioFamilyPersistenceBridge
         }
 
         var existingFormId = await ResolveFormIdAsync(draft.ItemId, cancellationToken).ConfigureAwait(false);
+        if (existingFormId is not null)
+        {
+            await EnsureBaseMatchesCurrentAsync(draft, existingFormId, cancellationToken).ConfigureAwait(false);
+        }
+
         var formId = existingFormId ?? draft.ItemId.ToString("D");
 
         FormPackageDocument document;
@@ -196,6 +201,26 @@ public sealed class FormStudioPackageBridge : IStudioFamilyPersistenceBridge
             Status = StudioPublicationRequestStatus.Accepted,
             Validation = MapValidation(validation),
         };
+    }
+
+    private async Task EnsureBaseMatchesCurrentAsync(
+        StudioPackageDraft draft,
+        string formId,
+        CancellationToken cancellationToken)
+    {
+        var currentDraft = await _store.GetCurrentVersionAsync(formId, FormPackageStatus.Draft, cancellationToken).ConfigureAwait(false);
+        var currentPublished = await _store.GetCurrentVersionAsync(formId, FormPackageStatus.Published, cancellationToken).ConfigureAwait(false);
+        var current = currentDraft ?? currentPublished;
+        if (current is null)
+        {
+            return;
+        }
+
+        var currentVersionId = VersionGuid(formId, current.Version);
+        if (currentVersionId != draft.BaseVersionId)
+        {
+            throw new StudioVersionBaseConflictException(draft.ItemId, draft.BaseVersionId, currentVersionId);
+        }
     }
 
     private async Task<string?> ResolveFormIdAsync(Guid itemId, CancellationToken cancellationToken)

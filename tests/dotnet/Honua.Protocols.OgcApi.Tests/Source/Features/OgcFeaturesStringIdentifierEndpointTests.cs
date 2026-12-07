@@ -416,7 +416,7 @@ public sealed class OgcFeaturesStringIdentifierEndpointTests
     [IntegrationTest]
     [Operation(Operations.BulkUpdate)]
     [Endpoint("POST /ogc/features/collections/{collectionId}/items/batch")]
-    public async Task BatchUpdate_WithMismatchedPayloadPublicId_ReturnsMultiStatus()
+    public async Task BatchUpdate_WithMismatchedPayloadPublicId_ReturnsUnprocessableEntity()
     {
         using var factory = CreateFactory();
         using var client = factory.CreateClient();
@@ -457,7 +457,7 @@ public sealed class OgcFeaturesStringIdentifierEndpointTests
             $"/ogc/features/collections/{StringIdLayerId}/items/batch",
             content);
 
-        response.StatusCode.Should().Be(HttpStatusCode.MultiStatus);
+        response.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
         var responseContent = await response.Content.ReadAsStringAsync();
         var batchResponse = JsonSerializer.Deserialize(responseContent, OgcJsonContext.Default.BatchOperationResponse);
         batchResponse.Should().NotBeNull();

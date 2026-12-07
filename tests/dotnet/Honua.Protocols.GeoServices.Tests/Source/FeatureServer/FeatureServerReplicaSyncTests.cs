@@ -898,10 +898,12 @@ public sealed partial class FeatureServerReplicaSyncTests : IAsyncLifetime
         var response = await _fixture.Client.PostAsync(
             $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/createReplica",
             content);
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var body = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, body);
 
-        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-        return doc.RootElement.GetProperty("replicaID").GetString()!;
+        using var doc = JsonDocument.Parse(body);
+        doc.RootElement.TryGetProperty("replicaID", out var replicaId).Should().BeTrue(body);
+        return replicaId.GetString()!;
     }
 
     private async Task SynchronizeDownloadAsync(string replicaId)

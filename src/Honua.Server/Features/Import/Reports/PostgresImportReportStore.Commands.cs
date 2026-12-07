@@ -16,7 +16,7 @@ internal sealed partial class PostgresImportReportStore
         "report_id, tenant_id, dataset_schema, dataset_table, physical_table, run_by, source_name, source_kind, "
         + "source_format, load_mode, outcome, started_at, finished_at, rows_read, rows_stored, rows_rejected, "
         + "rows_repaired, categories::text, warnings::text, error_code, error_message, rows_listed, "
-        + "row_list_truncated, rejected_rows_truncated, acknowledged_at, acknowledged_by";
+        + "row_list_truncated, rejected_rows_truncated, acknowledged_at, acknowledged_by, key_field";
 
     private sealed record RejectedPage(string ReportId, int After);
 
@@ -34,7 +34,7 @@ internal sealed partial class PostgresImportReportStore
                 finished_at = NULL, rows_read = NULL, rows_stored = 0, rows_rejected = 0, rows_repaired = 0,
                 categories = jsonb_build_object(), warnings = '[]'::jsonb, error_code = NULL, error_message = NULL,
                 rows_listed = 0, row_list_truncated = FALSE, rejected_rows_truncated = FALSE,
-                acknowledged_at = NULL, acknowledged_by = NULL
+                acknowledged_at = NULL, acknowledged_by = NULL, key_field = NULL
             """);
         command.Parameters.Add(Text("report_id", report.ReportId));
         command.Parameters.Add(Text("tenant_id", report.TenantId));
@@ -54,7 +54,7 @@ internal sealed partial class PostgresImportReportStore
         var command = new NpgsqlBatchCommand(
             $"""
             UPDATE {_reports}
-            SET outcome = @outcome, finished_at = @finished_at, physical_table = @physical_table,
+            SET outcome = @outcome, finished_at = @finished_at, physical_table = @physical_table, key_field = @key_field,
                 rows_read = @rows_read, rows_stored = @rows_stored, rows_rejected = @rows_rejected,
                 rows_repaired = @rows_repaired, categories = @categories, warnings = @warnings,
                 error_code = @error_code, error_message = @error_message, rows_listed = @rows_listed,
@@ -65,6 +65,7 @@ internal sealed partial class PostgresImportReportStore
         command.Parameters.Add(Text("outcome", report.Outcome));
         command.Parameters.Add(Timestamp("finished_at", report.FinishedAt));
         command.Parameters.Add(Text("physical_table", report.Dataset.PhysicalTable));
+        command.Parameters.Add(Text("key_field", report.Dataset.KeyField));
         command.Parameters.Add(Integer("rows_read", report.RowsRead));
         command.Parameters.Add(Integer("rows_stored", report.RowsStored));
         command.Parameters.Add(Integer("rows_rejected", report.RowsRejected));

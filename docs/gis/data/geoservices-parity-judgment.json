@@ -512,6 +512,19 @@
           "notes": "Lists registered replica metadata for the service and returns a single replica descriptor by id. Backed by the same replica store as createReplica/synchronizeReplica."
         },
         {
+          "name": "Replica conflict receipt (Honua extension)",
+          "status": "implemented",
+          "geoServicesPaths": [
+            "/FeatureServer/replicas/{replicaId}/conflicts/{conflictId}"
+          ],
+          "honuaExtension": {
+            "extension": "honua-offline-sync",
+            "edition": "Pro",
+            "featureKey": "fieldops.offline-sync"
+          },
+          "notes": "Owner-scoped, read-only status receipt for a single replica conflict. Enforces strict authenticated replica-owner isolation (no admin override, masked 404 for non-owners) and omits operator-only review details so field workers can confirm finalized resolution of their exact held conflict ID before reopening the site."
+        },
+        {
           "name": "validateSQL (service)",
           "status": "implemented",
           "geoServicesPaths": [

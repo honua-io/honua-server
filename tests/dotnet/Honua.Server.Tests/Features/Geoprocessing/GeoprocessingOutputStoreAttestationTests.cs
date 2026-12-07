@@ -192,7 +192,7 @@ public sealed class GeoprocessingOutputStoreAttestationTests : IDisposable
 }
 
 [CollectionDefinition(Name, DisableParallelization = true)]
-public sealed class GeoprocessingOutputStoreReadinessCollectionDefinition : ICollectionFixture<DatabaseFixtureAdapter>
+public sealed class GeoprocessingOutputStoreReadinessCollectionDefinition : ICollectionFixture<PrivateDatabaseFixtureAdapter>
 {
     // Host startup reads staging configuration from process environment variables, exactly
     // like the container topology; no other host may be built while they are set.
@@ -204,9 +204,9 @@ public sealed class GeoprocessingOutputStoreReadinessCollectionDefinition : ICol
 public sealed class GeoprocessingOutputStoreReadinessEndpointTests : IDisposable
 {
     private readonly string _root = Directory.CreateTempSubdirectory("honua-gp-readiness-").FullName;
-    private readonly DatabaseFixtureAdapter _database;
+    private readonly PrivateDatabaseFixtureAdapter _database;
 
-    public GeoprocessingOutputStoreReadinessEndpointTests(DatabaseFixtureAdapter database)
+    public GeoprocessingOutputStoreReadinessEndpointTests(PrivateDatabaseFixtureAdapter database)
     {
         _database = database;
     }
@@ -240,6 +240,8 @@ public sealed class GeoprocessingOutputStoreReadinessEndpointTests : IDisposable
         // policy stored the anonymous 200 readiness answer for the default 60 s, store loss
         // would stay invisible to probes until the entry expired.
         configuration["Licensing:DevGrantEdition"] = "Pro";
+        configuration["ConnectionStrings:DefaultConnection"] = _database.ConnectionString;
+        configuration["ConnectionStrings:honua"] = _database.ConnectionString;
         using var baseFactory = TestWebApplicationFactory.CreateForEnvironment(environmentName);
         using var factory = baseFactory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
         {

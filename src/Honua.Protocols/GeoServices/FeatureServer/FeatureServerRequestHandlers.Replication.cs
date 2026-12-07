@@ -455,7 +455,8 @@ internal static partial class FeatureServerEndpoints
                 now,
                 ResolveReplicaOwner(context))
             {
-                ScopeDefinition = SerializeReplicaScope(scope)
+                ScopeDefinition = SerializeReplicaScope(scope),
+                StorageLayerIds = BindReplicaStorageLayers(layerIds, createLayers)
             };
             registered = await replicaStore.RegisterAtCurrentGenerationAsync(
                 record,
@@ -618,6 +619,11 @@ internal static partial class FeatureServerEndpoints
             return replicaLayerError ?? ReplicaNotFound(context, replicaId);
         }
 
+        if (RefuseReassignedReplicaLayers(context, replica, replicaLayers) is { } reassignedLayerError)
+        {
+            return reassignedLayerError;
+        }
+
         var syncCapabilityError = RequireServiceSyncCapability(context, service);
         if (syncCapabilityError is not null)
         {
@@ -659,9 +665,10 @@ internal static partial class FeatureServerEndpoints
             return StandardErrorHelpers.CreateBadRequest(context, "Invalid serverGen parameter", [windowError!]);
         }
 
+        var fullResyncRequired = await ApplyCompactionResyncFloorAsync(changeTracker, sinceByLayer, cancellationToken);
         var (extract, extractError) = await DeliverExtractWindowAsync(
             context,
-            replicaId,
+            fullResyncRequired ? null : replicaId,
             replicaLayers,
             sinceByLayer,
             throughGeneration,
@@ -674,8 +681,9 @@ internal static partial class FeatureServerEndpoints
             return extractError;
         }
 
+        var extractResponse = CreateExtractChangesResponse(replicaId, extract!, returnIdsOnly);
         return Results.Json(
-            CreateExtractChangesResponse(replicaId, extract!, returnIdsOnly),
+            fullResyncRequired ? MarkFullResyncRequired(extractResponse) : extractResponse,
             FeatureServerJsonContext.Default.ExtractChangesResponse,
             contentType: "application/json");
     }
@@ -911,6 +919,7 @@ internal static partial class FeatureServerEndpoints
             return StandardErrorHelpers.CreateBadRequest(context, "Invalid serverGen parameter", [windowError!]);
         }
 
+        var fullResyncRequired = await ApplyCompactionResyncFloorAsync(changeTracker, sinceByLayer, cancellationToken);
         activity?.SetTag("honua.extractChanges.sinceGen", sinceByLayer.Values.DefaultIfEmpty(0).Min());
         activity?.SetTag("honua.extractChanges.throughGen", throughGeneration);
         activity?.SetTag("honua.extractChanges.returnIdsOnly", returnIdsOnly);
@@ -932,8 +941,9 @@ internal static partial class FeatureServerEndpoints
 
         // No replica: replicaID is omitted and the window is reported through serverGen/minServerGen/
         // maxServerGen and layerServerGens.
+        var extractResponse = CreateExtractChangesResponse(null, extract!, returnIdsOnly);
         return Results.Json(
-            CreateExtractChangesResponse(null, extract!, returnIdsOnly),
+            fullResyncRequired ? MarkFullResyncRequired(extractResponse) : extractResponse,
             FeatureServerJsonContext.Default.ExtractChangesResponse,
             contentType: "application/json");
     }
@@ -957,7 +967,8 @@ internal static partial class FeatureServerEndpoints
             return unsupportedBackend;
         }
 
-        var cancellationToken = GetTimeoutAwareCancellationToken(context);
+        // An upload commits layer by layer, so the shorter query timeout must not cut it off between layers.
+        var cancellationToken = GeoServicesRequestValueHelpers.GetRequestTimeoutCancellationToken(context);
         var serviceValidationResult = await ValidateReplicationServiceV2Async(serviceId, context, cancellationToken);
         if (serviceValidationResult.ErrorResult is not null)
         {
@@ -1028,6 +1039,11 @@ internal static partial class FeatureServerEndpoints
         if (!TryResolveReplicaLayersV2(context, service, snapshot, replica, replicaAccess, out var replicaLayers, out var replicaLayerError))
         {
             return replicaLayerError ?? ReplicaNotFound(context, replicaId);
+        }
+
+        if (RefuseReassignedReplicaLayers(context, replica, replicaLayers) is { } reassignedLayerError)
+        {
+            return reassignedLayerError;
         }
 
         var synchronizeRbacError = await RequireReplicaWriteAccessV2Async(
@@ -1201,15 +1217,6 @@ internal static partial class FeatureServerEndpoints
                             ["The upload key was already used for a different upload. Send new edits with a new key."]);
                     }
 
-                    if (recordedUpload.Failed)
-                    {
-                        // The original attempt failed after committing some rows; the retry gets the same
-                        // failure instead of inserting those rows a second time.
-                        return StandardErrorHelpers.CreateBadRequest(
-                            context,
-                            "Uploaded replica edits failed to apply.");
-                    }
-
                     replayedUpload = recordedUpload;
                 }
                 else
@@ -1247,7 +1254,13 @@ internal static partial class FeatureServerEndpoints
 
             if (!layerEdits.IsDefaultOrEmpty && replayedUpload is null)
             {
-                FeatureServerReplicaEditApplier? applier = null;
+                if (await CheckReplicaUploadCompactionAsync(context, replica, cancellationToken) is { } compactionConflict)
+                {
+                    await ReleaseReplicaUploadReservationAsync(uploadStore, uploadScope, uploadReservation);
+                    return compactionConflict;
+                }
+
+                ReplicaLayerReceiptTracker? receiptTracker = null;
                 try
                 {
                     var editLimits = context.RequestServices
@@ -1262,10 +1275,9 @@ internal static partial class FeatureServerEndpoints
 
                     var editsHandler = context.RequestServices.GetRequiredService<FeatureServerEditsHandler>();
                     var syncService = context.RequestServices.GetRequiredService<ReplicaSyncService>();
-                    applier = new FeatureServerReplicaEditApplier(editsHandler, editLimits);
+                    var applier = new FeatureServerReplicaEditApplier(editsHandler, editLimits);
                     var serverStateCapturer = CreateReplicaServerStateCapturer(context, replicaLayers);
-
-                    var syncRequest = new ReplicaSyncRequest(
+                    var uploadRequest = new ReplicaSyncRequest(
                         ReplicaId: replicaId,
                         ServiceId: serviceId,
                         Direction: string.Equals(syncDirection, "upload", StringComparison.OrdinalIgnoreCase)
@@ -1276,13 +1288,21 @@ internal static partial class FeatureServerEndpoints
                         LastWriteWins: lastWriteWins,
                         SyncOperationId: context.TraceIdentifier,
                         RollbackOnFailure: rollbackOnFailure);
+                    var layerReceipts = await ReplicaUploadLayerReceipts.LoadAsync(
+                        uploadStore!,
+                        new ReplicaUploadLayerReceiptScope(uploadScope!.Value, replica.UploadBaseGeneration, uploadRequest),
+                        cancellationToken);
+                    receiptTracker = new ReplicaLayerReceiptTracker(applier, layerReceipts);
+                    applier.ReceiptTracker = receiptTracker;
+                    var syncRequest = uploadRequest with { LayerEdits = layerReceipts.Unrecorded(layerEdits) };
 
-                    var report = await syncService.ApplyUploadAsync(
+                    var serviceReport = await syncService.ApplyUploadAsync(
                         syncRequest,
                         applier,
                         serverStateCapturer,
                         FeatureServerReplicaClientStateSerializer.Instance,
                         cancellationToken);
+                    var report = CombineWithRecordedLayers(serviceReport, layerReceipts.Recorded);
                     var serverConflictStates = report.ServerStates
                         ?? new Dictionary<(int PublicLayerId, long ObjectId), string>();
 
@@ -1327,31 +1347,13 @@ internal static partial class FeatureServerEndpoints
 
                     if (!report.Success)
                     {
-                        // A failed upload that provably committed nothing frees its key so the retry re-attempts
-                        // it. One that committed, or may have committed, rows records the failure instead, so a
-                        // retry replays this error rather than applying the rows that landed again.
-                        if (report.AppliedAdds + report.AppliedUpdates + report.AppliedDeletes == 0 &&
-                            (report.LayerResults.IsDefaultOrEmpty ||
-                             report.LayerResults.All(static result => result.IndeterminateEditIndexes.IsDefaultOrEmpty)))
-                        {
-                            await ReleaseReplicaUploadReservationAsync(uploadStore, uploadScope, uploadReservation);
-                        }
-                        else
-                        {
-                            await RecordReplicaUploadAsync(uploadStore, uploadScope, uploadReservation, new ReplicaUploadRecord
-                            {
-                                Fingerprint = uploadFingerprint!,
-                                Failed = true,
-                                AppliedAdds = report.AppliedAdds,
-                                AppliedUpdates = report.AppliedUpdates,
-                                AppliedDeletes = report.AppliedDeletes,
-                                ServerGeneration = report.ServerGeneration
-                            });
-                        }
-
+                        // Every layer that committed rows holds its own receipt, so the upload key is freed: a retry
+                        // replays each layer whose edits are unchanged and re-attempts the others.
+                        await ReleaseReplicaUploadReservationAsync(uploadStore, uploadScope, uploadReservation);
                         return StandardErrorHelpers.CreateBadRequest(
                             context,
-                            "Uploaded replica edits failed to apply.");
+                            "Uploaded replica edits failed to apply.",
+                            DescribeUploadFailure(report));
                     }
 
                     // Record the applied upload before the cursor compare-and-set below: the edits are
@@ -1363,7 +1365,7 @@ internal static partial class FeatureServerEndpoints
                         AppliedAdds = report.AppliedAdds,
                         AppliedUpdates = report.AppliedUpdates,
                         AppliedDeletes = report.AppliedDeletes,
-                        AddResults = [.. applier.AddResults],
+                        AddResults = CombineAddResults(applier, layerReceipts.Recorded),
                         Conflicts = conflicts,
                         ServerGeneration = report.ServerGeneration
                     };
@@ -1385,14 +1387,14 @@ internal static partial class FeatureServerEndpoints
                     appliedDeletes = report.AppliedDeletes;
                     if (returnIdsForAdds)
                     {
-                        addEditResults = [.. applier.AddResults];
+                        addEditResults = uploadRecord.AddResults;
                     }
                     uploadServerGen = report.ServerGeneration;
                     didUpload = true;
                 }
                 catch
                 {
-                    if (applier is not { HasDispatchedEdits: true })
+                    if (receiptTracker is not { HasUnrecordedDispatch: true })
                     {
                         await ReleaseReplicaUploadReservationAsync(uploadStore, uploadScope, uploadReservation);
                     }
@@ -1420,6 +1422,7 @@ internal static partial class FeatureServerEndpoints
         ReplicaInfoLayerServerGeneration[]? downloadLayerServerGens = null;
         var downloadThroughGen = currentGen;
         var downloadExceededTransferLimit = false;
+        var downloadFullResync = false;
         if (isDownloadDirection)
         {
             // The download lower bound is the generation the client already holds (replicaServerGen,
@@ -1431,9 +1434,8 @@ internal static partial class FeatureServerEndpoints
             // because the cursor was then advanced to uploadServerGen (BH2-012), making them
             // undeliverable to this replica forever. The change tracker excludes this replica's own
             // committed edits before collapsing the remaining per-object history.
-            var downloadSinceGen = acknowledgedServerGen is { } acknowledged
-                ? Math.Min(acknowledged, currentGen)
-                : replica.LastSyncGeneration;
+            (var downloadSinceGen, downloadFullResync) = await ResolveCompactedDownloadStartAsync(changeTracker,
+                acknowledgedServerGen is { } acknowledged ? Math.Min(acknowledged, currentGen) : replica.LastSyncGeneration, cancellationToken);
 
             // A backlog larger than Limits:Replica:MaxChangesPerLayer is delivered in consecutive
             // generation windows: the cursor advances to the generation this delivery reached and the
@@ -1441,7 +1443,7 @@ internal static partial class FeatureServerEndpoints
             // failing every download.
             var (delivery, deltaError) = await AssembleReplicaDeliveryAsync(
                 context,
-                replicaId,
+                downloadFullResync ? null : replicaId,
                 downloadSinceGen,
                 currentGen,
                 replicaLayers,
@@ -1506,7 +1508,8 @@ internal static partial class FeatureServerEndpoints
             AppliedDeletes = appliedDeletes,
             EditResults = addEditResults,
             Conflicts = conflicts,
-            ExceededTransferLimit = downloadExceededTransferLimit ? true : null
+            ExceededTransferLimit = downloadExceededTransferLimit ? true : null,
+            FullResyncRequired = downloadFullResync ? true : null
         };
 
         return Results.Json(response, FeatureServerJsonContext.Default.SynchronizeReplicaResponse, contentType: "application/json");

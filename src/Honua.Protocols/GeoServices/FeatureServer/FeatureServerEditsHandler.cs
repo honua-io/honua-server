@@ -268,9 +268,10 @@ internal sealed partial class FeatureServerEditsHandler(
                 }
             }
 
-            if (FeatureServerEditRefusals.ForSourceTable(httpContext, snapshot, publication) is { } sourceTableRefusal)
+            var handler = await BindEditHandlerAsync(new(snapshot, service, publication), ambientTransaction, cancellationToken).ConfigureAwait(false);
+            if (handler is null)
             {
-                return sourceTableRefusal;
+                return PublicationEditStore.Refusal(httpContext);
             }
 
             // Resolve the authenticated principal once so owner-based edit policies
@@ -354,7 +355,7 @@ internal sealed partial class FeatureServerEditsHandler(
             FeatureEditResult editResult;
             for (var attempt = 0; ; attempt++)
             {
-                editContext = await ProcessEditOperationsAsync(
+                editContext = await handler.ProcessEditOperationsAsync(
                     request,
                     new EditTarget
                     {
@@ -375,7 +376,7 @@ internal sealed partial class FeatureServerEditsHandler(
                     return CreateRollbackResponse(editContext, serviceId, layerId);
                 }
 
-                editResult = await ExecuteEdits(
+                editResult = await handler.ExecuteEdits(
                     storageLayerId.Value,
                     resource,
                     editContext,
@@ -404,7 +405,7 @@ internal sealed partial class FeatureServerEditsHandler(
 
             if (editCommittedRows && ambientTransaction is null)
             {
-                await RunPostCommitSideEffectsAsync(
+                await handler.RunPostCommitSideEffectsAsync(
                     serviceId, layerId, resource, editContext, cancellationToken).ConfigureAwait(false);
             }
             else if (editCommittedRows)
@@ -412,7 +413,7 @@ internal sealed partial class FeatureServerEditsHandler(
                 var committedContext = editContext;
                 var committedResource = resource;
                 ambientTransaction!.AfterCommit.Add(ct =>
-                    RunPostCommitSideEffectsAsync(serviceId, layerId, committedResource, committedContext, ct));
+                    handler.RunPostCommitSideEffectsAsync(serviceId, layerId, committedResource, committedContext, ct));
             }
 
             // Build and return final response
@@ -517,6 +518,27 @@ internal sealed partial class FeatureServerEditsHandler(
                 await _idempotencyStore.ReleaseAsync(releaseScope, releaseToken).ConfigureAwait(false);
             }
         }
+    }
+
+    private async Task<FeatureServerEditsHandler?> BindEditHandlerAsync(
+        PublicationEditTarget target, AmbientFeatureEditTransaction? ambient, CancellationToken cancellationToken)
+    {
+        if (ManagedWriteStorage.SourceTableOf(target.Snapshot, target.Publication) is null)
+        {
+            return this;
+        }
+        if (ambient is not null)
+        {
+            return null;
+        }
+        var store = await target.ResolveSourceAsync(_httpContextAccessor.HttpContext!, cancellationToken).ConfigureAwait(false);
+        return store is null ? null : new FeatureServerEditsHandler(
+            dependencies with
+            {
+                FeatureReader = store.Reader,
+                FeatureWriter = store.Writer,
+                MutationEventService = dependencies.MutationEventService.ForWriter(store.Writer)
+            }, _logger);
     }
 
     private static IResult? ValidateEditLimits(ApplyEditsRequest request, Honua.Core.Configuration.EditLimits editLimits, HttpContext context)
@@ -2046,7 +2068,7 @@ internal sealed partial class FeatureServerEditsHandler(
 
         // Shared FeatureEditGate row checks: z on a z-enabled layer when the edit sends geometry, vertex
         // dimensions, and the effective merged attribute row (existing values + this edit) against the
-        // resource's restrictive contingent-value groups.
+        // resource's restrictive contingent-value groups and its subtype field domains.
         var edited = Feature.Create(objectId, geometry, attributes.ToImmutable());
         var rowBatch = editEvent == AttributeRuleEditEvent.Insert
             ? FeatureEditBatch.Create(creates: [edited])
@@ -2057,6 +2079,7 @@ internal sealed partial class FeatureServerEditsHandler(
         var rowRejections = dimensionRejections
             .Concat(FeatureEditGate.ValidateVertexDimensions(rowBatch))
             .Concat(FeatureEditGate.ValidateContingentValues(resource, rowBatch))
+            .Concat(FeatureEditGate.ValidateSubtypeDomains(resource, rowBatch))
             .ToList();
         if (rowRejections.Count > 0)
         {

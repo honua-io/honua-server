@@ -45,7 +45,7 @@ jobs:
         if: steps.trusted-base.outcome == 'success' && ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || ((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == format('refs/heads/{0}', github.event.repository.default_branch))) && vars.HONUA_HEAVY_RUNNER != ''
         continue-on-error: true
         timeout-minutes: 2
-        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6
         with:
           role-to-assume: ${{ secrets.wake-role }}
           aws-region: ${{ vars.HONUA_PR_GATE_RUNNER_REGION }}

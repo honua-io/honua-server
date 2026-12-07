@@ -11,6 +11,36 @@ namespace Honua.Db.Postgres.Tests.Features.Security;
 [global::Xunit.Trait("Tier", "Fast")]
 public class AwsSecretsManagerResolverEndpointValidationTests
 {
+    [Fact]
+    public void GetSecretsEndpoint_RegionalPrivateDns_UsesHttps()
+    {
+        const string host = "vpce-example-demo.secretsmanager.us-east-1.vpce.amazonaws.com";
+        Assert.Equal(new Uri($"https://{host}/"), AwsSecretsManagerResolver.GetSecretsEndpoint("us-east-1", host));
+    }
+
+    [Theory]
+    [InlineData("secretsmanager.us-east-1.amazonaws.com")]
+    [InlineData("vpce-example.secretsmanager.eu-west-1.vpce.amazonaws.com")]
+    [InlineData("vpce-example.secretsmanager.us-east-1.vpce.amazonaws.com.example.org")]
+    [InlineData("vpce-example.secretsmanager.us-east-1.vpce.amazonaws.com:443")]
+    [InlineData("example.org/vpce-example.secretsmanager.us-east-1.vpce.amazonaws.com")]
+    public void GetSecretsEndpoint_InvalidPrivateDns_RejectsEndpoint(string host)
+    {
+        Assert.Throws<InvalidOperationException>(() => AwsSecretsManagerResolver.GetSecretsEndpoint("us-east-1", host));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void GetSecretsEndpoint_NullOrWhitespacePrivateDns_UsesRegionalPublicEndpoint(string? host)
+    {
+        Assert.Equal(
+            new Uri("https://secretsmanager.us-east-1.amazonaws.com/"),
+            AwsSecretsManagerResolver.GetSecretsEndpoint("us-east-1", host));
+        Assert.Null(AwsSecretsManagerResolver.NormalizePrivateEndpointHost(host));
+    }
+
     // Bootstrap (HttpClient-based) constructor: Program.cs's pre-build connection wiring
     // must resolve aws:secretsmanager: connection-string references before
     // WebApplicationBuilder.Build() runs, so it cannot pull the named resilient clients from an

@@ -28,7 +28,7 @@ internal static class ServiceCatalogPage
     {
         var matches = MatchingServices(snapshot, query, scope.TenantId)
             .GroupBy(service => service.Metadata.Name, StringComparer.OrdinalIgnoreCase)
-            .Select(group => ToSummary(snapshot, group, scope.UnlistedProtocols))
+            .Select(group => ToSummary(snapshot, group, scope))
             .ToList();
         matches.Sort(static (left, right) => string.Compare(
             left.ServiceName, right.ServiceName, StringComparison.OrdinalIgnoreCase));
@@ -110,7 +110,7 @@ internal static class ServiceCatalogPage
     private static ServiceSummary ToSummary(
         MetadataV2GraphSnapshot snapshot,
         IGrouping<string, MetadataV2Service> sameName,
-        string[] unlistedProtocols)
+        ServiceListScope scope)
     {
         var representative = sameName.First();
         var enabled = sameName
@@ -125,6 +125,7 @@ internal static class ServiceCatalogPage
         return new ServiceSummary
         {
             ServiceName = representative.Metadata.Name,
+            ConnectionId = ResolveConnectionId(snapshot, sameName, scope.ManagedConnectionId),
             FolderMutationIssues = MetadataV2FolderPreflight.Inspect(snapshot.Graph, representative),
             FolderId = representative.FolderId,
             FolderName = MetadataV2ServicePaths.FolderName(snapshot.Graph, representative),
@@ -132,8 +133,47 @@ internal static class ServiceCatalogPage
             Title = representative.Metadata.Title,
             Description = representative.Metadata.Description ?? string.Empty,
             LayerCount = layerCount,
-            EnabledProtocols = enabled.Length == 0 ? unlistedProtocols : enabled,
+            EnabledProtocols = enabled.Length == 0 ? scope.UnlistedProtocols : enabled,
         };
+    }
+
+    private static string? ResolveConnectionId(
+        MetadataV2GraphSnapshot snapshot,
+        IGrouping<string, MetadataV2Service> sameName,
+        Guid? managedConnectionId)
+    {
+        var explicitId = sameName
+            .Select(static service => service.ConnectionId)
+            .FirstOrDefault(static id => !string.IsNullOrWhiteSpace(id));
+        if (explicitId is not null)
+        {
+            return explicitId;
+        }
+
+        var managedId = managedConnectionId?.ToString("D");
+        var bindingConnectionIds = sameName
+            .SelectMany(service => snapshot.Index.PublicationsByService[service.Metadata.Id])
+            .Select(publication => snapshot.ResolveStorageBinding(publication))
+            .Where(static binding => binding is not null)
+            .Select(binding => !string.IsNullOrWhiteSpace(binding!.ConnectionId) ? binding.ConnectionId : managedId)
+            .Where(static id => !string.IsNullOrWhiteSpace(id))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(static id => id, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+
+        if (bindingConnectionIds.Length == 1)
+        {
+            return bindingConnectionIds[0];
+        }
+
+        if (bindingConnectionIds.Length > 1)
+        {
+            return managedId is not null && bindingConnectionIds.Contains(managedId, StringComparer.OrdinalIgnoreCase)
+                ? managedId
+                : bindingConnectionIds[0];
+        }
+
+        return managedId;
     }
 
     private static ServiceSummary[] TakePage(List<ServiceSummary> matches, AdminListQuery query)
@@ -154,4 +194,6 @@ internal sealed record ServiceListScope
     public string? TenantId { get; init; }
 
     public string[] UnlistedProtocols { get; init; } = ServiceProtocols.All;
+
+    public Guid? ManagedConnectionId { get; init; }
 }

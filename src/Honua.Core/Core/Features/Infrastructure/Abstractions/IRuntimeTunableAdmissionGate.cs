@@ -3,7 +3,7 @@
 
 namespace Honua.Core.Features.Infrastructure.Abstractions;
 
-// The override is not persisted, and the gate returns to its configured limit on restart.
+// A tune applies to this server task only, is not persisted, and lapses back to the configured limit after a short while.
 public interface IRuntimeTunableAdmissionGate
 {
     int CurrentLimit { get; }
@@ -12,6 +12,8 @@ public interface IRuntimeTunableAdmissionGate
     int MaxLimit { get; }
 
     int MinLimit { get; }
+
+    TimeSpan TuneDuration { get; }
 
     bool TrySetLimit(int limit, out string? error);
 

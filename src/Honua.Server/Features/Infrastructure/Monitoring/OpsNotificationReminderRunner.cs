@@ -72,6 +72,14 @@ internal sealed class OpsNotificationReminderRunner(
         }
         else if (findings.TryGetValue(schedule.SubjectId, out var finding))
         {
+            if (IsDeliveredByTheWatchdog(schedule, finding))
+            {
+                var nextReminder = OpsNotificationCadence.NextNotice(
+                    schedule.Severity, schedule.FirstSeenAt, timeProvider.GetUtcNow());
+                await schedules.TryAdvanceAsync(schedule, nextReminder, cancellationToken).ConfigureAwait(false);
+                return;
+            }
+
             notification = OpsReminderNotices.ForFinding(schedule, finding);
         }
         else
@@ -102,4 +110,8 @@ internal sealed class OpsNotificationReminderRunner(
             await schedules.TryAdvanceAsync(schedule, next, cancellationToken).ConfigureAwait(false);
         }
     }
+
+    // The watchdog emails each incident stage itself; the server sends only the later reminders.
+    private static bool IsDeliveredByTheWatchdog(OpsNotificationSchedule schedule, OpsFinding finding)
+        => schedule.NoticeNumber == 0 && string.Equals(finding.Rule, OpsWatchdogEventMapper.Rule, StringComparison.Ordinal);
 }

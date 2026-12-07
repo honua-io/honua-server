@@ -31,6 +31,20 @@ public sealed class FeatureQueryBuilderZMTests
     }
 
     [Fact]
+    public void BuildOptimizedSelectQuery_AttributeOnly_OmitsGeometryEncodingAndTransformation()
+    {
+        var query = new FeatureQuery { ExcludeGeometry = true, IncludeZ = true, OutputSrid = 3857 };
+        var sql = CreateQueryBuilder().BuildOptimizedSelectQuery(1, query).Sql;
+
+        sql.Should().Contain("NULL::bytea AS geometry");
+        sql.Should().NotContain("ST_AsEWKB");
+        sql.Should().NotContain("ST_Transform");
+
+        var snapshot = CreateQueryBuilder().BuildOptimizedSelectQuery(1, query with { IncludeReadStateToken = true }).Sql;
+        snapshot.Should().Contain("ST_AsEWKB");
+    }
+
+    [Fact]
     public void GeometrySelect_WithIncludeZ_UsesExtendedWkb()
     {
         var result = new GeometryProcessor().GetGeometrySelectExpression(

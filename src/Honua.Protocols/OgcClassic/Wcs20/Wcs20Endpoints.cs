@@ -97,8 +97,16 @@ internal static class Wcs20Endpoints
     }
 }
 
+internal enum WcsRasterMetadata
+{
+    Full,
+    Grid
+}
+
 internal readonly record struct Wcs20RouteScope(int? LayerId, string? ServiceId)
 {
+    internal WcsRasterMetadata RasterMetadata { get; init; }
+
     internal bool IsLayerScoped => LayerId.HasValue;
 
     internal string DisplayName => IsLayerScoped

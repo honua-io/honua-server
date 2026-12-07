@@ -47,6 +47,7 @@ internal sealed class PostgresAuditLogReader : IAuditLogReader
 
         AppendTimeRangeFilters(filter, sql, command);
         AppendExactFilters(filter, sql, command);
+        AppendAgentPresenceFilter(filter, sql);
         AppendEnumFilters(filter, sql, command);
         AppendCursorPredicate(cursor, sql, command);
 
@@ -155,6 +156,14 @@ internal sealed class PostgresAuditLogReader : IAuditLogReader
         {
             sql.Append(" AND correlation_id = @correlation_id");
             command.Parameters.AddWithValue("correlation_id", NpgsqlDbType.Text, filter.CorrelationId);
+        }
+    }
+
+    private static void AppendAgentPresenceFilter(AuditLogFilter filter, StringBuilder sql)
+    {
+        if (filter.HasAgent is { } hasAgent)
+        {
+            sql.Append(hasAgent ? " AND actor_agent IS NOT NULL" : " AND actor_agent IS NULL");
         }
     }
 

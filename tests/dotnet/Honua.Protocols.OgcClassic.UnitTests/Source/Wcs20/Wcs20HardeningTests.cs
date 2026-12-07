@@ -53,6 +53,18 @@ public sealed class Wcs20HardeningTests
         infoCalls.Should().Be(1);
     }
 
+    [UnitTheory]
+    [InlineData("VERSION=1.0.0&COVERAGE=coverage_1&CRS=EPSG:4326&BBOX=0,0,4,4&WIDTH=4&HEIGHT=4")]
+    [InlineData("VERSION=2.0.1&COVERAGEID=coverage_1")]
+    public async Task GetCoverage_WithGridReader_ExportsWithoutFullMetadata(string query)
+    {
+        var (status, body, _, infoCalls) = await ExecuteAsync(
+            $"?SERVICE=WCS&REQUEST=GetCoverage&{query}&FORMAT=image/png", User("reader"));
+
+        status.Should().Be(StatusCodes.Status200OK, body);
+        infoCalls.Should().Be(0);
+    }
+
     [UnitTest]
     public async Task GetCoverage_WhenRenderCapacityExhausted_Returns503WithRetryAfter()
     {
@@ -112,24 +124,27 @@ public sealed class Wcs20HardeningTests
 
     private static IRasterStore CreateRasterStore(Action onInfoRead)
     {
-        var store = Substitute.For<IRasterStore>();
+        var store = Substitute.For<IRasterStore, IPrimaryRasterGridReader>();
         var extent = new RasterExtent { XMin = 0, YMin = 0, XMax = 4, YMax = 4, Srid = 4326 };
-        store.GetPrimaryRasterInfoAsync(Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns(call =>
+        var grid = new RasterInfo
+        {
+            Id = 101,
+            LayerId = 101,
+            Name = "fixture",
+            Width = 4,
+            Height = 4,
+            BandCount = 1,
+            PixelType = "8BUI",
+            Srid = 4326,
+            Extent = extent,
+            GeoTransform = [0, 1, 0, 4, 0, -1],
+        };
+        ((IPrimaryRasterGridReader)store).GetPrimaryRasterGridAsync(101, Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult<RasterInfo?>(grid));
+        store.GetPrimaryRasterInfoAsync(101, Arg.Any<CancellationToken>()).Returns(_ =>
         {
             onInfoRead();
-            return Task.FromResult<RasterInfo?>(new RasterInfo
-            {
-                Id = call.ArgAt<int>(0),
-                LayerId = call.ArgAt<int>(0),
-                Name = "fixture",
-                Width = 4,
-                Height = 4,
-                BandCount = 1,
-                PixelType = "8BUI",
-                Srid = 4326,
-                Extent = extent,
-                GeoTransform = [0, 1, 0, 4, 0, -1],
-            });
+            return Task.FromResult<RasterInfo?>(grid with { NoDataValue = 255, HasUniformNoDataValue = true });
         });
         store.ExportImageAsync(Arg.Any<int>(), Arg.Any<long>(), Arg.Any<RasterQuery>(), Arg.Any<CancellationToken>())
             .Returns(Task.FromResult(new RasterResult { Data = [0x89, 0x50, 0x4e, 0x47], ContentType = "image/png", Width = 4, Height = 4, Srid = 4326, Extent = extent }));

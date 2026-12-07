@@ -7,6 +7,7 @@ using System.Text;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Styling.Abstractions;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Monitoring;
 using Honua.Infrastructure.Rendering;
@@ -49,6 +50,27 @@ internal static partial class WmsRequestHandlers
         }
 
         return null;
+    }
+
+    // Identify answers only for what GetMap draws at the same scale: a layer whose style is out of
+    // zoom range at this BBOX and size returns no features.
+    private readonly record struct WmsRequestScale(HttpContext Context, RenderZoom Zoom);
+
+    private static async Task<bool> IsWmsLayerDrawnAtScaleAsync(
+        WmsRequestScale scale,
+        WmsLayer layer,
+        CancellationToken cancellationToken)
+    {
+        var services = scale.Context.RequestServices;
+        var styleSources = new RasterStyleSources(
+            services.GetRequiredService<ILayerStyleCatalog>(),
+            services.GetService<IGeoServicesStyleConverter>());
+        var stylePlan = await GetRasterStylePlanAsync(
+            styleSources,
+            layer.Resource,
+            layer.StorageLayerId,
+            cancellationToken).ConfigureAwait(false);
+        return StyleTranslator.IsAnyLayerInZoomRange(stylePlan.StyleLayers, scale.Zoom);
     }
 
     private static async Task<IResult> HandleWmsGetFeatureInfo(
@@ -292,6 +314,8 @@ internal static partial class WmsRequestHandlers
             mapY + toleranceY);
 
         var remaining = Math.Min(featureCount, 1000);
+        var scale = new WmsRequestScale(context, await DeriveRenderZoomAsync(
+            context, requestedExtent, requestSrid, imageWidth, imageHeight, cancellationToken).ConfigureAwait(false));
 
         var plainText = new StringBuilder();
         var jsonFeatures = new List<OgcClassicFeatureInfoFeature>();
@@ -305,6 +329,10 @@ internal static partial class WmsRequestHandlers
                 break;
             }
 
+            if (!await IsWmsLayerDrawnAtScaleAsync(scale, layer, cancellationToken).ConfigureAwait(false))
+            {
+                continue;
+            }
             // Per-layer source SRID — see ResolveServiceSrid for the resolution order.
             var serviceSrid = ResolveServiceSrid(service, layer.Resource);
             var hiddenFields = layer.Resource.HiddenSchemaFieldNames();

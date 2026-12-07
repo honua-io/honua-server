@@ -290,6 +290,7 @@ internal sealed partial class StreamingFileImportService
         internal required int StorageSrid { get; init; }
         internal double? CoordinateEpoch { get; init; }
         internal ImportedDatasetSpatialMetadata.Identity? ExpectedIdentity { get; init; }
+        internal ImportKeyField? KeyField { get; init; }
     }
 
     private static GeometryFamilyViews.TableScope FamilyViewScope(NpgsqlTransaction transaction, StagingPromotion promotion) => new()
@@ -347,9 +348,7 @@ internal sealed partial class StreamingFileImportService
             }
             else
             {
-                await ImportPublishedGeometryGuard.ThrowIfContractChangesAsync(
-                    transaction, ReplacementContract(promotion, previousType), cancellationToken);
-                familyViews = await SwapIntoTargetAsync(transaction, promotion, cancellationToken);
+                familyViews = await ReplaceLiveTableAsync(transaction, (promotion, previousType), cancellationToken);
             }
 
             if (expectedIdentity is null || previousType is not null)
@@ -365,6 +364,7 @@ internal sealed partial class StreamingFileImportService
             await ImportedDatasetSpatialMetadata.WriteAsync(
                 connection, transaction, _schemaConfiguration.MetadataSchema, schemaName, tableName,
                 "geometry", identity, promotion.StorageSrid, promotion.CoordinateEpoch, cancellationToken);
+            await RecordKeyFieldAsync(transaction, promotion, cancellationToken);
 
             await InvokeCommitParticipantAsync(
                 promotion.CommitParticipant, transaction, schemaName, tableName, promotion.FeatureCount, cancellationToken);
@@ -386,6 +386,7 @@ internal sealed partial class StreamingFileImportService
         internal double? CoordinateEpoch { get; init; }
         internal ImportedDatasetSpatialMetadata.Identity? ExpectedIdentity { get; init; }
         internal required bool IsNewTarget { get; init; }
+        internal ImportKeyField? KeyField { get; init; }
 
         internal ImportedDatasetSpatialMetadata.Identity LiveIdentity
             => ExpectedIdentity ?? throw new InvalidDataException("Import target identity is not available for append.");
@@ -425,6 +426,11 @@ internal sealed partial class StreamingFileImportService
             await ImportStatementBudget.ApplyToStatementsAsync(transaction, cancellationToken);
             await ValidateDirectImportAsync(connection, transaction, schemaName, liveTableName,
                 append.StorageSrid, new DirectImportGuard(append.LiveIdentity, append.CoordinateEpoch), cancellationToken);
+            if (append.KeyField is { IsStored: true } key)
+            {
+                await ImportKeyFields.ThrowIfAppendRepeatsKeysAsync(
+                    new(transaction, schemaName, (liveTableName, stagingTableName)), key.Name, cancellationToken);
+            }
             var fitWarnings = await ImportAppendColumnFit.CheckAndWidenAsync(
                 transaction, new(schemaName, liveTableName, stagingTableName), cancellationToken);
             var previousType = await ReadImportedGeometryTypeAsync(

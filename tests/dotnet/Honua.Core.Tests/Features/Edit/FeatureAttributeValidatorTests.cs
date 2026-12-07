@@ -159,15 +159,47 @@ public sealed class FeatureAttributeValidatorTests
     }
 
     [UnitTheory]
-    [InlineData(MetadataV2FieldType.Date)]
-    [InlineData(MetadataV2FieldType.DateTime)]
-    public void NumericDates_AreAcceptedOnlyByCompatibilityProfile(MetadataV2FieldType type)
+    [InlineData(MetadataV2FieldType.Date, "2024-10-27")]
+    [InlineData(MetadataV2FieldType.DateTime, "2024-10-27T03:33:20Z")]
+    public void NumericDates_AreAcceptedOnlyByCompatibilityProfile_AndStoredCanonically(
+        MetadataV2FieldType type,
+        string expectedCanonical)
     {
         var attributes = new Dictionary<string, object?> { ["value"] = 1730000000000L };
         FeatureAttributeValidator.Validate(Resource(type), attributes).IsValid.Should().BeFalse();
         var result = FeatureAttributeValidator.Validate(Resource(type), attributes, new(AttributeValidationProfile.GeoServices));
         result.IsValid.Should().BeTrue(result.ErrorMessage);
-        result.Value!["value"].Should().Be(1730000000000L);
+        result.Value!["value"].Should().Be(expectedCanonical);
+    }
+
+    [UnitTest]
+    public void TemporalValues_AcrossProtocolsAndRepresentations_StoreInOneCanonicalForm()
+    {
+        var epoch = 1_730_000_000_250L;
+        var expectedDateTime = "2024-10-27T03:33:20.25Z";
+        var geoServices = FeatureAttributeValidator.Validate(
+            Resource(MetadataV2FieldType.DateTime),
+            new Dictionary<string, object?> { ["value"] = epoch },
+            new(AttributeValidationProfile.GeoServices));
+        var offsetText = FeatureAttributeValidator.Validate(
+            Resource(MetadataV2FieldType.DateTime),
+            new Dictionary<string, object?> { ["value"] = "2024-10-27T05:33:20.250+02:00" });
+        var clrInstant = FeatureAttributeValidator.Validate(
+            Resource(MetadataV2FieldType.DateTime),
+            new Dictionary<string, object?> { ["value"] = DateTimeOffset.FromUnixTimeMilliseconds(epoch) });
+
+        geoServices.IsValid.Should().BeTrue(geoServices.ErrorMessage);
+        offsetText.IsValid.Should().BeTrue(offsetText.ErrorMessage);
+        clrInstant.IsValid.Should().BeTrue(clrInstant.ErrorMessage);
+        geoServices.Value!["value"].Should().Be(expectedDateTime);
+        offsetText.Value!["value"].Should().Be(expectedDateTime);
+        clrInstant.Value!["value"].Should().Be(expectedDateTime);
+
+        var outOfRange = FeatureAttributeValidator.Validate(
+            Resource(MetadataV2FieldType.DateTime),
+            new Dictionary<string, object?> { ["value"] = long.MaxValue },
+            new(AttributeValidationProfile.GeoServices));
+        outOfRange.IsValid.Should().BeFalse();
     }
 
     [UnitTheory]

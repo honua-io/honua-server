@@ -4,41 +4,43 @@
     "net11.0": {
       "Honua.Sdk": {
         "type": "Direct",
-        "requested": "[5.0.1, )",
-        "resolved": "5.0.1",
-        "contentHash": "QWO2bU+gJcHMq26lg/Iov/tpw0zAHR0/PjoaUEciELOH/1iqizp1bWxeuwgJle9Rl/KnGyYl3gTT0EtXBKfLPA==",
+        "requested": "[7.0.0, )",
+        "resolved": "7.0.0",
+        "contentHash": "fGi11p8xHufJCjKuoM6MjvbCg4zS1imokMxTZytvUZA9XltTv6qX6QWuwaEBxmV+XAt2pciiVvgU5vdAu9Aszg==",
         "dependencies": {
-          "Honua.Sdk.Abstractions": "5.0.1",
-          "Honua.Sdk.Admin": "5.0.1",
-          "Honua.Sdk.Catalogs": "5.0.1",
-          "Honua.Sdk.ConsoleShare": "5.0.1",
-          "Honua.Sdk.Field": "5.0.1",
-          "Honua.Sdk.GeoServices": "5.0.1",
-          "Honua.Sdk.Geometry": "5.0.1",
-          "Honua.Sdk.Grpc": "5.0.1",
-          "Honua.Sdk.Offline": "5.0.1",
-          "Honua.Sdk.OgcFeatures": "5.0.1",
-          "Honua.Sdk.Processes": "5.0.1",
-          "Honua.Sdk.Scenes": "5.0.1",
-          "Honua.Sdk.Spec": "5.0.1",
-          "Honua.Sdk.Studio": "5.0.1",
+          "Honua.Sdk.Abstractions": "7.0.0",
+          "Honua.Sdk.Admin": "7.0.0",
+          "Honua.Sdk.Catalogs": "7.0.0",
+          "Honua.Sdk.Cog": "7.0.0",
+          "Honua.Sdk.ConsoleShare": "7.0.0",
+          "Honua.Sdk.Coverages": "7.0.0",
+          "Honua.Sdk.Field": "7.0.0",
+          "Honua.Sdk.GeoServices": "7.0.0",
+          "Honua.Sdk.Geometry": "7.0.0",
+          "Honua.Sdk.Grpc": "7.0.0",
+          "Honua.Sdk.Offline": "7.0.0",
+          "Honua.Sdk.OgcFeatures": "7.0.0",
+          "Honua.Sdk.Processes": "7.0.0",
+          "Honua.Sdk.Scenes": "7.0.0",
+          "Honua.Sdk.Spec": "7.0.0",
+          "Honua.Sdk.Studio": "7.0.0",
           "Microsoft.Extensions.DependencyInjection": "10.0.7"
         }
       },
       "MaxRev.Gdal.Core": {
         "type": "Direct",
-        "requested": "[3.13.3.611, )",
-        "resolved": "3.13.3.611",
-        "contentHash": "rioZ1DomXfWIh3R1dUJZSfNLjV9PCsUdCLYmFlfEa00hUc//R+kC710mfLtYCzyWCuYqDaeD7FHzay8uxzVeQw=="
+        "requested": "[3.13.3.661, )",
+        "resolved": "3.13.3.661",
+        "contentHash": "BM0nvzLI5aUcl7MEJQSN8NtR2KdLDZlxPbs8y8HCnijFH7w62NedtO6AX4TSNXGBQaZc71ryOowsbqfK+rG0ig=="
       },
       "MaxRev.Gdal.LinuxRuntime.Minimal": {
         "type": "Direct",
-        "requested": "[3.13.3.611, )",
-        "resolved": "3.13.3.611",
-        "contentHash": "nwFdYc//woYlQr+VmKxWAg9WFs1/6sBWvbvxMt9mri8HJO4o2jlr0IEDbIzOCDAZJKD13wN5k8UspfVqiqEFxw==",
+        "requested": "[3.13.3.661, )",
+        "resolved": "3.13.3.661",
+        "contentHash": "j0P7nMpAgLTsGMo697fWeOSGG8fJ+dy6ZK7+LJujI1/ZvyIkDD6OyWaUsm5uzFooAavSsnyQxdzMu1KDjrPEiQ==",
         "dependencies": {
-          "MaxRev.Gdal.LinuxRuntime.Minimal.arm64": "3.13.3.611",
-          "MaxRev.Gdal.LinuxRuntime.Minimal.x64": "3.13.3.611"
+          "MaxRev.Gdal.LinuxRuntime.Minimal.arm64": "3.13.3.661",
+          "MaxRev.Gdal.LinuxRuntime.Minimal.x64": "3.13.3.661"
         }
       },
       "NetTopologySuite": {
@@ -58,13 +60,18 @@
           "Newtonsoft.Json": "13.0.1"
         }
       },
+      "BouncyCastle.Cryptography": {
+        "type": "Transitive",
+        "resolved": "2.7.0",
+        "contentHash": "U+12df8UEWHgBi04YVf/Lgi2dy3SItlIYvHjjEVa/BngCQIzDCDRBk50DDByCfDvSbe5pRNFr3b7UrVK2kMcLw=="
+      },
       "Geospatial.Grpc": {
         "type": "Transitive",
-        "resolved": "1.0.2",
-        "contentHash": "kR3TThy8DUzHiL3ad/76gsx+GbqyXse5JWus17CXA/7KPzqFEzAcBjacxsHoDF8J5oZTH6n0vgoU01gv5DwxrQ==",
+        "resolved": "1.7.0",
+        "contentHash": "t8OLcPjyOi94+548b2yDTgPwmK2DK5MP5DQorll5bzxv8ZMpPp9LBuUsi2s3H1pUw8i41bYyZWIuWuPA68wPQQ==",
         "dependencies": {
           "Google.Protobuf": "3.36.2",
-          "Grpc.Core.Api": "2.84.0"
+          "Grpc.Core.Api": "2.85.0"
         }
       },
       "Google.Protobuf": {
@@ -74,8 +81,8 @@
       },
       "Grpc.Core.Api": {
         "type": "Transitive",
-        "resolved": "2.84.0",
-        "contentHash": "p2SOMl6q/GZ4/5MLkgboC/z55g4zKUEruRn/g46QgppjQBVnsLZVBU/9VO7n60ll38G3Eo8Zu9b7x+W01GKFVg=="
+        "resolved": "2.85.0",
+        "contentHash": "cpYu/nw/QhwHcRZMJbYD8lEllKrdwYMiDS4U3oH61nhYPUMNkcCcef4ulv11svHvTBThYV+ju332N9bCrfe7cQ=="
       },
       "Grpc.Net.Client": {
         "type": "Transitive",
@@ -84,6 +91,11 @@
         "dependencies": {
           "Grpc.Net.Common": "2.76.0"
         }
+      },
+      "Grpc.Net.Client.Web": {
+        "type": "Transitive",
+        "resolved": "2.76.0",
+        "contentHash": "AdQ3K7oy6qUiP7NZoKGzHRL42VokYcDDVSJYI76InOpCtJPb+KnNT/Lqdl+prTQnN52HFSfM+YbB8ldYhMhG9A=="
       },
       "Grpc.Net.Common": {
         "type": "Transitive",
@@ -95,54 +107,77 @@
       },
       "Honua.Sdk.Abstractions": {
         "type": "Transitive",
-        "resolved": "5.0.1",
-        "contentHash": "QT13/pBiE/mAHkdc4YsbTvYaqbEVO48GgnWRzfpH5+8VK6E+7PXGODni9B3enjEYH4JKIJj38ryU5h2ME5+rEg=="
+        "resolved": "7.0.0",
+        "contentHash": "c3/OUS9q1hSFmtnw3C64j3oaFczDonXyzHnF5X8gdXFWJbmW3hgYFMT4ybRGP+XLqHWGJNo341OuTAji+hkC1Q=="
       },
       "Honua.Sdk.Admin": {
         "type": "Transitive",
-        "resolved": "5.0.1",
-        "contentHash": "K5uOenUMOv7BJ2xkm7cAVyk3NCm9bFo7kH1m2l+I4LNUhag8sdycjZo4ErD2AVpj5hwJUG/hIeswOIL50oGGOQ==",
+        "resolved": "7.0.0",
+        "contentHash": "bsP3a4AVxC5P3Oy9lyzuPu0qqijpDxbiMzULU4CUoQF/9r1W40xm9fRVcE9bKYjz+bq2OAv6G2raPAEuZPCf5Q==",
         "dependencies": {
-          "Honua.Sdk.Abstractions": "5.0.1",
+          "Honua.Sdk.Abstractions": "7.0.0",
           "Microsoft.Extensions.Http": "10.0.7",
           "Microsoft.Extensions.Http.Resilience": "10.5.0"
         }
       },
       "Honua.Sdk.Catalogs": {
         "type": "Transitive",
-        "resolved": "5.0.1",
-        "contentHash": "c+fqbvpqJ3s2DgMLsFx8+UKhzePw6AMBhkX8VxVXJAXMOB1meT+wWQSp/sPBUBW92uUwoOg1mtBKfuCAC5klvw==",
+        "resolved": "7.0.0",
+        "contentHash": "KqYwviQDAvN6+KtxdQS1dQ2+p3GSlpU9m+Yroao1IoEla3uKY5hMro+0WRZ6Zs/tpvqZU5+JRwhXKY64buIeNg==",
         "dependencies": {
-          "Honua.Sdk.Abstractions": "5.0.1",
+          "Honua.Sdk.Abstractions": "7.0.0",
+          "Microsoft.Extensions.Http": "10.0.7",
+          "Microsoft.Extensions.Http.Resilience": "10.5.0"
+        }
+      },
+      "Honua.Sdk.Cog": {
+        "type": "Transitive",
+        "resolved": "7.0.0",
+        "contentHash": "YZnUjY5M2hbT0/j0ilAwBLVsCbPS4k7j8BvVaDyh46qmpF8yR16HzoBaW2VFZlQsZfBG7OABH7icXv8GlpCbOw==",
+        "dependencies": {
+          "Honua.Sdk.Abstractions": "7.0.0",
+          "Honua.Sdk.Coverages": "7.0.0",
           "Microsoft.Extensions.Http": "10.0.7",
           "Microsoft.Extensions.Http.Resilience": "10.5.0"
         }
       },
       "Honua.Sdk.ConsoleShare": {
         "type": "Transitive",
-        "resolved": "5.0.1",
-        "contentHash": "0s/cht30d269yUbsxzwQp+de52vVStBc2REejrtLtlUQxELY176AgRTPQv0aFhLVB/L7ayKmoFdxKVNo+QK1vg==",
+        "resolved": "7.0.0",
+        "contentHash": "dpy+7ayh9VKaePyO4BMwbBLIZjS+lswY7TnOcrYMPgQ6VEvNe8xrSjn+PiE2buNEAWng3u3cMzEy9XHFm8+Wkg==",
         "dependencies": {
-          "Honua.Sdk.Abstractions": "5.0.1",
+          "Honua.Sdk.Abstractions": "7.0.0",
+          "Microsoft.Extensions.Http": "10.0.7",
+          "Microsoft.Extensions.Http.Resilience": "10.5.0"
+        }
+      },
+      "Honua.Sdk.Coverages": {
+        "type": "Transitive",
+        "resolved": "7.0.0",
+        "contentHash": "IimpF+TTc1yl/VH+dfgGRbtb4jdadaOb+Zxzr6W2FnL1BBMH7LyTnl+N2KqlDXhX2fpYnHM/46SOd8Jkfx6llw==",
+        "dependencies": {
+          "Honua.Sdk.Abstractions": "7.0.0",
           "Microsoft.Extensions.Http": "10.0.7",
           "Microsoft.Extensions.Http.Resilience": "10.5.0"
         }
       },
       "Honua.Sdk.Field": {
         "type": "Transitive",
-        "resolved": "5.0.1",
-        "contentHash": "9IeBG2WtReh3QVxX7zzAU2sTvCcWpkoc/z6tTyQdlOd3j84ePlj0hw2agrPLC5b67u9PUIBgPghb/I80jbFagQ==",
+        "resolved": "7.0.0",
+        "contentHash": "dj3TnnAkFviPzaYSbVEYx4LG7D3YFOSuZHZ0qUCDZQARB9h2t9HWiVUL/5DVVUSgA346zo4hgIv22mxO8HkCiw==",
         "dependencies": {
-          "Honua.Sdk.Abstractions": "5.0.1"
+          "BouncyCastle.Cryptography": "2.7.0",
+          "Honua.Sdk.Abstractions": "7.0.0",
+          "Microsoft.Extensions.Http": "10.0.7",
+          "Microsoft.Extensions.Http.Resilience": "10.5.0"
         }
       },
       "Honua.Sdk.Geometry": {
         "type": "Transitive",
-        "resolved": "5.0.1",
-        "contentHash": "TvpF/+wxwc6xZHOKTd7tYgRu3orIsQLFHPPUs4i0z2ilMciK7rFFg6DlOd3Y5oF1W5akXf5UGdwRt9CfpRRirQ==",
+        "resolved": "7.0.0",
+        "contentHash": "wrutypI+8XK26/AiUC0wCfziSJVzjmc3rT2typ4zMpJI6Q73GvJ6yCJizhDpJVaR99mopJWTm2V7LBM/6ObyNA==",
         "dependencies": {
-          "Geospatial.Grpc": "1.0.2",
-          "Honua.Sdk.Abstractions": "5.0.1",
+          "Honua.Sdk.Abstractions": "7.0.0",
           "NetTopologySuite": "2.6.0",
           "NetTopologySuite.IO.GeoJSON4STJ": "4.0.0",
           "ProjNET": "2.1.0"
@@ -150,96 +185,100 @@
       },
       "Honua.Sdk.GeoServices": {
         "type": "Transitive",
-        "resolved": "5.0.1",
-        "contentHash": "9/AOOfmOE7PecCleieXdeimF6xdxYxCjPtvPJ/AZ8je+RNWXfwhFDGM6JGPU6iawAyzICnJQ842+E4zZY5BPgA==",
+        "resolved": "7.0.0",
+        "contentHash": "xngaELLjCUKDdJTZjJoYbPRAbKTREJ4iSucOsuYY0QMK+lfUJK3CBVYnri8Qz38tmb5fes4RcTuIDx/4SkcZbQ==",
         "dependencies": {
-          "Honua.Sdk.Abstractions": "5.0.1",
-          "Honua.Sdk.Geometry": "5.0.1",
+          "Honua.Sdk.Abstractions": "7.0.0",
+          "Honua.Sdk.Geometry": "7.0.0",
           "Microsoft.Extensions.Http": "10.0.7",
           "Microsoft.Extensions.Http.Resilience": "10.5.0"
         }
       },
       "Honua.Sdk.Grpc": {
         "type": "Transitive",
-        "resolved": "5.0.1",
-        "contentHash": "wktnmp/Q0qubXBNkuil5WKsdG9fSg/b4Nq6Y7T3HsEtMFawnZZDXKRo66sciSNLetengviahRFzlBRBHIbUDiw==",
+        "resolved": "7.0.0",
+        "contentHash": "a2hadws3YbOk1TDfXlwDT4uWOPYiwZeI3m+u69E4w9jLA87hzL2EROiXrJwzx1omT9z7RARhTKL6//SeLdYrmA==",
         "dependencies": {
-          "Geospatial.Grpc": "1.0.2",
+          "Geospatial.Grpc": "1.7.0",
           "Google.Protobuf": "3.36.2",
           "Grpc.Net.Client": "2.76.0",
-          "Honua.Sdk.Abstractions": "5.0.1",
-          "Honua.Sdk.Geometry": "5.0.1",
-          "Honua.Sdk.Processes": "5.0.1"
+          "Grpc.Net.Client.Web": "2.76.0",
+          "Honua.Sdk.Abstractions": "7.0.0",
+          "Honua.Sdk.Geometry": "7.0.0",
+          "Honua.Sdk.Processes": "7.0.0"
         }
       },
       "Honua.Sdk.Offline": {
         "type": "Transitive",
-        "resolved": "5.0.1",
-        "contentHash": "MMJH/ykQ+86mVMR95Z5rNW6sLCvwAmMrong7zvEsRN62ubItmuNdeHQv0nYNVIeuPekswqz942o1jcf7z7mkzQ==",
+        "resolved": "7.0.0",
+        "contentHash": "RLsQZwYFVsWuS2TnhnUuZzuHkfDkAS3TFJnRfZs9lHB+iisaQhOuQSYVG1w0RnEw2pz0rWXu5w5mqM2hpOUS2A==",
         "dependencies": {
-          "Honua.Sdk.Abstractions": "5.0.1"
+          "Honua.Sdk.Abstractions": "7.0.0",
+          "Microsoft.Extensions.DependencyInjection": "10.0.7",
+          "Microsoft.Extensions.Http": "10.0.7",
+          "Microsoft.Extensions.Http.Resilience": "10.5.0"
         }
       },
       "Honua.Sdk.OgcFeatures": {
         "type": "Transitive",
-        "resolved": "5.0.1",
-        "contentHash": "bQYoF/LN5XHCmxHiPUO8zTPOpfwbwNrV3+myZa+hAxn4AyrCVVWkbBoTDxO7+QAtwdT9acjYW4YMRa40f5wEMw==",
+        "resolved": "7.0.0",
+        "contentHash": "zoXVDa1L268lfw4J5zYm66sOz4qd9iwkM0a/5nNSnplsbJYsj5pPlFpcBYuGK0yKSlCsbrfsjB7kLCO+iRLYaQ==",
         "dependencies": {
-          "Honua.Sdk.Abstractions": "5.0.1",
-          "Honua.Sdk.Geometry": "5.0.1",
+          "Honua.Sdk.Abstractions": "7.0.0",
+          "Honua.Sdk.Geometry": "7.0.0",
           "Microsoft.Extensions.Http": "10.0.7",
           "Microsoft.Extensions.Http.Resilience": "10.5.0"
         }
       },
       "Honua.Sdk.Processes": {
         "type": "Transitive",
-        "resolved": "5.0.1",
-        "contentHash": "i9MLO0A5BjF43KDbXdp9yPb8zR04qugQGCYyHNJ33XGcKf18WIT61nTpRjcNAAHbmxYRimAu23VRH7djjanTkw==",
+        "resolved": "7.0.0",
+        "contentHash": "KpcIKEsLX+yE2774Iw5pP43dfMEPzt99v/kEwEdtlfXDMCigcJQAradtfewX/ewsE6uzU04twdVfk9UZkjIsXA==",
         "dependencies": {
-          "Honua.Sdk.Abstractions": "5.0.1",
+          "Honua.Sdk.Abstractions": "7.0.0",
           "Microsoft.Extensions.Http": "10.0.7",
           "Microsoft.Extensions.Http.Resilience": "10.5.0"
         }
       },
       "Honua.Sdk.Scenes": {
         "type": "Transitive",
-        "resolved": "5.0.1",
-        "contentHash": "lYMnnMkaXaBebeK7kiQGGqmZRcVHmpHFKPxh1NtJ9CfZ1KJvA1mkPATFoMQtEj01s5L5fd65OmNmp6jYrVmw2g==",
+        "resolved": "7.0.0",
+        "contentHash": "VrHHgqPykeu7GsIIgGWvdiXEJvac1S4yWtbDDcnEGq9QdcCU3/a2QA2eQAQLbwoN7qbhhe1EE5i7gPgpSKQwrQ==",
         "dependencies": {
-          "Honua.Sdk.Abstractions": "5.0.1",
+          "Honua.Sdk.Abstractions": "7.0.0",
           "Microsoft.Extensions.Http": "10.0.7",
           "Microsoft.Extensions.Http.Resilience": "10.5.0"
         }
       },
       "Honua.Sdk.Spec": {
         "type": "Transitive",
-        "resolved": "5.0.1",
-        "contentHash": "jCdKr5aGws1/mjoP/8oHWNXkF5EZRicZEXnWalPqaRa1kZ0H+oU21wd6JCC/OBDFEeYnsn0O6insRQ7Z87Jb0A==",
+        "resolved": "7.0.0",
+        "contentHash": "XwxLeVvsjtDOkuloAVaM/+jv2BHOPCQuKEKUYqgB00O2o2TIWogreer0i7rRjhG6sVzvalPL+mYzzpPgxn/yZQ==",
         "dependencies": {
-          "Honua.Sdk.Abstractions": "5.0.1",
+          "Honua.Sdk.Abstractions": "7.0.0",
           "Microsoft.Extensions.Http": "10.0.7",
           "Microsoft.Extensions.Http.Resilience": "10.5.0"
         }
       },
       "Honua.Sdk.Studio": {
         "type": "Transitive",
-        "resolved": "5.0.1",
-        "contentHash": "4HiCYVsE8YGHDcyhaNBsY2ju1oSvq9kEJu52canJS6MMj0KBgJONww+9Qf5gaV/nAZuZr9vlotTNp+otIUqjfA==",
+        "resolved": "7.0.0",
+        "contentHash": "1QueAaqHtNTG1RQyIMTYKJSv6k0PHJ7NxjqAlfzFRyBZYjpTn/wgJrw+Z2z5lCILB6Qf94ct+RJJiuVl9xhuzg==",
         "dependencies": {
-          "Honua.Sdk.Abstractions": "5.0.1",
+          "Honua.Sdk.Abstractions": "7.0.0",
           "Microsoft.Extensions.Http": "10.0.7",
           "Microsoft.Extensions.Http.Resilience": "10.5.0"
         }
       },
       "MaxRev.Gdal.LinuxRuntime.Minimal.arm64": {
         "type": "Transitive",
-        "resolved": "3.13.3.611",
-        "contentHash": "gkBotOx4o78VJmcQrifRmGEEFIvEtZLLBl1TEM66QseJSOgwr01p3oibgqVAPLP3sWxkN4GNV76IcWlPb77J2Q=="
+        "resolved": "3.13.3.661",
+        "contentHash": "YK1Mbm1s73lH9Yn1nrGDkuTlZiBeJADTu8dsWjvLEfDX0AppFziXVu58PhUcolhJcX+Pq3iHGtUVMu4WTV65og=="
       },
       "MaxRev.Gdal.LinuxRuntime.Minimal.x64": {
         "type": "Transitive",
-        "resolved": "3.13.3.611",
-        "contentHash": "IpJaHMg3G7Uh7Y9jb6W7FhnD2sXWf/oRlnlCUNdwCoV9SaNXGHQbtvm85ZFY+J/N3pIysju/Jw7v5vlF6EJxLQ=="
+        "resolved": "3.13.3.661",
+        "contentHash": "JSJmRZHqQB3GS0FvzgNsd2xzohNG1TszOAHw/RIPZh24cO6LudqSv6Z2IHzMePLgXqbsm9y0E6aWteymqcNQAQ=="
       },
       "Microsoft.Extensions.AmbientMetadata.Application": {
         "type": "Transitive",
@@ -447,19 +486,19 @@
     "net11.0/linux-x64": {
       "MaxRev.Gdal.Core": {
         "type": "Direct",
-        "requested": "[3.13.3.611, )",
-        "resolved": "3.13.3.611",
-        "contentHash": "rioZ1DomXfWIh3R1dUJZSfNLjV9PCsUdCLYmFlfEa00hUc//R+kC710mfLtYCzyWCuYqDaeD7FHzay8uxzVeQw=="
+        "requested": "[3.13.3.661, )",
+        "resolved": "3.13.3.661",
+        "contentHash": "BM0nvzLI5aUcl7MEJQSN8NtR2KdLDZlxPbs8y8HCnijFH7w62NedtO6AX4TSNXGBQaZc71ryOowsbqfK+rG0ig=="
       },
       "MaxRev.Gdal.LinuxRuntime.Minimal.arm64": {
         "type": "Transitive",
-        "resolved": "3.13.3.611",
-        "contentHash": "gkBotOx4o78VJmcQrifRmGEEFIvEtZLLBl1TEM66QseJSOgwr01p3oibgqVAPLP3sWxkN4GNV76IcWlPb77J2Q=="
+        "resolved": "3.13.3.661",
+        "contentHash": "YK1Mbm1s73lH9Yn1nrGDkuTlZiBeJADTu8dsWjvLEfDX0AppFziXVu58PhUcolhJcX+Pq3iHGtUVMu4WTV65og=="
       },
       "MaxRev.Gdal.LinuxRuntime.Minimal.x64": {
         "type": "Transitive",
-        "resolved": "3.13.3.611",
-        "contentHash": "IpJaHMg3G7Uh7Y9jb6W7FhnD2sXWf/oRlnlCUNdwCoV9SaNXGHQbtvm85ZFY+J/N3pIysju/Jw7v5vlF6EJxLQ=="
+        "resolved": "3.13.3.661",
+        "contentHash": "JSJmRZHqQB3GS0FvzgNsd2xzohNG1TszOAHw/RIPZh24cO6LudqSv6Z2IHzMePLgXqbsm9y0E6aWteymqcNQAQ=="
       }
     }
   }

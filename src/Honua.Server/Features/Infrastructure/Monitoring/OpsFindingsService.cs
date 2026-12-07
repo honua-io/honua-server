@@ -609,8 +609,8 @@ internal sealed partial class OpsFindingsService : IOpsFindingsEvidenceSource
 
     // Rule (f): database connection-pool pressure (utilization and/or acquisition timeouts over
     // threshold). Carries a db.tune_bounded_admission action ONLY when the runtime-tunable admission
-    // gate is registered (Postgres provider) and has headroom to reduce below its current target;
-    // otherwise informational.
+    // gate is registered (Postgres provider), has headroom to reduce below its current target, and the
+    // pressure is measured downstream of the gate; otherwise informational.
     private void EvaluateDbBoundedAdmissionPressure(DateTimeOffset now, OpsFindingsOptions options, List<OpsFinding> findings)
     {
         if (_databasePressureSignal is null)
@@ -649,6 +649,10 @@ internal sealed partial class OpsFindingsService : IOpsFindingsEvidenceSource
         {
             noActionReason = " No automatic action is offered because the bounded database admission gate is unavailable for the active data provider.";
         }
+        else if (snapshot.Basis == DatabasePressureBasis.AdmissionLimit)
+        {
+            noActionReason = " No automatic action is offered because this pressure is measured against the admission limit itself, so lowering the limit would only raise it. Check database capacity and slow queries.";
+        }
         else
         {
             var tuned = Math.Max(
@@ -666,7 +670,7 @@ internal sealed partial class OpsFindingsService : IOpsFindingsEvidenceSource
                     ActionDiscriminator = OpsActionNames.TuneBoundedAdmission,
                     Summary = $"Tune the bounded database admission target down to {tuned} (from {_admissionGate.CurrentLimit}).",
                     ExecutionPayload = OpsActionExecutionPayloads.TuneBoundedAdmission(tuned),
-                    Reason = $"Database connection-pool pressure is elevated (utilization {utilizationText}, acquisition timeouts {snapshot.ConnectionAcquisitionTimeouts}); temporarily lower the bounded admission target to relieve pressure.",
+                    Reason = $"Database connection-pool pressure is elevated (utilization {utilizationText}, acquisition timeouts {snapshot.ConnectionAcquisitionTimeouts}); lower this server task's bounded admission target for {_admissionGate.TuneDuration.TotalMinutes.ToString("0", System.Globalization.CultureInfo.InvariantCulture)} minutes to relieve pressure.",
                 };
             }
         }

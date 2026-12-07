@@ -17,7 +17,7 @@ internal sealed partial class PostgresElevationService
         public required int GeometrySrid { get; init; }
     }
 
-    private readonly struct RasterLayerSummary
+    private sealed record RasterLayerSummary
     {
         public required long RasterCount { get; init; }
         public required bool HasInvalidSrid { get; init; }

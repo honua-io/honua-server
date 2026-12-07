@@ -3,6 +3,7 @@
 
 using System.Globalization;
 using NetTopologySuite.Features;
+using NetTopologySuite.Index.Strtree;
 
 namespace Honua.Geoprocessing.Execution;
 
@@ -57,43 +58,94 @@ internal static class ProximityNearSupport
         return ordinal;
     }
 
-    public static NearResult FindNearest(
-        NetTopologySuite.Geometries.Geometry? inputGeometry,
-        FeatureCollection nearLayer,
-        long[] nearIds,
-        double searchRadius)
+    // On a geographic CRS the nearest neighbour is chosen by ellipsoidal distance and reported in metres;
+    // a degree of longitude shrinks with latitude, so planar degrees rank neighbours wrongly.
+    public sealed class NearSearch
     {
-        if (inputGeometry is null || inputGeometry.IsEmpty)
-        {
-            return new NearResult(NoNeighbourFid, NoNeighbourFid, false);
-        }
+        private readonly FeatureCollection _nearLayer;
+        private readonly long[] _nearIds;
+        private readonly STRtree<IFeature>? _groundIndex;
+        private readonly Dictionary<IFeature, long>? _groundIds;
 
-        var bestDist = double.PositiveInfinity;
-        var bestFid = NoNeighbourFid;
-
-        for (var i = 0; i < nearLayer.Count; i++)
+        private NearSearch(FeatureCollection nearLayer, StepInputReader inputs, CancellationToken cancellationToken)
         {
-            var candidate = nearLayer[i].Geometry;
-            if (candidate is null || candidate.IsEmpty)
+            var idField = inputs.GetOrDefault("nearIdField", string.Empty);
+            _nearLayer = nearLayer;
+            _nearIds = ResolveIds(nearLayer, string.IsNullOrWhiteSpace(idField) ? null : idField);
+            SearchRadius = ReadSearchRadius(inputs);
+            if (!IsGeographic(nearLayer))
             {
-                continue;
+                return;
             }
 
-            var distance = inputGeometry.Distance(candidate);
-            if (distance < bestDist)
+            _groundIndex = SpatialJoinSupport.BuildIndex(nearLayer, cancellationToken);
+            _groundIds = new Dictionary<IFeature, long>(ReferenceEqualityComparer.Instance);
+            for (var i = 0; i < nearLayer.Count; i++)
             {
-                bestDist = distance;
-                bestFid = nearIds[i];
+                _groundIds[nearLayer[i]] = _nearIds[i];
             }
         }
 
-        if (double.IsInfinity(bestDist) || (searchRadius > 0d && bestDist > searchRadius))
+        public double SearchRadius { get; }
+
+        public bool IsOnGround => _groundIndex is not null;
+
+        public static NearSearch Create(FeatureCollection nearLayer, StepInputReader inputs, CancellationToken cancellationToken)
+            => new(nearLayer, inputs, cancellationToken);
+
+        public NearResult FindNearest(NetTopologySuite.Geometries.Geometry? inputGeometry)
         {
-            return new NearResult(NoNeighbourFid, NoNeighbourFid, false);
+            if (inputGeometry is null || inputGeometry.IsEmpty)
+            {
+                return NotFound;
+            }
+
+            var (bestFid, bestDist) = IsOnGround ? NearestOnGround(inputGeometry) : NearestPlanar(inputGeometry);
+            if (double.IsInfinity(bestDist) || (SearchRadius > 0d && bestDist > SearchRadius))
+            {
+                return NotFound;
+            }
+
+            return new NearResult(bestFid, bestDist, true);
         }
 
-        return new NearResult(bestFid, bestDist, true);
+        private (long Fid, double Distance) NearestOnGround(NetTopologySuite.Geometries.Geometry inputGeometry)
+        {
+            var nearest = SpatialJoinSupport.NearestOnGround(_groundIndex!, inputGeometry);
+            return nearest is null
+                ? (NoNeighbourFid, double.PositiveInfinity)
+                : (_groundIds![nearest], SpatialJoinSupport.GeodesicDistanceMeters(inputGeometry, nearest.Geometry));
+        }
+
+        private (long Fid, double Distance) NearestPlanar(NetTopologySuite.Geometries.Geometry inputGeometry)
+        {
+            var bestDist = double.PositiveInfinity;
+            var bestFid = NoNeighbourFid;
+            for (var i = 0; i < _nearLayer.Count; i++)
+            {
+                var candidate = _nearLayer[i].Geometry;
+                if (candidate is null || candidate.IsEmpty)
+                {
+                    continue;
+                }
+
+                var distance = inputGeometry.Distance(candidate);
+                if (distance < bestDist)
+                {
+                    bestDist = distance;
+                    bestFid = _nearIds[i];
+                }
+            }
+
+            return (bestFid, bestDist);
+        }
+
+        private static bool IsGeographic(FeatureCollection nearLayer)
+            => nearLayer.Select(feature => feature.Geometry?.SRID ?? 0).FirstOrDefault(srid => srid > 0) is > 0 and var srid
+                && GeodesicGeometryOperations.IsGeographicSrid(srid);
     }
+
+    private static NearResult NotFound => new(NoNeighbourFid, NoNeighbourFid, false);
 
     public static double ReadSearchRadius(StepInputReader inputs)
     {

@@ -692,11 +692,13 @@ public sealed partial class OpsFindingsServiceTests
     {
         var pressureSignal = new FakeDatabasePressureSignal
         {
-            Snapshot = new DatabasePressureSnapshot(
-                HasConnectionPoolUtilization: true,
-                ConnectionPoolUtilization: 0.95,
-                ConnectionAcquisitionTimeouts: 10,
-                ConnectionAcquisitionFailures: 1),
+            Snapshot = new DatabasePressureSnapshot
+            {
+                HasConnectionPoolUtilization = true,
+                ConnectionPoolUtilization = 0.95,
+                ConnectionAcquisitionTimeouts = 10,
+                ConnectionAcquisitionFailures = 1,
+            },
         };
         var admissionGate = new FakeAdmissionGate { CurrentLimit = 40, MinLimit = 5, MaxLimit = 100 };
         var service = CreateService(databasePressureSignal: pressureSignal, admissionGate: admissionGate);
@@ -718,11 +720,13 @@ public sealed partial class OpsFindingsServiceTests
     {
         var pressureSignal = new FakeDatabasePressureSignal
         {
-            Snapshot = new DatabasePressureSnapshot(
-                HasConnectionPoolUtilization: true,
-                ConnectionPoolUtilization: 0.95,
-                ConnectionAcquisitionTimeouts: 10,
-                ConnectionAcquisitionFailures: 1),
+            Snapshot = new DatabasePressureSnapshot
+            {
+                HasConnectionPoolUtilization = true,
+                ConnectionPoolUtilization = 0.95,
+                ConnectionAcquisitionTimeouts = 10,
+                ConnectionAcquisitionFailures = 1,
+            },
         };
         var service = CreateService(databasePressureSignal: pressureSignal);
 
@@ -739,11 +743,13 @@ public sealed partial class OpsFindingsServiceTests
     {
         var pressureSignal = new FakeDatabasePressureSignal
         {
-            Snapshot = new DatabasePressureSnapshot(
-                HasConnectionPoolUtilization: true,
-                ConnectionPoolUtilization: 0.10,
-                ConnectionAcquisitionTimeouts: 0,
-                ConnectionAcquisitionFailures: 0),
+            Snapshot = new DatabasePressureSnapshot
+            {
+                HasConnectionPoolUtilization = true,
+                ConnectionPoolUtilization = 0.10,
+                ConnectionAcquisitionTimeouts = 0,
+                ConnectionAcquisitionFailures = 0,
+            },
         };
         var service = CreateService(databasePressureSignal: pressureSignal);
 
@@ -772,6 +778,8 @@ public sealed partial class OpsFindingsServiceTests
 
         var finding = Assert.Single(findings, f => f.Rule == OpsFindingsService.RuleDbBoundedAdmissionPressure);
         Assert.Equal(OpsFindingSeverity.Critical, finding.Severity);
+        Assert.Null(finding.RecommendedAction);
+        Assert.Contains("measured against the admission limit itself", finding.Explanation, StringComparison.Ordinal);
     }
 
     [UnitTest]
@@ -1487,11 +1495,13 @@ public sealed partial class OpsFindingsServiceTests
     {
         var pressureSignal = new FakeDatabasePressureSignal
         {
-            Snapshot = new DatabasePressureSnapshot(
-                HasConnectionPoolUtilization: true,
-                ConnectionPoolUtilization: 0.95,
-                ConnectionAcquisitionTimeouts: 10,
-                ConnectionAcquisitionFailures: 1),
+            Snapshot = new DatabasePressureSnapshot
+            {
+                HasConnectionPoolUtilization = true,
+                ConnectionPoolUtilization = 0.95,
+                ConnectionAcquisitionTimeouts = 10,
+                ConnectionAcquisitionFailures = 1,
+            },
         };
         var admissionGate = new FakeAdmissionGate { CurrentLimit = 40, MinLimit = 5, MaxLimit = 100 };
         var gateway = CreateProposalGateway(OperationClass.AdminConfigChange, "proposal-db-tune");
@@ -1869,6 +1879,8 @@ public sealed partial class OpsFindingsServiceTests
         public int MaxLimit { get; set; } = 100;
 
         public int MinLimit { get; set; } = 5;
+
+        public TimeSpan TuneDuration { get; set; } = TimeSpan.FromMinutes(15);
 
         public DatabaseAdmissionPressure Pressure { get; set; }
 

@@ -171,7 +171,11 @@ internal sealed partial class PostgreSqlLayerPublishingService
         var storageConnectionId = storage.IsManagedStore ? null : request.ConnectionId;
         var graphLayerKey = BuildLayerGraphId("layer", layerId, storageConnectionId);
         var service = BuildPublishedService(graph, serviceName, srid, now);
-        service = service with { Metadata = ApplyPublicationScope(service.Metadata, publicationScope) };
+        service = service with
+        {
+            Metadata = ApplyPublicationScope(service.Metadata, publicationScope),
+            ConnectionId = service.ConnectionId ?? request.ConnectionId?.ToString("D")
+        };
         var organizedGraph = PublishedImportTarget.PrepareFolder(graph, request, service.Metadata.Tenant);
         service = PublishedImportTarget.BindService(organizedGraph, service, request);
         service = PublishedServiceOrganization.Apply(organizedGraph, service, request);
@@ -197,6 +201,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
             });
         var serviceLayerIndex = ResolvePublishedLayerIndex(
             graph, (service.Metadata.Id, serviceName, request.ServiceLayerIndex, request.PreferredServiceLayerIndex), (resource.Metadata.Id, binding.Metadata.Id));
+        service = WithLayerIndexHighWater(service, serviceLayerIndex);
         var layerIndexText = serviceLayerIndex.ToString(CultureInfo.InvariantCulture);
         var featurePublication = BuildPublishedPublication(
             service,
@@ -534,6 +539,10 @@ internal sealed partial class PostgreSqlLayerPublishingService
         var readyStatus = LayerReadyStatus(enabled, now);
         var service = ResolveUniquePublishedFeatureService(graph, serviceName, layerId);
         service ??= BuildPublishedService(graph, serviceName, srid, now);
+        if (string.IsNullOrWhiteSpace(service.ConnectionId) && storageScope?.ConnectionId is { } scopeConnectionId)
+        {
+            service = service with { ConnectionId = scopeConnectionId.ToString("D") };
+        }
         var existingFeaturePublication = graph.Publications.FirstOrDefault(publication =>
             string.Equals(publication.ServiceId, service.Metadata.Id, StringComparison.Ordinal) &&
             string.Equals(publication.ResourceId, resource.Metadata.Id, StringComparison.Ordinal) &&
@@ -555,6 +564,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         {
             var serviceLayerIndex = ResolvePublishedLayerIndex(
                 graph, (service.Metadata.Id, serviceName, null, null), (resource.Metadata.Id, binding.Metadata.Id));
+            service = WithLayerIndexHighWater(service, serviceLayerIndex);
             var layerIndexText = serviceLayerIndex.ToString(CultureInfo.InvariantCulture);
             featurePublication = BuildPublishedPublication(
                 service,

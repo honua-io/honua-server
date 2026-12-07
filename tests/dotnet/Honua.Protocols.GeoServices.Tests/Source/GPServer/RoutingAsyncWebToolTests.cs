@@ -647,7 +647,7 @@ public sealed class RoutingAsyncWebToolTests
     {
         var instances = new ConcurrentBag<(IRoutingProvider Provider, RoutingScopeProbe Scope)>();
         await _routing.StopAsync();
-        await using var fixture = Fixture(Provider()).UseEnvironment("Development")
+        await using var fixture = Fixture(Provider()).UsePrivateDatabase().UseEnvironment("Development")
             .ConfigureWebHost(builder =>
             {
                 builder.UseSetting("HONUA_DEV_AUTH", "false");

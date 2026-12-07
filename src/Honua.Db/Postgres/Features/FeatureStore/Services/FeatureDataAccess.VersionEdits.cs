@@ -233,7 +233,7 @@ internal sealed partial class FeatureDataAccess
             new(current.TableName, row.Target.LayerId, (current.VersionId, feature.Id))), cancellationToken).ConfigureAwait(false);
         if (precondition.HasValue)
         {
-            var checkedRow = ValidatePreconditionAgainstRow(row.Target.LayerId, feature.Id, current.Feature, precondition.Value);
+            var checkedRow = ValidatePreconditionAgainstRow(feature.Id, current.Feature, precondition.Value);
             if (!checkedRow.HasValue)
             {
                 throw new ResourceNotFoundException($"Feature {feature.Id} not found");

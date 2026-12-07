@@ -1,5 +1,8 @@
 # GitHub supports concurrency.queue; actionlint 1.7.12 does not model it yet.
 # Match this one diagnostic, never all syntax errors or expression contexts.
+self-hosted-runner:
+  labels:
+    - honua-private-rds-sqlserver
 paths:
   .github/workflows/*.yml:
     ignore:

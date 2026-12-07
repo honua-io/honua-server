@@ -227,6 +227,8 @@ internal sealed partial class AwsBatchComputeBackend(
 
     internal const string RedemptionCodeParameter = "env.HONUA_JOB_REDEMPTION_CODE";
 
+    private const int MinimumAttemptDurationSeconds = 60;
+
     internal static TimeSpan PendingDiscoveryGracePeriod => TimeSpan.FromMinutes(2);
 
     internal AwsBatchComputeBackend(
@@ -460,7 +462,7 @@ internal sealed partial class AwsBatchComputeBackend(
             Vcpus = TryParseInt(parameters, AwsBatchParameterKeys.Vcpus),
             MemoryMib = TryParseInt(parameters, AwsBatchParameterKeys.MemoryMib),
             GpuCount = TryParseInt(parameters, AwsBatchParameterKeys.GpuCount),
-            AttemptDurationSeconds = TryParseInt(parameters, AwsBatchParameterKeys.TimeoutSeconds),
+            AttemptDurationSeconds = TryParseInt(parameters, AwsBatchParameterKeys.TimeoutSeconds) ?? AttemptDurationFor(job),
             RetryAttempts = job.Audit.CustomCodeOwnerScope is not null ? 1 : TryParseInt(parameters, AwsBatchParameterKeys.RetryAttempts),
             ShareIdentifier = GetOptionalParameter(parameters, AwsBatchParameterKeys.ShareIdentifier),
             Tags = BuildStackTags(job.OperationId)
@@ -538,6 +540,13 @@ internal sealed partial class AwsBatchComputeBackend(
             .DefaultIfEmpty(1)
             .Max();
     }
+
+    // Without an explicit timeout the attempt may run as long as the job's own time limit, rather than
+    // the job definition's, which can be shorter. AWS Batch accepts no attempt limit under 60 seconds.
+    internal static int? AttemptDurationFor(ExecutionJobRecord job)
+        => job.TimeoutPolicy is { } timeout
+            ? Math.Max(MinimumAttemptDurationSeconds, (int)Math.Ceiling(timeout.MaxDuration.TotalSeconds))
+            : null;
 
     public async Task<BatchComputeObservation> ObserveAsync(
         ExecutionJobRecord job,

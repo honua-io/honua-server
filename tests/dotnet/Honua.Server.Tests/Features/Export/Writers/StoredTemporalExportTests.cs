@@ -8,6 +8,7 @@ using System.Text;
 using FluentAssertions;
 using Honua.Io.Export;
 using Honua.Io.Export.Writers;
+using Honua.Plugins.Abstractions;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -68,6 +69,32 @@ public sealed class StoredTemporalExportTests
         var lines = Encoding.UTF8.GetString(output.ToArray()).TrimStart('﻿')
             .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         lines.Skip(1).Select(line => string.Join(',', line.Split(',').Take(2)))
+            .Should().AllBe("2024-12-02T00:00:00.0000000Z,2024-12-02");
+    }
+
+    [UnitTest]
+    [Operation(Operations.Export)]
+    public async Task CsvOutputFormat_FieldsTypedAsTheEndpointBuildsThem_WritesIsoDates()
+    {
+        var context = new FeatureOutputFormatContext(
+            "parcels",
+            0,
+            "inspections",
+            [
+                new FeatureOutputField("inspected", nameof(ExportFieldType.DateTime), true),
+                new FeatureOutputField("due", nameof(ExportFieldType.Date), true)
+            ],
+            4326);
+        object[] stored = [InspectedOnEpochMilliseconds, "2024-12-02T00:00:00Z"];
+        var rows = stored.Select((value, index) => Row(index + 1, ("inspected", value), ("due", value))).ToArray();
+
+        await using var output = new MemoryStream();
+        await CsvOutputFormat.Instance.WriteAsync(ToAsyncEnumerable(rows), context, output, CancellationToken.None);
+
+        var csv = Encoding.UTF8.GetString(output.ToArray());
+        csv.Should().NotMatchRegex(@"\d{13}");
+        csv.TrimStart('\uFEFF').Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Skip(1).Select(line => string.Join(',', line.Split(',').Take(2)))
             .Should().AllBe("2024-12-02T00:00:00.0000000Z,2024-12-02");
     }
 

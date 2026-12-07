@@ -82,7 +82,8 @@ public sealed class GPServerDefaultServiceTests
                 ["f"] = "json",
                 ["wkb"] = PointWkbBase64,
                 ["srid"] = "4326",
-                ["distance"] = "25.5"
+                ["distance"] = "25.5",
+                ["unit"] = "degrees"
             };
             if (taskName == "Clip")
             {

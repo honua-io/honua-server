@@ -278,11 +278,14 @@ internal static partial class SqlServerFeatureQueryBuilder
 
     private static void AppendWhereClause(SqlServerWhereContext context)
     {
-        if (context.Query.EnforcedSqlFilter is not null)
+        if (context.Query.EnforcedSqlFilter is { } filter)
         {
-            throw new NotSupportedException(
-                "SQL Server provider does not support EnforcedSqlFilter. Layers with server-enforced " +
-                "definition or security filters cannot be served by this provider in this slice.");
+            if (filter.Dialect != "sqlserver" || filter.SourceExpression is null)
+            {
+                throw new NotSupportedException("SQL Server requires a translated T-SQL expression for EnforcedSqlFilter.");
+            }
+            context.Sql.Append(" AND (").Append(SqlFragmentHelpers.RenumberSqlFragmentParameters(filter.Sql, context.Parameters.Count)).Append(')');
+            context.Parameters.AddRange(filter.Parameters.Select(value => value ?? DBNull.Value));
         }
 
         if (context.Query.TextSearch is { } search)

@@ -18,7 +18,7 @@ public sealed record FeatureEditCheck(MetadataV2Object Resource, FeatureEditHook
     public IReadOnlyList<FeatureEditHookRejection> Rejections { get; init; } = [];
 }
 
-// The pre-write checks every edit protocol shares: contingent values on the effective row, then the plugin before-hooks.
+// The pre-write checks every edit protocol shares: contingent values and subtype domains on the effective row, then the plugin before-hooks.
 public static partial class FeatureEditGate
 {
     // A client error: the row was refused by a contingent-value rule or a plugin, not by a server fault.
@@ -61,6 +61,7 @@ public static partial class FeatureEditGate
             .. ValidateGeometryDimensions(check.Resource, batch)
                 .Concat(ValidateVertexDimensions(batch))
                 .Concat(ValidateContingentValues(check.Resource, batch, check.EffectiveAttributes))
+                .Concat(ValidateSubtypeDomains(check.Resource, batch, check.EffectiveAttributes))
                 .Where(rejection => !check.Rejections.Any(prior => prior.Kind == rejection.Kind && prior.Index == rejection.Index))
                 .DistinctBy(rejection => (rejection.Kind, rejection.Index)),
         ];
@@ -87,23 +88,37 @@ public static partial class FeatureEditGate
         Func<FeatureEditRow, IReadOnlyDictionary<string, object?>>? effectiveAttributes = null)
     {
         ArgumentNullException.ThrowIfNull(resource);
-        if (resource.ContingentValueGroups.Count == 0)
-        {
-            return [];
-        }
+        return resource.ContingentValueGroups.Count == 0
+            ? []
+            : ValidateWrittenRows(batch, effectiveAttributes, attributes =>
+                ContingentValueValidator.Validate(resource, attributes) is { IsValid: false } result
+                    ? result.Violations[0].Message
+                    : null);
+    }
 
+    public static IReadOnlyList<FeatureEditHookRejection> ValidateSubtypeDomains(
+        MetadataV2Object resource,
+        FeatureEditBatch batch,
+        Func<FeatureEditRow, IReadOnlyDictionary<string, object?>>? effectiveAttributes = null)
+    {
+        ArgumentNullException.ThrowIfNull(resource);
+        return resource.Subtypes is null
+            ? []
+            : ValidateWrittenRows(batch, effectiveAttributes, attributes => SubtypeDomainValidator.Validate(resource, attributes));
+    }
+
+    private static List<FeatureEditHookRejection> ValidateWrittenRows(
+        FeatureEditBatch batch,
+        Func<FeatureEditRow, IReadOnlyDictionary<string, object?>>? effectiveAttributes,
+        Func<IReadOnlyDictionary<string, object?>, string?> findViolation)
+    {
         var rejections = new List<FeatureEditHookRejection>();
         foreach (var row in FeatureEditRows.Enumerate(batch))
         {
-            if (row.Kind == FeatureEditOperationKind.Delete || row.Feature is not { } feature)
+            if (row.Kind != FeatureEditOperationKind.Delete && row.Feature is { } feature &&
+                findViolation(effectiveAttributes?.Invoke(row) ?? feature.Attributes) is { } violation)
             {
-                continue;
-            }
-
-            var result = ContingentValueValidator.Validate(resource, effectiveAttributes?.Invoke(row) ?? feature.Attributes);
-            if (!result.IsValid)
-            {
-                rejections.Add(new FeatureEditHookRejection(row.Kind, row.Index, result.Violations[0].Message));
+                rejections.Add(new FeatureEditHookRejection(row.Kind, row.Index, violation));
             }
         }
 

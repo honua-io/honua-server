@@ -337,7 +337,7 @@ internal sealed partial class FeatureDataAccess
             cancellationToken).ConfigureAwait(false);
         if (precondition.HasValue)
         {
-            ValidatePreconditionAgainstRow(session.LayerId, objectId, current.Feature, precondition.Value);
+            ValidatePreconditionAgainstRow(objectId, current.Feature, precondition.Value);
         }
         else if (!current.Feature.HasValue)
         {

@@ -21,15 +21,17 @@ namespace Honua.Db.Postgres.Features.FeatureStore.Services;
 
 internal sealed class FeatureEditPreconditionFailedException : Exception
 {
-    public FeatureEditPreconditionFailedException(long objectId, Feature currentFeature)
-        : base($"Precondition failed for feature {objectId}: the stored row was modified by another writer.")
+    public FeatureEditPreconditionFailedException(long objectId, Feature? currentFeature)
+        : base($"Precondition failed for feature {objectId}: the stored row was modified or deleted by another writer.")
     {
         ObjectId = objectId;
         CurrentFeature = currentFeature;
     }
 
     public long ObjectId { get; }
-    public Feature CurrentFeature { get; }
+
+    // Null when another writer deleted the row after the caller read it.
+    public Feature? CurrentFeature { get; }
 }
 
 internal sealed class FeatureEditCommitOutcomeUnknownException : Exception
@@ -572,11 +574,10 @@ internal sealed partial class FeatureDataAccess
             row.Connection,
             row.Transaction!,
             cancellationToken).ConfigureAwait(false);
-        return ValidatePreconditionAgainstRow(layerId, objectId, current, precondition);
+        return ValidatePreconditionAgainstRow(objectId, current, precondition);
     }
 
     internal static Feature? ValidatePreconditionAgainstRow(
-        int layerId,
         long objectId,
         Feature? current,
         FeatureEditPrecondition precondition)
@@ -588,7 +589,7 @@ internal sealed partial class FeatureDataAccess
                 return null;
             }
 
-            throw new ResourceNotFoundException($"Feature with ID {objectId} not found in layer {layerId}");
+            throw new FeatureEditPreconditionFailedException(objectId, currentFeature: null);
         }
 
         if (precondition.ExpectedRowAbsent ||

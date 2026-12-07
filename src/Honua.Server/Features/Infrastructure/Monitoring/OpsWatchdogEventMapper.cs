@@ -9,6 +9,8 @@ namespace Honua.Infrastructure.Monitoring;
 
 internal static class OpsWatchdogEventMapper
 {
+    internal const string Rule = "watchdog-incident";
+
     private const int MaxMessageLength = 1024;
     private const int MaxStageLength = 128;
 
@@ -39,8 +41,9 @@ internal static class OpsWatchdogEventMapper
 
         return new OpsFinding
         {
-            Id = OpsFindingId.Create("watchdog-incident", id),
-            Rule = "watchdog-incident",
+            // Every stage of one incident is one finding, so its reminders and acknowledgement span the incident.
+            Id = OpsFindingId.Create(Rule, incidentId),
+            Rule = Rule,
             Severity = severity.Value,
             Title = $"Watchdog incident: {stage}",
             Explanation = message,

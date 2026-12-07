@@ -12,6 +12,7 @@ using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Import.FileImport.Durable;
+using Honua.Server.Features.Admin;
 using Honua.Server.Features.Import;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Helpers;
@@ -123,7 +124,7 @@ public sealed class UniversalImportJobServiceDurableDispatchTests
     }
 
     [UnitTest]
-    public void SelectRemoteWorkload_PrefersFileImportWorkloadAndSkipsLocalCustomCodeAndUnregistered()
+    public void SelectRemoteWorkload_TakesOnlyAFileImportWorkloadAndSkipsLocalCustomCodeAndUnregistered()
     {
         var backends = new IBatchComputeBackend[] { new StubBatchComputeBackend(BatchBackendName, BatchComputeTargetKind.AwsBatch) };
         var local = GpBatchWorkload() with { WorkloadId = "local", Backend = LocalBatchComputeBackend.BackendId, TargetKind = BatchComputeTargetKind.KubernetesJob };
@@ -133,8 +134,26 @@ public sealed class UniversalImportJobServiceDurableDispatchTests
         var import = GpBatchWorkload() with { WorkloadId = "import-batch", Kind = ExecutionJobKind.FileImport };
 
         BackgroundImportRunnerDecision.SelectRemoteWorkload([local, customCode, unregistered], backends).Should().BeNull();
-        BackgroundImportRunnerDecision.SelectRemoteWorkload([local, gp], backends)!.WorkloadId.Should().Be("gp-batch");
+        BackgroundImportRunnerDecision.SelectRemoteWorkload([local, gp], backends)
+            .Should().BeNull("a geoprocessing workload must not capture background imports");
         BackgroundImportRunnerDecision.SelectRemoteWorkload([gp, import], backends)!.WorkloadId.Should().Be("import-batch");
+    }
+
+    [UnitTest]
+    public void SelectRemoteWorkload_GeoprocessingBatchWorkloads_KeepImportsAndPublishesOnTheServer()
+    {
+        var backends = new IBatchComputeBackend[] { new StubBatchComputeBackend(BatchBackendName, BatchComputeTargetKind.AwsBatch) };
+        ExecutionJobDefinition[] installerWorkloads =
+        [
+            GpBatchWorkload(),
+            GpBatchWorkload(RuntimeProfiles.Native) with { WorkloadId = "gp-batch-native" },
+        ];
+        var publish = GpBatchWorkload() with { WorkloadId = "publish-batch", Kind = ExecutionJobKind.LayerPublish };
+
+        BackgroundImportRunnerDecision.SelectRemoteWorkload(installerWorkloads, backends).Should().BeNull();
+        LayerPublishRunnerDecision.SelectRemoteWorkload(installerWorkloads, backends).Should().BeNull();
+        LayerPublishRunnerDecision.SelectRemoteWorkload([.. installerWorkloads, publish], backends)!
+            .WorkloadId.Should().Be("publish-batch");
     }
 
     [UnitTest]

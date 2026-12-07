@@ -7,5 +7,7 @@ public sealed class SqlServerOptions
 {
     public string? ConnectionString { get; set; }
 
+    public bool EnableTransactionalEditing { get; set; }
+
     public int CommandTimeoutSeconds { get; set; } = 60;
 }

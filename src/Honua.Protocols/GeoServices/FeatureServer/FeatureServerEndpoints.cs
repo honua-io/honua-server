@@ -293,6 +293,8 @@ internal static partial class FeatureServerEndpoints
             .Produces(404)
             .WithCapabilityGate("sync.offline");
 
+        MapReplicaConflictReceiptEndpoint(endpoints);
+
         endpoints.MapPost("/rest/services/{serviceId}/FeatureServer/createReplica", HandleCreateReplica)
             .WithDisplayName("Create Replica")
             .WithName("CreateReplica")

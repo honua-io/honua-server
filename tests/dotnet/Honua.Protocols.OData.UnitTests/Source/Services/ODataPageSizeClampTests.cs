@@ -84,6 +84,17 @@ public sealed class ODataPageSizeClampTests
     }
 
     [UnitTest]
+    public void ValidateAndNormalizePagination_TopAboveMaxRecordCount_ClampsToMaxPageSize()
+    {
+        var service = CreateService(maxPageSize: 1000, maxRecordCount: 10000);
+
+        var result = service.ValidateAndNormalizePagination(offset: 0, limit: 50000);
+
+        result.IsValid.Should().BeTrue();
+        result.Value!.Limit.Should().Be(1000);
+    }
+
+    [UnitTest]
     public void ClampPageSize_LargeValue_ReturnsMaxPageSize()
     {
         var service = CreateService(maxPageSize: 1000);

@@ -1,10 +1,16 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Collections.Immutable;
+using Honua.Core.Features.Security.Abstractions;
+using Honua.Core.Features.Security.Domain;
+using NSubstitute;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Queries.Filters;
+using Honua.Db.SqlServer.Queries.Filters;
 using Honua.Db.SqlServer;
 using Honua.Db.SqlServer.Features.FeatureStore;
 using Honua.Db.SqlServer.Features.FeatureStore.Services;
@@ -26,6 +32,7 @@ public sealed class SqlServerFeatureStoreIntegrationTests : IAsyncLifetime
 
     private string? _connectionString;
     private string _tableName = null!;
+    private SqlServerFeatureStore _provider = null!;
     private IFeatureReader _store = null!;
 
     public async Task InitializeAsync()
@@ -63,9 +70,9 @@ public sealed class SqlServerFeatureStoreIntegrationTests : IAsyncLifetime
             options,
             NullLogger<SqlServerFeatureDataAccess>.Instance);
 
-        var provider = new SqlServerFeatureStore(dataAccess, v2Provider: null, new LayerReadSecurityResolver(null, null, null, null));
-        var binding = CreateBinding(provider, _tableName);
-        _store = ((IBindableFeatureDataProvider)provider).CreateReaderForBinding(binding);
+        _provider = new SqlServerFeatureStore(dataAccess, v2Provider: null, new LayerReadSecurityResolver(null, null, null, null),
+            new FilterExpressionService(new FilterExpressionTranslator(new SqlServerFilterTranslator())));
+        _store = _provider.CreateReaderForBinding(CreateBinding(_provider, _tableName));
     }
 
     public async Task DisposeAsync()
@@ -165,6 +172,155 @@ public sealed class SqlServerFeatureStoreIntegrationTests : IAsyncLifetime
 
         Assert.Equal(2, result.Items.Length);
         Assert.True(result.HasMoreResults);
+    }
+
+    [RequiredEnvironmentFact(ConnectionEnvVar, skipReason: "missing-credential:HONUA_SQLSERVER_TEST_CONNECTION")]
+    public async Task ReadOperations_BoundPermanentFilter_OnlyObserveVisibleRows()
+    {
+        var binding = CreateBinding(_provider, _tableName);
+        var resource = binding.Resource with
+        {
+            PermanentFilter = new MetadataV2PermanentFilter { Expression = "name IN ('Alpha', 'Charlie') AND objectid < 3" }
+        };
+        var reader = _provider.CreateReaderForBinding(binding with { Resource = resource });
+        var query = new FeatureQuery { ObjectIds = [1, 2, 3] };
+
+        Assert.Null(await reader.GetAsync(LayerId, 2));
+        Assert.Equal(1, (await reader.GetAsync(LayerId, 1))?.Id);
+        Assert.Equal(1, Assert.Single((await reader.QueryAsync(LayerId, query)).Items).Id);
+        Assert.Equal(1, Assert.Single(await reader.QueryObjectIdsAsync(LayerId, query)));
+        Assert.Equal(1, await reader.CountAsync(LayerId, query));
+        var estimates = await reader.GetEstimatesAsync(LayerId);
+        Assert.Equal(1, estimates.EstimatedCount);
+        var extent = await reader.GetExtentAsync(LayerId);
+        Assert.Equal(0, extent!.Value.MaxX, precision: 6);
+        Assert.Equal(extent, estimates.Extent);
+    }
+
+    [RequiredEnvironmentFact(ConnectionEnvVar, skipReason: "missing-credential:HONUA_SQLSERVER_TEST_CONNECTION")]
+    public async Task ApplyEditsAsync_PartialBatch_EnforcesVisibilityBeforeAndAfterEveryMutation()
+    {
+        var writer = FilteredWriter();
+        var batch = FeatureEditBatch.Create(operations:
+        [
+            FeatureEditOperation.Update(Row(2, "Alpha")),
+            FeatureEditOperation.Delete(2),
+            FeatureEditOperation.Update(Row(1, "Bravo")),
+            FeatureEditOperation.Create(Row(4, "Bravo")),
+            FeatureEditOperation.Create(Row(5, "Alpha")),
+            FeatureEditOperation.Update(Row(5, "Charlie")),
+            FeatureEditOperation.Delete(3)
+        ]);
+        var result = await writer.ApplyEditsAsync(LayerId, batch);
+
+        Assert.Equal([false, true], result.CreateResults.Select(r => r.IsSuccess).ToArray());
+        Assert.Equal([false, false, true], result.UpdateResults.Select(r => r.IsSuccess).ToArray());
+        Assert.Equal([false, true], result.DeleteResults.Select(r => r.IsSuccess).ToArray());
+        Assert.Equal("Alpha", (await _store.GetAsync(LayerId, 1))!.Value.Attributes["name"]);
+        Assert.Equal("Bravo", (await _store.GetAsync(LayerId, 2))!.Value.Attributes["name"]);
+        Assert.Null(await _store.GetAsync(LayerId, 3));
+        Assert.Null(await _store.GetAsync(LayerId, 4));
+        Assert.Equal("Charlie", (await _store.GetAsync(LayerId, 5))!.Value.Attributes["name"]);
+    }
+
+    [RequiredEnvironmentFact(ConnectionEnvVar, skipReason: "missing-credential:HONUA_SQLSERVER_TEST_CONNECTION")]
+    public async Task BeginTransactionAsync_LaterBatchViolatesFilter_RollsBackEarlierBatch()
+    {
+        var writer = FilteredWriter();
+        await using var transaction = await writer.BeginTransactionAsync();
+        var initial = await transaction.ApplyEditsAsync(LayerId, FeatureEditBatch.Create(creates: [Row(4, "Alpha")]));
+        Assert.True(initial.IsSuccess);
+        var denied = await transaction.ApplyEditsAsync(LayerId, FeatureEditBatch.Create(
+            deletes: [1, 2], rollbackOnFailure: true));
+        Assert.True(denied.WasRolledBack);
+        Assert.Null(await _store.GetAsync(LayerId, 4));
+        Assert.Equal(3, await _store.CountAsync(LayerId, new FeatureQuery()));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => transaction.CommitAsync());
+    }
+
+    [RequiredEnvironmentFact(ConnectionEnvVar, skipReason: "missing-credential:HONUA_SQLSERVER_TEST_CONNECTION")]
+    public async Task BeginTransactionAsync_ExplicitCommitAndRollback_PersistOnlyCommittedRows()
+    {
+        var writer = FilteredWriter();
+        await using (var transaction = await writer.BeginTransactionAsync())
+        {
+            Assert.True((await transaction.ApplyEditsAsync(LayerId, FeatureEditBatch.Create(creates: [Row(4, "Alpha")]))).IsSuccess);
+            Assert.Equal(FeatureWriterTransactionCommitOutcome.Committed, await transaction.CommitAsync());
+        }
+        await using (var transaction = await writer.BeginTransactionAsync())
+        {
+            Assert.True((await transaction.ApplyEditsAsync(LayerId, FeatureEditBatch.Create(deletes: [4]))).IsSuccess);
+            await transaction.RollbackAsync();
+        }
+        Assert.Equal("Alpha", (await _store.GetAsync(LayerId, 4))!.Value.Attributes["name"]);
+    }
+
+    [RequiredEnvironmentFact(ConnectionEnvVar, skipReason: "missing-credential:HONUA_SQLSERVER_TEST_CONNECTION")]
+    public async Task BracketPattern_CannotReadOrEditSqlServerCharacterClassMatch()
+    {
+        await using var connection = new SqlConnection(_connectionString);
+        await connection.OpenAsync();
+        await Execute(connection, $"INSERT INTO [dbo].[{_tableName}] ([objectid], [name]) VALUES (4, '[A]lpha')");
+        const string expression = "name LIKE '[A]lpha'";
+        var reader = FilteredReader(expression);
+        Assert.Equal(4, Assert.Single(await reader.QueryObjectIdsAsync(LayerId, new FeatureQuery())));
+        var result = await FilteredWriter(expression).ApplyEditsAsync(LayerId, FeatureEditBatch.Create(
+            updates: [Row(1, "[A]lpha")], deletes: [1, 4]));
+        Assert.False(Assert.Single(result.UpdateResults).IsSuccess);
+        Assert.Equal([false, true], result.DeleteResults.Select(r => r.IsSuccess).ToArray());
+        Assert.Equal("Alpha", (await _store.GetAsync(LayerId, 1))!.Value.Attributes["name"]);
+    }
+
+    [RequiredEnvironmentFact(ConnectionEnvVar, skipReason: "missing-credential:HONUA_SQLSERVER_TEST_CONNECTION")]
+    public async Task PermanentFilter_TextComparison_EnforcesOrdinalCaseAccentsAndTrailingSpaces()
+    {
+        await using var connection = new SqlConnection(_connectionString);
+        await connection.OpenAsync();
+        await Execute(connection, $"""
+            INSERT INTO [dbo].[{_tableName}] ([objectid], [name])
+            VALUES (4, N'alpha'), (5, N'Alpha '), (6, N'Álpha'), (7, N'Alpha' + NCHAR(9))
+            """);
+        foreach (var expression in new[] { "name = 'Alpha'", "name IN ('Alpha','absent')", "name LIKE 'Alpha'", "name <= 'Alpha'" })
+        {
+            var reader = FilteredReader(expression);
+            Assert.Equal(1, Assert.Single(await reader.QueryObjectIdsAsync(LayerId, new FeatureQuery())));
+            var result = await FilteredWriter(expression).ApplyEditsAsync(LayerId, FeatureEditBatch.Create(
+                updates: [Row(4, "Alpha"), Row(1, "Alpha ")], deletes: [5, 6, 7]));
+            Assert.All(result.UpdateResults, edit => Assert.False(edit.IsSuccess));
+            Assert.All(result.DeleteResults, edit => Assert.False(edit.IsSuccess));
+        }
+        Assert.Equal(7, await _store.CountAsync(LayerId, new FeatureQuery()));
+        Assert.Equal("Alpha", (await _store.GetAsync(LayerId, 1))!.Value.Attributes["name"]);
+    }
+
+    private IFeatureReader FilteredReader(string expression)
+    {
+        var binding = CreateBinding(_provider, _tableName);
+        return _provider.CreateReaderForBinding(binding with
+        {
+            Resource = binding.Resource with { PermanentFilter = new MetadataV2PermanentFilter { Expression = expression } }
+        });
+    }
+
+    private static Feature Row(long id, string name)
+        => Feature.Create(id, null, ImmutableDictionary<string, object?>.Empty.Add("name", name));
+
+    private IFeatureWriter FilteredWriter(string expression = "name IN ('Alpha','Charlie')")
+    {
+        var options = Options.Create(new SqlServerOptions { EnableTransactionalEditing = true });
+        var connection = new DataConnection { Provider = DataProviderNames.SqlServer, SecretType = "aws", SecretRef = "aws:secretsmanager:test" };
+        var resolver = Substitute.For<ISecureConnectionResolver>();
+        resolver.ResolvePrivateSqlServerSecretAsync(connection, Arg.Any<CancellationToken>()).Returns(_connectionString!);
+        var access = new SqlServerFeatureDataAccess(new SqlServerConnectionFactory(options, resolver), options,
+            NullLogger<SqlServerFeatureDataAccess>.Instance)
+        {
+            HasPrivateSecretsEndpoint = () => true
+        };
+        var provider = new SqlServerFeatureStore(access, null, new LayerReadSecurityResolver(null, null, null, null),
+            new FilterExpressionService(new FilterExpressionTranslator(new SqlServerFilterTranslator())));
+        var binding = CreateBinding(provider, _tableName);
+        var resource = binding.Resource with { PermanentFilter = new MetadataV2PermanentFilter { Expression = expression } };
+        return Assert.IsAssignableFrom<IFeatureWriter>(provider.CreateWriterForBinding(binding with { Connection = connection, Resource = resource }));
     }
 
     private static async Task Execute(SqlConnection connection, string sql)

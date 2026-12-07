@@ -165,9 +165,9 @@ internal sealed class FormXlsFormImportMapper
             return null;
         }
 
-        if (section.Repeatable && type is "media" or "location")
+        if (section.Repeatable && type == "location")
         {
-            Report(field.FieldId, "type", "Repeat groups cannot contain media or geopoint questions.");
+            Report(field.FieldId, "type", "Repeat groups cannot contain geopoint questions.");
             return null;
         }
 

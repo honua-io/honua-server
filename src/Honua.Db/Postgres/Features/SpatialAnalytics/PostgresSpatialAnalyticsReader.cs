@@ -21,6 +21,7 @@ internal sealed class PostgresSpatialAnalyticsReader : ISpatialAnalyticsReader
     private readonly IFeatureDataAccess _dataAccess;
     private readonly IFeatureCacheManager _cacheManager;
     private readonly LayerReadSecurityResolver _readSecurity;
+    private readonly IMetadataV2GraphProvider? _v2Provider;
 
     public PostgresSpatialAnalyticsReader(
         IFeatureQueryBuilder queryBuilder,
@@ -34,6 +35,7 @@ internal sealed class PostgresSpatialAnalyticsReader : ISpatialAnalyticsReader
         _queryBuilder = queryBuilder ?? throw new ArgumentNullException(nameof(queryBuilder));
         _dataAccess = dataAccess ?? throw new ArgumentNullException(nameof(dataAccess));
         _cacheManager = cacheManager ?? throw new ArgumentNullException(nameof(cacheManager));
+        _v2Provider = v2Provider;
         _readSecurity = new LayerReadSecurityResolver(v2Provider, filterExpressionService, rlsFilterSource, fieldMaskSource);
     }
 
@@ -43,6 +45,7 @@ internal sealed class PostgresSpatialAnalyticsReader : ISpatialAnalyticsReader
         ClusterQuery clusterQuery,
         CancellationToken cancellationToken = default)
     {
+        await EnsureServerManagedAsync(layerId, cancellationToken).ConfigureAwait(false);
         query = await _readSecurity.ApplyAsync(layerId, query, cancellationToken).ConfigureAwait(false);
         FeatureQuerySecurity.ValidateClusters(query, clusterQuery);
         var geometryStorageType = await _cacheManager
@@ -59,6 +62,8 @@ internal sealed class PostgresSpatialAnalyticsReader : ISpatialAnalyticsReader
         SpatialJoinQuery joinQuery,
         CancellationToken cancellationToken = default)
     {
+        await EnsureServerManagedAsync(targetLayerId, cancellationToken).ConfigureAwait(false);
+        await EnsureServerManagedAsync(joinQuery.JoinLayerId, cancellationToken).ConfigureAwait(false);
         targetQuery = await _readSecurity.ApplyAsync(targetLayerId, targetQuery, cancellationToken).ConfigureAwait(false);
 
         // The join layer carries its own read policy. Its enforced row filter (permanent
@@ -107,6 +112,7 @@ internal sealed class PostgresSpatialAnalyticsReader : ISpatialAnalyticsReader
         BufferAggregateQuery bufferQuery,
         CancellationToken cancellationToken = default)
     {
+        await EnsureServerManagedAsync(layerId, cancellationToken).ConfigureAwait(false);
         query = await _readSecurity.ApplyAsync(layerId, query, cancellationToken).ConfigureAwait(false);
         FeatureQuerySecurity.ValidateBufferAggregate(query, bufferQuery);
         var geometryStorageType = await _cacheManager
@@ -124,6 +130,7 @@ internal sealed class PostgresSpatialAnalyticsReader : ISpatialAnalyticsReader
         DensityQuery densityQuery,
         CancellationToken cancellationToken = default)
     {
+        await EnsureServerManagedAsync(layerId, cancellationToken).ConfigureAwait(false);
         query = await _readSecurity.ApplyAsync(layerId, query, cancellationToken).ConfigureAwait(false);
         FeatureQuerySecurity.ValidateDensity(query, densityQuery);
         var geometryStorageType = await _cacheManager
@@ -132,5 +139,22 @@ internal sealed class PostgresSpatialAnalyticsReader : ISpatialAnalyticsReader
         return await _dataAccess
             .ExecuteStatisticsQueryAsync(sqlQuery, query, layerId, cancellationToken)
             .ConfigureAwait(false);
+    }
+
+    // The analytics SQL reads the server's own features table, so a layer published from a customer's table is
+    // refused rather than answered from its publish-time copy.
+    private async Task EnsureServerManagedAsync(int layerId, CancellationToken cancellationToken)
+    {
+        if (_v2Provider is null)
+        {
+            return;
+        }
+
+        var snapshot = await _v2Provider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
+        if (StorageLayerFeatureReaders.IsSourceBacked(snapshot, layerId))
+        {
+            throw new NotSupportedException(
+                "Spatial analytics are not supported for layers published from a connected table yet.");
+        }
     }
 }

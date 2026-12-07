@@ -146,6 +146,7 @@ public static class Operations
     public const string UnRegisterReplica = "UnRegisterReplica";
     public const string ListReplicaConflicts = "ListReplicaConflicts";
     public const string ReplicaConflictDetail = "ReplicaConflictDetail";
+    public const string ReplicaConflictReceipt = "ReplicaConflictReceipt";
     public const string ResolveReplicaConflict = "ResolveReplicaConflict";
 
     // Branch Versioning Operations (VersionManagementServer)

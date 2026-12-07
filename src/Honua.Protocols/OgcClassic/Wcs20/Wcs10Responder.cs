@@ -392,7 +392,7 @@ internal sealed partial class Wcs20Handler
                 Wcs20Utilities.Parameters10.Coverage);
         }
 
-        var resolved = await ResolveCoverageAsync(context, scope, identifier, cancellationToken).ConfigureAwait(false);
+        var resolved = await ResolveCoverageAsync(context, scope with { RasterMetadata = WcsRasterMetadata.Grid }, identifier, cancellationToken).ConfigureAwait(false);
         if (resolved.Error is not null)
         {
             return TranslateResolverError(resolved.Error);

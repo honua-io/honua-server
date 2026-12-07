@@ -3,9 +3,13 @@
 
 using FluentAssertions;
 using Honua.ControlPlane;
+using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
+using Honua.Core.Features.Shared.Models;
 using Honua.Db.Postgres.Features.FeatureStore.Services;
 using Honua.Infrastructure.Abstractions;
+using Honua.Server.Features.ControlPlane;
 using Honua.Server.Features.Realtime;
 using Honua.Server.Features.Streaming;
 using Honua.Server.Tests.Infrastructure;
@@ -192,6 +196,197 @@ public sealed class FeatureChangeReadHorizonTests(FeatureChangeDatabaseFixture d
         var resumed = await CreateLog().ReadAsync(
             new FeatureChangeLogQuery(committed, null, null, [layer.LayerId], 10), CancellationToken.None);
         resumed.Should().ContainSingle().Which.ObjectId.Should().Be(objectId);
+    }
+
+    [IntegrationTest(Timeout = 120000)]
+    public async Task FeatureChangeCompactor_WithReplicasAndRetentionFloor_CompactsBehindOldestCursorAndPreservesLiveBaselines()
+    {
+        await using var layer = await FeatureChangeTestLayer.CreateAsync(database, 734307);
+        var replicas = new PostgresReplicaRepository(Connections());
+        var replicaLowId = $"compact-low-{Guid.NewGuid():N}";
+        var replicaHighId = $"compact-high-{Guid.NewGuid():N}";
+        var oldTime = DateTimeOffset.UtcNow.AddDays(-120);
+        var now = DateTimeOffset.UtcNow.AddDays(120);
+
+        await ExecuteAsync("DELETE FROM honua.replicas; DELETE FROM honua.gdb_versions; UPDATE honua.feature_change_prefix SET compacted_through = 0 WHERE singleton;");
+        try
+        {
+            var seeded = await SeedCompactionHistoryAsync(layer, oldTime);
+            await UpsertCompactionReplicaAsync(replicas, new CompactionReplicaSeed { ReplicaId = replicaLowId, LayerId = layer.LayerId, Timestamp = oldTime, Cursor = seeded.LowCursor });
+            await UpsertCompactionReplicaAsync(replicas, new CompactionReplicaSeed { ReplicaId = replicaHighId, LayerId = layer.LayerId, Timestamp = oldTime, Cursor = seeded.HighCursor });
+
+            var sweeper = CreateCompactionSweeper(TimeSpan.FromDays(90), now);
+            (await sweeper.SweepAsync(CancellationToken.None))
+                .Should().BeGreaterThanOrEqualTo(3, "superseded live insert and deleted object rows at or below lowCursor are removed");
+
+            await AssertCompactedReplicaWindowAsync(layer.LayerId, seeded);
+
+            await replicas.RemoveAsync(replicaLowId);
+            await replicas.RemoveAsync(replicaHighId);
+            (await CreateCompactor(featureChangeHistory: null, now).CompactOnceAsync(100, CancellationToken.None)).Should().Be(0);
+
+            await AssertCompactedRetentionWindowAsync(new RetentionWindowCheck(layer.LayerId, seeded.LiveId, now), sweeper);
+        }
+        finally
+        {
+            await replicas.RemoveAsync(replicaLowId);
+            await replicas.RemoveAsync(replicaHighId);
+            await ExecuteAsync("UPDATE honua.feature_change_prefix SET compacted_through = 0 WHERE singleton;");
+        }
+    }
+
+    private async Task<SeededCompactionHistory> SeedCompactionHistoryAsync(
+        FeatureChangeTestLayer layer,
+        DateTimeOffset oldTime)
+    {
+        var liveId = await layer.InsertAsync("""{"name":"live-v1"}""");
+        await UpdateFeatureAsync(layer.LayerId, liveId, """{"name":"live-v2"}""");
+        var deletedId = await layer.InsertAsync("""{"name":"gone-v1"}""");
+        await DeleteFeatureAsync(layer.LayerId, deletedId);
+        var lowCursor = await ReadHorizonAsync();
+
+        await UpdateFeatureAsync(layer.LayerId, liveId, """{"name":"live-v3"}""");
+        var highCursor = await ReadHorizonAsync();
+
+        await ExecuteAsync($"UPDATE honua.feature_changes SET changed_at = '{oldTime:O}'::timestamptz WHERE layer_id = {layer.LayerId};");
+        return new SeededCompactionHistory { LiveId = liveId, DeletedId = deletedId, LowCursor = lowCursor, HighCursor = highCursor };
+    }
+
+    private async Task AssertCompactedReplicaWindowAsync(int layerId, SeededCompactionHistory seeded)
+    {
+        var tracker = CreateTracker();
+        (await tracker.GetCompactedThroughGenerationAsync()).Should().Be(seeded.LowCursor);
+
+        var remainingRows = await ReadLayerChangeRowsAsync(layerId);
+        remainingRows.Should().NotContain(row => row.ObjectId == seeded.DeletedId, "deleted object below lowCursor is dropped");
+        var baselineRow = remainingRows.Where(row => row.Generation <= seeded.LowCursor).Should().ContainSingle().Which;
+        baselineRow.ObjectId.Should().Be(seeded.LiveId);
+        baselineRow.Operation.Should().Be(1);
+        remainingRows.Should().Contain(row => row.ObjectId == seeded.LiveId && row.Generation == seeded.HighCursor);
+
+        var genZero = await tracker.GetChangesSinceAsync(0, [layerId]);
+        genZero.Should().ContainSingle(change => change.ObjectId == seeded.LiveId && change.Operation == FeatureChangeOperation.Insert);
+
+        var replicaReader = new ReplicaReadService(tracker);
+        var staleRead = await replicaReader.ReadPageAsync(new ReplicaReadPage
+        {
+            Source = new ReplicaReadSource
+            {
+                LayerId = layerId,
+                Query = new FeatureQuery(),
+                ObjectIds = NSubstitute.Substitute.For<IFeatureReader>(),
+                Pages = NSubstitute.Substitute.For<IPagedFeatureReader>(),
+            },
+            Checkpoint = seeded.LowCursor - 1,
+            PageSize = 10,
+        }, CancellationToken.None);
+        staleRead.Should().BeNull("a cursor older than compacted_through must resync instead of serving a partial delta");
+    }
+
+    private async Task AssertCompactedRetentionWindowAsync(
+        RetentionWindowCheck check,
+        SharedStateRetentionSweeper sweeper)
+    {
+        await UpdateFeatureAsync(check.LayerId, check.LiveId, """{"name":"live-fresh"}""");
+        var freshGen = await ReadHorizonAsync();
+        await ExecuteAsync($"UPDATE honua.feature_changes SET changed_at = '{check.Now.AddMinutes(-5):O}'::timestamptz WHERE layer_id = {check.LayerId} AND generation = {freshGen};");
+
+        (await sweeper.SweepAsync(CancellationToken.None)).Should().BeGreaterThanOrEqualTo(1);
+        var tracker = CreateTracker();
+        (await tracker.GetCompactedThroughGenerationAsync()).Should().Be(freshGen - 1);
+        (await tracker.GetCommittedGenerationAsync()).Should().BeGreaterThanOrEqualTo(freshGen);
+
+        var afterNoReplicaRows = await ReadLayerChangeRowsAsync(check.LayerId);
+        afterNoReplicaRows.Should().Contain(row => row.ObjectId == check.LiveId && row.Generation == freshGen);
+        afterNoReplicaRows.Where(row => row.Generation < freshGen).Should().ContainSingle(row => row.ObjectId == check.LiveId && row.Operation == 1);
+    }
+
+    private PostgresFeatureChangeCompactor CreateCompactor(TimeSpan? featureChangeHistory, DateTimeOffset now)
+        => new(
+            new JobStoreDatabase(database.DataSource),
+            Options.Create(new ControlPlaneRetentionOptions { FeatureChangeHistory = featureChangeHistory }),
+            new FixedTimeProvider(now));
+
+    private SharedStateRetentionSweeper CreateCompactionSweeper(TimeSpan? featureChangeHistory, DateTimeOffset now)
+        => new(
+            [CreateCompactor(featureChangeHistory, now)],
+            Options.Create(new JobStoreOptions { RetentionSweepBatchSize = 2 }));
+
+    private static Task UpsertCompactionReplicaAsync(
+        PostgresReplicaRepository replicas,
+        CompactionReplicaSeed seed)
+        => replicas.UpsertAsync(new ReplicaRecord
+        {
+            ReplicaId = seed.ReplicaId,
+            ReplicaName = seed.ReplicaId,
+            ServiceId = "compact-test",
+            SyncModel = "perReplica",
+            LayerIds = [seed.LayerId],
+            CreatedAt = seed.Timestamp,
+            LastSyncTime = seed.Timestamp,
+            LastSyncGeneration = seed.Cursor,
+            UploadBaseGeneration = 0,
+        });
+
+    private sealed record SeededCompactionHistory
+    {
+        public required long LiveId { get; init; }
+        public required long DeletedId { get; init; }
+        public required long LowCursor { get; init; }
+        public required long HighCursor { get; init; }
+    }
+
+    private sealed record CompactionReplicaSeed
+    {
+        public required string ReplicaId { get; init; }
+        public required int LayerId { get; init; }
+        public required DateTimeOffset Timestamp { get; init; }
+        public required long Cursor { get; init; }
+    }
+
+    private readonly record struct RetentionWindowCheck(int LayerId, long LiveId, DateTimeOffset Now);
+
+    private async Task UpdateFeatureAsync(int layerId, long objectId, string attributesJson)
+    {
+        await using var command = database.DataSource.CreateCommand("""
+            UPDATE honua.features
+            SET attributes = @attrs::jsonb
+            WHERE layer_id = @layer AND objectid = @oid
+            """);
+        command.Parameters.AddWithValue("layer", layerId);
+        command.Parameters.AddWithValue("oid", objectId);
+        command.Parameters.AddWithValue("attrs", attributesJson);
+        await command.ExecuteNonQueryAsync();
+    }
+
+    private async Task DeleteFeatureAsync(int layerId, long objectId)
+    {
+        await using var command = database.DataSource.CreateCommand("""
+            DELETE FROM honua.features
+            WHERE layer_id = @layer AND objectid = @oid
+            """);
+        command.Parameters.AddWithValue("layer", layerId);
+        command.Parameters.AddWithValue("oid", objectId);
+        await command.ExecuteNonQueryAsync();
+    }
+
+    private async Task<List<(long ObjectId, short Operation, long Generation)>> ReadLayerChangeRowsAsync(int layerId)
+    {
+        await using var command = database.DataSource.CreateCommand("""
+            SELECT objectid, operation, generation
+            FROM honua.feature_changes
+            WHERE layer_id = @layer AND version_id IS NULL
+            ORDER BY generation ASC
+            """);
+        command.Parameters.AddWithValue("layer", layerId);
+        var rows = new List<(long ObjectId, short Operation, long Generation)>();
+        await using var reader = await command.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+        {
+            rows.Add((reader.GetInt64(0), reader.GetInt16(1), reader.GetInt64(2)));
+        }
+
+        return rows;
     }
 
     private static Task<ReplicaRecord> RegisterReplicaAsync(PostgresReplicaRepository replicas, int layerId)

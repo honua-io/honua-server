@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Net;
+using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using FluentAssertions;
@@ -33,6 +34,7 @@ public sealed class DataEnrichmentJobIntegrationTests(DatabaseFixtureAdapter dat
     private const int DatasetLayerId = 1;
 
     private const string RestrictedReaderRole = "enrichment-restricted-reader";
+    private const string AnalystReferer = "https://enrichment-analyst.example/";
 
     [IntegrationTest]
     [Operation(Operations.ProcessExecution)]
@@ -275,10 +277,8 @@ public sealed class DataEnrichmentJobIntegrationTests(DatabaseFixtureAdapter dat
     //
     // Both tests model the finding's principal exactly: Process.Execute is held, but the
     // caller has NO layer-read grant, so the coarse AccessPolicy decides the read. The
-    // default InMemoryRoleStore seeds `admin` with a wildcard `*:*:*` grant. That grant
-    // still allows a layer with no role list, so the store is replaced with one that
-    // grants only `process:*:execute`. An explicit role list is not skipped by the
-    // wildcard; the replacement keeps the accepted control on the coarse policy.
+    // caller is a signed-in analyst, not an administrator, because a full administrator
+    // passes every role list. The role store grants only `process:*:execute`.
     //
     // Each test submits the SAME request twice against the same fixture — once with the
     // seed policy (accepted) and once with the layer restricted to a role the caller does
@@ -291,11 +291,12 @@ public sealed class DataEnrichmentJobIntegrationTests(DatabaseFixtureAdapter dat
     {
         await database.DataSource.ClearJobSubstrateAsync();
 
-        var fixture = BuildFixture(HonuaEdition.Pro, configureServices: SeedProcessExecuteOnlyRole);
+        var fixture = BuildFixture(HonuaEdition.Pro, configureServices: SeedProcessExecuteOnlyRole)
+            .WithTestAuthorization();
         await fixture.InitializeAsync();
         try
         {
-            using var client = fixture.CreateAdminClient();
+            using var client = await CreateProcessRunnerClientAsync(fixture);
             client.Timeout = TimeSpan.FromSeconds(60);
 
             // Positive control: the identical submission is accepted while the caller can
@@ -339,11 +340,12 @@ public sealed class DataEnrichmentJobIntegrationTests(DatabaseFixtureAdapter dat
     {
         await database.DataSource.ClearJobSubstrateAsync();
 
-        var fixture = BuildFixture(HonuaEdition.Pro, configureServices: SeedProcessExecuteOnlyRole);
+        var fixture = BuildFixture(HonuaEdition.Pro, configureServices: SeedProcessExecuteOnlyRole)
+            .WithTestAuthorization();
         await fixture.InitializeAsync();
         try
         {
-            using var client = fixture.CreateAdminClient();
+            using var client = await CreateProcessRunnerClientAsync(fixture);
             client.Timeout = TimeSpan.FromSeconds(60);
 
             using (var allowed = await PostExecutionAsync(client, ExecuteRequestBody()))
@@ -409,6 +411,25 @@ public sealed class DataEnrichmentJobIntegrationTests(DatabaseFixtureAdapter dat
                 });
             })
             .ConfigureServices(services => configureServices?.Invoke(services));
+
+    private static async Task<HttpClient> CreateProcessRunnerClientAsync(WebAppFixture fixture)
+    {
+        var token = await fixture.GetService<IPortalTokenIssuer>().IssueAsync(
+            new PortalTokenIssueRequest(
+                "enrichment-analyst",
+                "enrichment-analyst",
+                TenantId: null,
+                Roles: ["analyst"],
+                PortalTokenClientType.Referer,
+                AnalystReferer,
+                DateTimeOffset.UtcNow.AddMinutes(30)),
+            CancellationToken.None);
+        return fixture.CreateClient(client =>
+        {
+            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token.Token);
+            client.DefaultRequestHeaders.Referrer = new Uri(AnalystReferer);
+        });
+    }
 
     private static void SeedProcessExecuteOnlyRole(IServiceCollection services)
     {

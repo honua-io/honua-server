@@ -258,6 +258,11 @@ internal static class SecurityServiceCollectionExtensions
             configureClient: client =>
             {
                 client.Timeout = TimeSpan.FromSeconds(10);
+            },
+            configureHandler: static () => new SocketsHttpHandler
+            {
+                AllowAutoRedirect = false,
+                UseProxy = false
             });
 
         services.AddResilientHttpClient(

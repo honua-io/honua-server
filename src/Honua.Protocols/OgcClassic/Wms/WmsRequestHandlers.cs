@@ -68,7 +68,25 @@ internal static partial class WmsRequestHandlers
         MetadataV2Layer Publication,
         int StorageLayerId,
         string Identifier,
-        MetadataV2GraphSnapshot Snapshot);
+        MetadataV2GraphSnapshot Snapshot)
+    {
+        public async Task<Feature?> ReadFirstFeatureAsync(IFeatureReader reader, FeatureQuery query, CancellationToken cancellationToken)
+        {
+            if (reader is IStreamingFeatureStore streaming)
+            {
+                await foreach (var feature in streaming.StreamFeaturesAsync(StorageLayerId, query, cancellationToken)
+                    .WithCancellation(cancellationToken).ConfigureAwait(false))
+                {
+                    return feature;
+                }
+
+                return null;
+            }
+
+            var result = await reader.QueryAsync(StorageLayerId, query, cancellationToken).ConfigureAwait(false);
+            return result.Items.IsDefaultOrEmpty ? null : result.Items[0];
+        }
+    }
 
     private static bool IsProtocolEnabled(MetadataV2Service? service, string protocol)
         => service?.Protocols.Any(enabled => string.Equals(enabled, protocol, StringComparison.OrdinalIgnoreCase)) == true;
@@ -621,11 +639,12 @@ internal static partial class WmsRequestHandlers
         DateTimeOffset requested,
         CancellationToken cancellationToken)
     {
-        var result = await featureReader.QueryAsync(
-            layer.StorageLayerId,
+        var result = await layer.ReadFirstFeatureAsync(
+            featureReader,
             new FeatureQuery
             {
                 OutFields = [fieldName],
+                ExcludeGeometry = true,
                 TemporalFilter = new TemporalFilter
                 {
                     PropertyName = fieldName,
@@ -637,7 +656,7 @@ internal static partial class WmsRequestHandlers
                 Limit = 1
             },
             cancellationToken).ConfigureAwait(false);
-        return result.Items.Length > 0;
+        return result.HasValue;
     }
 
     private static async Task<DateTimeOffset?> QueryNearestWmsTemporalValueAsync(
@@ -659,6 +678,7 @@ internal static partial class WmsRequestHandlers
         var query = new FeatureQuery
         {
             OutFields = [fieldName],
+            ExcludeGeometry = true,
             TemporalFilter = temporalFilter,
             OrderBy = [new OrderByClause(fieldName, ascending, propertyType == TemporalPropertyType.Date
                 ? MetadataV2FieldType.Date
@@ -666,9 +686,8 @@ internal static partial class WmsRequestHandlers
             Limit = 1
         };
 
-        var result = await featureReader.QueryAsync(layer.StorageLayerId, query, cancellationToken).ConfigureAwait(false);
-        if (result.Items.Length == 0 ||
-            !result.Items[0].Attributes.TryGetValue(fieldName, out var rawValue))
+        var result = await layer.ReadFirstFeatureAsync(featureReader, query, cancellationToken).ConfigureAwait(false);
+        if (result is not { } feature || !feature.Attributes.TryGetValue(fieldName, out var rawValue))
         {
             return null;
         }
