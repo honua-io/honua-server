@@ -145,6 +145,28 @@ public sealed class PrintMapFidelityTests
         entries.Select(entry => entry.Label).Should().Equal("Parcels");
     }
 
+    [UnitTest]
+    [Protocol(TestProtocols.PrintingTools)]
+    public void LegendEntriesForLayer_DistinctFilteredStyleLayers_PreservesEachCategoryEntry()
+    {
+        var styleLayers = StyleTranslator.ParseStyleLayers("""
+            {
+              "version": 8,
+              "sources": {},
+              "layers": [
+                {"id": "residential", "type": "fill", "source": "s", "filter": ["==", ["get", "zone"], "R1"], "paint": {"fill-color": "#ff0000"}},
+                {"id": "commercial", "type": "fill", "source": "s", "filter": ["==", ["get", "zone"], "C1"], "paint": {"fill-color": "#0000ff"}}
+              ]
+            }
+            """);
+
+        var entries = PrintingToolsRequestHandlers.LegendEntriesForLayer(
+            styleLayers, new PrintingToolsRequestHandlers.LegendLayer("Zoning", MetadataV2GeometryType.Polygon), ImmutableHashSet<string>.Empty);
+
+        entries.Select(entry => entry.Label).Should().Equal("residential", "commercial");
+        entries[0].SwatchBytes.Should().NotEqual(entries[1].SwatchBytes);
+    }
+
     private static MetadataV2GraphSnapshot FolderSnapshot() => new(new MetadataV2Graph
     {
         Revision = 1,

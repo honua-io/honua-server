@@ -58,6 +58,10 @@ internal static partial class PrintingToolsRequestHandlers
             {
                 entries.AddRange(ClassLegendEntries(styleLayer, layer, classes.Classes));
             }
+            else if (styleLayer.Filter is not null && !ReferencesWithheldField(styleLayer, withheldFields))
+            {
+                entries.Add(FilteredLayerLegendEntry(styleLayer, layer, classes.Classes));
+            }
             else if (!layerEntryAdded)
             {
                 entries.Add(SingleLegendEntry(styleLayer, layer));
@@ -67,6 +71,19 @@ internal static partial class PrintingToolsRequestHandlers
 
         return entries;
     }
+
+    private static bool ReferencesWithheldField(MapLibreStyleLayer styleLayer, IReadOnlySet<string> withheldFields)
+        => withheldFields.Count > 0
+            && StyleTranslator.CollectReferencedFields([styleLayer]).Any(withheldFields.Contains);
+
+    private static LegendSwatchEntry FilteredLayerLegendEntry(
+        MapLibreStyleLayer styleLayer,
+        LegendLayer layer,
+        IReadOnlyList<LegendClass> classes) => new()
+        {
+            Label = classes.Count > 0 ? classes[0].Label : styleLayer.Id ?? layer.Label,
+            SwatchBytes = SkiaMapRenderer.RenderLegendSwatch(styleLayer, layer.GeometryType)
+        };
 
     private static IEnumerable<LegendSwatchEntry> ClassLegendEntries(
         MapLibreStyleLayer styleLayer,

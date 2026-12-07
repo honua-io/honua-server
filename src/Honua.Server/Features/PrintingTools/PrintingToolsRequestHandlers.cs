@@ -526,11 +526,11 @@ internal static partial class PrintingToolsRequestHandlers
         }
 
         var matches = MetadataV2ServicePaths.Resolve(snapshot.Graph, new MetadataV2ServicePathAlias
-            {
-                Tenant = tenantId,
-                FolderName = layer.ResolvedFolderName,
-                PublicName = layer.ResolvedServiceId
-            });
+        {
+            Tenant = tenantId,
+            FolderName = layer.ResolvedFolderName,
+            PublicName = layer.ResolvedServiceId
+        });
         var forType = matches.Where(service => ServiceProtocols.IsProtocolEnabled(service, layer.ResolvedServiceType ?? string.Empty)).ToArray();
         var candidates = forType.Length > 0 ? forType : matches;
         return candidates.Count switch
