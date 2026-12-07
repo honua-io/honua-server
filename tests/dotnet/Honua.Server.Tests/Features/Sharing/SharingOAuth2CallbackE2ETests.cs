@@ -238,20 +238,35 @@ public sealed class SharingOAuth2CallbackE2ETests : IAsyncLifetime
             new OAuthClientRegistration("Launch Stack integrator", OAuthClientType.Confidential, ["client_credentials"], [], ["features:read"], null, "test"),
             CancellationToken.None);
 
+        // Under TestServer RemoteIpAddress is null, so HTTP reaches IP binding (invalid_request), not unsupported_grant_type.
         using var client = _fixture.CreateClient(allowAutoRedirect: false);
-        using var content = new FormUrlEncodedContent(new[]
+        using var content = new FormUrlEncodedContent(new Dictionary<string, string>
         {
-            new KeyValuePair<string, string>("grant_type", "client_credentials"),
-            new KeyValuePair<string, string>("client_id", registered.Record.ClientId),
-            new KeyValuePair<string, string>("client_secret", registered.Secret!),
-            new KeyValuePair<string, string>("scope", "features:read"),
+            ["grant_type"] = "client_credentials",
+            ["client_id"] = registered.Record.ClientId,
+            ["client_secret"] = registered.Secret!,
+            ["scope"] = "features:read",
         });
 
         using var response = await client.PostAsync("/sharing/rest/oauth2/token", content);
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-        doc.RootElement.GetProperty("access_token").GetString().Should().NotBeNullOrWhiteSpace();
-        doc.RootElement.GetProperty("scope").GetString().Should().Be("features:read");
+        doc.RootElement.GetProperty("error").GetString().Should().Be("invalid_request");
+
+        await using var scope = _fixture.Services.CreateAsyncScope();
+        var tokenService = scope.ServiceProvider.GetRequiredService<PortalOAuthTokenService>();
+        var request = new PortalOAuthTokenRequest
+        {
+            GrantType = "client_credentials",
+            ClientId = registered.Record.ClientId,
+            ClientSecret = registered.Secret,
+            Scope = "features:read",
+            ClientIp = "203.0.113.10",
+        };
+        var issued = await tokenService.ExchangeAsync(request, string.Empty, CancellationToken.None);
+        issued.Succeeded.Should().BeTrue();
+        issued.AccessToken.Should().NotBeNullOrWhiteSpace();
+        issued.Scope.Should().Be("features:read");
     }
 
     [IntegrationTest]
