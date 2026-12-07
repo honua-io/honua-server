@@ -37,13 +37,7 @@ internal static class SceneGenerationServiceCollectionExtensions
         services.Configure<SceneGenerationServerOptions>(
             configuration.GetSection(SceneGenerationServerOptions.SectionName));
 
-        services.TryAddScoped<ISceneFeatureSource>(serviceProvider => new PostgresSceneFeatureSource(
-            serviceProvider.GetRequiredService<IPrimaryDatabaseConnectionProvider>(),
-            serviceProvider.GetRequiredService<ILogger<PostgresSceneFeatureSource>>(),
-            serviceProvider.GetService<IFilterExpressionService>())
-        {
-            SchemaName = serviceProvider.GetService<ISchemaContext>()?.CurrentSchema ?? configuration["Database:Schema"]
-        });
+        services.TryAddScoped<ISceneFeatureSource>(sp => CreateSceneFeatureSource(sp, configuration));
         services.TryAddSingleton<SceneJobCoordinator>();
         if (scene3dTilesEnabled)
         {
@@ -80,6 +74,17 @@ internal static class SceneGenerationServiceCollectionExtensions
 
         return services;
     }
+
+    private static PostgresSceneFeatureSource CreateSceneFeatureSource(
+        IServiceProvider serviceProvider,
+        IConfiguration configuration)
+        => new(
+            serviceProvider.GetRequiredService<IPrimaryDatabaseConnectionProvider>(),
+            serviceProvider.GetRequiredService<ILogger<PostgresSceneFeatureSource>>(),
+            serviceProvider.GetService<IFilterExpressionService>())
+        {
+            SchemaName = serviceProvider.GetService<ISchemaContext>()?.CurrentSchema ?? configuration["Database:Schema"]
+        };
 
     private static bool UsesPostgresProvider(IConfiguration configuration)
     {

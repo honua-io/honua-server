@@ -88,7 +88,7 @@ public sealed class ServerOwnedTableGuardTests : IAsyncLifetime
 
         var refusal = await publish.Should().ThrowAsync<LayerPublishingException>();
         refusal.Which.ErrorKind.Should().Be(LayerPublishingErrorKind.Validation);
-        refusal.Which.Message.Should().Be("Table 'features' cannot be published from reserved schema 'honua'.");
+        refusal.Which.Message.Should().Be("Table 'features' cannot be published: schema 'honua' is reserved for the database system or this server's metadata.");
     }
 
     [IntegrationTest]
@@ -123,7 +123,7 @@ public sealed class ServerOwnedTableGuardTests : IAsyncLifetime
         validation.IsValid.Should().BeFalse();
         validation.Checks.Should().Contain(check =>
             check.Severity == "error" &&
-            check.Message.Contains("reserved schema 'honua'", StringComparison.Ordinal));
+            check.Message.Contains("schema 'honua' is reserved", StringComparison.Ordinal));
     }
 
     [IntegrationTest]
