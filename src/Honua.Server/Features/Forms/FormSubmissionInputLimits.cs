@@ -14,11 +14,69 @@ internal static class FormSubmissionInputLimits
 {
     internal const int MaxIdempotencyKeyLength = 256;
     internal const int MaxClientIdLength = 128;
+    internal const int MaxRepeatIdentifierLength = 128;
+    internal const int MaxSha256Length = 64;
 
     internal static string? FindIdentifierError(FormSubmissionRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
         return PostgresTextValidation.FindSingleLineError("idempotencyKey", request.IdempotencyKey, MaxIdempotencyKeyLength)
-            ?? PostgresTextValidation.FindSingleLineError("clientId", request.ClientId, MaxClientIdLength);
+            ?? PostgresTextValidation.FindSingleLineError("clientId", request.ClientId, MaxClientIdLength)
+            ?? FindRepeatRowIdError(request.RepeatRowIds)
+            ?? FindAttachmentIdentifierError(request.Attachments);
+    }
+
+    private static string? FindRepeatRowIdError(Dictionary<string, string[]>? repeatRowIds)
+    {
+        if (repeatRowIds is null)
+        {
+            return null;
+        }
+
+        foreach (var (sectionId, rowIds) in repeatRowIds)
+        {
+            var error = PostgresTextValidation.FindSingleLineError("repeatRowIds", sectionId, MaxRepeatIdentifierLength)
+                ?? FindRepeatRowIdEntriesError(rowIds);
+            if (error is not null)
+            {
+                return error;
+            }
+        }
+
+        return null;
+    }
+
+    private static string? FindRepeatRowIdEntriesError(string[]? rowIds)
+    {
+        if (rowIds is null)
+        {
+            return null;
+        }
+
+        foreach (var rowId in rowIds)
+        {
+            if (PostgresTextValidation.FindSingleLineError("repeatRowIds", rowId, MaxRepeatIdentifierLength) is { } rowError)
+            {
+                return rowError;
+            }
+        }
+
+        return null;
+    }
+
+    private static string? FindAttachmentIdentifierError(FormSubmissionAttachmentDescriptor[] attachments)
+    {
+        foreach (var attachment in attachments)
+        {
+            var error = PostgresTextValidation.FindSingleLineError("attachments.repeatFieldId", attachment.RepeatFieldId, MaxRepeatIdentifierLength)
+                ?? PostgresTextValidation.FindSingleLineError("attachments.repeatRowId", attachment.RepeatRowId, MaxRepeatIdentifierLength)
+                ?? PostgresTextValidation.FindSingleLineError("attachments.sha256", attachment.Sha256, MaxSha256Length);
+            if (error is not null)
+            {
+                return error;
+            }
+        }
+
+        return null;
     }
 }

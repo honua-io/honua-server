@@ -197,6 +197,11 @@ internal sealed partial class PostgresStorageMappedFeatureReader
                     else
                     {
                         session.Command = CreateReadCommand(connection, sql);
+                        if (query.StatementBudget is { } budget)
+                        {
+                            session.Command.CommandTimeout = TransactionStatementBudget.CommandTimeoutSeconds(budget);
+                        }
+
                         session.Reader = await session.Command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
                     }
 

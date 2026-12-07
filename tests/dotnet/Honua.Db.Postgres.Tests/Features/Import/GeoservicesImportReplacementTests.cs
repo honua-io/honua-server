@@ -279,6 +279,10 @@ public sealed partial class GeoservicesImportReplacementTests(PostgresFixture fi
 
         public List<long> ObjectIdWindowsServed { get; } = [];
 
+        public long[]? SourceObjectIds { get; init; }
+
+        private long[] ObjectIds => SourceObjectIds ?? Enumerable.Range(1, codes.Length).Select(static id => (long)id).ToArray();
+
         protected override Task<HttpResponseMessage> SendAsync(
             HttpRequestMessage request,
             CancellationToken cancellationToken)
@@ -306,7 +310,7 @@ public sealed partial class GeoservicesImportReplacementTests(PostgresFixture fi
             }
             else if (pathAndQuery.Contains("returnIdsOnly=true", StringComparison.Ordinal))
             {
-                var ids = string.Join(",", Enumerable.Range(1, codes.Length));
+                var ids = string.Join(",", ObjectIds);
                 payload = $$"""{ "objectIdFieldName": "OBJECTID", "objectIds": [{{ids}}] }""";
             }
             else if (TryReadObjectIdWindow(pathAndQuery, out var objectId))
@@ -317,7 +321,7 @@ public sealed partial class GeoservicesImportReplacementTests(PostgresFixture fi
             }
             else if (pathAndQuery.Contains("resultOffset=0", StringComparison.Ordinal))
             {
-                payload = FeaturePage(Enumerable.Range(1, codes.Length).Select(static id => (long)id).ToArray());
+                payload = FeaturePage(ObjectIds);
             }
             else if (pathAndQuery.Contains("resultOffset=", StringComparison.Ordinal))
             {
@@ -341,8 +345,8 @@ public sealed partial class GeoservicesImportReplacementTests(PostgresFixture fi
         {
             var features = objectIds.Select(id => $$"""
                 {
-                  "attributes": { "OBJECTID": {{id}}, "code": "{{codes[id - 1]}}" },
-                  "geometry": { "x": -157.{{id}}, "y": 21.{{id}} }
+                  "attributes": { "OBJECTID": {{id}}, "code": "{{codes[Array.IndexOf(ObjectIds, id)]}}" },
+                  "geometry": { "x": -157.{{Array.IndexOf(ObjectIds, id) + 1}}, "y": 21.{{Array.IndexOf(ObjectIds, id) + 1}} }
                 }
                 """);
             return $$"""

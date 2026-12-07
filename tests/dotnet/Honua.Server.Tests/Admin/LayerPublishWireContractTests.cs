@@ -35,6 +35,35 @@ public sealed class LayerPublishWireContractTests
     }
 
     [UnitTest]
+    public void PublishedLayer_InvalidGeometryCheck_IsSerializedAndDocumented()
+    {
+        var layer = new PublishedLayerSummary
+        {
+            StorageLayerId = 741,
+            LayerName = "Parcels",
+            Schema = "public",
+            Table = "parcels",
+            GeometryType = "Polygon",
+            ServiceName = "parcels",
+            InvalidGeometryCheck = new TablePublishValidationCheck
+            {
+                Code = "invalid-geometries",
+                Severity = "warning",
+                Message = "1 row(s) have invalid geometry.",
+                Expected = "0",
+                Actual = "1",
+            },
+        };
+        using var document = JsonDocument.Parse(JsonSerializer.Serialize(layer, LayerPublishingJsonContext.Default.PublishedLayerSummary));
+        using var spec = LoadSpec();
+
+        Assert.Equal("invalid-geometries", document.RootElement.GetProperty("invalidGeometryCheck").GetProperty("code").GetString());
+        var schemas = spec.RootElement.GetProperty("components").GetProperty("schemas");
+        Assert.True(schemas.GetProperty("PublishedLayerSummary").GetProperty("properties").TryGetProperty("invalidGeometryCheck", out _));
+        Assert.True(schemas.GetProperty("LayerTableValidateRequest").GetProperty("properties").TryGetProperty("storageMode", out _));
+    }
+
+    [UnitTest]
     public void ExtentAndFeatureRefresh_SourceGeneratedJson_KeepsTheLayerIdAlias()
     {
         var extent = new LayerExtentRefreshLayerResult { StorageLayerId = 12, LayerName = "Roads" };
@@ -56,6 +85,28 @@ public sealed class LayerPublishWireContractTests
         Assert.Equal(12, extentDocument.RootElement.GetProperty("layerId").GetInt32());
         Assert.Equal(12, featureDocument.RootElement.GetProperty("storageLayerId").GetInt32());
         Assert.Equal(12, featureDocument.RootElement.GetProperty("layerId").GetInt32());
+    }
+
+    [UnitTest]
+    public void PublishedLayer_SourceGeneratedJson_EmitsWgs84Extent()
+    {
+        var layer = new PublishedLayerSummary
+        {
+            StorageLayerId = 742,
+            LayerName = "Parcels",
+            Schema = "public",
+            Table = "parcels",
+            GeometryType = "Polygon",
+            ServiceName = "parcels",
+            Extent = new PublishedLayerExtent { MinX = -74.017, MinY = 40.703, MaxX = -73.943, MaxY = 40.812 },
+        };
+        using var document = JsonDocument.Parse(JsonSerializer.Serialize(layer, LayerPublishingJsonContext.Default.PublishedLayerSummary));
+
+        var extent = document.RootElement.GetProperty("extent");
+        Assert.Equal(-74.017, extent.GetProperty("minX").GetDouble());
+        Assert.Equal(40.703, extent.GetProperty("minY").GetDouble());
+        Assert.Equal(-73.943, extent.GetProperty("maxX").GetDouble());
+        Assert.Equal(40.812, extent.GetProperty("maxY").GetDouble());
     }
 
     [UnitTheory]

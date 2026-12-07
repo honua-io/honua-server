@@ -32,7 +32,15 @@ internal sealed partial class PostgreSqlLayerPublishingService
         int layerId,
         Guid? connectionId,
         CancellationToken cancellationToken = default)
+        => await RefreshMaterializedFeaturesAsync(new SourceLayerRefreshRequest(connectionString, layerId, connectionId), cancellationToken)
+            .ConfigureAwait(false);
+
+    public async Task<MaterializedFeatureRefreshResult?> RefreshMaterializedFeaturesAsync(
+        SourceLayerRefreshRequest request,
+        CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(request);
+        var (connectionString, layerId, connectionId) = request;
         ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
 
         var metadata = await ResolveMaterializeRefreshMetadataByIdAsync(
@@ -58,7 +66,8 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 $"Layer {layerId.ToString(CultureInfo.InvariantCulture)} keeps its features in the managed feature store and has no source table to refresh from.");
         }
 
-        return await RefreshSourceLayerAsync(new(connectionString, [metadata], connectionId), cancellationToken).ConfigureAwait(false);
+        var refresh = await DescribeSourceRefreshAsync(new(connectionString, [metadata], connectionId), cancellationToken).ConfigureAwait(false);
+        return await RefreshSourceLayerAsync(refresh, request.ColumnsToPublish, cancellationToken).ConfigureAwait(false);
     }
 
     public Task<IReadOnlyList<MaterializedFeatureRefreshResult>> RefreshMaterializedFeaturesForSourceTableAsync(
@@ -87,30 +96,84 @@ internal sealed partial class PostgreSqlLayerPublishingService
 
         await ValidateTenantAccessAsync(null, layerMetadata.Select(metadata => metadata.LayerId).ToHashSet(), new LayerStorageScope(connectionId), cancellationToken)
             .ConfigureAwait(false);
-        if (await FollowSourceColumnChangesAsync(new(connectionString, layerMetadata, connectionId), cancellationToken).ConfigureAwait(false))
+        var refresh = await DescribeSourceRefreshAsync(new(connectionString, layerMetadata, connectionId), cancellationToken).ConfigureAwait(false);
+        if (await FollowSourceColumnChangesAsync(refresh, cancellationToken).ConfigureAwait(false))
         {
             layerMetadata = await ResolveMaterializeRefreshMetadataBySourceAsync(connectionString, schema, table, cancellationToken)
                 .ConfigureAwait(false);
         }
 
-        var results = new List<MaterializedFeatureRefreshResult>(layerMetadata.Count);
-        foreach (var metadata in layerMetadata)
+        return await RebuildEachLayerSnapshotAsync(refresh, layerMetadata, cancellationToken).ConfigureAwait(false);
+    }
+
+    // Each Layer commits on its own, so one failure leaves the others refreshed. The failure names those
+    // committed Layers so their caches are dropped; a Layer whose source is gone counts as not refreshed.
+    // Cancellation and access denial stop the loop, still naming the Layers committed before them.
+    private async Task<IReadOnlyList<MaterializedFeatureRefreshResult>> RebuildEachLayerSnapshotAsync(
+        SourceRefresh refresh, IReadOnlyList<MaterializeRefreshMetadata> layers, CancellationToken cancellationToken)
+    {
+        var committed = new List<MaterializedFeatureRefreshResult>(layers.Count);
+        var failures = new List<Exception>();
+        foreach (var metadata in layers)
         {
-            var result = await RebuildLayerSnapshotAsync(connectionString, metadata, connectionId, cancellationToken).ConfigureAwait(false);
-            if (result != null)
+            try
             {
-                results.Add(result);
+                committed.Add(await RebuildLayerSnapshotAsync(refresh, metadata, cancellationToken).ConfigureAwait(false)
+                    ?? throw SourceNoLongerExists(metadata));
+            }
+            catch (SnapshotRefreshIncompleteException partial)
+            {
+                committed.AddRange(partial.Committed);
+                failures.Add(partial.InnerException ?? partial);
+            }
+            catch (Exception exception) when (!StopsSourceRefresh(exception))
+            {
+                failures.Add(exception);
+            }
+            catch (Exception stop) when (committed.Count > 0)
+            {
+                throw SnapshotRefreshIncompleteException.ForFailures(committed, [.. failures, stop]);
             }
         }
 
-        return results;
+        return failures.Count == 0 ? committed : throw SnapshotRefreshIncompleteException.ForFailures(committed, failures);
+    }
+
+    private static bool StopsSourceRefresh(Exception exception)
+        => exception is OperationCanceledException or UnauthorizedAccessException
+            or LayerPublishingException { ErrorKind: LayerPublishingErrorKind.NotFound };
+
+    private static LayerPublishingException SourceNoLongerExists(MaterializeRefreshMetadata metadata)
+        => new(
+            LayerPublishingErrorKind.Validation,
+            $"Layer '{metadata.LayerName}' was not refreshed: its source '{metadata.Schema}.{metadata.Table}' no longer exists.",
+            metadata.LayerId);
+
+    private sealed record CommittedSnapshot(DataExtentTarget Target, MaterializedFeatureRefreshResult Refreshed);
+
+    // The rows are already committed, so a failed extent refresh still reports the Layer as serving them.
+    private async Task<MaterializedFeatureRefreshResult> RefreshCommittedSnapshotExtentsAsync(
+        NpgsqlConnection connection, CommittedSnapshot snapshot, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await RefreshDataExtentsAsync(connection, snapshot.Target, cancellationToken).ConfigureAwait(false);
+            return snapshot.Refreshed;
+        }
+        catch (Exception exception)
+        {
+            throw new SnapshotRefreshIncompleteException(
+                $"Layer '{snapshot.Refreshed.LayerName}' serves its refreshed rows, but its extent was not updated.",
+                [snapshot.Refreshed],
+                exception);
+        }
     }
 
     private async Task<MaterializedFeatureRefreshResult?> RebuildLayerSnapshotAsync(
-        string connectionString,
-        MaterializeRefreshMetadata metadata,
-        Guid? connectionId, CancellationToken cancellationToken)
+        SourceRefresh refresh, MaterializeRefreshMetadata metadata, CancellationToken cancellationToken)
     {
+        var connectionString = refresh.ConnectionString;
+        var connectionId = refresh.ConnectionId;
         await ValidateTenantAccessAsync(null, new HashSet<int> { metadata.LayerId }, new LayerStorageScope(connectionId), cancellationToken).ConfigureAwait(false);
         // Re-introspect the live source table so the rebuilt snapshot picks up any source
         // schema changes and so the projected attributes match what the layer published.
@@ -127,8 +190,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
             return null;
         }
 
-        var sourceColumns = await ReadSourceColumnsAsync(
-            new RefreshedSource(connectionId, [new(metadata.LayerId, metadata.Schema, metadata.Table)]), cancellationToken).ConfigureAwait(false);
+        var sourceColumns = await ReadSourceColumnsAsync(refresh.SourceOf([metadata]), cancellationToken).ConfigureAwait(false);
         var snapshotAttributes = SelectMaterializedAttributes(
             tableInfo,
             metadata.FieldNames
@@ -138,15 +200,16 @@ internal sealed partial class PostgreSqlLayerPublishingService
 
         await using var connection = new NpgsqlConnection(connectionString);
         await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
-        await RequireUniqueSourceKeyAsync(
-                connection,
+        // Keep delete-and-copy atomic, with one source snapshot across the key check and all pages.
+        await using var transaction = await connection.BeginTransactionAsync(
+            System.Data.IsolationLevel.RepeatableRead, cancellationToken).ConfigureAwait(false);
+        await RequireUniqueSourceKeyInTransactionAsync(
+                transaction,
                 new SourceKeyCandidate(metadata.Schema, metadata.Table, metadata.PrimaryKeyColumn),
                 cancellationToken)
             .ConfigureAwait(false);
-        // Keep delete-and-copy atomic, with one source snapshot across all pages.
-        await using var transaction = await connection.BeginTransactionAsync(
-            System.Data.IsolationLevel.RepeatableRead, cancellationToken).ConfigureAwait(false);
 
+        await SkipChangeLogForSnapshotLoadAsync(transaction, cancellationToken).ConfigureAwait(false);
         await DeleteLayerFeaturesAsync(connection, transaction, metadata.LayerId, cancellationToken)
             .ConfigureAwait(false);
 
@@ -165,19 +228,22 @@ internal sealed partial class PostgreSqlLayerPublishingService
 
         await ValidateTenantAccessAsync(null, new HashSet<int> { metadata.LayerId }, new LayerStorageScope(connectionId), cancellationToken).ConfigureAwait(false);
         await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
-        await RefreshDataExtentsAsync(connection, new DataExtentTarget(metadata.LayerId, connectionId), cancellationToken)
-            .ConfigureAwait(false);
-
         Log.LayerSnapshotRefreshed(_logger, metadata.LayerId, materializedCount);
 
-        return new MaterializedFeatureRefreshResult
+        var refreshed = new MaterializedFeatureRefreshResult
         {
             StorageLayerId = metadata.LayerId,
             LayerName = metadata.LayerName,
             Schema = metadata.Schema,
             Table = metadata.Table,
-            MaterializedFeatureCount = materializedCount
+            MaterializedFeatureCount = materializedCount,
+            UnpublishedSourceColumns = [.. FindUnpublishedSourceColumns(
+                    tableInfo, [.. snapshotAttributes.Select(static attribute => attribute.SourceColumn)], metadata.GeometryColumn)
+                .Select(static column => column.Name)],
         };
+        return await RefreshCommittedSnapshotExtentsAsync(
+            connection, new CommittedSnapshot(new DataExtentTarget(metadata.LayerId, connectionId), refreshed), cancellationToken)
+            .ConfigureAwait(false);
     }
 
     private async Task<IReadOnlyDictionary<string, string>> ReadSourceColumnsAsync(

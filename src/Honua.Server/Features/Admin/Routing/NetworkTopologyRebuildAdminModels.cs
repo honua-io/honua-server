@@ -10,6 +10,8 @@ public sealed class NetworkTopologyRebuildSubmissionDto
     public long Generation { get; set; }
 
     public long Attempt { get; set; }
+
+    public string StatusUrl { get; set; } = string.Empty;
 }
 
 public sealed class NetworkTopologyRebuildCheckpointDto

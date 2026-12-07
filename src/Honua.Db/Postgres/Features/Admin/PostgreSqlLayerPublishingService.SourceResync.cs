@@ -9,7 +9,7 @@ namespace Honua.Db.Postgres.Features.Admin;
 
 // A refresh brings a source-backed layer's published fields back in line with its table: a published column the
 // table lacks is removed and a column whose type moved to another family takes its new type, before the widened
-// and added columns are followed.
+// and added columns are followed. Columns the caller names are published first.
 internal sealed partial class PostgreSqlLayerPublishingService
 {
     private sealed record PublishedField(string Name, string SourceColumn, MetadataV2FieldType Type);
@@ -19,31 +19,38 @@ internal sealed partial class PostgreSqlLayerPublishingService
         public int LayerId => Refresh.Layers[0].LayerId;
     }
 
-    private async Task<MaterializedFeatureRefreshResult?> RefreshSourceLayerAsync(SourceRefresh refresh, CancellationToken cancellationToken)
+    private async Task<MaterializedFeatureRefreshResult?> RefreshSourceLayerAsync(
+        SourceRefresh refresh, IReadOnlyList<string> columnsToPublish, CancellationToken cancellationToken)
     {
+        await PublishRequestedSourceColumnsAsync(refresh, columnsToPublish, cancellationToken).ConfigureAwait(false);
         await ResyncPublishedFieldsAsync(refresh, cancellationToken).ConfigureAwait(false);
         await FollowSourceColumnChangesAsync(refresh, cancellationToken).ConfigureAwait(false);
         var layer = refresh.Layers[0];
         var current = await ResolveMaterializeRefreshMetadataByIdAsync(refresh.ConnectionString, layer.LayerId, cancellationToken)
             .ConfigureAwait(false) ?? layer;
-        return await RebuildLayerSnapshotAsync(refresh.ConnectionString, current, refresh.ConnectionId, cancellationToken)
+        return await RebuildLayerSnapshotAsync(refresh, current, cancellationToken)
             .ConfigureAwait(false);
     }
 
     private async Task ResyncPublishedFieldsAsync(SourceRefresh refresh, CancellationToken cancellationToken)
     {
-        var layer = refresh.Layers[0];
-        var table = await ResolveTableInfoAsync(refresh.ConnectionString, layer.Schema, layer.Table, cancellationToken).ConfigureAwait(false)
-            ?? throw new LayerPublishingException(
-                LayerPublishingErrorKind.Validation,
-                $"Layer '{layer.LayerName}' cannot be refreshed: its source table '{layer.Schema}.{layer.Table}' no longer exists "
-                    + "or has no geometry column. Restore the table or delete the layer.");
+        var table = await RequireSourceTableAsync(refresh, cancellationToken).ConfigureAwait(false);
         await using var connection = new NpgsqlConnection(refresh.ConnectionString);
         await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
         var published = await ReadPublishedFieldsAsync(transaction, refresh, cancellationToken).ConfigureAwait(false);
         var drift = DiffPublishedFields(refresh, published, table);
         await ApplyPublishedFieldDriftAsync(transaction, drift, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<TableInfo> RequireSourceTableAsync(SourceRefresh refresh, CancellationToken cancellationToken)
+    {
+        var layer = refresh.Layers[0];
+        return await ResolveTableInfoAsync(refresh.ConnectionString, layer.Schema, layer.Table, cancellationToken).ConfigureAwait(false)
+            ?? throw new LayerPublishingException(
+                LayerPublishingErrorKind.Validation,
+                $"Layer '{layer.LayerName}' cannot be refreshed: its source table '{layer.Schema}.{layer.Table}' no longer exists "
+                    + "or has no geometry column. Restore the table or delete the layer.");
     }
 
     private async Task<List<PublishedField>> ReadPublishedFieldsAsync(

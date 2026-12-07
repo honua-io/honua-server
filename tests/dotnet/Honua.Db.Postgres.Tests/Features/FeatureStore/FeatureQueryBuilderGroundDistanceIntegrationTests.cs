@@ -57,6 +57,48 @@ public sealed class FeatureQueryBuilderGroundDistanceIntegrationTests(PostgresFi
         }
     }
 
+    [Fact]
+    public async Task Buffer_WebMercatorLayer_UsesGroundRadius()
+    {
+        var schema = await fixture.CreateIsolatedSchemaAsync("GroundBuffer3857");
+        try
+        {
+            await fixture.ExecuteAsync($"""
+                CREATE TABLE {schema}.features (
+                    objectid bigint PRIMARY KEY, layer_id integer, geometry geometry, attributes jsonb);
+                INSERT INTO {schema}.features (objectid, layer_id, geometry, attributes)
+                VALUES (1, 1, ST_Transform(ST_SetSRID(ST_MakePoint(-122, 45), 4326), 3857), '{EmptyJson}');
+                """);
+            var built = CreateBuilder(schema).BuildBufferAggregateQuery(
+                1,
+                new FeatureQuery { SpatialReferenceSrid = 3857 },
+                new BufferAggregateQuery
+                {
+                    Distance = 500d,
+                    Unit = DistanceUnit.Feet,
+                    Dissolve = false,
+                    MaxInputFeatures = 10
+                });
+            var radiusSql = $"""
+                SELECT ST_Distance(ST_Transform(p.geometry, 4326)::geography, ST_SetSRID((dp).geom, 4326)::geography)
+                FROM ({built.Sql}) b
+                JOIN {schema}.features p ON p.objectid = b."objectId",
+                LATERAL ST_DumpPoints(ST_GeomFromGeoJSON(b."bufferGeometry")) AS dp
+                """;
+
+            var radii = await ReadDoublesAsync(radiusSql, built.WhereParameters);
+            output.WriteLine($"3857 buffer radii at 500 ft: {radii.Min():F2}..{radii.Max():F2} m");
+
+            radii.Should().NotBeEmpty();
+            radii.Should().OnlyContain(radius => Math.Abs(radius - 152.4) <= 1.524,
+                "500 ft is 152.4 ground metres, not 152.4 Mercator units (about 108 m at 45N)");
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schema);
+        }
+    }
+
     [Theory]
     [InlineData(1500d, 1)]
     [InlineData(500d, 2)]

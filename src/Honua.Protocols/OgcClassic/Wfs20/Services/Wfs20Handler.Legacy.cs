@@ -18,6 +18,7 @@ using Honua.Core.Queries.Filters;
 using Honua.Core.Queries.Filters.Fes20;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Helpers;
+using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Services;
 using Honua.Protocols.Ogc.Common;
 using Honua.Protocols.Ogc.Classic.Wfs20.Models;
@@ -234,8 +235,20 @@ internal sealed partial class Wfs20Handler
             // Intentional catch-all: outermost legacy (WFS 1.0/1.1) GetFeature request
             // boundary. Already logged (with exception) and mapped to a ServiceException.
             Wfs20Log.DatabaseQueryFailed(_logger, ex, Wfs20Utilities.Operations.GetFeature, ex.Message);
-            return CreateLegacyWfsException(version, "NoApplicableCode", "Failed to process GetFeature request.", statusCode: StatusCodes.Status500InternalServerError);
+            return CreateLegacyWfsFailure(version, ex, "Failed to process GetFeature request.");
         }
+    }
+
+    // A layer source refusal keeps its mapped status and message; any other failure is a generic 500.
+    internal static IResult CreateLegacyWfsFailure(string version, Exception exception, string internalErrorDetail)
+    {
+        if (!ExceptionMapper.IsLayerSourceRefusal(exception))
+        {
+            return CreateLegacyWfsException(version, "NoApplicableCode", internalErrorDetail, statusCode: StatusCodes.Status500InternalServerError);
+        }
+
+        var mapped = ExceptionMapper.Map(exception);
+        return CreateLegacyWfsException(version, "NoApplicableCode", mapped.Detail, statusCode: mapped.StatusCode);
     }
 
     internal static IResult CreateLegacyWfsException(

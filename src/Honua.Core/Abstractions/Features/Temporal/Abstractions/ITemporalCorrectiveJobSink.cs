@@ -7,9 +7,20 @@ public interface ITemporalCorrectiveJobSink
 {
     // The work delegate must never delete change-log history.
     Task<(string JobId, string Status)> SubmitAsync(
-        string operationName,
-        string serviceId,
-        int layerId,
-        Func<CancellationToken, Task> work,
+        TemporalCorrectiveJob job,
         CancellationToken cancellationToken = default);
+}
+
+public sealed record TemporalCorrectiveJob
+{
+    public required string OperationName { get; init; }
+
+    public required string ServiceId { get; init; }
+
+    public required int LayerId { get; init; }
+
+    public required Func<CancellationToken, Task> Work { get; init; }
+
+    // The tenant that submitted the job; status reads are limited to that tenant.
+    public string? TenantId { get; init; }
 }

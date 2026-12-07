@@ -53,6 +53,7 @@ public sealed class PreflightRefusalExitTests
             "Host=127.0.0.1;Port=5432;Database=honua;Username=honua;Password==" + SecretPart + ";SSL Mode=Require";
         start.Environment["DataSource__Provider"] = "postgis";
         start.Environment["HONUA_ADMIN_PASSWORD"] = "Preflight-Refusal-1a";
+        RefusedBootRun.UseLastingLocalStorage(start);
 
         RefusedBootRun.ConfigureManagedKeys(start);
         var run = await RefusedBootRun.RunAsync(start, TimeSpan.FromMinutes(4));

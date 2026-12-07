@@ -24,6 +24,8 @@ public sealed record ImportResult
 
     public int FeatureCount { get; init; }
 
+    public int FailedFeatureCount { get; init; }
+
     public required string TableName { get; init; }
 
     // Callers must use the physical staging name rather than reconstructing the provider prefix.
@@ -69,6 +71,8 @@ public sealed record ImportResult
     public string? ReportUrl { get; init; }
 
     public ImportTargetChange? TargetChange { get; init; }
+
+    public string? KeyField { get; init; }
 
     public static ImportResult CreateSuccess(
         string tableName,
@@ -138,8 +142,6 @@ public static class ImportValidationErrorCodes
 
     public const string GeometryTooLarge = "import.geometry_too_large";
 
-    public const string ReservedAttributeName = "import.reserved_attribute_name";
-
     public const string InvalidGeoJson = "import.geojson_invalid";
 
     public const string SourceSridRequired = "import.source_srid_required";
@@ -178,6 +180,7 @@ public sealed record ImportValidationIssue
 
     public required string Message { get; init; }
 
+    // Zero-based position in file order; a person sees FeatureIndex + 1.
     public int? FeatureIndex { get; init; }
 
     public string? Field { get; init; }

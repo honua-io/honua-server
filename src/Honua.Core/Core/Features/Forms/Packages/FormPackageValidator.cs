@@ -90,7 +90,8 @@ public sealed partial class FormPackageValidator
                 SubmittedAt = request.SubmittedAt,
                 Values = new Dictionary<string, JsonElement>(request.Values, StringComparer.Ordinal),
                 Geometry = request.Geometry,
-                Attachments = request.Attachments
+                Attachments = request.Attachments,
+                RepeatRowIds = request.RepeatRowIds
             }
             : request;
         return ValidateAndNormalizeSubmissionAsync(packageVersion, validationRequest, cancellationToken);
@@ -114,6 +115,8 @@ public sealed partial class FormPackageValidator
         {
             return CreateResult(issues);
         }
+
+        ValidateSubmittedRepeatRowIds(package, request, issues);
 
         if (FormXlsFormExpressions.IsEnabled(package) &&
             !OperationEquals(request.Operation, FormSubmissionOperations.Delete) && issues.Count == 0)

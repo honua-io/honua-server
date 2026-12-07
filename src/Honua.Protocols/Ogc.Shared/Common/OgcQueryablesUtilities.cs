@@ -77,9 +77,7 @@ internal static class OgcQueryablesUtilities
         }
 
         var min = startExtent?.Start;
-        DateTimeOffset? max = string.IsNullOrWhiteSpace(endName)
-            ? startExtent?.End
-            : endExtent?.End ?? endExtent?.Start ?? startExtent?.End;
+        var max = TemporalExtentResult.LatestOf(startExtent, endExtent);
 
         return new TemporalExtent
         {

@@ -42,6 +42,11 @@ internal sealed partial class FeatureQueryBuilder
                     geometrySelect, query.OutputSrid.Value, query.OutputDatumTransformation, query.SpatialReferenceSrid);
             }
 
+            if (encoderFunction == GeobufGeometrySql.Encoder)
+            {
+                geometrySelect = GeobufGeometrySql.KeepRowsWithoutGeometry(geometrySelect, resource);
+            }
+
             sql.Append("SELECT ");
             sql.Append(encoderFunction);
             sql.Append("(q");

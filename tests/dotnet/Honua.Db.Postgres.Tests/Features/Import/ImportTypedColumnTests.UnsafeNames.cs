@@ -11,7 +11,7 @@ public sealed partial class ImportTypedColumnTests
 {
     [IntegrationTest]
     [Operation(Operations.Import)]
-    public async Task ImportFileAsync_NonAsciiPropertyKeys_WarnsPerKeyAndKeepsValues()
+    public async Task ImportFileAsync_NonAsciiPropertyKeys_PublishedUnderDerivedNamesWithAWarningEach()
     {
         const string json = """
             {"type":"FeatureCollection","features":[
@@ -22,23 +22,48 @@ public sealed partial class ImportTypedColumnTests
             """;
         var imported = await ImportAsync("unicode_keys", "unicode.geojson", Encoding.UTF8.GetBytes(json));
 
-        imported.Result.TypedColumns.Select(column => column.Name).Should().BeEquivalentTo("sid", "name");
-        foreach (var key in new[] { "ʻāina", "名前", "länge_straße" })
+        imported.Result.TypedColumns.Select(column => column.Name).Should().BeEquivalentTo("sid", "name", "__ina", "__", "l_nge_stra_e");
+        foreach (var (key, published) in new[] { ("ʻāina", "__ina"), ("名前", "__"), ("länge_straße", "l_nge_stra_e") })
         {
             imported.Result.Warnings.Should().ContainSingle(warning =>
-                warning.Contains($"'{key}'", StringComparison.Ordinal)
-                && warning.Contains("hidden in published features", StringComparison.Ordinal));
+                warning.Contains($"'{key}' was published as '{published}'", StringComparison.Ordinal));
         }
 
         await using var connection = await fixture.DataSource.OpenConnectionAsync();
         await using var command = connection.CreateCommand();
         command.CommandText = $"""
-            SELECT properties->>'名前' FROM "{imported.Schema}"."{imported.Table}" ORDER BY id
+            SELECT "__" FROM "{imported.Schema}"."{imported.Table}" ORDER BY id
             """;
         await using var reader = await command.ExecuteReaderAsync();
         (await reader.ReadAsync()).Should().BeTrue();
         reader.GetString(0).Should().Be("名-A1");
         (await reader.ReadAsync()).Should().BeTrue();
         reader.GetString(0).Should().Be("名-A2");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Import)]
+    public async Task ImportFileAsync_CsvHeadersWithSpacesHyphensAndLeadingDigits_PublishEveryColumn()
+    {
+        var imported = await ImportAsync("csv_odd_headers", "odd.csv",
+            Encoding.UTF8.GetBytes("Site Address,Zip-Code,2020_POP,lon,lat\n1 Main St,96813,350000,-157.8,21.3\n"));
+
+        imported.Result.TypedColumns.Select(column => column.Name).Should().Contain(["site_address", "zip_code", "_2020_pop"]);
+        await using var connection = await fixture.DataSource.OpenConnectionAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = $"""SELECT site_address || '|' || zip_code::text || '|' || _2020_pop::text FROM "{imported.Schema}"."{imported.Table}" """;
+        (await command.ExecuteScalarAsync()).Should().Be("1 Main St|96813|350000");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Import)]
+    public async Task ImportFileAsync_TwoHundredColumns_PublishesEveryColumn()
+    {
+        var headers = string.Join(",", Enumerable.Range(0, 200).Select(index => $"field_{index}"));
+        var values = string.Join(",", Enumerable.Repeat("1", 200));
+
+        var imported = await ImportAsync("csv_wide", "wide.csv", Encoding.UTF8.GetBytes($"{headers},lon,lat\n{values},-157,21"));
+
+        imported.Result.TypedColumns.Should().HaveCount(200);
     }
 }

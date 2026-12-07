@@ -45,10 +45,10 @@ public sealed class WfsCredentialCacheTests
             accessPolicy: new AccessPolicy { AllowAnonymous = false, AllowedRoles = ["query"] });
         using var anonymous = fixture.CreateClient();
         using var invalid = fixture.CreateClient(client => client.DefaultRequestHeaders.Add("X-API-Key", "invalid"));
-        using var adminWithoutQueryRole = fixture.CreateClient(client =>
-            client.DefaultRequestHeaders.Add("X-API-Key", WebAppFixture.SharedAdminPassword));
-        using var authorized = await CreateQueryClientAsync(fixture);
-        foreach (var client in new[] { anonymous, invalid, adminWithoutQueryRole, authorized })
+        using var outsider = await CreateSignedInClientAsync(fixture, "map-viewer");
+        using var administrator = fixture.CreateAdminClient();
+        using var authorized = await CreateSignedInClientAsync(fixture, "query");
+        foreach (var client in new[] { anonymous, invalid, outsider, administrator, authorized })
         {
             foreach (var operation in new[] { "GetCapabilities", "DescribeFeatureType", "GetFeature" })
             {
@@ -65,7 +65,7 @@ public sealed class WfsCredentialCacheTests
                         .Where(element => element.Name.LocalName == "FeatureType")
                         .Select(element => element.Elements().Single(child => child.Name.LocalName == "Name").Value);
                     names.Should().Contain($"honua:{WriteType}");
-                    if (client == authorized)
+                    if (client == authorized || client == administrator)
                     {
                         names.Should().Contain($"honua:{ReadProtectedType}");
                     }
@@ -98,9 +98,9 @@ public sealed class WfsCredentialCacheTests
             accessPolicy: new AccessPolicy { AllowAnonymous = false, AllowedRoles = ["query"] });
         using var anonymous = fixture.CreateClient();
         using var invalid = fixture.CreateClient(client => client.DefaultRequestHeaders.Add("X-API-Key", "invalid"));
-        using var adminWithoutQueryRole = fixture.CreateClient(client =>
-            client.DefaultRequestHeaders.Add("X-API-Key", WebAppFixture.SharedAdminPassword));
-        using var authorized = await CreateQueryClientAsync(fixture);
+        using var outsider = await CreateSignedInClientAsync(fixture, "map-viewer");
+        using var administrator = fixture.CreateAdminClient();
+        using var authorized = await CreateSignedInClientAsync(fixture, "query");
 
         string FeatureUrl(string type) =>
             $"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION={version}&TYPENAME={type}";
@@ -130,30 +130,33 @@ public sealed class WfsCredentialCacheTests
                 .Should().Be(4);
         }
 
-        using var excludedRead = await adminWithoutQueryRole.GetAsync(FeatureUrl(ReadProtectedType));
+        using var excludedRead = await outsider.GetAsync(FeatureUrl(ReadProtectedType));
         var excludedBody = await excludedRead.Content.ReadAsStringAsync();
         excludedRead.StatusCode.Should().Be(HttpStatusCode.BadRequest, excludedBody);
         excludedBody.Should().Contain("InvalidParameterValue").And.NotContain("Test Feature");
         XDocument.Parse(excludedBody).Descendants()
             .Where(element => element.Name.LocalName is "member" or "featureMember" or "Point")
-            .Should().BeEmpty("an admin key outside the query role must not expose protected features");
+            .Should().BeEmpty("a signed-in caller outside the query role must not see protected features");
 
-        using var protectedRead = await authorized.GetAsync(FeatureUrl(ReadProtectedType));
-        var protectedBody = await protectedRead.Content.ReadAsStringAsync();
-        protectedRead.StatusCode.Should().Be(HttpStatusCode.OK, protectedBody);
-        XDocument.Parse(protectedBody).Descendants()
-            .Count(element => element.Name.LocalName is "member" or "featureMember")
-            .Should().Be(5);
+        foreach (var reader in new[] { authorized, administrator })
+        {
+            using var protectedRead = await reader.GetAsync(FeatureUrl(ReadProtectedType));
+            var protectedBody = await protectedRead.Content.ReadAsStringAsync();
+            protectedRead.StatusCode.Should().Be(HttpStatusCode.OK, protectedBody);
+            XDocument.Parse(protectedBody).Descendants()
+                .Count(element => element.Name.LocalName is "member" or "featureMember")
+                .Should().Be(5);
+        }
     }
 
-    private static async Task<HttpClient> CreateQueryClientAsync(WebAppFixture fixture)
+    private static async Task<HttpClient> CreateSignedInClientAsync(WebAppFixture fixture, string role)
     {
         var token = await fixture.GetService<IPortalTokenIssuer>().IssueAsync(
             new PortalTokenIssueRequest(
-                "wfs-query-reader",
-                "wfs-query-reader",
+                $"wfs-{role}",
+                $"wfs-{role}",
                 TenantId: null,
-                Roles: ["query"],
+                Roles: [role],
                 PortalTokenClientType.Referer,
                 Referer,
                 DateTimeOffset.UtcNow.AddMinutes(30)),

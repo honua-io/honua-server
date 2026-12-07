@@ -176,6 +176,31 @@ public sealed class ServicePublishMetadataPinTests
         parsed.ExpectedMetadataEtag.Should().Be("\"etag-7\"");
     }
 
+    [UnitTest]
+    public async Task ValidateAsync_WithPublicName_ForwardsPublicNameOverride()
+    {
+        _publishing.ValidateTableForPublishAsync(
+                Arg.Any<string>(), Arg.Any<TablePublishValidationRequest>(), Arg.Any<CancellationToken>())
+            .Returns(new TablePublishValidationResult
+            {
+                IsValid = true,
+                Status = "valid",
+                Schema = "public",
+                Table = "parcels",
+                ServiceName = "Kona Parcels",
+            });
+
+        var request = Request(("publicName", "Kona_Parcels")) with { ServiceName = "Kona Parcels" };
+        var validation = await _executor.ValidateAsync(request, CancellationToken.None);
+
+        validation.IsValid.Should().BeTrue();
+        await _publishing.Received(1).ValidateTableForPublishAsync(
+            Arg.Any<string>(),
+            Arg.Is<TablePublishValidationRequest>(candidate =>
+                candidate.ServiceName == "Kona Parcels" && candidate.PublicName == "Kona_Parcels"),
+            Arg.Any<CancellationToken>());
+    }
+
     private static OperationRequest Request(params (string Key, string Value)[] extra)
     {
         var parameters = new Dictionary<string, string?>(StringComparer.Ordinal)

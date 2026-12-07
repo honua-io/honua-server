@@ -24,7 +24,18 @@ public interface IFileImportService
 
     Task<FilePreview> PreviewFileAsync(Stream fileStream, string fileName, CancellationToken cancellationToken = default);
 
+    // Samples the chosen layer of a GeoPackage or File Geodatabase, or CSV with the named columns.
+    Task<FilePreview> PreviewFileAsync(FilePreviewRequest request, CancellationToken cancellationToken = default)
+        => PreviewFileAsync(request.FileStream, request.FileName, cancellationToken);
+
     ImportLimits Limits { get; }
+}
+
+public sealed record FilePreviewRequest(Stream FileStream, string FileName)
+{
+    public string? SourceLayer { get; init; }
+
+    public CsvImportOptions? CsvOptions { get; init; }
 }
 
 

@@ -157,6 +157,9 @@ public sealed class ValidateTablePublishRequest
     [StringLength(64)]
     public string? ServiceName { get; init; }
 
+    [StringLength(64)]
+    public string? PublicName { get; init; }
+
     [Range(0, int.MaxValue)]
     public int? TargetSrid { get; init; }
 
@@ -171,6 +174,10 @@ public sealed class ValidateTablePublishRequest
 
     // Previews the field types a publish with ExactTypes would use.
     public bool ExactTypes { get; init; }
+
+    // The storage the layer will be published with; the checks describe the outcome for that storage.
+    [StringLength(16)]
+    public string? StorageMode { get; init; }
 
     public IReadOnlyList<string> Fields { get; init; } = Array.Empty<string>();
 }

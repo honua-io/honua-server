@@ -105,6 +105,9 @@ public sealed class FieldSubmissionRecord
 
     [JsonPropertyName("review")]
     public FieldReviewState Review { get; init; } = new();
+
+    [JsonPropertyName("repeatRowIds")]
+    public Dictionary<string, string[]>? RepeatRowIds { get; init; }
 }
 
 public sealed class FieldReviewState
@@ -233,8 +236,20 @@ public sealed class FieldSubmissionAttachmentInfo
     [JsonPropertyName("attachmentId")]
     public long? AttachmentId { get; init; }
 
+    [JsonPropertyName("clientAttachmentId")]
+    public string? ClientAttachmentId { get; init; }
+
     [JsonPropertyName("fieldId")]
     public string? FieldId { get; init; }
+
+    [JsonPropertyName("repeatFieldId")]
+    public string? RepeatFieldId { get; init; }
+
+    [JsonPropertyName("repeatRowId")]
+    public string? RepeatRowId { get; init; }
+
+    [JsonPropertyName("sha256")]
+    public string? Sha256 { get; init; }
 
     [JsonPropertyName("filename")]
     public string? Filename { get; init; }

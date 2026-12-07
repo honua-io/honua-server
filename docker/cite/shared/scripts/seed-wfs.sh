@@ -21,7 +21,7 @@ for migration in /migrations/*.sql; do
   name="${migration##*/}"
   # The production runner omits configured-schema adoption migrations for default honua.
   case "$name" in
-    109_AdoptConfiguredGuardedSchema.sql|227_AdoptConfiguredRegistrySchema.sql|231_AdoptConfiguredFeatureStoreSchema.sql)
+    109_AdoptConfiguredGuardedSchema.sql|227_AdoptConfiguredRegistrySchema.sql|231_AdoptConfiguredFeatureStoreSchema.sql|242_AdoptConfiguredFeatureStoreMetadataSnapshots.sql)
       continue
       ;;
   esac

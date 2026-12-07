@@ -211,11 +211,43 @@ internal static class GeodesicGeometryOperations
         bufferedGeo.Apply(new CoordinateTransformFilter((x, y) =>
         {
             var lat = Math.Clamp(originLat + y / metersPerDegLat, -90.0, 90.0);
-            var lon = NormalizeLongitudeDegrees(originLon + x / metersPerDegLon);
-            return (lon, lat);
+            return (originLon + x / metersPerDegLon, lat);
         }));
-        bufferedGeo.SRID = geometry.SRID;
-        return bufferedGeo;
+        var wrapped = SplitAtAntimeridian(bufferedGeo);
+        wrapped.SRID = geometry.SRID;
+        return wrapped;
+    }
+
+    // Longitudes stay continuous through the inverse projection; the ring is then cut at every
+    // multiple of 180 degrees east or west and each piece is shifted back into -180..180, so a buffer
+    // that crosses the antimeridian becomes a MultiPolygon instead of a ring spanning the globe.
+    private static Geometry SplitAtAntimeridian(Geometry continuous)
+    {
+        var envelope = continuous.EnvelopeInternal;
+        if (envelope.IsNull || (envelope.MinX >= -180.0 && envelope.MaxX <= 180.0))
+        {
+            return continuous;
+        }
+
+        var factory = continuous.Factory;
+        var firstWorld = (int)Math.Floor((envelope.MinX + 180.0) / 360.0);
+        var lastWorld = (int)Math.Floor((envelope.MaxX + 180.0) / 360.0);
+        var pieces = new List<Geometry>();
+        for (var world = firstWorld; world <= lastWorld; world++)
+        {
+            var offset = world * 360.0;
+            var window = factory.ToGeometry(new Envelope(offset - 180.0, offset + 180.0, -90.0, 90.0));
+            var piece = continuous.Intersection(window);
+            if (piece.IsEmpty)
+            {
+                continue;
+            }
+
+            piece.Apply(new CoordinateTransformFilter((lon, lat) => (lon - offset, lat)));
+            pieces.Add(piece);
+        }
+
+        return pieces.Count == 1 ? pieces[0] : factory.BuildGeometry(pieces).Union();
     }
 
     internal static bool TryNormalizeLinearUnit(string? unit, out string normalized, out double metersPerUnit)
@@ -407,9 +439,6 @@ internal static class GeodesicGeometryOperations
 
     private static double WrapLongitudeDeltaDegrees(double delta)
         => double.IsFinite(delta) ? Math.IEEERemainder(delta, 360.0) : delta;
-
-    private static double NormalizeLongitudeDegrees(double lon)
-        => double.IsFinite(lon) ? Math.IEEERemainder(lon, 360.0) : lon;
 
     private sealed class CoordinateTransformFilter(Func<double, double, (double X, double Y)> transform)
         : ICoordinateSequenceFilter

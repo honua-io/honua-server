@@ -164,17 +164,31 @@ internal static class ImportedDatasetSpatialMetadata
         int storageSrid, double? coordinateEpoch, CancellationToken cancellationToken)
     {
         await using var command = new NpgsqlCommand($"""
-            INSERT INTO {RegistryTable(metadataSchema)}
+            INSERT INTO {RegistryTable(metadataSchema)} AS registry
                 (schema_name, table_name, geometry_column, relation_oid, geometry_attnum, storage_srid, coordinate_epoch)
             VALUES (@schema, @table, @geometry, @relation_oid, @attnum, @srid, @epoch)
             ON CONFLICT (schema_name, table_name, geometry_column) DO UPDATE SET
                 relation_oid = EXCLUDED.relation_oid, geometry_attnum = EXCLUDED.geometry_attnum,
-                storage_srid = EXCLUDED.storage_srid, coordinate_epoch = EXCLUDED.coordinate_epoch, updated_at = now()
+                storage_srid = EXCLUDED.storage_srid, coordinate_epoch = EXCLUDED.coordinate_epoch, updated_at = now(),
+                key_field = CASE WHEN registry.relation_oid = EXCLUDED.relation_oid THEN registry.key_field END,
+                key_type = CASE WHEN registry.relation_oid = EXCLUDED.relation_oid THEN registry.key_type END
             """, connection, transaction);
         AddTarget(command, schema, table, geometryColumn);
         AddIdentity(command, identity);
         command.Parameters.AddWithValue("srid", storageSrid);
         command.Parameters.AddWithValue("epoch", NpgsqlDbType.Double, (object?)coordinateEpoch ?? DBNull.Value);
+        await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    internal static async Task DeleteAsync(
+        NpgsqlTransaction transaction, (string MetadataSchema, string Schema, string Table) target,
+        CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand(
+            $"DELETE FROM {RegistryTable(target.MetadataSchema)} WHERE schema_name = @schema AND table_name = @table",
+            transaction.Connection, transaction);
+        command.Parameters.AddWithValue("schema", target.Schema);
+        command.Parameters.AddWithValue("table", target.Table);
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
@@ -196,7 +210,7 @@ internal static class ImportedDatasetSpatialMetadata
 
     private static string TargetLockKey(string schema, string table) => $"honua.file-import.replace:{schema}.{table}";
 
-    private static string RegistryTable(string metadataSchema) =>
+    internal static string RegistryTable(string metadataSchema) =>
         SchemaSearchPath.QualifyTable("imported_dataset_spatial_metadata", metadataSchema);
 
     private static void AddTarget(NpgsqlCommand command, string schema, string table, string geometryColumn)

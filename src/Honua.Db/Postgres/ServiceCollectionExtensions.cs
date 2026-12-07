@@ -202,7 +202,9 @@ internal static partial class ServiceCollectionExtensions
             Features.Geoprocessing.PostgresFeatureLayerCopyService>();
         services.TryAddSingleton<Honua.Core.Features.Geoprocessing.Abstractions.IHonuaLayerSink>(
             serviceProvider => new Features.Geoprocessing.PostgresHonuaLayerSink(
-                serviceProvider.GetRequiredService<NpgsqlDataSource>()));
+                serviceProvider.GetRequiredService<NpgsqlDataSource>(),
+                serviceProvider.GetRequiredService<IServiceScopeFactory>(),
+                serviceProvider.GetRequiredService<PostgresSchemaConfiguration>()));
 
         services.TryAddScoped(serviceProvider => new PostgresWorkspaceStore(
             serviceProvider.GetRequiredService<IAdoNetDatabaseConnectionProvider>(), defaultSchema,
@@ -439,6 +441,10 @@ internal static partial class ServiceCollectionExtensions
             new Features.Studio.PostgresSharedStyleConsumerIndex(
                 serviceProvider.GetRequiredService<IAdoNetDatabaseConnectionProvider>(),
                 configuration["Database:Schema"]));
+        services.AddScoped<Honua.Core.Features.Studio.Abstractions.IStudioSourceReferenceIndex>(serviceProvider =>
+            new Features.Studio.PostgresStudioSourceReferenceIndex(
+                serviceProvider.GetRequiredService<IAdoNetDatabaseConnectionProvider>(),
+                configuration["Database:Schema"]));
         // Durable Studio map collaboration store. Overrides the in-memory
         // default registered by AddStudioMapCollaboration when Postgres is active.
         services.AddScoped<Honua.Core.Features.Console.Collaboration.Abstractions.IStudioMapCollaborationStore>(serviceProvider =>
@@ -574,6 +580,9 @@ internal static partial class ServiceCollectionExtensions
             .Validate(
                 static options => LayerPublishingOptions.IsValidAsyncPublishRowThreshold(options.AsyncPublishRowThreshold),
                 $"{LayerPublishingOptions.SectionName}:AsyncPublishRowThreshold must be zero or greater.")
+            .Validate(
+                static options => options.HasValidAsyncMaterializationTimeoutCeiling(),
+                $"{LayerPublishingOptions.SectionName}:AsyncMaterializationTimeoutCeilingSeconds must be at least MaterializationTimeoutSeconds and at most {LayerPublishingOptions.MaximumAsyncMaterializationTimeoutCeilingSeconds}.")
             .Validate(
                 static options => LayerPublishingOptions.IsValidMaterializationBatchSize(options.MaterializationBatchSize),
                 $"{LayerPublishingOptions.SectionName}:MaterializationBatchSize must be at least 1.")

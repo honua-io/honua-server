@@ -60,7 +60,7 @@ public sealed partial class BoundedGeometryReaderGuardTests
         "src/Honua.Protocols/OgcClassic/Wfs20/Services/Wfs20Handler.Legacy.cs",
         "src/Honua.Server/Features/Admin/AlertAdminEndpoints.cs",
         "src/Honua.Server/Features/Admin/AlertZoneGeometryParser.cs",
-        "src/Honua.Server/Features/Admin/Exports/ExportFeatureCapture.cs",
+        "src/Honua.Server/Features/Admin/Exports/ExportCaptureTally.cs",
         "src/Honua.Server/Features/Alerts/DefaultAlertEvaluator.cs",
         "src/Honua.Server/Features/Protocols/Elevation/ElevationEndpoints.cs",
         "src/Honua.Server/Features/Protocols/Grpc/GrpcConversionHelpers.cs",

@@ -3,9 +3,11 @@
 
 using System.Collections.Immutable;
 using System.Reflection;
+using Honua.Core.Features.FileImport.Services;
 using Honua.Db.Postgres.Features.FileImport;
 using Honua.Io.Export;
 using Honua.Io.Export.Writers;
+using Honua.TestKit.Attributes;
 using Microsoft.Data.Sqlite;
 using NetTopologySuite.Features;
 using NetTopologySuite.IO;
@@ -70,7 +72,7 @@ public sealed class GeoPackageAttributeRoundtripTests
             [timestamp ? (object)instant : DateOnly.FromDateTime(instant.UtcDateTime)], epoch);
     }
 
-    [Theory]
+    [UnitTheory]
     [InlineData(false, "not-a-date")]
     [InlineData(false, "2026-02-30")]
     [InlineData(true, "not-a-timestamp")]
@@ -78,7 +80,7 @@ public sealed class GeoPackageAttributeRoundtripTests
     [InlineData(true, "12:00:00")]
     [InlineData(true, "September 4, 2026")]
     [InlineData(true, "2026-13-01T00:00:00Z")]
-    public async Task Import_MalformedTemporalCell_ReportsInvalidData(bool timestamp, string value)
+    public async Task Import_MalformedTemporalCell_FailsOnlyItsRow(bool timestamp, string value)
     {
         var path = Path.Join(Path.GetTempPath(), $"honua-invalid-temporal-{Guid.NewGuid():N}.gpkg");
         try
@@ -98,7 +100,8 @@ public sealed class GeoPackageAttributeRoundtripTests
                 await update.ExecuteNonQueryAsync();
             }
 
-            await Assert.ThrowsAsync<InvalidDataException>(() => ReadAsync(path));
+            var unreadable = Assert.IsType<UnreadableSourceFeature>(Assert.Single(await ReadAsync(path)));
+            Assert.Contains($"column 'value' holds '{value}'", unreadable.Reason, StringComparison.Ordinal);
         }
         finally
         {
@@ -181,8 +184,8 @@ public sealed class GeoPackageAttributeRoundtripTests
             // Edits may store accepted date fields as epoch milliseconds or date strings.
             if (storedValue is not null)
                 imported[0].Attributes[fields[0].Name] = storedValue;
-            Assert.Equal(2, await GeoPackageExportWriter.WriteAsync(output, Rows(imported, fields), fields,
-                ExportGeometryType.Point, 4326, "EPSG:4326", null, CancellationToken.None));
+            Assert.Equal(2, (await GeoPackageExportWriter.WriteAsync(output, Rows(imported, fields), fields,
+                ExportGeometryType.Point, 4326, "EPSG:4326", null, CancellationToken.None)).WrittenCount);
             var roundtrip = await ReadAsync(output);
             Assert.Equal(2, roundtrip.Count);
             AssertAttributes(roundtrip[0], fields, values);

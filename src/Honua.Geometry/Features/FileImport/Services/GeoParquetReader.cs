@@ -33,6 +33,9 @@ internal static class GeoParquetReader
     internal const string UnsupportedMultipleGeometryMessage =
         "GeoParquet multiple geometry columns cannot be preserved by this importer; select a single geometry column before importing.";
 
+    // A DATE column holds calendar days; reading it as midnight UTC shows the previous day west of Greenwich.
+    private static readonly ParquetOptions DateOnlyDates = new() { UseDateOnlyTypeForDates = true };
+
     internal static async IAsyncEnumerable<IFeature> ReadStreamingAsync(
         Stream stream,
         ImportLimits limits,
@@ -285,7 +288,7 @@ internal static class GeoParquetReader
     {
         try
         {
-            return await ParquetReader.CreateAsync(stream, leaveStreamOpen: true, cancellationToken: cancellationToken);
+            return await ParquetReader.CreateAsync(stream, DateOnlyDates, leaveStreamOpen: true, cancellationToken: cancellationToken);
         }
         catch (Exception ex) when (ex is IOException or FormatException)
         {

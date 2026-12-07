@@ -32,7 +32,8 @@ public sealed record PMTilesArtifactDescriptor
 
     public required PMTilesUrlStrategy UrlStrategy { get; init; }
 
-    public required string AccessUrl { get; init; }
+    // A SignedUrl archive stores no link; each authorized status read signs a fresh one.
+    public string? AccessUrl { get; init; }
 
     public DateTimeOffset? AccessUrlExpiresAt { get; init; }
 

@@ -395,7 +395,7 @@ internal static partial class PrintingToolsEndpoints
                 RasterRenderCapacityLimiter.CapacityExceededMessage,
                 RasterRenderCapacityLimiter.RetryAfterSeconds);
         }
-        catch (Exception ex) when (ex is not (OperationCanceledException or SourceSchemaDriftException))
+        catch (Exception ex) when (ex is not OperationCanceledException && !ExceptionMapper.IsLayerSourceRefusal(ex))
         {
             PrintingToolsLog.ExecuteFailed(req.Logger, req.TemplateName, req.Format, ex.Message, ex);
             return StandardErrorHelpers.CreateInternalServerError(context,

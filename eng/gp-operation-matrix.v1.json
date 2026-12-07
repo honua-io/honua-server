@@ -8,7 +8,7 @@
     "catalogSourceRevision": "14d101ec17f4b7ccdc6106ee2cb5bd4d621d779f",
     "candidateBinding": "https://github.com/honua-io/honua-server/issues/3848",
     "layerReceiptEnforcement": "Full CI step 'Prove the layer execution cases ran, not skipped' reads back layer-execution-proof.trx and fails unless every evidence test these rows still call proven in the Category=LayerExecutionProof files reports its own Passed receipt: source.honua-layer, source.esri-featureserver and sink.honua-layer. dotnet test exits 0 on a filter that matches nothing and on a cleanly-skipping fixture, so the step count alone could not tell a real PostGIS run from no run at all.",
-    "catalogSourceContentDigest": "sha256:43da98001d606a38c7a553d2dd1b7f34dfce9fd7468e04e3d9e9c18fbc0b6604",
+    "catalogSourceContentDigest": "sha256:5035ab462986687e7357a5090b9263c16f92ed1e53ec7d7a94dd59311c4da623",
     "importEpochSourceAudit": "https://github.com/honua-io/honua-server/blob/213e7ef3bf243fddf30c06a4cdb4cac737b9bfc8/certification/gp-import-epoch-source-audit-20261028.md",
     "gpCorrectnessAudit": "https://github.com/honua-io/honua-server/blob/213e7ef3bf243fddf30c06a4cdb4cac737b9bfc8/certification/gp-correctness-audit-20261016.md",
     "releaseBindingRegistrationAudit": "https://github.com/honua-io/honua-server/blob/213e7ef3bf243fddf30c06a4cdb4cac737b9bfc8/certification/gp-release-binding-audit-20261015.md",
@@ -73,21 +73,21 @@
           "path": "tests/dotnet/Honua.Server.Tests/Features/Geoprocessing/Execution/GeometryBufferJobExecutorIntegrationTests.cs",
           "test": "BufferProcess_CompletesAndReturnsBufferedGeometry",
           "assertion": "OGC submit/poll/results returns a decoded polygon with the expected buffered area.",
-          "bodyDigest": "sha256:47cd6c8896581a16b979ae2c9159153c3756014467e63adf6db08960938f272c"
+          "bodyDigest": "sha256:da4ba3d6d041f1431e9b10f13258b21bb06a6df7b2397d7e75565dc6e58cd779"
         },
         {
           "path": "tests/dotnet/Honua.Worker.Gdal.Tests/OgcProcessesExecutionProofTests.cs",
           "test": "Execute_FirstSliceVectorProcess_CompletesAndReturnsBufferGeometry",
           "fixturePath": "tests/dotnet/Honua.Worker.Gdal.Tests/OgcProcessesExecutionProofTests.cs",
           "assertion": "Full CI submits and polls real buffer execution, checking inline result selection, input SRID, distance, non-origin center, every vertex radius, envelope, topology and analytical area bounds.",
-          "bodyDigest": "sha256:10a7a9f51939136c4b6eb57dea56c47f68952acdaa9402d1abb2602450aa99c1"
+          "bodyDigest": "sha256:2bd670136b2fa6007be373b7fb7bdea5d8bf98322b3c8b06e3bd1ec7e2c925b4"
         },
         {
           "path": "tests/dotnet/Honua.Worker.Gdal.Tests/OgcProcessesExecutionProofTests.cs",
           "test": "Execute_FirstSliceProcessWithValueOutputSelection_CompletesAndReturnsInlineBuffer",
           "fixturePath": "tests/dotnet/Honua.Worker.Gdal.Tests/OgcProcessesExecutionProofTests.cs",
           "assertion": "Full CI submits and polls real buffer execution, checking inline result selection, input SRID, distance, non-origin center, every vertex radius, envelope, topology and analytical area bounds.",
-          "bodyDigest": "sha256:f30131ab620817e5e49f6d8745c741e198c4bdce5859bbebf4b40c4d08a861b5"
+          "bodyDigest": "sha256:2069e39368e68e002f9cb2623998ba70184b5b3093c9c4cdabc416fa9e03b944"
         }
       ]
     },
@@ -399,7 +399,7 @@
           "path": "tests/dotnet/Honua.Server.Tests/Features/Geoprocessing/Execution/OverlayExecutorTests.cs",
           "test": "Union_EmitsInputOnlyOverlayOnlyAndIntersectionPieces",
           "assertion": "Decoded output contains the expected three partition classes.",
-          "bodyDigest": "sha256:e6e1728408d762063aea427853c58616b699d922035f512f1a9cac1d06a7f479"
+          "bodyDigest": "sha256:463263920a4763ffddfcfd9c9cb47b89cdc497caf848d1cdf912c159b3f731d5"
         }
       ]
     },
@@ -451,7 +451,7 @@
           "path": "tests/dotnet/Honua.Server.Tests/Features/Geoprocessing/Execution/ProximityExecutorTests.cs",
           "test": "Near_AppendsNearestFidAndDistance",
           "assertion": "Decoded features carry the correct nearest id and distance.",
-          "bodyDigest": "sha256:fae9574123e64ef67afc1e8c0e1d9827dccd9064cb063c5778150027a12feaf2"
+          "bodyDigest": "sha256:12d4019cb3709e374521c819c72e7817a57e2e52c6184408c7d47b0efea24ad1"
         }
       ]
     },
@@ -464,7 +464,7 @@
           "path": "tests/dotnet/Honua.Server.Tests/Features/Geoprocessing/Execution/ProximityExecutorTests.cs",
           "test": "NearTable_EmitsOneRowPerInputWithNeighbour",
           "assertion": "Decoded table rows contain the expected input/near ids and distances.",
-          "bodyDigest": "sha256:edf81bd7d6ba11c79182bff003dba23bc44382420fec2f0250abd7b7fc107abb"
+          "bodyDigest": "sha256:af873cf4039994183f78d39511ad35c201ad5e47b6789146d7c4e34bac71940d"
         }
       ]
     },

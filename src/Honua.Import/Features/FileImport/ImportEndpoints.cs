@@ -252,6 +252,9 @@ internal static partial class ImportEndpoints
         await result.ExecuteAsync(context);
     }
 
+    private static string? PreviewField(IFormCollection form, string name)
+        => form[name].ToString() is var value && string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
     private static async Task HandlePreviewFile(HttpContext context)
     {
         IFormCollection? form = await TryReadPreviewFormAsync(context, context.RequestAborted);
@@ -283,7 +286,13 @@ internal static partial class ImportEndpoints
         try
         {
             using Stream stream = file.OpenReadStream();
-            FilePreview preview = await importService.PreviewFileAsync(stream, safeFileName, cancellationToken);
+            FilePreview preview = await importService.PreviewFileAsync(
+                new FilePreviewRequest(stream, safeFileName)
+                {
+                    SourceLayer = PreviewField(form, "SourceLayer"),
+                    CsvOptions = PreviewCsvOptions(form),
+                },
+                cancellationToken);
             preview = await EnrichPreviewCoordinateSystemAsync(context, preview, cancellationToken);
             IResult result = Results.Json(preview, ImportJsonContext.Default.FilePreview);
             await result.ExecuteAsync(context);
@@ -299,7 +308,7 @@ internal static partial class ImportEndpoints
                 $"The preview did not finish within {previewTimeout.TotalSeconds:N0} seconds of receiving the file.",
                 StatusCodes.Status408RequestTimeout);
         }
-        catch (Exception ex) when (ex is ArgumentException or InvalidDataException or NotSupportedException or JsonException)
+        catch (Exception ex) when (ex is ArgumentException or InvalidDataException or NotSupportedException or JsonException or CsvImportOptionsException)
         {
             var logger = context.RequestServices.GetRequiredService<ILogger<ImportEndpointsLog>>();
             Log.PreviewFailed(logger, file.FileName, ex);
@@ -578,6 +587,7 @@ internal static partial class ImportEndpoints
             TargetSrid = request.TargetSrid,
             TargetSchema = request.TargetSchema,
             LoadMode = request.LoadMode.ToLoadMode(),
+            KeyField = NormalizeKeyField(request.KeyField),
             ForceBackground = request.ForceBackground,
             TrackProgress = request.TrackProgress
         };
@@ -719,12 +729,13 @@ internal static partial class ImportEndpoints
                 TargetSchema = request.TargetSchema,
                 SourceSrid = request.SourceSrid,
                 SourceLayer = request.SourceLayer,
-                CsvOptions = request.CsvEncoding is null ? null : new CsvImportOptions { Encoding = request.CsvEncoding },
+                CsvOptions = CsvOptionsFor(request),
                 DatumTransformationWkid = request.DatumTransformationWkid,
                 DatumTransformationName = request.DatumTransformationName,
                 CoordinateEpoch = request.CoordinateEpoch,
                 TargetSrid = request.TargetSrid,
                 LoadMode = request.LoadMode,
+                KeyColumns = request.KeyField is { } keyField ? [keyField] : [],
                 ReportId = uploadId,
             });
 
@@ -796,8 +807,7 @@ internal static partial class ImportEndpoints
             // Re-importing into a table that is already published leaves the canonical
             // `honua.features` snapshot — and the MVT/tiles built from it — stale, while the
             // feature-query paths read the live source. Rebuild the snapshot so tiles stay
-            // consistent with the freshly imported data. Best-effort:
-            // a refresh failure must not fail the import that already succeeded.
+            // consistent with the freshly imported data.
             if (importResult.Success)
             {
                 var snapshotSchema = string.IsNullOrWhiteSpace(importResult.Schema)
@@ -806,11 +816,10 @@ internal static partial class ImportEndpoints
                 var snapshotTable = string.IsNullOrWhiteSpace(importResult.PhysicalTableName)
                     ? ResolvePhysicalImportedTableName(importRequest.TableName)
                     : importResult.PhysicalTableName;
-                await TryRefreshPublishedSnapshotAsync(
-                    context,
-                    snapshotSchema,
-                    snapshotTable,
-                    CancellationToken.None);
+                if (!await RefreshPublishedSnapshotAsync(context, snapshotSchema, snapshotTable, CancellationToken.None))
+                {
+                    importResult = ImportFailureCodes.WithPublishedLayerNotRefreshed(importResult);
+                }
             }
 
             IResult syncResult = importResult.Success
@@ -869,48 +878,18 @@ internal static partial class ImportEndpoints
         }
     }
 
-    private static async Task TryRefreshPublishedSnapshotAsync(
+    // False when a layer published from the table could not be refreshed and still serves the previous rows.
+    private static Task<bool> RefreshPublishedSnapshotAsync(
         HttpContext context,
         string? targetSchema,
         string tableName,
         CancellationToken cancellationToken)
     {
-        var publishingService = context.RequestServices.GetService<ILayerPublishingService>();
-        var connectionProvider = context.RequestServices.GetService<IDatabaseConnectionProvider>();
-        if (publishingService == null || connectionProvider == null)
-        {
-            return;
-        }
-
-        try
-        {
-            var connectionString = connectionProvider.GetConnectionString();
-            var refreshed = await publishingService
-                .RefreshMaterializedFeaturesForSourceTableAsync(
-                    connectionString,
-                    targetSchema,
-                    tableName,
-                    cancellationToken)
-                .ConfigureAwait(false);
-
-            if (refreshed.Count > 0)
-            {
-                var logger = context.RequestServices.GetRequiredService<ILogger<ImportEndpointsLog>>();
-                Log.SnapshotRefreshed(logger, tableName, refreshed.Count);
-            }
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            throw;
-        }
-        // Intentionally generic: this is a best-effort snapshot refresh (see method summary);
-        // the import itself already succeeded, so a refresh failure is logged and swallowed
-        // rather than failing the response.
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
-            var logger = context.RequestServices.GetRequiredService<ILogger<ImportEndpointsLog>>();
-            Log.SnapshotRefreshFailed(logger, tableName, ex);
-        }
+        var logger = context.RequestServices.GetRequiredService<ILogger<ImportEndpointsLog>>();
+        return ImportedSnapshotRefresher.RefreshAsync(
+            new(context.RequestServices, exception => Log.SnapshotRefreshFailed(logger, tableName, exception)),
+            new ImportedSnapshotRefresher.ImportedTable(targetSchema, tableName),
+            cancellationToken);
     }
 
     private static async Task<CloudUploadStageResult> UploadStagedFileToCloudAsync(
@@ -1134,12 +1113,15 @@ internal static partial class ImportEndpoints
                 SourceSrid = ParseOptionalSrid(fields, "SourceSrid"),
                 SourceLayer = fields.GetValueOrDefault("SourceLayer") is { Length: > 0 } layer ? layer.Trim() : null,
                 CsvEncoding = NormalizeOptionalField(fields, "Encoding"),
+                LongitudeColumn = NormalizeOptionalField(fields, "LongitudeColumn"),
+                LatitudeColumn = NormalizeOptionalField(fields, "LatitudeColumn"),
                 TargetSrid = ParseOptionalSrid(fields, "TargetSrid"),
                 DatumTransformationWkid = ParseDatumTransformationWkid(fields),
                 DatumTransformationName = fields.GetValueOrDefault("DatumTransformationName"),
                 CoordinateEpoch = ParseCoordinateEpoch(fields),
                 TargetSchema = targetSchema,
                 LoadMode = (ImportUploadLoadModes.Find(fields.GetValueOrDefault(ImportUploadLoadModes.FieldName) ?? string.Empty) ?? ImportUploadLoadMode.CreateOnly).ToLoadMode(),
+                KeyField = NormalizeOptionalField(fields, "KeyField"),
                 ForceBackground = TryParseBool(fields, "ForceBackground"),
                 TrackProgress = TryParseBool(fields, "TrackProgress")
             };
@@ -1387,6 +1369,20 @@ internal static partial class ImportEndpoints
 
         return trimmed;
     }
+
+    internal static string? NormalizeKeyField(string? keyField)
+        => string.IsNullOrWhiteSpace(keyField) ? null : keyField.Trim();
+
+    private static CsvImportOptions? CsvOptionsFor(ImportExecutionRequest request)
+        => request is { CsvEncoding: null, LongitudeColumn: null, LatitudeColumn: null }
+            ? null
+            : new CsvImportOptions { Encoding = request.CsvEncoding, LongitudeColumn = request.LongitudeColumn, LatitudeColumn = request.LatitudeColumn };
+
+    private static CsvImportOptions? PreviewCsvOptions(IFormCollection form)
+        => (PreviewField(form, "LongitudeColumn"), PreviewField(form, "LatitudeColumn"), PreviewField(form, "Encoding")) is var (longitude, latitude, encoding)
+            && (longitude ?? latitude ?? encoding) is not null
+                ? new CsvImportOptions { LongitudeColumn = longitude, LatitudeColumn = latitude, Encoding = encoding }
+                : null;
 
     private static string? NormalizeOptionalField(Dictionary<string, string> fields, string fieldName)
         => fields.TryGetValue(fieldName, out var value) && !string.IsNullOrWhiteSpace(value)
@@ -1750,11 +1746,8 @@ internal static partial class ImportEndpoints
         [LoggerMessage(EventId = 3304, Level = LogLevel.Warning, Message = "Cloud upload failed for import file {FileName}: {FailureReason}")]
         public static partial void CloudUploadFailed(ILogger logger, string fileName, string failureReason);
 
-        [LoggerMessage(EventId = 3305, Level = LogLevel.Warning, Message = "Failed to rebuild published feature snapshot after importing table {TableName}")]
+        [LoggerMessage(EventId = 3305, Level = LogLevel.Error, Message = "Failed to rebuild published feature snapshot after importing table {TableName}")]
         public static partial void SnapshotRefreshFailed(ILogger logger, string tableName, Exception exception);
-
-        [LoggerMessage(EventId = 3306, Level = LogLevel.Information, Message = "Rebuilt published feature snapshot for {LayerCount} layer(s) after importing table {TableName}")]
-        public static partial void SnapshotRefreshed(ILogger logger, string tableName, int layerCount);
 
         [LoggerMessage(EventId = 3308, Level = LogLevel.Warning, Message = "Coordinate-system catalog lookup failed")]
         public static partial void CoordinateSystemCatalogFailed(ILogger logger, Exception exception);
@@ -1812,6 +1805,7 @@ internal sealed record ImportUrlImportRequest
     public double? CoordinateEpoch { get; init; }
     public int? TargetSrid { get; init; }
     public ImportUploadLoadMode LoadMode { get; init; } = ImportUploadLoadMode.CreateOnly;
+    public string? KeyField { get; init; }
     public bool ForceBackground { get; init; }
     public bool TrackProgress { get; init; }
 }
@@ -1840,11 +1834,14 @@ internal sealed record ImportExecutionRequest
     public int? SourceSrid { get; init; }
     public string? SourceLayer { get; init; }
     public string? CsvEncoding { get; init; }
+    public string? LongitudeColumn { get; init; }
+    public string? LatitudeColumn { get; init; }
     public int? DatumTransformationWkid { get; init; }
     public string? DatumTransformationName { get; init; }
     public double? CoordinateEpoch { get; init; }
     public int? TargetSrid { get; init; }
     public ImportLoadMode LoadMode { get; init; } = ImportLoadMode.CreateOnly;
+    public string? KeyField { get; init; }
     public bool ForceBackground { get; init; }
     public bool TrackProgress { get; init; }
 }

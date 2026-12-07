@@ -1954,6 +1954,141 @@
         }
       }
     },
+    "/connections/{id}/layers/{storageLayerId}": {
+      "delete": {
+        "tags": [
+          "Layers"
+        ],
+        "summary": "Delete Layer",
+        "description": "Deletes a published layer from every service that publishes it: its catalog entries, its served feature rows, replicas and scheduled exports tied to it, and its cached responses. The source table and the connection are never changed. Refused with 409 while a map, app or relationship still references the layer.",
+        "operationId": "deleteLayer",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Connection identifier or name",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "storageLayerId",
+            "in": "path",
+            "required": true,
+            "description": "Internal storage layer identifier.",
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Deleted. data lists what was removed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponseLayerDeletionResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "A map, app or relationship still references what would be deleted. data.references names each one; remove those references first. Also returned when the catalog changed concurrently.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponseLayerDeletionConflict"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        }
+      }
+    },
+    "/connections/{id}/services/{serviceName}": {
+      "delete": {
+        "tags": [
+          "Layers"
+        ],
+        "summary": "Delete Service",
+        "description": "Deletes a service and the layers only it publishes, as Delete Layer does; a layer the service shares with another service is unlinked and keeps serving there. The service name is released. Refused with 409 while a map, app or relationship still references one of its layers.",
+        "operationId": "deleteService",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Connection identifier or name",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "serviceName",
+            "in": "path",
+            "required": true,
+            "description": "Service name.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Deleted. data lists what was removed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponseLayerDeletionResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "A map, app or relationship still references what would be deleted. data.references names each one; remove those references first. Also returned when the catalog changed concurrently.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponseLayerDeletionConflict"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        }
+      }
+    },
     "/limits/raster": {
       "get": {
         "tags": [
@@ -9410,7 +9545,7 @@
             "name": "eventType",
             "in": "query",
             "required": false,
-            "description": "Comma-separated event types (Authentication, Authorization, AdminAction, ConfigChange, DataExport, DataDelete).",
+            "description": "Comma-separated event types (Authentication, Authorization, AdminAction, ConfigChange, DataExport, DataDelete, DataCreate, DataUpdate).",
             "schema": {
               "type": "string"
             }
@@ -12268,6 +12403,14 @@
         "responses": {
           "202": {
             "description": "The rebuild was accepted and a durable execution job was created.",
+            "headers": {
+              "Location": {
+                "description": "Relative URL for polling the rebuild attempt.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -26474,13 +26617,32 @@
           "Metadata"
         ],
         "summary": "Sync Layer Schema With Its Source Table",
-        "description": "Refreshes a layer read from a table on a registered connection: published fields the table no longer has are removed, retyped and added columns are followed, and the feature snapshot is rebuilt, in the same refresh as the connection's feature refresh. Returns the added, removed and updated field names and the resulting field configuration.",
+        "description": "Refreshes a layer read from a table on a registered connection: published fields the table no longer has are removed, retyped and import-added columns are followed, and the feature snapshot is rebuilt, in the same refresh as the connection's feature refresh. Any other new or renamed column is never published on its own: the response lists it in unpublishedSourceColumns, and naming it in addFields publishes it as a field. Returns the added, removed and updated field names, the unpublished source columns and the resulting field configuration.",
         "operationId": "syncAdminLayerSchema",
         "parameters": [
           {
             "$ref": "#/components/parameters/AdminAuthoringLayerId"
           }
         ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "addFields": {
+                    "type": "array",
+                    "description": "Source columns the layer does not publish yet, to publish as fields. A name that is not an unpublished column of the source table is refused with 400 and nothing changes.",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Schema sync summary and refreshed field configuration.",
@@ -29502,6 +29664,44 @@
             },
             "nullable": true,
             "description": "Changes the publication made that the caller should know about, such as a source column published under another name. Set on publish responses; null on listings."
+          },
+          "invalidGeometryCheck": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/LayerTablePublishValidationCheck"
+              }
+            ],
+            "nullable": true,
+            "description": "The invalid-geometry check for the storage mode the publish used, naming invalid rows and whether they are served as stored or stored repaired. When validation sampled the source, the message names the rows checked. Set on publish responses; omitted on listings."
+          },
+          "extent": {
+            "type": "object",
+            "nullable": true,
+            "required": [
+              "minX",
+              "minY",
+              "maxX",
+              "maxY"
+            ],
+            "properties": {
+              "minX": {
+                "type": "number",
+                "format": "double"
+              },
+              "minY": {
+                "type": "number",
+                "format": "double"
+              },
+              "maxX": {
+                "type": "number",
+                "format": "double"
+              },
+              "maxY": {
+                "type": "number",
+                "format": "double"
+              }
+            },
+            "description": "Stored layer extent in EPSG:4326 longitude/latitude; null when the layer has no geometry extent."
           }
         }
       },
@@ -31165,6 +31365,142 @@
           }
         }
       },
+      "LayerDeletionResult": {
+        "type": "object",
+        "required": [
+          "deletedStorageLayerIds",
+          "unlinkedStorageLayerIds",
+          "serviceNames",
+          "deletedFeatureRows",
+          "deletedReplicaIds",
+          "deletedExportIds"
+        ],
+        "properties": {
+          "deletedStorageLayerIds": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32"
+            },
+            "description": "Layers removed from the catalog and the served store."
+          },
+          "unlinkedStorageLayerIds": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32"
+            },
+            "description": "Layers a deleted service shared with another service; they keep serving there."
+          },
+          "serviceNames": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Services the deleted layers were published in."
+          },
+          "deletedServiceName": {
+            "type": "string",
+            "description": "The deleted service, for a service delete."
+          },
+          "deletedFeatureRows": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Served feature rows removed."
+          },
+          "deletedReplicaIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Replicas removed with the layers."
+          },
+          "deletedExportIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Scheduled export definitions removed with the layers."
+          },
+          "unpublishedExportIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Exports of the deleted layers that are no longer served. Their Versions are kept."
+          }
+        }
+      },
+      "ApiResponseLayerDeletionResult": {
+        "type": "object",
+        "properties": {
+          "success": {
+            "type": "boolean"
+          },
+          "data": {
+            "$ref": "#/components/schemas/LayerDeletionResult"
+          },
+          "message": {
+            "type": "string"
+          },
+          "timestamp": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "LayerReference": {
+        "type": "object",
+        "required": [
+          "kind",
+          "id",
+          "name"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "relationship, or the Studio item family (map, app, dashboard, ...)."
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "LayerDeletionConflict": {
+        "type": "object",
+        "required": [
+          "references"
+        ],
+        "properties": {
+          "references": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LayerReference"
+            }
+          }
+        }
+      },
+      "ApiResponseLayerDeletionConflict": {
+        "type": "object",
+        "properties": {
+          "success": {
+            "type": "boolean"
+          },
+          "data": {
+            "$ref": "#/components/schemas/LayerDeletionConflict"
+          },
+          "message": {
+            "type": "string"
+          },
+          "timestamp": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
       "ApiResponsePublishedLayerSummary": {
         "type": "object",
         "properties": {
@@ -32006,6 +32342,15 @@
             "description": "Deprecated alias of serviceLayerIndex. Published clients still read this name.",
             "deprecated": true
           },
+          "serviceName": {
+            "type": "string",
+            "description": "Name of the service the layer index belongs to"
+          },
+          "storageLayerId": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Storage layer id: the layer id tile operations use when no service is given"
+          },
           "layerName": {
             "type": "string"
           },
@@ -32334,6 +32679,15 @@
           },
           "clientCertificates": {
             "$ref": "#/components/schemas/AdminAuthClientCertificateInfo"
+          },
+          "builtinCredentialUsable": {
+            "type": "boolean",
+            "description": "Whether a built-in administrator password sign-in from this caller can succeed. Nothing else about the credential is returned."
+          },
+          "builtinCredentialUnavailableReason": {
+            "type": "string",
+            "nullable": true,
+            "description": "Why the built-in credential is not usable: loopbackOnly when this server accepts it only from the host itself, notConfigured when no built-in password is set. Null when usable."
           }
         }
       },
@@ -35569,6 +35923,44 @@
             "type": "string",
             "format": "date-time",
             "nullable": true
+          },
+          "postQuantum": {
+            "$ref": "#/components/schemas/CompliancePostQuantumView",
+            "nullable": true
+          }
+        }
+      },
+      "CompliancePostQuantumView": {
+        "type": "object",
+        "required": [
+          "signingAlgorithms",
+          "signingSurfaces",
+          "nativeMlDsaSupported",
+          "nativeMlKemSupported",
+          "hybridTlsPosture"
+        ],
+        "properties": {
+          "signingAlgorithms": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "signingSurfaces": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "nativeMlDsaSupported": {
+            "type": "boolean"
+          },
+          "nativeMlKemSupported": {
+            "type": "boolean"
+          },
+          "hybridTlsPosture": {
+            "type": "string",
+            "description": "operator-attested | runtime-capable | unverified"
           }
         }
       },
@@ -39402,7 +39794,12 @@
         ],
         "properties": {
           "success": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "True only when every selected feature type was imported."
+          },
+          "partiallySucceeded": {
+            "type": "boolean",
+            "description": "True when some selected feature types were imported and others were skipped or need review."
           },
           "wasDryRun": {
             "type": "boolean"
@@ -40145,7 +40542,9 @@
               "AdminAction",
               "ConfigChange",
               "DataExport",
-              "DataDelete"
+              "DataDelete",
+              "DataCreate",
+              "DataUpdate"
             ],
             "description": "Event type category."
           },
@@ -44275,6 +44674,10 @@
             "type": "integer",
             "format": "int64",
             "description": "Newly created rebuild attempt number."
+          },
+          "statusUrl": {
+            "type": "string",
+            "description": "Relative URL for polling the rebuild attempt; also sent as the Location header."
           }
         }
       },
@@ -46530,6 +46933,10 @@
           "lastError": {
             "type": "string",
             "nullable": true
+          },
+          "statusUrl": {
+            "type": "string",
+            "description": "Status resource for this run; it reaches a terminal status with lastError when the run fails."
           }
         }
       },
@@ -49227,6 +49634,17 @@
           },
           "review": {
             "$ref": "#/components/schemas/FieldWorkflowsReviewState"
+          },
+          "repeatRowIds": {
+            "type": "object",
+            "nullable": true,
+            "description": "Ordered client-generated repeat-row identifiers keyed by repeatable section id, when supplied with the submission.",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
           }
         }
       },
@@ -49343,10 +49761,30 @@
             "nullable": true,
             "description": "Persisted attachment id, when the upload succeeded."
           },
+          "clientAttachmentId": {
+            "type": "string",
+            "nullable": true,
+            "description": "Client-generated attachment identifier correlated with the submission request."
+          },
           "fieldId": {
             "type": "string",
             "nullable": true,
             "description": "Form field id the attachment was captured for."
+          },
+          "repeatFieldId": {
+            "type": "string",
+            "nullable": true,
+            "description": "Repeatable section id when the attachment belongs to a repeat row."
+          },
+          "repeatRowId": {
+            "type": "string",
+            "nullable": true,
+            "description": "Stable repeat-row identifier when the attachment belongs to a repeat row."
+          },
+          "sha256": {
+            "type": "string",
+            "nullable": true,
+            "description": "Lowercase hexadecimal SHA-256 content digest of the attachment."
           },
           "filename": {
             "type": "string",
@@ -50218,6 +50656,11 @@
           "editionGate": {
             "type": "string",
             "description": "Optional edition gate slug forwarded to the registration.",
+            "nullable": true
+          },
+          "verticalUnit": {
+            "type": "string",
+            "description": "Unit of the source geometry Z values: meters (default), feet or usSurveyFeet. Z values are converted to metres and treated as ellipsoidal heights. Other values are rejected by the generation executor.",
             "nullable": true
           }
         }
@@ -53605,6 +54048,16 @@
             "type": "boolean",
             "default": false,
             "description": "Preview the exact decimal and offset-timestamp field types."
+          },
+          "storageMode": {
+            "type": "string",
+            "enum": [
+              "source",
+              "managed"
+            ],
+            "default": "source",
+            "maxLength": 16,
+            "description": "Storage the layer will be published with. The checks describe the outcome for that storage, for example whether invalid geometry is served as stored or stored repaired."
           }
         }
       },

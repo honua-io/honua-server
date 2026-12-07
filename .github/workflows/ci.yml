@@ -1782,7 +1782,7 @@ jobs:
         id: credential
         continue-on-error: true
         timeout-minutes: 2
-        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6
         with:
           role-to-assume: ${{ secrets.HONUA_PR_GATE_WAKE_ROLE_ARN }}
           aws-region: ${{ vars.HONUA_PR_GATE_RUNNER_REGION }}
@@ -2141,7 +2141,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: 'npm'
@@ -2321,7 +2321,7 @@ jobs:
           post-seed-yaml: tests/seed/browser-compat.yaml
 
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: 'npm'
@@ -2471,7 +2471,7 @@ jobs:
         run: bash tests/seed/apply-yaml-seed.sh tests/seed/admin-sample-feature-server.yaml
 
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: 'npm'
@@ -2590,7 +2590,7 @@ jobs:
           post-seed-yaml: tests/seed/browser-compat.yaml
 
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: 'npm'
@@ -2885,7 +2885,7 @@ jobs:
       - name: Configure AWS credentials for Bedrock smoke
         if: steps.bedrock.outputs.available == 'true' && steps.setup.outputs.smoke-available == 'true'
         timeout-minutes: 2
-        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:
           role-to-assume: ${{ vars.HONUA_BEDROCK_SMOKE_ROLE_ARN }}
           role-session-name: honua-mcp-llm-smoke
@@ -3351,7 +3351,7 @@ jobs:
       - name: Generate SBOM (SPDX JSON) for honua-server:test
         id: sbom
         timeout-minutes: 3
-        uses: anchore/sbom-action@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
           image: honua-server:test
           format: spdx-json

@@ -667,7 +667,7 @@ internal sealed partial class TileOperationExecutionCore
         var bucket = ResolvePublishBucket(cloudOptions);
         var artifactId = uploadResult.File.FileId;
 
-        string accessUrl;
+        string? accessUrl;
         DateTimeOffset? accessUrlExpiresAt;
         try
         {
@@ -782,6 +782,7 @@ internal sealed partial class TileOperationExecutionCore
             ? HiddenFieldMask(tileSources[layerId].Resource ?? resource)
             : new FeatureQuery { EnforcedMaskedFields = inputs.MaskedFields, EnforcedSqlFilter = inputs.Filter };
         var tileLimits = inputs?.Limits ?? _tileLimits;
+        var deepestZoom = tileCoordinates.Max(coordinate => coordinate.Z);
 
         var writer = new PMTilesWriter(tileCompression: tileCompression);
         foreach (var coordinate in tileCoordinates)
@@ -796,7 +797,7 @@ internal sealed partial class TileOperationExecutionCore
                     coordinate.Z,
                     tileQuery,
                     _tileOptions,
-                    tileLimits,
+                    coordinate.Z < deepestZoom && inputs?.OverviewLimits is { } overviewLimits ? overviewLimits : tileLimits,
                     cancellationToken: cancellationToken).ConfigureAwait(false);
 
                 if (tileData is { Length: > 0 })
@@ -1024,7 +1025,7 @@ internal sealed partial class TileOperationExecutionCore
             : null;
     }
 
-    private static async Task<(string AccessUrl, DateTimeOffset? ExpiresAt)> ResolvePublishAccessUrlAsync(
+    private static async Task<(string? AccessUrl, DateTimeOffset? ExpiresAt)> ResolvePublishAccessUrlAsync(
         ICloudFileStorage cloudStorage,
         PMTilesPublishOptions publishOptions,
         string artifactId,
@@ -1047,16 +1048,15 @@ internal sealed partial class TileOperationExecutionCore
 
             case PMTilesUrlStrategy.SignedUrl:
             default:
-                var lifetime = publishOptions.SignedUrlLifetime <= TimeSpan.Zero
-                    ? TimeSpan.FromDays(7)
-                    : publishOptions.SignedUrlLifetime;
-                var signedUrl = await cloudStorage.GetPresignedUrlAsync(artifactId, lifetime, cancellationToken).ConfigureAwait(false);
+                // Signing once proves the provider can sign this artifact; the link itself is signed again on every status read.
+                var signedUrl = await cloudStorage.GetPresignedUrlAsync(artifactId, publishOptions.SignedUrlLifetime, cancellationToken)
+                    .ConfigureAwait(false);
                 if (string.IsNullOrWhiteSpace(signedUrl))
                 {
                     throw new InvalidOperationException("Storage provider did not return a presigned URL for the published artifact.");
                 }
 
-                return (signedUrl, DateTimeOffset.UtcNow.Add(lifetime));
+                return (null, null);
         }
     }
 
@@ -1105,21 +1105,15 @@ internal sealed partial class TileOperationExecutionCore
         TileOperationStartRequest request,
         int layerId)
     {
-        // A service-scoped archive names its layer by the publication's index
-        // within that service; that number is not a storage-layer id. Resolve
-        // the requested service's publication first so the archive's name and
-        // vector_layers describe the resource the caller asked for, and only
-        // then fall back to the global storage-layer index.
-        if (!string.IsNullOrWhiteSpace(request.ServiceId) &&
-            snapshot.FindService(request.ServiceId) is { } service)
+        // A service-scoped archive names its layer by the publication's index within that
+        // service; that number is not a storage-layer id, so it never falls back to one.
+        if (!string.IsNullOrWhiteSpace(request.ServiceId))
         {
-            var publication = snapshot.PublicationsForService(service.Metadata.Id)
-                .Where(candidate => candidate.LayerIndex == layerId || snapshot.ResolveStorageLayerId(candidate) == layerId)
-                .FirstOrDefault();
-            if (publication is not null)
-            {
-                return snapshot.ResolveResource(publication);
-            }
+            var service = snapshot.FindService(request.ServiceId);
+            var publication = service is null
+                ? null
+                : PMTilesProxySourceResolver.FindServiceLayer(snapshot, service.Metadata.Id, layerId);
+            return publication is null ? null : snapshot.ResolveResource(publication);
         }
 
         if (snapshot.Index.ResourcesByStorageLayerId.TryGetValue(layerId, out var byStorageLayer))
@@ -1273,6 +1267,8 @@ internal sealed partial class TileOperationExecutionCore
         TileLimits Limits)
     {
         public SqlFragment? Filter { get; init; }
+
+        public TileLimits? OverviewLimits { get; init; }
     }
 
     private sealed record PMTilesBuildResult

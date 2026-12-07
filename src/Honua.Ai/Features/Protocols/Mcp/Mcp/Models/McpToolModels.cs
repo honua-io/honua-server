@@ -380,6 +380,12 @@ internal sealed class McpPublishServiceOutput
     [JsonPropertyName("proposalId")]
     public string? ProposalId { get; set; }
 
+    [JsonPropertyName("proposalUri")]
+    public string? ProposalUri { get; set; }
+
+    [JsonPropertyName("nextStep")]
+    public string? NextStep { get; set; }
+
     [JsonPropertyName("correlationId")]
     public string CorrelationId { get; set; } = string.Empty;
 
@@ -766,6 +772,9 @@ internal sealed class McpIngestDatasetOutput
 
     [JsonPropertyName("rowCount")]
     public int RowCount { get; set; }
+
+    [JsonPropertyName("failedRowCount")]
+    public int FailedRowCount { get; set; }
 
     [JsonPropertyName("connectionId")]
     public string? ConnectionId { get; set; }

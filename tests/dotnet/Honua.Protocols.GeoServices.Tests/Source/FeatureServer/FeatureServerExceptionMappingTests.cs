@@ -215,7 +215,6 @@ public sealed class FeatureServerExceptionMappingTests
             double? maxAllowableOffset,
             ImmutableArray<string>? outFields,
             MetadataV2Object relatedResource,
-            ImmutableArray<OrderByClause>? orderBy = null,
             bool returnCountOnly = false)
         {
             return new GroupedRelatedRecords([], [], objectIdFieldName, null, null, false, false);

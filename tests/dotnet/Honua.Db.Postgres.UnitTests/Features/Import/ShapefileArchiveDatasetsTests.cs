@@ -85,6 +85,21 @@ public sealed class ShapefileArchiveDatasetsTests
         act.Should().Throw<InvalidDataException>().WithMessage("*more than one 'roads.shp'*");
     }
 
+    [UnitTest]
+    [Operation(Operations.Import)]
+    public void Select_MacOsFinderZip_IgnoresResourceForksAndFolderSettings()
+    {
+        using var archive = CreateArchive(
+            "data.shp", "data.dbf", "data.prj", ".DS_Store",
+            "__MACOSX/._data.shp", "__MACOSX/._data.dbf", "__MACOSX/._data.prj",
+            "parcels/._parcels.shp", "parcels/._parcels.dbf");
+
+        var dataset = ShapefileArchiveDatasets.Select(archive, sourceLayer: null);
+
+        dataset.DisplayName.Should().Be("data");
+        dataset.ShpEntry.FullName.Should().Be("data.shp");
+    }
+
     private static ZipArchive CreateArchive(params string[] entryNames)
     {
         var stream = new MemoryStream();

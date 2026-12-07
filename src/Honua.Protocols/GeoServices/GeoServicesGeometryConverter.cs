@@ -5,6 +5,7 @@ using System.Buffers.Binary;
 using System.Text.Json;
 using Honua.Core.Configuration;
 using Honua.Core.Features.Shared.Models;
+using Honua.Core.Geometries;
 using Honua.Protocols.GeoServices.FeatureServer.Models;
 using Honua.Infrastructure.Services;
 using Microsoft.Extensions.DependencyInjection;
@@ -472,7 +473,7 @@ internal static partial class GeoServicesGeometryConverter
                 continue;
             }
 
-            var coords = CreateCoordinates(EnsureClosed(validRing), hasZ, hasM);
+            var coords = CreateCoordinates(RingClosure.Close(validRing), hasZ, hasM);
             if (coords.Length < 4)
             {
                 continue;
@@ -587,27 +588,6 @@ internal static partial class GeoServicesGeometryConverter
         }).ToArray();
 
         return polygons.Length == 1 ? polygons[0] : factory.CreateMultiPolygon(polygons);
-    }
-
-    private static double[][] EnsureClosed(double[][] ring)
-    {
-        if (ring.Length == 0)
-        {
-            return ring;
-        }
-
-        var first = ring[0];
-        var last = ring[^1];
-        if (first.Length >= 2 && last.Length >= 2 &&
-            first[0].Equals(last[0]) && first[1].Equals(last[1]))
-        {
-            return ring;
-        }
-
-        var closed = new double[ring.Length + 1][];
-        Array.Copy(ring, closed, ring.Length);
-        closed[^1] = first;
-        return closed;
     }
 
     private static double[][] FilterValidPoints(double[][]? points)

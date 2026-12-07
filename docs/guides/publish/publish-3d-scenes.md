@@ -37,7 +37,9 @@ In the authorized [API explorer](../../reference/openapi-and-explorer.md), run `
 }
 ```
 
-Returns `201 Created` with `tilesetUrl`, `featureCount`, and any `warnings`. The run is synchronous, supports polygon/point/linestring layers in any PostGIS-transformable CRS, auto-registers the output with the scene registry, and forwards the source layer's access policy onto the scene. Optional fields: `description`, `includeAttributes` (attribute allowlist for the tileset metadata), `maxFeatureCount`, `cacheMaxAgeSeconds` (0–86400).
+Returns `201 Created` with `tilesetUrl`, `featureCount`, and any `warnings`. The run is synchronous, supports polygon/point/linestring layers in any PostGIS-transformable CRS, auto-registers the output with the scene registry, and forwards the source layer's access policy onto the scene. Optional fields: `description`, `includeAttributes` (attribute allowlist for the tileset metadata), `maxFeatureCount`, `cacheMaxAgeSeconds` (0–86400), `verticalUnit`.
+
+Geometry Z values are read as ellipsoidal heights (WGS 84) in metres. If the layer stores Z in another unit, set `verticalUnit` to `feet` or `usSurveyFeet` and generation converts every vertex Z to metres; any other value returns `SCENE_OPTIONS_INVALID`. Generation does not convert between vertical datums, so Z measured against a geoid or local datum (for example NAVD88) sits off by the geoid separation at that location.
 
 ### 2. Extrude flat footprints (optional)
 
@@ -54,7 +56,7 @@ Returns `201 Created` with `tilesetUrl`, `featureCount`, and any `warnings`. The
 }
 ```
 
-`heightField` must be a numeric field; `unit` is `meters` (default), `feet`, or `usSurveyFeet`. The configuration also surfaces to clients as an `extrusionInfo` block on the FeatureServer layer metadata (`GET /rest/services/{serviceId}/FeatureServer/{layerId}`), and the generation pipeline consumes it to produce extruded GLB tiles. Misconfiguration returns `422` with stable codes such as `EXTRUSION_HEIGHT_FIELD_NOT_FOUND`. A later PUT without `extrusion` keeps the stored block; send a new block to change it. FeatureServer omits `extrusionInfo` when the height or base field is hidden.
+`heightField` must be a numeric field; `unit` is `meters` (default), `feet`, or `usSurveyFeet` and applies to the height and base fields only. Without `baseHeightField`, a footprint with Z values is extruded upward from its lowest vertex Z; a footprint without Z starts at 0. The configuration also surfaces to clients as an `extrusionInfo` block on the FeatureServer layer metadata (`GET /rest/services/{serviceId}/FeatureServer/{layerId}`), and the generation pipeline consumes it to produce extruded GLB tiles. Misconfiguration returns `422` with stable codes such as `EXTRUSION_HEIGHT_FIELD_NOT_FOUND`. A later PUT without `extrusion` keeps the stored block; send a new block to change it. FeatureServer omits `extrusionInfo` when the height or base field is hidden.
 
 ### 3. Host an existing tileset (alternative to generation)
 
@@ -136,6 +138,7 @@ reported as `503` and can be retried.
 - **Output is flat at Z=0** — the layer has no Z values and no `extrusion` block; configure step 2 and regenerate.
 - **`401` on protected scene assets** — the access-envelope token is missing, expired, or bound to another scene; re-issue the envelope and refresh before `expiresAt`.
 - **Non-convex polygons render with imperfect fills** — v1 uses fan triangulation; geometry is deterministic but complex rings may need preprocessing.
+- **Warning that polygon features have interior rings** — holes such as courtyards are not cut yet, so those footprints render filled; split the polygon around the hole before generating if the hole must show.
 
 More help: [troubleshooting](../deploy/troubleshooting.md).
 

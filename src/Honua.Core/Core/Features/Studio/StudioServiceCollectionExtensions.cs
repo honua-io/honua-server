@@ -31,6 +31,7 @@ public static class StudioServiceCollectionExtensions
 
         services.TryAddSingleton<IStudioPackageStore, InMemoryStudioPackageStore>();
         services.TryAddScoped<ISharedStyleConsumerIndex, StoreSharedStyleConsumerIndex>();
+        services.TryAddScoped<IStudioSourceReferenceIndex, StoreStudioSourceReferenceIndex>();
         // ADR-0069: the catalog decides at resolve time which family
         // persistence bridges are available (native forms/analysis stores may be registered
         // before or after this call depending on the host), and the lifecycle service and

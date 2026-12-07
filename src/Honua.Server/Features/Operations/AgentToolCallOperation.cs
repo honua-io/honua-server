@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Honua.Ai.Protocols.Mcp.Models;
@@ -163,7 +164,7 @@ internal sealed class AgentToolCallExecutor(IServiceProvider services)
             ResourceIds = outcome.Values,
             Result = new OperationResultSummary
             {
-                Summary = outcome.Failed ? $"{toolName} did not run: {outcome.Message}" : $"Ran {toolName}.",
+                Summary = outcome.Failed ? $"{toolName} did not run: {outcome.Message}" : outcome.CompletionSummary(toolName),
                 Details = outcome.Values,
             },
         };
@@ -188,6 +189,10 @@ internal sealed record ApprovedToolCall(IMcpApprovedReplayTool Tool, string Argu
 // The tool's structured result, flattened to its scalar fields, is what the agent reads back.
 internal sealed record AgentToolCallOutcome(IReadOnlyDictionary<string, string> Values, string? Message)
 {
+    private const int MaxReportedRowErrors = 5;
+
+    private const int MaxReportedTextLength = 2000;
+
     public bool Failed { get; init; }
 
     public static AgentToolCallOutcome From(McpToolsCallResult result)
@@ -204,8 +209,75 @@ internal sealed record AgentToolCallOutcome(IReadOnlyDictionary<string, string> 
             AddScalars(values, details);
         }
 
+        AddWarnings(values, structured);
+        AddRowErrors(values, structured);
         return new AgentToolCallOutcome(values, values.GetValueOrDefault("message"));
     }
+
+    public string CompletionSummary(string toolName)
+    {
+        var warnings = Values.GetValueOrDefault("warningCount") ?? "0";
+        var rowErrors = Values.GetValueOrDefault("rowErrorCount") ?? "0";
+        return warnings == "0" && rowErrors == "0"
+            ? $"Ran {toolName}."
+            : $"Ran {toolName} with {warnings} warning(s) and {rowErrors} row error(s).";
+    }
+
+    private static void AddWarnings(Dictionary<string, string> values, JsonElement structured)
+    {
+        if (!structured.TryGetProperty("warnings", out var warnings) || warnings.ValueKind != JsonValueKind.Array)
+        {
+            return;
+        }
+
+        var texts = warnings.EnumerateArray()
+            .Where(static warning => warning.ValueKind == JsonValueKind.String)
+            .Select(static warning => warning.GetString()!)
+            .ToArray();
+        values.TryAdd("warningCount", texts.Length.ToString(CultureInfo.InvariantCulture));
+        if (texts.Length > 0)
+        {
+            values["warnings"] = Bounded(string.Join(" | ", texts));
+        }
+    }
+
+    private static void AddRowErrors(Dictionary<string, string> values, JsonElement structured)
+    {
+        if (!structured.TryGetProperty("rowErrors", out var rowErrors) || rowErrors.ValueKind != JsonValueKind.Array)
+        {
+            return;
+        }
+
+        var count = rowErrors.GetArrayLength();
+        values.TryAdd("rowErrorCount", count.ToString(CultureInfo.InvariantCulture));
+        if (count > 0)
+        {
+            values["rowErrors"] = BoundedJsonArray(rowErrors.EnumerateArray().Take(MaxReportedRowErrors));
+        }
+    }
+
+    // Keeps whole items only, so the sample stays a valid JSON array within the length bound.
+    private static string BoundedJsonArray(IEnumerable<JsonElement> items)
+    {
+        var kept = new List<string>();
+        var length = 2;
+        foreach (var raw in items.Select(static item => item.GetRawText()))
+        {
+            var added = raw.Length + (kept.Count > 0 ? 1 : 0);
+            if (length + added > MaxReportedTextLength)
+            {
+                break;
+            }
+
+            kept.Add(raw);
+            length += added;
+        }
+
+        return $"[{string.Join(',', kept)}]";
+    }
+
+    private static string Bounded(string text)
+        => text.Length <= MaxReportedTextLength ? text : string.Concat(text.AsSpan(0, MaxReportedTextLength - 1), "\u2026");
 
     private static void AddScalars(Dictionary<string, string> values, JsonElement source)
     {
@@ -254,7 +326,7 @@ internal sealed class AgentToolCallApprovalMapper : IOperationApprovalRequestMap
             Plan = new OperationProposalPlan
             {
                 Summary = McpApprovedToolCall.Describe(payload.ToolName, payload.Arguments),
-                Diff = [$"tool: {payload.ToolName}", $"arguments: {payload.Arguments}"],
+                Diff = [$"tool: {payload.ToolName}", $"arguments: {McpApprovedToolCall.PreviewArguments(payload.Arguments)}"],
                 RiskLevel = ProposalRiskLevel.Medium,
                 ExecutionPayload = serialized,
             },

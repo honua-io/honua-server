@@ -256,6 +256,7 @@ internal static partial class FeatureServerEndpoints
             return resolveResult.Error;
         }
 
+        var deletesFromFilter = resolveResult.Ids != null;
         if (resolveResult.Ids != null)
         {
             // A filter that selects no rows is still a well-formed request, so it returns an empty
@@ -288,11 +289,15 @@ internal static partial class FeatureServerEndpoints
         ApplyStandaloneEditDefaults(request);
 
         return await ExecuteDeleteRequestAsync(
-            serviceId,
-            layerId,
             context,
-            limitsOptions.Value.Edits,
-            request);
+            new DeleteFeaturesCall
+            {
+                ServiceId = serviceId,
+                LayerId = layerId,
+                Request = request,
+                EditLimits = limitsOptions.Value.Edits,
+                IdsFromFilter = deletesFromFilter,
+            });
     }
 
     private static Dictionary<string, StringValues> MergeDeleteFilterValues(
@@ -456,13 +461,9 @@ internal static partial class FeatureServerEndpoints
         return (ids, null);
     }
 
-    private static async Task<IResult> ExecuteDeleteRequestAsync(
-        string serviceId,
-        int layerId,
-        HttpContext context,
-        Honua.Core.Configuration.EditLimits editLimits,
-        ApplyEditsRequest request)
+    private static async Task<IResult> ExecuteDeleteRequestAsync(HttpContext context, DeleteFeaturesCall call)
     {
+        var request = call.Request;
         if (!TryValidateOutputFormat(request.F, JsonOnlyFormats, out var normalizedFormat, out var formatError))
         {
             return StandardErrorHelpers.CreateBadRequest(context,
@@ -482,13 +483,18 @@ internal static partial class FeatureServerEndpoints
         // absent/DEFAULT keeps the byte-identical non-versioned path; a named version is Pro-gated
         // and Postgres-only.
 
-        var editsHandler = ResolveEditsHandler(context);
         var cancellationToken = GetTimeoutAwareCancellationToken(context);
+        if (call.IdsFromFilter && request.Deletes!.Length > DeleteBatchSize(call.EditLimits))
+        {
+            return StampEditMoment(context, request, await DeleteInSharedBatchesAsync(context, call, cancellationToken).ConfigureAwait(false));
+        }
+
+        var editsHandler = ResolveEditsHandler(context);
         var result = await editsHandler.HandleApplyEditsAsync(
-            serviceId,
-            layerId,
+            call.ServiceId,
+            call.LayerId,
             request,
-            editLimits,
+            call.EditLimits,
             cancellationToken: cancellationToken);
         return StampEditMoment(context, request, result);
     }
@@ -678,43 +684,32 @@ internal static partial class FeatureServerEndpoints
             };
         }
 
-        // BH7-016: rollbackOnFailure=true on a multi-layer request is semantically un-atomic.
-        // Each layer's edits run in its own independent transaction; there is no way to roll
-        // back a layer that has already committed when a later layer fails. Fail-closed here
-        // rather than partially committing and misrepresenting the operation as rolled back.
-        if (sharedOptions.RollbackOnFailure && orderedLayerIds.Count > 1)
+        var editsHandler = ResolveEditsHandler(context);
+        var orderedLayers = orderedLayerIds.Select(layerId => mergedEdits[layerId]).ToArray();
+        if (sharedOptions.RollbackOnFailure && orderedLayers.Length > 1)
         {
-            return StandardErrorHelpers.CreateBadRequest(context,
-                "rollbackOnFailure=true is not supported for multi-layer service applyEdits",
-                ["rollbackOnFailure=true only provides intra-layer atomicity. " +
-                 "Multi-layer service-level edits cannot be rolled back atomically across layers. " +
-                 "Set rollbackOnFailure=false to allow partial commits, or submit each layer separately."]);
+            return await ApplyServiceEditsInSharedTransactionAsync(
+                new ServiceEditTransactionRequest
+                {
+                    Context = context,
+                    ServiceId = serviceId,
+                    Layers = orderedLayers,
+                    SharedOptions = sharedOptions,
+                    EditLimits = editLimits,
+                    EditsHandler = editsHandler
+                },
+                cancellationToken).ConfigureAwait(false);
         }
 
-        var editsHandler = ResolveEditsHandler(context);
+        var results = new ServiceLayerEditResult[orderedLayers.Length];
 
-        var results = new ServiceLayerEditResult[orderedLayerIds.Count];
-
-        for (var i = 0; i < orderedLayerIds.Count; i++)
+        for (var i = 0; i < orderedLayers.Length; i++)
         {
-            var entry = mergedEdits[orderedLayerIds[i]];
-            var request = new ApplyEditsRequest
-            {
-                Adds = entry.Adds,
-                Updates = entry.Updates,
-                Deletes = entry.Deletes,
-                F = sharedOptions.F,
-                RollbackOnFailure = sharedOptions.RollbackOnFailure,
-                RollbackOnFailureExplicitlySet = sharedOptions.RollbackOnFailureExplicitlySet,
-                UseGlobalIds = sharedOptions.UseGlobalIds,
-                ReturnEditMoment = sharedOptions.ReturnEditMoment,
-                GdbVersion = sharedOptions.GdbVersion
-            };
-
+            var entry = orderedLayers[i];
             var layerResult = await editsHandler.HandleApplyEditsAsync(
                 serviceId,
                 entry.Id,
-                request,
+                CreateLayerApplyEditsRequest(entry, sharedOptions),
                 editLimits,
                 cancellationToken: cancellationToken);
 
@@ -732,8 +727,6 @@ internal static partial class FeatureServerEndpoints
                     AddResults = response?.AddResults ?? [],
                     UpdateResults = response?.UpdateResults ?? [],
                     DeleteResults = response?.DeleteResults ?? [],
-                    // Each layer commits in its own transaction; report the moment the edits handler
-                    // recorded for this layer's edits.
                     EditMoment = sharedOptions.ReturnEditMoment ? response?.EditMoment ?? ResolveEditMoment(context) : null
                 };
             }

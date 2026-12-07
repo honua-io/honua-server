@@ -93,6 +93,33 @@ public sealed class PostgresSpatialAnalyticsReaderReadPolicyTests
     }
 
     [UnitTest]
+    public async Task EveryAnalytic_OnLayerFromConnectedTable_IsRefusedBeforeDatabaseAccess()
+    {
+        var harness = new Harness(sourceBackedLayerId: TargetLayerId);
+
+        await FluentActions.Awaiting(() => harness.Reader.QueryClustersAsync(TargetLayerId, new FeatureQuery(), KMeans()))
+            .Should().ThrowAsync<NotSupportedException>();
+        await FluentActions.Awaiting(() => harness.Reader.QueryBufferAggregateAsync(TargetLayerId, new FeatureQuery(), Buffer()))
+            .Should().ThrowAsync<NotSupportedException>();
+        await FluentActions.Awaiting(() => harness.Reader.QueryDensityAsync(TargetLayerId, new FeatureQuery(), Density()))
+            .Should().ThrowAsync<NotSupportedException>();
+        await FluentActions.Awaiting(() => harness.Reader.QuerySpatialJoinAsync(TargetLayerId, new FeatureQuery(), Join()))
+            .Should().ThrowAsync<NotSupportedException>();
+        harness.AssertNoDatabaseAccess();
+    }
+
+    [UnitTest]
+    public async Task QuerySpatialJoinAsync_JoinLayerFromConnectedTable_IsRefusedBeforeDatabaseAccess()
+    {
+        var harness = new Harness(sourceBackedLayerId: JoinLayerId);
+
+        var act = () => harness.Reader.QuerySpatialJoinAsync(TargetLayerId, new FeatureQuery(), Join());
+
+        await act.Should().ThrowAsync<NotSupportedException>();
+        harness.AssertNoDatabaseAccess();
+    }
+
+    [UnitTest]
     public async Task QueryClustersAsync_PerFeatureModeWithMaskedField_RemovesItFromAttributes()
     {
         var harness = new Harness().WithMaskedFields(TargetLayerId, "secret");

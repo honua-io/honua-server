@@ -140,12 +140,13 @@ internal static partial class AdminAuthEndpoints
     }
 
     private static async Task<Microsoft.AspNetCore.Http.HttpResults.Ok<AdminAuthConfigResponse>> HandleGetAuthConfig(
+        HttpContext context,
         [FromServices] IOptions<OidcAuthenticationOptions> oidcOptions,
         [FromServices] IOptions<ClientCertificateAuthenticationOptions> clientCertificateOptions,
         [FromServices] IClientCertificateTrustStore clientCertificateTrustStore,
-        [FromServices] ILogger<AdminAuthEndpointsLog> logger,
-        CancellationToken cancellationToken)
+        [FromServices] ILogger<AdminAuthEndpointsLog> logger)
     {
+        var cancellationToken = context.RequestAborted;
         var providers = oidcOptions.Value.Enabled
             ? OidcProviderCatalog.GetProviders(oidcOptions.Value)
                 .Where(static provider => provider.IsValid)
@@ -167,8 +168,23 @@ internal static partial class AdminAuthEndpoints
                 clientCertificateTrustStore,
                 cancellationToken).ConfigureAwait(false)
         };
+        response.BuiltinCredentialUnavailableReason = BuiltinCredentialUnavailableReason(
+            context.RequestServices.GetRequiredService<IOptions<ApiKeyAuthenticationOptions>>().Value,
+            ClientConnection.From(context).Reach);
+        response.BuiltinCredentialUsable = response.BuiltinCredentialUnavailableReason is null;
 
         return TypedResults.Ok(response);
+    }
+
+    // The network check comes first so a caller the credential is refused to learns nothing about its configuration.
+    internal static string? BuiltinCredentialUnavailableReason(ApiKeyAuthenticationOptions options, ClientReach reach)
+    {
+        if (!AdminPasswordNetworkPolicy.Permits(options, reach))
+        {
+            return "loopbackOnly";
+        }
+
+        return string.IsNullOrWhiteSpace(options.AdminPassword) ? "notConfigured" : null;
     }
 
     private static async Task<AdminAuthClientCertificateInfo> BuildClientCertificateInfoAsync(

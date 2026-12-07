@@ -58,7 +58,7 @@ Operations: `query` (read), `insert`, `update`, `delete`, `export`, `metadata`, 
 
 ### 4. Add a user
 
-People are created in your identity provider and sign in through it; the admin API has no endpoint that creates users. An identity provider configured for SCIM can also provision users through `/scim/v2/Users` ([identity provider compatibility](../../reference/compatibility/idp-conformance-matrix.md)). Add the person there, with the role or group claim your installation maps (`Rbac__RoleClaimType`, default `roles`; `Oidc__AdminRoles` for administrators, default `admin` and `administrator`). On the AWS Launch Stack with its default Amazon Cognito sign-in, create the user in the stack's user pool (the `CognitoUserPoolId` output) and add them to the `admin` group; that pool holds administrators. `GET /api/v1/admin/users` lists the users Honua manages, which are the ones provisioned through SCIM; a person who only signs in through the identity provider gets roles from the token's role claim and is not listed.
+People are created in your identity provider and sign in through it; the admin API has no endpoint that creates users. An identity provider configured for SCIM can also provision users through `/scim/v2/Users` ([identity provider compatibility](../../reference/compatibility/idp-conformance-matrix.md)). Add the person there, with the role or group claim your installation maps (`Rbac__RoleClaimType`, default `roles`; `Oidc__AdminRoles` for administrators, default `admin` and `administrator`). On the AWS Launch Stack with its default Amazon Cognito sign-in, create the user in the stack's user pool (the `CognitoUserPoolId` output) and add them to the `admin` group; that pool holds administrators. `GET /api/v1/admin/users` lists the users Honua manages, which are the ones provisioned through SCIM; a person who only signs in through the identity provider gets roles from the token's role claim and is not listed. The Console's Users page lists managed users who hold a role; people who only sign in through the identity provider are managed there.
 
 ### 5. Assign roles to users
 
@@ -100,6 +100,11 @@ RLS is **fail-secure**: if a matching policy exists but the caller carries no va
 RLS controls which *rows* a role sees. Field-mask policies control which attribute
 fields a role can read. Matching field masks remove the named fields, with
 case-insensitive matching, even when the client explicitly requests them.
+
+Creating either kind of policy checks its scope against the catalog. A concrete `service`
+or `layer` that does not exist, or an `attribute` that no targeted layer has, is rejected
+with `400` naming what was not found, so a typo is never saved as a policy that applies
+to nothing.
 
 Row-level security and field-mask policies are enforced by the PostgreSQL provider.
 Layers served by another provider (DuckDB, MySQL/MariaDB, SQL Server, Oracle,

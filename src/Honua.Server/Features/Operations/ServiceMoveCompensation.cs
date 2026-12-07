@@ -39,7 +39,7 @@ internal static class ServiceMoveCompensation
     private static async Task<IResult> RestoreAsync(HttpContext context, IMetadataV2GraphStore catalog, LoadedMove loaded)
     {
         var snapshot = await catalog.GetCurrentAsync(context.RequestAborted).ConfigureAwait(false);
-        var decision = ServiceMoveEvidence.Decide(snapshot.Graph, snapshot.Etag, loaded.Evidence);
+        var decision = ServiceMoveEvidence.Decide(snapshot.Graph, loaded.Evidence);
         if (decision == ServiceMoveRecoveryKind.CatalogChanged)
             return Results.Problem(statusCode: StatusCodes.Status412PreconditionFailed, detail: CatalogChangedDetail);
         if (decision == ServiceMoveRecoveryKind.NotRestorable)
@@ -72,7 +72,7 @@ internal static class ServiceMoveCompensation
             if (existing is not null) return Status(existing);
             var catalog = context.RequestServices.GetRequiredService<IMetadataV2GraphStore>();
             var fresh = await catalog.GetCurrentAsync(context.RequestAborted).ConfigureAwait(false);
-            if (ServiceMoveEvidence.Decide(fresh.Graph, fresh.Etag, loaded.Evidence) == ServiceMoveRecoveryKind.AlreadyRestored)
+            if (ServiceMoveEvidence.Decide(fresh.Graph, loaded.Evidence) == ServiceMoveRecoveryKind.AlreadyRestored)
                 return await RecordObservationAsync(context, loaded.Handle, loaded.Evidence).ConfigureAwait(false);
             return Results.Problem(statusCode: StatusCodes.Status412PreconditionFailed, detail: CatalogChangedDetail);
         }

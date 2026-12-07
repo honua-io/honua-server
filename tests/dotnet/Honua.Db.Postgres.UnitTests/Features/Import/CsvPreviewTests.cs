@@ -115,6 +115,30 @@ public sealed class CsvPreviewTests
         preview.TotalFeatureCount.Should().Be(1);
     }
 
+    [Fact]
+    public async Task PreviewFileAsync_SeekableCsvWithUnusedEwktColumnAndMappedCoordinates_IgnoresEwktSrid()
+    {
+        var csv = """
+            id,geom,lon,lat
+            1,SRID=3857;POINT(-13627361 4544761),-157.8,21.3
+            """;
+
+        await using var stream = new MemoryStream(Encoding.UTF8.GetBytes(csv));
+        var service = CreateService();
+        var request = new FilePreviewRequest(stream, "mapped.csv")
+        {
+            CsvOptions = new CsvImportOptions { LongitudeColumn = "lon", LatitudeColumn = "lat" }
+        };
+
+        var preview = await service.PreviewFileAsync(request);
+
+        preview.Format.Should().Be(SupportedFileFormat.Csv);
+        preview.DetectedSrid.Should().BeNull();
+        preview.CoordinateSystem!.EffectiveSourceSrid.Should().Be(4326);
+        preview.CoordinateSystem.DetectionMethod.Should().Be("assumed");
+        preview.CoordinateSystem.SourceCrsDeclared.Should().BeFalse();
+    }
+
     [Theory]
     [InlineData(SupportedFileFormat.Csv, null, 3857, false)]
     [InlineData(SupportedFileFormat.Csv, null, 0, true)]

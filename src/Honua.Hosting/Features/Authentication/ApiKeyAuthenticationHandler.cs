@@ -505,8 +505,7 @@ internal sealed class ApiKeyAuthenticationHandler(
             [
                 new Claim(ClaimTypes.Name, apiKeyName ?? "layer-write-key"),
                 new Claim(ClaimTypes.Role, LayerScopedWriteKey.Role),
-                new Claim("auth_type", LayerScopedWriteKey.AuthType),
-                new Claim(LayerScopedWriteKey.ScopeClaimType, LayerScopedWriteKey.AuthType),
+                .. LayerScopedWriteKey.AuthorityMarkerClaims(),
             ];
         }
         else if (string.Equals(role, AdminApiKeyPermission.ApprovedOperationRole, StringComparison.Ordinal))
@@ -565,23 +564,7 @@ internal sealed class ApiKeyAuthenticationHandler(
             ];
         }
 
-        if (apiKeyId.HasValue)
-        {
-            claims.Add(new Claim("api_key_id", apiKeyId.Value.ToString("D")));
-        }
-
-        if (!string.IsNullOrWhiteSpace(apiKeyName))
-        {
-            claims.Add(new Claim("api_key_name", apiKeyName));
-        }
-
-        if (permissions is not null)
-        {
-            foreach (var permission in permissions)
-            {
-                claims.Add(new Claim("permission", permission));
-            }
-        }
+        claims.AddRange(LayerScopedWriteKey.KeyClaims(apiKeyId?.ToString("D"), apiKeyName, permissions));
 
         var identity = new ClaimsIdentity(claims, schemeName);
 

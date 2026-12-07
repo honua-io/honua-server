@@ -12,7 +12,7 @@ namespace Honua.Core.Features.FileImport.Services;
 // Unsafe names, reserved import columns, system columns, nested values, and keys past the column cap stay in the properties document.
 internal sealed partial class ImportTypedColumnInference(bool preserveStringScalars = false, bool inferTemporalStrings = true)
 {
-    internal const int MaxColumns = 128;
+    internal const int MaxColumns = 255;
 
     // Integers beyond 2^53 and decimals with more than 15 significant digits do not survive a double.
     private const long MaxExactDoubleInteger = 1L << 53;
@@ -84,6 +84,8 @@ internal sealed partial class ImportTypedColumnInference(bool preserveStringScal
 
         return columns;
     }
+
+    internal static bool IsReservedName(string name) => ReservedNames.Contains(name);
 
     private static bool IsPromotableName(string name)
         => IsSafeIdentifier(name) && !ReservedNames.Contains(name);
