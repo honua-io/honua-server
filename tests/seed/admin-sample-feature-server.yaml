@@ -11,6 +11,18 @@ sql:
       DROP TABLE IF EXISTS admin_sample_routes_source;
       DROP TABLE IF EXISTS admin_sample_areas_source;
 
+  - "CREATE SCHEMA IF NOT EXISTS honua;"
+
+  - |
+      CREATE TABLE IF NOT EXISTS honua.features (
+          objectid BIGSERIAL PRIMARY KEY,
+          layer_id INT NOT NULL,
+          geometry GEOMETRY,
+          attributes JSONB,
+          created_at TIMESTAMPTZ DEFAULT NOW(),
+          updated_at TIMESTAMPTZ DEFAULT NOW()
+      );
+
   - |
       DELETE FROM honua.features
       WHERE layer_id IN (3000, 3001, 3002)

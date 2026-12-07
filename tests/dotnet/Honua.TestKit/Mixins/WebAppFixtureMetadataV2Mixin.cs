@@ -488,9 +488,9 @@ internal static class WebAppFixtureMetadataV2Mixin
                 .AddStorageBinding(
                     bindingId,
                     resourceId,
-                    "features",
+                    "honua.features",
                     storageLayerId: layerIndex,
-                    options: CreateManagedFeatureBindingOptions())
+                    options: CreateAdminSampleManagedFeatureBindingOptions())
                 .AddPublication(
                     id: $"pub-admin-sample-feature-{layerIndex}",
                     serviceId: "svc-admin-sample-feature",
@@ -501,6 +501,14 @@ internal static class WebAppFixtureMetadataV2Mixin
         }
 
         return builder.Build();
+    }
+
+    private static Dictionary<string, JsonElement> CreateAdminSampleManagedFeatureBindingOptions()
+    {
+        var options = CreateManagedFeatureBindingOptions();
+        options["schemaName"] = JsonSerializer.SerializeToElement("honua");
+        options["tableName"] = JsonSerializer.SerializeToElement("features");
+        return options;
     }
 
     private static Dictionary<string, JsonElement> CreateManagedFeatureBindingOptions()
