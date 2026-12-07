@@ -502,6 +502,9 @@ internal sealed partial class GeoservicesImportService
             // relationships all fold into a single fidelity evaluation. Any blocking difference
             // routes the run to NeedsReview; a check that never executed downgrades the run to
             // 'unverified' rather than letting it be reported as a full-fidelity migration.
+            var columnMap = GeoservicesImportColumns.Map(layerInfo);
+            var editorTrackingResolution = GeoservicesImportColumns.ResolveEditorTracking(layerInfo, columnMap);
+            var truncatedMetadata = CollectTruncatedMetadata(layerInfo);
             var fidelity = MigrationFidelityEvaluator.Evaluate(new MigrationFidelityEvaluationInput
             {
                 LayerName = string.IsNullOrWhiteSpace(layerInfo.Name) ? request.TableName : layerInfo.Name,
@@ -519,7 +522,11 @@ internal sealed partial class GeoservicesImportService
                 Relationships = request.DeferRelationshipApplyToBatch
                     ? []
                     : DescribeUnappliedSourceRelationships(layerInfo, publishedLayer?.StorageLayerId),
-                SourceSnapshot = sourceSnapshot
+                SourceSnapshot = sourceSnapshot,
+                TruncatedMetadata = truncatedMetadata,
+                EditorTracking = editorTrackingResolution.MissingFields.Length > 0
+                    ? new MigrationFidelityEditorTrackingInput { MissingFields = editorTrackingResolution.MissingFields }
+                    : null
             });
 
             foreach (var difference in fidelity.Differences)
@@ -829,6 +836,46 @@ internal sealed partial class GeoservicesImportService
         => sqlState.StartsWith("08", StringComparison.Ordinal)
             || sqlState.StartsWith("53", StringComparison.Ordinal)
             || sqlState.StartsWith("57", StringComparison.Ordinal);
+
+    private static MigrationFidelityTruncatedMetadataInput[] CollectTruncatedMetadata(GeoservicesLayerInfo layerInfo)
+    {
+        var items = new List<MigrationFidelityTruncatedMetadataInput>();
+        foreach (var field in layerInfo.Fields)
+        {
+            if (field.DomainTruncated)
+            {
+                items.Add(new MigrationFidelityTruncatedMetadataInput
+                {
+                    Kind = "coded-value domain",
+                    Subject = field.Name,
+                    Name = field.TruncatedDomainName,
+                    Cap = GeoServicesFieldDomainParser.CodedValueDomainCap
+                });
+            }
+        }
+
+        if (layerInfo.SubtypesTruncated)
+        {
+            items.Add(new MigrationFidelityTruncatedMetadataInput
+            {
+                Kind = "subtypes",
+                Subject = string.IsNullOrWhiteSpace(layerInfo.Name) ? "layer" : layerInfo.Name,
+                Cap = GeoServicesSubtypeParser.SubtypeCap
+            });
+        }
+
+        if (layerInfo.AttributeRulesTruncated)
+        {
+            items.Add(new MigrationFidelityTruncatedMetadataInput
+            {
+                Kind = "attribute rules",
+                Subject = string.IsNullOrWhiteSpace(layerInfo.Name) ? "layer" : layerInfo.Name,
+                Cap = GeoServicesAttributeRuleParser.AttributeRuleCap
+            });
+        }
+
+        return items.ToArray();
+    }
 
     private static GeoservicesImportResult BuildReplacementRefusedResult(
         GeoservicesImportRequest request,

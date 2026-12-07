@@ -101,6 +101,12 @@ internal static class ManagedSecretStartup
         }
     }
 
+    public static async Task VerifyReplacementKeyRingAsync(ManagedKeyProviderSettings settings, CancellationToken token)
+    {
+        using var ring = new ManagedKeyRingProtection(settings.CreateKeyRingKey(CreateAwsKey));
+        await ValidateStepAsync("the configured key-ring wrapping key", ring.VerifyKeyAsync, token).ConfigureAwait(false);
+    }
+
     public static async Task ValidateMigrationsAsync(
         ManagedKeyProviderSettings settings, PostgreSqlTarget target, CancellationToken token)
     {

@@ -84,7 +84,7 @@ Queued jobs persist request state before a worker runs, so credentials must use 
 | GET | `/api/v1/admin/import/geoservices/jobs/{jobId}` | Get GeoServices import job status |
 | POST | `/api/v1/admin/import/geoservices/jobs/{jobId}/cancel` | Cancel a GeoServices import job |
 
-Authenticated sources send credentials in the request `credentials` object, never in the URL. Queued jobs must use `accessTokenSecretReference` or `passwordSecretReference`; plaintext token/password values are accepted only by the synchronous discover and scan endpoints. The same operator allowlist applies to these references.
+Authenticated sources send credentials in the request `credentials` object, never in the URL. Supported modes are `token`, `oauth`, `basic`, and `arcgis-token`. Queued jobs accept allowlisted secret references (`accessTokenSecretReference`/`passwordSecretReference`) or inline secrets when the operation secret store is available (the server stores inline secrets encrypted for the job's lifetime and strips them before enqueueing). The operator allowlist applies to secret references.
 
 Run `POST /api/v1/admin/import/geoservices/discover` with `{"serviceUrl":"https://example.com/arcgis/rest/services/Parcels/FeatureServer"}`.
 

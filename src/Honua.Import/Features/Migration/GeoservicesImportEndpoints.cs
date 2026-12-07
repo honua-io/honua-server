@@ -10,6 +10,7 @@ using Honua.Core.Features.Import.Domain;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Licensing;
+using Honua.Infrastructure.Security;
 using Honua.Core.Features.MultiTenancy.Abstractions;
 using Honua.Infrastructure.MultiTenancy;
 using Honua.Core.Features.Migration.Abstractions;
@@ -110,6 +111,11 @@ internal static partial class GeoservicesImportEndpoints
             await AdminResponseWriter.WriteErrorAsync(context,
                 discoverUrlValidation.ErrorMessage!,
                 StatusCodes.Status400BadRequest);
+            return;
+        }
+
+        if (!await ValidateTokenUrlAsync(context, request.Credentials?.TokenUrl, allowedHostSuffixes).ConfigureAwait(false))
+        {
             return;
         }
 
@@ -303,6 +309,11 @@ internal static partial class GeoservicesImportEndpoints
             return;
         }
 
+        if (!await ValidateTokenUrlAsync(context, request.Credentials?.TokenUrl, allowedHostSuffixes).ConfigureAwait(false))
+        {
+            return;
+        }
+
         var credentials = request.Credentials?.ToDescriptor();
         var queuedCredentialValidationError = GeoservicesCredentialResolution.ValidateQueuedCredentialRequest(
             credentials,
@@ -313,92 +324,172 @@ internal static partial class GeoservicesImportEndpoints
             return;
         }
 
-        string? jobId = null;
-        IDistributedImportJobManager? jobManager = null;
+        await QueueImportJobAsync(context, request, credentials).ConfigureAwait(false);
+    }
 
+    private static async Task<bool> ValidateTokenUrlAsync(
+        HttpContext context,
+        string? tokenUrl,
+        IReadOnlyCollection<string>? allowedHostSuffixes)
+    {
+        if (string.IsNullOrWhiteSpace(tokenUrl))
+        {
+            return true;
+        }
+
+        var validation = await GeoservicesServiceUrlValidation.ValidateTokenUrlAsync(
+            tokenUrl,
+            allowedHostSuffixes,
+            context.RequestAborted).ConfigureAwait(false);
+        if (!validation.IsValid)
+        {
+            await AdminResponseWriter.WriteErrorAsync(context, validation.ErrorMessage!, StatusCodes.Status400BadRequest);
+            return false;
+        }
+
+        return true;
+    }
+
+    private sealed class QueuedImportBinding
+    {
+        public required string JobId { get; init; }
+
+        public string? TenantId { get; init; }
+
+        public GeoservicesCredentialDescriptor? ProtectedCredentials { get; init; }
+
+        public GeoservicesImportTarget? Target { get; init; }
+    }
+
+    private static async Task QueueImportJobAsync(
+        HttpContext context,
+        GeoservicesStartImportRequest request,
+        GeoservicesCredentialDescriptor? credentials)
+    {
+        GeoservicesCredentialDescriptor? protectedCredentials = null;
+        GeoservicesSecretScope? secretScope = null;
         try
         {
-            jobManager = context.RequestServices.GetRequiredService<IDistributedImportJobManager>();
-            // Generate job ID
-            jobId = Guid.NewGuid().ToString("N")[..12];
-
-            var target = (request.AutoPublish ?? true)
-                ? (await GeoservicesImportPlanning.PlanAsync(context, [new()
-                {
-                    ServiceUrl = request.ServiceUrl,
-                    ServiceName = request.ServiceName,
-                    PublicName = request.PublicName,
-                    FolderId = request.FolderId,
-                    Namespace = request.Namespace,
-                    Plan = request.Plan
-                }]).ConfigureAwait(false))[0] : null;
-
-            // Create import request
-            var importRequest = new GeoservicesImportRequest
-            {
-                JobId = jobId,
-                TenantId = context.RequestServices.GetService<ITenantContext>()?.TenantId,
-                ServiceUrl = request.ServiceUrl,
-                LayerId = request.LayerId,
-                TableName = request.TableName,
-                TargetSchema = request.TargetSchema,
-                TargetSrid = request.TargetSrid,
-                OverwriteExisting = request.OverwriteExisting ?? false,
-                WhereClause = request.WhereClause,
-                OutputFields = request.OutputFields,
-                BatchSize = request.BatchSize,
-                RequestTimeoutSeconds = request.RequestTimeoutSeconds ?? 120,
-                MaxRetries = request.MaxRetries ?? 3,
-                AutoPublish = request.AutoPublish ?? true,
-                ServiceName = target?.ServiceName ?? request.ServiceName,
-                Target = target,
-                Credentials = credentials
-            };
-
-            var progress = GeoservicesImportProgress.CreateInitial(
-                jobId,
-                request.ServiceUrl,
-                request.LayerId,
-                request.TableName) with
-            {
-                ServiceName = importRequest.ServiceName
-            };
-
-            await jobManager.SubmitAsync(importRequest, progress, cancellationToken).ConfigureAwait(false);
-
-            Log.ImportJobQueued(GetLogger(context), jobId, request.ServiceUrl, request.LayerId, request.TableName);
-
-            var response = new GeoservicesImportJobResponse
-            {
-                JobId = jobId,
-                Message = "Import job queued for processing",
-                StatusUrl = $"jobs/{jobId}",
-                CancelUrl = $"jobs/{jobId}/cancel",
-                Plan = target?.ToPlan(request.ServiceUrl)
-            };
-
-            await Results.Json(response, GeoservicesImportApiJsonContext.Default.GeoservicesImportJobResponse,
-                    statusCode: StatusCodes.Status202Accepted)
-                .ExecuteAsync(context);
+            var (binding, scope) = await PrepareQueuedBindingAsync(context, request, credentials).ConfigureAwait(false);
+            secretScope = scope;
+            protectedCredentials = binding.ProtectedCredentials;
+            await SubmitAndRespondAsync(context, request, binding).ConfigureAwait(false);
+            protectedCredentials = null;
         }
         catch (LayerPublishingException ex)
         {
+            ScrubQueuedCredentials(context, protectedCredentials, secretScope);
             await GeoservicesImportPlanning.WriteErrorAsync(context, ex).ConfigureAwait(false);
         }
         catch (InvalidOperationException ex) when (ex.Message == ImportExecutionJobQueue<GeoservicesImportRequest, GeoservicesImportProgress>.DurableQueueUnavailableMessage)
         {
-            Log.ImportStartFailed(GetLogger(context), request.ServiceUrl, request.LayerId, ex);
+            ScrubQueuedCredentials(context, protectedCredentials, secretScope);
+            Log.ImportStartFailed(GetLogger(context), request.ServiceUrl!, request.LayerId, ex);
             await AdminResponseWriter.WriteErrorAsync(
                 context,
                 "Durable import storage is unavailable. Configure the system database and job worker.",
                 StatusCodes.Status503ServiceUnavailable);
         }
-        // Intentionally generic: the endpoint maps unexpected admission failures to a
-        // generic 500 rather than exposing storage exception details.
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            Log.ImportStartFailed(GetLogger(context), request.ServiceUrl, request.LayerId, ex);
+            ScrubQueuedCredentials(context, protectedCredentials, secretScope);
+            Log.ImportStartFailed(GetLogger(context), request.ServiceUrl!, request.LayerId, ex);
             await AdminResponseWriter.WriteErrorAsync(context, "Failed to queue import job", StatusCodes.Status500InternalServerError);
+        }
+    }
+
+    private static async Task<(QueuedImportBinding Binding, GeoservicesSecretScope Scope)> PrepareQueuedBindingAsync(
+        HttpContext context,
+        GeoservicesStartImportRequest request,
+        GeoservicesCredentialDescriptor? credentials)
+    {
+        var jobId = Guid.NewGuid().ToString("N")[..12];
+        var target = await ResolveImportTargetAsync(context, request).ConfigureAwait(false);
+        var tenantId = context.RequestServices.GetService<ITenantContext>()?.TenantId;
+        var scope = new GeoservicesSecretScope(jobId, CanonicalSecurityActor.Resolve(context.User)?.ActorId, tenantId);
+        var protectedCredentials = GeoservicesCredentialResolution.ProtectInlineSecretsForJob(
+            credentials, scope, context.RequestServices);
+        return (new QueuedImportBinding
+        {
+            JobId = jobId,
+            TenantId = tenantId,
+            ProtectedCredentials = protectedCredentials,
+            Target = target
+        }, scope);
+    }
+
+    private static async Task SubmitAndRespondAsync(
+        HttpContext context,
+        GeoservicesStartImportRequest request,
+        QueuedImportBinding binding)
+    {
+        var importRequest = BuildQueuedImportRequest(request, binding);
+        var progress = GeoservicesImportProgress.CreateInitial(binding.JobId, request.ServiceUrl!, request.LayerId, request.TableName!) with
+        {
+            ServiceName = importRequest.ServiceName
+        };
+        await context.RequestServices.GetRequiredService<IDistributedImportJobManager>()
+            .SubmitAsync(importRequest, progress, context.RequestAborted).ConfigureAwait(false);
+
+        Log.ImportJobQueued(GetLogger(context), binding.JobId, request.ServiceUrl!, request.LayerId, request.TableName!);
+        var response = new GeoservicesImportJobResponse
+        {
+            JobId = binding.JobId,
+            Message = "Import job queued for processing",
+            StatusUrl = $"jobs/{binding.JobId}",
+            CancelUrl = $"jobs/{binding.JobId}/cancel",
+            Plan = binding.Target?.ToPlan(request.ServiceUrl!)
+        };
+        await Results.Json(response, GeoservicesImportApiJsonContext.Default.GeoservicesImportJobResponse,
+            statusCode: StatusCodes.Status202Accepted).ExecuteAsync(context);
+    }
+
+    private static async Task<GeoservicesImportTarget?> ResolveImportTargetAsync(
+        HttpContext context, GeoservicesStartImportRequest request)
+        => (request.AutoPublish ?? true)
+            ? (await GeoservicesImportPlanning.PlanAsync(context, [new()
+            {
+                ServiceUrl = request.ServiceUrl!,
+                ServiceName = request.ServiceName,
+                PublicName = request.PublicName,
+                FolderId = request.FolderId,
+                Namespace = request.Namespace,
+                Plan = request.Plan
+            }]).ConfigureAwait(false))[0]
+            : null;
+
+    private static GeoservicesImportRequest BuildQueuedImportRequest(
+        GeoservicesStartImportRequest request,
+        QueuedImportBinding binding)
+        => new()
+        {
+            JobId = binding.JobId,
+            TenantId = binding.TenantId,
+            ServiceUrl = request.ServiceUrl!,
+            LayerId = request.LayerId,
+            TableName = request.TableName!,
+            TargetSchema = request.TargetSchema,
+            TargetSrid = request.TargetSrid,
+            OverwriteExisting = request.OverwriteExisting ?? false,
+            WhereClause = request.WhereClause,
+            OutputFields = request.OutputFields,
+            BatchSize = request.BatchSize,
+            RequestTimeoutSeconds = request.RequestTimeoutSeconds ?? 120,
+            MaxRetries = request.MaxRetries ?? 3,
+            AutoPublish = request.AutoPublish ?? true,
+            ServiceName = binding.Target?.ServiceName ?? request.ServiceName,
+            Target = binding.Target,
+            Credentials = binding.ProtectedCredentials
+        };
+
+    private static void ScrubQueuedCredentials(
+        HttpContext context,
+        GeoservicesCredentialDescriptor? protectedCredentials,
+        GeoservicesSecretScope? secretScope)
+    {
+        if (secretScope is { } scope)
+        {
+            GeoservicesCredentialResolution.TryScrubQueuedSecrets(protectedCredentials, scope, context.RequestServices);
         }
     }
 
@@ -629,6 +720,10 @@ internal sealed record GeoservicesCredentialRequest
 
     public string? OAuthTokenEndpoint { get; init; }
 
+    public string? TokenUrl { get; init; }
+
+    public string? Referer { get; init; }
+
     public GeoservicesCredentialDescriptor ToDescriptor()
         => new()
         {
@@ -639,7 +734,9 @@ internal sealed record GeoservicesCredentialRequest
             PasswordSecretReference = PasswordSecretReference,
             Password = Password,
             OAuthClientId = OAuthClientId,
-            OAuthTokenEndpoint = OAuthTokenEndpoint
+            OAuthTokenEndpoint = OAuthTokenEndpoint,
+            TokenUrl = TokenUrl,
+            Referer = Referer
         };
 }
 

@@ -371,6 +371,40 @@ public sealed class MigrationScannerEndpointTests : IAsyncLifetime
 
     [IntegrationTest]
     [Endpoint("POST /api/v1/admin/import/scan")]
+    public async Task Scan_WithPrivateTokenUrlOrSecretPrincipalId_ReturnsBadRequest()
+    {
+        var privateTokenUrlResponse = await _client.PostAsJsonAsync("/api/v1/admin/import/scan", new
+        {
+            SourceKind = "geoservices",
+            SourceUrl = "https://example.com/arcgis/rest/services/Parcels/FeatureServer",
+            Credentials = new
+            {
+                Mode = "arcgis-token",
+                Username = "editor",
+                Password = "secret",
+                TokenUrl = "https://127.0.0.1/arcgis/tokens/generateToken"
+            }
+        });
+        privateTokenUrlResponse.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await privateTokenUrlResponse.Content.ReadAsStringAsync()).Should().Contain("private").And.NotContain("secret");
+
+        var forgedPrincipalResponse = await _client.PostAsJsonAsync("/api/v1/admin/import/scan", new
+        {
+            SourceKind = "geoservices",
+            SourceUrl = "https://example.com/arcgis/rest/services/Parcels/FeatureServer",
+            Credentials = new
+            {
+                Mode = "token",
+                AccessToken = "inline-token",
+                SecretPrincipalId = "forged-principal"
+            }
+        });
+        forgedPrincipalResponse.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        _geoservicesService.ScanRequestCount.Should().Be(0);
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/import/scan")]
     public async Task Scan_GeoservicesSourceWithJsonExport_ReturnsIndentedAttachment()
     {
         var response = await _client.PostAsJsonAsync(

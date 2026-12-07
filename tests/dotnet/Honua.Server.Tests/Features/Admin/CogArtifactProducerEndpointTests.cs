@@ -48,27 +48,17 @@ public sealed class CogArtifactProducerEndpointTests
         var storagePath = Path.Join(Path.GetTempPath(), $"honua-cog-producer-{Guid.NewGuid():N}");
         try
         {
+            await database.CreateRasterDataTableAsync(schema);
             await using (var connection = await database.GetConnectionAsync(schema))
             await using (var command = connection.CreateCommand())
             {
                 command.CommandText = """
-                    CREATE TABLE raster_data (
-                        id BIGSERIAL PRIMARY KEY, layer_id INTEGER NOT NULL, name VARCHAR(255) NOT NULL,
-                        raster raster NOT NULL, acquisition_date TIMESTAMPTZ,
-                        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ,
-                        width INTEGER GENERATED ALWAYS AS (ST_Width(raster)) STORED,
-                        height INTEGER GENERATED ALWAYS AS (ST_Height(raster)) STORED,
-                        band_count INTEGER GENERATED ALWAYS AS (ST_NumBands(raster)) STORED,
-                        pixel_type VARCHAR(10) GENERATED ALWAYS AS (ST_BandPixelType(raster,1)) STORED,
-                        srid INTEGER GENERATED ALWAYS AS (ST_SRID(raster)) STORED);
-                    INSERT INTO raster_data(layer_id,name,raster)
-                    VALUES (0,'all-nodata-primary',ST_AddBand(
+                    SELECT insert_raster_data(0, 'all-nodata-primary', ST_AddBand(
                         ST_MakeEmptyRaster(1024,1024,0,1024,1,-1,0,0,3857),
                         '32BF'::text,-9999::double precision,-9999::double precision));
                     """;
                 await command.ExecuteNonQueryAsync();
             }
-            await database.InstallRasterBlocksAsync(schema);
             var dataSource = database.DataSource;
             if (missingDriver)
             {

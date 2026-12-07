@@ -26,4 +26,7 @@ public sealed record PortalCredentialPrincipal(
 
     // Resource grants carried beside the roles, such as a layer-scoped write key's write grants.
     public IReadOnlyList<string> Permissions { get; init; } = [];
+
+    // Optional readable login claim (e.g. preferred_username or verified email) while PrincipalId keeps the subject id.
+    public string? Username { get; init; }
 }

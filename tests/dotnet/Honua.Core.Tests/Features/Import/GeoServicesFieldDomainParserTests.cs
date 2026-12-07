@@ -156,6 +156,63 @@ public sealed class GeoServicesFieldDomainParserTests
         result.Domain!.CodedValues.Should().HaveCount(GeoServicesFieldDomainParser.CodedValueDomainCap);
     }
 
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void Parse_Large150ValueCodedDomain_PersistsAllValuesInSourceOrder()
+    {
+        var entries = new StringBuilder();
+        for (var i = 1; i <= 150; i++)
+        {
+            if (i > 1)
+            {
+                entries.Append(',');
+            }
+
+            entries.Append(System.Globalization.CultureInfo.InvariantCulture, $"{{\"name\":\"Class {i}\",\"code\":{i}}}");
+        }
+
+        var field = ParseField($$"""
+            {
+              "name": "landuse",
+              "domain": { "type": "codedValue", "name": "LandUse", "codedValues": [{{entries}}] }
+            }
+            """);
+
+        var result = GeoServicesFieldDomainParser.Parse(field);
+
+        result.Truncated.Should().BeFalse();
+        result.Domain.Should().NotBeNull();
+        result.Domain!.CodedValues.Should().HaveCount(150);
+        result.Domain.CodedValues.Take(12).Select(v => v.Code.GetInt32())
+            .Should().Equal(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void Parse_CodedValueWithBlankLabel_FallsBackToCodeText()
+    {
+        var field = ParseField("""
+            {
+              "name": "status",
+              "domain": {
+                "type": "codedValue",
+                "name": "StatusDomain",
+                "codedValues": [
+                  { "name": "", "code": "UNK" },
+                  { "name": "Active", "code": "ACT" }
+                ]
+              }
+            }
+            """);
+
+        var result = GeoServicesFieldDomainParser.Parse(field);
+
+        result.Truncated.Should().BeFalse();
+        result.Domain!.CodedValues.Should().HaveCount(2);
+        result.Domain.CodedValues[0].Code.GetString().Should().Be("UNK");
+        result.Domain.CodedValues[0].Name.Should().Be("UNK");
+    }
+
     private static JsonElement ParseField(string json)
     {
         using var document = JsonDocument.Parse(json);

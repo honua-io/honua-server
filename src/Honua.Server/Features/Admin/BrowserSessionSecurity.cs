@@ -17,6 +17,7 @@ internal static class BrowserSessionSecurity
         services.AddScoped<AdminPasswordSessionEndpoint>();
         services.AddScoped<AdminOidcCallbackEndpoint>();
         services.AddScoped<AdminPasswordTokenEndpoint>();
+        services.AddSingleton<IAdminOidcSessionRefresher, AdminOidcSessionRefresher>();
         services.AddAntiforgery(options =>
         {
             options.HeaderName = HeaderName;

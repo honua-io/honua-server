@@ -14,6 +14,7 @@ internal readonly record struct JwksRefreshOptions
     public ILogger? Logger { get; init; }
     public TimeSpan? AutomaticRefreshInterval { get; init; }
     public TimeSpan? RefreshTimeout { get; init; }
+    public HttpClient? BackchannelHttpClient { get; init; }
 }
 
 internal enum JwksRefreshOutcome

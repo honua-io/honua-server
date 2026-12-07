@@ -3,6 +3,7 @@
 
 using Honua.Core.Features.Authorization;
 using Honua.Core.Features.Authorization.Abstractions;
+using Honua.Core.Features.Identity.Abstractions;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.Extensions.Caching.Distributed;
 using Microsoft.Extensions.Hosting;
@@ -114,8 +115,8 @@ public static class PortalTokenAuthenticationExtensions
         // that concrete type and its cache even when an operator already supplied
         // IPortalCredentialVerifier; skipping them makes /sharing/rest/oauth2/authorize
         // fail during activation. The custom verifier still wins the interface.
-        services.TryAddSingleton(static provider => OidcConfigurationManagerCache.CreateForEnvironment(
-            provider.GetService<IHostEnvironment>()));
+        services.TryAddSingleton(static provider => OidcConfigurationManagerCache.CreateForOidc(
+            CreateOidcBackchannelOptions(provider)));
         services.TryAddScoped<AdminPortalCredentialVerifier>();
         services.TryAddScoped<OidcPortalCredentialVerifier>();
 
@@ -195,7 +196,8 @@ public static class PortalTokenAuthenticationExtensions
 
         services.TryAddScoped(CreatePortalOAuthBrokerDependencies);
         services.AddScoped<PortalOAuthBroker>();
-        services.AddScoped<PortalOAuthTokenService>();
+        services.TryAddScoped<IPortalOAuthIdpRefresher>(static sp => sp.GetRequiredService<PortalOAuthBroker>());
+        services.AddScoped(CreatePortalOAuthTokenService);
 
         if (!services.Any(d => d.ServiceType == typeof(IHttpClientFactory)))
         {
@@ -204,11 +206,33 @@ public static class PortalTokenAuthenticationExtensions
 
         services.AddHttpClient(PortalOAuthBroker.HttpClientName)
             .ConfigurePrimaryHttpMessageHandler(static provider =>
-                OidcBackchannelHttpHandler.CreateForEnvironment(provider.GetService<IHostEnvironment>()));
+                OidcBackchannelHttpHandler.CreateForOidc(CreateOidcBackchannelOptions(provider)));
         services.AddHttpClient(ClientCredentialsFederationService.HttpClientName)
             .ConfigurePrimaryHttpMessageHandler(static provider =>
                 OidcBackchannelHttpHandler.CreateForEnvironment(provider.GetService<IHostEnvironment>()));
     }
+
+    private static OidcBackchannelHandlerOptions CreateOidcBackchannelOptions(IServiceProvider provider) => new()
+    {
+        Environment = provider.GetService<IHostEnvironment>(),
+        GetOidcOptions = () => provider.GetService<IOptions<OidcAuthenticationOptions>>()?.Value,
+        RuntimeProviders = provider.GetService<IOidcRuntimeProviderSource>(),
+    };
+
+    private static PortalOAuthTokenService CreatePortalOAuthTokenService(IServiceProvider services) => new(
+        services.GetRequiredService<IPortalTokenIssuer>(),
+        services.GetRequiredService<PortalOAuthStore>(),
+        services.GetRequiredService<IAdminApiKeyStore>(),
+        services.GetRequiredService<IOAuthClientStore>(),
+        services.GetRequiredService<IOAuthScopeCatalogue>(),
+        services.GetRequiredService<PortalJwtAccessTokenService>(),
+        services.GetRequiredService<ClientCredentialsFederationService>(),
+        services.GetRequiredService<IOptions<PortalTokenAuthenticationOptions>>(),
+        services.GetService<IPrincipalMembershipSource>())
+    {
+        IdpRefresher = services.GetService<IPortalOAuthIdpRefresher>(),
+        TimeProvider = services.GetService<TimeProvider>() ?? TimeProvider.System,
+    };
 
     private static PortalOAuthBrokerDependencies CreatePortalOAuthBrokerDependencies(IServiceProvider services) => new()
     {

@@ -307,22 +307,7 @@ public sealed class PostgresRasterMapRendererTests(PostgresFixture fixture)
     }
 
     private async Task CreateRasterTableAsync(string schemaName)
-    {
-        await using var connection = await fixture.GetConnectionAsync(schemaName);
-        await using var command = connection.CreateCommand();
-        command.CommandText = """
-            CREATE TABLE IF NOT EXISTS raster_data (
-                id BIGSERIAL PRIMARY KEY,
-                layer_id INTEGER NOT NULL,
-                name VARCHAR(255) NOT NULL,
-                raster raster NOT NULL,
-                acquisition_date TIMESTAMPTZ,
-                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-            );
-            """;
-        await command.ExecuteNonQueryAsync();
-        await fixture.InstallRasterBlocksAsync(schemaName);
-    }
+        => await fixture.CreateRasterDataTableAsync(schemaName);
 
     private async Task InsertRasterAsync(
         string schemaName,
@@ -336,17 +321,19 @@ public sealed class PostgresRasterMapRendererTests(PostgresFixture fixture)
         await using var connection = await fixture.GetConnectionAsync(schemaName);
         await using var command = connection.CreateCommand();
         command.CommandText = """
-            INSERT INTO raster_data (layer_id, name, raster, acquisition_date, created_at)
-            SELECT @layerId,
-                   @name,
-                   ST_AddBand(
-                       ST_MakeEmptyRaster(1, 1, @upperLeftX, @upperLeftY, 1, -1, 0, 0, 4326),
-                       '8BUI'::text,
-                       @value,
-                       NULL
-                   ),
-                   @acquisitionDate,
-                   @createdAt;
+            SELECT insert_raster_data(
+                @layerId,
+                @name,
+                ST_AddBand(
+                    ST_MakeEmptyRaster(1, 1, @upperLeftX, @upperLeftY, 1, -1, 0, 0, 4326),
+                    '8BUI'::text,
+                    @value,
+                    NULL
+                ),
+                NULL,
+                @acquisitionDate,
+                FALSE,
+                @createdAt);
             """;
         command.Parameters.AddWithValue("layerId", layerId);
         command.Parameters.AddWithValue("name", name);

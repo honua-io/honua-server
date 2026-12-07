@@ -5,6 +5,7 @@ using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.Raster.Domain;
 using Honua.Db.Postgres.Features.Raster;
+using Honua.TestKit;
 using Honua.TestKit.Attributes;
 
 namespace Honua.Db.Postgres.Tests.Features.Raster;
@@ -33,9 +34,9 @@ public sealed partial class PostgresRasterStoreUnalignedMosaicTests
             // The materialized source stands in for the production mosaic source.
             var query = $"""
                 WITH source AS MATERIALIZED (
-                    SELECT raster AS rast, id, created_at,
-                           COALESCE(acquisition_date, created_at) AS effective_acquisition
-                    FROM raster_data WHERE layer_id = @layerId AND id = ANY(@ids)
+                    SELECT {RasterBlockStorage.AssembleRasterSql("rd")} AS rast, rd.id, rd.created_at,
+                           COALESCE(rd.acquisition_date, rd.created_at) AS effective_acquisition
+                    FROM raster_data rd WHERE rd.layer_id = @layerId AND rd.id = ANY(@ids)
                 )
                 SELECT {contributors};
                 """;

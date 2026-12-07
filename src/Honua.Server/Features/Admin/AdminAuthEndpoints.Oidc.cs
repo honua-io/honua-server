@@ -14,7 +14,7 @@ namespace Honua.Server.Features.Admin;
 
 internal static partial class AdminAuthEndpoints
 {
-    private enum RedirectHttpsPolicy
+    internal enum RedirectHttpsPolicy
     {
         AllowHttp,
         RequireHttps
@@ -59,15 +59,17 @@ internal static partial class AdminAuthEndpoints
         public string? PendingSessionId { get; init; }
     }
 
-    private readonly record struct AdminDiscoveryFetchRequest(string Authority, DiscoveryEndpointPolicy Policy);
+    internal readonly record struct AdminDiscoveryFetchRequest(string Authority, DiscoveryEndpointPolicy Policy);
 
-    private static DiscoveryEndpointPolicy BuildAuthorityDiscoveryPolicy(
+    private static readonly TimeSpan AdminOidcRefreshableSessionLifetime = TimeSpan.FromHours(12);
+
+    internal static DiscoveryEndpointPolicy BuildAuthorityDiscoveryPolicy(
         HttpContext context, RedirectHttpsPolicy httpsPolicy)
     {
         var policy = httpsPolicy == RedirectHttpsPolicy.RequireHttps
             ? DiscoveryEndpointPolicy.Strict
             : DiscoveryEndpointPolicy.AllowHttp;
-        if (ResolveDiscoveryNetworkPolicy(context) == DiscoveryNetworkPolicy.AllowPrivate)
+        if (ResolveDiscoveryNetworkPolicy(context) is DiscoveryNetworkPolicy.AllowPrivate or DiscoveryNetworkPolicy.AllowConfiguredAuthorityPrivate)
         {
             policy |= DiscoveryEndpointPolicy.AllowPrivateNetworks;
         }
@@ -75,7 +77,7 @@ internal static partial class AdminAuthEndpoints
         return policy;
     }
 
-    private static async Task<AdminAuthOidcDiscoveryDocument> GetDiscoveryDocumentAsync(
+    internal static async Task<AdminAuthOidcDiscoveryDocument> GetDiscoveryDocumentAsync(
         IHttpClientFactory httpClientFactory,
         AdminDiscoveryFetchRequest request,
         CancellationToken cancellationToken)
@@ -105,10 +107,9 @@ internal static partial class AdminAuthEndpoints
         AdminAuthSessionStore sessionStore,
         AdminTokenSessionInput input)
     {
-        var now = DateTimeOffset.UtcNow;
-        var sessionExpiresAt = ResolveSessionExpiration(input.TokenResponse.ExpiresIn, input.ValidatedClaims, now);
-        var cookieLifetime = sessionExpiresAt - now;
-        if (cookieLifetime <= TimeSpan.Zero)
+        var now = (context.RequestServices?.GetService<TimeProvider>() ?? TimeProvider.System).GetUtcNow();
+        var session = BuildInteractiveOidcSession(input, now);
+        if (session is null)
         {
             return StandardErrorHelpers.CreateServiceUnavailable(
                 context,
@@ -116,25 +117,47 @@ internal static partial class AdminAuthEndpoints
                 retryable: true);
         }
 
-        var authSessionId = await sessionStore.CreateAuthenticatedSessionAsync(
-            new AdminAuthAuthenticatedSession
-            {
-                ProviderKey = input.Provider.Key,
-                AccessToken = input.TokenResponse.AccessToken!,
-                IdToken = input.TokenResponse.IdToken,
-                Claims = input.SessionClaims.ToArray(),
-                ExpiresAt = sessionExpiresAt,
-                Origin = AdminAuthSessionOrigin.InteractiveOidc
-            }, context.RequestAborted).ConfigureAwait(false);
-
+        var authSessionId = await sessionStore.CreateAuthenticatedSessionAsync(session, context.RequestAborted)
+            .ConfigureAwait(false);
         SetCookie(
             context.Response,
             AdminAuthSessionStore.AuthSessionCookieName,
             authSessionId,
-            CreateAdminAuthCookieOptions(context, cookieLifetime));
+            CreateAdminAuthCookieOptions(context, session.ExpiresAt - now));
 
         await CleanupPendingSessionAsync(context, sessionStore, input.PendingSessionId).ConfigureAwait(false);
         return TypedResults.NoContent();
+    }
+
+    private static AdminAuthAuthenticatedSession? BuildInteractiveOidcSession(
+        AdminTokenSessionInput input,
+        DateTimeOffset now)
+    {
+        var credentialExpiresAt = ResolveSessionExpiration(input.TokenResponse.ExpiresIn, input.ValidatedClaims, now);
+        if (credentialExpiresAt <= now)
+        {
+            return null;
+        }
+
+        var refreshToken = string.IsNullOrWhiteSpace(input.TokenResponse.RefreshToken)
+            ? null
+            : input.TokenResponse.RefreshToken.Trim();
+        var maxSession = now.Add(AdminOidcRefreshableSessionLifetime);
+        var sessionExpiresAt = refreshToken is not null
+            ? (credentialExpiresAt > maxSession ? credentialExpiresAt : maxSession)
+            : credentialExpiresAt;
+
+        return new AdminAuthAuthenticatedSession
+        {
+            ProviderKey = input.Provider.Key,
+            AccessToken = input.TokenResponse.AccessToken!,
+            IdToken = input.TokenResponse.IdToken,
+            RefreshToken = refreshToken,
+            CredentialExpiresAt = refreshToken is not null ? credentialExpiresAt : null,
+            Claims = input.SessionClaims.ToArray(),
+            ExpiresAt = sessionExpiresAt,
+            Origin = AdminAuthSessionOrigin.InteractiveOidc
+        };
     }
 
     private static async Task CleanupPendingSessionAsync(
@@ -150,7 +173,7 @@ internal static partial class AdminAuthEndpoints
         DeleteCookie(context.Response, AdminAuthSessionStore.PendingSessionCookieName);
     }
 
-    private static RedirectHttpsPolicy ResolveRedirectHttpsPolicy(OidcAuthenticationOptions options)
+    internal static RedirectHttpsPolicy ResolveRedirectHttpsPolicy(OidcAuthenticationOptions options)
         => options.RequireHttps ? RedirectHttpsPolicy.RequireHttps : RedirectHttpsPolicy.AllowHttp;
 
     private static async Task<HttpResponseMessage> RequestTokenAsync(

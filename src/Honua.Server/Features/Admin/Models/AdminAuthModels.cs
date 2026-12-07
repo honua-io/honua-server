@@ -103,6 +103,9 @@ internal sealed class AdminAuthTokenResponse
     [System.Text.Json.Serialization.JsonPropertyName("id_token")]
     public string? IdToken { get; init; }
 
+    [System.Text.Json.Serialization.JsonPropertyName("refresh_token")]
+    public string? RefreshToken { get; init; }
+
     [System.Text.Json.Serialization.JsonPropertyName("token_type")]
     public string TokenType { get; init; } = "Bearer";
 

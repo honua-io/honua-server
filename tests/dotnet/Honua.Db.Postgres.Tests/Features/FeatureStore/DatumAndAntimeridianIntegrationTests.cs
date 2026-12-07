@@ -121,17 +121,14 @@ public sealed class DatumAndAntimeridianIntegrationTests(PostgresFixture fixture
                 );
                 INSERT INTO {schema}.features (layer_id, objectid, geometry, attributes)
                 VALUES (1, 1, ST_GeomFromText('POINT(-100 40)', 4267), jsonb_build_object());
-                CREATE TABLE {schema}.raster_data (
-                    id bigserial PRIMARY KEY,
-                    layer_id integer NOT NULL,
-                    raster raster NOT NULL,
-                    band_count integer GENERATED ALWAYS AS (ST_NumBands(raster)) STORED
-                );
+                {RasterBlockStorage.RasterDataTableDdl.Replace("raster_data", $"{schema}.raster_data", StringComparison.Ordinal)}
                 {RasterBlockStorage.Ddl(schema)}
-                INSERT INTO {schema}.raster_data (layer_id, raster)
-                SELECT 1, ST_AddBand(
-                    ST_MakeEmptyRaster(1, 1, -100.0001, 40.0001, 0.0002, -0.0002, 0, 0, 4267),
-                    '8BUI'::text, 7, NULL);
+                SELECT {schema}.insert_raster_data(
+                    1,
+                    'datum-probe',
+                    ST_AddBand(
+                        ST_MakeEmptyRaster(1, 1, -100.0001, 40.0001, 0.0002, -0.0002, 0, 0, 4267),
+                        '8BUI'::text, 7, NULL));
                 """;
             await command.ExecuteNonQueryAsync();
         }
