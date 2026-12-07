@@ -26,7 +26,8 @@ internal sealed class GeometryServiceHandler(
     SpatialReferenceResolver spatialReferenceResolver,
     ILogger<GeometryServiceHandler> logger)
 {
-    private readonly record struct MeasurementSpatialContext(bool IsGeographic, double MetersPerNativeUnit);
+    // A class rather than a struct so numeric CRS factors do not cross async chains as structs on Native AOT.
+    private sealed record MeasurementSpatialContext(bool IsGeographic, double MetersPerNativeUnit);
 
     private const int MaxGeometriesPerRequestUpperBound = 1000;
     private const int MaxGeometryJsonLengthUpperBound = 10_000_000;

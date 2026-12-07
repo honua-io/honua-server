@@ -167,6 +167,7 @@ internal sealed partial class OgcFeaturesQueryHandler(
 
             var effectiveLimit = query.Limit ?? 0;
             var effectiveOffset = query.Offset ?? 0;
+            SignalOffsetCap(context.Response, effectiveOffset, effectiveLimit);
             var projectedProperties = query.OutFields?.ToImmutableHashSet(StringComparer.OrdinalIgnoreCase);
             var hiddenFields = GetHiddenFields(resource);
             if (query.OutFields == null && string.Equals(outputFormat, MediaTypes.Gml, StringComparison.OrdinalIgnoreCase))
@@ -943,6 +944,22 @@ internal sealed partial class OgcFeaturesQueryHandler(
         }
 
         return fieldNames.ToArray();
+    }
+
+    internal const string OffsetCapHeader = "Honua-Paging-Limit";
+
+    // No next link is advertised past Limits:Query:MaxOffset, so the last reachable page says why
+    // paging stops there; numberMatched still reports the full total.
+    private void SignalOffsetCap(HttpResponse response, int offset, int limit)
+    {
+        if ((long)offset + limit <= _maxOffset)
+        {
+            return;
+        }
+
+        response.Headers[OffsetCapHeader] = string.Create(
+            CultureInfo.InvariantCulture,
+            $"Limits:Query:MaxOffset={_maxOffset}; no page beyond this offset is served. Narrow with bbox, datetime or filter, or export the collection.");
     }
 
     private static ImmutableArray<Link> BuildItemsLinks(

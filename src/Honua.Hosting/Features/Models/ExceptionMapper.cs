@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Data.Common;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Honua.Core.Exceptions;
@@ -79,6 +80,34 @@ internal static partial class ExceptionMapper
             details.Count > 0 ? details : null);
     }
 
+    private const string SqlDataExceptionClass = "22";
+    private const string SqlDivisionByZero = "22012";
+
+    // SQLSTATE class 22 (data exception): a value in the executed statement could not be
+    // evaluated, such as a division by zero, a numeric overflow or a bad conversion. Up-front
+    // validation cannot see row values, so these arrive at execution time from the caller's
+    // filter, expression or edit values and are client errors.
+    internal static bool IsDataException(Exception exception) => FindDataException(exception) is not null;
+
+    private static DbException? FindDataException(Exception exception)
+    {
+        for (var current = exception; current is not null; current = current.InnerException)
+        {
+            if (current is DbException { SqlState: { } sqlState } dataException &&
+                sqlState.StartsWith(SqlDataExceptionClass, StringComparison.Ordinal))
+            {
+                return dataException;
+            }
+        }
+
+        return null;
+    }
+
+    private static string DescribeDataException(DbException dataException) =>
+        dataException.SqlState == SqlDivisionByZero
+            ? "Division by zero while evaluating the filter or expression. Exclude zero divisors, for example with an additional condition on the divisor."
+            : "A value in the request is out of range or could not be converted.";
+
     private static (int StatusCode, string Title, string Detail, IReadOnlyList<string>? Details) MapExceptionCore(Exception exception)
     {
         // Oversized request bodies / form values surface as framework BadHttpRequestException
@@ -93,6 +122,11 @@ internal static partial class ExceptionMapper
                 "The request body exceeds the maximum allowed size.",
                 null
             );
+        }
+
+        if (FindDataException(exception) is { } dataException)
+        {
+            return (StatusCodes.Status400BadRequest, "Bad Request", DescribeDataException(dataException), null);
         }
 
         return exception switch

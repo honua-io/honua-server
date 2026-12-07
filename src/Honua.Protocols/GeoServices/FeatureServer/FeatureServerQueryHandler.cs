@@ -2,7 +2,6 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Immutable;
-using System.Data.Common;
 using System.Diagnostics;
 using System.Globalization;
 using System.Text;
@@ -358,17 +357,11 @@ internal sealed partial class FeatureServerQueryHandler(
             HonuaTelemetry.RecordException(featureActivity, ex);
             return (null, StandardErrorHelpers.CreateBadRequest(context, ErrorMessages.Validation.InvalidParameter));
         }
-        catch (DbException ex) when (IsClientDataException(ex))
+        catch (Exception ex) when (ExceptionMapper.IsDataException(ex))
         {
-            // Eval-time SQL data exceptions (e.g. division-by-zero or numeric
-            // overflow in a `where` arithmetic expression, a bad CAST) are caused
-            // by malformed client input, not a server fault. They surface only at
-            // execution time, after up-front validation, so map their data-exception
-            // SQL states to a structured 400 instead of letting them fall through to
-            // the generic 500 path. Provider-agnostic via DbException.SqlState.
             FeatureServerLog.QueryFailed(_logger, serviceId, layerId, ex.Message, ex);
             HonuaTelemetry.RecordException(featureActivity, ex);
-            return (null, StandardErrorHelpers.CreateBadRequest(context, ErrorMessages.Validation.InvalidParameter));
+            return (null, StandardErrorHelpers.CreateFromException(context, ex));
         }
         // Intentionally generic: this is the top-level request handler boundary; any
         // unanticipated failure must map to a generic 500 rather than crash the request.
@@ -1329,12 +1322,8 @@ internal sealed partial class FeatureServerQueryHandler(
 
             return StandardErrorHelpers.CreateBadRequest(context, ErrorMessages.Validation.InvalidParameter);
         }
-        catch (DbException ex) when (IsClientDataException(ex))
+        catch (Exception ex) when (ExceptionMapper.IsDataException(ex))
         {
-            // Eval-time SQL data exceptions (division/mod-by-zero, numeric overflow,
-            // invalid LOG/POWER/SQRT argument, bad CAST) raised by client `where`
-            // arithmetic are malformed-input errors surfacing only at execution time.
-            // Map their SQLSTATE class-22 codes to a structured 400 rather than 500.
             FeatureServerLog.QueryFailed(_logger, serviceId, layerId, ex.Message, ex);
             HonuaTelemetry.RecordException(featureActivity, ex);
 
@@ -1343,7 +1332,7 @@ internal sealed partial class FeatureServerQueryHandler(
                 return _streamingResult;
             }
 
-            return StandardErrorHelpers.CreateBadRequest(context, ErrorMessages.Validation.InvalidParameter);
+            return StandardErrorHelpers.CreateFromException(context, ex);
         }
         catch (ParquetRuntimeUnavailableException ex)
         {
@@ -3430,21 +3419,6 @@ internal sealed partial class FeatureServerQueryHandler(
         }
 
         return false;
-    }
-
-    // A SQL "data exception" (SQLSTATE class 22) is raised by the database when a
-    // value in the executed statement is malformed or out of range — division/mod by
-    // zero (22012/22020), numeric overflow (22003), invalid argument to LOG/POWER/SQRT
-    // (2201E/2201F/2201G), bad text-to-number CAST (22P02), etc. For a read query these
-    // are always driven by client `where`/arithmetic input, so they are client errors
-    // (400), not server faults (500). DbException.SqlState is provider-agnostic, so this
-    // adapter stays free of any concrete provider dependency.
-    private static bool IsClientDataException(DbException exception)
-    {
-        var sqlState = exception.SqlState;
-        return !string.IsNullOrEmpty(sqlState)
-            && sqlState.Length >= 2
-            && sqlState.StartsWith("22", StringComparison.Ordinal);
     }
 
     private static bool IsClientSafeInvalidOperation(InvalidOperationException exception)

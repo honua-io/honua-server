@@ -63,4 +63,40 @@ public sealed class UpdateEchoesTests
 
         UpdateEchoes.Omit(Resource, submitted, Stored).Keys.Should().BeEquivalentTo(["code", "count", "shape_info"]);
     }
+
+    [UnitTest]
+    public void Omit_DropsUnchangedReadOnlyTemporalEchoAcrossEpochAndIsoRepresentations()
+    {
+        var resource = new MetadataV2Object
+        {
+            Metadata = new() { Id = "items", Name = "items" },
+            Type = MetadataV2ObjectType.FeatureDataset,
+            SchemaFields =
+            [
+                new MetadataV2Field { Name = "inspected_at", Type = MetadataV2FieldType.DateTime, Editable = false },
+                new MetadataV2Field { Name = "inspected_day", Type = MetadataV2FieldType.Date, Editable = false },
+                new MetadataV2Field { Name = "name", Type = MetadataV2FieldType.String },
+            ],
+        };
+        var stored = new Dictionary<string, object?>
+        {
+            ["inspected_at"] = "2024-10-27T03:33:20Z",
+            ["inspected_day"] = "2024-10-27",
+            ["name"] = "north",
+        };
+        var unchanged = new Dictionary<string, object?>
+        {
+            ["inspected_at"] = 1_730_000_000_000L,
+            ["inspected_day"] = 1_730_000_000_000L,
+            ["name"] = "south",
+        };
+        var changed = new Dictionary<string, object?>
+        {
+            ["inspected_at"] = 1_730_000_001_000L,
+            ["inspected_day"] = "2024-10-28",
+        };
+
+        UpdateEchoes.Omit(resource, unchanged, stored).Keys.Should().Equal("name");
+        UpdateEchoes.Omit(resource, changed, stored).Keys.Should().BeEquivalentTo(["inspected_at", "inspected_day"]);
+    }
 }

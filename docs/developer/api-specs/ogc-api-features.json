@@ -747,8 +747,14 @@
               }
             }
           },
-          "207": {
-            "description": "Batch operation completed with mixed results",
+          "400": {
+            "description": "Invalid request"
+          },
+          "404": {
+            "description": "Collection not found"
+          },
+          "403": {
+            "description": "Nothing was saved: the caller may not change a targeted feature",
             "content": {
               "application/json": {
                 "schema": {
@@ -757,11 +763,35 @@
               }
             }
           },
-          "400": {
-            "description": "Invalid request"
+          "409": {
+            "description": "Nothing was saved: an operation targets a missing, changed or locked feature",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchOperationResponse"
+                }
+              }
+            }
           },
-          "404": {
-            "description": "Collection not found"
+          "422": {
+            "description": "Nothing was saved: an operation failed validation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchOperationResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Nothing was saved: an operation failed on the server",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchOperationResponse"
+                }
+              }
+            }
           }
         }
       }

@@ -30,9 +30,10 @@ internal static partial class WebhookDeliveryHelper
     internal static string ComputeSignature(string secret, string timestamp, string payload)
         => WebhookSignatureHelper.ComputeSignature(secret, timestamp, payload);
 
-    // Rejected means the receiver refused the request with a 4xx other than 408 or 429, which a resend
-    // cannot change. Everything else that is not a success (5xx, 408, 429, a redirect, which is never
-    // followed, or a transport error) is Failed, so the caller keeps the event.
+    // Rejected means the receiver refused this payload (400, 409, 413, 422 or another 4xx), which a resend
+    // cannot change. A refusal of the endpoint itself (401, 403, 404, 405, 410) usually means the receiver
+    // is mid-rotation or redeploy, so it is Failed like a 5xx, 408, 429, a redirect (never followed) or a
+    // transport error: the caller keeps the event and tries again later.
     internal static async Task<WebhookDeliveryOutcome> DeliverWithRetryAsync(
         WebhookDeliveryRequest request,
         IHttpClientFactory httpClientFactory,
@@ -74,7 +75,9 @@ internal static partial class WebhookDeliveryHelper
                 LogDeliveryFailed(logger, request.EventId, attempt, status, isRetryable);
                 if (!isRetryable)
                 {
-                    return status is >= 400 and < 500 ? WebhookDeliveryOutcome.Rejected : WebhookDeliveryOutcome.Failed;
+                    return status is >= 400 and < 500 && !IsEndpointRefusal(status)
+                        ? WebhookDeliveryOutcome.Rejected
+                        : WebhookDeliveryOutcome.Failed;
                 }
 
                 if (attempt == maxAttempts)
@@ -104,6 +107,9 @@ internal static partial class WebhookDeliveryHelper
 
         return WebhookDeliveryOutcome.Failed;
     }
+
+    internal static bool IsEndpointRefusal(int status)
+        => status is 401 or 403 or 404 or 405 or 410;
 
     internal static int ComputeBackoffDelayMilliseconds(WebhookDeliveryRequest request, int attempt)
     {

@@ -181,13 +181,15 @@ internal static class ServerMaintainedEditFields
         attributes[name] = InsertGlobalIds.Resolve(supplied);
     }
 
-    private static object TimeValue(MetadataV2Field? field, DateTimeOffset utcNow) => field?.Type switch
+    private static object? TimeValue(MetadataV2Field? field, DateTimeOffset utcNow) => field?.Type switch
     {
-        MetadataV2FieldType.Date => GeoServicesFieldConventions.ToEpochMilliseconds(
+        null or MetadataV2FieldType.DateTime => FeatureAttributeValidator.FormatCanonicalDateTime(utcNow),
+        MetadataV2FieldType.Date => FeatureAttributeValidator.FormatCanonicalDate(
             DateOnly.FromDateTime(utcNow.UtcDateTime)),
         // Stamped after attribute validation, so an exact timestamp is written as its RFC 3339 text here.
         MetadataV2FieldType.String or MetadataV2FieldType.TimestampOffset => utcNow.ToString("O", CultureInfo.InvariantCulture),
-        _ => utcNow.ToUnixTimeMilliseconds(),
+        MetadataV2FieldType.BigInteger or MetadataV2FieldType.Double => utcNow.ToUnixTimeMilliseconds(),
+        _ => null,
     };
 
     private static void Restore(

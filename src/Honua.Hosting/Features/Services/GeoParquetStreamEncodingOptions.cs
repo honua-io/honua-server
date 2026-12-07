@@ -18,4 +18,7 @@ public sealed record GeoParquetStreamEncodingOptions
     public ILogger? Logger { get; init; }
     public GeoParquetLimits? EncodingLimits { get; init; }
     public IReadOnlyDictionary<string, string>? FileMetadata { get; init; }
+
+    // Writes the object id column as UTF-8 text, for artifacts whose identity is the object id rendered as text.
+    public bool ObjectIdAsText { get; init; }
 }
