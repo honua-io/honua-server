@@ -117,6 +117,8 @@ public class ImageServerExportHandlerTests
         var result = await _handler.ExportImageAsync(context, 1, request);
 
         ReadFileBytes(result).Should().Equal(CreateTestRasterResult().Data);
+        await _rasterStore.Received(1).QueryRastersAsync(
+            1, Arg.Is<RasterSelectionQuery>(query => query.OmitBandNoData), Arg.Any<CancellationToken>());
         capturedQuery.Should().NotBeNull();
         capturedQuery!.Value.CoverClipExtent.Should().BeTrue();
         capturedQuery.Value.ClipRegion.Should().NotBeNull();

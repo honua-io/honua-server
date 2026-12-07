@@ -20,6 +20,11 @@ internal sealed class GeometryProcessor : IGeometryProcessor
 
     public string GetGeometrySelectExpression(CoreGeometryStorageType storageType, FeatureQuery query)
     {
+        if (query.ExcludeGeometry && !query.IncludeReadStateToken)
+        {
+            return $"NULL::bytea AS {FeatureQueryEncoding.GeometryColumn}";
+        }
+
         var baseGeometry = GetGeometryOperand(storageType, layerSrid: query.SpatialReferenceSrid);
 
         if (query.OutputSrid.HasValue &&
@@ -39,6 +44,11 @@ internal sealed class GeometryProcessor : IGeometryProcessor
 
     public string GetGeometryGmlExpression(CoreGeometryStorageType storageType, FeatureQuery query)
     {
+        if (query.ExcludeGeometry && !query.IncludeReadStateToken)
+        {
+            return "NULL::text";
+        }
+
         var baseGeometry = GetGeometryOperand(storageType, layerSrid: query.SpatialReferenceSrid);
 
         if (query.OutputSrid.HasValue &&

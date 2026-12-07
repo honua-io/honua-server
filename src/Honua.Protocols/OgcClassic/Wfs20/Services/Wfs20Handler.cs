@@ -2029,6 +2029,8 @@ internal sealed partial class Wfs20Handler
         IFeatureReader? Reader = null)
     {
         public bool IncludeGeometry { get; init; } = true;
+
+        public FeatureQuery GmlQuery => IncludeGeometry ? Query : Query with { ExcludeGeometry = true };
     }
 
     private IFeatureReader ReaderFor(LayerQueryPlan plan) => plan.Reader ?? _featureReader;
@@ -2065,24 +2067,25 @@ internal sealed partial class Wfs20Handler
         CancellationToken cancellationToken)
     {
         var reader = ReaderFor(plan);
+        var query = plan.GmlQuery;
         if (reader is IGmlFeatureStore gmlFeatureStore)
         {
             var result = await gmlFeatureStore.QueryGmlAsync(
                     plan.Descriptor.StorageLayerId,
-                    plan.Query,
+                    query,
                     cancellationToken)
                 .ConfigureAwait(false);
             return result.Items;
         }
 
-        var features = await reader.QueryAsync(plan.Descriptor.StorageLayerId, plan.Query, cancellationToken)
+        var features = await reader.QueryAsync(plan.Descriptor.StorageLayerId, query, cancellationToken)
             .ConfigureAwait(false);
         var builder = ImmutableArray.CreateBuilder<GmlFeature>(features.Items.Length);
         foreach (var feature in features.Items)
         {
             builder.Add(GmlFeature.Create(
                 feature.Id,
-                BuildGeometryGmlFragment(feature.Geometry, plan, Wfs20Utilities.GmlNamespace),
+                plan.IncludeGeometry ? BuildGeometryGmlFragment(feature.Geometry, plan, Wfs20Utilities.GmlNamespace) : null,
                 feature.Attributes));
         }
 

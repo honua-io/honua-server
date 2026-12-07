@@ -224,6 +224,7 @@ internal sealed partial class ImageServerExportHandler
             // filter and the locked ids are intersected with the spatial selection below.
             var selectionQuery = new RasterSelectionQuery
             {
+                OmitBandNoData = true,
                 Geometry = exportQuery.ClipRegion?.Geometry,
                 GeometrySrid = exportQuery.ClipRegion?.Srid,
                 Timestamp = mosaicRule.Method == MosaicMethod.LockRaster ? null : timestamp,

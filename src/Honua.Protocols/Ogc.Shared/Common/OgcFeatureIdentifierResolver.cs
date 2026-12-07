@@ -39,7 +39,10 @@ internal static class OgcFeatureIdentifierResolver
         Geometry
     }
 
-    internal readonly record struct ResolvedFeature(long ObjectId, Feature Feature);
+    internal readonly record struct ResolvedFeature(long ObjectId, Feature Feature)
+    {
+        public bool IsStorageSnapshot { get; init; }
+    }
 
     public static string? FormatPayloadId(object? payloadId)
     {
@@ -214,7 +217,7 @@ internal static class OgcFeatureIdentifierResolver
             var direct = await featureReader.GetAsync(layerId, objectId, cancellationToken).ConfigureAwait(false);
             if (direct.HasValue)
             {
-                return new ResolvedFeature(objectId, direct.Value);
+                return new ResolvedFeature(objectId, direct.Value) { IsStorageSnapshot = true };
             }
         }
 
@@ -242,7 +245,7 @@ internal static class OgcFeatureIdentifierResolver
                 if (current.HasValue && string.Equals(
                     FormatPublicId(feature, resource), FormatPublicId(current.Value, resource), StringComparison.Ordinal))
                 {
-                    return new ResolvedFeature(feature.Id, current.Value);
+                    return new ResolvedFeature(feature.Id, current.Value) { IsStorageSnapshot = true };
                 }
             }
         }

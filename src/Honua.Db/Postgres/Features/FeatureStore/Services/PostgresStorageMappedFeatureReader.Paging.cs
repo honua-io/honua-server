@@ -24,7 +24,8 @@ internal sealed partial class PostgresStorageMappedFeatureReader
             }
         }
 
-        if (_geometryColumn is not null)
+        if (_geometryColumn is not null &&
+            (!query.ExcludeGeometry || query.IncludeReadStateToken || query.SpatialFilter is { ReturnDistance: true }))
         {
             AddColumn(_geometryColumn);
         }

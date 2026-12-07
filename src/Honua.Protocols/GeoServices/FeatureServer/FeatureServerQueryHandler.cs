@@ -939,6 +939,11 @@ internal sealed partial class FeatureServerQueryHandler(
             // before choosing streaming so both encoders receive the same transform.
             var isGeoJson = string.Equals(format, "geojson", StringComparison.OrdinalIgnoreCase);
             var isEsriJson = !isPbf && !isFgb && !isGeobuf && !isParquet && !isArrow && !isGeoJson;
+            if (isEsriJson || isGeoJson)
+            {
+                query = ApplyResponseGeometryProjection(query, validatedParams);
+            }
+
             var hasUnknownRequestedFields = !string.IsNullOrWhiteSpace(validatedParams.OutFields) &&
                 validatedParams.OutFields.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
                     .Any(field => !queryLayer.Resource.SchemaFields.Any(schemaField =>
@@ -1365,6 +1370,11 @@ internal sealed partial class FeatureServerQueryHandler(
             DeferredDisposal.Dispose(featureActivity);
         }
     }
+
+    private FeatureQuery ApplyResponseGeometryProjection(FeatureQuery query, QueryParameters parameters)
+        => !parameters.ReturnGeometry && !parameters.ReturnCentroid && !_queryExecutor.HasComputedFields
+            ? query with { ExcludeGeometry = true }
+            : query;
 
     private static bool CanUseRawGeoServicesPointFastPath(
         MetadataV2Object resource,
@@ -2165,7 +2175,7 @@ internal sealed partial class FeatureServerQueryHandler(
         var distinctScanLimit = checked((query.Limit ?? queryLimits.MaxRecordCount) + 1);
         var distinctFallbackCap = DistinctFallbackScanCap(queryLimits.MaxRecordCount);
         var queryForExecution = BuildDistinctExecutionQuery(
-            query,
+            ApplyResponseGeometryProjection(query, validatedParams),
             shouldApplyDistinct,
             providerAppliesDistinct,
             distinctScanLimit,

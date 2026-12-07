@@ -40,6 +40,9 @@ public readonly record struct FeatureQuery
 
     public bool ExcludeAttributes { get; init; }
 
+    // Omit geometry from returned feature rows. Spatial filters and ordering still use the source geometry.
+    public bool ExcludeGeometry { get; init; }
+
     // A JSON field's top-level number reads back as its stored JSON value, not a rounded long or double.
     public ImmutableArray<string>? JsonFields { get; init; }
 
