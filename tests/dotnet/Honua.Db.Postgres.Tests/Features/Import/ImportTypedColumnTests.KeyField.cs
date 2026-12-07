@@ -62,7 +62,7 @@ public sealed partial class ImportTypedColumnTests
               {"type":"Feature","geometry":{"type":"Point","coordinates":[1,2]},"properties":{"parcel":2,"name":"two"}},
               {"type":"Feature","geometry":{"type":"Point","coordinates":[1,2]},"properties":{"parcel":3,"name":"three"}},
               {"type":"Feature","geometry":{"type":"Point","coordinates":[1,2]},"properties":{"parcel":4,"name":"four"}},
-              {"type":"Feature","geometry":{"type":"Point","coordinates":[1,2]},"properties":{"parcel":"01","name":"text"}},
+              {"type":"Feature","geometry":{"type":"Point","coordinates":[1,2]},"properties":{"parcel":"text","name":"text"}},
               {"type":"Feature","geometry":{"type":"Point","coordinates":[1,2]},"properties":{"parcel":1,"name":"repeat"}},
               {"type":"Feature","geometry":{"type":"Point","coordinates":[1,2]},"properties":{"parcel":null,"name":"empty"}}]}
             """;
@@ -71,6 +71,11 @@ public sealed partial class ImportTypedColumnTests
 
         created.Success.Should().BeTrue(created.ErrorMessage);
         created.FeatureCount.Should().Be(4);
+        const string leadingZeroText = """
+            {"type":"FeatureCollection","features":[
+              {"type":"Feature","geometry":{"type":"Point","coordinates":[1,2]},"properties":{"parcel":"01","name":"leading-zero"}}]}
+            """;
+        (await dataset.LoadAsync(ImportLoadMode.Append, leadingZeroText)).FeatureCount.Should().Be(0);
         (await dataset.ScalarAsync("SELECT string_agg(parcel::text || ':' || name, ',' ORDER BY parcel) FROM {0}"))
             .Should().Be("1:one,2:two,3:three,4:four");
     }
@@ -129,8 +134,9 @@ public sealed partial class ImportTypedColumnTests
     {
         var dataset = await CreateKeyedDatasetAsync("keyed_adopt");
         (await dataset.LoadAsync(
-            ImportLoadMode.CreateOnly, new SourceFile("parcel,name,longitude,latitude\n10.0,a,-157.1,21.3\n20,b,-157.2,21.3\n", "base.csv")))
+            ImportLoadMode.CreateOnly, new SourceFile("parcel,name,longitude,latitude\n10,a,-157.1,21.3\n20,b,-157.2,21.3\n", "base.csv")))
             .Success.Should().BeTrue();
+        await dataset.ScalarAsync("UPDATE {0} SET properties = jsonb_set(properties, '{{parcel}}', '\"10.0\"') WHERE name = 'a'");
 
         var upserted = await dataset.LoadAsync(ImportLoadMode.Upsert, Parcels((10, "a2")), "parcel");
 
