@@ -140,11 +140,23 @@ public sealed class FeatureAttributePreservationTests
         };
 
         var ex = Assert.Throws<FeatureEditPreconditionFailedException>(() =>
-            FeatureDataAccess.ValidatePreconditionAgainstRow(1, 7, current, precondition));
+            FeatureDataAccess.ValidatePreconditionAgainstRow(7, current, precondition));
 
         Assert.Equal(7, ex.ObjectId);
-        Assert.Equal("visible", ex.CurrentFeature.Attributes["name"]);
-        Assert.False(ex.CurrentFeature.Attributes.ContainsKey("secret"));
+        Assert.Equal("visible", ex.CurrentFeature!.Value.Attributes["name"]);
+        Assert.False(ex.CurrentFeature.Value.Attributes.ContainsKey("secret"));
+    }
+
+    [UnitTest]
+    public void ValidatePreconditionAgainstRow_RowDeletedSinceTheRead_ThrowsAConflictWithoutACurrentFeature()
+    {
+        var precondition = new FeatureEditPrecondition { ObjectId = 7, ExpectedStateToken = "read-token" };
+
+        var ex = Assert.Throws<FeatureEditPreconditionFailedException>(() =>
+            FeatureDataAccess.ValidatePreconditionAgainstRow(7, current: null, precondition));
+
+        Assert.Equal(7, ex.ObjectId);
+        Assert.Null(ex.CurrentFeature);
     }
 }
 

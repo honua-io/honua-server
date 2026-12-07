@@ -654,7 +654,7 @@ public sealed class PostgresStorageMappedFeatureReaderSqlTests
 
     [global::Xunit.Trait("Tier", "Fast")]
     [Fact]
-    public void BuildEncodedBinarySelect_WithPrefixedSchemaFieldAndJsonbColumn_AliasesInsteadOfThrowing()
+    public void BuildGeobufSelect_WithPrefixedSchemaFieldAndJsonbColumn_AliasesInsteadOfThrowing()
     {
         // A STAC extension queryable such as `eo:cloud_cover` is a declared, filterable field
         // whose name is not a bare SQL identifier. It is admitted to the projection (so it is
@@ -664,12 +664,12 @@ public sealed class PostgresStorageMappedFeatureReaderSqlTests
         var resource = CreatePrefixedFieldResource();
         var reader = CreateReader(resource, attributesColumn: "attributes");
         var method = typeof(PostgresStorageMappedFeatureReader).GetMethod(
-            "BuildEncodedBinarySelect",
+            "BuildGeobufSelect",
             BindingFlags.NonPublic | BindingFlags.Instance);
 
         method.Should().NotBeNull();
 
-        var build = () => method!.Invoke(reader, ["ST_AsFlatGeobuf", true, new FeatureQuery()]);
+        var build = () => method!.Invoke(reader, [new FeatureQuery()]);
 
         var sql = build.Should().NotThrow(
             "the default all-fields projection must not 500 on a field the schema declares")
@@ -685,19 +685,19 @@ public sealed class PostgresStorageMappedFeatureReaderSqlTests
 
     [global::Xunit.Trait("Tier", "Fast")]
     [Fact]
-    public void BuildEncodedBinarySelect_WithPrefixedSchemaFieldAndNoJsonbColumn_QuotesTheColumn()
+    public void BuildGeobufSelect_WithPrefixedSchemaFieldAndNoJsonbColumn_QuotesTheColumn()
     {
         // Without an attributes column each field is a real column; any name PostgreSQL stores
         // is read through a quoted identifier.
         var resource = CreatePrefixedFieldResource();
         var reader = CreateReader(resource);
         var method = typeof(PostgresStorageMappedFeatureReader).GetMethod(
-            "BuildEncodedBinarySelect",
+            "BuildGeobufSelect",
             BindingFlags.NonPublic | BindingFlags.Instance);
 
         method.Should().NotBeNull();
 
-        var sql = method!.Invoke(reader, ["ST_AsFlatGeobuf", true, new FeatureQuery()])!.ToString();
+        var sql = method!.Invoke(reader, [new FeatureQuery()])!.ToString();
 
         sql.Should().Contain("\"eo:cloud_cover\"");
         sql.Should().Contain("\"plain_field\"");
@@ -705,18 +705,18 @@ public sealed class PostgresStorageMappedFeatureReaderSqlTests
 
     [global::Xunit.Trait("Tier", "Fast")]
     [Fact]
-    public void BuildEncodedBinarySelect_WithOverlongJsonbAlias_RejectsInsteadOfTruncating()
+    public void BuildGeobufSelect_WithOverlongJsonbAlias_RejectsInsteadOfTruncating()
     {
         var resource = CreatePrefixedFieldResource(
             new MetadataV2Field { Name = new string('a', 64), Type = MetadataV2FieldType.String });
         var reader = CreateReader(resource, attributesColumn: "attributes");
         var method = typeof(PostgresStorageMappedFeatureReader).GetMethod(
-            "BuildEncodedBinarySelect",
+            "BuildGeobufSelect",
             BindingFlags.NonPublic | BindingFlags.Instance);
 
         method.Should().NotBeNull();
 
-        var build = () => method!.Invoke(reader, ["ST_AsFlatGeobuf", true, new FeatureQuery()]);
+        var build = () => method!.Invoke(reader, [new FeatureQuery()]);
 
         build.Should().Throw<TargetInvocationException>()
             .Which.InnerException.Should().BeOfType<ArgumentException>()
@@ -748,6 +748,16 @@ public sealed class PostgresStorageMappedFeatureReaderSqlTests
                 new MetadataV2Field { Name = "secret", Type = MetadataV2FieldType.String },
             ],
         };
+
+    [UnitTest]
+    public void BuildFeatureSelect_AttributeOnlyPage_OmitsSourceGeometryAndTransformation()
+    {
+        var sql = BuildFeatureSelect(new FeatureQuery { ExcludeGeometry = true, Limit = 10, OutputSrid = 3857 }, storageSrid: 4326);
+
+        sql.Should().Contain("NULL::bytea AS geometry");
+        sql.Should().NotContain("\"geom\"");
+        sql.Should().NotContain("ST_Transform");
+    }
 
     [UnitTest]
     public void BuildFeatureSelect_GeographicStorageToWebMercator_ClampsBeforeTransform()

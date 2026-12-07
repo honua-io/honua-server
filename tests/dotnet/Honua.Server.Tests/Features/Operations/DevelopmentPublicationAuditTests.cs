@@ -76,7 +76,7 @@ public sealed class DevelopmentPublicationAuditTests
         resolver.ResolveConnectionStringAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns("Host=localhost;Database=test");
         resolver.ResolveConnectionStringAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns("Host=localhost;Database=test");
 
-        return new WebAppFixture().UseEnvironment(Environments.Development)
+        return new WebAppFixture().UsePrivateDatabase().UseEnvironment(Environments.Development)
             .ConfigureWebHost(builder =>
             {
                 builder.UseSetting("Licensing:Mode", "Disabled");

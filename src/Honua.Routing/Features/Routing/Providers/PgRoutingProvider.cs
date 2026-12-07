@@ -999,18 +999,21 @@ internal sealed partial class PgRoutingProvider : IRoutingProvider
         // table. The probe point is built in the request SRID then transformed to the
         // graph SRID (4326); when @in_srid = 4326 the transform is an identity no-op.
         // The vertex table name is a validated schema-qualified identifier (not a user
-        // value), safe to embed.
+        // value), safe to embed. A nearest vertex beyond the snap tolerance leaves the
+        // point unlocated; the distance is spherical, like the KNN ordering, so both agree.
         var sql = $"""
-            SELECT id
+            SELECT id,
+                ST_Distance(the_geom::geography, ST_Transform(
+                    ST_SetSRID(ST_MakePoint(@lon, @lat), @in_srid), 4326)::geography, false) AS snap_distance_m
             FROM {dataset.VertexTable}
             ORDER BY the_geom::geography <-> ST_Transform(
                 ST_SetSRID(ST_MakePoint(@lon, @lat), @in_srid), 4326)::geography
             LIMIT 1;
             """;
 
-        return await session.QuerySingleOrDefaultAsync<long?>(
+        var nearest = await session.QuerySingleOrDefaultAsync<(long VertexId, double DistanceMeters)?>(
                 sql,
-                static row => row.IsNull(0) ? null : row.GetFieldValue<long>(0),
+                static row => row.IsNull(0) ? null : (row.GetFieldValue<long>(0), row.GetFieldValue<double>(1)),
                 new Dictionary<string, object?>
                 {
                     ["lon"] = point.Lon,
@@ -1019,6 +1022,10 @@ internal sealed partial class PgRoutingProvider : IRoutingProvider
                 },
                 cancellationToken)
             .ConfigureAwait(false);
+
+        return nearest is { DistanceMeters: <= NetworkLocateTolerance.MaximumSnapDistanceMeters } located
+            ? located.VertexId
+            : null;
     }
 
     private static async Task<(IReadOnlyList<RouteStep> Steps, double Cost)?> SolveDijkstraLegAsync(

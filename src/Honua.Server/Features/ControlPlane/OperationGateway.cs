@@ -763,22 +763,7 @@ internal sealed partial class OperationGateway : IOperationGateway, IOpsRemediat
 
         if (string.IsNullOrWhiteSpace(request.OperationInstanceId))
         {
-            await using var scope = _scopeFactory.CreateAsyncScope();
-            var envelope = await scope.ServiceProvider.GetRequiredService<IOperationEnvelopeFactory>()
-                .CreateAcceptedAsync(
-                    LegacyOperationIds.For(request.Kind),
-                    new OperationPolicyContext
-                    {
-                        CorrelationId = request.CorrelationId,
-                        IdempotencyKey = request.IdempotencyKey,
-                        TenantId = request.TenantId,
-                        PrincipalId = request.RequestedBy ?? request.RequestedByAgent,
-                        Roles = request.RequestedByAgent is null ? [] : ["agent"],
-                        AuthorizationOutcome = "gateway-authorized",
-                        RootProvisioningOperationId = request.RootProvisioningOperationId,
-                    },
-                    cancellationToken)
-                .ConfigureAwait(false);
+            var envelope = await CreateCanonicalEnvelopeAsync(request, cancellationToken).ConfigureAwait(false);
             if (envelope.Status == OperationHandleStatus.Failed)
             {
                 return new OperationGatewayResult
@@ -866,7 +851,7 @@ internal sealed partial class OperationGateway : IOperationGateway, IOpsRemediat
             }
 
             // Lost a race (or an idempotent replay landed) under the same id: return the winner,
-            // unless its approval window expired, in which case the next id asks for a fresh approval.
+            // unless it can be renewed, in which case the next id asks for a fresh approval.
             var winner = hasIdempotencyKey
                 ? await _proposalStore.GetAsync(proposal.ProposalId, cancellationToken).ConfigureAwait(false)
                 : null;
@@ -878,7 +863,7 @@ internal sealed partial class OperationGateway : IOperationGateway, IOpsRemediat
             // Renewal ordinals live outside the caller-key hash namespace. A literal
             // caller key ending in "#1" must never alias another key's renewal.
             var renewedId = $"{proposalId}-renewal-{(renewal + 1).ToString(System.Globalization.CultureInfo.InvariantCulture)}";
-            if (!await TryRetargetOpenBatchAsync(winner, renewedId, cancellationToken).ConfigureAwait(false))
+            if (!await TryRenewFinishedProposalAsync(winner, renewedId, cancellationToken).ConfigureAwait(false))
             {
                 return RequiresNewFolderIdempotencyKey(winner, new FolderProposalReuseContext(request, plan, clock))
                     ? NewIdempotencyKeyRequiredResult(decision)
@@ -976,27 +961,73 @@ internal sealed partial class OperationGateway : IOperationGateway, IOpsRemediat
         }, cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task<bool> TryRetargetOpenBatchAsync(
+    // An expired approval asks again under a renewed id and hands its open batch on. A proposal for an
+    // ops finding also renews after any other ending, closing its batch, because the finding id is the
+    // key and the condition can need a fix again; a caller's own key stays sealed once decided.
+    // A finding proposal asks for fresh approval after any ending, so when the invocation under the
+    // finding's stable key has finished, the new proposal gets its own invocation. An active proposal
+    // for the finding is returned before this point, so only a new proposal reaches it.
+    private async Task<OperationHandle> CreateCanonicalEnvelopeAsync(
+        OperationGatewayRequest request, CancellationToken cancellationToken)
+    {
+        await using var scope = _scopeFactory.CreateAsyncScope();
+        var factory = scope.ServiceProvider.GetRequiredService<IOperationEnvelopeFactory>();
+        var context = new OperationPolicyContext
+        {
+            CorrelationId = request.CorrelationId,
+            IdempotencyKey = request.IdempotencyKey,
+            TenantId = request.TenantId,
+            PrincipalId = request.RequestedBy ?? request.RequestedByAgent,
+            Roles = request.RequestedByAgent is null ? [] : ["agent"],
+            AuthorizationOutcome = "gateway-authorized",
+            RootProvisioningOperationId = request.RootProvisioningOperationId,
+        };
+        var renewable = !string.IsNullOrWhiteSpace(request.IdempotencyKey)
+            && !string.IsNullOrWhiteSpace(request.AutonomyContext?.FindingId);
+        var operationId = LegacyOperationIds.For(request.Kind);
+        var envelope = await factory.CreateAcceptedAsync(operationId, context, cancellationToken).ConfigureAwait(false);
+        if (!renewable || !IsFinishedInvocation(envelope.Status))
+        {
+            return envelope;
+        }
+
+        var renewedContext = context with { IdempotencyKey = $"{request.IdempotencyKey}:renewal:{Guid.NewGuid():N}" };
+        return await factory.CreateAcceptedAsync(operationId, renewedContext, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static bool IsFinishedInvocation(OperationHandleStatus status) => status is OperationHandleStatus.Completed
+        or OperationHandleStatus.Rejected
+        or OperationHandleStatus.Cancelled
+        or OperationHandleStatus.Failed;
+
+    private async Task<bool> TryRenewFinishedProposalAsync(
         OperationProposal winner, string renewedId, CancellationToken cancellationToken)
     {
-        if (_proposalStore is not IOperationProposalBatchStore batches)
+        var expired = winner.Status == OperationProposalStatus.Expired;
+        var renews = expired || (IsFindingProposal(winner) && IsFinished(winner.Status));
+        if (_proposalStore is IOperationProposalBatchStore batches)
         {
-            return winner.Status == OperationProposalStatus.Expired;
+            if (expired)
+            {
+                await batches.RetargetOpenBatchAsync(winner.ProposalId, renewedId, cancellationToken).ConfigureAwait(false);
+            }
+            else if (renews || winner.Status == OperationProposalStatus.Succeeded)
+            {
+                await batches.CompleteOpenBatchAsync(winner.ProposalId, cancellationToken).ConfigureAwait(false);
+            }
         }
 
-        if (winner.Status == OperationProposalStatus.Succeeded)
-        {
-            await batches.CompleteOpenBatchAsync(winner.ProposalId, cancellationToken).ConfigureAwait(false);
-        }
-
-        if (winner.Status != OperationProposalStatus.Expired)
-        {
-            return false;
-        }
-
-        await batches.RetargetOpenBatchAsync(winner.ProposalId, renewedId, cancellationToken).ConfigureAwait(false);
-        return true;
+        return renews;
     }
+
+    private static bool IsFindingProposal(OperationProposal proposal)
+        => !string.IsNullOrWhiteSpace(proposal.AutonomyMetadata?.FindingId);
+
+    private static bool IsFinished(OperationProposalStatus status) => status is OperationProposalStatus.Succeeded
+        or OperationProposalStatus.Failed
+        or OperationProposalStatus.Rejected
+        or OperationProposalStatus.RolledBack
+        or OperationProposalStatus.Cancelled;
 
     private async Task TryFailPlannedProposalAsync(
         string proposalId,

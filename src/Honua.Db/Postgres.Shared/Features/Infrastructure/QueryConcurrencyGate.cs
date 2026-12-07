@@ -10,9 +10,11 @@ internal sealed class QueryConcurrencyGate : IDisposable, IRuntimeTunableAdmissi
 {
     // Lowest admission target a runtime tune request may set. Independent of the
     // adaptive floor (_minLimit) so an ops action can lower admission below the
-    // adaptive minimum to relieve database pressure. The tune is transient and
-    // reverts to the configured limits on restart.
+    // adaptive minimum to relieve database pressure.
     private const int TunableFloor = 1;
+
+    // A runtime tune lasts this long, then the configured limits apply again.
+    internal static readonly TimeSpan TunedLimitDuration = TimeSpan.FromMinutes(15);
 
     // Trailing window over which acquisition timeouts are counted for the pressure signal. A
     // windowed count reflects a current exhaustion episode instead of a lifetime-monotonic total that,
@@ -31,7 +33,10 @@ internal sealed class QueryConcurrencyGate : IDisposable, IRuntimeTunableAdmissi
     private readonly int _maxLimit;
     private readonly double _targetDurationMs;
     private readonly long _updateIntervalTicks;
+    private readonly long _tunedLimitDurationTicks;
     private int _targetLimit;
+    private long _tunedLimitExpiresAt;
+    private int _untunedTargetLimit;
     private int _inFlight;
     private long _lastAdjustmentTimestamp;
     private double _durationEwmaMs;
@@ -47,6 +52,7 @@ internal sealed class QueryConcurrencyGate : IDisposable, IRuntimeTunableAdmissi
         _timeProvider = timeProvider ?? TimeProvider.System;
         _timestampFrequency = Math.Max(1, _timeProvider.TimestampFrequency);
         _acquisitionTimeoutWindowTicks = (long)(AcquisitionTimeoutWindow.TotalSeconds * _timestampFrequency);
+        _tunedLimitDurationTicks = (long)(TunedLimitDuration.TotalSeconds * _timestampFrequency);
 
         var configuredPoolCeiling = limits.MaxConnectionPoolSize > 0
             ? limits.MaxConnectionPoolSize
@@ -78,6 +84,7 @@ internal sealed class QueryConcurrencyGate : IDisposable, IRuntimeTunableAdmissi
         lock (_sync)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
+            RestoreExpiredTuneLocked();
 
             if (_waiters.Count == 0 && _inFlight < _targetLimit)
             {
@@ -145,6 +152,7 @@ internal sealed class QueryConcurrencyGate : IDisposable, IRuntimeTunableAdmissi
         {
             lock (_sync)
             {
+                RestoreExpiredTuneLocked();
                 return _targetLimit;
             }
         }
@@ -153,6 +161,8 @@ internal sealed class QueryConcurrencyGate : IDisposable, IRuntimeTunableAdmissi
     public int MaxLimit => _maxLimit;
 
     public int MinLimit => TunableFloor;
+
+    public TimeSpan TuneDuration => TunedLimitDuration;
 
     public bool TrySetLimit(int limit, out string? error)
     {
@@ -180,6 +190,7 @@ internal sealed class QueryConcurrencyGate : IDisposable, IRuntimeTunableAdmissi
         {
             lock (_sync)
             {
+                RestoreExpiredTuneLocked();
                 return Math.Max(0, _targetLimit - _inFlight);
             }
         }
@@ -189,6 +200,7 @@ internal sealed class QueryConcurrencyGate : IDisposable, IRuntimeTunableAdmissi
     {
         lock (_sync)
         {
+            RestoreExpiredTuneLocked();
             return new DatabaseAdmissionPressure(
                 _inFlight,
                 _targetLimit,
@@ -229,6 +241,7 @@ internal sealed class QueryConcurrencyGate : IDisposable, IRuntimeTunableAdmissi
     {
         lock (_sync)
         {
+            RestoreExpiredTuneLocked();
             return new QueryConcurrencyGateSnapshot(
                 _adaptiveEnabled,
                 _targetLimit,
@@ -280,6 +293,7 @@ internal sealed class QueryConcurrencyGate : IDisposable, IRuntimeTunableAdmissi
                 return;
             }
 
+            RestoreExpiredTuneLocked();
             var wasSaturated = _inFlight >= _targetLimit;
             _inFlight = Math.Max(0, _inFlight - count);
 
@@ -339,6 +353,12 @@ internal sealed class QueryConcurrencyGate : IDisposable, IRuntimeTunableAdmissi
     // later re-adjust within its own bounds.
     private void SetTunedLimitLocked(int limit)
     {
+        if (_tunedLimitExpiresAt == 0)
+        {
+            _untunedTargetLimit = _targetLimit;
+        }
+
+        _tunedLimitExpiresAt = _timeProvider.GetTimestamp() + _tunedLimitDurationTicks;
         var next = Clamp(limit, TunableFloor, _maxLimit);
         if (next == _targetLimit)
         {
@@ -348,6 +368,19 @@ internal sealed class QueryConcurrencyGate : IDisposable, IRuntimeTunableAdmissi
         _lastAdjustmentDirection = next > _targetLimit ? 1 : -1;
         _targetLimit = next;
         _adjustmentCount++;
+    }
+
+    // Restores the target the gate had before the first tune, so an adaptive gate resumes where it was.
+    private void RestoreExpiredTuneLocked()
+    {
+        if (_tunedLimitExpiresAt == 0 || _timeProvider.GetTimestamp() < _tunedLimitExpiresAt)
+        {
+            return;
+        }
+
+        _tunedLimitExpiresAt = 0;
+        SetTargetLimitLocked(_untunedTargetLimit);
+        DrainWaitersLocked();
     }
 
     private void SetTargetLimitLocked(int targetLimit)

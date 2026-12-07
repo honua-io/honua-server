@@ -122,9 +122,9 @@ public sealed partial class DenseLowZoomMvtBudgetIntegrationTests : IAsyncLifeti
         var query = new FeatureQuery { SpatialReferenceSrid = 4326 };
         var limits = new TileLimits { MaxTileSize = 512_000, MaxFeaturesPerTile = configuredLimit };
         var builder = CreateQueryBuilder();
-        var expectedIds = Enumerable.Range(1, 16).Select(id => (long)id)
-            .Concat([101L, 102L]).Concat(Enumerable.Range(2001, 5000).Select(id => (long)id))
-            .Take(configuredLimit > 0 ? configuredLimit : int.MaxValue).ToArray();
+        var expectedIds = await ThinnedTileIdsAsync(configuredLimit);
+        expectedIds.Should().HaveCount(configuredLimit > 0 ? configuredLimit : 16 + 2 + 5000);
+        Array.Sort(expectedIds);
 
         for (MvtTileBudgetStep? step = MvtTileBudgetStep.Full; step is { } current; step = current.Next())
         {
@@ -132,7 +132,8 @@ public sealed partial class DenseLowZoomMvtBudgetIntegrationTests : IAsyncLifeti
                 1, 0, 0, 0, query, Options, limits, CoreGeometryStorageType.Geometry, null, current));
             MvtTileDecoder.Decode(pass!).Layer("layer").Features
                 .Select(feature => Convert.ToInt64(feature.Attributes["objectid"], System.Globalization.CultureInfo.InvariantCulture))
-                .Should().BeEquivalentTo(expectedIds, $"pass {current.Index} must retain the same identities");
+                .Order()
+                .Should().Equal(expectedIds, $"pass {current.Index} must retain the same identities");
         }
 
         var builtIn = await MvtTileBudgetFitter.ReadAsync(
@@ -148,8 +149,61 @@ public sealed partial class DenseLowZoomMvtBudgetIntegrationTests : IAsyncLifeti
             payload!.Length.Should().BeLessThanOrEqualTo((int)limits.MaxTileSize);
             MvtTileDecoder.Decode(payload).Layer("layer").Features
                 .Select(feature => Convert.ToInt64(feature.Attributes["objectid"], System.Globalization.CultureInfo.InvariantCulture))
-                .Should().BeEquivalentTo(expectedIds);
+                .Order()
+                .Should().Equal(expectedIds);
         }
+    }
+
+    [IntegrationTest]
+    public async Task GetMvtTile_DenserThanTheFeatureCapWithLowIdsInOneCorner_CoversTheWholeTile()
+    {
+        await _fixture.ExecuteAsync($"""
+            TRUNCATE {_schema}.features;
+            TRUNCATE {_schema}.dense_features;
+            INSERT INTO {_schema}.features (layer_id, objectid, geometry, attributes)
+            SELECT 1, g,
+                   CASE WHEN g <= 50000
+                        THEN ST_SetSRID(ST_MakePoint(-170 + (g % 200) * 0.01, -80 + (g / 200) * 0.01), 4326)
+                        ELSE ST_SetSRID(ST_MakePoint(-170 + ((g - 50000) % 100) * 3.4, -80 + ((g - 50000) / 100) * 1.6), 4326)
+                   END,
+                   jsonb_build_object()
+            FROM generate_series(1, 60000) AS g;
+            INSERT INTO {_schema}.dense_features (objectid, geom)
+            SELECT objectid, geometry FROM {_schema}.features;
+            """);
+        var query = new FeatureQuery { SpatialReferenceSrid = 4326 };
+        var limits = new TileLimits { MaxTileSize = long.MaxValue, MaxFeaturesPerTile = 50_000 };
+
+        var builtIn = await ExecuteScalarAsync(CreateQueryBuilder().BuildMvtTileQuery(1, 0, 0, 0, query, Options, limits));
+        var mapped = await CreateReader().GetMvtTileAsync(1, 0, 0, 0, query, Options, limits);
+
+        foreach (var payload in new[] { builtIn, mapped })
+        {
+            var features = MvtTileDecoder.Decode(payload!).Layer("layer").Features.ToList();
+            features.Should().HaveCount(50_000);
+            var outsideTheCorner = features.Count(feature =>
+                Convert.ToInt64(feature.Attributes["objectid"], System.Globalization.CultureInfo.InvariantCulture) > 50_000);
+            outsideTheCorner.Should().BeGreaterThan(5_000, "the cap keeps features across the whole tile, not only the lowest ids");
+        }
+    }
+
+    // The ids a tile keeps under a feature cap, in the order the tile query thins them.
+    private async Task<long[]> ThinnedTileIdsAsync(int configuredLimit)
+    {
+        await using var connection = new NpgsqlConnection(_fixture.ConnectionString);
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand(
+            $"SELECT objectid FROM {_schema}.features WHERE layer_id = 1 ORDER BY hashint8(objectid), objectid LIMIT @limit",
+            connection);
+        command.Parameters.AddWithValue("limit", configuredLimit > 0 ? configuredLimit : int.MaxValue);
+        var ids = new List<long>();
+        await using var reader = await command.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+        {
+            ids.Add(reader.GetInt64(0));
+        }
+
+        return [.. ids];
     }
 
     private async Task InsertAttributeHeavyFeaturesAsync()

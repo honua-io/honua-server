@@ -5,6 +5,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
 using FluentAssertions;
+using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Security.Domain;
@@ -87,7 +88,7 @@ public sealed class PortalFacadeDiscoveryContractTests(PortalFacadeDiscoveryCont
                     PrivateServiceId,
                     "Restricted Parcels",
                     protocols: [ServiceProtocols.FeatureServer],
-                    // Role-gated: the admin token (role "admin") must NOT satisfy this,
+                    // Role-gated: a named user without "portal-admin" must NOT satisfy this,
                     // proving the "private" tier and that access cannot drift from RBAC.
                     accessPolicy: new AccessPolicy { AllowedRoles = ["portal-admin"] })
                 .Build();
@@ -149,7 +150,7 @@ public sealed class PortalFacadeDiscoveryContractTests(PortalFacadeDiscoveryCont
     public async Task Search_WithNamedUserToken_ProjectsPublicAndOrgTiers_NotRoleGatedPrivate()
     {
         using var client = _fixture.CreateClient();
-        var token = await IssueAdminTokenAsync(client);
+        var token = await IssueNamedUserTokenAsync();
 
         using var response = await client.GetAsync($"/sharing/rest/search?f=json&num=25&token={token}");
 
@@ -160,9 +161,14 @@ public sealed class PortalFacadeDiscoveryContractTests(PortalFacadeDiscoveryCont
         // The org tier becomes visible once a named user authenticates, projected as "org".
         byId.Should().ContainKey(OrgServiceId).WhoseValue.Should().Be("org");
         byId.Should().ContainKey(PublicServiceId).WhoseValue.Should().Be("public");
-        // The role-gated private item stays hidden: the admin token lacks "portal-admin",
+        // The role-gated private item stays hidden: the named user lacks "portal-admin",
         // so the Portal access projection cannot over-report visibility.
         byId.Should().NotContainKey(PrivateServiceId);
+
+        var adminToken = await IssueAdminTokenAsync(client);
+        using var adminResponse = await client.GetAsync($"/sharing/rest/search?f=json&num=25&token={adminToken}");
+        (await ReadSearchAsync(adminResponse)).Results.Should().Contain(
+            r => r.Id == PrivateServiceId, "a full administrator passes every service role list");
     }
 
     [IntegrationTest]
@@ -198,7 +204,7 @@ public sealed class PortalFacadeDiscoveryContractTests(PortalFacadeDiscoveryCont
     public async Task ContentItem_RoleGatedPrivate_NamedUserWithoutRoleStillGets404()
     {
         using var client = _fixture.CreateClient();
-        var token = await IssueAdminTokenAsync(client);
+        var token = await IssueNamedUserTokenAsync();
 
         using var response = await client.GetAsync($"/sharing/rest/content/items/{PrivateServiceId}?f=json&token={token}");
 
@@ -298,6 +304,22 @@ public sealed class PortalFacadeDiscoveryContractTests(PortalFacadeDiscoveryCont
         return payload.Token;
     }
 
+    // A signed-in user outside the administrator role and outside "portal-admin".
+    private async Task<string> IssueNamedUserTokenAsync()
+    {
+        var issued = await _fixture.GetService<IPortalTokenIssuer>().IssueAsync(
+            new PortalTokenIssueRequest(
+                "portal-viewer",
+                "portal-viewer",
+                TenantId: null,
+                Roles: ["viewer"],
+                PortalTokenClientType.Ip,
+                ClientIp.ToString(),
+                DateTimeOffset.UtcNow.AddMinutes(30)),
+            CancellationToken.None);
+        return issued.Token;
+    }
+
     private static async Task<SearchPayload> ReadSearchAsync(HttpResponseMessage response)
     {
         var json = await response.Content.ReadAsStringAsync();
@@ -395,8 +417,9 @@ public sealed class PortalFacadeDiscoveryContractTests(PortalFacadeDiscoveryCont
         using var contentDocument = JsonDocument.Parse(await content.Content.ReadAsStringAsync());
         contentDocument.RootElement.GetProperty("folders").ValueKind.Should().Be(JsonValueKind.Array);
         contentDocument.RootElement.GetProperty("items").ValueKind.Should().Be(JsonValueKind.Array);
+        // A full administrator passes the private item's role list.
         contentDocument.RootElement.GetProperty("items").EnumerateArray()
-            .Select(item => item.GetProperty("id").GetString()).Should().Equal(PublicServiceId);
+            .Select(item => item.GetProperty("id").GetString()).Should().BeEquivalentTo([PublicServiceId, PrivateServiceId]);
 
         using var form = new FormUrlEncodedContent(new Dictionary<string, string>
         {
@@ -431,7 +454,7 @@ public sealed class PortalFacadeDiscoveryContractTests(PortalFacadeDiscoveryCont
     public async Task Search_Clauses_FilterVisibleItems(string query, bool includesPublic, bool includesOrg)
     {
         using var client = _fixture.CreateClient();
-        var token = await IssueAdminTokenAsync(client);
+        var token = await IssueNamedUserTokenAsync();
         using var response = await client.GetAsync($"/sharing/rest/search?f=json&token={token}&q={Uri.EscapeDataString(query)}");
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);

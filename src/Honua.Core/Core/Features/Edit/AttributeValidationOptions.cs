@@ -25,4 +25,9 @@ public enum ExactValueCoercion
 public readonly record struct AttributeValidationOptions(
     AttributeValidationProfile Profile = AttributeValidationProfile.Strict,
     AttributeMutationOperation Operation = AttributeMutationOperation.Insert,
-    ExactValueCoercion Coercion = ExactValueCoercion.None);
+    ExactValueCoercion Coercion = ExactValueCoercion.None)
+{
+    // Set when the row's subtype is known from the stored row, as on a partial update; otherwise it is
+    // read from the submitted attributes.
+    public IReadOnlySet<string>? SubtypeDomainFields { get; init; }
+}

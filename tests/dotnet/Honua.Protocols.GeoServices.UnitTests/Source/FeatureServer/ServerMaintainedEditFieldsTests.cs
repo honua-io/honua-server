@@ -44,6 +44,28 @@ public sealed class ServerMaintainedEditFieldsTests
     }
 
     [UnitTest]
+    public void Stamp_InsertWithDateAndDateTimeTrackingFields_WritesCanonicalIsoText()
+    {
+        var resource = new MetadataV2Object
+        {
+            SchemaFields =
+            [
+                new MetadataV2Field { Name = "objectid", Type = MetadataV2FieldType.BigInteger },
+                new MetadataV2Field { Name = "created_date", Type = MetadataV2FieldType.Date },
+                new MetadataV2Field { Name = "edited_at", Type = MetadataV2FieldType.DateTime }
+            ],
+            Editing = new MetadataV2ObjectEditing { CreatedAtField = "created_date", UpdatedAtField = "edited_at" }
+        };
+        var attributes = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
+
+        ServerMaintainedEditFields.Stamp(resource, attributes, isInsert: true,
+            new EditPrincipal("field-user", IsAuthenticated: true, IsAdmin: false), Now, useGlobalIds: false, existingAttributes: null);
+
+        attributes["created_date"].Should().Be("2026-11-21");
+        attributes["edited_at"].Should().Be("2026-11-21T18:30:00Z");
+    }
+
+    [UnitTest]
     public void OmitClientInsertValues_InsertWithNullObjectId_OmitsObjectIdAndValidatesOtherFields()
     {
         var resource = NonNullableObjectIdResource();

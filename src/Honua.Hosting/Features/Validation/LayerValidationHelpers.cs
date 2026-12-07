@@ -998,7 +998,7 @@ internal static partial class LayerValidationHelpers
             _ => null
         };
 
-    // A write whose storage is not the shared features table returns 501, because the write would land where it cannot be read back.
+    // A write whose storage is not served by the managed writer returns 501 unless a bound source writer exists.
     private static async Task<IResult?> ValidateWriteRoutingAsync(
         HttpContext context,
         MetadataV2ValidationResult validation,
@@ -1011,27 +1011,13 @@ internal static partial class LayerValidationHelpers
 
         var snapshot = validation.Snapshot
             ?? await GetV2SnapshotAsync(context, cancellationToken).ConfigureAwait(false);
-        var storageBinding = snapshot.ResolveStorageBinding(validation.Publication);
-        if (storageBinding is null || storageBinding.StorageType != MetadataV2StorageType.RelationalTable)
+        if (ManagedWriteStorage.SourceTableOf(snapshot, validation.Publication) is null)
         {
-            // Non-relational (or unresolvable) storage is out of this guard's scope: the
-            // read paths raise their own diagnostics for a binding they cannot map.
             return null;
         }
 
-        FeatureStorageMapping mapping;
-        try
-        {
-            mapping = FeatureStorageMapping.FromMetadata(validation.Resource, storageBinding);
-        }
-        catch (InvalidOperationException)
-        {
-            // An unmappable binding is a metadata defect the read paths already report;
-            // do not convert it into a write-specific error here.
-            return null;
-        }
-
-        if (mapping.SupportsManagedWrites)
+        if (await new PublicationEditTarget(snapshot, validation.Service, validation.Publication)
+                .HasSourceWriterAsync(context, cancellationToken).ConfigureAwait(false))
         {
             return null;
         }

@@ -362,38 +362,52 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
 
         var effectiveQuery = await ApplyReadSecurityAsync(
             query ?? new FeatureQuery(), cancellationToken).ConfigureAwait(false);
-        var geometryExpression = BuildGeometryExpression(effectiveQuery);
+        var result = await ReadSpatialEstimatesAsync(effectiveQuery, SpatialEstimate.Extent, cancellationToken).ConfigureAwait(false);
+        return result.Extent;
+    }
+
+    private enum SpatialEstimate
+    {
+        Extent,
+        CountAndExtent,
+    }
+
+    private async Task<EstimateResult> ReadSpatialEstimatesAsync(
+        FeatureQuery query, SpatialEstimate estimate, CancellationToken cancellationToken)
+    {
+        var includeCount = estimate == SpatialEstimate.CountAndExtent;
+        var geometryExpression = BuildGeometryExpression(query);
         var sql = new SqlBuilder();
         sql.Append(CultureInfo.InvariantCulture, $"""
-            SELECT ST_XMin(extent), ST_YMin(extent), ST_XMax(extent), ST_YMax(extent)
+            SELECT ST_XMin(extent), ST_YMin(extent), ST_XMax(extent), ST_YMax(extent){(includeCount ? ", row_count" : "")}
             FROM (
-                SELECT ST_Extent({geometryExpression}) AS extent
-                FROM {BuildFeatureSource(effectiveQuery, sql)}
+                SELECT ST_Extent({geometryExpression}) AS extent{(includeCount ? ", COUNT(*) AS row_count" : "")}
+                FROM {BuildFeatureSource(query, sql)}
             """);
-        AppendFilter(sql, effectiveQuery, prefix: "WHERE");
-        sql.Append(CultureInfo.InvariantCulture, $"""
-
-                  {BuildWhereJoiner(sql)} {geometryExpression} IS NOT NULL
-            ) AS extent_query
-            """);
+        AppendFilter(sql, query);
+        // Estimates count every visible row. ST_Extent already ignores null geometries.
+        if (!includeCount)
+        {
+            sql.Append(CultureInfo.InvariantCulture, $" {BuildWhereJoiner(sql)} {geometryExpression} IS NOT NULL");
+        }
+        sql.Append(CultureInfo.InvariantCulture, ") AS extent_query");
 
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-        var readRequest = CreateCachedPlanReadRequest(connection, sql, "storage_mapped_extent");
+        var readRequest = CreateCachedPlanReadRequest(connection, sql, includeCount ? "storage_mapped_estimates" : "storage_mapped_extent");
         await using var ownedReader = await ExecuteReaderWithPlanHealAsync(readRequest, cancellationToken).ConfigureAwait(false);
         var reader = ownedReader.Reader;
-
-        if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false) || reader.IsDBNull(0))
+        if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
-            return null;
+            return default;
         }
 
-        var srid = effectiveQuery.OutputSrid ?? _advertisedSrid;
-        return FeatureExtent.Create(
-            reader.GetDouble(0),
-            reader.GetDouble(1),
-            reader.GetDouble(2),
-            reader.GetDouble(3),
-            srid);
+        return new EstimateResult
+        {
+            EstimatedCount = includeCount ? reader.GetInt64(4) : 0,
+            Extent = reader.IsDBNull(0) ? null : FeatureExtent.Create(
+                reader.GetDouble(0), reader.GetDouble(1), reader.GetDouble(2), reader.GetDouble(3),
+                query.OutputSrid ?? _advertisedSrid)
+        };
     }
 
     public async Task<ImmutableArray<IReadOnlyDictionary<string, object?>>> QueryStatisticsAsync(
@@ -449,15 +463,16 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
 
     public async Task<EstimateResult> GetEstimatesAsync(int layerId, CancellationToken cancellationToken = default)
     {
-        var countTask = CountAsync(layerId, new FeatureQuery(), cancellationToken);
-        var extentTask = GetExtentAsync(layerId, null, cancellationToken);
-        await Task.WhenAll(countTask, extentTask).ConfigureAwait(false);
-
-        return new EstimateResult
+        var query = await ApplyReadSecurityAsync(new FeatureQuery(), cancellationToken).ConfigureAwait(false);
+        if (_geometryColumn == null)
         {
-            EstimatedCount = await countTask.ConfigureAwait(false),
-            Extent = await extentTask.ConfigureAwait(false)
-        };
+            return new EstimateResult
+            {
+                EstimatedCount = await CountCoreAsync(query, isAssociatedFeatureRead: false, cancellationToken).ConfigureAwait(false)
+            };
+        }
+
+        return await ReadSpatialEstimatesAsync(query, SpatialEstimate.CountAndExtent, cancellationToken).ConfigureAwait(false);
     }
 
     public Task<QueryResult<Feature>> QueryTopFeaturesAsync(
@@ -513,9 +528,10 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         query = await ApplyReadSecurityAsync(query, cancellationToken).ConfigureAwait(false);
+        await using var budget = await OpenBudgetedConnectionAsync(query, cancellationToken).ConfigureAwait(false);
         await using var session = await OpenFeatureReadSessionAsync(
             query,
-            new FeatureReadOpenOptions(FeatureReadPagingMode.Exact, FeatureReadPlanMode.Default),
+            new FeatureReadOpenOptions(FeatureReadPagingMode.Exact, FeatureReadPlanMode.Default, budget?.Lease),
             cancellationToken).ConfigureAwait(false);
         var reader = session.Reader!;
         var rowContext = new MappedFeatureRowContext
@@ -528,6 +544,12 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
             yield return ReadFeature(reader, rowContext);
+        }
+
+        await session.DisposeQueryAsync().ConfigureAwait(false);
+        if (budget is not null)
+        {
+            await budget.CommitAsync(cancellationToken).ConfigureAwait(false);
         }
     }
 
@@ -617,8 +639,9 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         // returnM); ST_AsBinary emits 2D OGC WKB and silently drops higher ordinates. EWKB is read
         // transparently by the WKB consumers, so 2D-only data is unaffected.
         var geometryEncoder = query.IncludeZ || query.IncludeM ? "ST_AsEWKB" : "ST_AsBinary";
-        var geometrySelect = _geometryColumn == null
-            ? "NULL"
+        var readGeometry = !query.ExcludeGeometry || query.IncludeReadStateToken;
+        var geometrySelect = !readGeometry || _geometryColumn == null
+            ? "NULL::bytea"
             : $"{geometryEncoder}({BuildGeometryExpression(query)})";
         var nativeAttributes = projection != FeatureSelectProjection.Json ? BuildNativeAttributesProjection(query, sql) : null;
         var attributesSelect = nativeAttributes ?? BuildAttributesJsonbExpression(query, sql);
@@ -1015,7 +1038,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         {
             foreach (var groupByField in query.GroupByFields.Value)
             {
-                var groupByExpression = ResolveColumnExpression(groupByField, sql);
+                var groupByExpression = ResolveGroupKeyExpression(groupByField, sql);
                 selectParts.Add($"{groupByExpression} AS {ValidateAndQuoteIdentifier(groupByField)}");
                 groupByExpressions.Add(groupByExpression);
             }
@@ -1036,6 +1059,34 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         AppendPagination(sql, query);
 
         return await ReadStatisticsRowsAsync(sql, cancellationToken).ConfigureAwait(false);
+    }
+
+    // A JSONB accessor yields text: group and return numeric keys by their declared type so
+    // 2 sorts before 10, 1 and 1.0 share a group, and the value matches the advertised field type.
+    // A stored value that is not a number groups with NULL.
+    private string ResolveGroupKeyExpression(string fieldName, SqlBuilder sql)
+    {
+        var column = ResolveColumnExpression(fieldName, sql);
+        if (!IsJsonNumericField(fieldName))
+        {
+            return column;
+        }
+
+        // Decimal keys stay text: the statistics reader would turn a numeric key into a double and merge distinct values.
+        return TryResolveFieldType(fieldName) switch
+        {
+            MetadataV2FieldType.Integer or MetadataV2FieldType.BigInteger => $"({BuildLenientNumericExpression(column)})::bigint",
+            MetadataV2FieldType.Double or MetadataV2FieldType.Float => $"({BuildLenientNumericExpression(column)})::double precision",
+            _ => column,
+        };
+    }
+
+    // Stored JSONB values of a numeric field can be "1.0", "" or text that is not a number at
+    // all. Read the numeric ones as numbers and the rest as NULL rather than failing the query.
+    private static string BuildLenientNumericExpression(string valueExpression)
+    {
+        var text = $"btrim(({valueExpression})::text)";
+        return $"(CASE WHEN {text} ~ '^[-+]?([0-9]+[.]?[0-9]*|[.][0-9]+)([eE][-+]?[0-9]+)?$' THEN {text}::numeric END)";
     }
 
     private void AddOutStatistics(List<string> selectParts, ImmutableArray<StatisticDefinition> statistics, SqlBuilder sql)
@@ -1500,7 +1551,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         yield return (_primaryKeyColumn, string.Empty);
     }
 
-    private static void AppendDistinctOrderBy(SqlBuilder sql, FeatureQuery query)
+    private void AppendDistinctOrderBy(SqlBuilder sql, FeatureQuery query)
     {
         if (!query.OrderBy.HasValue || query.OrderBy.Value.IsDefaultOrEmpty)
         {
@@ -1512,7 +1563,10 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         foreach (var clause in query.OrderBy.Value)
         {
             var key = sql.AddParameter(clause.Field);
-            var expression = $"NULLIF(attributes::jsonb ->> {key}::text, '')";
+            var valueText = $"(attributes::jsonb ->> {key}::text)";
+            var expression = TryResolveFieldType(clause.Field) is { } fieldType && IsNumericFieldType(fieldType)
+                ? BuildLenientNumericExpression(valueText)
+                : $"NULLIF({valueText}, '')";
             clauses.Add($"{expression} {(clause.Ascending ? "ASC" : "DESC")}{FeatureQueryBuilder.GetNullOrderingSuffix(clause.NullOrdering)}");
         }
 

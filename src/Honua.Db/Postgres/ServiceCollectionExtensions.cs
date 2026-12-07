@@ -552,10 +552,12 @@ internal static partial class ServiceCollectionExtensions
                 configuration["Database:Schema"]));
 
         services.AddScoped<IStyleSaveLock>(serviceProvider =>
-            new PostgresStyleSaveLock(
+            new PostgresAdvisorySaveLock(
                 serviceProvider.GetRequiredService<IAdoNetDatabaseConnectionProvider>(),
-                configuration["Database:Schema"],
-                StyleSaveLockWaitMilliseconds(serviceProvider.GetRequiredService<IConfiguration>())));
+                new AdvisorySaveLockScope(
+                    PostgresAdvisorySaveLock.StyleSaveScope,
+                    configuration["Database:Schema"],
+                    StyleSaveLockWaitMilliseconds(serviceProvider.GetRequiredService<IConfiguration>()))));
 
         // Reconciles Type=Style graph resources + StyleResourceIds with the style catalog
         services.AddScoped<IMetadataV2StyleGraphSync, Features.Metadata.PostgresMetadataV2StyleGraphSync>();

@@ -124,7 +124,7 @@ internal sealed class AwsSecretsManagerResolver : IConnectionSecretResolver, IDi
         var region = ResolveRegion(secretId);
         var credentials = await GetCredentialsAsync(cancellationToken).ConfigureAwait(false);
 
-        var endpoint = new Uri($"https://secretsmanager.{region}.amazonaws.com/");
+        var endpoint = GetSecretsEndpoint(region, PrivateEndpointHost);
         var payload = BuildPayload(secretId, versionStage, versionId);
 
         for (var attempt = 1; attempt <= MaxSecretAttempts; attempt++)
@@ -552,6 +552,33 @@ internal sealed class AwsSecretsManagerResolver : IConnectionSecretResolver, IDi
         {
             return false;
         }
+    }
+
+    internal static string? PrivateEndpointHost
+        => NormalizePrivateEndpointHost(Environment.GetEnvironmentVariable("HONUA_AWS_SECRETS_VPCE_DNS"));
+
+    internal static string? NormalizePrivateEndpointHost(string? value)
+        => string.IsNullOrWhiteSpace(value) ? null : value;
+
+    internal static Uri GetSecretsEndpoint(string region, string? privateHost)
+    {
+        if (region.Length == 0 || !region.All(c => char.IsAsciiLetterOrDigit(c) || c == '-'))
+        {
+            throw new InvalidOperationException("Invalid Secrets Manager region.");
+        }
+        privateHost = NormalizePrivateEndpointHost(privateHost);
+        if (privateHost == null)
+        {
+            return new Uri($"https://secretsmanager.{region}.amazonaws.com/");
+        }
+        var suffix = $".secretsmanager.{region}.vpce.amazonaws.com";
+        var label = privateHost.Split('.')[0];
+        if (!privateHost.Equals(label + suffix, StringComparison.Ordinal) || !label.StartsWith("vpce-", StringComparison.Ordinal) ||
+            label.Length is < 6 or > 63 || !label.All(c => char.IsAsciiLetterOrDigit(c) || c == '-'))
+        {
+            throw new InvalidOperationException("Invalid private Secrets Manager endpoint.");
+        }
+        return new Uri($"https://{privateHost}/");
     }
 
     private static string ResolveRegion(string secretId)

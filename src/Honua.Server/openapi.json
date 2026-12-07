@@ -746,6 +746,14 @@
                             "type": "array",
                             "items": {}
                           },
+                          "truncated": {
+                            "type": "boolean",
+                            "description": "distinct and grouped-count: true when more values matched than limit returned."
+                          },
+                          "otherCount": {
+                            "type": "integer",
+                            "description": "grouped-count: matching features in the groups past limit; with the groups it accounts for every matching feature, barring concurrent edits."
+                          },
                           "bins": {
                             "type": "array",
                             "items": {
@@ -864,8 +872,14 @@
               }
             }
           },
-          "207": {
-            "description": "Batch operation completed with mixed results",
+          "400": {
+            "description": "Invalid request"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Authenticated caller is not authorized to modify this collection",
             "content": {
               "application/json": {
                 "schema": {
@@ -874,17 +888,38 @@
               }
             }
           },
-          "400": {
-            "description": "Invalid request"
-          },
-          "401": {
-            "description": "Authentication required"
-          },
-          "403": {
-            "description": "Authenticated caller is not authorized to modify this collection"
-          },
           "404": {
             "description": "Collection not found"
+          },
+          "409": {
+            "description": "Nothing was saved: an operation targets a missing, changed or locked feature",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchOperationResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Nothing was saved: an operation failed validation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchOperationResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Nothing was saved: an operation failed on the server",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchOperationResponse"
+                }
+              }
+            }
           }
         }
       }

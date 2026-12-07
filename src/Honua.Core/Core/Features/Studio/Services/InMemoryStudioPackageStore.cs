@@ -151,6 +151,20 @@ public sealed partial class InMemoryStudioPackageStore : IStudioPackageStore
         CancellationToken cancellationToken = default) =>
         CreateVersionCoreAsync(draft, changeNote, actorId, checkpoint: null, cancellationToken);
 
+    public Task AdvanceDraftBaseVersionAsync(Guid draftId, Guid versionId, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        lock (_gate)
+        {
+            if (_drafts.TryGetValue(draftId, out var existing))
+            {
+                _drafts[draftId] = existing with { BaseVersionId = versionId };
+            }
+        }
+
+        return Task.CompletedTask;
+    }
+
     public Task<StudioContentVersion> CreateCheckpointVersionAsync(
         StudioPackageDraft draft,
         string? changeNote,
@@ -219,13 +233,19 @@ public sealed partial class InMemoryStudioPackageStore : IStudioPackageStore
 
         lock (_gate)
         {
-            if (!_drafts.ContainsKey(draft.DraftId))
+            if (!_drafts.TryGetValue(draft.DraftId, out var storedDraft))
             {
                 throw new KeyNotFoundException("Studio package draft was not found.");
             }
 
             var item = GetOrCreateItem(draft.ItemId, draft.PackageKey, draft.WorkspaceId, draft.Family, draft.OwnerId, draft.TenantId, draft.CreatedBy, draft.CreatedAt);
             var versions = GetVersions(draft.ItemId);
+            EnsureDraftIsCurrent(draft, storedDraft);
+            if (checkpoint is null)
+            {
+                EnsureDraftBuildsOnCurrentVersion(storedDraft, item, versions);
+            }
+
             var hashInput = StudioPackageHash.ComputeInput(draft.Envelope);
             var version = new StudioContentVersion
             {
@@ -260,7 +280,30 @@ public sealed partial class InMemoryStudioPackageStore : IStudioPackageStore
                 UpdatedBy = actorId,
                 UpdatedAt = version.CreatedAt,
             };
+            _drafts[draft.DraftId] = _drafts[draft.DraftId] with { BaseVersionId = version.VersionId };
             return Task.FromResult(version);
+        }
+    }
+
+    private static void EnsureDraftIsCurrent(StudioPackageDraft draft, StudioPackageDraft storedDraft)
+    {
+        if (storedDraft.Generation != draft.Generation)
+        {
+            throw new InvalidOperationException("Stale draft generation; refresh and retry.");
+        }
+    }
+
+    // The current version must be the one this draft was opened from or one it saved.
+    private static void EnsureDraftBuildsOnCurrentVersion(
+        StudioPackageDraft storedDraft,
+        StudioContentItemRecord item,
+        List<StudioContentVersion> versions)
+    {
+        if (item.CurrentVersionId is { } currentVersionId
+            && currentVersionId != storedDraft.BaseVersionId
+            && versions.FirstOrDefault(existing => existing.VersionId == currentVersionId)?.SourceDraftId != storedDraft.DraftId)
+        {
+            throw new StudioVersionBaseConflictException(storedDraft.ItemId, storedDraft.BaseVersionId, currentVersionId);
         }
     }
 

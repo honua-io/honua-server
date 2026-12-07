@@ -39,18 +39,10 @@ internal static class DateBinBoundarySql
 
     private static string MapCalendarUnit(string unit)
     {
-        return unit.ToLowerInvariant() switch
-        {
-            "year" => "year",
-            "quarter" => "quarter",
-            "month" => "month",
-            "week" => "week",
-            "day" => "day",
-            "hour" => "hour",
-            "minute" => "minute",
-            "second" => "second",
-            _ => "month"
-        };
+        var normalized = unit.ToLowerInvariant();
+        return DateBinDefinition.CalendarUnits.Contains(normalized)
+            ? normalized
+            : throw new ArgumentException($"Unsupported calendar unit: {unit}", nameof(unit));
     }
 
     private static string FormatInterval(TimeSpan interval)

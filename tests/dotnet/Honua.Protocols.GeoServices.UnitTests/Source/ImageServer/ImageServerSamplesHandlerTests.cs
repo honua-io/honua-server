@@ -29,6 +29,43 @@ public class ImageServerSamplesHandlerTests
 
     [UnitTest]
     [Operation(Operations.Query)]
+    public async Task GetSamplesAsync_NativeBatch_FormatsCoveredPointsInOrderAndCapsInput()
+    {
+        var store = Substitute.For<IRasterStore, ISingleRasterPointSampler>();
+        var sampler = (ISingleRasterPointSampler)store;
+        double[] expectedX = [3, 1, 2];
+        sampler.TrySampleSingleRasterAsync(1,
+            Arg.Is<RasterSampleCoordinates>(p => p.Srid == 4326 && p.X.SequenceEqual(expectedX)),
+            Arg.Any<CancellationToken>())
+            .Returns(new RasterPointSamples(7, 0.5,
+                [new() { [1] = 30d, [2] = null }, null, new() { [1] = 20d, [2] = 21d }]));
+        var handler = CreateHandler(Substitute.For<IZarrStore>(), store);
+        var values = new Dictionary<string, StringValues>
+        {
+            ["geometry"] = """{"points":[[3,0],[1,0],[2,0],[4,0]]}""",
+            ["sampleCount"] = "3",
+        };
+
+        var context = CreateImageServerContext();
+        var result = await handler.GetSamplesAsync(context, 1, values, CancellationToken.None);
+        await result.ExecuteAsync(context);
+
+        context.Response.Body.Position = 0;
+        using var json = await JsonDocument.ParseAsync(context.Response.Body);
+        var samples = json.RootElement.GetProperty("samples");
+        samples.GetArrayLength().Should().Be(2);
+        samples[0].GetProperty("location").GetProperty("x").GetDouble().Should().Be(3);
+        samples[0].GetProperty("value").GetString().Should().Be("30 NoData");
+        samples[0].GetProperty("rasterId").GetInt64().Should().Be(7);
+        samples[0].GetProperty("resolution").GetDouble().Should().Be(0.5);
+        samples[0].GetProperty("attributes").GetProperty("Band_2").ValueKind.Should().Be(JsonValueKind.Null);
+        samples[1].GetProperty("location").GetProperty("x").GetDouble().Should().Be(2);
+        await store.DidNotReceiveWithAnyArgs().QueryRastersAsync(default, default!, default);
+        await store.DidNotReceiveWithAnyArgs().IdentifyAsync(default, default, default, default);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Query)]
     public void GetSamples_PolylineSampleDistanceCarriesSpacingAcrossVertices()
     {
         var ok = ImageServerGeometryHelpers.TryGetSamplePoints(
@@ -216,9 +253,10 @@ public class ImageServerSamplesHandlerTests
     [Operation(Operations.Query)]
     public async Task GetSamplesAsync_LockRasterMosaicRule_SamplesOnlyTheLockedRaster()
     {
-        _rasterStore.QueryRastersAsync(default, default!, default)
+        var rasterStore = Substitute.For<IRasterStore, ISingleRasterPointSampler>();
+        rasterStore.QueryRastersAsync(default, default!, default)
             .ReturnsForAnyArgs([SampleRaster(1), SampleRaster(2)]);
-        _rasterStore.IdentifyAsync(
+        rasterStore.IdentifyAsync(
                 1,
                 2,
                 Arg.Any<double>(),
@@ -234,10 +272,10 @@ public class ImageServerSamplesHandlerTests
                 HasData = true,
                 BandValues = new Dictionary<int, object?> { [1] = 2.0 },
             });
-        var handler = CreateHandler(Substitute.For<IZarrStore>());
+        var handler = CreateHandler(Substitute.For<IZarrStore>(), rasterStore);
         var values = new Dictionary<string, StringValues>(StringComparer.OrdinalIgnoreCase)
         {
-            ["geometry"] = "{\"points\":[[0,0]]}",
+            ["geometry"] = "{\"points\":[[0,0],[1,1]]}",
             ["mosaicRule"] = "{\"mosaicMethod\":\"esriMosaicLockRaster\",\"lockRasterIds\":[2]}",
         };
 
@@ -248,8 +286,12 @@ public class ImageServerSamplesHandlerTests
         context.Response.StatusCode.Should().Be(StatusCodes.Status200OK);
         context.Response.Body.Position = 0;
         using var json = await JsonDocument.ParseAsync(context.Response.Body);
-        json.RootElement.GetProperty("samples")[0].GetProperty("rasterId").GetInt64().Should().Be(2);
-        await _rasterStore.DidNotReceive().IdentifyAsync(
+        var samples = json.RootElement.GetProperty("samples");
+        samples.GetArrayLength().Should().Be(2);
+        samples[0].GetProperty("rasterId").GetInt64().Should().Be(2);
+        samples[1].GetProperty("rasterId").GetInt64().Should().Be(2);
+        await ((ISingleRasterPointSampler)rasterStore).DidNotReceiveWithAnyArgs().TrySampleSingleRasterAsync(default, default!);
+        await rasterStore.DidNotReceive().IdentifyAsync(
             1,
             1,
             Arg.Any<double>(),
@@ -257,7 +299,7 @@ public class ImageServerSamplesHandlerTests
             Arg.Any<int?>(),
             Arg.Any<RasterIdentifyRendering?>(),
             Arg.Any<CancellationToken>());
-        await _rasterStore.DidNotReceiveWithAnyArgs().IdentifyMosaicAsync(
+        await rasterStore.DidNotReceiveWithAnyArgs().IdentifyMosaicAsync(
             default, default!, default, default, default, default, default, default, default, default);
     }
 
@@ -320,7 +362,7 @@ public class ImageServerSamplesHandlerTests
         await AssertGeoServicesErrorAsync(context, result, StatusCodes.Status400BadRequest);
     }
 
-    private ImageServerSamplesHandler CreateHandler(IZarrStore zarrStore)
+    private ImageServerSamplesHandler CreateHandler(IZarrStore zarrStore, IRasterStore? rasterStore = null)
     {
         var sampler = new ZarrPointSliceReader(
             zarrStore,
@@ -328,7 +370,7 @@ public class ImageServerSamplesHandlerTests
             new[] { (ICloudRangeReader)_currentRangeReader });
         return new ImageServerSamplesHandler(
             _graphProvider,
-            _rasterStore,
+            rasterStore ?? _rasterStore,
             sampler,
             NullLogger<ImageServerSamplesHandler>.Instance);
     }

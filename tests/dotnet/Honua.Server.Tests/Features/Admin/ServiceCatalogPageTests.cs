@@ -226,6 +226,61 @@ public sealed class ServiceCatalogPageTests
         ServiceCatalogPage.Create(Snapshot(graph), query).Total.Should().Be(expectedTotal);
     }
 
+    [UnitTest]
+    public void ConnectionId_EmptyServiceAndMultiConnectionService_ReportOwningConnectionId()
+    {
+        const string ownerConnection = "11111111-1111-1111-1111-111111111111";
+        const string secondConnection = "22222222-2222-2222-2222-222222222222";
+        var managedConnection = Guid.Parse("33333333-3333-3333-3333-333333333333");
+        var built = new TestMetadataV2GraphBuilder()
+            .AddResource("res-a", "a")
+            .AddResource("res-b", "b")
+            .AddStorageBinding("bind-a", "res-a", "public.a", connectionId: ownerConnection, storageLayerId: 1)
+            .AddStorageBinding("bind-b", "res-b", "public.b", connectionId: secondConnection, storageLayerId: 2)
+            .AddService("svc-empty", "a-empty")
+            .AddService("svc-multi", "b-multi")
+            .AddService("svc-legacy-empty", "c-legacy-empty")
+            .AddPublication("pub-a", "svc-multi", "res-a")
+            .AddPublication("pub-b", "svc-multi", "res-b")
+            .Build();
+        var graph = built with
+        {
+            Services = built.Services.Select(service => service.Metadata.Id is "svc-empty" or "svc-multi"
+                ? service with { ConnectionId = ownerConnection }
+                : service).ToArray(),
+        };
+        var scope = new ServiceListScope { ManagedConnectionId = managedConnection };
+
+        var page = ServiceCatalogPage.Create(Snapshot(graph), new AdminListQuery(1, 100, null), scope);
+
+        page.Items.Single(item => item.ServiceName == "a-empty").ConnectionId.Should().Be(ownerConnection);
+        page.Items.Single(item => item.ServiceName == "b-multi").ConnectionId.Should().Be(ownerConnection);
+        page.Items.Single(item => item.ServiceName == "c-legacy-empty").ConnectionId.Should().Be(managedConnection.ToString("D"));
+    }
+
+    [UnitTest]
+    public void TryParseAuditFilterAndExport_HasAgentQueryParameter_ParsesValidBooleansAndRejectsInvalidValues()
+    {
+        var trueQuery = new Microsoft.AspNetCore.Http.QueryCollection(
+            Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery("hasAgent=true&actorType=UserId"));
+        ObservabilityAuditEndpoints.TryParseAuditFilter(trueQuery, out var listFilter, out var listError).Should().BeTrue(listError);
+        listFilter.HasAgent.Should().BeTrue();
+        ObservabilityAuditEndpoints.TryParseExportFilter(trueQuery, out var exportFilter, out _, out var exportError).Should().BeTrue(exportError);
+        exportFilter.HasAgent.Should().BeTrue();
+
+        var falseQuery = new Microsoft.AspNetCore.Http.QueryCollection(
+            Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery("hasAgent=false"));
+        ObservabilityAuditEndpoints.TryParseAuditFilter(falseQuery, out listFilter, out listError).Should().BeTrue(listError);
+        listFilter.HasAgent.Should().BeFalse();
+
+        var invalidQuery = new Microsoft.AspNetCore.Http.QueryCollection(
+            Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery("hasAgent=maybe"));
+        ObservabilityAuditEndpoints.TryParseAuditFilter(invalidQuery, out _, out listError).Should().BeFalse();
+        listError.Should().Contain("hasAgent");
+        ObservabilityAuditEndpoints.TryParseExportFilter(invalidQuery, out _, out _, out exportError).Should().BeFalse();
+        exportError.Should().Contain("hasAgent");
+    }
+
     private static MetadataV2GraphSnapshot Catalog(int count)
     {
         var builder = new TestMetadataV2GraphBuilder().AddResource("res-1", "resource");

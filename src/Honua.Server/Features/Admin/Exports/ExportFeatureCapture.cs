@@ -2,38 +2,57 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Immutable;
+using System.Runtime.CompilerServices;
+using System.Security.Cryptography;
 using Honua.Core.Configuration;
+using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
 using Honua.Infrastructure.Services;
-using NetTopologySuite.Geometries;
-using NetTopologySuite.IO;
 
 namespace Honua.Server.Features.Admin.Exports;
 
-// One read of the source layer in WGS 84, shared by the GeoParquet artifact and the descriptor.
-internal sealed class ExportFeatureCapture
+internal sealed record ExportCaptureSource
+{
+    public required IFeatureReader Reader { get; init; }
+    public required int StorageLayerId { get; init; }
+    public required MetadataV2Object Resource { get; init; }
+    public required ExportFields Fields { get; init; }
+    public required LimitsOptions Limits { get; init; }
+    public required IReadOnlyDictionary<string, string> FileMetadata { get; init; }
+}
+
+// One read of the source layer in WGS 84, written straight to a scratch GeoParquet file. The layer is counted
+// before any row is read, so an oversize layer is refused up front; only the identity values and a thumbnail
+// sample stay in memory while the rows stream through.
+internal sealed class ExportFeatureCapture : IAsyncDisposable
 {
     internal const string CaptureIdMetadataKey = "honua:captureId";
     internal const string PublicationIdMetadataKey = "honua:exportId";
     internal const string VersionMetadataKey = "honua:publicationVersion";
+    internal const int MaxFeatures = 500_000;
     private const int PageSize = 5000;
-    private const int MaxFeatures = 500_000;
 
-    private ExportFeatureCapture(
-        QueryResult<Feature> features,
-        (double[] Bounds, IReadOnlyList<string> GeometryTypes) extent,
-        ImmutableArray<string> undeclaredAttributes)
+    // The tile job runs under the default job timeout, so its single streaming read gets the same budget.
+    internal static readonly TimeSpan ReadBudget = JobTimeoutPolicy.Default.MaxDuration;
+
+    private ExportFeatureCapture(Stream geoParquet, string geoParquetSha256, ExportCaptureTally tally)
     {
-        Features = features;
-        Bounds = extent.Bounds;
-        GeometryTypes = extent.GeometryTypes;
-        UndeclaredAttributes = undeclaredAttributes;
+        GeoParquet = geoParquet;
+        GeoParquetSha256 = geoParquetSha256;
+        FeatureCount = tally.FeatureCount;
+        (Bounds, GeometryTypes) = tally.Extent();
+        UndeclaredAttributes = tally.UndeclaredAttributes();
+        ThumbnailFeatures = tally.ThumbnailFeatures;
     }
 
-    public QueryResult<Feature> Features { get; }
+    public Stream GeoParquet { get; }
+
+    public string GeoParquetSha256 { get; }
+
+    public int FeatureCount { get; }
 
     public double[] Bounds { get; }
 
@@ -42,113 +61,112 @@ internal sealed class ExportFeatureCapture
     // Stored attribute keys with no public field; tiles must withhold them as GeoParquet does.
     public ImmutableArray<string> UndeclaredAttributes { get; }
 
-    public static async Task<ExportFeatureCapture> ReadAsync(
-        IFeatureReader reader,
-        int storageLayerId,
-        ExportFields fields,
+    public IReadOnlyList<Feature> ThumbnailFeatures { get; }
+
+    public static async Task<ExportFeatureCapture> ReadAsync(ExportCaptureSource source, CancellationToken cancellationToken)
+    {
+        var count = await source.Reader.CountAsync(
+            source.StorageLayerId, new FeatureQuery { EnforcedMaskedFields = source.Fields.Hidden }, cancellationToken).ConfigureAwait(false);
+        if (count > MaxFeatures)
+        {
+            throw new ExportException($"Export supports at most {MaxFeatures} features per layer; this layer has {count}.");
+        }
+
+        var tally = new ExportCaptureTally(source.Fields, count);
+        var (geoParquet, _) = await GeoParquetFeatureWriter.FormatAsGeoParquetStreamAsync(
+            tally.ObserveAsync(ReadFeaturesAsync(source, cancellationToken), cancellationToken),
+            source.Resource,
+            BuildEncodingOptions(source),
+            cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await AppendIdentityBloomFiltersAsync(geoParquet, source, cancellationToken).ConfigureAwait(false);
+            var sha256 = Convert.ToHexStringLower(await SHA256.HashDataAsync(geoParquet, cancellationToken).ConfigureAwait(false));
+            geoParquet.Position = 0;
+            return new ExportFeatureCapture(geoParquet, sha256, tally);
+        }
+        catch
+        {
+            await geoParquet.DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    private static GeoParquetStreamEncodingOptions BuildEncodingOptions(ExportCaptureSource source) => new()
+    {
+        ObjectIdFieldName = source.Fields.ObjectIdField,
+        ReturnGeometry = true,
+        OutputSrid = SpatialReference.WGS84.Wkid,
+        ReturnZ = true,
+        ReturnM = false,
+        GeometryLimits = source.Limits.Geometry,
+        OutFields = [.. source.Fields.ParquetFields],
+        EncodingLimits = GeoParquetLimits.ForArtifact(source.Limits.GeoParquet),
+        FileMetadata = source.FileMetadata,
+        ObjectIdAsText = source.Fields.IdentityIsObjectId
+    };
+
+    public ValueTask DisposeAsync() => GeoParquet.DisposeAsync();
+
+    private static async Task AppendIdentityBloomFiltersAsync(
+        Stream geoParquet,
+        ExportCaptureSource source,
         CancellationToken cancellationToken)
     {
-        var features = ImmutableArray.CreateBuilder<Feature>();
+        var fields = source.Fields;
+        var identityColumn = fields.IdentityIsObjectId ? fields.ObjectIdField : fields.IdentityField;
+        var maxBytes = GeoParquetLimits.ForArtifact(source.Limits.GeoParquet).MaxArtifactBytes;
+        try
+        {
+            await ParquetBloomFilter.AddToTextColumnAsync(geoParquet, identityColumn, cancellationToken).ConfigureAwait(false);
+        }
+        catch (GeoParquetLimitExceededException) when (maxBytes is { } cap)
+        {
+            throw new ExportException(
+                $"The GeoParquet file with its identity Bloom filters exceeded the {cap}-byte artifact limit (Limits:GeoParquet:MaxArtifactBytes).");
+        }
+
+        if (maxBytes is { } artifactCap && geoParquet.Length > artifactCap)
+        {
+            throw new ExportException(
+                $"The GeoParquet file with its identity Bloom filters is {geoParquet.Length} bytes, over the {artifactCap}-byte artifact limit (Limits:GeoParquet:MaxArtifactBytes).");
+        }
+    }
+
+    private static async IAsyncEnumerable<Feature> ReadFeaturesAsync(
+        ExportCaptureSource source, [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        var query = new FeatureQuery
+        {
+            EnforcedMaskedFields = source.Fields.Hidden,
+            OutputSrid = SpatialReference.WGS84.Wkid,
+            OrderBy = [new OrderByClause { Field = source.Fields.ObjectIdField }]
+        };
+        if (source.Reader is IStreamingFeatureStore streaming)
+        {
+            await foreach (var feature in streaming.StreamFeaturesAsync(
+                               source.StorageLayerId, query with { StatementBudget = ReadBudget }, cancellationToken)
+                               .ConfigureAwait(false))
+            {
+                yield return feature;
+            }
+
+            yield break;
+        }
+
         for (var offset = 0; ; offset += PageSize)
         {
-            var page = await reader.QueryAsync(storageLayerId, PageQuery(fields, offset), cancellationToken).ConfigureAwait(false);
-            features.AddRange(page.Items);
-            if (features.Count > MaxFeatures)
+            var page = await source.Reader.QueryAsync(
+                source.StorageLayerId, query with { Offset = offset, Limit = PageSize }, cancellationToken).ConfigureAwait(false);
+            foreach (var feature in page.Items)
             {
-                throw new ExportException($"Export supports at most {MaxFeatures} features per layer.");
+                yield return feature;
             }
 
             if (page.Items.Length < PageSize)
             {
-                break;
+                yield break;
             }
         }
-
-        RequireUniqueIdentity(features, fields);
-        var undeclared = features
-            .SelectMany(feature => feature.Attributes.Keys)
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .Where(key => !fields.IsPublic(key))
-            .ToImmutableArray();
-        return new ExportFeatureCapture(
-            QueryResult<Feature>.Create(features.Count, features.ToImmutable()), Measure(features), undeclared);
-    }
-
-    // A rendered feature resolves to exactly one GeoParquet row through this value.
-    private static void RequireUniqueIdentity(IEnumerable<Feature> features, ExportFields fields)
-    {
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        var isObjectId = string.Equals(fields.IdentityField, fields.ObjectIdField, StringComparison.OrdinalIgnoreCase);
-        foreach (var feature in features)
-        {
-            var value = feature.Attributes.TryGetValue(fields.IdentityField, out var raw)
-                ? raw?.ToString()
-                : isObjectId && feature.Id > 0
-                    ? feature.Id.ToString(System.Globalization.CultureInfo.InvariantCulture)
-                    : null;
-            if (string.IsNullOrEmpty(value) || !seen.Add(value))
-            {
-                throw new ExportException(
-                    $"Identity field '{fields.IdentityField}' must hold a unique, non-empty value for every feature.");
-            }
-        }
-    }
-
-    public byte[] EncodeGeoParquet(
-        MetadataV2Object resource,
-        ExportFields fields,
-        LimitsOptions limits,
-        IReadOnlyDictionary<string, string> fileMetadata)
-    {
-        var (payload, _) = GeoParquetFeatureWriter.FormatAsGeoParquet(
-            Features,
-            resource,
-            fields.ObjectIdField,
-            returnGeometry: true,
-            SpatialReference.WGS84.Wkid,
-            returnZ: false,
-            returnM: false,
-            limits.Geometry,
-            [.. fields.ParquetFields],
-            encodingLimits: GeoParquetLimits.ForArtifact(limits.GeoParquet),
-            fileMetadata: fileMetadata);
-        return payload.ToArray();
-    }
-
-    private static FeatureQuery PageQuery(ExportFields fields, int offset) => new()
-    {
-        EnforcedMaskedFields = fields.Hidden,
-        OutputSrid = SpatialReference.WGS84.Wkid,
-        OrderBy = [new OrderByClause { Field = fields.ObjectIdField }],
-        Offset = offset,
-        Limit = PageSize
-    };
-
-    private static (double[] Bounds, IReadOnlyList<string> GeometryTypes) Measure(IEnumerable<Feature> features)
-    {
-        var reader = new WKBReader();
-        var envelope = new Envelope();
-        var types = new SortedSet<string>(StringComparer.Ordinal);
-        foreach (var feature in features)
-        {
-            if (feature.Geometry is not { Length: > 0 } wkb)
-            {
-                continue;
-            }
-
-            var geometry = reader.Read(wkb);
-            if (!geometry.IsEmpty)
-            {
-                envelope.ExpandToInclude(geometry.EnvelopeInternal);
-                types.Add(geometry.GeometryType);
-            }
-        }
-
-        if (envelope.IsNull || envelope.Width <= 0 || envelope.Height <= 0)
-        {
-            throw new ExportException("Export needs features whose geometries cover an area.");
-        }
-
-        return ([envelope.MinX, envelope.MinY, envelope.MaxX, envelope.MaxY], types.ToList());
     }
 }

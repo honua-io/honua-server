@@ -157,6 +157,9 @@ public sealed class ValidateTablePublishRequest
     [StringLength(64)]
     public string? ServiceName { get; init; }
 
+    [StringLength(64)]
+    public string? PublicName { get; init; }
+
     [Range(0, int.MaxValue)]
     public int? TargetSrid { get; init; }
 

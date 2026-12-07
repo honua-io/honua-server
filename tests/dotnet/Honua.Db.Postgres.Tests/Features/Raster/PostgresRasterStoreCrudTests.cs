@@ -35,6 +35,131 @@ public sealed class PostgresRasterStoreCrudTests(PostgresFixture fixture)
             var raster = await store.GetPrimaryRasterInfoAsync(LayerId);
             raster.Should().NotBeNull();
             raster!.Value.Id.Should().Be(rasterId);
+            raster.Value.NoDataValue.Should().BeNull();
+            raster.Value.HasUniformNoDataValue.Should().BeTrue();
+
+            await using var connection = await fixture.GetConnectionAsync(schemaName);
+            await using var command = connection.CreateCommand();
+            command.CommandText = """
+                UPDATE raster_data
+                SET raster = ST_AddBand(raster, '8BUI'::text, 7, 255)
+                WHERE id = @id
+                """;
+            command.Parameters.AddWithValue("id", rasterId);
+            await command.ExecuteNonQueryAsync();
+
+            var multiband = await store.GetPrimaryRasterInfoAsync(LayerId);
+            multiband!.Value.NoDataValue.Should().BeNull();
+            multiband.Value.HasUniformNoDataValue.Should().BeFalse();
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schemaName);
+        }
+    }
+
+    [IntegrationTest]
+    public async Task QueryRastersAsync_WithStaleBandCount_ReadsNoDataFromRasterBands()
+    {
+        var schema = await fixture.CreateIsolatedSchemaAsync("rasterselection");
+        try
+        {
+            await CreateRasterSchemaAsync(schema);
+            var store = CreateStore(schema);
+            var id = await InsertRasterAsync(schema, "selection");
+            (await ReadRowsAsync()).Should().OnlyContain(row => row.HasUniformNoDataValue);
+
+            await using var connection = await fixture.GetConnectionAsync(schema);
+            await using var command = connection.CreateCommand();
+            command.CommandText = "UPDATE raster_data SET raster = ST_AddBand(raster, '8BUI'::text, 7, 255) WHERE id = @id";
+            command.Parameters.AddWithValue("id", id);
+            await command.ExecuteNonQueryAsync();
+            (await ReadRowsAsync()).Should().OnlyContain(row => !row.HasUniformNoDataValue);
+
+            async Task<RasterInfo[]> ReadRowsAsync()
+            {
+                RasterInfo[] rows =
+                [
+                    (await store.GetRasterInfoAsync(LayerId, id))!.Value,
+                    (await store.QueryRastersAsync(LayerId, new RasterSelectionQuery())).Single(),
+                    (await store.ListRastersAsync(LayerId)).Single(),
+                    (await store.QueryCatalogAsync(LayerId, new RasterCatalogQuery())).Rasters.Single(),
+                ];
+                rows.Should().AllSatisfy(row =>
+                {
+                    row.Id.Should().Be(id);
+                    row.NoDataValue.Should().BeNull();
+                });
+                return rows;
+            }
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schema);
+        }
+    }
+
+    [IntegrationTest]
+    public async Task QueryRastersAsync_OmittingBandNoData_PreservesOrderedSelectionAndGrid()
+    {
+        var schema = await fixture.CreateIsolatedSchemaAsync("rasterselectiongrid");
+        try
+        {
+            await CreateRasterSchemaAsync(schema);
+            var store = CreateStore(schema);
+            await InsertRasterAsync(schema, "older");
+            var newer = await InsertRasterAsync(schema, "newer");
+            await using var connection = await fixture.GetConnectionAsync(schema);
+            await using var command = connection.CreateCommand();
+            command.CommandText = """
+                UPDATE raster_data SET acquisition_date = '2099-01-01',
+                    raster = ST_SetSkew(ST_SetBandNoDataValue(raster, 1, 255), 0.1, 0.2)
+                WHERE id = @id
+                """;
+            command.Parameters.AddWithValue("id", newer);
+            await command.ExecuteNonQueryAsync();
+
+            var query = new RasterSelectionQuery();
+            var full = await store.QueryRastersAsync(LayerId, query);
+            full.Should().HaveCount(2);
+            full.Single(r => r.Id == newer).NoDataValue.Should().Be(255);
+            var grids = await store.QueryRastersAsync(LayerId, query with { OmitBandNoData = true });
+            grids.Should().BeEquivalentTo(
+                full.Select(r => r with { NoDataValue = null, HasUniformNoDataValue = false }),
+                options => options.WithStrictOrdering());
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schema);
+        }
+    }
+
+    [IntegrationTest]
+    public async Task GetPrimaryRasterGridAsync_WithMultipleRasters_ReturnsLatestGridWithoutNoData()
+    {
+        var schemaName = await fixture.CreateIsolatedSchemaAsync("rastergrid");
+        try
+        {
+            await CreateRasterSchemaAsync(schemaName);
+            var store = CreateStore(schemaName);
+            (await store.GetPrimaryRasterGridAsync(LayerId)).Should().BeNull();
+            var latest = await InsertRasterAsync(schemaName, "latest");
+            await InsertRasterAsync(schemaName, "other");
+            await using var connection = await fixture.GetConnectionAsync(schemaName);
+            await using var command = connection.CreateCommand();
+            command.CommandText = """
+                UPDATE raster_data SET acquisition_date = '2099-01-01',
+                    raster = ST_SetBandNoDataValue(raster, 1, 255) WHERE id = @id
+                """;
+            command.Parameters.AddWithValue("id", latest);
+            await command.ExecuteNonQueryAsync();
+
+            var full = (await store.GetPrimaryRasterInfoAsync(LayerId))!.Value;
+            full.Id.Should().Be(latest);
+            full.NoDataValue.Should().Be(255);
+            full.HasUniformNoDataValue.Should().BeTrue();
+            var grid = await store.GetPrimaryRasterGridAsync(LayerId);
+            grid.Should().BeEquivalentTo(full with { NoDataValue = null, HasUniformNoDataValue = false });
         }
         finally
         {
@@ -54,23 +179,13 @@ public sealed class PostgresRasterStoreCrudTests(PostgresFixture fixture)
             Func<Task>[] lookups =
             [
                 () => store.GetPrimaryRasterInfoAsync(LayerId),
+                () => store.GetPrimaryRasterGridAsync(LayerId),
                 () => store.GetRasterInfoAsync(LayerId, 1),
                 () => store.ListRastersAsync(LayerId),
                 () => store.QueryRastersAsync(LayerId, new RasterSelectionQuery { TimeStart = DateTimeOffset.UnixEpoch }),
                 () => store.QueryCatalogAsync(LayerId, new RasterCatalogQuery()),
                 () => store.GetRasterLayerIdAsync(1),
-                () => store.ExportEmptyExtentAsync(LayerId, new RasterQuery
-                {
-                    OutputFormat = RasterFormat.PNG,
-                    OutputWidth = 1,
-                    OutputHeight = 1,
-                    CoverClipExtent = true,
-                    ClipRegion = new RasterClipRegion
-                    {
-                        Geometry = new WKBWriter().Write(new GeometryFactory().ToGeometry(new Envelope(0, 1, 0, 1))),
-                        Srid = 3857,
-                    },
-                }),
+                () => store.ExportEmptyExtentAsync(LayerId, OnePixelFramedPng()),
             ];
             foreach (var act in lookups)
             {
@@ -83,6 +198,20 @@ public sealed class PostgresRasterStoreCrudTests(PostgresFixture fixture)
             await fixture.DropSchemaAsync(schemaName);
         }
     }
+
+    private static RasterQuery OnePixelFramedPng()
+        => new()
+        {
+            OutputFormat = RasterFormat.PNG,
+            OutputWidth = 1,
+            OutputHeight = 1,
+            CoverClipExtent = true,
+            ClipRegion = new RasterClipRegion
+            {
+                Geometry = new WKBWriter().Write(new GeometryFactory().ToGeometry(new Envelope(0, 1, 0, 1))),
+                Srid = 3857,
+            },
+        };
 
     [IntegrationTest]
     public async Task DeleteRasterAsync_RemovesRowAndReturnsTrue()

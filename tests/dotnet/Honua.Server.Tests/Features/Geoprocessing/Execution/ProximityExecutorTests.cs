@@ -7,6 +7,7 @@ using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Geoprocessing.Execution;
 using Honua.TestKit.Attributes;
 using NetTopologySuite.Features;
+using NetTopologySuite.Geometries;
 using static Honua.Server.Tests.Features.Geoprocessing.Execution.ManagedExecutorTestHarness;
 
 namespace Honua.Server.Tests.Features.Geoprocessing.Execution;
@@ -17,11 +18,21 @@ public sealed class ProximityExecutorTests
 
     private static long Fid(IFeature f, string key) => Convert.ToInt64(f.Attributes.GetOptionalValue(key), CultureInfo.InvariantCulture);
 
+    private static double GroundMeters((double Lon, double Lat) from, (double Lon, double Lat) to)
+        => GeodesicGeometryOperations.ComputeEllipsoidalDistanceMeters(from.Lat, from.Lon, to.Lat, to.Lon);
+
+    private static Point ProjectedPoint(double x, double y)
+        => NetTopologySuite.NtsGeometryServices.Instance.CreateGeometryFactory(UtmZone10North).CreatePoint(new Coordinate(x, y));
+
+    private static string InProjectedCrs(params IFeature[] features)
+        => FeatureCollectionArtifact.BuildDataUri(FeatureCollectionArtifact.WriteFeatureCollection(features, "source.test"));
+
+    private const int UtmZone10North = 32610;
+
     [UnitTest]
     public async Task Near_AppendsNearestFidAndDistance()
     {
         var input = Uri(Feature(Point(0, 0), ("id", 1)));
-        // Two candidates: ordinal 0 at distance 5, ordinal 1 at distance 3 (the winner).
         var near = Uri(Feature(Point(5, 0)), Feature(Point(0, 3)));
 
         var (status, uri) = await RunAsync(
@@ -34,7 +45,7 @@ public sealed class ProximityExecutorTests
         var features = ReadFeatures(uri!);
         features.Should().ContainSingle();
         Fid(features[0], "NEAR_FID").Should().Be(1, "the closer candidate is ordinal 1");
-        Dist(features[0]).Should().BeApproximately(3, 1e-6);
+        Dist(features[0]).Should().BeApproximately(GroundMeters((0, 0), (0, 3)), 1, "WGS 84 distances are metres on the ellipsoid");
     }
 
     [UnitTest]
@@ -74,6 +85,57 @@ public sealed class ProximityExecutorTests
     }
 
     [UnitTest]
+    public async Task Near_GeographicInput_RanksByGroundDistanceInMetres()
+    {
+        var input = Uri(Feature(Point(0, 45)));
+        var near = Uri(Feature(Point(0.9, 45)), Feature(Point(0, 45.8)));
+
+        var (status, uri) = await RunAsync(
+            new ProximityNearExecutor(Options()),
+            ProximityNearExecutor.HandledProcessId,
+            ("input", input),
+            ("near", near));
+
+        status.Should().Be(ExecutionJobStatus.Succeeded);
+        var feature = ReadFeatures(uri!).Should().ContainSingle().Subject;
+        Fid(feature, "NEAR_FID").Should().Be(0, "0.9 degrees east at 45N is about 71 km, nearer than 0.8 degrees north at about 89 km");
+        Dist(feature).Should().BeApproximately(70_900, 709);
+    }
+
+    [UnitTest]
+    public async Task Near_GeographicInput_ReadsSearchRadiusInMetres()
+    {
+        var input = Uri(Feature(Point(0, 45)));
+        var near = Uri(Feature(Point(0.9, 45)));
+
+        var (status, uri) = await RunAsync(
+            new ProximityNearExecutor(Options()),
+            ProximityNearExecutor.HandledProcessId,
+            ("input", input),
+            ("near", near),
+            ("searchRadius", "50000"));
+
+        status.Should().Be(ExecutionJobStatus.Succeeded);
+        Fid(ReadFeatures(uri!).Should().ContainSingle().Subject, "NEAR_FID").Should().Be(-1, "the neighbour is about 71 km away, beyond 50 km");
+    }
+
+    [UnitTest]
+    public async Task Near_ProjectedInput_ReportsPlanarCrsUnits()
+    {
+        var input = InProjectedCrs(Feature(ProjectedPoint(500_000, 4_000_000)));
+        var near = InProjectedCrs(Feature(ProjectedPoint(500_300, 4_000_400)));
+
+        var (status, uri) = await RunAsync(
+            new ProximityNearExecutor(Options()),
+            ProximityNearExecutor.HandledProcessId,
+            ("input", input),
+            ("near", near));
+
+        status.Should().Be(ExecutionJobStatus.Succeeded);
+        Dist(ReadFeatures(uri!).Should().ContainSingle().Subject).Should().BeApproximately(500, 1e-6);
+    }
+
+    [UnitTest]
     public async Task NearTable_EmitsOneRowPerInputWithNeighbour()
     {
         var input = Uri(Feature(Point(0, 0)), Feature(Point(10, 0)));
@@ -90,9 +152,9 @@ public sealed class ProximityExecutorTests
         rows.Should().HaveCount(2);
         rows.Should().OnlyContain(r => r.Geometry == null, "table rows are null-geometry features");
         var first = rows.Single(r => Fid(r, "IN_FID") == 0);
-        Dist(first).Should().BeApproximately(1, 1e-6);
+        Dist(first).Should().BeApproximately(GroundMeters((0, 0), (1, 0)), 1);
         var second = rows.Single(r => Fid(r, "IN_FID") == 1);
-        Dist(second).Should().BeApproximately(9, 1e-6);
+        Dist(second).Should().BeApproximately(GroundMeters((10, 0), (1, 0)), 1);
     }
 
     [UnitTest]

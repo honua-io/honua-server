@@ -20,7 +20,7 @@ using Npgsql;
 namespace Honua.Db.Postgres.Tests.Features.Raster;
 
 [Collection("Database")]
-public sealed class PostgresRasterStoreQueryTests(PostgresFixture fixture)
+public sealed partial class PostgresRasterStoreQueryTests(PostgresFixture fixture)
 {
     private const int LayerId = 9002;
 
@@ -1628,7 +1628,7 @@ public sealed class PostgresRasterStoreQueryTests(PostgresFixture fixture)
         return (long)(await command.ExecuteScalarAsync().ConfigureAwait(false))!;
     }
 
-    private async Task<long> InsertImageServerProbeRasterAsync(string schemaName)
+    private async Task<long> InsertImageServerProbeRasterAsync(string schemaName, int width = 64, int height = 64)
     {
         await using var connection = await fixture.GetConnectionAsync(schemaName);
         await using var command = connection.CreateCommand();
@@ -1637,7 +1637,7 @@ public sealed class PostgresRasterStoreQueryTests(PostgresFixture fixture)
             SELECT @layerId,
                    'image-server-probe',
                    ST_AddBand(
-                       ST_MakeEmptyRaster(64, 64, -123, 39, 0.03125, -0.03125, 0, 0, 4326),
+                       ST_MakeEmptyRaster(@width, @height, -123, 39, 0.03125, -0.03125, 0, 0, 4326),
                        '8BUI'::text,
                        7,
                        NULL
@@ -1647,6 +1647,8 @@ public sealed class PostgresRasterStoreQueryTests(PostgresFixture fixture)
             RETURNING id;
             """;
         command.Parameters.AddWithValue("layerId", LayerId);
+        command.Parameters.AddWithValue("width", width);
+        command.Parameters.AddWithValue("height", height);
         return (long)(await command.ExecuteScalarAsync().ConfigureAwait(false))!;
     }
 

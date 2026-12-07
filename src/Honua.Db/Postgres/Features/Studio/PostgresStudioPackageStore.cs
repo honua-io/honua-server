@@ -342,6 +342,16 @@ internal sealed partial class PostgresStudioPackageStore : IStudioPackageStore
         CancellationToken cancellationToken = default) =>
         CreateVersionCoreAsync(draft, changeNote, actorId, checkpoint: null, cancellationToken);
 
+    public async Task AdvanceDraftBaseVersionAsync(Guid draftId, Guid versionId, CancellationToken cancellationToken = default)
+    {
+        var sql = $"UPDATE {_draftsTable} SET base_version_id = @version_id WHERE draft_id = @draft_id";
+        await using var lease = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using var command = new NpgsqlCommand(sql, lease.Connection);
+        command.Parameters.AddWithValue("@draft_id", draftId);
+        command.Parameters.AddWithValue("@version_id", versionId);
+        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
     public Task<StudioContentVersion> CreateCheckpointVersionAsync(
         StudioPackageDraft draft,
         string? changeNote,
@@ -424,6 +434,12 @@ internal sealed partial class PostgresStudioPackageStore : IStudioPackageStore
                 cancellationToken).ConfigureAwait(false);
 
             await LockItemAsync(connection, transaction, draft.ItemId, cancellationToken).ConfigureAwait(false);
+            var versionWrite = new StudioVersionWrite(connection, transaction);
+            if (checkpoint is null)
+            {
+                await EnsureDraftBuildsOnCurrentVersionAsync(versionWrite, draft, cancellationToken).ConfigureAwait(false);
+            }
+
             var versionNumber = await NextVersionNumberAsync(connection, transaction, draft.ItemId, cancellationToken).ConfigureAwait(false);
             var insertSql = $"""
                 INSERT INTO {_versionsTable}
@@ -481,6 +497,8 @@ internal sealed partial class PostgresStudioPackageStore : IStudioPackageStore
                 updatePublished: false,
                 expectedCurrentVersionId: null,
                 cancellationToken).ConfigureAwait(false);
+            await AdvanceDraftBaseVersionAsync(versionWrite, new DraftVersionLink(draft.DraftId, versionId), cancellationToken)
+                .ConfigureAwait(false);
 
             await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
             committed = true;

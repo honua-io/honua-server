@@ -23,5 +23,5 @@ internal static partial class SqlServerFeatureLog
         EventId = 7002,
         Level = LogLevel.Error,
         Message = "SQL Server {OperationType} query failed for layer {LayerId}.")]
-    public static partial void QueryFailed(ILogger logger, string operationType, int layerId, Exception exception);
+    public static partial void QueryFailed(ILogger logger, string operationType, int layerId);
 }

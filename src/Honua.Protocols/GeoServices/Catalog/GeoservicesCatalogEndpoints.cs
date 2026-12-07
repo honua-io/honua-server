@@ -785,7 +785,8 @@ internal static class GeoservicesCatalogEndpoints
                 {
                     SoapCapabilities = string.Equals(directoryType, FeatureServerProtocolName, StringComparison.Ordinal)
                         ? FeatureServer.FeatureServerEndpoints.BuildListedServiceCapabilitiesV2(
-                            new(service, snapshot, visibleResources), offlineSyncEnabled)
+                            await FeatureServer.FeatureServerEndpoints.ResolveListedWritersAsync(
+                                context, new(service, snapshot, visibleResources), cancellationToken).ConfigureAwait(false), offlineSyncEnabled)
                         : null
                 });
             }

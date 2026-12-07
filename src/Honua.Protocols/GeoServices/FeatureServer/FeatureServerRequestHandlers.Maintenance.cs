@@ -129,7 +129,7 @@ internal static partial class FeatureServerEndpoints
             cancellationToken);
     }
 
-    private static async Task<IResult> HandleLayerAppend(
+    internal static async Task<IResult> HandleLayerAppend(
         string serviceId,
         int layerId,
         HttpContext context)
@@ -283,6 +283,11 @@ internal static partial class FeatureServerEndpoints
 
             var snapshotProvider = context.RequestServices.GetRequiredService<IMetadataV2GraphProvider>();
             var snapshot = await snapshotProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
+            if (ManagedWriteStorage.SourceTableOf(snapshot, publication) is not null)
+            {
+                return PublicationEditStore.Refusal(context);
+            }
+
             var storageLayerId = ResolveFeatureServerStorageLayerIdV2(snapshot, publication, resource);
             if (storageLayerId is null)
             {

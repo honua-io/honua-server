@@ -29,11 +29,15 @@ public static class FeatureLockEnforcementServiceCollectionExtensions
         // nothing. TryAdd keeps whichever registration ran first — they name the same types.
         services.TryAddSingleton<IFeatureLockService, InMemoryFeatureLockService>();
         services.TryAddSingleton<IFeatureEditGuard, FeatureEditGuard>();
-        return services.DecorateFeatureWriter(static (sp, inner) => new FeatureLockEnforcingFeatureWriter(
+        services.AddExternalFeatureWriterDecorator(WrapWithFeatureLocks);
+        return services.DecorateFeatureWriter(WrapWithFeatureLocks);
+    }
+
+    private static IFeatureWriter WrapWithFeatureLocks(IServiceProvider sp, IFeatureWriter inner)
+        => new FeatureLockEnforcingFeatureWriter(
             inner,
             sp.GetRequiredService<IFeatureLockService>(),
             sp.GetRequiredService<IFeatureEditGuard>(),
             sp.GetRequiredService<IMetadataV2GraphProvider>(),
-            sp.GetRequiredService<IHttpContextAccessor>()));
-    }
+            sp.GetRequiredService<IHttpContextAccessor>());
 }

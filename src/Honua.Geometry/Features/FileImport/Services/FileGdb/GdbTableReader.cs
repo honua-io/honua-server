@@ -384,6 +384,11 @@ internal sealed class GdbTableReader : IDisposable
                 return i64;
 
             case GdbFieldType.DateOnly:
+                if (8 > rowData.Length - pos) return null;
+                var dateDays = BitConverter.ToDouble(rowData[pos..]);
+                pos += 8;
+                return ConvertFileGdbDate(dateDays);
+
             case GdbFieldType.TimeOnly:
             case GdbFieldType.DateTimeOffset:
                 if (8 > rowData.Length - pos) return null;
@@ -453,6 +458,9 @@ internal sealed class GdbTableReader : IDisposable
         // FileGDB stores GUIDs in mixed-endian format (same as COM/OLE).
         return new Guid(bytes).ToString("B").ToUpperInvariant();
     }
+
+    internal static DateOnly? ConvertFileGdbDate(double fileGdbDays)
+        => ConvertFileGdbDateTime(fileGdbDays) is { } dateTime ? DateOnly.FromDateTime(dateTime) : null;
 
     private static DateTime? ConvertFileGdbDateTime(double fileGdbDays)
     {

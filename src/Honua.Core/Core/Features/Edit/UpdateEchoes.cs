@@ -41,13 +41,28 @@ public static class UpdateEchoes
             ? field
             : null;
 
-    // UUID-valued fields compare as UUIDs, so letter case and braces do not count as a change.
+    // UUID and temporal fields compare canonically so wire representation differences
+    // (brace/case formatting or epoch milliseconds vs ISO 8601 text) do not count as a change.
     private static object? Comparable(MetadataV2Object resource, MetadataV2Field field, object? value)
     {
         var converted = value is JsonElement element ? JsonElementConverter.ConvertToObject(element) : value;
         var uuidValued = field.Type == MetadataV2FieldType.Uuid ||
             field.Name.Equals(resource.Editing?.GlobalIdField, StringComparison.OrdinalIgnoreCase);
-        return uuidValued && converted is string text && Guid.TryParse(text, out var uuid) ? uuid : converted;
+        if (uuidValued && converted is string text && Guid.TryParse(text, out var uuid))
+        {
+            return uuid;
+        }
+
+        if (field.Type is MetadataV2FieldType.Date or MetadataV2FieldType.DateTime &&
+            FeatureAttributeValidator.TryCanonicalizeTemporalValue(
+                field.Type,
+                converted,
+                AttributeValidationProfile.GeoServices) is { } canonicalTemporal)
+        {
+            return canonicalTemporal;
+        }
+
+        return converted;
     }
 
     // Only scalar values are compared; a structured value is never treated as an unchanged echo.

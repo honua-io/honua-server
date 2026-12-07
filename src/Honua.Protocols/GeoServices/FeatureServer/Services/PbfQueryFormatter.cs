@@ -6,6 +6,7 @@ using System.Collections.Immutable;
 using Honua.Core.Configuration;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Shared.Models;
 using Honua.Protocols.GeoServices.FeatureServer.Models;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Services;
@@ -21,8 +22,10 @@ internal sealed partial class PbfQueryFormatter
     // Esri PBF schema version
     private const string PbfVersion = "1.0";
 
-    // Default quantization precision: 6 decimal places (~0.1m at equator)
+    // Default quantization precision without a client transform: 6 decimal places in projected
+    // units and for Z/M ordinates, 9 decimal places of a degree (~0.1 mm) for geographic output.
     private const double DefaultQuantizationScale = 1e6;
+    private const double DefaultGeographicQuantizationScale = 1e9;
 
     private readonly GeometryLimits _geometryLimits;
 
@@ -352,17 +355,20 @@ internal sealed partial class PbfQueryFormatter
         writer.WriteBool(10, effectiveZ);
         writer.WriteBool(11, effectiveM);
 
-        if (hasGeometry && returnGeometry)
-        {
-            WriteTransform(ref writer, effectiveZ, effectiveM, quantizationTransform);
-        }
-
         var declaredAttributeFields = resource.SchemaFields
             .Where(static field => field.Type is not (MetadataV2FieldType.Geometry or MetadataV2FieldType.Geography))
             .Select(static field => field.Name)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         var runtimeFields = QueryFormatter.DetectRuntimeFields(result.Items, declaredAttributeFields, objectIdFieldName);
         var queryFields = QueryFormatter.BuildQueryFields(resource, outFields, objectIdFieldName, runtimeFields);
+        var encoding = new FeatureEncoding(queryFields, BuildFieldSpecs(queryFields, objectIdFieldName), objectIdFieldName,
+            returnGeometry, effectiveZ, effectiveM, geometryLimits, ComputeScale(srid, quantizationTransform),
+            quantizationTransform, srid);
+        if (hasGeometry && returnGeometry)
+        {
+            WriteTransform(ref writer, encoding);
+        }
+
         foreach (var field in queryFields)
         {
             var fieldMsg = new ProtobufWriter(64);
@@ -373,11 +379,7 @@ internal sealed partial class PbfQueryFormatter
             fieldMsg.Dispose();
         }
 
-        var fieldSpecs = BuildFieldSpecs(queryFields, objectIdFieldName);
-
-        double scale = ComputeScale(geometryLimits, quantizationTransform);
-        return new FeatureEncoding(queryFields, fieldSpecs, objectIdFieldName, returnGeometry,
-            effectiveZ, effectiveM, geometryLimits, scale, quantizationTransform, srid);
+        return encoding;
     }
 
     private readonly record struct PbfFieldSpec
@@ -539,6 +541,25 @@ internal sealed partial class PbfQueryFormatter
         }
     }
 
+    private readonly record struct XyPointScale(GeometryLimits Limits, double Scale, QuantizationTransform? Quantization);
+
+    // PostGIS ST_AsBinary on little-endian hosts returns a 21-byte XY point.
+    // Other representations and explicit simplification retain the general geometry path.
+    // Point is the default PBF geometry type, and its missing optional Z/M ordinates encode as zero.
+    private static (long X, long Y)? QuantizeFastXyPoint(byte[] wkb, XyPointScale scale)
+    {
+        if (wkb.Length != 21 || wkb[0] != 1 || BinaryPrimitives.ReadUInt32LittleEndian(wkb.AsSpan(1)) != 1
+            || scale.Limits.MaxVerticesPerGeometry <= 0
+            || !GeoServicesGeometryConverter.TryReadFastPointGeometry(wkb, scale.Limits, false, false, out var point))
+        {
+            return null;
+        }
+
+        return (
+            scale.Quantization?.QuantizeX(point.X) ?? (long)Math.Round(point.X * scale.Scale),
+            scale.Quantization?.QuantizeY(point.Y) ?? (long)Math.Round(point.Y * scale.Scale));
+    }
+
     private static void WriteGeometry(
         ref ProtobufWriter writer,
         byte[] wkb,
@@ -549,6 +570,15 @@ internal sealed partial class PbfQueryFormatter
         QuantizationTransform? quantizationTransform,
         int srid = 0)
     {
+        if (QuantizeFastXyPoint(wkb, new XyPointScale(geometryLimits, scale, quantizationTransform)) is { } xy)
+        {
+            Span<long> coordinates = stackalloc long[4] { xy.X, xy.Y, 0, 0 };
+            var geometryStart = writer.BeginMessage(2);
+            writer.WritePackedSInt64(3, coordinates[..(2 + (returnZ ? 1 : 0) + (returnM ? 1 : 0))]);
+            writer.EndMessage(geometryStart);
+            return;
+        }
+
         Geometry? geometry;
         try
         {
@@ -610,10 +640,9 @@ internal sealed partial class PbfQueryFormatter
         var stride = 2 + (returnZ ? 1 : 0) + (returnM ? 1 : 0);
         var lengths = new List<uint>();
         var coords = new List<long>(geometry.NumPoints * stride);
-        // A client quantization transform describes XY precision only. Esri's PBF
-        // schema carries independent Z/M scales, so keep the established six-decimal
-        // ordinate precision instead of accidentally reusing the XY tolerance.
-        var ordinateScale = quantizationTransform is null ? scale : DefaultQuantizationScale;
+        // The XY scale follows the client transform or the output CRS. Esri's PBF schema
+        // carries independent Z/M scales, which keep the six-decimal ordinate precision.
+        var ordinateScale = DefaultQuantizationScale;
         long prevX = 0, prevY = 0, prevZ = 0, prevM = 0;
 
         switch (geometry)
@@ -847,20 +876,19 @@ internal sealed partial class PbfQueryFormatter
         return (hasZ, hasM);
     }
 
-    private static void WriteTransform(
-        ref ProtobufWriter writer,
-        bool hasZ,
-        bool hasM,
-        QuantizationTransform? quantizationTransform)
+    private static void WriteTransform(ref ProtobufWriter writer, FeatureEncoding encoding)
     {
-        var scaleX = quantizationTransform?.ScaleX ?? 1.0 / DefaultQuantizationScale;
-        var scaleY = quantizationTransform?.ScaleY ?? 1.0 / DefaultQuantizationScale;
+        var hasZ = encoding.ReturnZ;
+        var hasM = encoding.ReturnM;
+        var quantizationTransform = encoding.Transform;
+        var scaleX = quantizationTransform?.ScaleX ?? 1.0 / encoding.Scale;
+        var scaleY = quantizationTransform?.ScaleY ?? 1.0 / encoding.Scale;
         var translateX = quantizationTransform?.TranslateX ?? 0.0;
         var translateY = quantizationTransform?.TranslateY ?? 0.0;
         var transform = new ProtobufWriter(64);
 
         // field 1: quantizeOriginPosition (0 = upperLeft, 1 = lowerLeft).
-        // With no client transform, coordinates are encoded as y = round(Y * 1e6) and
+        // With no client transform, coordinates are encoded as y = round(Y * scale) and
         // translate 0. Esri decodes upperLeft as translateY - q * scale, which mirrors
         // that positive Y. Declare lowerLeft so the same encoding decodes unchanged.
         if (quantizationTransform is null
@@ -908,8 +936,12 @@ internal sealed partial class PbfQueryFormatter
         transform.Dispose();
     }
 
-    private static double ComputeScale(GeometryLimits limits, QuantizationTransform? quantizationTransform)
-        => quantizationTransform is null ? DefaultQuantizationScale : 1.0 / quantizationTransform.ScaleX;
+    private static double ComputeScale(int srid, QuantizationTransform? quantizationTransform)
+        => quantizationTransform is not null
+            ? 1.0 / quantizationTransform.ScaleX
+            : GeographicSridClassifier.IsGeographicOrUnlistedGeographicRangeSrid(srid)
+                ? DefaultGeographicQuantizationScale
+                : DefaultQuantizationScale;
 
     // ── Enum mapping ──────────────────────────────────────────
 

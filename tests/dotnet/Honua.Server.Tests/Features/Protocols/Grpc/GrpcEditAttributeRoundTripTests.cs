@@ -46,10 +46,10 @@ public sealed class GrpcEditAttributeRoundTripTests : IDisposable
         ["string null"] = new("label", null, null),
         ["decimal exact"] = new("amount", "12345678901234567890.123456789", "12345678901234567890.123456789"),
         ["timestamp with zone"] = new("stamp", "2026-03-04T05:06:07.123456+05:30", "2026-03-04T05:06:07.123456+05:30"),
-        ["timestamp"] = new("at", StoredInstant, StoredInstant),
-        ["timestamp as offset"] = new("at", new DateTimeOffset(StoredInstant), StoredInstant),
+        ["timestamp"] = new("at", StoredInstant, "2026-03-04T05:06:07.89Z"),
+        ["timestamp as offset"] = new("at", new DateTimeOffset(StoredInstant), "2026-03-04T05:06:07.89Z"),
         ["date as date"] = new("day", new DateOnly(2026, 3, 4), "2026-03-04"),
-        ["date as timestamp"] = new("day", new DateTime(2026, 3, 4), new DateTime(2026, 3, 4, 0, 0, 0, DateTimeKind.Utc)),
+        ["date as timestamp"] = new("day", new DateTime(2026, 3, 4), "2026-03-04"),
         ["time"] = new("clock", new TimeOnly(5, 6, 7, 250), "05:06:07.25"),
         ["time as interval"] = new("clock", new TimeSpan(5, 6, 7), "05:06:07"),
         ["uuid"] = new("uid", Guid.Parse("7d9f4c1e-2b3a-4c5d-8e9f-0a1b2c3d4e5f"), "7d9f4c1e-2b3a-4c5d-8e9f-0a1b2c3d4e5f"),
@@ -154,10 +154,10 @@ public sealed class GrpcEditAttributeRoundTripTests : IDisposable
     }
 
     [UnitTheory]
-    [InlineData("at")]
-    [InlineData("day")]
+    [InlineData("at", "2026-03-04T05:06:07.89Z")]
+    [InlineData("day", "2026-03-04")]
     [Endpoint(Endpoint)]
-    public async Task ApplyEdits_EpochMillisecondsForDateField_IsStoredAsThatInstant(string field)
+    public async Task ApplyEdits_EpochMillisecondsForDateField_IsStoredAsThatInstant(string field, string expected)
     {
         var epoch = new DateTimeOffset(StoredInstant).ToUnixTimeMilliseconds();
         var asInt64 = Add(field, new Proto.AttributeValue { Int64Value = epoch });
@@ -167,7 +167,7 @@ public sealed class GrpcEditAttributeRoundTripTests : IDisposable
 
         response.AddResults.Select(static result => result.Success).Should().Equal(true, true);
         _written.Should().ContainSingle().Which.Creates.Select(feature => feature.Attributes[field])
-            .Should().Equal(StoredInstant, StoredInstant);
+            .Should().Equal(expected, expected);
     }
 
     [UnitTheory]

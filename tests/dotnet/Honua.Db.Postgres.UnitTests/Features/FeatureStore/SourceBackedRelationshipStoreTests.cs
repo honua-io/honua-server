@@ -40,6 +40,25 @@ public sealed class SourceBackedRelationshipStoreTests
     }
 
     [Fact]
+    public async Task QueryAsync_CallerOrder_IsAppliedByTheChildReaderBeforeThePage()
+    {
+        var origins = Substitute.For<IFeatureReader>();
+        var children = Substitute.For<IFeatureReader>();
+        origins.QueryAsync(13, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
+            .Returns(QueryResult<Feature>.Create(1, [Row(901, 2055)]));
+        children.QueryAsync(14, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
+            .Returns(QueryResult<Feature>.Create(1, [Row(81, 2055)]));
+        ImmutableArray<OrderByClause> order = [new OrderByClause("inspected_on", ascending: false, MetadataV2FieldType.Date)];
+
+        await SourceBackedRelationshipStore.QueryReadersAsync(origins, children, 13,
+            RelatedQuery.ForObjects([901], 14, "join_id", "join_id") with { OrderBy = order, Limit = 3, Offset = 3 },
+            CancellationToken.None);
+
+        await children.Received(1).QueryAsync(14, Arg.Is<FeatureQuery>(q =>
+            q.OrderBy!.Value.SequenceEqual(order) && q.Limit == 4 && q.Offset == 3), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
     public async Task QueryAsync_NonObjectIdKeys_PreservesSharedParentsAndProjection()
     {
         var origins = Substitute.For<IFeatureReader>();

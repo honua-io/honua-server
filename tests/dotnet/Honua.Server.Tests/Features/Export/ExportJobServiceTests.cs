@@ -24,7 +24,7 @@ using NSubstitute;
 namespace Honua.Server.Tests.Features.Export;
 
 [Protocol(TestProtocols.TestQuality)]
-public sealed class ExportJobServiceTests
+public sealed partial class ExportJobServiceTests
 {
     [UnitTheory]
     [InlineData(ExecutionJobStatus.Queued, OperationStatus.Queued)]

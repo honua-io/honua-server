@@ -193,6 +193,10 @@ Server as a secondary connection) against a SQL Server 2022 instance: GeoService
 FeatureServer, OGC API Features, OData, and OGC API Tiles raster (PNG) tiles. Vector (MVT)
 tiles are not exercised — see the limitations below.
 
+Opt-in transactional editing on external AWS RDS SQL Server publications requires passing the
+protected ARM64 Native AOT qualification gate; see the
+[RDS SQL Server edit qualification](../../../internal/ci/rds-sqlserver-qualification.md) runbook.
+
 ## Limitations and Known Gaps
 
 - **Read-only.** Edits, transactions, and applyEdits are not implemented.

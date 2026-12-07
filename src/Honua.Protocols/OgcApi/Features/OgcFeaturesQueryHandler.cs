@@ -167,6 +167,7 @@ internal sealed partial class OgcFeaturesQueryHandler(
 
             var effectiveLimit = query.Limit ?? 0;
             var effectiveOffset = query.Offset ?? 0;
+            SignalOffsetCap(context.Response, effectiveOffset, effectiveLimit);
             var projectedProperties = query.OutFields?.ToImmutableHashSet(StringComparer.OrdinalIgnoreCase);
             var hiddenFields = GetHiddenFields(resource);
             if (query.OutFields == null && string.Equals(outputFormat, MediaTypes.Gml, StringComparison.OrdinalIgnoreCase))
@@ -722,22 +723,22 @@ internal sealed partial class OgcFeaturesQueryHandler(
             var stopwatch = Stopwatch.StartNew();
 
             var resourceSrid = resource.ReadSrid() ?? 4326;
-            var query = new FeatureQuery
-            {
-                ObjectIds = ImmutableArray.Create(objectId),
-                OutFields = ResolveCsvFieldNames(resource, null).ToImmutableArray(),
-                PublicIdAttributeName = OgcFeaturesResponseHelpers.ResolveHiddenPrimaryIdAttributeName(resource),
-                Limit = 1,
-                SpatialReferenceSrid = resourceSrid,
-                OutputSrid = crsDefinition.Srid,
-                OutputAxisOrder = crsDefinition.AxisOrder
-            };
-
+            var hiddenIdAttribute = OgcFeaturesResponseHelpers.ResolveHiddenPrimaryIdAttributeName(resource);
             context.Response.Headers["Content-Crs"] = FormatContentCrs(crsDefinition.Uri);
 
             if (string.Equals(outputFormat, MediaTypes.Gml, StringComparison.OrdinalIgnoreCase) &&
                 featureReader is IGmlFeatureStore gmlFeatureStore)
             {
+                var query = new FeatureQuery
+                {
+                    ObjectIds = ImmutableArray.Create(objectId),
+                    OutFields = ResolveCsvFieldNames(resource, null).ToImmutableArray(),
+                    PublicIdAttributeName = hiddenIdAttribute,
+                    Limit = 1,
+                    SpatialReferenceSrid = resourceSrid,
+                    OutputSrid = crsDefinition.Srid,
+                    OutputAxisOrder = crsDefinition.AxisOrder
+                };
                 var gmlResult = await gmlFeatureStore.QueryGmlAsync(layerId, query, cancellationToken);
                 stopwatch.Stop();
                 OgcFeaturesLog.ItemQueryCompleted(_logger, collectionId, featureId, stopwatch.Elapsed.TotalMilliseconds);
@@ -755,13 +756,10 @@ internal sealed partial class OgcFeaturesQueryHandler(
             Feature entityFeature;
             if (crsDefinition.Srid == resourceSrid)
             {
-                var loaded = await OgcFeaturesResponseHelpers.LoadFeatureForResponseAsync(
-                    featureReader,
-                    layerId,
-                    resource,
-                    objectId,
-                    crsDefinition,
-                    cancellationToken).ConfigureAwait(false);
+                var loaded = resolvedFeature.Value.IsStorageSnapshot && hiddenIdAttribute is null
+                    ? resolvedFeature.Value.Feature
+                    : await OgcFeaturesResponseHelpers.LoadFeatureForResponseAsync(
+                        featureReader, layerId, resource, objectId, crsDefinition, cancellationToken).ConfigureAwait(false);
                 if (!loaded.HasValue)
                 {
                     stopwatch.Stop();
@@ -946,6 +944,22 @@ internal sealed partial class OgcFeaturesQueryHandler(
         }
 
         return fieldNames.ToArray();
+    }
+
+    internal const string OffsetCapHeader = "Honua-Paging-Limit";
+
+    // No next link is advertised past Limits:Query:MaxOffset, so the last reachable page says why
+    // paging stops there; numberMatched still reports the full total.
+    private void SignalOffsetCap(HttpResponse response, int offset, int limit)
+    {
+        if ((long)offset + limit <= _maxOffset)
+        {
+            return;
+        }
+
+        response.Headers[OffsetCapHeader] = string.Create(
+            CultureInfo.InvariantCulture,
+            $"Limits:Query:MaxOffset={_maxOffset}; no page beyond this offset is served. Narrow with bbox, datetime or filter, or export the collection.");
     }
 
     private static ImmutableArray<Link> BuildItemsLinks(

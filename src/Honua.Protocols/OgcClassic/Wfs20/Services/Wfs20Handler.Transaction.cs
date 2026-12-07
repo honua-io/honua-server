@@ -24,6 +24,7 @@ using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Security.Abstractions;
 using Honua.Core.Features.Shared.Models;
 using Honua.Core.Features.Validation;
+using Honua.Core.Geometries;
 using Honua.Core.Queries.Filters;
 using Honua.Core.Queries.Filters.Fes20;
 using Honua.Infrastructure.Authentication;
@@ -113,6 +114,13 @@ internal sealed partial class Wfs20Handler
                     "MissingParameterValue",
                     "Transaction request did not contain any supported operations.",
                     "request");
+            }
+
+            if (prepared.Operations.Any(static op => op.Descriptor.EditStore is not null) &&
+                prepared.Operations.Any(op => op.Descriptor != prepared.Operations[0].Descriptor))
+            {
+                return Wfs20ErrorResults.CreateBadRequest(context, "OperationNotSupported",
+                    "An external write transaction must address a single publication.", "Transaction");
             }
 
             Wfs20Log.TransactionRequested(_logger, prepared.InsertCount, prepared.UpdateCount, prepared.DeleteCount);
@@ -263,7 +271,8 @@ internal sealed partial class Wfs20Handler
         XElement root,
         CancellationToken cancellationToken)
     {
-        var descriptors = await GetPublishedFeatureTypesAsync(context, cancellationToken).ConfigureAwait(false);
+        var published = await GetPublishedFeatureTypesAsync(context, cancellationToken).ConfigureAwait(false);
+        var descriptors = published.Select(static type => type with { }).ToImmutableArray();
         var operations = ImmutableArray.CreateBuilder<PreparedTransactionOperation>();
         var distinctLayerIds = new HashSet<int>();
         // Keyed on publication and operation so every addressed service and action
@@ -578,7 +587,7 @@ internal sealed partial class Wfs20Handler
         }
 
         var existingById = await ReadTransactionTargetsAsync(
-            descriptor.StorageLayerId,
+            descriptor,
             targetIds,
             cancellationToken).ConfigureAwait(false);
         foreach (var objectId in targetIds)
@@ -670,7 +679,7 @@ internal sealed partial class Wfs20Handler
         }
 
         var existingById = await ReadTransactionTargetsAsync(
-            descriptor.StorageLayerId,
+            descriptor,
             targetIds,
             cancellationToken).ConfigureAwait(false);
         foreach (var objectId in targetIds)
@@ -761,7 +770,7 @@ internal sealed partial class Wfs20Handler
         }
 
         var existingById = await ReadTransactionTargetsAsync(
-            descriptor.StorageLayerId,
+            descriptor,
             targetIds,
             cancellationToken).ConfigureAwait(false);
         if (!existingById.TryGetValue(targetIds[0], out var existing))
@@ -1158,7 +1167,7 @@ internal sealed partial class Wfs20Handler
     }
 
     private async Task<ImmutableDictionary<long, Feature>> ReadTransactionTargetsAsync(
-        int layerId,
+        WfsFeatureTypeDescriptor descriptor,
         ImmutableArray<long> targetIds,
         CancellationToken cancellationToken)
     {
@@ -1167,8 +1176,8 @@ internal sealed partial class Wfs20Handler
             return ImmutableDictionary<long, Feature>.Empty;
         }
 
-        var result = await _featureReader.QueryAsync(
-            layerId,
+        var result = await (descriptor.EditStore?.Reader ?? _featureReader).QueryAsync(
+            descriptor.StorageLayerId,
             new FeatureQuery
             {
                 ObjectIds = targetIds,
@@ -1198,8 +1207,9 @@ internal sealed partial class Wfs20Handler
             .FirstOrDefault(element => string.Equals(element.Name.LocalName, "Filter", StringComparison.OrdinalIgnoreCase));
         if (filterElement is not null)
         {
-            filterElement = PrepareLegacyTransactionFilter(
-                filterElement, descriptor.Resource.ReadSrid() ?? SpatialReference.WGS84.Wkid);
+            filterElement = await RestateLegacyFilterInOfficialAxisOrderAsync(
+                filterElement, descriptor.Resource.ReadSrid() ?? SpatialReference.WGS84.Wkid, cancellationToken)
+                .ConfigureAwait(false);
         }
 
         var filterChildren = filterElement?.Elements().ToArray() ?? [];
@@ -1250,7 +1260,7 @@ internal sealed partial class Wfs20Handler
             cancellationToken: cancellationToken).ConfigureAwait(false);
         query = query with { Limit = probeLimit };
 
-        var objectIds = await _featureReader.QueryObjectIdsAsync(
+        var objectIds = await (descriptor.EditStore?.Reader ?? _featureReader).QueryObjectIdsAsync(
             descriptor.StorageLayerId,
             query,
             cancellationToken).ConfigureAwait(false);
@@ -1338,11 +1348,29 @@ internal sealed partial class Wfs20Handler
                 "Transaction");
         }
 
-        // A feature type served from a source table cannot take managed writes. Refuse here, before the
-        // target features are resolved from the managed store, which would report an edit of nothing.
-        return ManagedWriteStorage.SourceTableOf(descriptor.Snapshot, editPublication) is null
-            ? null
-            : Wfs20ErrorResults.CreateNotImplemented(context, "OperationNotSupported", ManagedWriteStorage.WriteRefusal, "Transaction");
+        return await BindTransactionStoreAsync(context, (descriptor, editPublication), cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task<IResult?> BindTransactionStoreAsync(
+        HttpContext context, (WfsFeatureTypeDescriptor Descriptor, MetadataV2Layer EditPublication) target, CancellationToken cancellationToken)
+    {
+        var (descriptor, editPublication) = target;
+        if (ManagedWriteStorage.SourceTableOf(descriptor.Snapshot, editPublication) is null &&
+            ManagedWriteStorage.SourceTableOf(descriptor.Snapshot, descriptor.Publication) is null)
+        {
+            return null;
+        }
+
+        if (descriptor.Snapshot.ResolveStorageBinding(editPublication) == descriptor.Snapshot.ResolveStorageBinding(descriptor.Publication))
+        {
+            descriptor.EditStore ??= await new PublicationEditTarget(descriptor.Snapshot, descriptor.Service, descriptor.Publication)
+                .ResolveSourceAsync(context, cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        return descriptor.EditStore is null
+            ? Wfs20ErrorResults.CreateNotImplemented(context, "OperationNotSupported", ManagedWriteStorage.WriteRefusal, "Transaction")
+            : null;
     }
 
 
@@ -1623,7 +1651,10 @@ internal sealed partial class Wfs20Handler
         }
 
         var defaultSrid = resource.ReadSrid() ?? SpatialReference.WGS84.Wkid;
-        var geometry = ParseTransactionGeometry(geometryElement, defaultSrid, actionSrsName);
+        var geometryCrs = await WithOfficialAxisOrderAsync(
+            ResolveTransactionGeometryCrs(geometryElement, defaultSrid, actionSrsName),
+            cancellationToken).ConfigureAwait(false);
+        var geometry = ParseTransactionGeometry(geometryElement, geometryCrs);
         if (VertexDimensions.MixesZ(geometry))
         {
             throw new ArgumentException(VertexDimensions.MixedZMessage);
@@ -1700,6 +1731,9 @@ internal sealed partial class Wfs20Handler
             or "MultiPolygon" or "MultiSurface";
 
     internal static Geometry ParseTransactionGeometry(XElement geometryElement, int defaultSrid, string? fallbackSrsName = null)
+        => ParseTransactionGeometry(geometryElement, ResolveTransactionGeometryCrs(geometryElement, defaultSrid, fallbackSrsName));
+
+    private static CrsDefinition ResolveTransactionGeometryCrs(XElement geometryElement, int defaultSrid, string? fallbackSrsName)
     {
         var srsNameValue = geometryElement.Attributes()
             .FirstOrDefault(attribute => string.Equals(attribute.Name.LocalName, "srsName", StringComparison.OrdinalIgnoreCase))
@@ -1729,6 +1763,11 @@ internal sealed partial class Wfs20Handler
                 IsGeographic: false);
         }
 
+        return crsDefinition;
+    }
+
+    private static Geometry ParseTransactionGeometry(XElement geometryElement, CrsDefinition crsDefinition)
+    {
         var geometryFactory = NtsGeometryServices.Instance.CreateGeometryFactory(crsDefinition.Srid);
         var axisOrder = geometryElement.AncestorsAndSelf()
             .Any(element => element.Annotation<LegacyWfs10Coordinates>() is not null)
@@ -2129,7 +2168,7 @@ internal sealed partial class Wfs20Handler
         var linearRingElement = ringContainer.Descendants()
             .FirstOrDefault(element => string.Equals(element.Name.LocalName, "LinearRing", StringComparison.OrdinalIgnoreCase))
             ?? throw new ArgumentException("Polygon ring must contain a LinearRing element.");
-        var coordinates = ParseTransactionCoordinateSequence(linearRingElement, axisOrder);
+        var coordinates = RingClosure.Close(ParseTransactionCoordinateSequence(linearRingElement, axisOrder));
         if (coordinates.Length < 4)
         {
             throw new ArgumentException("Polygon rings must contain at least four positions.");
@@ -2364,6 +2403,7 @@ internal sealed partial class Wfs20Handler
                 context,
                 new WfsPreparedEditRequest
                 {
+                    EditStore = descriptor.EditStore,
                     LayerId = prepared.LayerId,
                     Resource = descriptor.Resource,
                     Operations = operations,
@@ -2433,6 +2473,7 @@ internal sealed partial class Wfs20Handler
                     context,
                     new WfsPreparedEditRequest
                     {
+                        EditStore = descriptor.EditStore,
                         LayerId = layerGroup.Key,
                         Resource = resource,
                         Operations = operations
@@ -2662,7 +2703,10 @@ internal sealed partial class Wfs20Handler
                         // WFS GeometryWkbWriter does not embed SRID, so thread the resource
                         // SRID through as the enrichment fallback.
                         var layerSrid = operation.Descriptor.Resource.ReadSrid();
-                        await _mutationEventService.PublishAsync(
+                        var mutationEvents = operation.Descriptor.EditStore is not null
+                            ? _mutationEventService.ForWriter(operation.Descriptor.EditStore.Writer)
+                            : _mutationEventService;
+                        await mutationEvents.PublishAsync(
                             context,
                             layerId,
                             result.ObjectId.Value,
@@ -2690,7 +2734,10 @@ internal sealed partial class Wfs20Handler
 
                         var layerId = operation.Descriptor.StorageLayerId;
                         var layerSrid = operation.Descriptor.Resource.ReadSrid();
-                        await _mutationEventService.PublishAsync(
+                        var mutationEvents = operation.Descriptor.EditStore is not null
+                            ? _mutationEventService.ForWriter(operation.Descriptor.EditStore.Writer)
+                            : _mutationEventService;
+                        await mutationEvents.PublishAsync(
                             context,
                             layerId,
                             result.ObjectId.Value,
@@ -2718,7 +2765,10 @@ internal sealed partial class Wfs20Handler
 
                         var layerId = operation.Descriptor.StorageLayerId;
                         var layerSrid = operation.Descriptor.Resource.ReadSrid();
-                        await _mutationEventService.PublishAsync(
+                        var mutationEvents = operation.Descriptor.EditStore is not null
+                            ? _mutationEventService.ForWriter(operation.Descriptor.EditStore.Writer)
+                            : _mutationEventService;
+                        await mutationEvents.PublishAsync(
                             context,
                             layerId,
                             result.ObjectId.Value,

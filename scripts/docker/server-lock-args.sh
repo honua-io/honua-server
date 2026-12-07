@@ -32,6 +32,11 @@ esac
 [ -z "${HONUA_INCLUDE_ORACLE:-}" ] || [ "${HONUA_INCLUDE_ORACLE}" = 'false' ] || custom=1
 [ -z "${HONUA_INCLUDE_SNOWFLAKE:-}" ] || [ "${HONUA_INCLUDE_SNOWFLAKE}" = "$optional_off" ] || custom=1
 case "$variant" in
+  *-postgis) sqlserver_default=false ;;
+  *) sqlserver_default=true ;;
+esac
+[ "${HONUA_INCLUDE_SQLSERVER:-$sqlserver_default}" = "$sqlserver_default" ] || custom=1
+case "$variant" in
   serving-postgis|serving-full|aot-postgis|lambda|lambda-aot) ;;
   *) custom=1 ;;
 esac

@@ -10,6 +10,7 @@ using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
+using Microsoft.Extensions.Logging;
 using NetTopologySuite;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.Geometries.Implementation;
@@ -32,6 +33,7 @@ internal static class FlatGeobufFeatureWriter
         internal required IEnumerable<MetadataV2Field> ProjectedFields { get; init; }
         internal int? OutputSrid { get; init; }
         internal string? ResolvedPrimaryIdName { get; init; }
+        internal ILogger? Logger { get; init; }
     }
 
     internal static byte[] Write(
@@ -137,6 +139,7 @@ internal static class FlatGeobufFeatureWriter
         }
         var featureStart = output.Position;
         var indexLeaves = new List<IndexNode>(rows.Count);
+        var outOfRange = new OutOfRangeTemporalValues();
         foreach (var row in rows)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -145,7 +148,7 @@ internal static class FlatGeobufFeatureWriter
             var encoded = new FeatureT
             {
                 Geometry = geometry is null ? null : EncodeGeometry(geometry, hasZ, hasM),
-                Properties = EncodeProperties(row.Feature, fields).ToList()
+                Properties = EncodeProperties(row.Feature, fields, outOfRange).ToList()
             };
             builder.FinishSizePrefixed(FlatGeobuf.Feature.Pack(builder, encoded).Value);
             if (canIndex)
@@ -159,6 +162,10 @@ internal static class FlatGeobufFeatureWriter
         {
             output.Position = indexStart;
             WriteIndex(output, indexLeaves);
+        }
+        if (options.Logger is { } logger)
+        {
+            outOfRange.LogIfAny(logger, "FlatGeobuf");
         }
         return output.ToArray();
     }
@@ -178,7 +185,7 @@ internal static class FlatGeobufFeatureWriter
         _ => ColumnType.String
     };
 
-    private static byte[] EncodeProperties(Feature feature, MetadataV2Field[] fields)
+    private static byte[] EncodeProperties(Feature feature, MetadataV2Field[] fields, OutOfRangeTemporalValues outOfRange)
     {
         using var stream = new MemoryStream();
         using var writer = new BinaryWriter(stream, Encoding.UTF8, leaveOpen: true);
@@ -227,7 +234,7 @@ internal static class FlatGeobufFeatureWriter
                     }
                     break;
                 default:
-                    WriteBytes(writer, Encoding.UTF8.GetBytes(FormatText(value, field.Type)));
+                    WriteBytes(writer, Encoding.UTF8.GetBytes(FormatText(value, field, outOfRange)));
                     break;
             }
         }
@@ -277,8 +284,9 @@ internal static class FlatGeobufFeatureWriter
     private static string FormatFlatGeobufInstant(DateTimeOffset instant) =>
         instant.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss.fffffff'Z'", CultureInfo.InvariantCulture);
 
-    private static string FormatText(object value, MetadataV2FieldType type)
+    private static string FormatText(object value, MetadataV2Field field, OutOfRangeTemporalValues outOfRange)
     {
+        var type = field.Type;
         value = UnwrapScalar(value);
         if (type == MetadataV2FieldType.Uuid)
         {
@@ -297,11 +305,15 @@ internal static class FlatGeobufFeatureWriter
                     : new DateTimeOffset(date.ToUniversalTime())),
                 long milliseconds => FormatFlatGeobufInstant(DateTimeOffset.FromUnixTimeMilliseconds(milliseconds)),
                 double milliseconds => FormatFlatGeobufInstant(DateTimeOffset.UnixEpoch.AddMilliseconds(milliseconds)),
-                // A date outside the .NET range (infinity, year 10000, BC) keeps the database's text.
                 _ => DateTimeOffset.TryParse(ScalarText(value), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var instant)
                     ? FormatFlatGeobufInstant(instant)
-                    : ScalarText(value)
+                    : OutOfRangeText(value, field, outOfRange)
             };
+        }
+        if (type == MetadataV2FieldType.Date && value is string or JsonElement
+            && !DateTimeOffset.TryParse(ScalarText(value), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out _))
+        {
+            return OutOfRangeText(value, field, outOfRange);
         }
         return value switch
         {
@@ -310,6 +322,13 @@ internal static class FlatGeobufFeatureWriter
             TimeSpan time => time.ToString("c", CultureInfo.InvariantCulture),
             _ => ScalarText(value)
         };
+    }
+
+    // A date outside the .NET range (infinity, year 10000, BC) keeps the database's text.
+    private static string OutOfRangeText(object value, MetadataV2Field field, OutOfRangeTemporalValues outOfRange)
+    {
+        outOfRange.Record(field.Name);
+        return ScalarText(value);
     }
 
     private static void WriteBytes(BinaryWriter writer, byte[] bytes)

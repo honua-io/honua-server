@@ -107,7 +107,7 @@ internal static class ODataFeaturePayloadParser
         foreach (var (key, value) in properties)
         {
             if (ODataUtilityService.IsReservedFeatureProperty(key) ||
-                key.StartsWith("@odata.", StringComparison.OrdinalIgnoreCase))
+                key.Contains("@odata.", StringComparison.OrdinalIgnoreCase))
             {
                 continue;
             }

@@ -8,6 +8,7 @@ using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Infrastructure.Health;
 using Honua.Infrastructure.Monitoring;
+using Honua.Server.Tests.Infrastructure;
 using Honua.TestKit;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -20,7 +21,8 @@ using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Infrastructure.Monitoring;
 
-public sealed class DockerStartupRecoveryTests
+public sealed class DockerStartupRecoveryTests(PrivateDatabaseFixtureAdapter database)
+    : IClassFixture<PrivateDatabaseFixtureAdapter>
 {
     [Theory]
     [Trait("Tier", "Integration")]
@@ -98,7 +100,7 @@ public sealed class DockerStartupRecoveryTests
         start.Should().Throw<InvalidOperationException>();
     }
 
-    private static WebApplicationFactory<Program> Configure(TestWebApplicationFactory baseFactory,
+    private WebApplicationFactory<Program> Configure(TestWebApplicationFactory baseFactory,
         IDatabaseCompatibilityChecker checker, IDatabaseMigrationRunner runner, bool containerDefault)
         => baseFactory.WithWebHostBuilder(builder =>
         {
@@ -106,7 +108,12 @@ public sealed class DockerStartupRecoveryTests
             if (!containerDefault) builder.UseSetting("HONUA_DB_DEGRADED_START", "true");
             builder.UseSetting("HONUA_SKIP_MIGRATIONS", "false");
             builder.ConfigureAppConfiguration((_, configuration) => configuration.AddInMemoryCollection(
-                new Dictionary<string, string?> { ["HONUA_SKIP_MIGRATIONS"] = "false" }));
+                new Dictionary<string, string?>
+                {
+                    ["HONUA_SKIP_MIGRATIONS"] = "false",
+                    ["ConnectionStrings:DefaultConnection"] = database.ConnectionString,
+                    ["ConnectionStrings:honua"] = database.ConnectionString,
+                }));
             builder.UseSetting("Database:StartupResilience:RetryBaseDelay", "00:00:00.050");
             builder.UseSetting("Database:StartupResilience:RetryMaxDelay", "00:00:00.200");
             builder.ConfigureTestServices(services =>

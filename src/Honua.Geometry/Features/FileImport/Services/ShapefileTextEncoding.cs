@@ -10,6 +10,7 @@ namespace Honua.Core.Features.FileImport.Services;
 // The .cpg file names the DBF text encoding; without one, the DBF language driver byte does. A declared
 // encoding this server cannot read fails the import, because decoding with another one corrupts the text.
 // With nothing declared, the DBF records are read as UTF-8 when valid, otherwise as Windows-1252, reported to the caller.
+// A declared multibyte encoding, such as UTF-8, whose records hold invalid bytes is read as Windows-1252 and reported.
 internal static class ShapefileTextEncoding
 {
     private const int LanguageDriverOffset = 29;
@@ -88,9 +89,16 @@ internal static class ShapefileTextEncoding
     internal static async Task<ImportTextEncodingChoice> ResolveAsync(string shapefilePath, CancellationToken cancellationToken)
     {
         var dbfPath = Path.ChangeExtension(shapefilePath, ".dbf");
-        return Declared(shapefilePath) is { } declared
-            ? new ImportTextEncodingChoice(declared)
-            : await DetectFromRecordsAsync(dbfPath, cancellationToken).ConfigureAwait(false);
+        var declared = Declared(shapefilePath);
+        await using var records = await OpenRecordsAsync(dbfPath, cancellationToken).ConfigureAwait(false);
+        if (records is null)
+        {
+            return new ImportTextEncodingChoice(declared ?? ImportTextEncodings.Utf8);
+        }
+
+        return declared is null
+            ? await ImportTextEncodings.DetectUtf8OrWindows1252Async(records, cancellationToken).ConfigureAwait(false)
+            : await ImportTextEncodings.ConfirmDeclaredAsync(records, declared, cancellationToken).ConfigureAwait(false);
     }
 
     private static Encoding? Declared(string shapefilePath)
@@ -139,19 +147,21 @@ internal static class ShapefileTextEncoding
         return Encoding.ASCII.GetString(text).Trim();
     }
 
-    private static async Task<ImportTextEncodingChoice> DetectFromRecordsAsync(string dbfPath, CancellationToken cancellationToken)
+    // The DBF positioned at its first record, or null when the file is too short to hold a header.
+    private static async Task<FileStream?> OpenRecordsAsync(string dbfPath, CancellationToken cancellationToken)
     {
-        await using var dbf = File.OpenRead(dbfPath);
+        var dbf = File.OpenRead(dbfPath);
         var header = new byte[HeaderLengthOffset + sizeof(ushort)];
         var length = await dbf.ReadAtLeastAsync(header, header.Length, throwOnEndOfStream: false, cancellationToken)
             .ConfigureAwait(false);
         if (length < header.Length)
         {
-            return new ImportTextEncodingChoice(ImportTextEncodings.Utf8);
+            await dbf.DisposeAsync().ConfigureAwait(false);
+            return null;
         }
 
         dbf.Position = Math.Min(BinaryPrimitives.ReadUInt16LittleEndian(header.AsSpan(HeaderLengthOffset)), dbf.Length);
-        return await ImportTextEncodings.DetectUtf8OrWindows1252Async(dbf, cancellationToken).ConfigureAwait(false);
+        return dbf;
     }
 
     private static byte ReadLanguageDriverId(string dbfPath)

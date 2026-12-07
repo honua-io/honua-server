@@ -256,6 +256,7 @@ internal static partial class FeatureServerEndpoints
             return resolveResult.Error;
         }
 
+        var deletesFromFilter = resolveResult.Ids != null;
         if (resolveResult.Ids != null)
         {
             // A filter that selects no rows is still a well-formed request, so it returns an empty
@@ -288,11 +289,15 @@ internal static partial class FeatureServerEndpoints
         ApplyStandaloneEditDefaults(request);
 
         return await ExecuteDeleteRequestAsync(
-            serviceId,
-            layerId,
             context,
-            limitsOptions.Value.Edits,
-            request);
+            new DeleteFeaturesCall
+            {
+                ServiceId = serviceId,
+                LayerId = layerId,
+                Request = request,
+                EditLimits = limitsOptions.Value.Edits,
+                IdsFromFilter = deletesFromFilter,
+            });
     }
 
     private static Dictionary<string, StringValues> MergeDeleteFilterValues(
@@ -340,7 +345,6 @@ internal static partial class FeatureServerEndpoints
         var spatialRel = GetValueString(values, "spatialRel");
         var inSr = GetValueString(values, "inSR");
 
-        var featureReader = context.RequestServices.GetRequiredService<IFeatureReader>();
         var resourceValidator = context.RequestServices.GetRequiredService<IResourceValidator>();
         var validationResult = await FeatureServerResourceValidationHelpers.ValidateServiceLayerV2Async(
             resourceValidator,
@@ -385,9 +389,11 @@ internal static partial class FeatureServerEndpoints
                 $"Layer '{resource.Metadata.Name ?? layerId.ToString(CultureInfo.InvariantCulture)}' is not bound to a storage layer."));
         }
 
-        if (FeatureServerEditRefusals.ForSourceTable(context, snapshot, publication) is { } sourceTableRefusal)
+        var (featureReader, isExternalSource, sourceError) = await ResolveDeleteReaderAsync(
+            context, new PublicationEditTarget(snapshot, service, publication), cancellationToken).ConfigureAwait(false);
+        if (sourceError != null)
         {
-            return (null, sourceTableRefusal);
+            return (null, sourceError);
         }
 
         var objectIdFieldName = GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(resource);
@@ -441,7 +447,11 @@ internal static partial class FeatureServerEndpoints
             return (null, narrowed.Error);
         }
 
-        var queryResult = await featureReader.QueryAsync(storageLayerId.Value, narrowed.Query, cancellationToken);
+        var queryToRun = isExternalSource && narrowed.Query.SqlFilter is not null
+            ? narrowed.Query with { Where = null, SqlFilter = null, EnforcedSqlFilter = narrowed.Query.SqlFilter }
+            : narrowed.Query;
+
+        var queryResult = await featureReader!.QueryAsync(storageLayerId.Value, queryToRun, cancellationToken);
         if (queryResult.HasMoreResults)
         {
             return (null, StandardErrorHelpers.CreateBadRequest(
@@ -456,13 +466,25 @@ internal static partial class FeatureServerEndpoints
         return (ids, null);
     }
 
-    private static async Task<IResult> ExecuteDeleteRequestAsync(
-        string serviceId,
-        int layerId,
+    private static async Task<(IFeatureReader? Reader, bool IsExternalSource, IResult? Error)> ResolveDeleteReaderAsync(
         HttpContext context,
-        Honua.Core.Configuration.EditLimits editLimits,
-        ApplyEditsRequest request)
+        PublicationEditTarget target,
+        CancellationToken cancellationToken)
     {
+        if (ManagedWriteStorage.SourceTableOf(target.Snapshot, target.Publication) is null)
+        {
+            return (context.RequestServices.GetRequiredService<IFeatureReader>(), false, null);
+        }
+
+        var source = await target.ResolveSourceAsync(context, cancellationToken).ConfigureAwait(false);
+        return source is null
+            ? (null, true, PublicationEditStore.Refusal(context))
+            : (source.Reader, true, null);
+    }
+
+    private static async Task<IResult> ExecuteDeleteRequestAsync(HttpContext context, DeleteFeaturesCall call)
+    {
+        var request = call.Request;
         if (!TryValidateOutputFormat(request.F, JsonOnlyFormats, out var normalizedFormat, out var formatError))
         {
             return StandardErrorHelpers.CreateBadRequest(context,
@@ -482,13 +504,18 @@ internal static partial class FeatureServerEndpoints
         // absent/DEFAULT keeps the byte-identical non-versioned path; a named version is Pro-gated
         // and Postgres-only.
 
-        var editsHandler = ResolveEditsHandler(context);
         var cancellationToken = GetTimeoutAwareCancellationToken(context);
+        if (call.IdsFromFilter && request.Deletes!.Length > DeleteBatchSize(call.EditLimits))
+        {
+            return StampEditMoment(context, request, await DeleteInSharedBatchesAsync(context, call, cancellationToken).ConfigureAwait(false));
+        }
+
+        var editsHandler = ResolveEditsHandler(context);
         var result = await editsHandler.HandleApplyEditsAsync(
-            serviceId,
-            layerId,
+            call.ServiceId,
+            call.LayerId,
             request,
-            editLimits,
+            call.EditLimits,
             cancellationToken: cancellationToken);
         return StampEditMoment(context, request, result);
     }

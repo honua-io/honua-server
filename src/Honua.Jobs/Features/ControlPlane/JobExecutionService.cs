@@ -14,21 +14,24 @@ using Honua.Core.Features.Licensing.Abstractions;
 
 namespace Honua.ControlPlane;
 
-internal sealed partial class JobExecutionService(
-    IJobQueue jobQueue,
-    IExecutionJobStore jobStore,
-    IEnumerable<IJobExecutor> executors,
-    ExecutionJobCancellationTokens cancellationTokens,
-    IEnumerable<IJobTerminalCallback> terminalCallbacks,
-    IExecutionLogStore? logStore,
-    ILogger<JobExecutionService> logger,
-    ILicenseOperationPolicy? licensePolicy = null,
-    PollWakeSignal<IJobQueue>? wake = null) : BackgroundService
+internal sealed partial class JobExecutionService : BackgroundService
 {
+    private readonly IJobQueue jobQueue;
+    private readonly IExecutionJobStore jobStore;
+    private readonly ExecutionJobCancellationTokens cancellationTokens;
+    private readonly IEnumerable<IJobTerminalCallback> terminalCallbacks;
+    private readonly IExecutionLogStore? logStore;
+    private readonly ILogger<JobExecutionService> logger;
+    private readonly ILicenseOperationPolicy? licensePolicy;
+    private readonly PollWakeSignal<IJobQueue>? wake;
     private const string SafeExecutionFailureMessage = "Job execution failed.";
     private const string DrainDeadlineFailureMessage = "Worker drain deadline expired.";
+    private const string MaxDurationExceededFailureMessage =
+        "The job was stopped and handed back after running past its maximum duration.";
     private const int PreDispatchRecoveryAttempts = 2;
     private const int FinalizeCasAttempts = 3;
+
+    private static readonly ExecutionJobKind[] ShortJobKinds = [ExecutionJobKind.LayerPublish, ExecutionJobKind.Export];
 
     internal static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan LogRetention = TimeSpan.FromDays(7);
@@ -36,9 +39,7 @@ internal sealed partial class JobExecutionService(
     private static readonly TimeSpan DefaultPartitionLeaseRenewInterval = TimeSpan.FromSeconds(20);
     private static readonly TimeSpan DefaultPartitionLeaseContentionDelay = TimeSpan.FromSeconds(5);
 
-    // The interval stays fixed: a worker process (Honua.Worker.Gdal) claims jobs another process
-    // enqueues and never hears this process's wake, so backing off would delay those jobs.
-    private readonly IdlePollPacer _pacer = new(wake, PollInterval, PollInterval);
+    private readonly EcsTaskScaleInProtection _scaleInProtection;
     private readonly TimeSpan _partitionLeaseDuration = DefaultPartitionLeaseDuration;
     private readonly TimeSpan _partitionLeaseRenewInterval = DefaultPartitionLeaseRenewInterval;
     private readonly TimeSpan _partitionLeaseContentionDelay = DefaultPartitionLeaseContentionDelay;
@@ -94,6 +95,7 @@ internal sealed partial class JobExecutionService(
 
         base.Dispose();
         _draining.Dispose();
+        _scaleInProtection.Dispose();
     }
 
     private async Task CancelDrainingAsync()
@@ -114,6 +116,35 @@ internal sealed partial class JobExecutionService(
     }
 
     internal bool RequeueOnShutdown { get; set; }
+
+    // Constructed without options (tests, tools) the service claims one job at a time.
+    internal int MaxConcurrentJobs { get; set; } = 1;
+
+    internal JobExecutionService(
+        IJobQueue jobQueue,
+        IExecutionJobStore jobStore,
+        IEnumerable<IJobExecutor> executors,
+        ExecutionJobCancellationTokens cancellationTokens,
+        IEnumerable<IJobTerminalCallback> terminalCallbacks,
+        IExecutionLogStore? logStore,
+        ILogger<JobExecutionService> logger,
+        ILicenseOperationPolicy? licensePolicy = null,
+        PollWakeSignal<IJobQueue>? wake = null)
+    {
+        this.jobQueue = jobQueue;
+        this.jobStore = jobStore;
+        this.cancellationTokens = cancellationTokens;
+        this.terminalCallbacks = terminalCallbacks;
+        this.logStore = logStore;
+        this.logger = logger;
+        this.licensePolicy = licensePolicy;
+        this.wake = wake;
+        _scaleInProtection = new(logger);
+        var executorList = executors as IJobExecutor[] ?? [.. executors];
+        _executorsByKind = executorList.GroupBy(e => e.Kind).ToDictionary(g => g.Key, g => g.ToArray());
+        _acceptedKinds = new(executorList.Select(e => e.Kind));
+        _acceptedRuntimeProfiles = BuildAcceptedProfiles(executorList);
+    }
 
     internal JobExecutionService(
         IJobQueue jobQueue,
@@ -143,13 +174,9 @@ internal sealed partial class JobExecutionService(
     // dispatcher (GdalDispatchJobExecutor, "native" profile) are all registered as
     // IJobExecutor. Group by Kind (instead of ToDictionary, which throws on the
     // duplicate Kind) and disambiguate by the job's runtime profile at dispatch time.
-    private readonly Dictionary<ExecutionJobKind, IJobExecutor[]> _executorsByKind =
-        executors
-            .GroupBy(e => e.Kind)
-            .ToDictionary(g => g.Key, g => g.ToArray());
+    private readonly Dictionary<ExecutionJobKind, IJobExecutor[]> _executorsByKind;
 
-    private readonly HashSet<ExecutionJobKind> _acceptedKinds =
-        new(executors.Select(e => e.Kind));
+    private readonly HashSet<ExecutionJobKind> _acceptedKinds;
 
     // Aggregated runtime-profile claim fence. The union of every registered
     // executor's accepted profiles. Each executor defaults to managed/default only
@@ -158,7 +185,7 @@ internal sealed partial class JobExecutionService(
     // native job. A worker whose executors declare { "native" } accepts native jobs.
     // This set is always non-empty for a worker with at least one executor and is
     // passed to the queue claim so the fence is enforced at the claim boundary.
-    private readonly IReadOnlySet<string> _acceptedRuntimeProfiles = BuildAcceptedProfiles(executors);
+    private readonly IReadOnlySet<string> _acceptedRuntimeProfiles;
 
     private static HashSet<string> BuildAcceptedProfiles(IEnumerable<IJobExecutor> executors)
     {
@@ -194,10 +221,10 @@ internal sealed partial class JobExecutionService(
     {
         using var claimCancellation = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken, _draining.Token);
         var claimToken = claimCancellation.Token;
-        var workerId = GenerateWorkerId();
 
         if (_acceptedKinds.Count == 0)
         {
+            var workerId = GenerateWorkerId();
             Log.NoExecutorsRegistered(logger, workerId);
             try
             {
@@ -213,17 +240,31 @@ internal sealed partial class JobExecutionService(
             return;
         }
 
+        await Task.WhenAll(BuildClaimLoopKinds().Select(kinds => RunClaimLoopAsync(kinds, claimToken, stoppingToken)))
+            .ConfigureAwait(false);
+    }
+
+    private async Task RunClaimLoopAsync(
+        IReadOnlySet<ExecutionJobKind> acceptedKinds,
+        CancellationToken claimToken,
+        CancellationToken stoppingToken)
+    {
+        var workerId = GenerateWorkerId();
+
+        // The interval stays fixed: a worker process (Honua.Worker.Gdal) claims jobs another process
+        // enqueues and never hears this process's wake, so backing off would delay those jobs.
+        var pacer = new IdlePollPacer(wake, PollInterval, PollInterval);
         Log.WorkerStarted(logger, workerId);
 
         while (!claimToken.IsCancellationRequested)
         {
-            _pacer.BeginPoll();
+            pacer.BeginPoll();
             string? claimedId = null;
 
             try
             {
                 claimedId = await jobQueue.TryClaimAsync(
-                    workerId, _acceptedKinds, _acceptedRuntimeProfiles, claimToken).ConfigureAwait(false);
+                    workerId, acceptedKinds, _acceptedRuntimeProfiles, claimToken).ConfigureAwait(false);
 
                 if (claimedId != null)
                 {
@@ -273,7 +314,7 @@ internal sealed partial class JobExecutionService(
 
             try
             {
-                await _pacer.WaitIdleAsync(claimToken).ConfigureAwait(false);
+                await pacer.WaitIdleAsync(claimToken).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (claimToken.IsCancellationRequested)
             {
@@ -417,6 +458,14 @@ internal sealed partial class JobExecutionService(
             return;
         }
 
+        if (WasDrainedFromAnotherRevision(job))
+        {
+            await TerminateJobAsync(new(operationId, workerId, ExecutionJobStatus.Failed,
+                DrainDeadlineFailureMessage), CancellationToken.None).ConfigureAwait(false);
+            cancellationTokens.Remove(operationId, workerId);
+            return;
+        }
+
         var now = DateTimeOffset.UtcNow;
         // Transition to Running. Use CAS to prevent overwriting a concurrent
         // cancel signal or terminal write that landed after the re-read above.
@@ -492,6 +541,32 @@ internal sealed partial class JobExecutionService(
             return;
         }
 
+        if (running.DrainHandoffRevision is not null)
+        {
+            ExecutionJobRecord? started = null;
+            try
+            {
+                started = await StartDrainedHandoffAsync(operationId, workerId, stoppingToken).ConfigureAwait(false);
+            }
+            finally
+            {
+                if (started is null && partitionLeaseId is not null)
+                {
+                    await ReleasePartitionLeaseAsync(operationId, partitionKey!, partitionLeaseId, partitionLeaseOwner!)
+                        .ConfigureAwait(false);
+                }
+            }
+
+            if (started is null)
+            {
+                await ReleaseFaultedClaimAsync(operationId, workerId,
+                    "Job state changed before execution started.").ConfigureAwait(false);
+                return;
+            }
+
+            running = started;
+        }
+
         // From here on the execution phase owns cleanup (its try/finally below).
         dispatch.ExecutorStarted = true;
 
@@ -549,6 +624,8 @@ internal sealed partial class JobExecutionService(
             }
         }
 
+        // Held until the outcome is durable, so the task stays protected through the terminal write or hand-back.
+        await using var scaleInHold = await HoldScaleInProtectionAsync(timeoutPolicy).ConfigureAwait(false);
         try
         {
             licenseCancellation.ThrowIfCancellationRequested();
@@ -614,8 +691,7 @@ internal sealed partial class JobExecutionService(
                 if (Volatile.Read(ref _drainDeadlineExpired) != 0)
                 {
                     activity?.SetStatus(ActivityStatusCode.Error, DrainDeadlineFailureMessage);
-                    await TerminateJobAsync(new(operationId, workerId, ExecutionJobStatus.Failed,
-                        DrainDeadlineFailureMessage), CancellationToken.None).ConfigureAwait(false);
+                    await HandBackDrainedJobAsync(running, workerId).ConfigureAwait(false);
                 }
                 else
                 {
@@ -713,11 +789,10 @@ internal sealed partial class JobExecutionService(
             Volatile.Read(ref _drainDeadlineExpired) != 0 && !timeoutCts.IsCancellationRequested && ex is not OutOfMemoryException)
         {
             // A planned drain must not turn either cancellation or a late executor failure
-            // into another dispatch on the replacement revision.
+            // into another dispatch on a different revision.
             await StopHeartbeatPumpAsync().ConfigureAwait(false);
             activity?.SetStatus(ActivityStatusCode.Error, DrainDeadlineFailureMessage);
-            await TerminateJobAsync(new(operationId, workerId, ExecutionJobStatus.Failed,
-                DrainDeadlineFailureMessage), CancellationToken.None).ConfigureAwait(false);
+            await HandBackDrainedJobAsync(running, workerId).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
         {
@@ -1145,7 +1220,16 @@ internal sealed partial class JobExecutionService(
 
         var retryPolicy = current.RetryPolicy ?? JobRetryPolicy.Default;
 
-        if (allowRetry && (forceRequeue || retryPolicy.ShouldRetry(current.AttemptCount)))
+        // A provider-stopped execution worker hands its attempt back without counting it against the
+        // retry policy, so without this bound a job the provider keeps stopping (an attempt limit shorter
+        // than the job) would be resubmitted forever. A first attempt is always handed back: the job may
+        // have spent its whole budget waiting in the queue.
+        var outlivedMaxDuration = forceRequeue && RequeueOnShutdown && !restoreClaimAttempt
+            && current.AttemptCount > 1
+            && (current.TimeoutPolicy ?? JobTimeoutPolicy.Default).IsExpired(current.CreatedAt, DateTimeOffset.UtcNow);
+        var failureReason = outlivedMaxDuration ? MaxDurationExceededFailureMessage : reason;
+
+        if (allowRetry && !outlivedMaxDuration && (forceRequeue || retryPolicy.ShouldRetry(current.AttemptCount)))
         {
             Log.JobAbandoned(logger, current.OperationId, reason);
 
@@ -1212,7 +1296,9 @@ internal sealed partial class JobExecutionService(
                 AttemptCount = restoreClaimAttempt
                     ? Math.Max(0, latestBeforeRequeue.AttemptCount - 1)
                     : latestBeforeRequeue.AttemptCount,
-                NextRetryAt = delay > TimeSpan.Zero ? now.Add(delay) : null
+                NextRetryAt = delay > TimeSpan.Zero ? now.Add(delay) : null,
+                DrainHandoffRevision = DrainHandoffRevisionFor(reason) ?? latestBeforeRequeue.DrainHandoffRevision,
+                RetryPolicy = RetryPolicyAfterRequeue(latestBeforeRequeue, reason)
             };
             if (!await jobStore.TrySetAsync(abandoned, cancellationToken: cancellationToken).ConfigureAwait(false))
             {
@@ -1266,7 +1352,7 @@ internal sealed partial class JobExecutionService(
                 // Persist the caller-supplied reason: a curated, client-safe
                 // executor failure detail or the generic safe message for
                 // unexpected thrown exceptions. Never a raw exception string.
-                ErrorMessage = reason,
+                ErrorMessage = failureReason,
                 Warnings = warnings ?? latestBeforeFail.Warnings,
                 CurrentPhase = allowRetry ? "Failed (abandoned)" : "Failed"
             };

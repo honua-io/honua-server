@@ -38,10 +38,10 @@ public sealed class FileImportJobParametersCsvEncodingTests
     }
 
     [UnitTest]
-    public void JobParameters_RejectCsvOptionsBeyondTheEncoding()
+    public void JobParameters_RejectCsvOptionsBeyondTheEncodingAndCoordinateColumns()
     {
         var act = () => FileImportJobParameters.Build(
-            CloudRequest(new CsvImportOptions { Encoding = "windows-1252", LongitudeColumn = "x", LatitudeColumn = "y" }), 1);
+            CloudRequest(new CsvImportOptions { Encoding = "windows-1252", AddressColumn = "address" }), 1);
 
         act.Should().Throw<NotSupportedException>();
     }

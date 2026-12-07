@@ -3,6 +3,7 @@
 
 using System.Globalization;
 using System.Text.Json;
+using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Infrastructure.Events.Outbox;
 using Honua.Core.Features.Metadata.Domain.V2;
@@ -23,6 +24,9 @@ internal sealed class FeatureMutationEventService(
     private readonly OutputCacheInvalidationService? _outputCacheInvalidationService = outputCacheInvalidationService;
     private readonly ILogger<FeatureMutationEventService> _logger = logger ?? NullLogger<FeatureMutationEventService>.Instance;
     private readonly IOutboxCapabilityProvider? _outboxCapabilityProvider = outboxCapabilityProvider;
+
+    public FeatureMutationEventService ForWriter(IFeatureWriter writer) =>
+        new(_featureChangeEventPublisher, _outputCacheInvalidationService, _logger, writer as IOutboxCapabilityProvider);
 
     public bool OutboxEnabled => _outboxCapabilityProvider?.SupportsTransactionalOutbox == true;
 

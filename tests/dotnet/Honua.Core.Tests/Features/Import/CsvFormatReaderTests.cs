@@ -35,6 +35,19 @@ public sealed partial class CsvFormatReaderTests
     }
 
     [Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData("POINT_X,POINT_Y")]
+    [InlineData("X_COORD,Y_COORD")]
+    [InlineData("LON_DD,LAT_DD")]
+    public async Task ReadStreamingAsync_CommonCoordinateHeaders_MapsPoints(string coordinateHeaders)
+    {
+        var (features, _) = await ReadAllAsync($"name,{coordinateHeaders}\nHonolulu,-157.8,21.3\n");
+
+        var point = features.Should().ContainSingle().Which.Geometry.Should().BeOfType<Point>().Subject;
+        (point.X, point.Y).Should().Be((-157.8, 21.3));
+    }
+
+    [Trait("Tier", "Fast")]
     [Fact]
     public async Task ReadStreamingAsync_EwktProjectedSrid_KeepsEmbeddedSrid()
     {

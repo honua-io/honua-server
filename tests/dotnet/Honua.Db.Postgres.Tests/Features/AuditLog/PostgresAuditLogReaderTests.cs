@@ -164,6 +164,75 @@ public sealed class PostgresAuditLogReaderTests(PostgresFixture fixture)
         }
     }
 
+    [IntegrationTest]
+    public async Task ListAndExportAsync_HasAgentFilter_SeparatesAgentAndNonAgentRowsAcrossPages()
+    {
+        var schema = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresAuditLogReaderTests));
+        try
+        {
+            await EnsureAuditLogTableAsync(schema);
+            var connectionProvider = new TestConnectionProvider(fixture.DataSource, schema);
+            await SeedAgentAndHumanAuditRowsAsync(connectionProvider, schema, humanCount: 30);
+
+            var reader = new PostgresAuditLogReader(connectionProvider, schema);
+            var agentsPage = await reader.ListAsync(new AuditLogFilter { HasAgent = true, PageSize = 25 });
+            agentsPage.Items.Should().ContainSingle();
+            agentsPage.Items[0].CorrelationId.Should().Be("corr-agent");
+            agentsPage.Items[0].ActorAgent.Should().Be("agent-1");
+            agentsPage.NextCursor.Should().BeNull();
+
+            var peoplePage1 = await reader.ListAsync(new AuditLogFilter { ActorTypes = [AuditActorType.UserId], HasAgent = false, PageSize = 25 });
+            peoplePage1.Items.Should().HaveCount(25).And.OnlyContain(item => item.ActorAgent == null);
+            peoplePage1.NextCursor.Should().NotBeNull();
+
+            var peoplePage2 = await reader.ListAsync(new AuditLogFilter { ActorTypes = [AuditActorType.UserId], HasAgent = false, PageSize = 25, Cursor = peoplePage1.NextCursor });
+            peoplePage2.Items.Should().HaveCount(5).And.OnlyContain(item => item.ActorAgent == null);
+
+            await AssertHasAgentExportsAsync(new PostgresAuditLogExporter(connectionProvider, schema));
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schema);
+        }
+    }
+
+    private static async Task SeedAgentAndHumanAuditRowsAsync(
+        TestConnectionProvider connectionProvider,
+        string schema,
+        int humanCount)
+    {
+        var sink = new PostgresAuditLog(connectionProvider, NullLogger<PostgresAuditLog>.Instance, schemaName: schema);
+        var baseTime = new DateTimeOffset(2026, 12, 7, 0, 0, 0, TimeSpan.Zero);
+
+        await sink.RecordAsync(BuildEvent(baseTime, "corr-agent", actor: "alice", action: "layer.publish") with
+        {
+            ActorAgent = "agent-1"
+        });
+        for (var index = 1; index <= humanCount; index++)
+        {
+            await sink.RecordAsync(BuildEvent(baseTime.AddSeconds(index), $"corr-human-{index}", actor: "alice", action: "layer.publish"));
+        }
+    }
+
+    private static async Task AssertHasAgentExportsAsync(PostgresAuditLogExporter exporter)
+    {
+        var exportedAgents = new List<AuditEventRecord>();
+        await foreach (var record in exporter.ExportAsync(new AuditExportFilter { HasAgent = true }))
+        {
+            exportedAgents.Add(record);
+        }
+
+        exportedAgents.Should().ContainSingle().Which.CorrelationId.Should().Be("corr-agent");
+
+        var exportedHumans = new List<AuditEventRecord>();
+        await foreach (var record in exporter.ExportAsync(new AuditExportFilter { HasAgent = false }))
+        {
+            exportedHumans.Add(record);
+        }
+
+        exportedHumans.Should().HaveCount(30).And.OnlyContain(item => item.ActorAgent == null);
+    }
+
     private static AuditEvent BuildEvent(DateTimeOffset timestamp, string correlation,
         string actor = "operator", string action = "test.action")
     {
@@ -189,7 +258,7 @@ public sealed class PostgresAuditLogReaderTests(PostgresFixture fixture)
                 entry_hash       CHAR(64),
                 CONSTRAINT chk_audit_log_event_type_{schema} CHECK (event_type IN (
                     'Authentication','Authorization','AdminAction',
-                    'ConfigChange','DataExport','DataDelete')),
+                    'ConfigChange','DataExport','DataDelete','DataCreate','DataUpdate')),
                 CONSTRAINT chk_audit_log_actor_type_{schema} CHECK (actor_type IN (
                     'Anonymous','UserId','ApiKey','System')),
                 CONSTRAINT chk_audit_log_outcome_{schema} CHECK (outcome IN (

@@ -19,6 +19,8 @@ using Honua.Protocols.GeoServices.FeatureServer.Services;
 using Honua.Protocols.GeoServices.Models;
 using Microsoft.Extensions.Primitives;
 
+using Honua.Infrastructure.Validation;
+
 namespace Honua.Protocols.GeoServices.FeatureServer;
 
 internal static partial class FeatureServerEndpoints
@@ -26,7 +28,7 @@ internal static partial class FeatureServerEndpoints
     internal static FeatureServerResponse MapServiceToResponseV2(
         MetadataV2Service service,
         IReadOnlyList<(MetadataV2Layer Publication, MetadataV2Object Resource)> publications,
-        MetadataV2GraphSnapshot snapshot,
+        PublicationEditAvailability editAvailability,
         QueryLimits queryLimits,
         bool supportsGeobufOutput,
         bool supportsAttachmentUploads,
@@ -37,9 +39,9 @@ internal static partial class FeatureServerEndpoints
     {
         ArgumentNullException.ThrowIfNull(service);
         ArgumentNullException.ThrowIfNull(publications);
-        ArgumentNullException.ThrowIfNull(snapshot);
+        var snapshot = editAvailability.Snapshot;
         publications = [.. publications.Select(pair =>
-            (ManagedWriteStorage.WithoutUnservableEdits(snapshot, service, pair.Publication), pair.Resource))];
+            (editAvailability.Project(service, pair.Publication), pair.Resource))];
         offlineSyncEnabled &= publications.All(pair => TracksChangesForSync(snapshot, pair));
 
         var objectIdField = ResolveServiceObjectIdFieldV2(service, snapshot);
@@ -110,7 +112,7 @@ internal static partial class FeatureServerEndpoints
         MetadataV2Service service,
         MetadataV2Object resource,
         MetadataV2Layer publication,
-        MetadataV2GraphSnapshot snapshot,
+        PublicationEditAvailability editAvailability,
         QueryLimits queryLimits,
         FeatureServerTimeInfo? timeInfo,
         JsonElement? drawingInfo,
@@ -125,8 +127,8 @@ internal static partial class FeatureServerEndpoints
         ArgumentNullException.ThrowIfNull(service);
         ArgumentNullException.ThrowIfNull(resource);
         ArgumentNullException.ThrowIfNull(publication);
-        ArgumentNullException.ThrowIfNull(snapshot);
-        publication = ManagedWriteStorage.WithoutUnservableEdits(snapshot, service, publication);
+        var snapshot = editAvailability.Snapshot;
+        publication = editAvailability.Project(service, publication);
 
         var objectIdField = GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(resource);
         var displayField = ResolveDisplayFieldFromResource(resource, objectIdField);
@@ -217,7 +219,9 @@ internal static partial class FeatureServerEndpoints
             SupportsTrueCurve = false,
             SupportsReturningQueryExtent = supportsAdvancedQueries && resource.Type != MetadataV2ObjectType.Table,
             SupportsRollbackOnFailureParameter = supportsEditing,
-            SupportsApplyEditsWithGlobalIds = supportsEditing && !string.IsNullOrWhiteSpace(globalIdField),
+            SupportsApplyEditsWithGlobalIds = supportsEditing
+                && ManagedWriteStorage.SourceTableOf(snapshot, publication) is null
+                && !string.IsNullOrWhiteSpace(globalIdField),
             IsDataVersioned = branchVersioningEnabled,
             IsDataBranchVersioned = branchVersioningEnabled,
             HasAttachments = supportsQueryAttachments,
@@ -330,18 +334,47 @@ internal static partial class FeatureServerEndpoints
 
     // A service as a directory listing sees it: the resources the caller may discover through it.
     internal sealed record ListedService(
-        MetadataV2Service Service, MetadataV2GraphSnapshot Snapshot, IReadOnlyCollection<MetadataV2Object> VisibleResources);
+        MetadataV2Service Service, MetadataV2GraphSnapshot Snapshot, IReadOnlyCollection<MetadataV2Object> VisibleResources)
+    {
+        internal IReadOnlySet<string>? WritableSources { get; init; }
+    }
+
+    internal static async Task<IReadOnlySet<string>> ResolveWritableSourcesAsync(
+        HttpContext context, IEnumerable<PublicationEditTarget> targets, CancellationToken cancellationToken)
+    {
+        var writable = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var target in targets)
+        {
+            if (await target.HasSourceWriterAsync(context, cancellationToken).ConfigureAwait(false))
+            {
+                writable.Add(target.Publication.Metadata.Id);
+            }
+        }
+        return writable;
+    }
+
+    internal static async Task<ListedService> ResolveListedWritersAsync(
+        HttpContext context, ListedService listed, CancellationToken cancellationToken)
+    {
+        var targets = listed.Snapshot.PublicationsForService(listed.Service.Metadata.Id)
+            .Where(listed.Snapshot.IsRoutable)
+            .Where(p => listed.Snapshot.ResolveResource(p) is { } resource && listed.VisibleResources.Contains(resource))
+            .Select(p => new PublicationEditTarget(listed.Snapshot, listed.Service, p));
+        var writable = await ResolveWritableSourcesAsync(context, targets, cancellationToken).ConfigureAwait(false);
+        return listed with { WritableSources = writable };
+    }
 
     // The service capabilities a directory listing shows: editing only where a publication the caller can see
     // has storage that takes managed writes, the same rule the service metadata applies.
     internal static string BuildListedServiceCapabilitiesV2(ListedService listed, bool offlineSyncEnabled)
     {
         var (service, snapshot, visible) = listed;
+        var editAvailability = new PublicationEditAvailability(snapshot, listed.WritableSources);
         IReadOnlyList<(MetadataV2Layer Publication, MetadataV2Object Resource)> publications =
         [
             .. snapshot.PublicationsForService(service.Metadata.Id)
                 .Where(snapshot.IsRoutable)
-                .Select(publication => (Publication: ManagedWriteStorage.WithoutUnservableEdits(snapshot, service, publication),
+                .Select(publication => (Publication: editAvailability.Project(service, publication),
                     Resource: snapshot.ResolveResource(publication)))
                 .Where(pair => pair.Resource is not null && visible.Contains(pair.Resource))
                 .Select(static pair => (pair.Publication, pair.Resource!))
@@ -589,7 +622,7 @@ internal static partial class FeatureServerEndpoints
 
         var range = temporalRange.Value;
         long? minMs = range.Min?.ToUnixTimeMilliseconds();
-        long? maxMs = range.Max?.ToUnixTimeMilliseconds();
+        long? maxMs = range.Max is { } max ? TemporalExtentResult.CeilingToMillisecond(max).ToUnixTimeMilliseconds() : null;
 
         return new FeatureServerTimeInfo
         {

@@ -6,6 +6,7 @@ using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Honua.ControlPlane.Security;
 using Honua.Core.Features.Alerts.Abstractions;
 using Honua.Core.Features.Identity.Domain;
@@ -17,6 +18,8 @@ namespace Honua.Infrastructure.Monitoring;
 internal sealed record OpsSelfCheckEnvironment(ManagedKeyRingProtection? Ring, string CurrentVersion)
 {
     public IAlertSubscriptionHealthReader? AlertSubscription { get; init; }
+
+    public IHealthCheck? ObjectStorage { get; init; }
 
     public static string ReadVersion() => typeof(OpsSelfCheckSource).Assembly
         .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "unknown";
@@ -55,6 +58,24 @@ internal sealed class OpsSelfCheckSource(
 
     public Task<AlertSubscriptionHealth?> ReadAlertSubscriptionAsync(CancellationToken cancellationToken)
         => environment.AlertSubscription?.ReadAsync(cancellationToken) ?? Task.FromResult<AlertSubscriptionHealth?>(null);
+
+    public bool MonitorsObjectStorage => environment.ObjectStorage is not null;
+
+    public async Task<bool> ReadObjectStorageReachableAsync(CancellationToken cancellationToken)
+    {
+        var check = environment.ObjectStorage ?? throw new InvalidOperationException("Object storage is not configured.");
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        budget.CancelAfter(RequestTimeout);
+        try
+        {
+            var result = await check.CheckHealthAsync(new HealthCheckContext(), budget.Token).ConfigureAwait(false);
+            return result.Status == HealthStatus.Healthy;
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return false;
+        }
+    }
 
     public async Task<IReadOnlyList<OpsIdentityProviderHealth>> ReadIdentityProvidersAsync(CancellationToken cancellationToken)
     {

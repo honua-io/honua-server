@@ -33,8 +33,17 @@ internal sealed record ImageTileCommand(string TileCtes, RasterFormat Format, IR
     public int Rows { get; init; } = 256;
 }
 
-internal sealed partial class PostgresRasterStore : IRasterStore
+internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRasterGridReader
 {
+    private const string UnavailableBandNoDataProjection = "NULL::double precision AS nodata_value, FALSE AS uniform_nodata";
+    private const string BandNoDataProjection = """
+        ST_BandNoDataValue(raster, 1) AS nodata_value,
+        CASE WHEN ST_NumBands(raster) = 1 THEN TRUE
+             ELSE (SELECT bool_and(ST_BandNoDataValue(raster, band) IS NOT DISTINCT FROM ST_BandNoDataValue(raster, 1))
+                   FROM generate_series(1, ST_NumBands(raster)) band)
+        END AS uniform_nodata
+        """;
+
     private static string BuildExportDataExpression(RasterFormat format, string driver, string options)
         => format == RasterFormat.Raw
             ? "ST_AsBinary(rast, TRUE)"
@@ -70,6 +79,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore
     private readonly string _rasterFootprintsTable;
     private readonly string _featuresTable;
     private readonly RasterBlockSql _blocks;
+    private readonly RasterNativeBlockWindow _nativeBlockWindow;
 
     public PostgresRasterStore(
         IAdoNetDatabaseConnectionProvider connectionProvider,
@@ -97,18 +107,14 @@ internal sealed partial class PostgresRasterStore : IRasterStore
         _rasterFootprintsTable = SchemaSearchPath.QualifyTable("raster_footprints", schemaName);
         _featuresTable = DatabaseSchema.GetFeaturesTableName(schemaName);
         _blocks = new RasterBlockSql(schemaName);
+        _nativeBlockWindow = new RasterNativeBlockWindow(
+            _rasterDataTable, SchemaSearchPath.QualifyTable("raster_blocks", schemaName));
     }
 
-    public async Task<RasterInfo?> GetRasterInfoAsync(int layerId, long rasterId, CancellationToken cancellationToken = default)
-    {
-        await using var connection = await _connectionProvider.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-
-        await using var command = connection.CreateCommand();
-        command.CommandText = $"""
+    private static string RasterInfoSelect
+        => $"""
             SELECT id, layer_id, name, width, height, band_count, pixel_type, srid,
-                   ST_BandNoDataValue(raster, 1) AS nodata_value,
-                   (SELECT bool_and(ST_BandNoDataValue(raster, band) IS NOT DISTINCT FROM ST_BandNoDataValue(raster, 1))
-                    FROM generate_series(1, ST_NumBands(raster)) band) AS uniform_nodata,
+                   {BandNoDataProjection},
                    ST_UpperLeftX(raster) AS upper_left_x,
                    ST_ScaleX(raster) AS scale_x,
                    ST_SkewX(raster) AS skew_x,
@@ -121,6 +127,15 @@ internal sealed partial class PostgresRasterStore : IRasterStore
                    ST_YMax(ST_Envelope(raster)) AS ymax,
                    acquisition_date,
                    created_at, updated_at
+            """;
+
+    public async Task<RasterInfo?> GetRasterInfoAsync(int layerId, long rasterId, CancellationToken cancellationToken = default)
+    {
+        await using var connection = await _connectionProvider.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+
+        await using var command = connection.CreateCommand();
+        command.CommandText = $"""
+            {RasterInfoSelect}
             FROM {_rasterDataTable}
             WHERE layer_id = @layerId AND id = @rasterId
             """;
@@ -182,9 +197,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore
         command.CommandText = $"""
             WITH candidate AS (
                 SELECT id, layer_id, name, width, height, band_count, pixel_type, srid,
-                       ST_BandNoDataValue(raster, 1) AS nodata_value,
-                   (SELECT bool_and(ST_BandNoDataValue(raster, band) IS NOT DISTINCT FROM ST_BandNoDataValue(raster, 1))
-                    FROM generate_series(1, ST_NumBands(raster)) band) AS uniform_nodata,
+                       {(query.OmitBandNoData ? UnavailableBandNoDataProjection : BandNoDataProjection)},
                        ST_UpperLeftX(raster) AS upper_left_x,
                        ST_ScaleX(raster) AS scale_x,
                        ST_SkewX(raster) AS skew_x,
@@ -389,9 +402,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore
         var filteredCte = $"""
             filtered AS (
                 SELECT id, layer_id, name, width, height, band_count, pixel_type, srid,
-                       ST_BandNoDataValue(raster, 1) AS nodata_value,
-                   (SELECT bool_and(ST_BandNoDataValue(raster, band) IS NOT DISTINCT FROM ST_BandNoDataValue(raster, 1))
-                    FROM generate_series(1, ST_NumBands(raster)) band) AS uniform_nodata,
+                       {BandNoDataProjection},
                        ST_UpperLeftX(raster) AS upper_left_x,
                        ST_ScaleX(raster) AS scale_x,
                        ST_SkewX(raster) AS skew_x,
@@ -524,39 +535,13 @@ internal sealed partial class PostgresRasterStore : IRasterStore
         RasterQuery query,
         CancellationToken cancellationToken = default)
     {
-        if (query.ClipRegion is not { Inverted: false } clip)
-        {
-            throw new ArgumentException(
-                "An empty-extent export requires a non-inverted clip region.", nameof(query));
-        }
-
-        if (query.OutputWidth is not > 0 || query.OutputHeight is not > 0)
-        {
-            throw new ArgumentException(
-                "An empty-extent export requires positive output dimensions.", nameof(query));
-        }
-
-        var formatName = query.OutputFormat.ToGdalDriverName();
-        if (query.OutputFormat != RasterFormat.Raw && !_allowedOutputFormats.Contains(formatName))
-        {
-            throw new ArgumentException($"Unsupported GDAL driver name: {formatName}");
-        }
+        ValidateEmptyExtentQuery(query);
 
         // Find one source raster to provide the layer's output layout. The source expression below
         // deliberately mirrors the populated export pipeline: selection and rendering functions
         // can change both the band count and the pixel type before the empty canvas is assembled.
         await using var connection = await _connectionProvider.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-        await using var referenceCommand = connection.CreateCommand();
-        referenceCommand.CommandText = $"""
-            SELECT id
-            FROM {_rasterDataTable}
-            WHERE layer_id = @layerId AND raster IS NOT NULL
-            LIMIT 1
-            """;
-        AddParameter(referenceCommand, "@layerId", layerId);
-        var referenceIdValue = await ReadUnlessRasterStorageMissingAsync(
-            connection, () => referenceCommand.ExecuteScalarAsync(cancellationToken), cancellationToken).ConfigureAwait(false);
-
+        var referenceIdValue = await ReadEmptyExtentReferenceIdAsync(connection, layerId, cancellationToken).ConfigureAwait(false);
         if (referenceIdValue is null || referenceIdValue == DBNull.Value)
         {
             // The layer holds no raster at all, so there is no band layout to copy and no empty
@@ -571,6 +556,16 @@ internal sealed partial class PostgresRasterStore : IRasterStore
         }
 
         var referenceRasterId = Convert.ToInt64(referenceIdValue, CultureInfo.InvariantCulture);
+        return await ExportEmptyExtentForRasterAsync(
+            connection, new SingleRasterExport(layerId, referenceRasterId, query), cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<RasterResult> ExportEmptyExtentForRasterAsync(
+        DbConnection connection, SingleRasterExport request, CancellationToken cancellationToken)
+    {
+        var (layerId, referenceRasterId, query) = request;
+        var clip = query.ClipRegion!.Value;
+        var formatName = query.OutputFormat.ToGdalDriverName();
         var effectiveFormat = formatName;
         var creationOptionsClause = BuildCreationOptionsClause(BuildExportCreationOptions(query, effectiveFormat));
         if (formatName == "COG")
@@ -584,7 +579,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore
         {
             if (bands.Any(static band => band <= 0))
             {
-                throw new ArgumentException("Raster band numbers must be positive.", nameof(query));
+                throw new ArgumentException("Raster band numbers must be positive.", nameof(request));
             }
 
             sourceExpr = "ST_Band(raster, @bands)";
@@ -643,6 +638,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore
             source AS (
                 SELECT {sourceExpr} AS rast
                 FROM reference
+                WHERE raster IS NOT NULL
             ),
             frame_bounds AS (
                 SELECT ST_Envelope(ST_Transform({geometryExpr}, {targetSridExpr})) AS geom,
@@ -759,6 +755,12 @@ internal sealed partial class PostgresRasterStore : IRasterStore
     {
         await using var connection = await _connectionProvider.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
 
+        var export = new SingleRasterExport(layerId, rasterId, query);
+        if (await TryExportStoredBlocksAsync(connection, export, cancellationToken).ConfigureAwait(false) is { } copied)
+        {
+            return copied;
+        }
+
         var formatName = query.OutputFormat.ToGdalDriverName();
         if (query.OutputFormat != RasterFormat.Raw && !_allowedOutputFormats.Contains(formatName))
         {
@@ -864,11 +866,13 @@ internal sealed partial class PostgresRasterStore : IRasterStore
         }
 
         await using var command = connection.CreateCommand();
+        // Keep the source window and final raster in their own executor projections.
+        // Pulling either up repeats the raster work for every downstream metadata expression.
         command.CommandText = $"""
             WITH {sourceCteName} AS (
                 SELECT {rasterExpr} AS rast
                 FROM {_rasterDataTable} rd,
-                     LATERAL (SELECT {BuildExportPixels(query)} AS pixels) AS export_source
+                     LATERAL (SELECT {BuildSingleExportPixels(query)} AS pixels OFFSET 0) AS export_source
                 WHERE rd.layer_id = @layerId AND rd.id = @rasterId
             ){frameCtes}
             SELECT {BuildExportDataExpression(query.OutputFormat, effectiveFormat, creationOptionsClause)} AS data,
@@ -880,7 +884,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore
                    ST_YMin(ST_Envelope(rast)) AS ymin,
                    ST_XMax(ST_Envelope(rast)) AS xmax,
                    ST_YMax(ST_Envelope(rast)) AS ymax
-            FROM transformed
+            FROM (SELECT rast FROM transformed OFFSET 0) AS export_result
             WHERE rast IS NOT NULL
             """;
         AddParameter(command, "@layerId", layerId);
@@ -893,14 +897,11 @@ internal sealed partial class PostgresRasterStore : IRasterStore
         await using var reader = await ExecuteRasterExportReaderAsync(command, cancellationToken).ConfigureAwait(false);
         if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
-            PostgresRasterLog.RasterNotFound(_logger, layerId, rasterId);
-            return new RasterResult
-            {
-                Data = Array.Empty<byte>(),
-                ContentType = query.OutputFormat.ToContentType(),
-                Width = 0,
-                Height = 0
-            };
+            // An outside window still covers the requested grid. Use this raster's band layout.
+            await reader.DisposeAsync().ConfigureAwait(false);
+            return frameClipExtent
+                ? await ExportEmptyExtentForRasterAsync(connection, export, cancellationToken).ConfigureAwait(false)
+                : RasterNotFound(export);
         }
 
         var dataOrd = reader.GetOrdinal("data");
@@ -1358,7 +1359,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore
                 SELECT ST_Envelope(ST_Transform({envelopeGeom}, {targetSrid})) AS geom,
                        {targetSrid} AS srid
                 FROM {sourceCte}
-                WHERE {sourceCte}.rast IS NOT NULL
+                WHERE NOT ST_IsEmpty({sourceCte}.rast)
             ),
             frame_grid AS (
                 SELECT ST_MakeEmptyRaster(
@@ -2117,7 +2118,6 @@ internal sealed partial class PostgresRasterStore : IRasterStore
     {
         await using var connection = await _connectionProvider.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
 
-        var pointSrid = srid ?? 4326;
         var rasterSrid = await ReadRasterSridAsync(connection, layerId, rasterId, cancellationToken).ConfigureAwait(false);
         if (rasterSrid is null)
         {
@@ -2131,6 +2131,8 @@ internal sealed partial class PostgresRasterStore : IRasterStore
             };
         }
 
+        // Raster selection reads a point without a spatial reference in the raster's own CRS, so sampling does too.
+        var pointSrid = srid ?? rasterSrid.Value;
         var samplePoint = DatumSamplePointSql.Build(pointSrid, rasterSrid.Value);
 
         // When a renderingRule is supplied the sampled value reflects the rendered output
@@ -2151,15 +2153,15 @@ internal sealed partial class PostgresRasterStore : IRasterStore
 
         await using var command = connection.CreateCommand();
         command.CommandText = $"""
-            WITH rendered AS (
-                SELECT {rasterExpr} AS rast, rd.raster AS src
+            WITH rendered AS MATERIALIZED (
+                SELECT {rasterExpr} AS rast, rd.band_count AS source_band_count
                 FROM {_rasterDataTable} rd,
                      LATERAL (SELECT {_blocks.NativeWindow("rd", samplePoint)} AS pixels) AS identify_source
                 WHERE rd.layer_id = @layerId AND rd.id = @rasterId
             )
             SELECT band, val
             FROM rendered,
-                 LATERAL generate_series(1, COALESCE(ST_NumBands(rast), ST_NumBands(src))) AS band,
+                 LATERAL generate_series(1, COALESCE(ST_NumBands(rast), source_band_count)) AS band,
                  LATERAL ST_Value(rast, band,
                     {samplePoint}
                  ) AS val
@@ -2196,11 +2198,16 @@ internal sealed partial class PostgresRasterStore : IRasterStore
         {
             X = x,
             Y = y,
-            Srid = srid,
+            Srid = pointSrid,
             BandValues = bandValues,
             HasData = hasData
         };
     }
+
+    private static string MixedSridSamplePoint(int? requestSrid, string rasterExpression)
+        => requestSrid is null
+            ? $"ST_SetSRID(ST_MakePoint(@x, @y), ST_SRID({rasterExpression}))"
+            : $"ST_Transform(ST_SetSRID(ST_MakePoint(@x, @y), @pointSrid), ST_SRID({rasterExpression}))";
 
     public async Task<PixelValueResult> IdentifyMosaicAsync(
         int layerId,
@@ -2229,12 +2236,13 @@ internal sealed partial class PostgresRasterStore : IRasterStore
 
         await using var connection = await _connectionProvider.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
 
-        var pointSrid = srid ?? 4326;
         var rasterSrid = await ReadUniformRasterSridAsync(connection, layerId, rasterIds, cancellationToken)
             .ConfigureAwait(false);
+        // As in raster selection, a point without a spatial reference is in each raster's own CRS.
+        var pointSrid = srid ?? rasterSrid ?? 4326;
         var samplePoint = rasterSrid is int sharedSrid
             ? DatumSamplePointSql.Build(pointSrid, sharedSrid)
-            : "ST_Transform(ST_SetSRID(ST_MakePoint(@x, @y), @pointSrid), ST_SRID(src))";
+            : MixedSridSamplePoint(srid, "src");
 
         // Apply the renderingRule (clip -> stretch -> colormap) to the merged mosaic so the
         // sampled value matches the rendered mosaic export. Without a rule the merged raw
@@ -2265,7 +2273,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore
         // transform onto each aligned raster; a uniform SRID reuses the merged sample point.
         var contributorPoint = rasterSrid is int
             ? samplePoint
-            : "ST_Transform(ST_SetSRID(ST_MakePoint(@x, @y), @pointSrid), ST_SRID(candidate.aligned_rast))";
+            : MixedSridSamplePoint(srid, "candidate.aligned_rast");
         var contributorsSql = RasterMosaicSql.CreateIdentifyContributorArraySql(
             mergeStrategy, ordering, attributeSort, contributorPoint);
 
@@ -2332,7 +2340,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore
         {
             X = x,
             Y = y,
-            Srid = srid,
+            Srid = srid ?? rasterSrid,
             BandValues = bandValues,
             HasData = hasData,
             ContributingRasterIds = contributing
@@ -3307,16 +3315,20 @@ internal sealed partial class PostgresRasterStore : IRasterStore
         };
     }
 
-    public async Task<RasterInfo?> GetPrimaryRasterInfoAsync(int layerId, CancellationToken cancellationToken = default)
+    public Task<RasterInfo?> GetPrimaryRasterInfoAsync(int layerId, CancellationToken cancellationToken = default)
+        => ReadPrimaryRasterAsync(layerId, BandNoDataProjection, cancellationToken);
+
+    public Task<RasterInfo?> GetPrimaryRasterGridAsync(int layerId, CancellationToken cancellationToken = default)
+        => ReadPrimaryRasterAsync(layerId, UnavailableBandNoDataProjection, cancellationToken);
+
+    private async Task<RasterInfo?> ReadPrimaryRasterAsync(int layerId, string noDataProjection, CancellationToken cancellationToken)
     {
         await using var connection = await _connectionProvider.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
 
         await using var command = connection.CreateCommand();
         command.CommandText = $"""
             SELECT id, layer_id, name, width, height, band_count, pixel_type, srid,
-                   ST_BandNoDataValue(raster, 1) AS nodata_value,
-                   (SELECT bool_and(ST_BandNoDataValue(raster, band) IS NOT DISTINCT FROM ST_BandNoDataValue(raster, 1))
-                    FROM generate_series(1, ST_NumBands(raster)) band) AS uniform_nodata,
+                   {noDataProjection},
                    ST_UpperLeftX(raster) AS upper_left_x,
                    ST_ScaleX(raster) AS scale_x,
                    ST_SkewX(raster) AS skew_x,
@@ -4542,22 +4554,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore
 
         await using var command = connection.CreateCommand();
         command.CommandText = $"""
-            SELECT id, layer_id, name, width, height, band_count, pixel_type, srid,
-                   ST_BandNoDataValue(raster, 1) AS nodata_value,
-                   (SELECT bool_and(ST_BandNoDataValue(raster, band) IS NOT DISTINCT FROM ST_BandNoDataValue(raster, 1))
-                    FROM generate_series(1, ST_NumBands(raster)) band) AS uniform_nodata,
-                   ST_UpperLeftX(raster) AS upper_left_x,
-                   ST_ScaleX(raster) AS scale_x,
-                   ST_SkewX(raster) AS skew_x,
-                   ST_UpperLeftY(raster) AS upper_left_y,
-                   ST_SkewY(raster) AS skew_y,
-                   ST_ScaleY(raster) AS scale_y,
-                   ST_XMin(ST_Envelope(raster)) AS xmin,
-                   ST_YMin(ST_Envelope(raster)) AS ymin,
-                   ST_XMax(ST_Envelope(raster)) AS xmax,
-                   ST_YMax(ST_Envelope(raster)) AS ymax,
-                   acquisition_date,
-                   created_at, updated_at
+            {RasterInfoSelect}
             FROM {_rasterDataTable}
             WHERE layer_id = @layerId
             ORDER BY COALESCE(acquisition_date, created_at) DESC, created_at DESC, id DESC

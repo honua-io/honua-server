@@ -73,6 +73,15 @@ typed 410 recovery. Obtain an explicit new tracked baseline after 410; the serve
 never silently rebases. Creation-time validation tolerates five minutes of node
 clock skew, while PostgreSQL enforces receipt expiry.
 
+## Attribute types
+
+Layer fields are dynamic properties of the open `Feature` type. Fields whose type JSON cannot
+carry on its own are annotated, per OData JSON format §4.5.3: `date` fields with
+`<field>@odata.type: "#Date"` (`2026-01-31`), timestamps with `"#DateTimeOffset"` (a value
+stored without a zone is UTC and always carries an explicit offset), `numeric`/decimal fields
+with `"#Decimal"` (every digit kept) and big integers with `"#Int64"`. Responses requested with
+`odata.metadata=none` omit the annotations.
+
 ## Server-driven paging
 
 The server applies a page-size cap so a single request never tries to materialize an
@@ -87,10 +96,18 @@ from forcing a pathological database plan on a very large `LIMIT`.
 
 - `$top` at or below the page cap is answered in one response with no `@odata.nextLink`.
 - `$top` above the cap returns the first page and an `@odata.nextLink` that carries the
-  next `$skip` (or `$skiptoken`) and the remaining budget as `$top`. For example, with
-  the default cap `$top=1500` returns 1000 items, then 500, then stops.
+  continuation and the remaining budget as `$top`. For example, with the default cap
+  `$top=1500` returns 1000 items, then 500, then stops. A `$top` above
+  `Limits:Query:MaxRecordCount` is a ceiling like any other; it is never refused.
 - A request without `$top` has no ceiling. Its `@odata.nextLink` omits `$top`, and each
   page uses the server page size until the collection is exhausted.
+
+Feature collections in the default `ObjectId` order continue with a keyset `$skiptoken`
+that resumes after the last `ObjectId` returned. Every such link can be followed to the
+end of the layer, however large, and editing earlier rows during a refresh does not shift
+later pages. `@odata.count` is reported on the first page. A request with an explicit
+`$orderby` continues with `$skip` and is bounded by `Limits:Query:MaxOffset`
+(default 1,000,000).
 
 This applies to the `Layers` and feature collections. Change-tracking baselines
 (`Prefer: odata.track-changes` and `$deltatoken` continuations) use `$top` as their page

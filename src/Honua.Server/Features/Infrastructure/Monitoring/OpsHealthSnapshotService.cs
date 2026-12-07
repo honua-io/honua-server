@@ -62,14 +62,14 @@ internal sealed class OpsHealthSnapshotService : IOpsHealthSnapshotService
         var deploySnapshot = await _deployProbe
             .ProbeAsync(DeployPreflightProbe.BackgroundMigrationPlanMaxAge, cancellationToken)
             .ConfigureAwait(false);
-        var gpQueue = await BuildGpQueueViewAsync(cancellationToken).ConfigureAwait(false);
+        var generatedAt = _timeProvider.GetUtcNow();
+        var gpQueue = await BuildGpQueueViewAsync(generatedAt, cancellationToken).ConfigureAwait(false);
         var healthMetrics = _metricsCollector.GetHealthMetrics();
         var servingLatencyResult = await BuildServingLatencyViewAsync(cancellationToken).ConfigureAwait(false);
         var servingLatency = servingLatencyResult.View;
 
         var managedTargets = _managedComposeObserver is null ? []
             : await _managedComposeObserver.ReadAsync(cancellationToken).ConfigureAwait(false);
-        var generatedAt = _timeProvider.GetUtcNow();
         var release = ManagedComposeObserver.ProjectRelease(_controlPlaneOptions.CurrentValue, managedTargets,
             EvidencePostureVocabulary.SourceIds.DeployRelease, generatedAt);
         var alertDispatch = BuildAlertDispatchView();
@@ -143,7 +143,8 @@ internal sealed class OpsHealthSnapshotService : IOpsHealthSnapshotService
             EvidencePosture = EvidencePostureFactory.Build(generatedAt, [aggregate, .. validatedSections]),
             GeneratedAt = generatedAt,
             OverallStatus = managedTargets.Any(target => target.Status == "Unhealthy") ? "Unhealthy"
-                : managedTargets.Any(target => target.Status == "Unknown") && healthReport.Status == HealthStatus.Healthy
+                : (managedTargets.Any(target => target.Status == "Unknown") || gpQueue.FailedLast24h > 0)
+                    && healthReport.Status == HealthStatus.Healthy
                     ? "Degraded" : healthReport.Status.ToString(),
             ManagedTargets = managedTargets,
             Health = BuildHealthView(healthReport),
@@ -348,7 +349,7 @@ internal sealed class OpsHealthSnapshotService : IOpsHealthSnapshotService
             rollupDegraded);
     }
 
-    private async Task<OpsGpQueueView> BuildGpQueueViewAsync(CancellationToken cancellationToken)
+    private async Task<OpsGpQueueView> BuildGpQueueViewAsync(DateTimeOffset generatedAt, CancellationToken cancellationToken)
     {
         if (_jobStore is null)
         {
@@ -368,11 +369,21 @@ internal sealed class OpsHealthSnapshotService : IOpsHealthSnapshotService
             .ThenBy(bucket => bucket.Backend, StringComparer.Ordinal)
             .ToList();
 
+        var recentFailures = await OpsFindingsService
+            .QueryRecentFailedJobsAsync(_jobStore, generatedAt, cancellationToken)
+            .ConfigureAwait(false);
+        var failedByKind = recentFailures
+            .GroupBy(static job => job.Spec.Kind.ToString(), StringComparer.Ordinal)
+            .OrderBy(static group => group.Key, StringComparer.Ordinal)
+            .ToDictionary(static group => group.Key, static group => group.Count(), StringComparer.Ordinal);
+
         return new OpsGpQueueView
         {
             TotalActive = buckets.Sum(bucket => bucket.Count),
             Available = true,
             Buckets = buckets,
+            FailedLast24h = recentFailures.Count,
+            FailedByKindLast24h = failedByKind,
         };
     }
 

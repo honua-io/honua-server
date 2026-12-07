@@ -17,8 +17,8 @@ internal static class ImportRequestFields
 
     private static readonly FrozenSet<string> _multipartFields = new[]
         {
-            "TableName", "TargetSchema", "UploadId", "SourceSrid", "SourceLayer", "TargetSrid", "Encoding",
-            "DatumTransformationWkid", "DatumTransformationName", "CoordinateEpoch", ImportUploadLoadModes.FieldName,
+            "TableName", "TargetSchema", "UploadId", "SourceSrid", "SourceLayer", "TargetSrid", "Encoding", "LongitudeColumn", "LatitudeColumn",
+            "DatumTransformationWkid", "DatumTransformationName", "CoordinateEpoch", ImportUploadLoadModes.FieldName, "KeyField",
         }
         .Concat(_multipartBooleanFields)
         .ToFrozenSet(StringComparer.OrdinalIgnoreCase);

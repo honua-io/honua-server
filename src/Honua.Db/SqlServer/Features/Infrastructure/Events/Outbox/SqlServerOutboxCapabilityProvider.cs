@@ -10,5 +10,5 @@ internal sealed class SqlServerOutboxCapabilityProvider : IOutboxCapabilityProvi
     public bool SupportsTransactionalOutbox => false;
 
     public string? CapabilityLimitationDescription =>
-        "SQL Server provider is read-only in this slice; feature mutations are not supported and no transactional outbox is required.";
+        "SQL Server does not use a transactional outbox; feature changes are published after commit.";
 }

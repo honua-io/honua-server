@@ -175,7 +175,15 @@ if (Honua.Server.Startup.LicensingRegistration.DevGrantRefusal(builder.Configura
 }
 
 // Validate the declared paid deployment before registering or starting any data workers.
-await StartupConfigurationHelpers.LoadBootstrapLicenseSnapshotAsync(builder.Configuration, builder.Environment);
+try
+{
+    await StartupConfigurationHelpers.LoadBootstrapLicenseSnapshotAsync(builder.Configuration, builder.Environment);
+}
+catch (InvalidOperationException licenseRefusal)
+{
+    Honua.Server.Hosting.StartupRefusal.Exit(licenseRefusal.Message);
+    return;
+}
 // Start the license hosted service before any workload execution or reconciliation service.
 builder.Services.AddHonuaLicensing(builder.Configuration, builder.Environment);
 // Per-instance identity (Honua-Instance response header, admin status) lets the release harness
@@ -272,6 +280,12 @@ catch (InvalidOperationException exception)
 }
 
 var durableKeyRing = managedSecretSettings.IsManaged;
+var processLocalKeysOverSystemDatabase = !durableKeyRing && builder.Environment.IsDevelopment()
+    && Honua.Server.Startup.SystemDatabaseComposition.PrimaryProviderComposesIt(builder.Configuration);
+if (processLocalKeysOverSystemDatabase)
+{
+    ManagedSecretStartup.RegisterProcessLocalKeyGuard(builder.Services);
+}
 
 #if HONUA_POSTGIS_ONLY
 builder.Services.AddSingleton(provider => new Honua.Infrastructure.Monitoring.DeferredDatabaseRecoveryCheck(async _ =>
@@ -313,9 +327,11 @@ if (registerProviderInfrastructure)
 
 // Connection administration can target installed providers beyond the configured primary store.
 Honua.Db.Postgres.Features.Security.PostgresConnectionDriverServiceCollectionExtensions.AddPostgresConnectionDriver(builder.Services);
+#if HONUA_INCLUDE_SQLSERVER
+Honua.Db.SqlServer.Features.Security.SqlServerConnectionDriverServiceCollectionExtensions.AddSqlServerConnectionDriver(builder.Services);
+#endif
 #if !HONUA_POSTGIS_ONLY
 Honua.Db.MySql.Features.Security.MySqlConnectionDriverServiceCollectionExtensions.AddMySqlConnectionDriver(builder.Services);
-Honua.Db.SqlServer.Features.Security.SqlServerConnectionDriverServiceCollectionExtensions.AddSqlServerConnectionDriver(builder.Services);
 Honua.Db.Redshift.Features.Security.RedshiftConnectionDriverServiceCollectionExtensions.AddRedshiftConnectionDriver(builder.Services);
 #if !HONUA_SKIP_ORACLE
 // The Native AOT publish (HonuaSkipOracleForAotVerification) drops the Honua.Oracle
@@ -1663,11 +1679,14 @@ catch (InvalidOperationException ex)
     return;
 }
 
-if (durableKeyRing && !app.Services.GetRequiredService<Honua.Infrastructure.Monitoring.DegradedStartupContext>().IsDegraded)
+if ((durableKeyRing || processLocalKeysOverSystemDatabase)
+    && !app.Services.GetRequiredService<Honua.Infrastructure.Monitoring.DegradedStartupContext>().IsDegraded)
 {
     try
     {
-        await ManagedSecretStartup.ValidateAsync(app.Services, app.Lifetime.ApplicationStopping);
+        await (durableKeyRing
+            ? ManagedSecretStartup.ValidateAsync(app.Services, app.Lifetime.ApplicationStopping)
+            : ManagedSecretStartup.RefuseProcessLocalKeysOverProtectedRecordsAsync(app.Services, app.Lifetime.ApplicationStopping));
     }
     catch (Honua.Infrastructure.Monitoring.DeferredDatabaseUnavailableException exception)
         when (TryArmDegradedStart("managed key validation", exception.FailureClass,

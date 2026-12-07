@@ -18,12 +18,17 @@
       <PrivateAssets>all</PrivateAssets>
     </PackageReference>
     <PackageReference Include="FluentAssertions" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux"
+                      Condition="'$(HonuaUseSkiaNoDependencies)' != 'true'" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies"
+                      Condition="'$(HonuaUseSkiaNoDependencies)' == 'true'" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../../../src/Honua.Protocols/OgcApi/Honua.Protocols.OgcApi.csproj" />
     <ProjectReference Include="../Honua.TestKit.Abstractions/Honua.TestKit.Abstractions.csproj" />
     <ProjectReference Include="../../../src/Honua.Hosting/Honua.Hosting.csproj" />
     <Compile Include="../Honua.TestKit/Infrastructure/TestMetadataV2GraphProvider.cs" Link="Shared/TestMetadataV2GraphProvider.cs" />
+    <Compile Include="../Honua.TestKit.Core/Helpers/BoundSqlServerEditFixture.cs" Link="Shared/BoundSqlServerEditFixture.cs" />
     <None Update="xunit.runner.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

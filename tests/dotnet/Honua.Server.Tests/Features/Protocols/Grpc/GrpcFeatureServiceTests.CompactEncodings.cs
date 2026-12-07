@@ -240,6 +240,9 @@ public partial class GrpcFeatureServiceTests
     }
 
     private HonuaFeatureService CreateCompactStreamingService(int batchSize, GrpcApplyEditsReceipts receipts)
+        => CreateServiceWithGrpcOptions(new GrpcOptions { StreamBatchSize = batchSize }, receipts);
+
+    private HonuaFeatureService CreateServiceWithGrpcOptions(GrpcOptions grpcOptions, GrpcApplyEditsReceipts receipts)
         => new(
             _resourceValidator,
             _featureReader,
@@ -251,7 +254,7 @@ public partial class GrpcFeatureServiceTests
                 _featureChangeEventPublisher,
                 outboxCapabilityProvider: _outboxCapabilityProvider),
             Options.Create(new LimitsOptions()),
-            Options.Create(new GrpcOptions { StreamBatchSize = batchSize }),
+            Options.Create(grpcOptions),
             NullLogger<HonuaFeatureService>.Instance,
             receipts);
 

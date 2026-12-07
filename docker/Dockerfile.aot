@@ -16,27 +16,33 @@
 ARG DOTNET_SDK_IMAGE=mcr.microsoft.com/dotnet/sdk:11.0.100-resolute@sha256:df45bb838cf806ad4436aac1bf2246187824dd6b87c7c6d08b35238a33a57112
 # The default (postgis) image is published with invariant globalization, so it uses the plain
 # chiseled base without ICU (about 41 MB less); stage-runtime.sh adds tzdata because IANA time
-# zone IDs still need it. ICU is only needed by SQL Server and Oracle, which only the full
-# profile can contain, so the full profile keeps chiseled-extra.
+# zone IDs still need it. The full profile and the SQL Server opt-in use chiseled-extra for ICU.
 ARG DOTNET_RUNTIME_DEPS_IMAGE=mcr.microsoft.com/dotnet/runtime-deps:11.0.0-resolute-chiseled@sha256:6f6dde9333aee4931d59d4aae8638151764dca2ca919962b05b291ec44e39cce
 ARG DOTNET_RUNTIME_DEPS_FULL_IMAGE=mcr.microsoft.com/dotnet/runtime-deps:11.0.0-resolute-chiseled-extra@sha256:511cb28cc66a44f7dcc6a12e9d49e6d4373f9a6ad29720074d4ab2be06a693ed
 
 ARG HONUA_STORE_PROFILE=postgis
+ARG HONUA_INCLUDE_SQLSERVER
 
 FROM ${DOTNET_RUNTIME_DEPS_IMAGE} AS chiseled-publisher-postgis
 FROM ${DOTNET_RUNTIME_DEPS_FULL_IMAGE} AS chiseled-publisher-full
 
 # Recut the publisher's Ubuntu slices from the security archive (as the JIT Dockerfile does),
 # so libc and the package manifest track Ubuntu security fixes between publisher rebuilds.
-# The postgis profile keeps the plain slice set; full adds ICU and time zone data.
+# The full profile and the SQL Server opt-in include the ICU slices.
 FROM ${DOTNET_SDK_IMAGE} AS chiseled-rootfs
 ARG HONUA_STORE_PROFILE
+ARG HONUA_INCLUDE_SQLSERVER
 WORKDIR /src
 COPY docker/runtime/cut-rootfs*.sh docker/runtime/
 # hadolint ignore=DL3008
 RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates file && \
-    if [ "${HONUA_STORE_PROFILE:-postgis}" = postgis ]; then slices=runtime-deps; else slices=runtime-deps-extra; fi && \
-    sh docker/runtime/cut-rootfs.sh /rootfs "$slices" && rm -rf /var/lib/apt/lists/*
+    if [ "${HONUA_STORE_PROFILE:-postgis}" = postgis ] && [ "${HONUA_INCLUDE_SQLSERVER:-false}" = false ]; then slices=runtime-deps; else slices=runtime-deps-extra; fi && \
+    sh docker/runtime/cut-rootfs.sh /rootfs "$slices" && \
+    if [ "${HONUA_INCLUDE_SQLSERVER:-false}" = true ] || { [ "${HONUA_STORE_PROFILE:-postgis}" = full ] && [ "${HONUA_INCLUDE_SQLSERVER:-true}" != false ]; }; then \
+      curl -fsSL https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem -o /tmp/rds-ca.pem && \
+      echo '90a6f1a7978a1b1b096dca6c57511ca48d3b8cf052f8e704baf358f34ea2f21b  /tmp/rds-ca.pem' | sha256sum -c - && \
+      cat /tmp/rds-ca.pem >> /rootfs/etc/ssl/certs/ca-certificates.crt; \
+    fi && rm -rf /var/lib/apt/lists/*
 
 FROM scratch AS chiseled-base-postgis
 COPY --from=chiseled-rootfs /rootfs/ /
@@ -54,7 +60,9 @@ COPY --from=chiseled-publisher-full --chown=1654:1654 /home/app/ /home/app/
 ENV APP_UID=1654 ASPNETCORE_HTTP_PORTS=8080 DOTNET_RUNNING_IN_CONTAINER=true
 USER 1654
 
-FROM chiseled-base-${HONUA_STORE_PROFILE:-postgis} AS chiseled-base
+FROM chiseled-base-${HONUA_STORE_PROFILE:-postgis} AS chiseled-sqlserver-false
+FROM chiseled-base-full AS chiseled-sqlserver-true
+FROM chiseled-sqlserver-${HONUA_INCLUDE_SQLSERVER:-false} AS chiseled-base
 
 # Extract restore inputs with their directory structure. Ordinary source edits,
 # including JSON content, rerun this inexpensive extraction but leave the
@@ -103,6 +111,7 @@ COPY scripts/ci/analyzer-baseline/ scripts/ci/analyzer-baseline/
 
 ARG TARGETARCH
 ARG HONUA_STORE_PROFILE
+ARG HONUA_INCLUDE_SQLSERVER
 ARG HONUA_BUILD_PROFILE=full
 ARG HONUA_PROTOCOL_PROFILE=all
 ARG HONUA_INCLUDE_AWS=
@@ -134,6 +143,7 @@ RUN --mount=type=cache,target=/root/.nuget/packages \
     if [ -n "${HONUA_INCLUDE_AWS:-}" ]; then set -- "$@" "-p:HonuaIncludeAws=$HONUA_INCLUDE_AWS"; fi && \
     if [ -n "${HONUA_INCLUDE_AZURE:-}" ]; then set -- "$@" "-p:HonuaIncludeAzure=$HONUA_INCLUDE_AZURE"; fi && \
     if [ -n "${HONUA_INCLUDE_ORACLE:-}" ]; then set -- "$@" "-p:HonuaIncludeOracle=$HONUA_INCLUDE_ORACLE"; fi && \
+    if [ -n "${HONUA_INCLUDE_SQLSERVER:-}" ]; then set -- "$@" "-p:HonuaIncludeSqlServer=$HONUA_INCLUDE_SQLSERVER"; fi && \
     if [ -n "${HONUA_INCLUDE_SNOWFLAKE:-}" ]; then set -- "$@" "-p:HonuaIncludeSnowflake=$HONUA_INCLUDE_SNOWFLAKE"; fi && \
     LOCK_ARG="$(sh scripts/docker/server-lock-args.sh aot)" && \
     if [ -n "$LOCK_ARG" ]; then set -- "$@" "$LOCK_ARG"; fi && \
@@ -182,11 +192,12 @@ RUN --mount=type=cache,target=/root/.nuget/packages \
         *) echo "Unsupported TARGETARCH=${TARGETARCH}" && exit 1 ;; \
     esac && \
     set -- "-p:HonuaStoreProfile=${HONUA_STORE_PROFILE:-postgis}" "-p:HonuaUbuntuRuntimePublish=true" "-p:HonuaBuildProfile=${HONUA_BUILD_PROFILE:-full}" "-p:HonuaUseSkiaNoDependencies=true" "-p:HonuaProtocolProfile=${HONUA_PROTOCOL_PROFILE:-all}" && \
-    if [ "${HONUA_STORE_PROFILE:-postgis}" = postgis ]; then set -- "$@" "-p:InvariantGlobalization=true"; fi && \
+    if [ "${HONUA_STORE_PROFILE:-postgis}" = postgis ] && [ "${HONUA_INCLUDE_SQLSERVER:-false}" = false ]; then set -- "$@" "-p:InvariantGlobalization=true"; fi && \
     if [ "${TARGETARCH:-amd64}" = arm64 ]; then set -- "$@" "-p:IlcFoldIdenticalMethodBodies=true"; fi && \
     if [ -n "${HONUA_INCLUDE_AWS:-}" ]; then set -- "$@" "-p:HonuaIncludeAws=$HONUA_INCLUDE_AWS"; fi && \
     if [ -n "${HONUA_INCLUDE_AZURE:-}" ]; then set -- "$@" "-p:HonuaIncludeAzure=$HONUA_INCLUDE_AZURE"; fi && \
     if [ -n "${HONUA_INCLUDE_ORACLE:-}" ]; then set -- "$@" "-p:HonuaIncludeOracle=$HONUA_INCLUDE_ORACLE"; fi && \
+    if [ -n "${HONUA_INCLUDE_SQLSERVER:-}" ]; then set -- "$@" "-p:HonuaIncludeSqlServer=$HONUA_INCLUDE_SQLSERVER"; fi && \
     if [ -n "${HONUA_INCLUDE_SNOWFLAKE:-}" ]; then set -- "$@" "-p:HonuaIncludeSnowflake=$HONUA_INCLUDE_SNOWFLAKE"; fi && \
     LOCK_ARG="$(sh scripts/docker/server-lock-args.sh aot)" && \
     if [ -n "$LOCK_ARG" ]; then set -- "$@" "$LOCK_ARG"; fi && \

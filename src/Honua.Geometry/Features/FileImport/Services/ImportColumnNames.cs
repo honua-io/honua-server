@@ -1,0 +1,177 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using System.Globalization;
+using System.Runtime.CompilerServices;
+using System.Text;
+using System.Text.RegularExpressions;
+using NetTopologySuite.Features;
+
+namespace Honua.Core.Features.FileImport.Services;
+
+// Ordinary source headers such as 'Site Address', 'Zip-Code' or '2020_POP' are not column names. Each is stored and
+// published under a derived name: lower case, other characters as '_', a leading '_' before a digit, at most 63
+// characters, and a numbered suffix when that name is taken. Upsert key columns keep their source spelling.
+internal sealed partial class ImportColumnNames(IEnumerable<string>? keptNames = null)
+{
+    private const int MaxColumnNameLength = 63;
+    private const int MaxTrackedNames = 1_000;
+    private const int MaxReportedNames = 20;
+    private const int MaxQuotedNameLength = 80;
+
+    private readonly HashSet<string> _keptNames = new(keptNames ?? [], StringComparer.Ordinal);
+    private readonly Dictionary<string, string?> _published = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _taken = new(keptNames ?? [], StringComparer.OrdinalIgnoreCase);
+    private readonly List<(string Source, string Published)> _renamed = [];
+
+    public async IAsyncEnumerable<IFeature> Publish(
+        IAsyncEnumerable<IFeature> features,
+        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        await foreach (var feature in features.WithCancellation(cancellationToken))
+        {
+            if (feature.Attributes is not null)
+            {
+                Rename(feature);
+            }
+
+            yield return feature;
+        }
+    }
+
+    public IReadOnlyList<string> Warnings()
+    {
+        var warnings = _renamed.Take(MaxReportedNames)
+            .Select(static pair => $"Source property '{Quote(pair.Source)}' was published as '{pair.Published}', because column names "
+                + "use ASCII letters, digits and underscores, start with a letter or underscore and have at most 63 characters.")
+            .ToList();
+        if (_renamed.Count > MaxReportedNames)
+        {
+            warnings.Add(string.Create(CultureInfo.InvariantCulture,
+                $"{_renamed.Count - MaxReportedNames} more source properties were published under column-safe names."));
+        }
+
+        return warnings;
+    }
+
+    private void Rename(IFeature feature)
+    {
+        var attributes = feature.Attributes;
+        var names = attributes.GetNames();
+        if (Array.TrueForAll(names, IsColumnName))
+        {
+            return;
+        }
+
+        var values = attributes.GetValues();
+        var present = new HashSet<string>(names, StringComparer.OrdinalIgnoreCase);
+        var targets = new string[names.Length];
+        for (var index = 0; index < names.Length; index++)
+        {
+            targets[index] = PublishedName(names[index], present) ?? names[index];
+        }
+
+        var renamed = new AttributesTable();
+        for (var index = 0; index < names.Length; index++)
+        {
+            var target = targets[index];
+            var kept = !renamed.Exists(target) && !HasOtherTarget(targets, index, target);
+            renamed.Add(kept ? target : names[index], values[index]);
+        }
+
+        feature.Attributes = renamed;
+    }
+
+    private static bool HasOtherTarget(string[] targets, int index, string target)
+    {
+        for (var other = 0; other < targets.Length; other++)
+        {
+            if (other != index && string.Equals(targets[other], target, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private bool IsColumnName(string name)
+    {
+        if (_published.TryGetValue(name, out var published))
+        {
+            return published is null;
+        }
+
+        if (_keptNames.Contains(name) || ColumnNamePattern().IsMatch(name) && !_taken.Contains(name))
+        {
+            Remember(name, null);
+            return true;
+        }
+
+        return false;
+    }
+
+    // The name a source key is stored under, or null when it keeps its spelling. A key whose derived name another
+    // key of the same feature already uses keeps its spelling, so no value is overwritten.
+    private string? PublishedName(string name, HashSet<string> present)
+    {
+        if (_published.TryGetValue(name, out var known))
+        {
+            return known;
+        }
+
+        if (IsColumnName(name))
+        {
+            return null;
+        }
+
+        var stem = Stem(name);
+        var candidate = stem;
+        for (var suffix = 2; _taken.Contains(candidate) || present.Contains(candidate); suffix++)
+        {
+            var tail = string.Create(CultureInfo.InvariantCulture, $"_{suffix}");
+            candidate = string.Concat(stem.AsSpan(0, Math.Min(stem.Length, MaxColumnNameLength - tail.Length)), tail);
+        }
+
+        Remember(name, candidate);
+        if (_renamed.Count < MaxTrackedNames)
+        {
+            _renamed.Add((name, candidate));
+        }
+
+        return candidate;
+    }
+
+    private void Remember(string name, string? published)
+    {
+        if (_published.Count >= MaxTrackedNames)
+        {
+            return;
+        }
+
+        _published[name] = published;
+        _taken.Add(published ?? name);
+    }
+
+    private static string Stem(string name)
+    {
+        var builder = new StringBuilder(Math.Min(name.Length + 1, MaxColumnNameLength));
+        foreach (var character in name.Trim().ToLowerInvariant())
+        {
+            builder.Append(char.IsAsciiLetterOrDigit(character) ? character : '_');
+        }
+
+        if (builder.Length == 0 || char.IsAsciiDigit(builder[0]))
+        {
+            builder.Insert(0, '_');
+        }
+
+        return builder.Length <= MaxColumnNameLength ? builder.ToString() : builder.ToString(0, MaxColumnNameLength);
+    }
+
+    private static string Quote(string name)
+        => name.Length <= MaxQuotedNameLength ? name : string.Concat(name.AsSpan(0, MaxQuotedNameLength), "…");
+
+    [GeneratedRegex(@"^[A-Za-z_][A-Za-z0-9_]{0,62}\z", RegexOptions.CultureInvariant)]
+    private static partial Regex ColumnNamePattern();
+}

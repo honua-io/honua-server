@@ -51,9 +51,9 @@ public sealed class IndependentVectorExportFixtureTests
                 using var archive = new ZipArchive(zip, ZipArchiveMode.Read);
                 archive.ExtractToDirectory(directory);
             }
-            Assert.Equal(2, await GeoPackageExportWriter.WriteAsync(Path.Join(directory, "export.gpkg"),
+            Assert.Equal(2, (await GeoPackageExportWriter.WriteAsync(Path.Join(directory, "export.gpkg"),
                 Rows(features), fields, Enum.Parse<ExportGeometryType>(geometryType), 4326, "EPSG:4326", Wgs84,
-                CancellationToken.None));
+                CancellationToken.None)).WrittenCount);
         }
         finally
         {
