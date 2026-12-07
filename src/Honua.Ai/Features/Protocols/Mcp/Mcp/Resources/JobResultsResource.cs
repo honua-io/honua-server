@@ -3,6 +3,7 @@
 
 using System.Security.Cryptography;
 using System.Text;
+using Honua.Core.Features.Geoprocessing.Abstractions;
 using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Geoprocessing;
 using Honua.Ai.Protocols.Mcp.Models;
@@ -75,14 +76,18 @@ internal sealed class JobResultsResource : IMcpResource
             .GetJobResultsAsync(jobId, principal, cancellationToken)
             .ConfigureAwait(false);
 
-        var resource = ToResource(jobId, package);
+        var resource = ToResource(ClientRoutes(httpContext, jobId), package);
         var result = McpResourceHelpers.SingleJsonContent(uri, resource, McpJsonContext.Default.McpJobResultsResource);
         return result;
     }
 
-    internal static McpJobResultsResource ToResource(string jobId, AnalysisResultPackage package) => new()
+    internal static FeatureStreamRouteContext ClientRoutes(HttpContext httpContext, string jobId)
+        => new(jobId, httpContext.RequestServices.GetService<IGeoprocessingOutputObjectStore>());
+
+    // Uri is what a client may follow; ReferenceSha256 stays the digest of the stored reference, which staged import verifies.
+    internal static McpJobResultsResource ToResource(FeatureStreamRouteContext routes, AnalysisResultPackage package) => new()
     {
-        JobId = jobId,
+        JobId = routes.JobId,
         ResultPackageId = package.ResultPackageId,
         Status = package.Status.ToString(),
         Summary = new McpResultSummary
@@ -94,16 +99,20 @@ internal sealed class JobResultsResource : IMcpResource
         ArtifactsTruncated = package.Artifacts.Count > MaxArtifacts,
         Artifacts = package.Artifacts
             .Take(MaxArtifacts)
-            .Select(artifact => new McpArtifactRef
+            .Select((artifact, index) => new McpArtifactRef
             {
                 ArtifactId = artifact.ArtifactId,
                 Kind = artifact.Kind.ToString(),
                 Label = artifact.Label,
-                Uri = artifact.Uri,
+                Uri = GeoprocessingFeatureStreamResults.IsFeatureStream(artifact)
+                    ? GeoprocessingFeatureStreamResults.ResolveContentRoute(artifact, index, routes)
+                    : artifact.Uri,
                 ReferenceSha256 = artifact.Uri is null
                     ? null
                     : Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(artifact.Uri))),
-                ContentType = artifact.ContentType,
+                ContentType = GeoprocessingFeatureStreamResults.IsFeatureStream(artifact)
+                    ? GeoprocessingFeatureStreamResults.MediaType
+                    : artifact.ContentType,
                 Metadata = artifact.Metadata
             })
             .ToList(),

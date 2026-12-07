@@ -34,8 +34,7 @@ internal sealed class LimitsEnforcementMiddleware(
         // 2. Validate request payload size early when Content-Length is present
         if (hasBody && !ValidatePayloadSize(context, maxPayloadSize))
         {
-            await WriteErrorResponseAsync(context, 413, "Request payload exceeds maximum allowed size",
-                $"Maximum payload size is {maxPayloadSize:N0} bytes");
+            await OversizedPayloadRejection.WriteAsync(context, maxPayloadSize);
             return;
         }
 
@@ -253,7 +252,7 @@ internal sealed class AnonymousImportPayloadClampMiddleware(
 
         if (context.Request.ContentLength is long contentLength && contentLength > ceiling)
         {
-            await WritePayloadTooLargeAsync(context, ceiling).ConfigureAwait(false);
+            await OversizedPayloadRejection.WriteAsync(context, ceiling).ConfigureAwait(false);
             return;
         }
 
@@ -271,15 +270,6 @@ internal sealed class AnonymousImportPayloadClampMiddleware(
         return ShouldClampAnonymousNonEditBody(context)
             ? LimitsEnforcementMiddleware.ResolveReadOnlyCeiling(_limits)
             : null;
-    }
-
-    private static Task WritePayloadTooLargeAsync(HttpContext context, long ceiling)
-    {
-        var errorResponse = new StandardErrorResponse(
-            StatusCodes.Status413PayloadTooLarge,
-            "Request payload exceeds maximum allowed size",
-            $"Maximum payload size is {ceiling:N0} bytes");
-        return StandardErrorResponseFormatter.FormatError(context, errorResponse).ExecuteAsync(context);
     }
 
     private static bool ShouldClampAnonymousNonEditBody(HttpContext context)

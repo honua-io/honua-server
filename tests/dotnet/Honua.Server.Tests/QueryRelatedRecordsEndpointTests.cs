@@ -476,6 +476,49 @@ public sealed partial class QueryRelatedRecordsEndpointTests : IClassFixture<Que
     [IntegrationTest]
     [Operation(Operations.QueryRelatedRecords)]
     [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/queryRelatedRecords")]
+    public async Task QueryRelatedRecords_OrderByFieldsWithPaging_PagesInTheRequestedOrder()
+    {
+        await UseMutableFixtureAsync();
+        var originObjectId = await AddFeatureAsync(
+            TestLayerId,
+            attributes: """{ "name": "Ordered Origin" }""",
+            geometry: """{ "x": -122.35, "y": 37.55 }""");
+        var childIdsByName = new Dictionary<string, long>(StringComparer.Ordinal);
+        // Names run opposite to insertion, so object-id order and name order disagree.
+        foreach (var index in Enumerable.Range(0, 10).Reverse())
+        {
+            var name = $"ordered-child-{index:D2}";
+            childIdsByName[name] = await AddFeatureAsync(
+                layerId: 1,
+                attributes: $$"""{ "name": "{{name}}", "related_id": {{originObjectId}} }""",
+                geometry: """{ "x": -122.36, "y": 37.56 }""");
+        }
+
+        var firstPage = await ReadRelatedObjectIdsAsync(originObjectId, "resultRecordCount=3");
+        var secondPage = await ReadRelatedObjectIdsAsync(originObjectId, "resultRecordCount=3&resultOffset=3");
+        var withoutSortField = await ReadRelatedObjectIdsAsync(originObjectId, "resultRecordCount=3&outFields=objectid");
+
+        long[] ExpectedIds(params int[] indexes) => [.. indexes.Select(index => childIdsByName[$"ordered-child-{index:D2}"])];
+        firstPage.Should().Equal(ExpectedIds(0, 1, 2));
+        secondPage.Should().Equal(ExpectedIds(3, 4, 5));
+        withoutSortField.Should().Equal(ExpectedIds(0, 1, 2));
+    }
+
+    private async Task<long[]> ReadRelatedObjectIdsAsync(long originObjectId, string paging)
+    {
+        var response = await GetWithRetryAsync(
+            $"/rest/services/{TestServiceId}/FeatureServer/{TestLayerId}/queryRelatedRecords?objectIds={originObjectId}" +
+            $"&relationshipId={TestRelationshipId}&orderByFields={Uri.EscapeDataString("name ASC")}&{paging}");
+        response.Be200Ok();
+        var queryResponse = JsonSerializer.Deserialize<QueryRelatedRecordsResponse>(
+            await response.Content.ReadAsStringAsync(), FeatureServerJsonContext.Default.QueryRelatedRecordsResponse);
+        return [.. queryResponse!.RelatedRecordGroups.Single().RelatedRecords!
+            .Select(record => ReadAttributeAsInt64(record.Attributes.GetValueOrDefault("objectid")))];
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.QueryRelatedRecords)]
+    [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/queryRelatedRecords")]
     public async Task QueryRelatedRecords_WithUnknownOrderByField_Returns400()
     {
         // OrderByFields is validated against the related layer schema.

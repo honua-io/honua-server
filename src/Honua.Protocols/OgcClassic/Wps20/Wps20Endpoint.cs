@@ -489,7 +489,11 @@ internal static partial class Wps20Endpoint
             return EchoResult(context, echo, stored.Value, stored.OutputId, stored.Transmission, jobId);
         }
         var package = await jobs.GetJobResultsAsync(jobId, context.User, context.RequestAborted).ConfigureAwait(false);
-        return Xml(BuildJobResultXml(jobId, package));
+        var routes = new FeatureStreamRouteContext(
+            jobId,
+            context.RequestServices.GetService<IGeoprocessingOutputObjectStore>(),
+            BaseUrlResolver.GetBaseUrl(context));
+        return Xml(BuildJobResultXml(jobId, GeoprocessingFeatureStreamResults.WithContentRoutes(package, routes)));
     }
 
     private static string BuildJobResultXml(string jobId, AnalysisResultPackage package)

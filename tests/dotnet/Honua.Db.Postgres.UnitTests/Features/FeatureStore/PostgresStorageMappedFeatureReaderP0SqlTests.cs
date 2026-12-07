@@ -76,8 +76,8 @@ public sealed class PostgresStorageMappedFeatureReaderP0SqlTests
         var reader = CreateReader(resource, attributesColumn: "attributes");
 
         var sql = typeof(PostgresStorageMappedFeatureReader)
-            .GetMethod("BuildEncodedBinarySelect", BindingFlags.NonPublic | BindingFlags.Instance)!
-            .Invoke(reader, ["ST_AsGeobuf", false, new FeatureQuery()])!.ToString()!;
+            .GetMethod("BuildGeobufSelect", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .Invoke(reader, [new FeatureQuery()])!.ToString()!;
 
         sql.Should().Contain("to_timestamp(");
         sql.Should().Contain(")::date AS \"recorded_on\"");

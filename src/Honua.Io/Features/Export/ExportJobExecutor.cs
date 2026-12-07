@@ -43,6 +43,8 @@ internal sealed class ExportJobExecutor(
             return NotRetryable("Export request is missing or unreadable.");
         }
 
+        request = request with { Query = request.Query with { StatementBudget = ReadBudget(job) } };
+
         if (job.Audit.SubmitterSecurityContext is null)
         {
             return NotRetryable("Export request has no captured submitter identity.");
@@ -235,6 +237,9 @@ internal sealed class ExportJobExecutor(
         _ => ExportFailureMessage
     };
 
+    private static TimeSpan ReadBudget(ExecutionJobRecord job)
+        => (job.TimeoutPolicy ?? JobTimeoutPolicy.Default).MaxDuration;
+
     private static JobExecutionResult NotRetryable(string message)
         => JobExecutionResult.Failed(message) with
         { IsRetryable = false };
@@ -271,9 +276,10 @@ internal sealed class ExportJobExecutor(
                 }
             case BuiltInExportFormat.GeoPackage:
                 {
-                    var writtenCount = await GeoPackageExportWriter.WriteAsync(
+                    var written = await GeoPackageExportWriter.WriteAsync(
                         $"{basePath}.gpkg", features, job.Fields, job.GeometryType, job.OutputSrid, srsName, srsWkt, cancellationToken).ConfigureAwait(false);
-                    return new ExportFileResult($"{basePath}.gpkg", writtenCount, []);
+                    written.OutOfRange.LogIfAny(logger, "GeoPackage");
+                    return new ExportFileResult($"{basePath}.gpkg", written.WrittenCount, []);
                 }
             case BuiltInExportFormat.GeoParquet:
                 {

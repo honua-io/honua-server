@@ -119,7 +119,7 @@ public sealed class PgRoutingFromFacilityTests
             if (sql.Contains("ways_vertices_pgr", StringComparison.Ordinal))
             {
                 var lon = Convert.ToDouble(args!["lon"], System.Globalization.CultureInfo.InvariantCulture);
-                return [[Math.Abs(lon) < 1e-9 ? 1L : 2L]];
+                return [[Math.Abs(lon) < 1e-9 ? 1L : 2L, 0d]];
             }
 
             if (sql.Contains("pgr_dijkstraCost", StringComparison.Ordinal))

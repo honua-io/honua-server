@@ -76,7 +76,7 @@ public sealed class PgRoutingServiceAreaBreakTests
 
             if (sql.Contains("ways_vertices_pgr", StringComparison.Ordinal))
             {
-                return Task.FromResult<T?>(rowMapper(new ScriptedRow([1L])));
+                return Task.FromResult<T?>(rowMapper(new ScriptedRow([1L, 0d])));
             }
 
             throw new InvalidOperationException("Unexpected routing SQL: " + sql);

@@ -299,7 +299,7 @@ this recipe with live customer data.
 Write the binary files inside the containers and copy them out, rather than
 redirecting binary streams through the shell. Because the chiseled `honua`
 serving image ships no shell or `tar`, the one-off storage archive container
-uses the pinned Alpine utility image (`alpine:3.24`) as root with
+uses the pinned Alpine utility image (`alpine:3.25`) as root with
 file-ownership capabilities so the storage owner is preserved; the running
 server keeps its unprivileged, dropped-capabilities configuration. Keep
 `$Backup` — the restore needs it.
@@ -322,7 +322,7 @@ Take the backup:
 Backup="$Install/backup-$(date +%Y%m%d-%H%M%S)"
 mkdir -m 700 "$Backup"
 docker run --rm --user 0 --cap-add DAC_OVERRIDE -v "$Install:/install:ro" -v "$Backup:/backup" \
-  alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf \
+  alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc \
   tar -czf /backup/install.tar.gz --exclude=./backups --exclude='./backup-*' -C /install .
 dc stop honua
 dc exec -T postgres pg_dump -U honua -d honua -Fc -f /tmp/honua-backup.dump
@@ -331,7 +331,7 @@ StorageVol="$(docker inspect "$(dc ps -aq honua)" --format '{{range .Mounts}}{{i
 docker run --rm --user 0 --cap-add DAC_OVERRIDE --cap-add CHOWN --cap-add FOWNER \
   -v "${StorageVol:?Missing storage volume}:/var/lib/honua/storage:ro" \
   -v "$Backup:/backup" \
-  alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf \
+  alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc \
   tar -czf /backup/storage.tar.gz -C /var/lib/honua/storage .
 sha256sum "$Backup/database.dump" "$Backup/storage.tar.gz"
 dc start honua
@@ -347,7 +347,7 @@ Then read a known layer back with the quickstart's `honua query` on a managed-ke
 $Backup = Join-Path $Install ('backup-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
 New-Item -ItemType Directory -Path $Backup | Out-Null
 docker run --rm --user 0 --cap-add DAC_OVERRIDE -v "${Install}:/install:ro" -v "${Backup}:/backup" `
-    alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf `
+    alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc `
     tar -czf /backup/install.tar.gz --exclude=./backups --exclude='./backup-*' -C /install .
 dc stop honua
 try {
@@ -358,7 +358,7 @@ try {
     docker run --rm --user 0 --cap-add DAC_OVERRIDE --cap-add CHOWN --cap-add FOWNER `
         -v "${StorageVol}:/var/lib/honua/storage:ro" `
         -v "${Backup}:/backup" `
-        alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf `
+        alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc `
         tar -czf /backup/storage.tar.gz -C /var/lib/honua/storage .
     Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $Backup 'database.dump'), (Join-Path $Backup 'storage.tar.gz') | Format-Table
 } finally { dc start honua }
@@ -406,7 +406,7 @@ StorageVol="$(docker inspect "$(dc ps -aq honua)" --format '{{range .Mounts}}{{i
 docker run --rm --user 0 --cap-add DAC_OVERRIDE --cap-add CHOWN --cap-add FOWNER \
   -v "${StorageVol:?Missing storage volume}:/var/lib/honua/storage" \
   -v "$Backup:/backup:ro" \
-  alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf \
+  alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc \
   sh -c 'tar -tzf /backup/storage.tar.gz >/dev/null && find /var/lib/honua/storage -mindepth 1 -maxdepth 1 -exec rm -rf -- {} + && tar -xzf /backup/storage.tar.gz -C /var/lib/honua/storage'
 ```
 
@@ -430,7 +430,7 @@ if (-not $StorageVol) { throw 'Missing storage volume' }
 docker run --rm --user 0 --cap-add DAC_OVERRIDE --cap-add CHOWN --cap-add FOWNER `
     -v "${StorageVol}:/var/lib/honua/storage" `
     -v "${Backup}:/backup:ro" `
-    alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf `
+    alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc `
     sh -c 'tar -tzf /backup/storage.tar.gz >/dev/null && find /var/lib/honua/storage -mindepth 1 -maxdepth 1 -exec rm -rf -- {} + && tar -xzf /backup/storage.tar.gz -C /var/lib/honua/storage'
 if ($LASTEXITCODE -ne 0) { throw 'Storage restore failed' }
 ```

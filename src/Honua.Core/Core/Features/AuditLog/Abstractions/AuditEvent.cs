@@ -1,6 +1,8 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Text.Json.Nodes;
+
 namespace Honua.Core.Features.AuditLog.Abstractions;
 
 // Structured context must be sanitized before it is placed in the record, because the sink does not sanitize it.
@@ -41,4 +43,12 @@ public sealed record AuditEvent
     public string? UserAgent { get; init; }
 
     public string Details { get; init; } = string.Empty;
+
+    public static void AddDetailIfPresent(JsonObject details, string key, string? value)
+    {
+        if (!string.IsNullOrWhiteSpace(value))
+        {
+            details[key] = value;
+        }
+    }
 }

@@ -246,7 +246,7 @@ the installed grids offline:
 x-load-secrets: &load-secrets ["/app/honua-entrypoint"]
 services:
   secrets-init:
-    image: alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+    image: alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
     user: "0:0"
     entrypoint: ["sh", "-c"]
     # The servers run as gid 1001. Secret files stay yours; only their group changes.
@@ -305,11 +305,11 @@ services:
       - ${HONUA_IDENTITY_DIRECTORY:-./identity}:/run/honua/identity:ro
     secrets: [postgres_password, honua_admin_password, honua_audit_chain_key]
   postgres:
-    image: honua-postgis-proj-grids:17-honua-1b5a7fbe
+    image: honua-postgis-proj-grids:17-honua-6989a2ba
     build:
       context: ./docker/proj-grids
       args:
-        BASE_IMAGE: ghcr.io/honua-io/honua-server@sha256:1b5a7fbe802f8e0342370ace747b074fa7e0e02c2fd14c8e94ff44df06e1b7ee
+        BASE_IMAGE: ghcr.io/honua-io/honua-server@sha256:6989a2ba2490c78f067018ba2f807da40e410f7a242bd75651d86b077a941818
     pull_policy: missing
     environment:
       POSTGRES_DB: honua

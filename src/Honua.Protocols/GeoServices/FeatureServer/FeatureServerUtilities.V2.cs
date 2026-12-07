@@ -589,7 +589,7 @@ internal static partial class FeatureServerEndpoints
 
         var range = temporalRange.Value;
         long? minMs = range.Min?.ToUnixTimeMilliseconds();
-        long? maxMs = range.Max?.ToUnixTimeMilliseconds();
+        long? maxMs = range.Max is { } max ? TemporalExtentResult.CeilingToMillisecond(max).ToUnixTimeMilliseconds() : null;
 
         return new FeatureServerTimeInfo
         {

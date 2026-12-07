@@ -66,7 +66,12 @@ internal static class ReadPolicyEnforceabilityTestGraph
     {
         Metadata = new MetadataV2ObjectMetadata { Id = id, Name = name },
         Type = MetadataV2ObjectType.FeatureDataset,
-        StorageBindingIds = [bindingId]
+        StorageBindingIds = [bindingId],
+        SchemaFields =
+        [
+            new MetadataV2Field { Name = "name", Type = MetadataV2FieldType.String },
+            new MetadataV2Field { Name = "region", Type = MetadataV2FieldType.String },
+        ]
     };
 
     // Binding and resource ids follow the "binding-<layer>" / "res-<layer>" convention used above.

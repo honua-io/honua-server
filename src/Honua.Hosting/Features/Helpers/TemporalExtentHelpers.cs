@@ -137,9 +137,7 @@ internal static class TemporalExtentHelpers
         }
 
         var min = startExtent?.Start;
-        DateTimeOffset? max = string.IsNullOrWhiteSpace(fields.EndTimeField)
-            ? startExtent?.End
-            : endExtent?.End ?? endExtent?.Start ?? startExtent?.End;
+        var max = TemporalExtentResult.LatestOf(startExtent, endExtent);
 
         var hasExtent = startExtent != null || endExtent != null;
         return new MetadataV2TemporalRange(

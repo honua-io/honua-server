@@ -128,7 +128,7 @@ internal sealed partial class PbfQueryFormatter
             runtimeFields: null);
         var fieldSpecs = BuildFieldSpecs(queryFields, options.ObjectIdFieldName);
 
-        double scale = ComputeScale(options.GeometryLimits, options.QuantizationTransform);
+        double scale = ComputeScale(options.Srid, options.QuantizationTransform);
         return new FeatureEncoding(queryFields, fieldSpecs, options.ObjectIdFieldName, options.ReturnGeometry,
             ReturnZ: false, ReturnM: false, options.GeometryLimits, scale, options.QuantizationTransform, options.Srid);
     }
@@ -157,7 +157,7 @@ internal sealed partial class PbfQueryFormatter
             writer.WriteBool(10, encoding.ReturnZ);
             writer.WriteBool(11, encoding.ReturnM);
             if (hasGeometry && encoding.ReturnGeometry)
-                WriteTransform(ref writer, encoding.ReturnZ, encoding.ReturnM, encoding.Transform);
+                WriteTransform(ref writer, encoding);
 
             foreach (var field in encoding.Fields)
             {
