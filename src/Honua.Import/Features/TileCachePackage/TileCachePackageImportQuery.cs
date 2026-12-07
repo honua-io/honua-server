@@ -2,7 +2,10 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Globalization;
+using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.OpenApi;
+using Microsoft.OpenApi;
 
 namespace Honua.Import.TileCachePackage;
 
@@ -26,54 +29,89 @@ internal sealed class TileCachePackageImportQuery
     [FromQuery(Name = "dryRun")]
     public string? DryRun { get; init; }
 
-    public TileCachePackageImportParameters? Parse(out string? error)
+    public TileCachePackageImportParse Parse()
     {
         if (string.IsNullOrWhiteSpace(TilesetId))
         {
-            error = "Query parameter 'tilesetId' is required.";
-            return null;
+            return TileCachePackageImportParse.Refused("Query parameter 'tilesetId' is required.");
         }
 
-        if (!TryParseZoom(MinZoom, out var minZoom))
+        var (minZoomValid, minZoom) = ParseZoom(MinZoom);
+        if (!minZoomValid)
         {
-            error = "Query parameter 'minZoom' must be an integer.";
-            return null;
+            return TileCachePackageImportParse.Refused("Query parameter 'minZoom' must be an integer.");
         }
 
-        if (!TryParseZoom(MaxZoom, out var maxZoom))
+        var (maxZoomValid, maxZoom) = ParseZoom(MaxZoom);
+        if (!maxZoomValid)
         {
-            error = "Query parameter 'maxZoom' must be an integer.";
-            return null;
+            return TileCachePackageImportParse.Refused("Query parameter 'maxZoom' must be an integer.");
         }
 
         var dryRun = false;
         if (DryRun is not null && !bool.TryParse(DryRun, out dryRun))
         {
-            error = "Query parameter 'dryRun' must be true or false.";
-            return null;
+            return TileCachePackageImportParse.Refused("Query parameter 'dryRun' must be true or false.");
         }
 
-        error = null;
-        return new TileCachePackageImportParameters(TilesetId, FileName, minZoom, maxZoom, dryRun);
+        return TileCachePackageImportParse.Accepted(new TileCachePackageImportParameters
+        {
+            TilesetId = TilesetId,
+            FileName = FileName,
+            MinZoom = minZoom,
+            MaxZoom = maxZoom,
+            DryRun = dryRun,
+        });
     }
 
-    private static bool TryParseZoom(string? value, out int? zoom)
+    // The values bind as text for the messages above; the published contract keeps their types.
+    public static Task DescribeTypedParametersAsync(
+        OpenApiOperation operation,
+        OpenApiOperationTransformerContext context,
+        CancellationToken cancellationToken)
     {
-        zoom = null;
+        foreach (var parameter in operation.Parameters?.OfType<OpenApiParameter>() ?? [])
+        {
+            parameter.Schema = parameter.Name switch
+            {
+                "minZoom" or "maxZoom" => new OpenApiSchema { Type = JsonSchemaType.Integer, Format = "int32" },
+                "dryRun" => new OpenApiSchema { Type = JsonSchemaType.Boolean, Default = JsonValue.Create(false) },
+                _ => parameter.Schema,
+            };
+        }
+
+        return Task.CompletedTask;
+    }
+
+    private static (bool IsValid, int? Zoom) ParseZoom(string? value)
+    {
         if (value is null)
         {
-            return true;
+            return (true, null);
         }
 
-        if (!int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed))
-        {
-            return false;
-        }
-
-        zoom = parsed;
-        return true;
+        return int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed)
+            ? (true, parsed)
+            : (false, null);
     }
 }
 
-internal sealed record TileCachePackageImportParameters(
-    string TilesetId, string? FileName, int? MinZoom, int? MaxZoom, bool DryRun);
+internal sealed record TileCachePackageImportParse(TileCachePackageImportParameters? Parameters, string? Error)
+{
+    public static TileCachePackageImportParse Accepted(TileCachePackageImportParameters parameters) => new(parameters, null);
+
+    public static TileCachePackageImportParse Refused(string error) => new(null, error);
+}
+
+internal sealed class TileCachePackageImportParameters
+{
+    public required string TilesetId { get; init; }
+
+    public string? FileName { get; init; }
+
+    public int? MinZoom { get; init; }
+
+    public int? MaxZoom { get; init; }
+
+    public bool DryRun { get; init; }
+}

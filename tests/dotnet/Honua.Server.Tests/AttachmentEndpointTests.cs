@@ -7,12 +7,10 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using FluentAssertions;
-using Honua.Core.Configuration;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Licensing.Abstractions;
 using Honua.Core.Features.Licensing.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
-using Honua.Protocols.GeoServices.FeatureServer;
 using Honua.Protocols.GeoServices.FeatureServer.Models;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
@@ -22,13 +20,12 @@ using Honua.TestKit.Helpers;
 using Honua.TestKit.Infrastructure;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Options;
 
 namespace Honua.Server.Tests;
 
 [Protocol(TestProtocols.FeatureServer)]
 [Collection("Database.CoreFeatureStore")]
-public sealed class AttachmentEndpointTests : IAsyncLifetime
+public sealed partial class AttachmentEndpointTests : IAsyncLifetime
 {
     private readonly WebAppFixture _fixture = new();
     private const string TestServiceId = "test";
@@ -983,54 +980,6 @@ public sealed class AttachmentEndpointTests : IAsyncLifetime
     [IntegrationTest]
     [Operation(Operations.AddAttachment)]
     [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/{featureId}/addAttachment")]
-    public async Task AddAttachment_FileOfExactlyTheAttachmentLimit_IsStored()
-    {
-        var limit = (int)_fixture.GetService<IOptions<LimitsOptions>>().Value.Attachments.MaxAttachmentSize;
-
-        await AddAttachmentAsync(BuildBinaryPayload(limit), "at-limit.png", BinaryContentType);
-
-        using var overLimit = await PostAttachmentAsync(new AttachmentUpload(BuildBinaryPayload(limit + 1), BinaryContentType));
-        await overLimit.AssertGeoServicesErrorAsync(400);
-        (await overLimit.Content.ReadAsStringAsync()).Should().Contain("exceeds maximum allowed size");
-    }
-
-    [IntegrationTest]
-    [Operation(Operations.AddAttachment)]
-    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/{featureId}/addAttachment")]
-    public async Task AddAttachment_KeywordsLongerThanTheLimit_AreRefused()
-    {
-        var atLimit = new string('k', AttachmentHandler.MaxKeywordsLength);
-        using (var stored = await PostAttachmentAsync(new AttachmentUpload(BuildBinaryPayload(64), BinaryContentType, atLimit)))
-        {
-            stored.BeSuccessful();
-        }
-
-        var before = await CountStoredAttachmentsAsync();
-        using var refused = await PostAttachmentAsync(
-            new AttachmentUpload(BuildBinaryPayload(64), BinaryContentType, atLimit + "k"));
-
-        await refused.AssertGeoServicesErrorAsync(400);
-        (await refused.Content.ReadAsStringAsync()).Should().Contain("keywords");
-        (await CountStoredAttachmentsAsync()).Should().Be(before);
-        (await ListAttachmentInfosAsync()).Should().Contain(info => info.Keywords == atLimit);
-    }
-
-    [IntegrationTest]
-    [Operation(Operations.AddAttachment)]
-    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/{featureId}/addAttachment")]
-    public async Task AddAttachment_WildcardPartContentType_IsRefused()
-    {
-        var before = await CountStoredAttachmentsAsync();
-
-        using var refused = await PostAttachmentAsync(new AttachmentUpload(BuildBinaryPayload(64), "image/*"));
-
-        await refused.AssertGeoServicesErrorAsync(400);
-        (await CountStoredAttachmentsAsync()).Should().Be(before);
-    }
-
-    [IntegrationTest]
-    [Operation(Operations.AddAttachment)]
-    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/{featureId}/addAttachment")]
     public async Task AddAttachment_ThenDownload_RoundTripsBinaryBytesExactly()
     {
         // A deterministic binary payload that is not valid UTF-8 and contains embedded NULs,
@@ -1327,28 +1276,6 @@ public sealed class AttachmentEndpointTests : IAsyncLifetime
                     ? resource with { Editing = editing }
                     : resource).ToArray()
         }, schema: _fixture.MetadataGraphSchema);
-    }
-
-    private sealed record AttachmentUpload(byte[] Payload, string ContentType, string? Keywords = null);
-
-    private async Task<HttpResponseMessage> PostAttachmentAsync(AttachmentUpload upload)
-    {
-        using var objectId = new StringContent(TestFeatureId.ToString(CultureInfo.InvariantCulture));
-        using var body = new ByteArrayContent(upload.Payload);
-        body.Headers.ContentType = System.Net.Http.Headers.MediaTypeHeaderValue.Parse(upload.ContentType);
-        using var keywords = new StringContent(upload.Keywords ?? string.Empty);
-        using var form = new MultipartFormDataContent
-        {
-            { objectId, "objectId" },
-            { body, "attachment", "upload.png" }
-        };
-        if (upload.Keywords is not null)
-        {
-            form.Add(keywords, "keywords");
-        }
-
-        return await _fixture.Client.PostAsync(
-            $"/rest/services/{TestServiceId}/FeatureServer/{TestLayerId}/{TestFeatureId}/addAttachment", form);
     }
 
     private async Task<long> AddAttachmentAsync(byte[] payload, string filename, string contentType)

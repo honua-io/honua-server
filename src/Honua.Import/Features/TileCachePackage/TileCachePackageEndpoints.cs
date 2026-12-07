@@ -43,6 +43,7 @@ internal static class TileCachePackageEndpoints
             .WithName("ImportTileCachePackage")
             .WithSummary("Import an Esri tile/vector-tile cache package (.tpk/.tpkx/.vtpk) into Honua's tile catalog and bind it to a served tileset")
             .WithMetadata(StreamedUploadEndpointMetadata.Instance)
+            .AddOpenApiOperationTransformer(TileCachePackageImportQuery.DescribeTypedParametersAsync)
             .DisableAntiforgery();
 
         // Serving binding. Each request binds the cache to the layer it was written for and
@@ -64,9 +65,10 @@ internal static class TileCachePackageEndpoints
 
     private static async Task<IResult> HandleImport(HttpContext context, [AsParameters] TileCachePackageImportQuery query)
     {
-        if (query.Parse(out var queryError) is not { } parameters)
+        var parse = query.Parse();
+        if (parse.Parameters is not { } parameters)
         {
-            return Results.BadRequest(queryError);
+            return Results.BadRequest(parse.Error);
         }
 
         var cancellationToken = TimeoutTokenHelper.GetTimeoutAwareCancellationToken(context);
