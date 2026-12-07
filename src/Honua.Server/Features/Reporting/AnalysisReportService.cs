@@ -93,9 +93,9 @@ internal sealed class AnalysisReportService : IAnalysisReportService
             .EnsureCallerAuthorizedAsync(principal, OperatorResourceType.Job, OperatorOperation.Read, cancellationToken)
             .ConfigureAwait(false);
 
-        var package = await _jobService
-            .GetJobResultsAsync(jobId, principal, cancellationToken)
-            .ConfigureAwait(false);
+        var package = GeoprocessingFeatureStreamResults.WithContentRoutes(
+            await _jobService.GetJobResultsAsync(jobId, principal, cancellationToken).ConfigureAwait(false),
+            new FeatureStreamRouteContext(jobId, Store: null));
 
         var cached = await _store
             .TryGetAsync(jobId, ReportingConstants.ContractVersionV1, cancellationToken)

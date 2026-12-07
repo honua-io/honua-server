@@ -166,6 +166,28 @@ public sealed class GeoServerMigrationFidelityTests
         AssertReconciliationBundle(result, runCatalog);
     }
 
+    [Fact]
+    public async Task ImportConfigurationAsync_ApplyWithMissingSourceTable_FailsTheRunInsteadOfReportingSuccess()
+    {
+        var publisher = new Mock<ILayerPublishingService>();
+        publisher.Setup(p => p.PublishLayerAsync(It.IsAny<string>(), It.IsAny<LayerPublishRequest>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new LayerPublishingException(LayerPublishingErrorKind.NotFound, "Table 'demo.roads' was not found."));
+        var runCatalog = new RecordingRunCatalog();
+        using var handler = new DictionaryHttpHandler(BuildBaseResponses());
+        using var httpClient = new HttpClient(handler);
+        var service = CreateService(httpClient, new ServiceStubs { Publisher = publisher.Object, RunCatalog = runCatalog.Object });
+
+        var result = await service.ImportConfigurationAsync(BuildApplyRequest() with { JobId = "job10611" });
+
+        result.Success.Should().BeFalse();
+        result.FailedResources.Should().Be(1);
+        result.ErrorMessage.Should().Contain("1 ready GeoServer layer(s) were not published");
+        result.ApplyExecution!.StepResults.Should().ContainSingle(s => s.SourceId == "layer:demo:roads")
+            .Which.Outcome.Should().Be("manual-review");
+        runCatalog.CompletedRuns.Should().ContainSingle().Which.Status.Should().Be(MigrationRunStatus.Failed);
+        result.ReconciliationBundle!.TargetSnapshot.Counts["layers"].Should().Be(0);
+    }
+
     private static void AssertSecurityPlanReport(MigrationApplyPlanArtifact plan)
     {
         var layerStep = plan.Steps.Should().ContainSingle(s => s.SourceId == "layer:demo:roads").Subject;
@@ -187,7 +209,8 @@ public sealed class GeoServerMigrationFidelityTests
         bundle.SourceSnapshot.Counts["layers"].Should().Be(1);
         bundle.TargetSnapshot.Counts["layers"].Should().Be(1);
         bundle.SourceSnapshot.Schemas["layer:demo:roads"].Should().Contain("time:observed_at");
-        bundle.TargetSnapshot.Schemas["layer:demo:roads"].Should().Contain("time:observed_at");
+        bundle.TargetSnapshot.Schemas.Should().BeEmpty("target schemas are not measured from the published table");
+        bundle.TargetSnapshot.Extents.Should().BeEmpty("target extents are not measured from the published table");
         runCatalog.StartedRuns.Should().ContainSingle(r => r.RunId == "geoserver-run-job7015" && r.SourceKind == "geoserver-rest");
         runCatalog.CompletedRuns.Should().ContainSingle(c =>
             c.RunId == "geoserver-run-job7015" &&

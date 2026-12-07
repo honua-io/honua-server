@@ -3032,6 +3032,25 @@ internal sealed partial class FeatureServerQueryHandler(
     // aggregate must already be declared in outStatistics. Count and the numeric
     // aggregates compare a number. Min/max compare a literal of the statistic
     // field's type, so a string or date is not sent to the provider as a double.
+    // count(*) counts rows, so it maps to the object-id field as the row-count statistic does.
+    private static (string Field, string? Error) ResolveHavingField(
+        string field,
+        StatisticType statisticType,
+        MetadataV2Object resource)
+    {
+        if (field == "*")
+        {
+            return statisticType == StatisticType.Count
+                ? (StatisticsObjectIdField(resource), null)
+                : (field, "having may use * only with count.");
+        }
+
+        return resource.VisibleSchemaFields().Any(candidate => string.Equals(candidate.Name, field, StringComparison.OrdinalIgnoreCase))
+            || string.Equals(field, AggregatableObjectIdField(resource), StringComparison.OrdinalIgnoreCase)
+            ? (field, null)
+            : (field, $"Field '{field}' referenced in having does not exist on the layer.");
+    }
+
     internal static bool TryParseHavingConditions(
         string having,
         ImmutableArray<StatisticDefinition> statistics,
@@ -3072,11 +3091,10 @@ internal sealed partial class FeatureServerQueryHandler(
                 return false;
             }
 
-            var field = match.Groups["field"].Value;
-            if (!fieldTypes.ContainsKey(field) &&
-                !string.Equals(field, AggregatableObjectIdField(resource), StringComparison.OrdinalIgnoreCase))
+            var (field, fieldError) = ResolveHavingField(match.Groups["field"].Value, statisticType, resource);
+            if (fieldError is not null)
             {
-                error = $"Field '{field}' referenced in having does not exist on the layer.";
+                error = fieldError;
                 return false;
             }
 
@@ -3687,11 +3705,11 @@ internal sealed partial class FeatureServerQueryHandler(
             && char.IsWhiteSpace(text[index + 3]);
     }
 
-    // Matches one 'AGG(field) <op> value' term. The value is a number, a quoted
+    // Matches one 'AGG(field) <op> value' term; the field may be * for a row count. The value is a number, a quoted
     // string, or a date/time literal. It is validated against the statistic type
     // and bound as a parameter; none of the token is concatenated into SQL.
     [GeneratedRegex(
-        @"^(?<agg>count|sum|min|max|avg|stddev|var)\s*\(\s*(?<field>(?:[\p{L}_]|[\uD800-\uDBFF][\uDC00-\uDFFF])(?:[\p{L}\p{Mn}\p{Mc}\p{Nd}_]|[\uD800-\uDBFF][\uDC00-\uDFFF])*)\s*\)\s*(?<op>!=|<>|<=|>=|=|<|>)\s*(?<value>-?\d+(?:\.\d+)?|'(?:''|[^'])*'|(?:timestamp|date|time)\s+'(?:''|[^'])*')$",
+        @"^(?<agg>count|sum|min|max|avg|stddev|var)\s*\(\s*(?<field>\*|(?:[\p{L}_]|[\uD800-\uDBFF][\uDC00-\uDFFF])(?:[\p{L}\p{Mn}\p{Mc}\p{Nd}_]|[\uD800-\uDBFF][\uDC00-\uDFFF])*)\s*\)\s*(?<op>!=|<>|<=|>=|=|<|>)\s*(?<value>-?\d+(?:\.\d+)?|'(?:''|[^'])*'|(?:timestamp|date|time)\s+'(?:''|[^'])*')$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex HavingTermRegex();
 

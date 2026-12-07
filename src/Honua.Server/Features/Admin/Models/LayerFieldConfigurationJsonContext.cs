@@ -16,6 +16,7 @@ namespace Honua.Server.Features.Admin.Models;
 [JsonSerializable(typeof(LayerFieldConfigurationUpdateItem))]
 [JsonSerializable(typeof(LayerFieldConfigurationResponse))]
 [JsonSerializable(typeof(LayerFieldConfigurationItem))]
+[JsonSerializable(typeof(LayerSyncSchemaRequest))]
 [JsonSerializable(typeof(LayerSyncSchemaResponse))]
 [JsonSerializable(typeof(LayerFilterConfigurationUpdateRequest))]
 [JsonSerializable(typeof(LayerFilterConfigurationResponse))]

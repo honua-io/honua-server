@@ -206,6 +206,7 @@ internal sealed class SourceBackedRelationshipStore(
             SqlFilter = sqlFilter,
             EnforcedMaskedFields = InternalJoinMasks(destinationMasks, query.DestinationForeignKeyField),
             OutFields = outFields,
+            OrderBy = query.OrderBy,
             Limit = RelatedQuery.ProbeLimit(query.Limit),
             Offset = query.Offset
         }, cancellationToken).ConfigureAwait(false);

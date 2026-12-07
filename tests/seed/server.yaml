@@ -1534,7 +1534,7 @@ sql:
           entry_hash       CHAR(64),
           CONSTRAINT chk_audit_log_event_type CHECK (event_type IN (
               'Authentication','Authorization','AdminAction',
-              'ConfigChange','DataExport','DataDelete')),
+              'ConfigChange','DataExport','DataDelete','DataCreate','DataUpdate')),
           CONSTRAINT chk_audit_log_actor_type CHECK (actor_type IN (
               'Anonymous','UserId','ApiKey','System')),
           CONSTRAINT chk_audit_log_outcome CHECK (outcome IN (
@@ -1840,7 +1840,7 @@ sql:
   - "ALTER TABLE honua.replicas ADD COLUMN IF NOT EXISTS upload_base_generation BIGINT NOT NULL DEFAULT 0;"
   # Replica data scope from migration 118_AddReplicaScopeDefinition.sql (#4018).
   - "ALTER TABLE honua.replicas ADD COLUMN IF NOT EXISTS scope_definition JSONB NULL;"
-  # Storage layer behind each replica layer index (migration 252_AddReplicaStorageLayerIds.sql).
+  # Storage layer behind each replica layer index (migration 253_AddReplicaStorageLayerIds.sql).
   - "ALTER TABLE honua.replicas ADD COLUMN IF NOT EXISTS storage_layer_ids INTEGER[];"
   - |
       CREATE TABLE IF NOT EXISTS honua.feature_changes (

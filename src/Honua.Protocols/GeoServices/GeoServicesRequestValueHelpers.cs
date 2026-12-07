@@ -88,7 +88,12 @@ internal static class GeoServicesRequestValueHelpers
             // query.returnQueryGeometry is serialized by some ArcGIS clients.
             "returnQueryGeometry",
             // arcgis-python sends timeReferenceUnknownClient on time-aware queries.
-            "timeReferenceUnknownClient"
+            "timeReferenceUnknownClient",
+            "defaultSR",
+            // Accepted and ignored: returnEnvelope is a documented layer-query flag, and
+            // browser clients add "_" as a cache-buster.
+            "returnEnvelope",
+            "_"
         }
         .ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 

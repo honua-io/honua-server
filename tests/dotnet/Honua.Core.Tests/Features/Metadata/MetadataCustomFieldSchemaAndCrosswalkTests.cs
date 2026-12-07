@@ -187,6 +187,8 @@ public sealed class MetadataCustomFieldSchemaAndCrosswalkTests
 
         var dcat = DcatApWriter.Write(descriptive, "https://example.org/records/ds-parcels");
         dcat["@context"]!.AsObject()["honua"]!.GetValue<string>().Should().Be("https://honua.io/ns/metadata#");
+        dcat["@context"]!["honua:customFields"]!["@context"]!["@vocab"]!.GetValue<string>()
+            .Should().Be("https://honua.io/ns/metadata#");
         dcat["honua:customFields"]!.AsObject()["steward"]!.GetValue<string>().Should().Be("Planning");
         dcat["honua:customFields"]!.AsObject()["tier"]!.GetValue<int>().Should().Be(1);
 

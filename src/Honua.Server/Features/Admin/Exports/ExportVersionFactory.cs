@@ -47,7 +47,7 @@ internal static class ExportVersionFactory
             {
                 Title = title
             },
-            Capture = new ExportCapture(run.CaptureId, run.CapturedAt, source.Revision, capture.Features.Items.Length),
+            Capture = new ExportCapture(run.CaptureId, run.CapturedAt, source.Revision, capture.FeatureCount),
             Bounds = capture.Bounds,
             Crs = new ExportCrs(string.Create(CultureInfo.InvariantCulture, $"EPSG:{srid}"), "OGC:CRS84"),
             Fields = fields.Declared,

@@ -429,7 +429,7 @@ internal sealed partial class FeatureQueryBuilder : IFeatureQueryBuilder
         FeatureQuery query,
         CoreGeometryStorageType geometryStorageType = CoreGeometryStorageType.Geometry)
     {
-        return BuildEncodedBinaryQuery("ST_AsGeobuf", includeIndex: false, resource, query, geometryStorageType);
+        return BuildEncodedBinaryQuery(GeobufGeometrySql.Encoder, includeIndex: false, resource, query, geometryStorageType);
     }
 
     public CoreParameterizedQuery BuildOptimizedSelectQuery(
@@ -974,7 +974,7 @@ internal sealed partial class FeatureQueryBuilder : IFeatureQueryBuilder
         {
             var limitParam = $"${parameters.Count + 1}";
             parameters.Add(configuredMaxFeatures);
-            sql.Append(CultureInfo.InvariantCulture, $" ORDER BY {DatabaseSchema.ObjectIdColumn} LIMIT {limitParam}");
+            sql.Append(CultureInfo.InvariantCulture, $" ORDER BY {MvtTileBudget.ThinningOrder(DatabaseSchema.ObjectIdColumn)} LIMIT {limitParam}");
         }
 
         sql.Append(@"

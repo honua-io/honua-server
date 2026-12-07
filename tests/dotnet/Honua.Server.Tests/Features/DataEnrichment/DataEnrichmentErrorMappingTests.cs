@@ -71,6 +71,16 @@ public sealed class DataEnrichmentErrorMappingTests
         statusCode.Should().Be(StatusCodes.Status408RequestTimeout);
     }
 
+    [UnitTest]
+    public async Task MapEnrichmentExecutionFailure_LayerFromConnectedTable_Returns501()
+    {
+        var (statusCode, body) = await ExecuteAsync(
+            new NotSupportedException("Spatial analytics are not supported for layers published from a connected table yet."));
+
+        statusCode.Should().Be(StatusCodes.Status501NotImplemented);
+        body.Should().Contain("connected table");
+    }
+
     private static async Task<(int StatusCode, string Body)> ExecuteAsync(Exception exception)
     {
         var context = CreateHttpContext();

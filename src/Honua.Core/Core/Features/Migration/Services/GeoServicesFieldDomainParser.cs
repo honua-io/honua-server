@@ -123,17 +123,14 @@ public static class GeoServicesFieldDomainParser
             return new GeoServicesFieldDomainParseResult(Domain: null, Truncated: true, DomainName: name);
         }
 
-        var ordered = entries
-            .OrderBy(static value => value.Code.GetRawText(), StringComparer.Ordinal)
-            .ThenBy(static value => value.Name, StringComparer.Ordinal)
-            .ToArray();
-
+        // Source order is the order clients show the choices in; sorting codes as text would
+        // list 1, 10, 11, 2.
         return new GeoServicesFieldDomainParseResult(
             new MetadataV2FieldDomain
             {
                 Name = name,
                 Type = CodedValueDomainType,
-                CodedValues = ordered,
+                CodedValues = [.. entries],
                 MergePolicy = mergePolicy,
                 SplitPolicy = splitPolicy
             },
