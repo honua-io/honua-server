@@ -83,18 +83,40 @@ internal sealed class AnonymousPressureAdmissionMiddleware(RequestDelegate next)
             "solveClosestFacility" or "solveServiceArea" or "solveTravelTimeAreas" or "solveRoute" or "submitJob" or "execute" or
             "mcp.rpc" or "wfs.getfeature" or "wfs.getpropertyvalue" or "wfs.transaction" or
             "wfs.lockfeature" or "wms.getmap" or "wms.getfeatureinfo" or
-            "wcs.getcoverage" or "wps.execute" or "wmts.getfeatureinfo" or
+            "wcs.getcoverage" or "wps.execute" or "wmts.getfeatureinfo" or "wmts.gettile" or
             "items" or "item" or "createReplica" or "extractChanges" or "synchronizeReplica" => true,
+            "tile" => !IsTileJsonDocument(context),
+            "tiles" => IsOgcTileCoordinateRead(context),
             "map" => PathEndsWithSegment(context, "/map"),
             "layers" => IsODataLayerFeatureRead(context),
             "attachments" => !HttpMethods.IsGet(context.Request.Method) && !HttpMethods.IsHead(context.Request.Method),
-            null => IsRecordsItemsRead(context) || IsSensorThingsEntityRequest(context),
+            null => IsRecordsItemsRead(context) || IsSensorThingsEntityRequest(context) || IsVectorTileServerTileRead(context),
             _ => operation.StartsWith("geospatial.v1.", StringComparison.Ordinal),
         };
     }
 
     private static bool PathEndsWithSegment(HttpContext context, string segment)
         => context.Request.Path.Value?.TrimEnd('/').EndsWith(segment, StringComparison.OrdinalIgnoreCase) == true;
+
+    private static bool IsTileJsonDocument(HttpContext context)
+        => context.Request.Path.Value?.EndsWith(".json", StringComparison.OrdinalIgnoreCase) == true;
+
+    // OGC API Tiles serves tilesets, matrix sets and collections under the same prefix; only
+    // .../tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol} computes a tile.
+    private static bool IsOgcTileCoordinateRead(HttpContext context)
+    {
+        var segments = context.Request.Path.Value?.Split('/', StringSplitOptions.RemoveEmptyEntries) ?? [];
+        return segments.Length >= 5
+            && string.Equals(segments[^5], "tiles", StringComparison.OrdinalIgnoreCase)
+            && IsTileIndex(segments[^2])
+            && IsTileIndex(segments[^1]);
+    }
+
+    private static bool IsTileIndex(string segment)
+        => int.TryParse(segment, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out _);
+
+    private static bool IsVectorTileServerTileRead(HttpContext context)
+        => context.Request.Path.Value?.Contains("/VectorTileServer/tile/", StringComparison.OrdinalIgnoreCase) == true;
 
     private static bool IsODataLayerFeatureRead(HttpContext context)
         => context.Request.Path.StartsWithSegments("/odata", StringComparison.OrdinalIgnoreCase) &&

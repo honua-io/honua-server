@@ -54,6 +54,14 @@ public sealed class AnonymousPressureAdmissionTests
     [InlineData("POST", "/api/v1/routing/travel-time-areas")]
     [InlineData("POST", "/ogc/features/collections/test/spatial-join")]
     [InlineData("POST", "/ogc/features/collections/test/buffer-aggregate")]
+    [InlineData("GET", "/rest/services/test/VectorTileServer/tile/8/90/40.pbf")]
+    [InlineData("GET", "/rest/services/test/MapServer/tile/8/90/40")]
+    [InlineData("GET", "/rest/services/test/MapServer/WMTS/tile/1.0.0/test/default/default028mm/8/90/40.png")]
+    [InlineData("GET", "/ogc/services/test/wmts?SERVICE=WMTS&REQUEST=GetTile")]
+    [InlineData("GET", "/ogc/tiles/collections/test/tiles/WebMercatorQuad/8/90/40")]
+    [InlineData("GET", "/ogc/tiles/tiles/WebMercatorQuad/8/90/40")]
+    [InlineData("GET", "/ogc/tiles/tiles/WebMercatorQuad/8/+90/+40")]
+    [InlineData("GET", "/tiles/1/8/40/90.mvt")]
     [Operation(Operations.Infrastructure)]
     public async Task InvokeAsync_AnonymousWorkUnderPressure_ReturnsRetryWithoutReachingDatabase(string method, string path)
     {
@@ -74,6 +82,12 @@ public sealed class AnonymousPressureAdmissionTests
     [InlineData("/ogc/maps/openapi.json")]
     [InlineData("/ogc/maps/collections/test")]
     [InlineData("/ogc/maps/collections/test/map/tiles")]
+    [InlineData("/ogc/tiles/collections/test/tiles/WebMercatorQuad")]
+    [InlineData("/ogc/tiles/tileMatrixSets/WebMercatorQuad")]
+    [InlineData("/ogc/tiles/collections/123")]
+    [InlineData("/tiles/1/tile.json")]
+    [InlineData("/rest/services/test/VectorTileServer")]
+    [InlineData("/ogc/services/test/wmts?SERVICE=WMTS&REQUEST=GetCapabilities")]
     [InlineData("/odata/Layers")]
     [InlineData("/ogc/records/collections")]
     [InlineData("/stac/collections/test")]
@@ -108,12 +122,15 @@ public sealed class AnonymousPressureAdmissionTests
         response.Headers.Contains("Honua-Retryable").Should().BeTrue();
     }
 
-    [IntegrationTest]
+    [IntegrationTheory]
+    [InlineData("/rest/services/test/FeatureServer/0/query")]
+    [InlineData("/rest/services/test/VectorTileServer/tile/8/90/40.pbf")]
+    [InlineData("/ogc/tiles/collections/test/tiles/WebMercatorQuad/8/90/40")]
     [Operation(Operations.Infrastructure)]
-    public async Task InvokeAsync_SignedInWorkUnderPressure_RemainsAvailable()
+    public async Task InvokeAsync_SignedInWorkUnderPressure_RemainsAvailable(string path)
     {
         await using var app = await StartAsync(PressuredGate());
-        using var request = new HttpRequestMessage(HttpMethod.Get, "/rest/services/test/FeatureServer/0/query");
+        using var request = new HttpRequestMessage(HttpMethod.Get, path);
         request.Headers.Add("Test-Authenticated", "yes");
         using var response = await app.GetTestClient().SendAsync(request);
 

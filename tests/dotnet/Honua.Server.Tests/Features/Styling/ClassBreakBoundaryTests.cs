@@ -51,7 +51,9 @@ public class ClassBreakBoundaryTests
     public void GeoServicesToMapLibre_FractionalClassMaximum_DrawsTheBoundaryValueInThatClass()
     {
         using var drawingInfo = JsonDocument.Parse(
-            ClassBreaksDrawingInfo.Replace("\"classMaxValue\": 5,", "\"classMaxValue\": 0.1,", StringComparison.Ordinal));
+            ClassBreaksDrawingInfo
+                .Replace("\"minValue\": 1,", "\"minValue\": 0,", StringComparison.Ordinal)
+                .Replace("\"classMaxValue\": 5,", "\"classMaxValue\": 0.1,", StringComparison.Ordinal));
         string styleJson = GeoServicesToMapLibreConverter.Convert(drawingInfo.RootElement, Polygons);
 
         EvaluateFillColor(styleJson, 0.1).Should().Be(new SKColor(255, 0, 0), "0.1 must not be narrowed past the stop");
@@ -81,14 +83,145 @@ public class ClassBreakBoundaryTests
         Math.BitIncrement(maxima[0]).Should().Be(6d);
     }
 
-    private static SKColor EvaluateFillColor(string styleJson, double value)
+    private const string RangedClassBreaksDrawingInfo = """
+        {
+          "renderer": {
+            "type": "classBreaks",
+            "field": "pop",
+            "minValue": 0,
+            "defaultSymbol": { "type": "esriSFS", "style": "esriSFSSolid", "color": [128, 128, 128, 255] },
+            "classBreakInfos": [
+              { "classMinValue": 0, "classMaxValue": 100, "symbol": { "type": "esriSFS", "style": "esriSFSSolid", "color": [255, 0, 0, 255] } },
+              { "classMinValue": 100, "classMaxValue": 200, "symbol": { "type": "esriSFS", "style": "esriSFSSolid", "color": [0, 0, 255, 255] } },
+              { "classMinValue": 300, "classMaxValue": 400, "symbol": { "type": "esriSFS", "style": "esriSFSSolid", "color": [0, 255, 0, 255] } }
+            ]
+          }
+        }
+        """;
+
+    [UnitTheory]
+    [InlineData(-5d, "grey")]
+    [InlineData(0d, "red")]
+    [InlineData(50d, "red")]
+    [InlineData(100d, "red")]
+    [InlineData(150d, "blue")]
+    [InlineData(250d, "grey")]
+    [InlineData(300d, "grey")]
+    [InlineData(350d, "green")]
+    [InlineData(400d, "green")]
+    [InlineData(450d, "grey")]
+    [InlineData(null, "grey")]
+    public void GeoServicesToMapLibre_ClassBreaks_ValuesOutsideEveryClassDrawTheDefaultSymbol(double? value, string expected)
+    {
+        using var drawingInfo = JsonDocument.Parse(RangedClassBreaksDrawingInfo);
+        string styleJson = GeoServicesToMapLibreConverter.Convert(drawingInfo.RootElement, Polygons);
+
+        EvaluateFillColor(styleJson, value).Should().Be(expected switch
+        {
+            "red" => new SKColor(255, 0, 0),
+            "blue" => new SKColor(0, 0, 255),
+            "green" => new SKColor(0, 255, 0),
+            _ => new SKColor(128, 128, 128)
+        });
+    }
+
+    [UnitTheory]
+    [InlineData(null)]
+    [InlineData(0d)]
+    [InlineData(11d)]
+    public void GeoServicesToMapLibre_ClassBreaksWithoutDefaultSymbol_DrawsNothingForUnclassifiedValues(double? value)
+    {
+        using var drawingInfo = JsonDocument.Parse(ClassBreaksDrawingInfo);
+        string styleJson = GeoServicesToMapLibreConverter.Convert(drawingInfo.RootElement, Polygons);
+
+        EvaluateFillColor(styleJson, value).Alpha.Should().Be(0);
+    }
+
+    [UnitTest]
+    public void GeoServicesToMapLibre_ClassBreaksWithoutDefaultSymbol_DrawsOutlineForClassifiedValues()
+        => EvaluateOutlineLayersFilter(3d).Should().AllSatisfy(result => result.Should().Be(true));
+
+    [UnitTheory]
+    [InlineData(0d)]
+    [InlineData(11d)]
+    [InlineData(null)]
+    public void GeoServicesToMapLibre_ClassBreaksWithoutDefaultSymbol_DrawsNoOutlineForUnclassifiedValues(double? value)
+        => EvaluateOutlineLayersFilter(value).Should().AllSatisfy(result => result.Should().Be(false));
+
+    private static IReadOnlyList<object?> EvaluateOutlineLayersFilter(double? value)
+    {
+        using var drawingInfo = JsonDocument.Parse(ClassBreaksDrawingInfo.Replace(
+            "\"color\": [255, 0, 0, 255] }",
+            "\"color\": [255, 0, 0, 255], \"outline\": { \"type\": \"esriSLS\", \"color\": [0, 0, 0, 255], \"width\": 1 } }",
+            StringComparison.Ordinal));
+        string styleJson = GeoServicesToMapLibreConverter.Convert(drawingInfo.RootElement, Polygons);
+
+        var layers = StyleTranslator.ParseStyleLayers(styleJson);
+        layers.Should().HaveCount(2);
+        return
+        [
+            .. layers.Select(layer => ExpressionEvaluator.Evaluate(
+                layer.Filter!.Value, Properties(value), RenderZoom.NotDerivable("class breaks do not depend on zoom")))
+        ];
+    }
+
+    [UnitTest]
+    public void GeoServicesRoundTrip_ClassBreaks_KeepsTheRendererRange()
+    {
+        using var drawingInfo = JsonDocument.Parse(RangedClassBreaksDrawingInfo);
+        string styleJson = GeoServicesToMapLibreConverter.Convert(drawingInfo.RootElement, Polygons);
+
+        using var roundTrip = JsonDocument.Parse(MapLibreToGeoServicesConverter.Convert(styleJson, Polygons));
+
+        var renderer = roundTrip.RootElement.GetProperty("renderer");
+        renderer.GetProperty("type").GetString().Should().Be("classBreaks");
+        renderer.GetProperty("minValue").GetDouble().Should().Be(0d);
+        renderer.GetProperty("classBreakInfos").EnumerateArray().Last().GetProperty("classMaxValue").GetDouble().Should().Be(400d);
+    }
+
+    [UnitTest]
+    public void MapLibreToGeoServices_ClassBreaksUpperGuardBeforeLaterStop_TrimsUnreachableClasses()
+    {
+        const string styleJson = """
+            {
+              "version": 8,
+              "layers": [
+                {
+                  "id": "pop-fill",
+                  "type": "fill",
+                  "paint": {
+                    "fill-color": [
+                      "case",
+                      ["all", ["has", "pop"], ["==", ["typeof", ["get", "pop"]], "number"], [">=", ["get", "pop"], 0], ["<=", ["get", "pop"], 15]],
+                      ["step", ["get", "pop"], "#ff0000", 10, "#00ff00", 20, "#0000ff"],
+                      "#808080"
+                    ]
+                  }
+                }
+              ]
+            }
+            """;
+
+        using var converted = JsonDocument.Parse(MapLibreToGeoServicesConverter.Convert(styleJson, Polygons));
+        var breaks = converted.RootElement.GetProperty("renderer").GetProperty("classBreakInfos");
+        breaks.GetArrayLength().Should().Be(2);
+        breaks[0].GetProperty("classMaxValue").GetDouble().Should().BeLessThan(10d);
+        breaks[1].GetProperty("classMaxValue").GetDouble().Should().Be(15d);
+    }
+
+    private static SKColor EvaluateFillColor(string styleJson, double? value)
     {
         var fill = StyleTranslator.ParseStyleLayers(styleJson).Single(layer => layer.Type == "fill");
         return ExpressionEvaluator.EvaluateColor(
             fill.Paint!["fill-color"],
-            ImmutableDictionary<string, object?>.Empty.Add("pop", value),
+            Properties(value),
             RenderZoom.NotDerivable("class breaks do not depend on zoom"));
     }
+
+    private static ImmutableDictionary<string, object?> Properties(double? value)
+        => value is null
+            ? ImmutableDictionary<string, object?>.Empty
+            : ImmutableDictionary<string, object?>.Empty.Add("pop", value.Value);
 
     private static double[] ReadClassMaxima(string drawingInfoJson)
     {

@@ -21,6 +21,9 @@ internal static class StyleDefaults
 
     public static string GetTileUrl(int layerId) => $"/tiles/{layerId}/{{z}}/{{x}}/{{y}}.mvt";
 
+    // GeoServices clients draw nothing for a feature no class matches when the renderer has no defaultSymbol.
+    internal const string NoSymbolColor = "rgba(0,0,0,0)";
+
     internal static object[] BuildNumericFieldGuard(string fieldName) =>
     [
         "all",

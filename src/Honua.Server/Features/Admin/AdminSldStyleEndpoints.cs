@@ -176,12 +176,13 @@ internal static class AdminSldStyleEndpoints
 
         await cacheInvalidator.InvalidateStorageLayerAsync(storageLayerId, cancellationToken).ConfigureAwait(false);
 
+        SldConversionDiagnostic[] importDiagnostics = [.. conversion.Diagnostics, .. DrawingInfoWarnings(update)];
         var response = new SldImportResponse
         {
             DetectedVersion = conversion.DetectedVersion.ToString(),
             LayerCount = conversion.Layers.Length,
             MapLibreStyle = update.Style.MapLibreStyle,
-            Diagnostics = conversion.Diagnostics
+            Diagnostics = importDiagnostics
         };
 
         SldStyleLog.ImportSucceeded(
@@ -189,12 +190,20 @@ internal static class AdminSldStyleEndpoints
             storageLayerId,
             conversion.DetectedVersion.ToString(),
             conversion.Layers.Length,
-            conversion.Diagnostics.Length);
+            importDiagnostics.Length);
 
         return Results.Json(
             ApiResponse<SldImportResponse>.CreateSuccess(response),
             SldStyleJsonContext.Default.ApiResponseSldImportResponse);
     }
+
+    private static IEnumerable<SldConversionDiagnostic> DrawingInfoWarnings(LayerStyleUpdateResult update)
+        => (update.UnsupportedSymbolizers ?? []).Select(downgrade => new SldConversionDiagnostic
+        {
+            Severity = SldDiagnosticSeverity.Warning,
+            Construct = downgrade.Code,
+            Message = downgrade.Guidance
+        });
 
     private static async Task<IResult> HandleExportSld(
         int storageLayerId,
