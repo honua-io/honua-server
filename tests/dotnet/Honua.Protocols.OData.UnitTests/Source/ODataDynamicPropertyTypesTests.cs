@@ -120,6 +120,25 @@ public sealed class ODataDynamicPropertyTypesTests
     }
 
     [Fact]
+    public void FeaturePayloadParser_TryParse_IgnoresPropertyLevelODataAnnotations()
+    {
+        var raw = new Dictionary<string, object?>
+        {
+            ["@odata.context"] = "https://example.test/odata/$metadata#Features/$entity",
+            ["id@odata.type"] = "#Int64",
+            ["id"] = 42L,
+            ["opened@odata.type"] = "#Date",
+            ["opened"] = "2026-01-31",
+            ["name"] = "Main St"
+        };
+
+        var ok = Honua.Protocols.OData.Services.ODataFeaturePayloadParser.TryParse(raw, out var parsed, out var error);
+
+        ok.Should().BeTrue(error);
+        parsed.Attributes.Keys.Should().BeEquivalentTo(["id", "opened", "name"]);
+    }
+
+    [Fact]
     public void IsAnnotationOf_SelectedPropertyAnnotation_ReturnsTrue()
     {
         ODataDynamicPropertyTypes.IsAnnotationOf(
