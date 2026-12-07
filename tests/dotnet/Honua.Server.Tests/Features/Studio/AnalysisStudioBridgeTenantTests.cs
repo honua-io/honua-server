@@ -4,6 +4,7 @@
 using System.Text.Json;
 using FluentAssertions;
 using Honua.Ai.AnalysisContent;
+using Honua.Core.Configuration;
 using Honua.Core.Features.AnalysisContent;
 using Honua.Core.Features.AnalysisContent.Domain;
 using Honua.Core.Features.Forms.Packages;
@@ -14,6 +15,8 @@ using Honua.Core.Features.Studio.Domain;
 using Honua.Core.Features.Studio.Services;
 using Honua.Core.Features.Studio.Services.Bridging;
 using Honua.TestKit.Attributes;
+using Microsoft.Extensions.Options;
+using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Studio;
 
@@ -64,14 +67,9 @@ public sealed class AnalysisStudioBridgeTenantTests
         var lifecycle = CreateBridgedLifecycle();
         var formDoc = new FormPackageDocument
         {
-            SchemaVersion = "1.0",
+            SchemaVersion = "honua.form-package.v1",
             FormId = "placeholder",
             Title = "Hydrant Inspection",
-            Target = new FormPackageTarget { ServiceId = "svc", LayerId = 0 },
-            Fields =
-            [
-                new FormPackageField { Id = "notes", FieldName = "notes", Label = "Notes", Type = "text" },
-            ],
         };
         var envelope = new StudioPackageEnvelope
         {
@@ -86,17 +84,44 @@ public sealed class AnalysisStudioBridgeTenantTests
 
     private static StudioPackageLifecycleService CreateBridgedLifecycle()
     {
+        var formValidator = new FormPackageValidator(
+            Substitute.For<IFormTargetMetadataResolver>(),
+            Options.Create(new LimitsOptions()));
         var bridges = new IStudioFamilyPersistenceBridge[]
         {
             new AnalysisStudioPackageBridge(new InMemoryAnalysisContentStore(TimeProvider.System), TimeProvider.System),
-            new FormStudioPackageBridge(new InMemoryFormPackageStore(), new FormPackageValidator()),
+            new FormStudioPackageBridge(CreateInMemoryFormStore(), formValidator),
         };
         var bridgedStore = new BridgedStudioPackageStore(new InMemoryStudioPackageStore(), bridges);
+        var registry = new StudioPackageFamilyRegistry(bridgedStore, new StudioFamilyPersistenceBridgeCatalog(bridges));
         return new StudioPackageLifecycleService(
             bridgedStore,
-            new StudioPackageValidator(),
-            new StudioPackageFamilyRegistry(bridgedStore, new StudioFamilyPersistenceBridgeCatalog(bridges)),
+            registry,
+            new StudioPackageValidator(registry, TimeProvider.System),
             TimeProvider.System);
+    }
+
+    private static IFormPackageStore CreateInMemoryFormStore()
+    {
+        var versions = new List<FormPackageVersion>();
+        var store = Substitute.For<IFormPackageStore>();
+        store.SaveDraftAsync(Arg.Any<FormPackageDocument>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                var doc = call.ArgAt<FormPackageDocument>(0);
+                var formId = doc.FormId!;
+                var nextVersion = versions.Count(v => v.FormId == formId) + 1;
+                var saved = new FormPackageVersion { FormId = formId, Version = nextVersion, Status = FormPackageStatus.Draft, Package = doc };
+                versions.Add(saved);
+                return Task.FromResult(saved);
+            });
+        store.ListVersionsAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(call => Task.FromResult(versions.Where(v => v.FormId == call.ArgAt<string>(0)).ToArray()));
+        store.GetCurrentVersionAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(call => Task.FromResult(versions.LastOrDefault(v => v.FormId == call.ArgAt<string>(0) && v.Status == call.ArgAt<string>(1))));
+        store.GetVersionAsync(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns(call => Task.FromResult(versions.LastOrDefault(v => v.FormId == call.ArgAt<string>(0) && v.Version == call.ArgAt<int>(1))));
+        return store;
     }
 
     private static async Task AssertStaleDraftRejectedAsync(

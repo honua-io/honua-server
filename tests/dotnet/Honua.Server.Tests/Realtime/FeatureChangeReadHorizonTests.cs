@@ -270,7 +270,13 @@ public sealed class FeatureChangeReadHorizonTests(FeatureChangeDatabaseFixture d
         var replicaReader = new ReplicaReadService(tracker);
         var staleRead = await replicaReader.ReadPageAsync(new ReplicaReadPage
         {
-            Source = new ReplicaReadSource(layerId, new FeatureQuery(), NSubstitute.Substitute.For<IFeaturePageReader>(), NSubstitute.Substitute.For<IFeatureObjectIdReader>()),
+            Source = new ReplicaReadSource
+            {
+                LayerId = layerId,
+                Query = new FeatureQuery(),
+                ObjectIds = NSubstitute.Substitute.For<IFeatureReader>(),
+                Pages = NSubstitute.Substitute.For<IPagedFeatureReader>(),
+            },
             Checkpoint = seeded.LowCursor - 1,
             PageSize = 10,
         }, CancellationToken.None);

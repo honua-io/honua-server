@@ -4,12 +4,15 @@
 using Honua.ControlPlane;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
+using Honua.Core.Features.Observability.Abstractions;
 using Honua.Core.Features.Observability.Domain;
 using Honua.Infrastructure.Monitoring;
 using Honua.ServiceDefaults;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using NSubstitute;
 
@@ -101,13 +104,14 @@ public sealed partial class OpsFindingsServiceTests
         var healthCheckService = Substitute.For<HealthCheckService>();
         healthCheckService.CheckHealthAsync(Arg.Any<Func<HealthCheckRegistration, bool>?>(), Arg.Any<CancellationToken>())
             .Returns(new HealthReport(new Dictionary<string, HealthReportEntry>(), HealthStatus.Healthy, TimeSpan.FromMilliseconds(5)));
+        using var metricsHost = CreateMetricsCollectorHost();
 
         var snapshotService = new OpsHealthSnapshotService(
             healthCheckService,
             new FakeDeployPreflightProbe(BuildDeploySnapshot()),
             new StaticOptionsMonitor<ControlPlaneOptions>(new()),
             new FakeAlertDispatchHealth(),
-            new ProductionMetricsCollector(),
+            metricsHost.Collector,
             Options.Create(new OpsHealthRollupOptions()),
             TimeProvider.System,
             jobStore: jobStore);
@@ -117,5 +121,34 @@ public sealed partial class OpsFindingsServiceTests
         Assert.Equal(1, snapshot.Geoprocessing.FailedLast24h);
         Assert.Equal(1, snapshot.Geoprocessing.FailedByKindLast24h[nameof(ExecutionJobKind.FileImport)]);
         Assert.Equal("Degraded", snapshot.OverallStatus);
+    }
+
+    private static MetricsCollectorHost CreateMetricsCollectorHost()
+    {
+        var tracker = Substitute.For<IActiveDbConnectionTracker>();
+        var pool = new ConnectionPoolMetrics(tracker);
+        var cache = Substitute.For<ICacheMetricsSnapshotProvider>();
+        cache.GetCacheMetricsSnapshot().Returns(new CacheMetricsSnapshot());
+        var requests = Substitute.For<IHttpRequestMetricsSnapshotProvider>();
+        requests.GetHttpRequestMetricsSnapshot().Returns(new HttpRequestMetricsSnapshot());
+        var services = new ServiceCollection().AddOptions<OpsFindingsOptions>().Services.BuildServiceProvider();
+        var collector = new ProductionMetricsCollector(pool, tracker, cache, requests,
+            NullLogger<ProductionMetricsCollector>.Instance, services);
+        return new MetricsCollectorHost(pool, services, collector);
+    }
+
+    private sealed class MetricsCollectorHost(
+        ConnectionPoolMetrics pool,
+        ServiceProvider services,
+        ProductionMetricsCollector collector) : IDisposable
+    {
+        public ProductionMetricsCollector Collector => collector;
+
+        public void Dispose()
+        {
+            collector.Dispose();
+            pool.Dispose();
+            services.Dispose();
+        }
     }
 }
