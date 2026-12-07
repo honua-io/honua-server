@@ -104,7 +104,7 @@ public sealed class AotSuppressionAuditTests
         var dockerfile = File.ReadAllText(RepositoryPaths.Resolve("docker", "Dockerfile.aot"));
         var publishRun = dockerfile[dockerfile.IndexOf("ARG AOT_PUBLISH_MAX_ATTEMPTS", StringComparison.Ordinal)..];
         var profileArgumentList = Regex.Match(publishRun, @"set -- (""-p:HonuaStoreProfile=[^\n]*?) &&").Groups[1].Value;
-        var postgisOnlyArgument = Regex.Match(publishRun, @"= postgis \]; then set -- ""\$@"" (""-p:[^""]+"")").Groups[1].Value;
+        var postgisOnlyArgument = Regex.Match(publishRun, @"= postgis \](?: && \[ ""\$\{HONUA_INCLUDE_SQLSERVER:-false\}"" = false \])?; then set -- ""\$@"" (""-p:[^""]+"")").Groups[1].Value;
         var quotedPropertyWithDefault = @"""-p:(?<name>\w+)=(?:\$\{\w+:-(?<value>[^}]+)\}|(?<value>[^""$]+))""";
 
         return Regex.Matches($"{profileArgumentList} {postgisOnlyArgument}", quotedPropertyWithDefault)

@@ -56,6 +56,21 @@ public sealed class ManagedWriteStorageTests
     }
 
     [UnitTest]
+    [Operation(Operations.Create)]
+    public void SourceTableOf_ManagedSentinelConnectionWithoutSourceBackedOption_ReturnsNull()
+    {
+        var node = JsonNode.Parse(Graph)!;
+        node["storageBindings"]![0]!["connectionId"] = "managed";
+        node["storageBindings"]![0]!["options"] = new JsonObject();
+        var snapshot = new MetadataV2GraphSnapshot(
+            JsonSerializer.Deserialize(node.ToJsonString(), MetadataV2JsonContext.Default.MetadataV2Graph)!,
+            "etag",
+            DateTimeOffset.UnixEpoch);
+
+        ManagedWriteStorage.SourceTableOf(snapshot, Publication(snapshot, "p-src")).Should().BeNull();
+    }
+
+    [UnitTest]
     [Operation(Operations.Metadata)]
     public void WithoutUnservableEdits_SourceBackedPublication_KeepsOnlyReadCapabilities()
     {

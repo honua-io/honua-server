@@ -38,7 +38,9 @@ public static class ManagedWriteStorage
         try
         {
             var mapping = FeatureStorageMapping.FromMetadata(resource, binding);
-            return string.IsNullOrWhiteSpace(binding.ConnectionId) && mapping.SupportsManagedWrites
+            var isManagedConnection = string.IsNullOrWhiteSpace(binding.ConnectionId)
+                || string.Equals(binding.ConnectionId, "managed", StringComparison.OrdinalIgnoreCase);
+            return isManagedConnection && mapping.SupportsManagedWrites
                 ? null
                 : mapping.QualifiedName;
         }

@@ -3,22 +3,27 @@ name: RDS SQL Server ARM64 qualification
 on:
   workflow_dispatch:
   pull_request:
-    types: [labeled, synchronize, reopened]
+    types: [labeled, synchronize, reopened, ready_for_review, converted_to_draft]
 
 permissions:
   contents: read
   packages: read
 
+concurrency:
+  group: rds-sqlserver-qualification-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   qualify:
     if: >-
       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/trunk') ||
-      (github.event.pull_request.head.repo.full_name == github.repository &&
+      (github.event_name == 'pull_request' &&
+       !github.event.pull_request.draft &&
+       github.event.pull_request.head.repo.full_name == github.repository &&
        contains(github.event.pull_request.labels.*.name, 'qualify/rds-sqlserver'))
     environment: rds-sqlserver-qualification
     runs-on: [self-hosted, linux, ARM64, honua-private-rds-sqlserver]
     timeout-minutes: 100
-    concurrency: rds-sqlserver-qualification
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
