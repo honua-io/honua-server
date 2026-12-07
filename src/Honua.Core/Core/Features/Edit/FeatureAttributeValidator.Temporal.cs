@@ -95,9 +95,9 @@ public static partial class FeatureAttributeValidator
             case DateOnly dateOnly:
                 return FormatCanonicalDate(dateOnly);
             case DateTime dateTime:
-                return FormatCanonicalDate(DateOnly.FromDateTime(dateTime));
+                return FormatCanonicalDate(DateOnly.FromDateTime(ToUtcOffset(dateTime).UtcDateTime));
             case DateTimeOffset offset:
-                return FormatCanonicalDate(DateOnly.FromDateTime(offset.DateTime));
+                return FormatCanonicalDate(DateOnly.FromDateTime(offset.UtcDateTime));
             case string stringValue:
                 if (DateOnly.TryParse(stringValue, CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsedDate))
                 {
