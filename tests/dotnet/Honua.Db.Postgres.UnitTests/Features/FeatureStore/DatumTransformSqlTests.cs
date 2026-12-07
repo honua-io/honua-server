@@ -285,6 +285,36 @@ public sealed class DatumTransformSqlTests
     }
 
     [UnitTheory]
+    [InlineData(3035, AxisOrder.NorthEast)]
+    [InlineData(2193, AxisOrder.NorthEast)]
+    [InlineData(2180, AxisOrder.NorthEast)]
+    [InlineData(3006, AxisOrder.NorthEast)]
+    [InlineData(31466, AxisOrder.NorthEast)]
+    [InlineData(25832, AxisOrder.EastNorth)]
+    [InlineData(3857, AxisOrder.EastNorth)]
+    public void PostgresCrsRegistry_DetermineAxisOrder_FallsBackToOfficialEpsgOrderWhenWkt1OmitsAxes(
+        int epsgCode, AxisOrder expected)
+    {
+        const string wkt1WithoutAxes =
+            """PROJCS["Projected without AXIS",GEOGCS["ETRS89",DATUM["ETRS89",SPHEROID["GRS 1980",6378137,298.257222101]],PRIMEM["Greenwich",0],UNIT["degree",0.0174532925199433]],PROJECTION["Lambert_Azimuthal_Equal_Area"],UNIT["metre",1]]""";
+
+        PostgresCrsRegistry.DetermineAxisOrder(wkt1WithoutAxes, isGeographic: false, epsgCode)
+            .Should().Be(expected);
+    }
+
+    [UnitTest]
+    public void PostgresCrsRegistry_DetermineAxisOrder_PrefersExplicitWktAxesOverEpsgDefault()
+    {
+        const string explicitEastNorthWkt =
+            """PROJCS["Override",GEOGCS["ETRS89",DATUM["ETRS89",SPHEROID["GRS 1980",6378137,298.257222101]],PRIMEM["Greenwich",0],UNIT["degree",0.0174532925199433]],PROJECTION["Lambert_Azimuthal_Equal_Area"],UNIT["metre",1],AXIS["X",EAST],AXIS["Y",NORTH]]""";
+
+        PostgresCrsRegistry.DetermineAxisOrder(explicitEastNorthWkt, isGeographic: false, epsgCode: 3035)
+            .Should().Be(AxisOrder.EastNorth);
+        PostgresCrsRegistry.DetermineAxisOrder(wkt: null, isGeographic: false, epsgCode: null)
+            .Should().Be(AxisOrder.EastNorth);
+    }
+
+    [UnitTheory]
     [InlineData("urn:ogc:def:crs:EPSG:6.9:25831", "http://www.opengis.net/def/crs/EPSG/0/25831")]
     [InlineData("urn:x-ogc:def:crs:EPSG::4326", "http://www.opengis.net/def/crs/EPSG/0/4326")]
     [InlineData("urn:ogc:def:crs:OGC:1.3:CRS84", "http://www.opengis.net/def/crs/OGC/1.3/CRS84")]

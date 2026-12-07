@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.ControlPlane;
+using Honua.Core.Features.Alerts.Abstractions;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.Infrastructure.Coordination;
 using Honua.Core.Features.Migration.Watermark;
@@ -90,7 +91,7 @@ internal static class OrchestrationServiceCollectionExtensions
         // drives it. The IScheduledTickHandler is registered in BOTH trigger modes so EventBridge
         // Scheduler can drive the tick under TriggerMode=Event; the in-process timer is hosted only
         // under TriggerMode=Poll (default, on-prem), keeping that path byte-for-byte unchanged.
-        services.TryAddSingleton<WorkflowSchedulerBackgroundService>();
+        services.TryAddSingleton(CreateScheduler);
         services.AddSingleton<IScheduledTickHandler, WorkflowSchedulerScheduledTickHandler>();
         if (ControlPlaneTriggerModeResolver.ShouldHostInProcessTimers(configuration))
         {
@@ -108,4 +109,14 @@ internal static class OrchestrationServiceCollectionExtensions
 
         return services;
     }
+
+    private static WorkflowSchedulerBackgroundService CreateScheduler(IServiceProvider services)
+        => new(
+            services.GetRequiredService<IWorkflowDefinitionStore>(),
+            services.GetRequiredService<WorkflowOrchestrationEngine>(),
+            services.GetRequiredService<TimeProvider>(),
+            services.GetRequiredService<ILogger<WorkflowSchedulerBackgroundService>>())
+        {
+            Notices = services.GetService<IOpsNoticeSink>()
+        };
 }

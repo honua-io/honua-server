@@ -336,7 +336,7 @@ public sealed class GPServerEndpointTests : IClassFixture<PostgresFixture>, ICla
         var parameters = root.GetProperty("parameters").EnumerateArray().ToArray();
         parameters.Should().Contain(parameter =>
             parameter.GetProperty("name").GetString() == "distance" &&
-            parameter.GetProperty("description").GetString()!.StartsWith("Buffer distance in the requested linear unit", StringComparison.Ordinal) &&
+            parameter.GetProperty("description").GetString()!.StartsWith("Buffer distance in the requested unit", StringComparison.Ordinal) &&
             parameter.GetProperty("direction").GetString() == "esriGPParameterDirectionInput" &&
             parameter.GetProperty("dataType").GetString() == "GPDouble");
         parameters.Should().Contain(parameter =>

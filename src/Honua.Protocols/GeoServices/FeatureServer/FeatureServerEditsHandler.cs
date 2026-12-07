@@ -2046,7 +2046,7 @@ internal sealed partial class FeatureServerEditsHandler(
 
         // Shared FeatureEditGate row checks: z on a z-enabled layer when the edit sends geometry, vertex
         // dimensions, and the effective merged attribute row (existing values + this edit) against the
-        // resource's restrictive contingent-value groups.
+        // resource's restrictive contingent-value groups and its subtype field domains.
         var edited = Feature.Create(objectId, geometry, attributes.ToImmutable());
         var rowBatch = editEvent == AttributeRuleEditEvent.Insert
             ? FeatureEditBatch.Create(creates: [edited])
@@ -2057,6 +2057,7 @@ internal sealed partial class FeatureServerEditsHandler(
         var rowRejections = dimensionRejections
             .Concat(FeatureEditGate.ValidateVertexDimensions(rowBatch))
             .Concat(FeatureEditGate.ValidateContingentValues(resource, rowBatch))
+            .Concat(FeatureEditGate.ValidateSubtypeDomains(resource, rowBatch))
             .ToList();
         if (rowRejections.Count > 0)
         {

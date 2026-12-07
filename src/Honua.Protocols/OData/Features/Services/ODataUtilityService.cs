@@ -139,7 +139,7 @@ internal static class ODataUtilityService
         string? orderby,
         bool? count,
         string? expand = null,
-        bool useSkipToken = false,
+        ODataPageCursor cursor = default,
         string? compute = null,
         string? format = null,
         bool trackChanges = false,
@@ -147,22 +147,10 @@ internal static class ODataUtilityService
         string? search = null)
     {
         var baseUrl = BaseUrlResolver.GetBaseUrl(request);
-        var queryParams = new List<string>();
-
-        if (useSkipToken)
+        var queryParams = new List<string>
         {
-            var opaqueToken = ODataSkipTokenService.Encode(
-                nextSkip,
-                filter,
-                orderby,
-                ODataRequestValidation.ResolveSkipTokenDiscriminator(request.HttpContext),
-                request.Query["bbox"].ToString());
-            queryParams.Add($"$skiptoken={Uri.EscapeDataString(opaqueToken)}");
-        }
-        else
-        {
-            queryParams.Add($"$skip={nextSkip}");
-        }
+            BuildContinuationParameter(request, nextSkip, (cursor, filter, orderby))
+        };
 
         if (top.HasValue)
         {
@@ -190,7 +178,9 @@ internal static class ODataUtilityService
             queryParams.Add($"$orderby={Uri.EscapeDataString(orderby)}");
         }
 
-        if (count == true)
+        // A keyset continuation reads only the rows after its cursor, so it cannot report the
+        // collection total; the first page carries @odata.count.
+        if (count == true && !cursor.AfterObjectId.HasValue)
         {
             queryParams.Add("$count=true");
         }
@@ -225,6 +215,36 @@ internal static class ODataUtilityService
         }
 
         return $"{baseUrl}{request.Path}?{string.Join("&", queryParams)}";
+    }
+
+    private static string BuildContinuationParameter(
+        HttpRequest request,
+        int nextSkip,
+        (ODataPageCursor Cursor, string? Filter, string? OrderBy) continuation)
+    {
+        if (continuation.Cursor.AfterObjectId is { } afterObjectId)
+        {
+            var keysetToken = ODataSkipTokenService.EncodeKeyset(
+                afterObjectId,
+                new ODataSkipTokenScope(
+                    continuation.Filter,
+                    ODataRequestValidation.ResolveSkipTokenDiscriminator(request.HttpContext),
+                    request.Query["bbox"].ToString()));
+            return $"$skiptoken={Uri.EscapeDataString(keysetToken)}";
+        }
+
+        if (continuation.Cursor.UseSkipToken)
+        {
+            var opaqueToken = ODataSkipTokenService.Encode(
+                nextSkip,
+                continuation.Filter,
+                continuation.OrderBy,
+                ODataRequestValidation.ResolveSkipTokenDiscriminator(request.HttpContext),
+                request.Query["bbox"].ToString());
+            return $"$skiptoken={Uri.EscapeDataString(opaqueToken)}";
+        }
+
+        return $"$skip={nextSkip}";
     }
 
     public static string GenerateDeltaLink(
@@ -370,6 +390,12 @@ internal static class ODataUtilityService
         return _allowedFormats;
     }
 
+    // A caller error surfaced while the query runs: a rejected argument or a filter value the
+    // database cannot evaluate (division by zero, overflow, bad conversion).
+    public static bool IsInvalidQueryException(Exception exception) =>
+        exception is ArgumentException or Honua.Core.Exceptions.ValidationException
+        || ExceptionMapper.IsDataException(exception);
+
     public static bool IsParquetFormat(string? format)
         => !string.IsNullOrWhiteSpace(format) && _parquetFormats.Contains(format.Trim());
 
@@ -494,6 +520,7 @@ internal static class ODataUtilityService
         public ODataSpatialGeometry? Geometry { get; init; }
         public IReadOnlyDictionary<string, object?>? Attributes { get; init; }
         public IReadOnlySet<string>? HiddenFields { get; init; }
+        public ODataDynamicPropertyTypes PropertyTypes { get; init; } = ODataDynamicPropertyTypes.None;
     }
 
     public static Dictionary<string, object?> BuildFeaturePayload(
@@ -524,7 +551,7 @@ internal static class ODataUtilityService
             return payload;
         }
 
-        CopyNormalizedFeatureAttributes(payload, request.Feature.Attributes, request.HiddenFields);
+        CopyTypedFeatureAttributes(payload, request);
         return payload;
     }
 
@@ -542,17 +569,22 @@ internal static class ODataUtilityService
         }
     }
 
-    private static void CopyNormalizedFeatureAttributes(
-        Dictionary<string, object?> payload,
-        IReadOnlyDictionary<string, object?> attributes,
-        IReadOnlySet<string>? hiddenFields)
+    private static void CopyTypedFeatureAttributes(Dictionary<string, object?> payload, ODataFeaturePayloadRequest request)
     {
-        foreach (var (key, value) in attributes)
+        foreach (var (key, value) in request.Feature.Attributes)
         {
-            if (!IsReservedFeatureProperty(key) && (hiddenFields is null || !hiddenFields.Contains(key)))
+            if (IsReservedFeatureProperty(key) || request.HiddenFields?.Contains(key) == true)
             {
-                payload[key] = ODataAttributeSerializer.NormalizeODataValue(value);
+                continue;
             }
+
+            var typed = request.PropertyTypes.Convert(key, value);
+            if (typed.TypeName is not null)
+            {
+                payload[ODataDynamicPropertyTypes.AnnotationName(key)] = typed.TypeName;
+            }
+
+            payload[key] = typed.Value;
         }
     }
 

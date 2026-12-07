@@ -100,6 +100,56 @@ public sealed class FeatureServerEditGateParityTests
     }
 
     [UnitTest]
+    public async Task ProcessEditOperations_Add_RejectsAValueOutsideTheRowsSubtypeDomain()
+    {
+        var resource = GovernedResource() with { Subtypes = RedSmallOnlySubtypes() };
+        var handler = CreateHandler(Substitute.For<IFeatureReader>(), Substitute.For<IFilterExpressionService>());
+
+        var context = await handler.ProcessEditOperationsAsync(
+            new ApplyEditsRequest
+            {
+                Adds =
+                [
+                    new GeoServicesFeature
+                    {
+                        Attributes = new Dictionary<string, object?> { ["name"] = "large", ["color"] = "red", ["size"] = "L" }
+                    }
+                ]
+            },
+            new FeatureServerEditsHandler.EditTarget { Resource = resource, StorageLayerId = 7 },
+            CancellationToken.None);
+
+        context.HasValidationErrors.Should().BeTrue();
+        context.CreateFeatures.Should().BeEmpty();
+        context.AddResults![0]!.Error!.Description.Should().Contain("Subtype 'Red'");
+    }
+
+    private static MetadataV2Subtypes RedSmallOnlySubtypes()
+        => new()
+        {
+            SubtypeField = "color",
+            Subtypes =
+            [
+                new MetadataV2Subtype
+                {
+                    Code = JsonElement.Parse("\"red\""),
+                    Name = "Red",
+                    FieldOverrides = new Dictionary<string, MetadataV2SubtypeFieldOverride>(StringComparer.OrdinalIgnoreCase)
+                    {
+                        ["size"] = new()
+                        {
+                            Domain = new MetadataV2FieldDomain
+                            {
+                                Type = "codedValue",
+                                CodedValues = [new MetadataV2CodedValue { Code = JsonElement.Parse("\"S\""), Name = "Small" }]
+                            }
+                        }
+                    }
+                }
+            ]
+        };
+
+    [UnitTest]
     public async Task ProcessEditOperations_Delete_RejectsDeleteConstraintRuleThroughFeatureEditGate()
     {
         var resource = GovernedResource(attributeRules:

@@ -26,7 +26,7 @@ Honua serves every published layer through multiple protocols at once — the sa
 | Portal token issuance | `/sharing/rest/generateToken` | Desktop GIS clients, GIS client SDKs | GeoServices REST clients authenticate with username/password tokens |
 | OGC API Features | `/ogc/features` | QGIS, GDAL, any OGC client | Standards-based feature access and CRUD with CQL2 filtering |
 | OGC API Maps | `/ogc/maps` | OGC map clients | Standards-based server-rendered map images |
-| OGC API Tiles | `/ogc/tiles` | QGIS, MapLibre | Standards-based vector/raster tile access with tile matrix sets |
+| OGC API Tiles | `/ogc/tiles` | MapLibre, OGC tile clients; QGIS as an XYZ layer from `/ogc/tiles/collections/{collectionId}/tiles/WebMercatorQuad/{z}/{y}/{x}?f=mvt` (vector) or `?f=png` (raster) | Standards-based vector/raster tile access with tile matrix sets; QGIS does not read the OGC Tiles landing document, so add the per-collection template |
 | OGC API Coverages | `/ogc/coverages` | Science/raster tooling | REST/JSON raster coverage discovery and GeoTIFF export |
 | OGC API Processes | `/ogc/processes` | OGC processing clients | Standards-based async geoprocessing |
 | OGC API Records | `/ogc/records` | Catalog/metadata search clients | Standards-based catalog discovery and record search |
