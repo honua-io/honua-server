@@ -617,9 +617,9 @@ public sealed partial class PostgresRasterStoreGridTileIntegrationTests(Postgres
                 }, RasterFormat.TIFF) ?? throw new InvalidOperationException("Expected a typed mosaic.");
             command.CommandText = $"""
                 WITH source AS MATERIALIZED (
-                    SELECT raster AS rast, id, created_at,
-                        COALESCE(acquisition_date, created_at) AS effective_acquisition
-                    FROM raster_data ORDER BY id
+                    SELECT {RasterBlockStorage.AssembleRasterSql("rd")} AS rast, rd.id, rd.created_at,
+                        COALESCE(rd.acquisition_date, rd.created_at) AS effective_acquisition
+                    FROM raster_data rd ORDER BY rd.id
                 ), canonical_raw AS (
                     SELECT {RasterMosaicSql.CreateMosaicAggregateExpression(strategy)} AS rast FROM source
                 ), canonical AS (

@@ -163,17 +163,12 @@ public sealed class PostgresRasterStoreOverviewIntegrationTests(PostgresFixture 
 
     private async Task<long> SeedSourceRasterAsync(string schemaName)
     {
-        await fixture.ExecuteAsync("""
+        await fixture.ExecuteAsync($"""
             CREATE TABLE IF NOT EXISTS layers (
                 layer_id INTEGER PRIMARY KEY,
                 layer_name TEXT NOT NULL
             );
-            CREATE TABLE IF NOT EXISTS raster_data (
-                id BIGSERIAL PRIMARY KEY,
-                layer_id INTEGER NOT NULL REFERENCES layers(layer_id) ON DELETE CASCADE,
-                name VARCHAR(255) NOT NULL,
-                raster raster NOT NULL
-            );
+            {RasterBlockStorage.RasterDataTableDdl}
             INSERT INTO layers (layer_id, layer_name) VALUES (1, 'overview-lod')
             ON CONFLICT (layer_id) DO NOTHING;
             """, schemaName);

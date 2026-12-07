@@ -345,7 +345,7 @@ public sealed class PostgresRasterBlockStorageTests(PostgresFixture fixture)
 
     private async Task<byte[]> RenderFromWholeRasterAsync(string schemaName, long rasterId, TileAddress tile)
     {
-        var sampled = RasterCorrectedNearestSql.Sample("rd.raster", "tile_ref.rast");
+        var sampled = RasterCorrectedNearestSql.Sample(RasterBlockStorage.AssembleRasterSql("rd"), "tile_ref.rast");
         await using var connection = await fixture.GetConnectionAsync(schemaName);
         await using var command = connection.CreateCommand();
         command.CommandText = $"""
