@@ -21,6 +21,8 @@ internal sealed partial class StreamingFileImportService
         // Source rows skipped before the screen sees a feature (unparseable WKT records, unreadable features)
         // still occupy rows of the file.
         public Func<int>? SkippedRows { get; init; }
+
+        public CoordinateScan? UndeclaredScan { get; init; }
     }
 
     private readonly record struct RowRejection(GateIssue Issue, string? Field);
@@ -82,9 +84,12 @@ internal sealed partial class StreamingFileImportService
                 return [(feature, row)];
             }
 
-            foreach (var name in feature.Attributes?.GetNames() ?? [])
+            if (CoordinateRejection(feature) is null)
             {
-                inference.Sample(name, feature.Attributes![name], row);
+                foreach (var name in feature.Attributes?.GetNames() ?? [])
+                {
+                    inference.Sample(name, feature.Attributes![name], row);
+                }
             }
 
             _held.Add((feature, row));
@@ -119,6 +124,13 @@ internal sealed partial class StreamingFileImportService
 
             if (!source.Limits.ContinueOnError)
             {
+                if (rejection.Issue.Category == ImportRowCategories.CoordinateOutOfRange
+                    && source.UndeclaredScan is { } scan
+                    && DecideUndeclaredCrs(scan) is { Srid: null, RefusalMessage: { } refusal })
+                {
+                    throw new ImportSridValidationException(SourceSridRequiredIssues(refusal));
+                }
+
                 throw new InvalidDataException(string.Create(CultureInfo.InvariantCulture, $"Row {row}: {rejection.Issue.Reason}"));
             }
 

@@ -13,6 +13,10 @@ internal static class StyleDefaults
     public const double DefaultOutlineWidth = 1d;
     public const double DefaultPointSize = 6d;
 
+    public const double DefaultLineWidthPoints = DefaultLineWidth * StyleUnitConversions.PointsPerPixel;
+    public const double DefaultOutlineWidthPoints = DefaultOutlineWidth * StyleUnitConversions.PointsPerPixel;
+    public const double DefaultPointSizePoints = DefaultPointSize;
+
     public const string SourceLayerName = "layer";
 
     public static string GetSourceId(int layerId) => $"layer-{layerId}";
@@ -106,33 +110,33 @@ internal static class StyleDefaults
         // #2D69A5 = RGB(45, 105, 165)
         return geometryType switch
         {
-            // MapLibre: circle-color=#2D69A5, radius=4 (→ size 8), stroke=#FFFFFF, opacity=0.85
+            // MapLibre: circle-color=#2D69A5, radius=4px (8px = 6pt), stroke=#FFFFFF, stroke-width=1px (0.75pt), opacity=0.85
             MetadataV2GeometryType.Point or MetadataV2GeometryType.MultiPoint =>
                 GeoServicesStyleBuilder.BuildSymbol(geometryType,
                     new StyleColor(45, 105, 165, 217),
                     new StyleColor(255, 255, 255, 255),
-                    1d, 8d),
+                    DefaultOutlineWidthPoints, DefaultPointSizePoints),
 
-            // MapLibre: line-color=#2D69A5, width=2, opacity=0.9
+            // MapLibre: line-color=#2D69A5, width=2px (1.5pt), opacity=0.9
             MetadataV2GeometryType.LineString or MetadataV2GeometryType.MultiLineString =>
                 GeoServicesStyleBuilder.BuildSymbol(geometryType,
                     new StyleColor(45, 105, 165, 230),
-                    null, 2d, null),
+                    null, DefaultLineWidthPoints, null),
 
-            // MapLibre: fill=#2D69A5/0.4, outline=#1A4D80/0.8, width=0.75
+            // MapLibre: fill=#2D69A5/0.4, outline=#1A4D80/0.8, width=0.75px (0.5625pt)
             MetadataV2GeometryType.Polygon or MetadataV2GeometryType.MultiPolygon or
                 MetadataV2GeometryType.GeometryCollection or MetadataV2GeometryType.Mixed =>
                 GeoServicesStyleBuilder.BuildSymbol(geometryType,
                     new StyleColor(45, 105, 165, 102),
                     new StyleColor(26, 77, 128, 204),
-                    0.75, null),
+                    StyleUnitConversions.PixelsToPoints(0.75d), null),
 
             // Unrecognised geometry type — use polygon defaults as the safest catch-all
             // (matches BuildDefaultLayers, which groups GeometryCollection with polygon).
             _ => GeoServicesStyleBuilder.BuildSymbol(geometryType,
                     new StyleColor(45, 105, 165, 102),
                     new StyleColor(26, 77, 128, 204),
-                    0.75, null)
+                    StyleUnitConversions.PixelsToPoints(0.75d), null)
         };
     }
 

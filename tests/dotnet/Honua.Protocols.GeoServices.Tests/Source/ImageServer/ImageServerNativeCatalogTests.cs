@@ -236,9 +236,9 @@ public sealed class ImageServerNativeCatalogTests : IAsyncLifetime
     }
 
     private const string SqlSelect = """
-        SELECT id, name, ST_Width(raster), ST_Height(raster), ST_NumBands(raster), ST_SRID(raster),
-               ST_XMin(ST_Envelope(raster)), ST_YMin(ST_Envelope(raster)),
-               ST_XMax(ST_Envelope(raster)), ST_YMax(ST_Envelope(raster))
+        SELECT id, name, width, height, band_count, srid,
+               ST_XMin(envelope), ST_YMin(envelope),
+               ST_XMax(envelope), ST_YMax(envelope)
         FROM honua.raster_data WHERE layer_id = @layerId
         """;
 

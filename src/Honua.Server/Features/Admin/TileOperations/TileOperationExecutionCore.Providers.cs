@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Globalization;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Abstractions;
@@ -48,7 +49,7 @@ internal sealed partial class TileOperationExecutionCore
                     (snapshot.Index.StorageBindingsByStorageLayerId.TryGetValue(layerId, out var binding) &&
                      !string.IsNullOrWhiteSpace(binding.ConnectionId)))
                 {
-                    throw new InvalidOperationException("The tile operation target is not routable.");
+                    throw new TileOperationTargetException("The tile operation target is not routable.");
                 }
 
                 sources.Add(layerId, new TileSource(fallback, layerId));
@@ -63,13 +64,13 @@ internal sealed partial class TileOperationExecutionCore
                 .Distinct().Count();
             if (bindings != 1)
             {
-                throw new InvalidOperationException("The tile operation layer is ambiguous; specify a serviceId with an unambiguous layer binding.");
+                throw new TileOperationTargetException("The tile operation layer is ambiguous; specify a serviceId with an unambiguous layer binding.");
             }
 
             var publication = candidates[0];
             if (!snapshot.IsRoutable(publication))
             {
-                throw new InvalidOperationException("The tile operation target is not routable.");
+                throw new TileOperationTargetException("The tile operation target is not routable.");
             }
 
             var resource = snapshot.ResolveResource(publication)!;
@@ -81,12 +82,44 @@ internal sealed partial class TileOperationExecutionCore
                 snapshot, owningService, resource, publication, storageLayerId, fallback, cancellationToken).ConfigureAwait(false);
             if (resolution.Provider is null)
             {
-                throw new NotSupportedException("The configured data provider does not support vector tile generation for this layer.");
+                throw new TileOperationTargetException("The configured data provider does not support vector tile generation for this layer.");
             }
 
             sources.Add(layerId, new TileSource(resolution.Provider, storageLayerId) { Resource = resource });
         }
 
         return sources;
+    }
+
+    private static string DescribeMissingTileTarget(
+        MetadataV2GraphSnapshot snapshot,
+        TileOperationStartRequest request,
+        int layerId)
+    {
+        if (string.IsNullOrWhiteSpace(request.ServiceId))
+        {
+            return string.Create(CultureInfo.InvariantCulture, $"Layer {layerId} was not found for tile operation.");
+        }
+
+        var service = snapshot.FindService(request.ServiceId);
+        if (service is null)
+        {
+            return $"Service '{request.ServiceId}' was not found.";
+        }
+
+        var byStorageId = snapshot.PublicationsForService(service.Metadata.Id)
+            .FirstOrDefault(publication =>
+                snapshot.ResolveStorageLayerId(publication) == layerId && publication.LayerIndex.HasValue);
+        if (byStorageId is not null)
+        {
+            return string.Create(
+                CultureInfo.InvariantCulture,
+                $"Layer {layerId} is a storage layer id, not a layer index in service '{request.ServiceId}'. "
+                + $"Use layerId {byStorageId.LayerIndex!.Value} with serviceId '{request.ServiceId}', or omit serviceId to address by storage layer id.");
+        }
+
+        return string.Create(
+            CultureInfo.InvariantCulture,
+            $"Layer {layerId} was not found in service '{request.ServiceId}'.");
     }
 }

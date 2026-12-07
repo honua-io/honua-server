@@ -8,11 +8,13 @@ using FluentAssertions;
 using Honua.Core.Features.Admin.Domain;
 using Honua.Core.Features.Studio.Abstractions;
 using Honua.Core.Features.Studio.Domain;
+using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Models;
 using Honua.Server.Features.Admin.Models;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 
 namespace Honua.Server.Tests.Admin;
 
@@ -239,6 +241,37 @@ public sealed partial class LayerPublishingIntegrationTests
         }
 
         return remaining;
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Delete)]
+    [Endpoint("DELETE /api/v1/admin/connections/{id}/layers/{storageLayerId}")]
+    [Endpoint("DELETE /api/v1/admin/connections/{id}/services/{serviceName}")]
+    public async Task DeleteLayerAndService_WhenAdminNotExemptFromApproval_FiresDestructiveCatalogApprovalGate()
+    {
+        var approvalOptions = _fixture.Services.GetRequiredService<IOptions<OperatorApprovalOptions>>().Value;
+        var previousExempt = approvalOptions.AdminExemptFromApproval;
+        var previousDestructive = approvalOptions.DestructiveActionsRequireApproval;
+        approvalOptions.AdminExemptFromApproval = false;
+        approvalOptions.DestructiveActionsRequireApproval = true;
+        try
+        {
+            using var layerResponse = await _client.DeleteAsync($"/api/v1/admin/connections/{_connectionId}/layers/987654321");
+            var layerBody = await layerResponse.Content.ReadAsStringAsync();
+            layerResponse.StatusCode.Should().Be(HttpStatusCode.Forbidden, layerBody);
+            layerBody.Should().Contain("operator.destructive.catalog");
+            layerBody.Should().Contain("destructive-action-requires-approval");
+
+            using var serviceResponse = await _client.DeleteAsync($"/api/v1/admin/connections/{_connectionId}/services/{_serviceName}");
+            var serviceBody = await serviceResponse.Content.ReadAsStringAsync();
+            serviceResponse.StatusCode.Should().Be(HttpStatusCode.Forbidden, serviceBody);
+            serviceBody.Should().Contain("operator.destructive.catalog");
+        }
+        finally
+        {
+            approvalOptions.AdminExemptFromApproval = previousExempt;
+            approvalOptions.DestructiveActionsRequireApproval = previousDestructive;
+        }
     }
 
     private async Task<Guid> CreateMapDraftUsingAsync(int storageLayerId, string packageKey)

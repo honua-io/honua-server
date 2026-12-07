@@ -8,7 +8,10 @@ using Honua.Infrastructure.Authentication;
 using Honua.Server.Features.Admin;
 using Honua.Server.Features.Admin.Models;
 using Honua.TestKit.Attributes;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 
 namespace Honua.Server.Tests.Features.Admin;
 
@@ -98,6 +101,72 @@ public sealed partial class AdminAuthEndpointsTests
             "https://lifecycle-identity:8443").Should().BeFalse();
     }
 
+    [UnitTest]
+    public async Task ProductionDiscoveryPolicy_RefusesPrivateAuthorityByDefault_AndAllowsConfiguredOriginWhenOptedIn()
+    {
+        const string privateAuthority = "https://127.0.0.1:8443";
+        var defaultOptions = CreatePrivateAuthorityOptions(privateAuthority);
+        OidcProviderCatalog.TryResolveProvider(defaultOptions, "oidc", out var provider).Should().BeTrue();
+
+        var defaultContext = CreatePolicyHttpContext("Production", defaultOptions);
+        AdminAuthEndpoints.ResolveDiscoveryNetworkPolicy(defaultContext)
+            .Should().Be(AdminAuthEndpoints.DiscoveryNetworkPolicy.PublicOnly);
+        (await IsDiscoveryAllowedAsync(defaultContext, privateAuthority)).Should().BeFalse();
+
+        var optedInOptions = CreatePrivateAuthorityOptions(privateAuthority);
+        optedInOptions.AllowPrivateNetworkAuthorities = true;
+        var optedInContext = CreatePolicyHttpContext("Production", optedInOptions);
+        var optedInNetworkPolicy = AdminAuthEndpoints.ResolveDiscoveryNetworkPolicy(optedInContext);
+        optedInNetworkPolicy.Should().Be(AdminAuthEndpoints.DiscoveryNetworkPolicy.AllowConfiguredAuthorityPrivate);
+        (await IsDiscoveryAllowedAsync(optedInContext, privateAuthority)).Should().BeTrue();
+
+        var policyOptions = new AdminAuthEndpoints.AdminDiscoveryPolicyOptions(optedInOptions, optedInNetworkPolicy);
+        var sameOriginPolicy = AdminAuthEndpoints.BuildDiscoveryEndpointPolicy($"{privateAuthority}/token", provider, policyOptions);
+        var offOriginPolicy = AdminAuthEndpoints.BuildDiscoveryEndpointPolicy("https://10.0.0.99/token", provider, policyOptions);
+        (sameOriginPolicy & DiscoveryEndpointPolicy.AllowPrivateNetworks).Should().Be(DiscoveryEndpointPolicy.AllowPrivateNetworks);
+        (offOriginPolicy & DiscoveryEndpointPolicy.AllowPrivateNetworks).Should().Be(DiscoveryEndpointPolicy.Strict);
+    }
+
+    private static OidcAuthenticationOptions CreatePrivateAuthorityOptions(string authority) => new()
+    {
+        Enabled = true,
+        Generic = new GenericOidcProviderOptions
+        {
+            Enabled = true,
+            Authority = authority,
+            ClientId = "console-client",
+        },
+    };
+
+    private static Task<bool> IsDiscoveryAllowedAsync(HttpContext context, string authority)
+    {
+        var policy = AdminAuthEndpoints.BuildAuthorityDiscoveryPolicy(context, AdminAuthEndpoints.RedirectHttpsPolicy.RequireHttps);
+        return PortalOAuthBroker.IsValidDiscoveryEndpointAsync(
+            $"{authority}/.well-known/openid-configuration",
+            policy,
+            CancellationToken.None);
+    }
+
+    private static DefaultHttpContext CreatePolicyHttpContext(string environmentName, OidcAuthenticationOptions oidcOptions)
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton<IHostEnvironment>(new PolicyStubHostEnvironment(environmentName));
+        services.AddSingleton(Microsoft.Extensions.Options.Options.Create(oidcOptions));
+        return new DefaultHttpContext { RequestServices = services.BuildServiceProvider() };
+    }
+
+    private sealed class PolicyStubHostEnvironment(string environmentName) : IHostEnvironment
+    {
+        public string EnvironmentName { get; set; } = environmentName;
+
+        public string ApplicationName { get; set; } = "Honua.Tests";
+
+        public string ContentRootPath { get; set; } = string.Empty;
+
+        public Microsoft.Extensions.FileProviders.IFileProvider ContentRootFileProvider { get; set; } =
+            new Microsoft.Extensions.FileProviders.NullFileProvider();
+    }
+
     [IntegrationTheory]
     [InlineData("javascript:alert(1)")]
     [InlineData("http://login.example.com/logout")]
@@ -165,5 +234,106 @@ public sealed partial class AdminAuthEndpointsTests
         {
             stubFactory.Reset();
         }
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /api/v1/admin/auth/session")]
+    public async Task AdminOidcSession_RefreshesWithIdpAfterIdTokenExpiry_AndEndsWhenAccountIsDisabled()
+    {
+        var host = await _baseHost.GetGenericOidcHostAsync();
+        var stubFactory = host.Stub!;
+
+        try
+        {
+            using var oidcClient = host.CreateBrowser();
+            var sessionCookie = await SignInAndGetSessionCookieAsync(oidcClient, stubFactory);
+            await ExpireAdminSessionCredentialAsync(host.Fixture.Services, sessionCookie);
+
+            var refreshedExpiry = DateTimeOffset.UtcNow.AddMinutes(60);
+            stubFactory.RefreshIdTokenOverride = CreateIdToken(new IdTokenSpec { Expires = refreshedExpiry });
+            var activeSession = await FetchAdminSessionAsync(oidcClient);
+            activeSession.IsAuthenticated.Should().BeTrue();
+            activeSession.ExpiresAt!.Value.Should().BeCloseTo(refreshedExpiry, TimeSpan.FromSeconds(5));
+            stubFactory.LastTokenFormValues["grant_type"].Should().Be("refresh_token");
+
+            await ExpireAdminSessionCredentialAsync(host.Fixture.Services, sessionCookie);
+            stubFactory.RejectRefreshGrant = true;
+            var disabledSession = await FetchAdminSessionAsync(oidcClient);
+            disabledSession.IsAuthenticated.Should().BeFalse();
+        }
+        finally
+        {
+            stubFactory.Reset();
+        }
+    }
+
+    private static async Task<string> SignInAndGetSessionCookieAsync(HttpClient oidcClient, StubHttpClientFactory stubFactory)
+    {
+        var authorizeResponse = await oidcClient.PostAsJsonAsync("/api/v1/admin/auth/providers/oidc/authorize-url", new { });
+        authorizeResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+        var authorizeContent = await authorizeResponse.Content.ReadFromJsonAsync(AdminAuthJsonContext.Default.AdminAuthAuthorizeUrlResponse);
+        var authorizeParameters = QueryHelpers.ParseQuery(new Uri(authorizeContent!.AuthorizeUrl).Query);
+        stubFactory.NonceOverride = authorizeParameters["nonce"].ToString();
+
+        var tokenResponse = await oidcClient.PostAsJsonAsync(
+            "/api/v1/admin/auth/providers/oidc/token",
+            new { grantType = "authorization_code", code = "code-refresh-test", state = authorizeParameters["state"].ToString() });
+        tokenResponse.StatusCode.Should().Be(HttpStatusCode.NoContent);
+
+        var sessionCookie = ExtractSessionCookieValue(tokenResponse);
+        sessionCookie.Should().NotBeNullOrWhiteSpace();
+        return sessionCookie!;
+    }
+
+    private static async Task<AdminAuthSessionResponse> FetchAdminSessionAsync(HttpClient oidcClient)
+    {
+        var response = await oidcClient.GetAsync("/api/v1/admin/auth/session");
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var session = await response.Content.ReadFromJsonAsync(AdminAuthJsonContext.Default.AdminAuthSessionResponse);
+        session.Should().NotBeNull();
+        return session!;
+    }
+
+    private static async Task ExpireAdminSessionCredentialAsync(IServiceProvider services, string sessionId)
+    {
+        await using var scope = services.CreateAsyncScope();
+        var store = scope.ServiceProvider.GetRequiredService<AdminAuthSessionStore>();
+        var stored = await store.GetAuthenticatedSessionAsync(sessionId, CancellationToken.None);
+        stored.Should().NotBeNull();
+        stored!.RefreshToken.Should().Be("refresh-token");
+        await store.UpdateAuthenticatedSessionAsync(
+            sessionId,
+            new AdminAuthAuthenticatedSession
+            {
+                Origin = stored.Origin,
+                ProviderKey = stored.ProviderKey,
+                AccessToken = stored.AccessToken,
+                IdToken = stored.IdToken,
+                RefreshToken = stored.RefreshToken,
+                CredentialExpiresAt = DateTimeOffset.UtcNow.AddMinutes(-1),
+                Claims = stored.Claims,
+                ExpiresAt = stored.ExpiresAt,
+            },
+            CancellationToken.None);
+    }
+
+    private static string? ExtractSessionCookieValue(HttpResponseMessage response)
+    {
+        if (!response.Headers.TryGetValues("Set-Cookie", out var cookies))
+        {
+            return null;
+        }
+
+        const string prefix = AdminAuthSessionStore.AuthSessionCookieName + "=";
+        foreach (var cookie in cookies)
+        {
+            if (cookie.StartsWith(prefix, StringComparison.Ordinal))
+            {
+                var end = cookie.IndexOf(';', prefix.Length);
+                return end > prefix.Length ? cookie[prefix.Length..end] : cookie[prefix.Length..];
+            }
+        }
+
+        return null;
     }
 }

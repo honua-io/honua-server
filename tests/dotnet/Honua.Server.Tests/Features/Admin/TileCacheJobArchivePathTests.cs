@@ -150,4 +150,36 @@ public sealed partial class TileCacheJobExecutorPublishTests
         descriptor.StorageProvider.Should().Be(CloudStorageProvider.AzureBlob);
     }
 
+    [UnitTheory]
+    [InlineData("archive")]
+    [InlineData("publish")]
+    public async Task ArchiveOrPublish_StorageLayerIdWithServiceId_FailsWithSpecificLayerIndexReason(string operation)
+    {
+        var graph = new TestMetadataV2GraphBuilder()
+            .AddService("svc-1", "cities")
+            .AddResource("res-1", "Cities")
+            .AddStorageBinding("bind-1", "res-1", "features", storageLayerId: 6)
+            .AddPublication("pub-1", "svc-1", "res-1", layerIndex: 0, storageBindingId: "bind-1")
+            .Build();
+        var stub = new StubCloudStorage();
+        using var serviceProvider = BuildScope(stub, includeCloudStorage: true, graph: graph);
+        var sut = CreateSut(serviceProvider);
+
+        var jobId = await sut.StartAsync(new TileOperationStartRequest
+        {
+            Operation = operation,
+            ServiceId = "cities",
+            LayerId = 6,
+            MinZoom = 0,
+            MaxZoom = 0,
+            MaxTiles = 1
+        });
+        await sut.ProcessQueuedJobAsync(jobId);
+
+        var progress = await sut.GetAsync(jobId);
+        progress!.Status.Should().Be(OperationStatus.Failed);
+        progress.ErrorMessage.Should().NotBe("Tile operation failed.");
+        progress.ErrorMessage.Should().Contain("storage layer id").And.Contain("layerId 0");
+    }
+
 }

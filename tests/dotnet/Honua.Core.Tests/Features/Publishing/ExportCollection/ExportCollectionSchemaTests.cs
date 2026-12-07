@@ -75,6 +75,16 @@ public sealed class ExportCollectionSchemaTests
     }
 
     [UnitTest]
+    public void ExportVersionRules_CollinearOneLatitudeBounds_PassesValidation()
+    {
+        var export = ExportCollectionDocument.Read(JsonNode.Parse(
+            File.ReadAllText(Path.Join(ExamplesDirectory, "maui-county-parcels.json")))!.AsObject())!;
+        var collinear = export with { Bounds = [-157.9, 21.3, -157.8, 21.3] };
+
+        ExportVersionRules.Violations(collinear).Should().BeEmpty();
+    }
+
+    [UnitTest]
     public void WrittenCollection_LeavesNonPublicFieldsOut()
     {
         var export = ExportCollectionDocument.Read(JsonNode.Parse(

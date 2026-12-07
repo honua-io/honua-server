@@ -3,9 +3,14 @@
 
 using System.Globalization;
 using System.Text;
+using Honua.Core.Features.FileImport.Services;
 using Honua.Core.Features.Import.Domain;
+using Honua.Core.Features.Infrastructure.Crs;
+using Honua.Db.Postgres.Features.FileImport;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
+using Honua.TestKit.Infrastructure;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Honua.Db.Postgres.Tests.Features.Import;
 
@@ -120,5 +125,222 @@ public sealed partial class ImportTypedColumnTests
 
         imported.Result.Success.Should().BeTrue(imported.Result.ErrorMessage);
         (await ReadPointsAsync(imported)).Should().Equal((-157.8, 21.3));
+    }
+
+    [IntegrationTheory]
+    [Operation(Operations.Import)]
+    [InlineData("csv")]
+    [InlineData("wkt")]
+    [InlineData("gml")]
+    public async Task ImportFileAsync_UndeclaredCrsUpload_ReadsPayloadOnlyOnce(string format)
+    {
+        const int rowCount = 3_000;
+        var (fileName, bytes, csvOptions) = BuildLargeUndeclaredPayload(format, rowCount, projected: false);
+        var schema = await fixture.CreateIsolatedSchemaAsync($"SinglePass_{format}");
+        await InstallImportFunctionsAsync();
+        try
+        {
+            var provider = new TestConnectionProvider(fixture.DataSource, schema);
+            var service = new StreamingFileImportService(
+                provider,
+                new CrsDetectionService(provider, NullLogger<CrsDetectionService>.Instance),
+                new FileFormatDetectionService(NullLogger<FileFormatDetectionService>.Instance),
+                new NoopPerformanceMonitor(),
+                NullLogger<StreamingFileImportService>.Instance,
+                schemaConfiguration: ImportTestSchemaConfiguration.WithOperational(schema));
+            await using var stream = new TailReadCountingStream(bytes);
+
+            var result = await service.ImportFileAsync(new ImportRequest
+            {
+                FileStream = stream,
+                FileName = fileName,
+                TableName = $"single_pass_{format}",
+                TargetSchema = schema,
+                SourceSrid = null,
+                CsvOptions = csvOptions,
+            });
+
+            result.Success.Should().BeTrue(result.ErrorMessage);
+            result.FeatureCount.Should().Be(rowCount);
+            result.SourceSrid.Should().Be(4326);
+            result.Warnings.Should().Contain(warning => warning.StartsWith(WgsDefaultWarning, StringComparison.Ordinal));
+            stream.TailReads.Should().Be(1, "the upload must be read past its CRS header only once during the single load pass");
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schema);
+        }
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Import)]
+    public async Task ImportFileAsync_UndeclaredProjectedUpload_ReadsOnceDropsStagingAndPublishesNothing()
+    {
+        var (fileName, bytes, csvOptions) = BuildLargeUndeclaredPayload("csv", rowCount: 3_000, projected: true);
+        var schema = await fixture.CreateIsolatedSchemaAsync("SinglePass_Projected");
+        await InstallImportFunctionsAsync();
+        try
+        {
+            var service = CreateSinglePassImportService(schema);
+            await using var stream = new TailReadCountingStream(bytes);
+            var result = await service.ImportFileAsync(new ImportRequest
+            {
+                FileStream = stream,
+                FileName = fileName,
+                TableName = "single_pass_projected",
+                TargetSchema = schema,
+                SourceSrid = null,
+                CsvOptions = csvOptions,
+            });
+
+            result.Success.Should().BeFalse();
+            result.ErrorCode.Should().Be(ImportValidationErrorCodes.SourceSridRequired);
+            result.ErrorMessage.Should().Contain("(6000000.5, 2100000.25)").And.Contain("sourceSrid");
+            stream.TailReads.Should().Be(1, "projected coordinates must be refused during the single load pass");
+            (await CountTablesMatchingAsync(schema, "%single_pass_projected%"))
+                .Should().Be(0, "refused import must drop staging and publish nothing");
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schema);
+        }
+    }
+
+    private StreamingFileImportService CreateSinglePassImportService(string schema)
+    {
+        var provider = new TestConnectionProvider(fixture.DataSource, schema);
+        return new StreamingFileImportService(
+            provider,
+            new CrsDetectionService(provider, NullLogger<CrsDetectionService>.Instance),
+            new FileFormatDetectionService(NullLogger<FileFormatDetectionService>.Instance),
+            new NoopPerformanceMonitor(),
+            NullLogger<StreamingFileImportService>.Instance,
+            schemaConfiguration: ImportTestSchemaConfiguration.WithOperational(schema));
+    }
+
+    private async Task<long> CountTablesMatchingAsync(string schema, string pattern)
+    {
+        await using var connection = await fixture.DataSource.OpenConnectionAsync();
+        await using var check = connection.CreateCommand();
+        check.CommandText = "SELECT count(*) FROM information_schema.tables WHERE table_schema = @schema AND table_name LIKE @pattern";
+        check.Parameters.AddWithValue("schema", schema);
+        check.Parameters.AddWithValue("pattern", pattern);
+        return Convert.ToInt64(await check.ExecuteScalarAsync(), CultureInfo.InvariantCulture);
+    }
+
+    private static (string FileName, byte[] Bytes, CsvImportOptions? CsvOptions) BuildLargeUndeclaredPayload(
+        string format, int rowCount, bool projected)
+    {
+        var (x, y) = projected ? (6000000.5, 2100000.25) : (-157.8, 21.3);
+        var sb = new StringBuilder();
+        if (format == "csv")
+        {
+            sb.Append("name,x,y\n");
+            for (var i = 0; i < rowCount; i++)
+            {
+                sb.Append(CultureInfo.InvariantCulture, $"row_{i:D5}_padding_for_header_size,{x},{y}\n");
+            }
+
+            return ("bulk.csv", Encoding.UTF8.GetBytes(sb.ToString()), new CsvImportOptions { Encoding = "utf-8" });
+        }
+
+        if (format == "wkt")
+        {
+            for (var i = 0; i < rowCount; i++)
+            {
+                sb.Append(CultureInfo.InvariantCulture, $"POINT ({x:F6} {y:F6})\n");
+            }
+
+            return ("bulk.wkt", Encoding.UTF8.GetBytes(sb.ToString()), null);
+        }
+
+        sb.Append("""<?xml version="1.0" encoding="UTF-8"?><wfs:FeatureCollection xmlns:wfs="http://www.opengis.net/wfs" xmlns:gml="http://www.opengis.net/gml" xmlns:sf="http://example.com/sf">""");
+        for (var i = 0; i < rowCount; i++)
+        {
+            sb.Append(CultureInfo.InvariantCulture, $"<gml:featureMember><sf:Site><sf:name>row_{i:D5}</sf:name><sf:geometry><gml:Point><gml:pos>{x} {y}</gml:pos></gml:Point></sf:geometry></sf:Site></gml:featureMember>");
+        }
+        sb.Append("</wfs:FeatureCollection>");
+        return ("bulk.gml", Encoding.UTF8.GetBytes(sb.ToString()), null);
+    }
+
+    private sealed class TailReadCountingStream(byte[] bytes) : Stream
+    {
+        private readonly long _tailOffset = bytes.Length - 1;
+        private int _position;
+
+        public int TailReads { get; private set; }
+
+        public override bool CanRead => true;
+
+        public override bool CanSeek => true;
+
+        public override bool CanWrite => false;
+
+        public override long Length => bytes.Length;
+
+        public override long Position
+        {
+            get => _position;
+            set => _position = (int)value;
+        }
+
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            var before = _position;
+            var toCopy = Math.Min(count, bytes.Length - _position);
+            if (toCopy <= 0)
+            {
+                return 0;
+            }
+
+            Array.Copy(bytes, _position, buffer, offset, toCopy);
+            _position += toCopy;
+            RecordTailRead(before, _position);
+            return toCopy;
+        }
+
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            var before = _position;
+            var toCopy = Math.Min(buffer.Length, bytes.Length - _position);
+            if (toCopy <= 0)
+            {
+                return ValueTask.FromResult(0);
+            }
+
+            bytes.AsSpan(_position, toCopy).CopyTo(buffer.Span);
+            _position += toCopy;
+            RecordTailRead(before, _position);
+            return ValueTask.FromResult(toCopy);
+        }
+
+        public override long Seek(long offset, SeekOrigin origin)
+        {
+            _position = origin switch
+            {
+                SeekOrigin.Begin => (int)offset,
+                SeekOrigin.Current => _position + (int)offset,
+                SeekOrigin.End => bytes.Length + (int)offset,
+                _ => throw new ArgumentOutOfRangeException(nameof(origin)),
+            };
+            return _position;
+        }
+
+        public override void Flush()
+        {
+            // Read-only stream.
+        }
+
+        public override void SetLength(long value) => throw new NotSupportedException();
+
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        private void RecordTailRead(long before, long after)
+        {
+            if (before <= _tailOffset && after > _tailOffset)
+            {
+                TailReads++;
+            }
+        }
     }
 }

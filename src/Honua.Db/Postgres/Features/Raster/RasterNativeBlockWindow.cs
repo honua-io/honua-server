@@ -45,13 +45,13 @@ internal sealed class RasterNativeBlockWindow
     {
         _sql = $"""
             WITH source AS MATERIALIZED (
-                SELECT rd.id, grid.upperleftx, grid.upperlefty, grid.scalex, grid.scaley, grid.srid
+                SELECT rd.id, rd.upper_left_x AS upperleftx, rd.upper_left_y AS upperlefty,
+                       rd.scale_x AS scalex, rd.scale_y AS scaley, rd.srid
                 FROM {rasterDataTable} rd
-                CROSS JOIN LATERAL ST_MetaData(rd.raster) AS grid
                 WHERE rd.layer_id = @layerId AND rd.id = @rasterId
-                  AND grid.srid = @srid AND grid.numbands = 1
-                  AND grid.skewx = 0 AND grid.skewy = 0 AND grid.scalex > 0 AND grid.scaley < 0
-                  AND ((@east - @west) / grid.scalex) * ((@north - @south) / -grid.scaley) <= {MaximumCells}
+                  AND rd.srid = @srid AND rd.band_count = 1
+                  AND rd.skew_x = 0 AND rd.skew_y = 0 AND rd.scale_x > 0 AND rd.scale_y < 0
+                  AND ((@east - @west) / rd.scale_x) * ((@north - @south) / -rd.scale_y) <= {MaximumCells}
             )
             SELECT s.upperleftx, s.upperlefty, s.scalex, s.scaley, crs.auth_srid, crs.projected,
                    b.band_nodata, ST_AsBinary(b.rast)

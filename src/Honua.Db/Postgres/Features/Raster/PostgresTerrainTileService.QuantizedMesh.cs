@@ -183,9 +183,9 @@ internal sealed partial class PostgresTerrainTileService
             WHERE layer_id = @layerId
               AND srid > 0
               AND (
-                  (srid = 4326 AND ST_Intersects(ST_ConvexHull(raster), tb.geom_4326))
-                  OR (srid = 3857 AND tb.geom_3857 IS NOT NULL AND ST_Intersects(ST_ConvexHull(raster), tb.geom_3857))
-                  OR (srid NOT IN (4326, 3857) AND ST_Intersects(ST_ConvexHull(raster), ST_Transform(tb.geom_4326, srid)))
+                  (srid = 4326 AND ST_Intersects(convex_hull, tb.geom_4326))
+                  OR (srid = 3857 AND tb.geom_3857 IS NOT NULL AND ST_Intersects(convex_hull, tb.geom_3857))
+                  OR (srid NOT IN (4326, 3857) AND ST_Intersects(convex_hull, ST_Transform(tb.geom_4326, srid)))
               )
             ORDER BY COALESCE(acquisition_date, created_at) DESC, created_at DESC, id DESC
             """;

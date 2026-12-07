@@ -74,9 +74,18 @@ internal sealed record ImportAttentionItem
         }
 
         var rows = counts.Count == 0 ? null : string.Join(", ", counts);
-        return report.Outcome == ImportReportOutcomes.Failed
-            ? string.Join(". ", new[] { report.ErrorMessage ?? "The import failed.", rows }.OfType<string>())
-            : $"{report.SourceName}: {rows}.";
+        if (report.Outcome == ImportReportOutcomes.Failed)
+        {
+            return string.Join(". ", new[] { report.ErrorMessage ?? "The import failed.", rows }.OfType<string>());
+        }
+
+        var detail = string.Join(". ", new[] { rows, report.ErrorMessage }.OfType<string>());
+        if (string.IsNullOrWhiteSpace(detail))
+        {
+            return $"{report.SourceName}: completed with issues.";
+        }
+
+        return detail.EndsWith('.') ? $"{report.SourceName}: {detail}" : $"{report.SourceName}: {detail}.";
     }
 
     private static string Rows(int count, string action)

@@ -12,6 +12,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -34,6 +35,9 @@ PAGE_SIZE = 100
 MAX_BATCH_RUNS = 25
 MAX_ZIP_BYTES = 256 * 1024 * 1024
 MAX_EXPANDED_BYTES = 1024 * 1024 * 1024
+DOWNLOAD_ATTEMPTS = 3
+DOWNLOAD_TIMEOUT_SECONDS = 120
+DOWNLOAD_RETRY_BACKOFF_SECONDS = 10
 PROOF_SUFFIXES = ('.flake-candidates.json', '.first-attempt.xml', '.retry-attempt.xml')
 
 
@@ -121,18 +125,56 @@ def inventory(path, key):
         return discover_inventory(executor, Inventory(path, key))
 
 
+def fetch_archive(endpoint, archive):
+    with archive.open('wb') as output:
+        result = subprocess.run(
+            ['gh', 'api', endpoint],
+            stdout=output,
+            stderr=subprocess.PIPE,
+            timeout=DOWNLOAD_TIMEOUT_SECONDS,
+        )
+    if result.returncode != 0:
+        detail = PUBLISHER.sanitized(result.stderr.decode('utf-8', errors='replace'))
+        raise PUBLISHER.GitHubApiError(f'exit {result.returncode}: {detail}')
+
+
+def download_once(endpoint, destination):
+    archive = destination / 'evidence.zip'
+    try:
+        fetch_archive(endpoint, archive)
+        if archive.stat().st_size > MAX_ZIP_BYTES:
+            raise ValueError('Evidence archive exceeds download limit')
+        with zipfile.ZipFile(archive) as zipped:
+            if zipped.testzip() is not None:
+                raise zipfile.BadZipFile('Corrupted evidence archive')
+            extract_proof(zipped, destination)
+    finally:
+        archive.unlink(missing_ok=True)
+
+
 def download(artifact, destination):
     if artifact['size_in_bytes'] > MAX_ZIP_BYTES:
         raise ValueError('Evidence archive exceeds download limit')
     endpoint = f'repos/{os.environ["GITHUB_REPOSITORY"]}/actions/artifacts/{artifact["id"]}/zip'
-    archive = destination / 'evidence.zip'
-    with archive.open('wb') as output:
-        subprocess.run(['gh', 'api', endpoint], stdout=output, check=True, timeout=120)
-    if archive.stat().st_size > MAX_ZIP_BYTES:
-        raise ValueError('Evidence archive exceeds download limit')
-    with zipfile.ZipFile(archive) as zipped:
-        extract_proof(zipped, destination)
-    archive.unlink()
+    failure = ''
+    for attempt in range(1, DOWNLOAD_ATTEMPTS + 1):
+        try:
+            download_once(endpoint, destination)
+            return
+        except subprocess.TimeoutExpired:
+            failure = f'timed out after {DOWNLOAD_TIMEOUT_SECONDS}s'
+        except (PUBLISHER.GitHubApiError, zipfile.BadZipFile) as error:
+            failure = str(error)
+        if attempt < DOWNLOAD_ATTEMPTS:
+            print(
+                f'Artifact {artifact["id"]} download failed ({failure}); '
+                f'retrying (attempt {attempt + 1} of {DOWNLOAD_ATTEMPTS})',
+                flush=True,
+            )
+            time.sleep(DOWNLOAD_RETRY_BACKOFF_SECONDS * attempt)
+    raise PUBLISHER.GitHubApiError(
+        f'gh api {endpoint} failed after {DOWNLOAD_ATTEMPTS} attempt(s): {failure}'
+    )
 
 
 def extract_proof(zipped, destination):

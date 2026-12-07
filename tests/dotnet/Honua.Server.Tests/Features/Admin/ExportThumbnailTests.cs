@@ -58,6 +58,51 @@ public sealed class ExportThumbnailTests
         sample[^1].Id.Should().BeGreaterThan(features.Length - 4);
     }
 
+    [UnitTest]
+    public async Task CaptureTally_PointsSharingOneLatitude_ReturnsValidDegenerateExtent()
+    {
+        var factory = new GeometryFactory(new PrecisionModel(), 4326);
+        var wkb = new WKBWriter();
+        Feature[] points =
+        [
+            new() { Id = 1, Geometry = wkb.Write(factory.CreatePoint(new Coordinate(-157.9, 21.3))), Attributes = ImmutableDictionary<string, object?>.Empty },
+            new() { Id = 2, Geometry = wkb.Write(factory.CreatePoint(new Coordinate(-157.8, 21.3))), Attributes = ImmutableDictionary<string, object?>.Empty }
+        ];
+        var fields = new ExportFields
+        {
+            Declared = [],
+            Hidden = [],
+            TileFields = ["objectid"],
+            ParquetFields = ["objectid"],
+            ObjectIdField = "objectid",
+            IdentityField = "objectid",
+            Stable = false
+        };
+        var tally = new ExportCaptureTally(fields, points.Length);
+
+        var observed = 0;
+        await foreach (var _ in tally.ObserveAsync(ToAsync(points), CancellationToken.None))
+        {
+            observed++;
+        }
+
+        observed.Should().Be(2);
+
+        var (bounds, geometryTypes) = tally.Extent();
+        bounds.Should().Equal([-157.9, 21.3, -157.8, 21.3]);
+        geometryTypes.Should().Equal(["Point"]);
+    }
+
+    private static async IAsyncEnumerable<Feature> ToAsync(IEnumerable<Feature> features)
+    {
+        foreach (var feature in features)
+        {
+            yield return feature;
+        }
+
+        await Task.CompletedTask;
+    }
+
     private static Feature Square()
     {
         var factory = new GeometryFactory(new PrecisionModel(), 4326);

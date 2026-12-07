@@ -20,10 +20,13 @@ internal sealed partial class PostgreSqlLayerPublishingService
         public required string Table { get; init; }
 
         public string? Column { get; init; }
+
+        public bool IsManagedStore { get; init; }
     }
 
-    // A layer has z or m exactly when its geometry column does: the column's type modifier when it
-    // declares one, otherwise the stored geometries. Only a column with neither keeps the request's flags.
+    // A source-backed layer exposes the geometry column's dimensions and refuses explicit hasZ/hasM
+    // requests that the 2D source cannot satisfy. A managed-store layer stores edits in the generic
+    // features table, so explicit hasZ/hasM flags are preserved alongside any source dimensions.
     private static async Task ApplySourceDimensionsAsync(
         LayerPublishRequest request,
         SourceGeometryColumn source,
@@ -39,22 +42,62 @@ internal sealed partial class PostgreSqlLayerPublishingService
         command.Parameters.AddWithValue("@relation", relation);
         command.Parameters.AddWithValue("@column", source.Column);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
-        if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false)
+            || ReadSourceDimensions(reader) is not { } sourceDimensions)
         {
             return;
         }
 
+        ApplyDimensionsToRequest(request, source, sourceDimensions);
+    }
+
+    private readonly record struct GeometryDimensionFlags
+    {
+        public required bool HasZ { get; init; }
+        public required bool HasM { get; init; }
+    }
+
+    private static GeometryDimensionFlags? ReadSourceDimensions(NpgsqlDataReader reader)
+    {
         if (!reader.IsDBNull(0))
         {
             var declared = reader.GetString(0).ToUpperInvariant();
-            request.HasZ = declared.EndsWith('Z') || declared.EndsWith("ZM", StringComparison.Ordinal);
-            request.HasM = declared.EndsWith('M');
+            return new GeometryDimensionFlags
+            {
+                HasZ = declared.EndsWith('Z') || declared.EndsWith("ZM", StringComparison.Ordinal),
+                HasM = declared.EndsWith('M')
+            };
         }
-        else if (!reader.IsDBNull(1))
+
+        return reader.IsDBNull(1)
+            ? null
+            : new GeometryDimensionFlags { HasZ = reader.GetBoolean(1), HasM = reader.GetBoolean(2) };
+    }
+
+    private static void ApplyDimensionsToRequest(
+        LayerPublishRequest request,
+        SourceGeometryColumn source,
+        GeometryDimensionFlags sourceDimensions)
+    {
+        if (source.IsManagedStore)
         {
-            request.HasZ = reader.GetBoolean(1);
-            request.HasM = reader.GetBoolean(2);
+            request.HasZ |= sourceDimensions.HasZ;
+            request.HasM |= sourceDimensions.HasM;
+            return;
         }
+
+        if ((request.HasZ && !sourceDimensions.HasZ) || (request.HasM && !sourceDimensions.HasM))
+        {
+            var missing = request.HasZ && !sourceDimensions.HasZ && request.HasM && !sourceDimensions.HasM
+                ? "Z or M"
+                : request.HasZ && !sourceDimensions.HasZ ? "Z" : "M";
+            throw new LayerPublishingException(
+                LayerPublishingErrorKind.Validation,
+                $"Source geometry column '{source.Column}' does not carry {missing} values, so a source-backed layer cannot declare hasZ/hasM. Publish with storageMode 'managed' or omit those flags.");
+        }
+
+        request.HasZ = sourceDimensions.HasZ;
+        request.HasM = sourceDimensions.HasM;
     }
 
     private static string DimensionProbeSql(string relation, string column)

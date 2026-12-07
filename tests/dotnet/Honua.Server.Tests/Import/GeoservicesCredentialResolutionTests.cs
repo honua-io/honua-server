@@ -5,8 +5,11 @@ using FluentAssertions;
 using Honua.Core.Features.Configuration;
 using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.Migration.Domain;
+using Honua.Core.Features.Operations.Abstractions;
 using Honua.Core.Features.Security;
 using Honua.Core.Features.Security.Abstractions;
+using Honua.Server.Features.Operations;
+using Honua.TestKit.Attributes;
 using Honua.Core.Features.FileImport.Domain;
 using Honua.Import;
 using Honua.Migration;
@@ -162,6 +165,117 @@ public sealed class GeoservicesCredentialResolutionTests
             Environment.SetEnvironmentVariable(variable, previous);
         }
     }
+
+    [UnitTest]
+    public void ValidateQueuedCredentialRequest_WithInlineTokenAndAvailableSecretStore_ReturnsSuccess()
+    {
+        using var services = CreateServicesWithOperationSecretStore();
+
+        var error = GeoservicesCredentialResolution.ValidateQueuedCredentialRequest(
+            new GeoservicesCredentialDescriptor
+            {
+                Mode = GeoservicesAuthenticationModes.Token,
+                AccessToken = "console-inline-token"
+            },
+            services);
+
+        error.Should().BeNull();
+    }
+
+    [UnitTest]
+    public void ValidateQueuedCredentialRequest_WithInlineArcGisTokenAndAvailableSecretStore_ReturnsSuccess()
+    {
+        using var services = CreateServicesWithOperationSecretStore();
+
+        var error = GeoservicesCredentialResolution.ValidateQueuedCredentialRequest(
+            new GeoservicesCredentialDescriptor
+            {
+                Mode = GeoservicesAuthenticationModes.ArcGisToken,
+                Username = "editor",
+                Password = "inline-password"
+            },
+            services);
+
+        error.Should().BeNull();
+    }
+
+    [UnitTest]
+    public void ValidateQueuedCredentialRequest_WithInlineTokenAndNoSecretStore_FailsClosed()
+    {
+        using var services = new ServiceCollection().BuildServiceProvider();
+
+        var error = GeoservicesCredentialResolution.ValidateQueuedCredentialRequest(
+            new GeoservicesCredentialDescriptor
+            {
+                Mode = GeoservicesAuthenticationModes.Token,
+                AccessToken = "inline-secret"
+            },
+            services);
+
+        error.Should().Contain("secret references");
+        error.Should().NotContain("inline-secret");
+    }
+
+    [UnitTest]
+    public void ValidateQueuedCredentialRequest_WithForgedOperationSecretId_ReturnsError()
+    {
+        using var services = CreateServicesWithOperationSecretStore();
+
+        var error = GeoservicesCredentialResolution.ValidateQueuedCredentialRequest(
+            new GeoservicesCredentialDescriptor
+            {
+                Mode = GeoservicesAuthenticationModes.Token,
+                AccessTokenOperationSecretId = "opsecret-forged"
+            },
+            services);
+
+        error.Should().Contain("Internal operation secret references");
+    }
+
+    [UnitTest]
+    public async Task ProtectAndResolveInlineSecrets_BindsToJobAndConsumesOnce()
+    {
+        using var services = CreateServicesWithOperationSecretStore();
+        var scope = new GeoservicesSecretScope("job-abc123", "user-42", "tenant-a");
+
+        var protectedCredentials = GeoservicesCredentialResolution.ProtectInlineSecretsForJob(
+            new GeoservicesCredentialDescriptor
+            {
+                Mode = GeoservicesAuthenticationModes.ArcGisToken,
+                Username = "alice",
+                Password = "super-secret-password"
+            },
+            scope,
+            services);
+
+        protectedCredentials.Should().NotBeNull();
+        protectedCredentials!.Password.Should().BeNull();
+        protectedCredentials.PasswordOperationSecretId.Should().NotBeNullOrWhiteSpace();
+        protectedCredentials.SecretPrincipalId.Should().Be("user-42");
+
+        var request = new GeoservicesImportRequest
+        {
+            JobId = "job-abc123",
+            TenantId = "tenant-a",
+            ServiceUrl = "https://services.example.com/arcgis/rest/services/Parcels/FeatureServer",
+            LayerId = 0,
+            TableName = "parcels",
+            Credentials = protectedCredentials
+        };
+
+        var resolved = await GeoservicesCredentialResolution.ResolveSecretReferencesAsync(request, services, CancellationToken.None);
+        resolved.Credentials!.Password.Should().Be("super-secret-password");
+        resolved.Credentials.PasswordOperationSecretId.Should().BeNull();
+
+        var secondRead = () => GeoservicesCredentialResolution.ResolveSecretReferencesAsync(request, services, CancellationToken.None);
+        await secondRead.Should().ThrowAsync<SecretNotFoundException>();
+    }
+
+    private static ServiceProvider CreateServicesWithOperationSecretStore()
+        => new ServiceCollection()
+            .AddLogging()
+            .AddSingleton<IOperationSecretStore>(new VolatileOperationSecretStore())
+            .BuildServiceProvider();
 
     private static ServiceProvider CreateServices(string? allowedEnvironmentVariable)
     {

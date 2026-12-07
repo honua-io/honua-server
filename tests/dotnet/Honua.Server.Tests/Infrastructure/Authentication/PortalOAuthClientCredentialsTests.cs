@@ -310,6 +310,29 @@ public sealed class PortalOAuthClientCredentialsTests
     }
 
     [UnitTest]
+    public async Task Exchange_FirstClassClient_WhenEnableClientCredentialsIsFalse_MintsTokenWithoutEnablingApiKeyOrFederationFallback()
+    {
+        using var handler = new RecordingHandler(_ => HtmlOk());
+        var (service, clientId, secret) = await CreateFlagOffFirstClassServiceAsync(handler);
+
+        var ok = await service.ExchangeAsync(
+            FirstClassRequest(clientId, secret) with { Scope = "features:read" },
+            requestBinding: "x",
+            CancellationToken.None);
+        ok.Succeeded.Should().BeTrue();
+        ok.AccessToken.Should().NotBeNullOrWhiteSpace();
+        ok.Scope.Should().Be("features:read");
+
+        var wrongSecret = await service.ExchangeAsync(
+            FirstClassRequest(clientId, "secret_wrong"),
+            requestBinding: "x",
+            CancellationToken.None);
+        wrongSecret.Succeeded.Should().BeFalse();
+        wrongSecret.Error.Should().Be("invalid_client");
+        handler.Calls.Should().Be(0, "federation must remain disabled when EnableClientCredentials is false");
+    }
+
+    [UnitTest]
     public async Task AuthorizationCode_FederatedSourceExpiry_ClampsAccessAndRefreshTokens()
     {
         var (service, store) = CreateCodeExchangeService();
@@ -529,6 +552,29 @@ public sealed class PortalOAuthClientCredentialsTests
             ClientSecret: clientSecret,
             Scope: null,
             ClientIp: ClientIp);
+
+    private static async Task<(PortalOAuthTokenService Service, string ClientId, string Secret)>
+        CreateFlagOffFirstClassServiceAsync(RecordingHandler handler)
+    {
+        var issuer = new PortalTokenIssuer(new Honua.Infrastructure.Security.InMemorySecurityTokenStore(), NullLogger<PortalTokenIssuer>.Instance);
+        var store = new PortalOAuthStore(new InMemorySecurityTokenStore(), NullLogger<PortalOAuthStore>.Instance);
+        var clientStore = new InMemoryOAuthClientStore();
+        var created = await clientStore.CreateAsync(
+            new OAuthClientRegistration("etl-worker", OAuthClientType.Confidential, ClientCredentialsGrantTypes, [], ReadOnlyScopes, null, "test"),
+            CancellationToken.None);
+        var scopeCatalogue = new InMemoryOAuthScopeCatalogue();
+        await scopeCatalogue.DefineAsync(new OAuthScopeDefinition("features:read", "features:read", ServicesRead), CancellationToken.None);
+        var options = Options.Create(new PortalTokenAuthenticationOptions
+        {
+            OAuth2 = new PortalOAuth2Options { EnableClientCredentials = false, ClientCredentialsFederation = FederationOn() },
+        });
+        var service = new PortalOAuthTokenService(
+            issuer, store, new InMemoryAdminApiKeyStore(), clientStore, scopeCatalogue,
+            new PortalJwtAccessTokenService(issuer, options),
+            new ClientCredentialsFederationService(new RecordingHttpClientFactory(handler), options),
+            options);
+        return (service, created.Record.ClientId, created.Secret!);
+    }
 
     private static async Task<(PortalOAuthTokenService Service, IPortalTokenIssuer Issuer, string ClientId, string Secret)>
         CreateFirstClassServiceAsync(

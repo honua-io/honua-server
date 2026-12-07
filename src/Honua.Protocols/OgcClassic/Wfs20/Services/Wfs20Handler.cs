@@ -1045,9 +1045,27 @@ internal sealed partial class Wfs20Handler
         return (result, returnedCount);
     }
 
+    private readonly record struct JsonResultFormat(string NormalizedFormat, PagingLinks PagingLinks);
+
+    private static ImmutableArray<Link>? BuildGeoJsonPagingLinks(PagingLinks pagingLinks, string contentType)
+    {
+        var builder = ImmutableArray.CreateBuilder<Link>(2);
+        if (!string.IsNullOrWhiteSpace(pagingLinks.Next))
+        {
+            builder.Add(new Link { Href = pagingLinks.Next, Rel = "next", Type = contentType });
+        }
+
+        if (!string.IsNullOrWhiteSpace(pagingLinks.Previous))
+        {
+            builder.Add(new Link { Href = pagingLinks.Previous, Rel = "prev", Type = contentType });
+        }
+
+        return builder.Count > 0 ? builder.ToImmutable() : null;
+    }
+
     private async Task<(IResult Result, int ReturnedCount)> BuildJsonResultAsync(
         LayerQueryPlanSet planSet,
-        string normalizedFormat,
+        JsonResultFormat format,
         CancellationToken cancellationToken)
     {
         var features = new List<GeoJsonFeature>();
@@ -1091,22 +1109,31 @@ internal sealed partial class Wfs20Handler
             }
         }
 
-        var payload = OgcGeoJsonFeatureBuilder.CreateCollection(features, planSet.TotalMatched);
-
-        var contentType = string.Equals(normalizedFormat, Wfs20Utilities.OutputFormats.Json, StringComparison.OrdinalIgnoreCase)
+        var contentType = string.Equals(format.NormalizedFormat, Wfs20Utilities.OutputFormats.Json, StringComparison.OrdinalIgnoreCase)
             ? MediaTypes.Json
             : MediaTypes.GeoJson;
+        var payload = OgcGeoJsonFeatureBuilder.CreateCollection(
+            features,
+            planSet.TotalMatched,
+            BuildGeoJsonPagingLinks(format.PagingLinks, contentType));
 
         return (Results.Json(payload, OgcClassicJsonContext.Default.FeatureCollection, contentType: contentType), features.Count);
     }
 
+    private sealed record PagedGetFeatureInput
+    {
+        public required WfsFeatureTypeDescriptor Descriptor { get; init; }
+        public required FeatureQuery Query { get; init; }
+        public required string NormalizedFormat { get; init; }
+        public required IFeatureReader Reader { get; init; }
+        public required WfsPagingRequest PagingRequest { get; init; }
+    }
+
     private async Task<PagedGetFeatureResult> BuildPagedGetFeatureResultAsync(
-        WfsFeatureTypeDescriptor descriptor,
-        FeatureQuery query,
-        string normalizedFormat,
-        IFeatureReader reader,
+        PagedGetFeatureInput input,
         CancellationToken cancellationToken)
     {
+        var (descriptor, query, normalizedFormat, reader) = (input.Descriptor, input.Query, input.NormalizedFormat, input.Reader);
         if (string.Equals(normalizedFormat, Wfs20Utilities.OutputFormats.Csv, StringComparison.OrdinalIgnoreCase))
         {
             if (reader is not IPagedFeatureReader pagedFeatureReader)
@@ -1206,11 +1233,16 @@ internal sealed partial class Wfs20Handler
             throw new InvalidOperationException("Paged feature queries are not supported by the configured feature store.");
         }
 
-        var payload = OgcGeoJsonFeatureBuilder.CreateCollection(features, totalCount);
-
         var contentType = string.Equals(normalizedFormat, Wfs20Utilities.OutputFormats.Json, StringComparison.OrdinalIgnoreCase)
             ? MediaTypes.Json
             : MediaTypes.GeoJson;
+        var pagingLinks = totalCount.HasValue
+            ? BuildResultsPagingLinks(input.PagingRequest with { TotalMatched = totalCount.Value })
+            : new PagingLinks(null, null);
+        var payload = OgcGeoJsonFeatureBuilder.CreateCollection(
+            features,
+            totalCount,
+            BuildGeoJsonPagingLinks(pagingLinks, contentType));
 
         return new PagedGetFeatureResult(
             Results.Json(payload, OgcClassicJsonContext.Default.FeatureCollection, contentType: contentType),
@@ -1571,11 +1603,13 @@ internal sealed partial class Wfs20Handler
         if (string.Equals(normalizedFormat, Wfs20Utilities.OutputFormats.GeoJson, StringComparison.OrdinalIgnoreCase) ||
             string.Equals(normalizedFormat, Wfs20Utilities.OutputFormats.Json, StringComparison.OrdinalIgnoreCase))
         {
-            var payload = OgcGeoJsonFeatureBuilder.CreateCollection(Array.Empty<GeoJsonFeature>(), 0);
-
             var contentType = string.Equals(normalizedFormat, Wfs20Utilities.OutputFormats.Json, StringComparison.OrdinalIgnoreCase)
                 ? MediaTypes.Json
                 : MediaTypes.GeoJson;
+            var payload = OgcGeoJsonFeatureBuilder.CreateCollection(
+                Array.Empty<GeoJsonFeature>(),
+                0,
+                BuildGeoJsonPagingLinks(new PagingLinks(next, previous), contentType));
 
             return Results.Json(payload, OgcClassicJsonContext.Default.FeatureCollection, contentType: contentType);
         }

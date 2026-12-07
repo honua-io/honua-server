@@ -179,15 +179,8 @@ public sealed class PostgresRasterStoreExportCorrectnessTests(PostgresFixture fi
         var schemaName = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresRasterStoreExportCorrectnessTests));
         await using var connection = await fixture.GetConnectionAsync(schemaName);
         await using var command = connection.CreateCommand();
-        command.CommandText = """
-            CREATE TABLE IF NOT EXISTS raster_data (
-                id BIGSERIAL PRIMARY KEY,
-                layer_id INTEGER NOT NULL,
-                name VARCHAR(255) NOT NULL,
-                raster raster NOT NULL,
-                acquisition_date TIMESTAMPTZ,
-                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-            );
+        command.CommandText = $"""
+            {RasterBlockStorage.RasterDataTableDdl}
             CREATE TABLE IF NOT EXISTS raster_statistics (
                 id BIGSERIAL PRIMARY KEY,
                 raster_data_id BIGINT NOT NULL,
@@ -227,18 +220,16 @@ public sealed class PostgresRasterStoreExportCorrectnessTests(PostgresFixture fi
         await using var connection = await fixture.GetConnectionAsync(schemaName);
         await using var command = connection.CreateCommand();
         command.CommandText = $"""
-            INSERT INTO raster_data (layer_id, name, raster, acquisition_date, created_at)
-            SELECT @layerId,
-                   @name,
-                   ST_SetValues(
-                       ST_AddBand(
-                           ST_MakeEmptyRaster(2, 2, 0, 2, 1, -1, 0, 0, 4326),
-                           {grid.BandSpecSql}),
-                       1, 1, 1,
-                       {grid.ValuesSql}),
-                   NOW(),
-                   NOW()
-            RETURNING id;
+            SELECT insert_raster_data(
+                @layerId,
+                @name,
+                ST_SetValues(
+                    ST_AddBand(
+                        ST_MakeEmptyRaster(2, 2, 0, 2, 1, -1, 0, 0, 4326),
+                        {grid.BandSpecSql}),
+                    1, 1, 1,
+                    {grid.ValuesSql}),
+                NULL, NOW(), FALSE, NOW());
             """;
         command.Parameters.AddWithValue("layerId", LayerId);
         command.Parameters.AddWithValue("name", name);

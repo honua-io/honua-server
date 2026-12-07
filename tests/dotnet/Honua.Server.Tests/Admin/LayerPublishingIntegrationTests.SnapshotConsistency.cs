@@ -1,8 +1,12 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Text;
+using FluentAssertions;
 using Honua.Core.Features.Admin.Abstractions;
 using Honua.Core.Features.Admin.Domain;
+using Honua.Core.Features.FileImport.Abstractions;
+using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.Security.Abstractions;
 using Honua.Db.Postgres.Features.Admin;
 using Honua.Server.Features.Admin;
@@ -101,6 +105,57 @@ public sealed partial class LayerPublishingIntegrationTests
         {
             options.MaterializationBatchSize = originalBatchSize;
         }
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Import)]
+    [Endpoint("POST /api/v1/admin/connections/{id}/layers")]
+    public async Task ReplaceImport_IntoTablePublishedAsManagedLayer_WarnsThatEditableLayerWasNotUpdated()
+    {
+        var datasetName = $"managedreplace{Guid.NewGuid():N}"[..24];
+        var seed = await ImportReplaceCsvAsync(
+            datasetName,
+            "seed.csv",
+            "name,lon,lat\nAlpha,-157.8,21.3\nBeta,-157.9,21.4\n");
+        seed.Success.Should().BeTrue(seed.ErrorMessage);
+
+        var layerName = $"Editable {datasetName}";
+        var published = await PublishLayerAsync(new PublishLayerRequest
+        {
+            Schema = seed.Schema!,
+            Table = seed.PhysicalTableName!,
+            LayerName = layerName,
+            GeometryColumn = "geometry",
+            GeometryType = "Point",
+            Srid = 4326,
+            PrimaryKey = "id",
+            Fields = ["id", "name"],
+            ServiceName = _serviceName,
+            StorageMode = "managed",
+            Capabilities = ["Query", "Create", "Update", "Delete"],
+        });
+        _layerId = published.StorageLayerId;
+
+        var replaced = await ImportReplaceCsvAsync(datasetName, "replace.csv", "name,lon,lat\nGamma,-157.7,21.5\n");
+        replaced.Success.Should().BeTrue(replaced.ErrorMessage);
+        replaced.Warnings.Should().Contain(warning =>
+            warning.Contains(layerName, StringComparison.Ordinal)
+            && warning.Contains("not updated", StringComparison.OrdinalIgnoreCase));
+        (await GetManagedStoreRowCountAsync(_layerId.Value)).Should().Be(2);
+    }
+
+    private async Task<ImportResult> ImportReplaceCsvAsync(string tableName, string fileName, string csv)
+    {
+        await using var scope = _fixture.Services.CreateAsyncScope();
+        var importer = scope.ServiceProvider.GetRequiredService<IFileImportService>();
+        await using var stream = new MemoryStream(Encoding.UTF8.GetBytes(csv));
+        return await importer.ImportFileAsync(new ImportRequest
+        {
+            FileStream = stream,
+            FileName = fileName,
+            TableName = tableName,
+            LoadMode = ImportLoadMode.Replace,
+        });
     }
 
     // A heap snapshot pages by block range, so the second row starts a later page than the first.

@@ -39,6 +39,7 @@ internal sealed class PostgresRasterImportService : IRasterImportService
     private readonly string _rasterTilesTable;
     private readonly string _rasterOverviewsTable;
     private readonly string _rasterFootprintsTable;
+    private readonly RasterBlockSql _blocks;
 
     public PostgresRasterImportService(
         IAdoNetDatabaseConnectionProvider connectionProvider,
@@ -57,6 +58,7 @@ internal sealed class PostgresRasterImportService : IRasterImportService
         _rasterTilesTable = SchemaSearchPath.QualifyTable("raster_tiles", schemaName);
         _rasterOverviewsTable = SchemaSearchPath.QualifyTable("raster_overviews", schemaName);
         _rasterFootprintsTable = SchemaSearchPath.QualifyTable("raster_footprints", schemaName);
+        _blocks = new RasterBlockSql(schemaName);
     }
 
     public SupportedRasterFormat? DetectFormat(string fileName) =>
@@ -97,23 +99,12 @@ internal sealed class PostgresRasterImportService : IRasterImportService
                 await AcquireLayerImportLockAsync(
                     connection, transaction, request.LayerId, cancellationToken).ConfigureAwait(false);
 
+                var ingest = await PrepareIngestAsync(request, warnings, cancellationToken).ConfigureAwait(false);
                 rasterId = await InsertRasterDataAsync(
-                    connection, transaction, request, fileBytes, cancellationToken).ConfigureAwait(false);
+                    connection, transaction, request, ingest with { FileBytes = fileBytes }, cancellationToken).ConfigureAwait(false);
 
-                // Read back raster metadata for the result
                 var (width, height, bandCount, srid) = await ReadRasterMetadataAsync(
                     connection, transaction, rasterId, cancellationToken).ConfigureAwait(false);
-
-                // Handle world file + SRID for non-GeoTIFF formats
-                if (request.Format is not SupportedRasterFormat.GeoTiff and not SupportedRasterFormat.CloudOptimizedGeoTiff)
-                {
-                    await ApplyWorldFileGeoReferencingAsync(
-                        connection, transaction, rasterId, request, warnings, cancellationToken).ConfigureAwait(false);
-
-                    // Re-read metadata after georeferencing update
-                    (width, height, bandCount, srid) = await ReadRasterMetadataAsync(
-                        connection, transaction, rasterId, cancellationToken).ConfigureAwait(false);
-                }
 
                 // Validate SRID was resolved
                 if (srid == 0 && request.Srid == null)
@@ -455,44 +446,91 @@ internal sealed class PostgresRasterImportService : IRasterImportService
         return fileBytes;
     }
 
+    private readonly record struct WorldFileGeoReference
+    {
+        public required double CornerX { get; init; }
+        public required double CornerY { get; init; }
+        public required double ScaleX { get; init; }
+        public required double ScaleY { get; init; }
+        public required double SkewX { get; init; }
+        public required double SkewY { get; init; }
+    }
+
+    private sealed record PreparedIngest
+    {
+        public byte[] FileBytes { get; init; } = [];
+        public WorldFileGeoReference? GeoReference { get; init; }
+        public int? TargetSrid { get; init; }
+    }
+
+    private async Task<PreparedIngest> PrepareIngestAsync(
+        RasterImportRequest request,
+        List<string> warnings,
+        CancellationToken cancellationToken)
+    {
+        var isGeoTiff = request.Format is SupportedRasterFormat.GeoTiff or SupportedRasterFormat.CloudOptimizedGeoTiff;
+        WorldFileGeoReference? geoReference = null;
+        var srid = request.Srid;
+        if (!isGeoTiff)
+        {
+            geoReference = ParseWorldFileGeoReference(request.WorldFileContent);
+            if (srid == null && !string.IsNullOrWhiteSpace(request.PrjFileContent))
+            {
+                srid = await _crsDetectionService.DetectFromPrjAsync(request.PrjFileContent, cancellationToken).ConfigureAwait(false);
+                if (srid == null)
+                {
+                    warnings.Add("Could not resolve SRID from .prj file content. Set 'srid' explicitly.");
+                }
+            }
+        }
+
+        return new PreparedIngest { GeoReference = geoReference, TargetSrid = srid };
+    }
+
     private async Task<long> InsertRasterDataAsync(
         DbConnection connection,
         DbTransaction transaction,
         RasterImportRequest request,
-        byte[] fileBytes,
+        PreparedIngest ingest,
         CancellationToken cancellationToken)
     {
         await using var command = connection.CreateCommand();
         command.Transaction = transaction;
 
-        // Use ST_FromGDALRaster to load binary raster data directly
-        // For GeoTIFF, georeferencing is embedded in the file
-        // For PNG/JPEG, we apply georeferencing separately via world file
-        if (request.Srid.HasValue && request.Format is SupportedRasterFormat.GeoTiff or SupportedRasterFormat.CloudOptimizedGeoTiff)
+        var rasterExpr = "ST_FromGDALRaster(@rasterData)";
+        if (ingest.GeoReference is { } geoRef)
         {
-            command.CommandText = $"""
-                INSERT INTO {_rasterDataTable} (layer_id, name, description, acquisition_date, second_band_is_alpha, raster)
-                VALUES (@layerId, @name, @description, @acquisitionDate, @secondBandIsAlpha,
-                    ST_SetSRID(ST_FromGDALRaster(@rasterData), @srid))
-                RETURNING id
-                """;
-            command.AddParameter("@srid", request.Srid.Value);
+            rasterExpr = $"ST_SetGeoReference({rasterExpr}, @cornerX, @cornerY, @scaleX, @scaleY, @skewX, @skewY)";
+            command.AddParameter("@cornerX", geoRef.CornerX);
+            command.AddParameter("@cornerY", geoRef.CornerY);
+            command.AddParameter("@scaleX", geoRef.ScaleX);
+            command.AddParameter("@scaleY", geoRef.ScaleY);
+            command.AddParameter("@skewX", geoRef.SkewX);
+            command.AddParameter("@skewY", geoRef.SkewY);
         }
-        else
+
+        if (ingest.TargetSrid.HasValue)
         {
-            command.CommandText = $"""
-                INSERT INTO {_rasterDataTable} (layer_id, name, description, acquisition_date, second_band_is_alpha, raster)
-                VALUES (@layerId, @name, @description, @acquisitionDate, @secondBandIsAlpha, ST_FromGDALRaster(@rasterData))
-                RETURNING id
-                """;
+            rasterExpr = $"ST_SetSRID({rasterExpr}, @srid)";
+            command.AddParameter("@srid", ingest.TargetSrid.Value);
         }
+
+        command.CommandText = $"""
+            SELECT {_blocks.InsertRasterFunction}(
+                @layerId,
+                @name,
+                {rasterExpr},
+                @description,
+                @acquisitionDate,
+                @secondBandIsAlpha)
+            """;
 
         command.AddParameter("@layerId", request.LayerId);
         command.AddParameter("@name", request.Name);
         command.AddParameter("@description", (object?)request.Description ?? DBNull.Value);
-        command.AddParameter("@acquisitionDate", (object?)request.AcquisitionDate ?? DBNull.Value);
-        command.AddParameter("@rasterData", fileBytes);
-        command.AddParameter("@secondBandIsAlpha", PngDeclaresGrayAlpha(fileBytes));
+        command.AddParameter("@acquisitionDate", request.AcquisitionDate.HasValue ? (object)request.AcquisitionDate.Value : DBNull.Value);
+        command.AddParameter("@rasterData", ingest.FileBytes);
+        command.AddParameter("@secondBandIsAlpha", PngDeclaresGrayAlpha(ingest.FileBytes));
 
         var result = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
         return (long)result!;
@@ -662,106 +700,45 @@ internal sealed class PostgresRasterImportService : IRasterImportService
                $"upload has SRID={newSrid}, BandCount={newBandCount}.";
     }
 
-    private async Task ApplyWorldFileGeoReferencingAsync(
-        DbConnection connection,
-        DbTransaction transaction,
-        long rasterId,
-        RasterImportRequest request,
-        List<string> warnings,
-        CancellationToken cancellationToken)
+    private static WorldFileGeoReference? ParseWorldFileGeoReference(string? worldFileContent)
     {
-        if (!string.IsNullOrWhiteSpace(request.WorldFileContent))
+        if (string.IsNullOrWhiteSpace(worldFileContent))
         {
-            // Parse world file: 6 lines mapping to GDAL geotransform indices.
-            // Variable names follow PostGIS convention (ST_SkewX = GT[2], ST_SkewY = GT[4]).
-            // Line 1: pixel size X        (GT[1] / PostGIS scalex)
-            // Line 2: rotation about Y    (GT[4] / PostGIS skewy)
-            // Line 3: rotation about X    (GT[2] / PostGIS skewx)
-            // Line 4: pixel size Y        (GT[5] / PostGIS scaley, typically negative)
-            // Line 5: center X of upper-left pixel
-            // Line 6: center Y of upper-left pixel
-            var lines = request.WorldFileContent.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-            if (lines.Length < 6)
-            {
-                throw new InvalidDataException("World file must contain exactly 6 lines of georeferencing parameters.");
-            }
+            return null;
+        }
 
-            if (!double.TryParse(lines[0], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var scaleX) ||
-                !double.TryParse(lines[1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var skewY) ||
-                !double.TryParse(lines[2], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var skewX) ||
-                !double.TryParse(lines[3], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var scaleY) ||
-                !double.TryParse(lines[4], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var upperLeftX) ||
-                !double.TryParse(lines[5], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var upperLeftY))
+        var lines = worldFileContent.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (lines.Length < 6)
+        {
+            throw new InvalidDataException("World file must contain exactly 6 lines of georeferencing parameters.");
+        }
+
+        var values = new double[6];
+        for (var i = 0; i < 6; i++)
+        {
+            if (!double.TryParse(lines[i], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out values[i]))
             {
                 throw new InvalidDataException("World file contains invalid numeric values.");
             }
-
-            // A zero (or non-finite) pixel scale yields a degenerate geotransform with no spatial
-            // extent, so reject it up front rather than persisting an unusable georeference.
-            // Compare against a tolerance rather than exact 0.0: a pixel scale parsed from
-            // user-supplied world-file text that is merely astronomically small is just as
-            // degenerate as an exact zero, and exact float equality would let it slip through.
-            const double MinPixelScaleMagnitude = 1e-9;
-            if (Math.Abs(scaleX) < MinPixelScaleMagnitude || Math.Abs(scaleY) < MinPixelScaleMagnitude ||
-                !double.IsFinite(scaleX) || !double.IsFinite(scaleY))
-            {
-                throw new InvalidDataException("World file pixel scale (lines 1 and 4) must be non-zero and finite.");
-            }
-
-            // Apply georeferencing via ST_SetGeoReference.
-            // World files store the CENTER of the upper-left pixel, but the
-            // PostGIS 6-parameter overload maps directly to the GDAL
-            // geotransform which expects the CORNER (upper-left) of the
-            // upper-left pixel.  Convert center â†’ corner before the call.
-            // Behavior reference: GDAL GDALReadWorldFile (gdalworldfile.cpp)
-            var cornerX = upperLeftX - scaleX / 2.0 - skewX / 2.0;
-            var cornerY = upperLeftY - skewY / 2.0 - scaleY / 2.0;
-
-            await using var geoRefCommand = connection.CreateCommand();
-            geoRefCommand.Transaction = transaction;
-            geoRefCommand.CommandText = $"""
-                UPDATE {_rasterDataTable}
-                SET raster = ST_SetGeoReference(raster, @cornerX, @cornerY, @scaleX, @scaleY, @skewX, @skewY)
-                WHERE id = @rasterId
-                """;
-            geoRefCommand.AddParameter("@scaleX", scaleX);
-            geoRefCommand.AddParameter("@skewX", skewX);
-            geoRefCommand.AddParameter("@skewY", skewY);
-            geoRefCommand.AddParameter("@scaleY", scaleY);
-            geoRefCommand.AddParameter("@cornerX", cornerX);
-            geoRefCommand.AddParameter("@cornerY", cornerY);
-            geoRefCommand.AddParameter("@rasterId", rasterId);
-
-            await geoRefCommand.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         }
 
-        // Apply SRID
-        var srid = request.Srid;
-        if (srid == null && !string.IsNullOrWhiteSpace(request.PrjFileContent))
+        const double MinPixelScaleMagnitude = 1e-9;
+        double scaleX = values[0], skewY = values[1], skewX = values[2], scaleY = values[3], upperLeftX = values[4], upperLeftY = values[5];
+        if (Math.Abs(scaleX) < MinPixelScaleMagnitude || Math.Abs(scaleY) < MinPixelScaleMagnitude ||
+            !double.IsFinite(scaleX) || !double.IsFinite(scaleY))
         {
-            // Reuse the shared CRS detection service which handles AUTHORITY tags,
-            // well-known names (e.g. ArcGIS GCS_WGS_1984), and WKT fallback.
-            srid = await _crsDetectionService.DetectFromPrjAsync(request.PrjFileContent, cancellationToken).ConfigureAwait(false);
-            if (srid == null)
-            {
-                warnings.Add("Could not resolve SRID from .prj file content. Set 'srid' explicitly.");
-            }
+            throw new InvalidDataException("World file pixel scale (lines 1 and 4) must be non-zero and finite.");
         }
 
-        if (srid.HasValue)
+        return new WorldFileGeoReference
         {
-            await using var sridCommand = connection.CreateCommand();
-            sridCommand.Transaction = transaction;
-            sridCommand.CommandText = $"""
-                UPDATE {_rasterDataTable}
-                SET raster = ST_SetSRID(raster, @srid)
-                WHERE id = @rasterId
-                """;
-            sridCommand.AddParameter("@srid", srid.Value);
-            sridCommand.AddParameter("@rasterId", rasterId);
-
-            await sridCommand.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
-        }
+            CornerX = upperLeftX - scaleX / 2.0 - skewX / 2.0,
+            CornerY = upperLeftY - skewY / 2.0 - scaleY / 2.0,
+            ScaleX = scaleX,
+            ScaleY = scaleY,
+            SkewX = skewX,
+            SkewY = skewY,
+        };
     }
 
     private async Task<int> ComputeAndStoreStatisticsAsync(
@@ -774,25 +751,9 @@ internal sealed class PostgresRasterImportService : IRasterImportService
         DateTimeOffset startedAt,
         CancellationToken cancellationToken)
     {
-        // Compute statistics for all bands via ST_SummaryStats and insert into raster_statistics.
-        // nodata_pixel_count = total_pixels - valid_pixel_count (ST_SummaryStats.count is valid only).
-        // Cast to bigint to avoid integer overflow for large rasters (width * height can exceed int32).
         await using var command = connection.CreateCommand();
         command.Transaction = transaction;
-        command.CommandText = $"""
-            INSERT INTO {_rasterStatisticsTable} (raster_data_id, band_number, min_value, max_value, mean_value, std_dev, valid_pixel_count, nodata_pixel_count)
-            SELECT @rasterId, sub.band_num,
-                   (sub.stats).min, (sub.stats).max, (sub.stats).mean, (sub.stats).stddev,
-                   (sub.stats).count,
-                   (sub.total_pixels - (sub.stats).count)
-            FROM (
-                SELECT g.band_num, ST_SummaryStats(r.raster, g.band_num) AS stats,
-                       (r.width::bigint * r.height::bigint) AS total_pixels
-                FROM {_rasterDataTable} r,
-                     generate_series(1, @bandCount) AS g(band_num)
-                WHERE r.id = @rasterId
-            ) sub
-            """;
+        command.CommandText = BuildComputeStatisticsSql();
         command.AddParameter("@rasterId", rasterId);
         command.AddParameter("@bandCount", bandCount);
 
@@ -804,6 +765,26 @@ internal sealed class PostgresRasterImportService : IRasterImportService
 
         return rowsInserted;
     }
+
+    private string BuildComputeStatisticsSql() => $"""
+        WITH src AS MATERIALIZED (
+            SELECT {_blocks.All("r")} AS rast,
+                   (r.width::bigint * r.height::bigint) AS total_pixels
+            FROM {_rasterDataTable} r
+            WHERE r.id = @rasterId
+        )
+        INSERT INTO {_rasterStatisticsTable} (raster_data_id, band_number, min_value, max_value, mean_value, std_dev, valid_pixel_count, nodata_pixel_count)
+        SELECT @rasterId, sub.band_num,
+               (sub.stats).min, (sub.stats).max, (sub.stats).mean, (sub.stats).stddev,
+               (sub.stats).count,
+               (sub.total_pixels - (sub.stats).count)
+        FROM (
+            SELECT g.band_num, ST_SummaryStats(src.rast, g.band_num) AS stats,
+                   src.total_pixels
+            FROM src,
+                 generate_series(1, @bandCount) AS g(band_num)
+        ) sub
+        """;
 
     private async Task<int> GenerateAndStoreTilesAsync(
         DbConnection connection,
@@ -819,7 +800,7 @@ internal sealed class PostgresRasterImportService : IRasterImportService
         var totalTiles = 0;
         // Geographic ±90 corners fail bare ST_Transform to EPSG:3857. Clip through the
         // shared geometry chokepoint before the tile-index math and the raster warp.
-        var mercatorEnvelope = RasterWebMercatorSql.BuildEnvelopeExpression("ST_Envelope(r.raster)", sourceSrid);
+        var mercatorEnvelope = RasterWebMercatorSql.BuildEnvelopeExpression("r.envelope", sourceSrid);
 
         // Import has already persisted all band statistics in this transaction. Use the same
         // display stretch as dynamic tiles, without rescanning the raster for every tile.
@@ -863,7 +844,8 @@ internal sealed class PostgresRasterImportService : IRasterImportService
                     -((ST_YMax({envelope}) - ST_YMin({envelope})) / 256.0),
                     0.0, 0.0, 3857)
                 """;
-            var framedRaster = RasterCorrectedNearestSql.Sample("r.raster", grid);
+            var pixels = _blocks.RequestWindow("r", envelope, new RasterOutputSize(256, 256));
+            var framedRaster = RasterCorrectedNearestSql.Sample("tile_source.pixels", grid);
             var displayRaster = PostgresRasterStore.BuildTileDisplayRasterExpression(
                 framedRaster, grid, RasterFormat.PNG, stretchBounds,
                 $"SELECT second_band_is_alpha FROM {_rasterDataTable} WHERE id = @rasterId");
@@ -885,8 +867,10 @@ internal sealed class PostgresRasterImportService : IRasterImportService
                     SELECT @rasterId, 0, 0, 0,
                         encoded.tile_data, 'image/png', @rendererVersion, sha256(encoded.tile_data)
                     FROM {_rasterDataTable} r
+                    CROSS JOIN LATERAL (SELECT {pixels} AS pixels) AS tile_source
                     CROSS JOIN LATERAL {encodedTile} encoded
                     WHERE r.id = @rasterId
+                      AND encoded.tile_data IS NOT NULL
                     ON CONFLICT (raster_data_id, zoom_level, tile_x, tile_y) DO UPDATE SET
                         tile_data = EXCLUDED.tile_data,
                         renderer_version = EXCLUDED.renderer_version,
@@ -920,9 +904,11 @@ internal sealed class PostgresRasterImportService : IRasterImportService
                             LEAST((1 << @zoom) - 1, ((1 << (@zoom - 1)) - floor(ST_YMin({mercatorEnvelope}) / (40075016.686 / (1 << @zoom)))::int))
                         ) AS y
                     ) t
+                    CROSS JOIN LATERAL (SELECT {pixels} AS pixels) AS tile_source
                     CROSS JOIN LATERAL {encodedTile} encoded
                     WHERE r.id = @rasterId
-                      AND ST_Intersects(ST_ConvexHull(r.raster), ST_Transform(ST_TileEnvelope(@zoom, t.x, t.y), ST_SRID(r.raster)))
+                      AND ST_Intersects(r.convex_hull, ST_Transform(ST_TileEnvelope(@zoom, t.x, t.y), r.srid))
+                      AND encoded.tile_data IS NOT NULL
                     ON CONFLICT (raster_data_id, zoom_level, tile_x, tile_y) DO UPDATE SET
                         tile_data = EXCLUDED.tile_data,
                         renderer_version = EXCLUDED.renderer_version,
@@ -987,12 +973,12 @@ internal sealed class PostgresRasterImportService : IRasterImportService
                     // ground resolution. ground_resolution caches the resulting metres/pixel so the
                     // read path can pick a level without detoasting the raster payload. The factor is
                     // skipped when it would not coarsen the source (target res <= source res).
-                    var mercatorRaster = RasterWebMercatorSql.BuildRasterExpression("raster", sourceSrid);
+                    var mercatorRaster = RasterWebMercatorSql.BuildRasterExpression(_blocks.All("r"), sourceSrid);
                     command.CommandText = $"""
                         WITH src AS (
                             SELECT {mercatorRaster} AS rast
-                            FROM {_rasterDataTable}
-                            WHERE id = @rasterId
+                            FROM {_rasterDataTable} r
+                            WHERE r.id = @rasterId
                         ),
                         scaled AS (
                             SELECT
@@ -1057,7 +1043,7 @@ internal sealed class PostgresRasterImportService : IRasterImportService
                     INSERT INTO {_rasterFootprintsTable} (raster_data_id, footprint, seamline, srid, updated_at)
                     SELECT @rasterId, hull, hull, @srid, NOW()
                     FROM (
-                        SELECT ST_ConvexHull(raster) AS hull
+                        SELECT convex_hull AS hull
                         FROM {_rasterDataTable}
                         WHERE id = @rasterId
                     ) AS f

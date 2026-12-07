@@ -1393,6 +1393,7 @@ public sealed partial class PostgresStudioPackageStoreTests(PostgresFixture fixt
                      "126_AddStudioContentHashInput.sql",
                      "134_VersionCanonicalDeployments.sql",
                      "162_CreateStudioDraftRevisions.sql",
+                     "259_AddStudioDraftExpectedCurrentVersion.sql",
                  })
         {
             await ApplyStudioMigrationAsync(schema, migrationFile, root);

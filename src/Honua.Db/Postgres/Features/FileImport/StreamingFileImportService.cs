@@ -489,7 +489,11 @@ internal sealed partial class StreamingFileImportService : IFileImportService
                 fileStream.Position = 0;
             }
 
-            (var sourceSrid, warnings, var sourceCrsRefusal) = await ResolveSourceCrsAsync(new(request, format.Value, fileStream) { DetectedSrid = detectedSrid, Shapefile = shapefileScratch, Warnings = warnings }, cancellationToken);
+            var crsResolution = ResolveSourceCrs(new(request, format.Value, fileStream) { DetectedSrid = detectedSrid, Shapefile = shapefileScratch, Warnings = warnings });
+            var sourceSrid = crsResolution.Srid;
+            warnings = crsResolution.Warnings;
+            var sourceCrsRefusal = crsResolution.RefusalMessage;
+            var checksUndeclaredCrsInPass = crsResolution.ChecksUndeclaredCrsInPass;
             if (!sourceSrid.HasValue)
             {
                 errorMessage = sourceCrsRefusal;
@@ -532,27 +536,6 @@ internal sealed partial class StreamingFileImportService : IFileImportService
                     sridValidationErrors[0].Code,
                     sridValidationErrors);
                 return result;
-            }
-
-            if (format.Value is SupportedFileFormat.Csv or SupportedFileFormat.Wkt && !request.SourceSrid.HasValue)
-            {
-                if (!fileStream.CanSeek)
-                {
-                    var seekable = await SpillToSeekableTempAsync(fileStream, cancellationToken);
-                    if (shouldDisposeStream) await fileStream.DisposeAsync();
-                    fileStream = seekable;
-                    shouldDisposeStream = true;
-                    totalBytes = seekable.Length;
-                }
-                if (await FindMixedSourceCrsAsync(
-                        fileStream,
-                        new SourceCrsUniformityCheck(format.Value, sourceSrid.Value, request.CsvOptions),
-                        cancellationToken) is { } mixedSourceCrs)
-                {
-                    return ImportResult.CreateFailure(request.TableName, format.Value, mixedSourceCrs,
-                        stopwatch.Elapsed, warnings, ImportValidationErrorCodes.SourceSridHeterogeneous,
-                        [ImportValidationIssue.Create(ImportValidationErrorCodes.SourceSridHeterogeneous, mixedSourceCrs)]);
-                }
             }
 
             // Non-fatal preflight issues (e.g. GeoJSON geometries that will be repaired by the
@@ -604,17 +587,18 @@ internal sealed partial class StreamingFileImportService : IFileImportService
             ImportTargetChange? targetChange;
             string? keyField;
             (importedCount, failedCount, repairedCount, warnings, rowIssues, physicalTableName, replacementBlocked, typedColumns, targetSrid, targetChange, keyField) = await ImportStreamingAsync(
-                request,
-                fileStream,
-                format.Value,
-                sourceSrid.Value,
-                warnings,
-                progress,
-                jobId,
-                cancellationToken,
-                shapefileScratch,
-                fileGdbScratch,
-                coordinateEpoch);
+                new StreamingImportPlan(request, fileStream, format.Value)
+                {
+                    SourceSrid = sourceSrid.Value,
+                    Warnings = warnings,
+                    Progress = progress,
+                    JobId = jobId,
+                    ShapefileScratch = shapefileScratch,
+                    FileGdbScratch = fileGdbScratch,
+                    CoordinateEpoch = coordinateEpoch,
+                    ChecksUndeclaredCrsInPass = checksUndeclaredCrsInPass,
+                },
+                cancellationToken);
 
             // A replace whose load dropped rows against an already-populated target never
             // promoted its staging sibling (see ImportStreamingAsync) — the live target is

@@ -38084,12 +38084,12 @@
       },
       "ImportGeoservicesCredentialRequest": {
         "type": "object",
-        "description": "Inbound ArcGIS credential descriptor. Queued imports must use the secret-reference fields; inline token/password values are accepted for discovery only.",
+        "description": "Inbound ArcGIS credential descriptor. Queued imports accept secret references or inline credentials (which the server stores encrypted in the operation secret store for the job's lifetime and strips before enqueueing).",
         "properties": {
           "mode": {
             "type": "string",
             "nullable": true,
-            "description": "Authentication mode label."
+            "description": "Authentication mode label (token, oauth, basic, or arcgis-token)."
           },
           "accessTokenSecretReference": {
             "type": "string",
@@ -38118,6 +38118,16 @@
           "oAuthTokenEndpoint": {
             "type": "string",
             "nullable": true
+          },
+          "tokenUrl": {
+            "type": "string",
+            "nullable": true,
+            "description": "Optional token endpoint URL override for arcgis-token mode."
+          },
+          "referer": {
+            "type": "string",
+            "nullable": true,
+            "description": "Optional referer bound to a generated ArcGIS token."
           }
         }
       },

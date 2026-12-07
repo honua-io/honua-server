@@ -16,12 +16,14 @@ using Honua.Core.Features.FileImport.Abstractions;
 using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.Migration.Domain;
 using Honua.Core.Features.Migration.Services;
+using Honua.Core.Features.Operations.Abstractions;
 using Honua.Core.Features.FileImport.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Import;
 using Honua.Migration;
 using Honua.Import.FileImport;
 using Honua.Import.RasterImport;
+using Honua.Server.Features.Operations;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
@@ -41,7 +43,7 @@ namespace Honua.Server.Tests.Import;
 [Collection(WebAppFixtureJobSubstrateExtensions.JobSubstrateCollection)]
 [Protocol(TestProtocols.Admin)]
 [Operation(Operations.Import)]
-public class GeoservicesImportEndpointTests(GeoservicesImportEndpointTests.ImportHost host)
+public partial class GeoservicesImportEndpointTests(GeoservicesImportEndpointTests.ImportHost host)
     : IClassFixture<GeoservicesImportEndpointTests.ImportHost>
 {
     private readonly HttpClient _client = host.Client;
@@ -472,8 +474,14 @@ public class GeoservicesImportEndpointTests(GeoservicesImportEndpointTests.Impor
 
     [IntegrationTest]
     [Endpoint("POST /api/v1/admin/import/geoservices/start")]
-    public async Task Start_WithPlaintextToken_ReturnsBadRequest()
+    public async Task Start_WithPlaintextToken_WhenOperationSecretStoreUnavailable_ReturnsBadRequest()
     {
+        await using var isolatedFixture = new WebAppFixture().WithProductionJobSubstrate()
+            .WithTestLicense(HonuaEdition.Enterprise)
+            .ReplaceService<IOperationSecretStore>(new UnavailableOperationSecretStore())
+            .ConfigureServices(ImportWorkerTestServices.RemoveHostedImportWorkers);
+        await isolatedFixture.InitializeAsync();
+
         var request = new
         {
             ServiceUrl = "https://example.com/arcgis/rest/services/Test/FeatureServer",
@@ -486,7 +494,7 @@ public class GeoservicesImportEndpointTests(GeoservicesImportEndpointTests.Impor
             }
         };
 
-        var response = await _client.PostAsJsonAsync("/api/v1/admin/import/geoservices/start", request);
+        var response = await isolatedFixture.Client.PostAsJsonAsync("/api/v1/admin/import/geoservices/start", request);
 
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         var content = await response.Content.ReadAsStringAsync();

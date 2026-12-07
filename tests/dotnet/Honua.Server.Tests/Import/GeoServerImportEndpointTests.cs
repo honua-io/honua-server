@@ -26,6 +26,7 @@ using Honua.Import;
 using Honua.Migration;
 using Honua.Import.FileImport;
 using Honua.Import.RasterImport;
+using Honua.Server.Tests.Infrastructure;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
@@ -40,38 +41,58 @@ using NSubstitute;
 
 namespace Honua.Server.Tests.Import;
 
-[Collection("Database")]
+[Collection(WebAppFixtureJobSubstrateExtensions.JobSubstrateCollection)]
 [Protocol(TestProtocols.Admin)]
 [Operation(Operations.Import)]
 public class GeoServerImportEndpointTests : IAsyncLifetime
 {
+    private readonly DatabaseFixtureAdapter _database;
     private readonly TestGeoServerImportService _importService = new(TimeSpan.FromMilliseconds(250));
-    private readonly WebAppFixture _fixture;
-    private HttpClient _client = null!;
+    private WebAppFixture? _fixture;
+    private HttpClient? _client;
 
-    public GeoServerImportEndpointTests()
+    public GeoServerImportEndpointTests(DatabaseFixtureAdapter database)
     {
+        _database = database;
+    }
+
+    public Task InitializeAsync() => _database.DataSource.ClearJobSubstrateAsync();
+
+    public async Task DisposeAsync()
+    {
+        if (_fixture is not null)
+        {
+            await _fixture.DisposeAsync();
+        }
+        await _database.DataSource.ClearJobSubstrateAsync();
+    }
+
+    // Tests that build their own isolated job-substrate host must not share the database
+    // with a second live default worker, so the default host starts only when used.
+    private async Task<HttpClient> GetDefaultClientAsync()
+    {
+        if (_client is not null)
+        {
+            return _client;
+        }
+
         // The geoserver import endpoints are gated behind the Enterprise "import.geoserver"
         // entitlement (FeatureCatalog); without an Enterprise license every discover/start
         // request short-circuits to 402 before reaching the behavior under test.
         _fixture = new WebAppFixture().WithProductionJobSubstrate()
             .WithTestLicense(HonuaEdition.Enterprise)
             .ReplaceService<IGeoServerImportService>(_importService);
-    }
-
-    public async Task InitializeAsync()
-    {
         await _fixture.InitializeAsync();
         _client = _fixture.Client;
+        return _client;
     }
-
-    public Task DisposeAsync() => _fixture.DisposeAsync();
 
     [IntegrationTest]
     [Endpoint("POST /api/v1/admin/import/geoserver/discover")]
     public async Task Discover_WithMissingGeoServerUrl_ReturnsBadRequest()
     {
-        var response = await _client.PostAsJsonAsync("/api/v1/admin/import/geoserver/discover", new { });
+        var client = await GetDefaultClientAsync();
+        var response = await client.PostAsJsonAsync("/api/v1/admin/import/geoserver/discover", new { });
 
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         (await response.Content.ReadAsStringAsync()).Should().Contain("GeoServerRestUrl is required");
@@ -81,7 +102,8 @@ public class GeoServerImportEndpointTests : IAsyncLifetime
     [Endpoint("POST /api/v1/admin/import/geoserver/discover")]
     public async Task Discover_WithInvalidUrl_ReturnsBadRequest()
     {
-        var response = await _client.PostAsJsonAsync("/api/v1/admin/import/geoserver/discover", new
+        var client = await GetDefaultClientAsync();
+        var response = await client.PostAsJsonAsync("/api/v1/admin/import/geoserver/discover", new
         {
             GeoServerRestUrl = "not-a-valid-url"
         });
@@ -94,7 +116,8 @@ public class GeoServerImportEndpointTests : IAsyncLifetime
     [Endpoint("POST /api/v1/admin/import/geoserver/discover")]
     public async Task Discover_WithValidUrl_ReturnsServiceInfo()
     {
-        var response = await _client.PostAsJsonAsync("/api/v1/admin/import/geoserver/discover", new
+        var client = await GetDefaultClientAsync();
+        var response = await client.PostAsJsonAsync("/api/v1/admin/import/geoserver/discover", new
         {
             GeoServerRestUrl = "https://example.com/geoserver/rest"
         });
@@ -112,7 +135,8 @@ public class GeoServerImportEndpointTests : IAsyncLifetime
     [Endpoint("POST /api/v1/admin/import/geoserver/start")]
     public async Task Start_WithMissingGeoServerUrl_ReturnsBadRequest()
     {
-        var response = await _client.PostAsJsonAsync("/api/v1/admin/import/geoserver/start", new
+        var client = await GetDefaultClientAsync();
+        var response = await client.PostAsJsonAsync("/api/v1/admin/import/geoserver/start", new
         {
             DryRun = true
         });
@@ -125,7 +149,8 @@ public class GeoServerImportEndpointTests : IAsyncLifetime
     [Endpoint("POST /api/v1/admin/import/geoserver/start")]
     public async Task Start_WithoutDryRunAndWithoutApplyMode_ReturnsSafetyGateError()
     {
-        var response = await _client.PostAsJsonAsync("/api/v1/admin/import/geoserver/start", new
+        var client = await GetDefaultClientAsync();
+        var response = await client.PostAsJsonAsync("/api/v1/admin/import/geoserver/start", new
         {
             GeoServerRestUrl = "https://example.com/geoserver/rest",
             DryRun = false
@@ -141,7 +166,8 @@ public class GeoServerImportEndpointTests : IAsyncLifetime
     [Endpoint("POST /api/v1/admin/import/geoserver/start")]
     public async Task Start_WithoutDryRun_QueuesApplyPlanJob()
     {
-        var startResponse = await _client.PostAsJsonAsync("/api/v1/admin/import/geoserver/start", new
+        var client = await GetDefaultClientAsync();
+        var startResponse = await client.PostAsJsonAsync("/api/v1/admin/import/geoserver/start", new
         {
             GeoServerRestUrl = "https://example.com/geoserver/rest",
             DryRun = false,
@@ -163,7 +189,8 @@ public class GeoServerImportEndpointTests : IAsyncLifetime
     [Endpoint("POST /api/v1/admin/import/geoserver/start")]
     public async Task Start_WithPlaintextPassword_ReturnsBadRequest()
     {
-        var response = await _client.PostAsJsonAsync("/api/v1/admin/import/geoserver/start", new
+        var client = await GetDefaultClientAsync();
+        var response = await client.PostAsJsonAsync("/api/v1/admin/import/geoserver/start", new
         {
             GeoServerRestUrl = "https://example.com/geoserver/rest",
             Username = "admin",
@@ -233,7 +260,8 @@ public class GeoServerImportEndpointTests : IAsyncLifetime
     [Endpoint("POST /api/v1/admin/import/geoserver/start")]
     public async Task Start_WithValidDryRun_QueuesAndCompletesJob()
     {
-        var startResponse = await _client.PostAsJsonAsync("/api/v1/admin/import/geoserver/start", new
+        var client = await GetDefaultClientAsync();
+        var startResponse = await client.PostAsJsonAsync("/api/v1/admin/import/geoserver/start", new
         {
             GeoServerRestUrl = "https://example.com/geoserver/rest",
             DryRun = true
@@ -242,11 +270,11 @@ public class GeoServerImportEndpointTests : IAsyncLifetime
         startResponse.StatusCode.Should().Be(HttpStatusCode.Accepted);
         var jobId = await GetJobIdAsync(startResponse);
 
-        var listResponse = await _client.GetAsync("/api/v1/admin/import/geoserver/jobs");
+        var listResponse = await client.GetAsync("/api/v1/admin/import/geoserver/jobs");
         listResponse.StatusCode.Should().Be(HttpStatusCode.OK);
         (await listResponse.Content.ReadAsStringAsync()).Should().Contain(jobId);
 
-        var completed = await WaitForJobStatusAsync(jobId, "Completed", TimeSpan.FromSeconds(20));
+        using var completed = await WaitForJobStatusAsync(jobId, "Completed", TimeSpan.FromSeconds(20));
         completed.RootElement.GetProperty("jobId").GetString().Should().Be(jobId);
         completed.RootElement.GetProperty("status").GetString().Should().Be("Completed");
         completed.RootElement.GetProperty("progress").GetProperty("currentPhase").GetString().Should().Be("Dry run completed");
@@ -256,7 +284,8 @@ public class GeoServerImportEndpointTests : IAsyncLifetime
     [Endpoint("GET /api/v1/admin/import/geoserver/jobs")]
     public async Task ListJobs_WithQueuedJob_ReturnsActiveJobs()
     {
-        var startResponse = await _client.PostAsJsonAsync("/api/v1/admin/import/geoserver/start", new
+        var client = await GetDefaultClientAsync();
+        var startResponse = await client.PostAsJsonAsync("/api/v1/admin/import/geoserver/start", new
         {
             GeoServerRestUrl = "https://example.com/geoserver/rest",
             DryRun = true
@@ -265,7 +294,7 @@ public class GeoServerImportEndpointTests : IAsyncLifetime
         startResponse.StatusCode.Should().Be(HttpStatusCode.Accepted);
         var jobId = await GetJobIdAsync(startResponse);
 
-        var response = await _client.GetAsync("/api/v1/admin/import/geoserver/jobs");
+        var response = await client.GetAsync("/api/v1/admin/import/geoserver/jobs");
         response.StatusCode.Should().Be(HttpStatusCode.OK);
 
         using var payload = await response.Content.ReadFromJsonAsync<JsonDocument>();
@@ -273,13 +302,17 @@ public class GeoServerImportEndpointTests : IAsyncLifetime
         payload!.RootElement.GetProperty("jobs").EnumerateArray()
             .Select(element => element.GetProperty("jobId").GetString())
             .Should().Contain(jobId);
+
+        using var completed = await WaitForJobStatusAsync(jobId, "Completed", TimeSpan.FromSeconds(20));
+        completed.RootElement.GetProperty("status").GetString().Should().Be("Completed");
     }
 
     [IntegrationTest]
     [Endpoint("GET /api/v1/admin/import/geoserver/jobs/{jobId}")]
     public async Task GetJobStatus_WithNonExistentJob_ReturnsNotFound()
     {
-        var response = await _client.GetAsync("/api/v1/admin/import/geoserver/jobs/nonexistent123");
+        var client = await GetDefaultClientAsync();
+        var response = await client.GetAsync("/api/v1/admin/import/geoserver/jobs/nonexistent123");
 
         response.StatusCode.Should().Be(HttpStatusCode.NotFound);
         (await response.Content.ReadAsStringAsync()).Should().Contain("GeoServer import job not found");
@@ -464,7 +497,7 @@ public class GeoServerImportEndpointTests : IAsyncLifetime
     }
 
     private Task<JsonDocument> WaitForJobStatusAsync(string jobId, string expectedStatus, TimeSpan timeout)
-        => WaitForJobStatusAsync(_client, jobId, expectedStatus, timeout);
+        => WaitForJobStatusAsync(_client!, jobId, expectedStatus, timeout);
 
     private static async Task<JsonDocument> WaitForJobStatusAsync(HttpClient client, string jobId, string expectedStatus, TimeSpan timeout)
     {

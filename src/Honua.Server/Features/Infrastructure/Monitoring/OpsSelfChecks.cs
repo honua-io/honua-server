@@ -25,6 +25,10 @@ internal interface IOpsSelfCheckSource
     bool MonitorsObjectStorage { get; }
 
     Task<bool> ReadObjectStorageReachableAsync(CancellationToken cancellationToken);
+
+    bool MonitorsSignInFailures => false;
+
+    Task<int> ReadActiveSignInLockoutCountAsync(CancellationToken cancellationToken) => Task.FromResult(0);
 }
 
 internal sealed record OpsIdentityProviderHealth(Guid ProviderId, bool IsReachable);
@@ -41,6 +45,7 @@ internal sealed partial class OpsSelfChecks(TimeProvider clock, IOpsSelfCheckSou
     internal const string AlertSubscriptionRule = "ops-alert-subscription-unconfirmed";
     internal const string CollectionRule = "self-check-unavailable";
     internal const string ObjectStorageRule = "object-storage-unreachable";
+    internal const string SignInFailuresRule = "repeated-sign-in-failures";
     private const string AlertSubscriptionComponent = "alert-subscription";
 
     private readonly SemaphoreSlim _gate = new(1, 1);
@@ -52,6 +57,7 @@ internal sealed partial class OpsSelfChecks(TimeProvider clock, IOpsSelfCheckSou
     private DateTimeOffset? _releaseReadAt;
     private DateTimeOffset? _subscriptionReadAt;
     private DateTimeOffset? _objectStorageReadAt;
+    private DateTimeOffset? _signInFailuresReadAt;
     // A failed feed read retries after five minutes, doubling to hourly, instead of leaving its warning up for a day;
     // the cap keeps several replicas inside the feed's unauthenticated hourly quota.
     private TimeSpan _releaseInterval = ReleaseInterval;
@@ -65,6 +71,7 @@ internal sealed partial class OpsSelfChecks(TimeProvider clock, IOpsSelfCheckSou
     private OpsSelfCheckEvaluation _releaseSample = new([], []);
     private OpsSelfCheckEvaluation _subscriptionSample = new([], []);
     private OpsSelfCheckEvaluation _objectStorageSample = new([], []);
+    private OpsSelfCheckEvaluation _signInFailuresSample = new([], []);
 
     public async Task<IReadOnlyList<OpsFinding>> EvaluateAsync(CancellationToken cancellationToken = default)
         => (await EvaluateWithEvidenceAsync(cancellationToken).ConfigureAwait(false)).Findings;
@@ -75,38 +82,61 @@ internal sealed partial class OpsSelfChecks(TimeProvider clock, IOpsSelfCheckSou
         try
         {
             var now = clock.GetUtcNow();
-            if (_providersReadAt is null || now - _providersReadAt >= TimeSpan.FromMinutes(5))
-            {
-                (_providerSample, _) = await CollectAsync(new(ReadProvidersAsync, "sign-in-providers", TimeSpan.FromMinutes(5)), now, cancellationToken).ConfigureAwait(false);
-                _providersReadAt = now;
-            }
-            if (_releaseReadAt is null || now - _releaseReadAt >= _releaseInterval)
-            {
-                (_releaseSample, var succeeded) = await CollectAsync(new(ReadReleaseAsync, "public-release-feed", ReleaseInterval), now, cancellationToken).ConfigureAwait(false);
-                _releaseReadAt = now;
-                _releaseInterval = succeeded ? ReleaseInterval : NextReleaseRetry(_releaseInterval);
-            }
-            if (source.HasManagedKey && (_keyReadAt is null || now - _keyReadAt >= TimeSpan.FromMinutes(1)))
-            {
-                (_keySample, _) = await CollectAsync(new(ReadManagedKeyAsync, "key-ring", TimeSpan.FromMinutes(1)), now, cancellationToken).ConfigureAwait(false);
-                _keyReadAt = now;
-            }
-            if (source.MonitorsAlertSubscription && (_subscriptionReadAt is null || now - _subscriptionReadAt >= TimeSpan.FromMinutes(5)))
-            {
-                _subscriptionSample = await SampleAlertSubscriptionAsync(now, cancellationToken).ConfigureAwait(false);
-                _subscriptionReadAt = now;
-            }
-            if (source.MonitorsObjectStorage && (_objectStorageReadAt is null || now - _objectStorageReadAt >= TimeSpan.FromMinutes(1)))
-            {
-                (_objectStorageSample, _) = await CollectAsync(new(ReadObjectStorageAsync, "object-storage", TimeSpan.FromMinutes(1)), now, cancellationToken).ConfigureAwait(false);
-                _objectStorageReadAt = now;
-            }
-            OpsSelfCheckEvaluation[] samples = [_providerSample, _releaseSample, _keySample, _subscriptionSample, _objectStorageSample];
+            await RefreshPlatformSamplesAsync(now, cancellationToken).ConfigureAwait(false);
+            await RefreshDependencySamplesAsync(now, cancellationToken).ConfigureAwait(false);
+            OpsSelfCheckEvaluation[] samples =
+            [
+                _providerSample,
+                _releaseSample,
+                _keySample,
+                _subscriptionSample,
+                _objectStorageSample,
+                _signInFailuresSample,
+            ];
             return new([.. samples.SelectMany(sample => sample.Findings)], [.. samples.SelectMany(sample => sample.Sources)]);
         }
         finally
         {
             _gate.Release();
+        }
+    }
+
+    private async Task RefreshPlatformSamplesAsync(DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        if (_providersReadAt is null || now - _providersReadAt >= TimeSpan.FromMinutes(5))
+        {
+            (_providerSample, _) = await CollectAsync(new(ReadProvidersAsync, "sign-in-providers", TimeSpan.FromMinutes(5)), now, cancellationToken).ConfigureAwait(false);
+            _providersReadAt = now;
+        }
+        if (_releaseReadAt is null || now - _releaseReadAt >= _releaseInterval)
+        {
+            (_releaseSample, var succeeded) = await CollectAsync(new(ReadReleaseAsync, "public-release-feed", ReleaseInterval), now, cancellationToken).ConfigureAwait(false);
+            _releaseReadAt = now;
+            _releaseInterval = succeeded ? ReleaseInterval : NextReleaseRetry(_releaseInterval);
+        }
+        if (source.MonitorsSignInFailures && (_signInFailuresReadAt is null || now - _signInFailuresReadAt >= TimeSpan.FromMinutes(1)))
+        {
+            (_signInFailuresSample, _) = await CollectAsync(new(ReadSignInFailuresAsync, "sign-in-failures", TimeSpan.FromMinutes(1)), now, cancellationToken).ConfigureAwait(false);
+            _signInFailuresReadAt = now;
+        }
+    }
+
+    private async Task RefreshDependencySamplesAsync(DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        if (source.HasManagedKey && (_keyReadAt is null || now - _keyReadAt >= TimeSpan.FromMinutes(1)))
+        {
+            (_keySample, _) = await CollectAsync(new(ReadManagedKeyAsync, "key-ring", TimeSpan.FromMinutes(1)), now, cancellationToken).ConfigureAwait(false);
+            _keyReadAt = now;
+        }
+        if (source.MonitorsAlertSubscription && (_subscriptionReadAt is null || now - _subscriptionReadAt >= TimeSpan.FromMinutes(5)))
+        {
+            _subscriptionSample = await SampleAlertSubscriptionAsync(now, cancellationToken).ConfigureAwait(false);
+            _subscriptionReadAt = now;
+        }
+        if (source.MonitorsObjectStorage && (_objectStorageReadAt is null || now - _objectStorageReadAt >= TimeSpan.FromMinutes(1)))
+        {
+            (_objectStorageSample, _) = await CollectAsync(new(ReadObjectStorageAsync, "object-storage", TimeSpan.FromMinutes(1)), now, cancellationToken).ConfigureAwait(false);
+            _objectStorageReadAt = now;
         }
     }
 
@@ -174,6 +204,20 @@ internal sealed partial class OpsSelfChecks(TimeProvider clock, IOpsSelfCheckSou
         return [CreateFinding(new(ObjectStorageRule, new() { WorkloadId = "output-object-store" }, now), new(
             OpsFindingSeverity.Critical, "Honua cannot reach its object storage",
             "Exports, analysis results and large imports that write to object storage will fail. Check that the bucket exists and that the server's role can still list and write it."))];
+    }
+
+    private async Task<IReadOnlyList<OpsFinding>> ReadSignInFailuresAsync(DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        var lockedOutSources = await source.ReadActiveSignInLockoutCountAsync(cancellationToken).ConfigureAwait(false);
+        if (lockedOutSources <= 0)
+        {
+            return [];
+        }
+        var explanation = lockedOutSources == 1
+            ? "1 client source is currently temporarily locked out after repeated failed sign-in attempts. Check authentication audit logs for misconfigured clients or credential guessing; this notice clears once the lockout window expires."
+            : $"{lockedOutSources} client sources are currently temporarily locked out after repeated failed sign-in attempts. Check authentication audit logs for misconfigured clients or credential guessing; this notice clears once the lockout windows expire.";
+        return [CreateFinding(new(SignInFailuresRule, new() { WorkloadId = "sign-in" }, now), new(
+            OpsFindingSeverity.Warning, "Repeated failed sign-in attempts detected", explanation))];
     }
 
     private async Task<IReadOnlyList<OpsFinding>> ReadProvidersAsync(DateTimeOffset now, CancellationToken cancellationToken)

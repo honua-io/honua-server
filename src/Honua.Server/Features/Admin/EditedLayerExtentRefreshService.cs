@@ -47,7 +47,7 @@ internal sealed partial class EditedLayerExtentRefreshService(
         var refreshed = await services.GetRequiredService<ILayerPublishingService>()
             .RefreshEditedLayerExtentsAsync(connectionString, MetadataEnvironment(services), cancellationToken)
             .ConfigureAwait(false);
-        foreach (var service in refreshed)
+        foreach (var service in refreshed.Where(static service => service.ServedExtentChanged))
         {
             await EvictServiceCatalogAsync(services, service, cancellationToken).ConfigureAwait(false);
         }
@@ -59,7 +59,7 @@ internal sealed partial class EditedLayerExtentRefreshService(
     {
         try
         {
-            await ServiceCatalogCacheEviction.EvictAsync(
+            await ServiceCatalogCacheEviction.EvictAfterEditAsync(
                     services,
                     new ServiceCatalogChange(
                         service.ServiceExtentUpdated ? service.ServiceName : null, service.Layers.Select(layer => layer.StorageLayerId)),

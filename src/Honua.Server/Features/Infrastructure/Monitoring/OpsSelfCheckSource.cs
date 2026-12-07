@@ -21,6 +21,10 @@ internal sealed record OpsSelfCheckEnvironment(ManagedKeyRingProtection? Ring, s
 
     public IHealthCheck? ObjectStorage { get; init; }
 
+    public IAuthenticationFailureLimiter? AuthenticationFailureLimiter { get; init; }
+
+    public IAuthenticationFailureLedger? AuthenticationFailureLedger { get; init; }
+
     public static string ReadVersion() => typeof(OpsSelfCheckSource).Assembly
         .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "unknown";
 }
@@ -60,6 +64,23 @@ internal sealed class OpsSelfCheckSource(
         => environment.AlertSubscription?.ReadAsync(cancellationToken) ?? Task.FromResult<AlertSubscriptionHealth?>(null);
 
     public bool MonitorsObjectStorage => environment.ObjectStorage is not null;
+
+    public bool MonitorsSignInFailures => environment.AuthenticationFailureLimiter is not null
+        || environment.AuthenticationFailureLedger is not null;
+
+    public async Task<int> ReadActiveSignInLockoutCountAsync(CancellationToken cancellationToken)
+    {
+        var localCount = environment.AuthenticationFailureLimiter?.ActiveRefusalCount() ?? 0;
+        if (environment.AuthenticationFailureLedger is not { } ledger)
+        {
+            return localCount;
+        }
+
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        budget.CancelAfter(RequestTimeout);
+        var sharedRefusals = await ledger.ReadRefusalsAsync(budget.Token).ConfigureAwait(false);
+        return Math.Max(localCount, sharedRefusals.Count);
+    }
 
     public async Task<bool> ReadObjectStorageReachableAsync(CancellationToken cancellationToken)
     {

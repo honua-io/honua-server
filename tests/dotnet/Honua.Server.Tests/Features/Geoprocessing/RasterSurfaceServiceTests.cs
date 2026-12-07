@@ -183,22 +183,8 @@ public sealed class RasterSurfaceServiceTests : IAsyncLifetime
     {
         await using var connection = await _fixture.Postgres.GetConnectionAsync(_fixture.CurrentSchema);
         await using var command = connection.CreateCommand();
-        command.CommandText = """
-            CREATE TABLE IF NOT EXISTS raster_data (
-                id BIGSERIAL PRIMARY KEY,
-                layer_id INTEGER NOT NULL,
-                name VARCHAR(255) NOT NULL,
-                description TEXT,
-                raster raster NOT NULL,
-                acquisition_date TIMESTAMPTZ,
-                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-                updated_at TIMESTAMPTZ,
-                width INTEGER GENERATED ALWAYS AS (ST_Width(raster)) STORED,
-                height INTEGER GENERATED ALWAYS AS (ST_Height(raster)) STORED,
-                band_count INTEGER GENERATED ALWAYS AS (ST_NumBands(raster)) STORED,
-                pixel_type VARCHAR(10) GENERATED ALWAYS AS (ST_BandPixelType(raster, 1)) STORED,
-                srid INTEGER GENERATED ALWAYS AS (ST_SRID(raster)) STORED
-            );
+        command.CommandText = $"""
+            {RasterBlockStorage.RasterDataTableDdl}
 
             CREATE TABLE IF NOT EXISTS raster_statistics (
                 id BIGSERIAL PRIMARY KEY,
@@ -235,11 +221,9 @@ public sealed class RasterSurfaceServiceTests : IAsyncLifetime
         await using var connection = await _fixture.Postgres.GetConnectionAsync(_fixture.CurrentSchema);
         await using var command = connection.CreateCommand();
         command.CommandText = """
-            INSERT INTO raster_data (layer_id, name, description, raster)
-            VALUES (
+            SELECT insert_raster_data(
                 @layerId,
                 @name,
-                'test-dem',
                 ST_SetValues(
                     ST_AddBand(
                         ST_MakeEmptyRaster(3, 3, 0, 3, 1, -1, 0, 0, 4326),
@@ -254,8 +238,8 @@ public sealed class RasterSurfaceServiceTests : IAsyncLifetime
                         ARRAY[1.0::float8, 2.0::float8, 3.0::float8],
                         ARRAY[4.0::float8, 5.0::float8, 6.0::float8],
                         ARRAY[7.0::float8, 8.0::float8, 9.0::float8]
-                    ]))
-            RETURNING id;
+                    ]),
+                'test-dem');
             """;
         command.Parameters.Add(new NpgsqlParameter("@layerId", layerId));
         command.Parameters.Add(new NpgsqlParameter("@name", name));
@@ -269,11 +253,9 @@ public sealed class RasterSurfaceServiceTests : IAsyncLifetime
         await using var connection = await _fixture.Postgres.GetConnectionAsync(_fixture.CurrentSchema);
         await using var command = connection.CreateCommand();
         command.CommandText = """
-            INSERT INTO raster_data (layer_id, name, description, raster)
-            VALUES (
+            SELECT insert_raster_data(
                 @layerId,
                 @name,
-                'test-dem',
                 ST_SetValues(
                     ST_AddBand(
                         ST_MakeEmptyRaster(3, 3, 0, 3, 1, -1, 0, 0, @srid),
@@ -288,8 +270,8 @@ public sealed class RasterSurfaceServiceTests : IAsyncLifetime
                         ARRAY[1.0::float8, 2.0::float8, 3.0::float8],
                         ARRAY[4.0::float8, 5.0::float8, 6.0::float8],
                         ARRAY[7.0::float8, 8.0::float8, 9.0::float8]
-                    ]))
-            RETURNING id;
+                    ]),
+                'test-dem');
             """;
         command.Parameters.Add(new NpgsqlParameter("@layerId", layerId));
         command.Parameters.Add(new NpgsqlParameter("@name", name));

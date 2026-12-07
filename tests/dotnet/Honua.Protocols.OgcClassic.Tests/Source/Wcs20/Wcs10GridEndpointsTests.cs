@@ -22,14 +22,14 @@ public sealed class Wcs10GridEndpointsTests : IAsyncLifetime
         await using var command = connection.CreateCommand();
         command.CommandText = """
             DELETE FROM honua.raster_data WHERE layer_id = 0;
-            INSERT INTO honua.raster_data (layer_id, name, raster, acquisition_date, created_at)
-            SELECT 0, 'wcs-grid-regression',
+            SELECT honua.insert_raster_data(
+                0, 'wcs-grid-regression',
                 ST_SetValues(ST_SetValues(
                     ST_AddBand(ST_AddBand(ST_MakeEmptyRaster(4, 3, -124, 40, 0.25, -0.5, 0, 0, 4326),
                         '32BF'::text, -9999, -9999), '32BF'::text, -9999, -9999),
                     1, 1, 1, ARRAY[[1,2,3,4],[5,6,7,8],[9,10,11,12]]::double precision[][]),
                     2, 1, 1, ARRAY[[101,102,103,104],[105,106,107,108],[109,110,111,112]]::double precision[][]),
-                NOW(), NOW();
+                NULL, NOW(), FALSE, NOW());
             """;
         await command.ExecuteNonQueryAsync();
     }

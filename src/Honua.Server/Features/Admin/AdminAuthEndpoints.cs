@@ -259,7 +259,7 @@ internal static partial class AdminAuthEndpoints
             return TypedResults.Ok(new AdminAuthSessionResponse());
         }
 
-        return TypedResults.Ok(CreateSessionResponse(context.User, session.ProviderKey, session.ExpiresAt));
+        return TypedResults.Ok(CreateSessionResponse(context.User, session.ProviderKey, session.EffectiveCredentialExpiresAt));
     }
 
     private static AdminAuthSessionResponse CreateSessionResponse(
@@ -296,7 +296,7 @@ internal static partial class AdminAuthEndpoints
 
         var binding = await sessionStore.BindOperatorBearerAsync(sessionId!, session!.ExpiresAt, context.RequestAborted)
             .ConfigureAwait(false);
-        var issuance = bearerTokenService.Issue(session.Claims!, session.ExpiresAt, new OperatorBearerBinding(Session: binding));
+        var issuance = bearerTokenService.Issue(session.Claims!, session.EffectiveCredentialExpiresAt, new OperatorBearerBinding(Session: binding));
         if (issuance is null)
         {
             return StandardErrorHelpers.CreateServiceUnavailable(
