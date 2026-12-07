@@ -124,6 +124,7 @@ public sealed partial class DenseLowZoomMvtBudgetIntegrationTests : IAsyncLifeti
         var builder = CreateQueryBuilder();
         var expectedIds = await ThinnedTileIdsAsync(configuredLimit);
         expectedIds.Should().HaveCount(configuredLimit > 0 ? configuredLimit : 16 + 2 + 5000);
+        Array.Sort(expectedIds);
 
         for (MvtTileBudgetStep? step = MvtTileBudgetStep.Full; step is { } current; step = current.Next())
         {
@@ -131,7 +132,8 @@ public sealed partial class DenseLowZoomMvtBudgetIntegrationTests : IAsyncLifeti
                 1, 0, 0, 0, query, Options, limits, CoreGeometryStorageType.Geometry, null, current));
             MvtTileDecoder.Decode(pass!).Layer("layer").Features
                 .Select(feature => Convert.ToInt64(feature.Attributes["objectid"], System.Globalization.CultureInfo.InvariantCulture))
-                .Should().BeEquivalentTo(expectedIds, $"pass {current.Index} must retain the same identities");
+                .Order()
+                .Should().Equal(expectedIds, $"pass {current.Index} must retain the same identities");
         }
 
         var builtIn = await MvtTileBudgetFitter.ReadAsync(
@@ -147,7 +149,8 @@ public sealed partial class DenseLowZoomMvtBudgetIntegrationTests : IAsyncLifeti
             payload!.Length.Should().BeLessThanOrEqualTo((int)limits.MaxTileSize);
             MvtTileDecoder.Decode(payload).Layer("layer").Features
                 .Select(feature => Convert.ToInt64(feature.Attributes["objectid"], System.Globalization.CultureInfo.InvariantCulture))
-                .Should().BeEquivalentTo(expectedIds);
+                .Order()
+                .Should().Equal(expectedIds);
         }
     }
 
