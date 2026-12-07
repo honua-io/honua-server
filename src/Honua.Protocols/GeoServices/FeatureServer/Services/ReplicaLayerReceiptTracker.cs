@@ -46,7 +46,7 @@ internal sealed class ReplicaLayerReceiptTracker(
         return await FinalizeLayerAsync(publicLayerId, reservation, result).ConfigureAwait(false);
     }
 
-    private async Task ReleaseIfUndispatchedAsync(int publicLayerId, ReplicaUploadReservation reservation)
+    private async Task ReleaseIfUndispatchedAsync(int publicLayerId, string reservation)
     {
         if (!applier.LastApplyDispatched)
         {
@@ -57,7 +57,7 @@ internal sealed class ReplicaLayerReceiptTracker(
 
     private async Task<ReplicaLayerApplyResult> FinalizeLayerAsync(
         int publicLayerId,
-        ReplicaUploadReservation reservation,
+        string reservation,
         ReplicaLayerApplyResult result)
     {
         if (CommittedAnyRow(result))
