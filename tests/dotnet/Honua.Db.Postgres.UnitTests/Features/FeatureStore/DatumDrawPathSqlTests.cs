@@ -87,6 +87,18 @@ public sealed class DatumDrawPathSqlTests
         DatumSamplePointSql.Build(4326, 4326).Should().Be("ST_SetSRID(ST_MakePoint(@x, @y), @pointSrid)");
     }
 
+    [UnitTest]
+    public void Mvt_StatePlaneLayer_FiltersInTileCrsAtLowZoomAndDensifiesAtDetailZoom()
+    {
+        var world = BuildMvt(new FeatureQuery { SpatialReferenceSrid = 3760 }, 0, 0, 0);
+        var detail = BuildMvt(new FeatureQuery { SpatialReferenceSrid = 3760 }, 1, 14, 5);
+
+        world.Should().NotContain("ST_Transform(ST_Intersection(");
+        world.Should().Contain("ST_Intersects(ST_Transform(f.geometry, 3857), ST_Intersection(");
+        detail.Should().Contain("ST_Transform(ST_Segmentize(ST_Intersection(");
+        detail.Should().Contain(", 3760)");
+    }
+
     private static string BuildMvt(FeatureQuery query, int x, int y, int z)
     {
         var pool = new DefaultObjectPoolProvider().Create(

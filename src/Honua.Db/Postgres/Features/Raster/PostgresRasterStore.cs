@@ -585,6 +585,10 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
             sourceExpr = "ST_Band(raster, @bands)";
             sourceParams.Add(("@bands", bands));
         }
+        else if (ShouldCapDisplayBands(query))
+        {
+            sourceExpr = BuildDisplayBandCapExpression(sourceExpr);
+        }
 
         if (query.BandArithmetic is { } bandArithmetic)
         {
@@ -600,6 +604,11 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         {
             var stretchBounds = await ResolveStretchBoundsAsync(
                 stretch, layerId, referenceRasterId, query.Bands, cancellationToken).ConfigureAwait(false);
+            if (ShouldCapDisplayBands(query))
+            {
+                stretchBounds = CapDisplayStretchBounds(stretchBounds, query.OutputFormat);
+            }
+
             if (stretchBounds is { Count: > 0 })
             {
                 sourceExpr = BuildStretchedRasterExpression(sourceExpr, stretchBounds);
@@ -801,6 +810,10 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
             rasterExpr = $"ST_Band({rasterExpr}, @bands)";
             extraParams.Add(("@bands", bands));
         }
+        else if (ShouldCapDisplayBands(query))
+        {
+            rasterExpr = BuildDisplayBandCapExpression(rasterExpr);
+        }
 
         // 1a-i. Apply band arithmetic (renderingRule BandArithmetic) BETWEEN the band
         // selection and the stretch. This collapses two source bands into a single
@@ -822,6 +835,11 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         {
             var stretchBounds = await ResolveStretchBoundsAsync(
                 stretch, layerId, rasterId, query.Bands, cancellationToken).ConfigureAwait(false);
+            if (ShouldCapDisplayBands(query))
+            {
+                stretchBounds = CapDisplayStretchBounds(stretchBounds, query.OutputFormat);
+            }
+
             if (stretchBounds is { Count: > 0 })
             {
                 rasterExpr = BuildStretchedRasterExpression(rasterExpr, stretchBounds);
@@ -1066,16 +1084,24 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         IReadOnlyList<StretchBounds>? stretchBounds,
         string preserveAlphaExpression = "FALSE")
     {
-        var stretched = stretchBounds is { Count: > 0 }
-            ? BuildStretchedRasterExpression(format == RasterFormat.PNG ? "i.rast" : sourceExpression, stretchBounds)
-            : format == RasterFormat.PNG ? "i.rast" : sourceExpression;
+        var displayStretchBounds = CapDisplayStretchBounds(stretchBounds, format);
         if (format != RasterFormat.PNG)
         {
-            return RasterGridFrameSql.FrameAlignedRaster(stretched, gridExpression);
+            var preparedSource = format == RasterFormat.JPEG
+                ? BuildDisplayBandCapExpression(sourceExpression)
+                : sourceExpression;
+            var nonPngStretched = displayStretchBounds is { Count: > 0 }
+                ? BuildStretchedRasterExpression(preparedSource, displayStretchBounds)
+                : preparedSource;
+            return RasterGridFrameSql.FrameAlignedRaster(nonPngStretched, gridExpression);
         }
 
-        var grayExpression = stretchBounds is { Count: > 0 }
-            ? BuildStretchMapAlgebraExpression(stretchBounds[0].Lo, stretchBounds[0].Hi)
+        const string colorInput = "CASE WHEN ST_NumBands(i.rast) > 4 THEN ST_Band(i.rast, ARRAY[1,2,3]) ELSE i.rast END";
+        var stretched = displayStretchBounds is { Count: > 0 }
+            ? BuildStretchedRasterExpression(colorInput, displayStretchBounds)
+            : colorInput;
+        var grayExpression = displayStretchBounds is { Count: > 0 }
+            ? BuildStretchMapAlgebraExpression(displayStretchBounds[0].Lo, displayStretchBounds[0].Hi)
             : "LEAST(255.0, GREATEST(0.0, [rast.val]))";
         var framedBand = RasterGridFrameSql.FrameAlignedRaster("ST_Band(i.rast, 1)", "i.grid");
         var framedAlpha = RasterGridFrameSql.FrameAlignedRaster("i.rast", "i.grid");
@@ -1933,6 +1959,10 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
             sourceRasterExpr = $"ST_Band({sourcePixels}, @bands)";
             extraParams.Add(("@bands", bands));
         }
+        else if (ShouldCapDisplayBands(query))
+        {
+            sourceRasterExpr = BuildDisplayBandCapExpression(sourceRasterExpr);
+        }
 
         // Covering the clip envelope (Esri exportImage bbox) replaces the in-place
         // reprojection and resize with the frame CTEs, exactly as on the single-raster path.
@@ -1979,6 +2009,11 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
                     Bands = query.Bands
                 },
                 cancellationToken).ConfigureAwait(false);
+            if (ShouldCapDisplayBands(query))
+            {
+                stretchBounds = CapDisplayStretchBounds(stretchBounds, query.OutputFormat);
+            }
+
             if (stretchBounds is { Count: > 0 })
             {
                 postMergeRasterExpr = BuildStretchedRasterExpression(postMergeRasterExpr, stretchBounds);

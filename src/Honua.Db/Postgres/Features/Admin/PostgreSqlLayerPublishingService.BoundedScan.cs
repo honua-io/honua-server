@@ -34,15 +34,18 @@ internal sealed partial class PostgreSqlLayerPublishingService
                     command.Parameters.AddWithValue("sampleRows", _validationSampleRows);
                     await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
                     _ = await reader.ReadAsync(cancellationToken).ConfigureAwait(false);
+                    var featureCount = reader.GetInt64(0);
+                    var nullCount = reader.GetInt64(1);
                     return (GeometryHealth?)new GeometryHealth(
-                        reader.GetInt64(0),
-                        reader.GetInt64(1),
+                        featureCount,
+                        nullCount,
                         reader.GetInt64(2),
                         reader.IsDBNull(3) ? 0 : reader.GetInt32(3),
                         reader.IsDBNull(4) ? null : reader.GetInt32(4),
                         reader.IsDBNull(5) ? null : reader.GetInt32(5))
                     {
-                        FamilyRowCounts = reader.GetFieldValue<long[]>(6)
+                        FamilyRowCounts = reader.GetFieldValue<long[]>(6),
+                        SampledNonNullRows = Math.Max(0L, featureCount - nullCount)
                     };
                 },
                 cancellationToken)
@@ -115,7 +118,12 @@ internal sealed partial class PostgreSqlLayerPublishingService
         }
 
         var request = inspection.Request;
-        var family = request.ManagedStore ? null : MixedGeometryFamily(request.GeometryType);
+        var requestedFamily = MixedGeometryFamily(request.GeometryType);
+        var family = request.ManagedStore
+            ? null
+            : requestedFamily ?? (IsGenericGeometryColumn(inspection.TableInfo.GeometryType)
+                ? health?.SingleSampledFamily()
+                : null);
         AddGeometryHealthChecks(health, inspection.Checks, request.AllowEmptyTable);
         await AddInvalidGeometryCheckAsync(inspection, health, cancellationToken).ConfigureAwait(false);
         SelectGeometryFamily(health, inspection.Checks, family);
@@ -128,7 +136,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
     private void AddUnsampledFamilyFilter(SourceRowInspection inspection, long? sampledRows, string? family)
     {
         var sampleTruncated = sampledRows is { } rows && rows >= _validationSampleRows;
-        var genericColumn = string.Equals(inspection.TableInfo.GeometryType, "GEOMETRY", StringComparison.OrdinalIgnoreCase);
+        var genericColumn = IsGenericGeometryColumn(inspection.TableInfo.GeometryType);
         var singleTypeIndex = inspection.Checks.FindIndex(
             check => check.Code == "mixed-geometry" && check.Severity == SeverityPass);
         if (family is null || !sampleTruncated || !genericColumn || singleTypeIndex < 0)
@@ -139,6 +147,107 @@ internal sealed partial class PostgreSqlLayerPublishingService
         inspection.Checks[singleTypeIndex] = Warning(
             "mixed-geometry",
             $"Publishing only the {family} rows; the validation sample did not cover every row of this generic geometry column.");
+    }
+
+    private static bool IsGenericGeometryColumn(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return false;
+        }
+
+        var normalized = raw.Replace("_", string.Empty, StringComparison.OrdinalIgnoreCase)
+            .Replace(" ", string.Empty, StringComparison.OrdinalIgnoreCase)
+            .ToUpperInvariant();
+        if (normalized.EndsWith("ZM", StringComparison.Ordinal))
+        {
+            normalized = normalized[..^2];
+        }
+        else if (normalized.EndsWith('Z') || normalized.EndsWith('M'))
+        {
+            normalized = normalized[..^1];
+        }
+
+        return normalized == "GEOMETRY";
+    }
+
+    // A generic geometry column (geometry(Geometry, SRID)) publishes as its single sampled family
+    // through the family view when no geometryType was given; mixed or empty samples require geometryType.
+    private static string? ResolveGenericGeometryTypeForValidation(
+        SourceRowInspection inspection,
+        GeometryHealth? health,
+        string? resolvedType)
+    {
+        if (!IsGenericGeometryColumn(inspection.TableInfo.GeometryType) ||
+            !string.IsNullOrWhiteSpace(inspection.Request.GeometryType))
+        {
+            return resolvedType;
+        }
+
+        var inferredFamily = health?.SingleSampledFamily();
+        if (inferredFamily is not null)
+        {
+            ApplyInferredGenericFamilyChecks(inspection, inferredFamily);
+            return inferredFamily;
+        }
+
+        ApplyUnresolvedGenericFamilyError(inspection);
+        return resolvedType;
+    }
+
+    private static void ApplyInferredGenericFamilyChecks(SourceRowInspection inspection, string inferredFamily)
+    {
+        var checks = inspection.Checks;
+        ReplaceCheck(
+            checks,
+            "geometry-type",
+            Pass("geometry-type", $"Inferred geometry type '{inferredFamily}' from generic geometry column."));
+        if (!inspection.Request.ManagedStore &&
+            !checks.Any(check => check.Code == "mixed-geometry" && check.Severity == SeverityWarning))
+        {
+            ReplaceCheck(
+                checks,
+                "mixed-geometry",
+                Warning("mixed-geometry", $"Publishing only the {inferredFamily} rows from this generic geometry column."));
+        }
+    }
+
+    private static void ApplyUnresolvedGenericFamilyError(SourceRowInspection inspection)
+    {
+        var checks = inspection.Checks;
+        var mixedErrorIndex = checks.FindIndex(check => check.Code == "mixed-geometry" && check.Severity == SeverityError);
+        if (mixedErrorIndex >= 0)
+        {
+            var existing = checks[mixedErrorIndex];
+            checks[mixedErrorIndex] = Error(
+                "mixed-geometry",
+                "Source table contains mixed geometry types. Specify 'geometryType' (Point, LineString, or Polygon) to publish one family.",
+                existing.Expected,
+                existing.Actual);
+            return;
+        }
+
+        ReplaceCheck(
+            checks,
+            "geometry-type",
+            Error(
+                "geometry-type",
+                "Generic geometry column does not contain a single geometry family. Specify 'geometryType' (Point, LineString, or Polygon) with the publish request.",
+                null,
+                inspection.TableInfo.GeometryType));
+    }
+
+    private static void ReplaceCheck(List<TablePublishValidationCheck> checks, string code, TablePublishValidationCheck replacement)
+    {
+        var index = checks.FindIndex(check => check.Code == code);
+        if (index >= 0)
+        {
+            checks[index] = replacement;
+        }
+        else
+        {
+            checks.Add(replacement);
+        }
     }
 
     private async Task<long?> InspectNonSpatialRowsAsync(
