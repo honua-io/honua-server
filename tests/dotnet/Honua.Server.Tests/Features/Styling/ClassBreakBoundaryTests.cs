@@ -137,12 +137,18 @@ public class ClassBreakBoundaryTests
         EvaluateFillColor(styleJson, value).Alpha.Should().Be(0);
     }
 
+    [UnitTest]
+    public void GeoServicesToMapLibre_ClassBreaksWithoutDefaultSymbol_DrawsOutlineForClassifiedValues()
+        => EvaluateOutlineLayersFilter(3d).Should().AllSatisfy(result => result.Should().BeTrue());
+
     [UnitTheory]
-    [InlineData(3d, true)]
-    [InlineData(0d, false)]
-    [InlineData(11d, false)]
-    [InlineData(null, false)]
-    public void GeoServicesToMapLibre_ClassBreaksWithoutDefaultSymbol_DrawsNoOutlineForUnclassifiedValues(double? value, bool drawn)
+    [InlineData(0d)]
+    [InlineData(11d)]
+    [InlineData(null)]
+    public void GeoServicesToMapLibre_ClassBreaksWithoutDefaultSymbol_DrawsNoOutlineForUnclassifiedValues(double? value)
+        => EvaluateOutlineLayersFilter(value).Should().AllSatisfy(result => result.Should().BeFalse());
+
+    private static IReadOnlyList<object?> EvaluateOutlineLayersFilter(double? value)
     {
         using var drawingInfo = JsonDocument.Parse(ClassBreaksDrawingInfo.Replace(
             "\"color\": [255, 0, 0, 255] }",
@@ -152,9 +158,11 @@ public class ClassBreakBoundaryTests
 
         var layers = StyleTranslator.ParseStyleLayers(styleJson);
         layers.Should().HaveCount(2);
-        layers.Should().AllSatisfy(layer => ExpressionEvaluator.Evaluate(
-                layer.Filter!.Value, Properties(value), RenderZoom.NotDerivable("class breaks do not depend on zoom"))
-            .Should().Be(drawn));
+        return
+        [
+            .. layers.Select(layer => ExpressionEvaluator.Evaluate(
+                layer.Filter!.Value, Properties(value), RenderZoom.NotDerivable("class breaks do not depend on zoom")))
+        ];
     }
 
     [UnitTest]

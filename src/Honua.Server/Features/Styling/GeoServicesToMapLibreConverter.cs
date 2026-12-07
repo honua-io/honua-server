@@ -400,7 +400,7 @@ internal static class GeoServicesToMapLibreConverter
                 continue;
             }
 
-            breaks.Add(new ClassBreak(TryGetNumber(info, "classMinValue"), maxValue, color, symbol));
+            breaks.Add(new ClassBreak { MinValue = TryGetNumber(info, "classMinValue"), MaxValue = maxValue, Color = color, Symbol = symbol });
         }
 
         if (breaks.Count == 0)
@@ -446,7 +446,16 @@ internal static class GeoServicesToMapLibreConverter
                 ? color
                 : null;
 
-    private readonly record struct ClassBreak(double? MinValue, double MaxValue, StyleColor Color, JsonElement Symbol);
+    private readonly record struct ClassBreak
+    {
+        public double? MinValue { get; init; }
+
+        public double MaxValue { get; init; }
+
+        public StyleColor Color { get; init; }
+
+        public JsonElement Symbol { get; init; }
+    }
 
     private static Dictionary<string, object?> BuildPointLayer(StyleLayerDescriptor layer, string sourceId, JsonElement symbol)
     {

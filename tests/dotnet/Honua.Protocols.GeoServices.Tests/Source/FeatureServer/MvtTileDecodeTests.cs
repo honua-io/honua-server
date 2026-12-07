@@ -150,8 +150,8 @@ public sealed class MvtTileDecodeTests : IAsyncLifetime
         var tile = await DecodeTileAsync(zoom, x, y, "where=" + Uri.EscapeDataString("name='edge-west' OR name='edge-east'"));
 
         var features = tile.Layer("layer").Features;
-        var west = EdgeVertices(features, "edge-west", x, y);
-        var east = EdgeVertices(features, "edge-east", x, y);
+        var west = EdgeVertices(features, "edge-west", (x, y));
+        var east = EdgeVertices(features, "edge-east", (x, y));
         var (minY, maxY) = (east.Min(point => point.Y), east.Max(point => point.Y));
         east.Should().HaveCount(sharedEdge.Length);
         west.Where(point => point.Y >= minY && point.Y <= maxY).Should().BeEquivalentTo(
@@ -161,10 +161,10 @@ public sealed class MvtTileDecodeTests : IAsyncLifetime
     private const double EdgeLongitude = -122.42d;
     private const double EdgeStartLatitude = 37.70d;
 
-    private static HashSet<MvtPoint> EdgeVertices(IEnumerable<MvtFeature> features, string name, int tileX, int tileY)
+    private static HashSet<MvtPoint> EdgeVertices(IEnumerable<MvtFeature> features, string name, (int X, int Y) tile)
     {
         const int edgeBandUnits = 50;
-        var edgeX = TileGeometry.ToTileSpace(EdgeLongitude, EdgeStartLatitude, 8, tileX, tileY, Extent).X;
+        var edgeX = TileGeometry.ToTileSpace(EdgeLongitude, EdgeStartLatitude, 8, tile.X, tile.Y, Extent).X;
         var feature = features.Should().ContainSingle(
             candidate => Equals(candidate.Attributes.GetValueOrDefault("name"), name)).Subject;
         return [.. feature.Points.Where(point => Math.Abs(point.X - edgeX) < edgeBandUnits)];

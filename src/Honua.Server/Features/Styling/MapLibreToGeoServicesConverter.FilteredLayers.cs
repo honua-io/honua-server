@@ -26,9 +26,23 @@ internal static partial class MapLibreToGeoServicesConverter
 
     private sealed record RuleSplit(List<FilteredRule> Classes, string FallbackColor);
 
-    private readonly record struct RangeBound(double Value, bool Inclusive);
+    private readonly record struct RangeBound
+    {
+        public double Value { get; init; }
 
-    private readonly record struct RangeRule(string Field, RangeBound? Lower, RangeBound? Upper, string Color);
+        public bool Inclusive { get; init; }
+    }
+
+    private readonly record struct RangeRule
+    {
+        public required string Field { get; init; }
+
+        public RangeBound? Lower { get; init; }
+
+        public RangeBound? Upper { get; init; }
+
+        public required string Color { get; init; }
+    }
 
     private readonly record struct FieldComparison(string Field, string Operator, JsonElement Value);
 
@@ -292,7 +306,7 @@ internal static partial class MapLibreToGeoServicesConverter
             }
 
             field = comparison.Field;
-            var bound = new RangeBound(comparison.Value.GetDouble(), comparison.Operator is ">=" or "<=");
+            var bound = new RangeBound { Value = comparison.Value.GetDouble(), Inclusive = comparison.Operator is ">=" or "<=" };
             switch (comparison.Operator)
             {
                 case ">" or ">=" when lower is null:
@@ -306,7 +320,7 @@ internal static partial class MapLibreToGeoServicesConverter
             }
         }
 
-        return field is null ? null : new RangeRule(field, lower, upper, color);
+        return field is null ? null : new RangeRule { Field = field, Lower = lower, Upper = upper, Color = color };
     }
 
     private static FieldComparison? ParseComparison(JsonElement comparison)

@@ -1558,60 +1558,6 @@ internal static partial class MapLibreToGeoServicesConverter
                 || IsTypeofComparison(items[2], field, "!=", "string");
     }
 
-    private readonly record struct ClassRangeBound(string Comparison, double Value);
-
-    // A classBreaks guard bounds the field to [minValue, last classMaxValue]: [">=", ["get", f], n] and ["<=", ["get", f], n].
-    private static ClassRangeBound? ParseClassRangeBound(JsonElement term, string field)
-    {
-        if (term.ValueKind != JsonValueKind.Array)
-        {
-            return null;
-        }
-
-        var items = term.EnumerateArray().ToArray();
-        if (items.Length != 3
-            || items[0].ValueKind != JsonValueKind.String
-            || items[0].GetString() is not (">=" or "<=")
-            || !TryParseGetExpression(items[1], out var boundField)
-            || !string.Equals(boundField, field, StringComparison.Ordinal)
-            || !StyleParsingHelpers.TryGetDouble(items[2], out var bound))
-        {
-            return null;
-        }
-
-        return new ClassRangeBound(items[0].GetString()!, bound);
-    }
-
-    // Restores the renderer range a classBreaks case guard carries, which the step stops alone cannot express.
-    private static void ApplyClassRange(Dictionary<string, object?> drawingInfo, JsonElement colorExpression)
-    {
-        if (colorExpression.ValueKind != JsonValueKind.Array
-            || colorExpression.GetArrayLength() != 4
-            || colorExpression[0].ValueKind != JsonValueKind.String
-            || colorExpression[0].GetString() != "case"
-            || colorExpression[1].ValueKind != JsonValueKind.Array
-            || drawingInfo["renderer"] is not Dictionary<string, object?> renderer
-            || renderer["classBreakInfos"] is not List<Dictionary<string, object?>> { Count: > 0 } classBreakInfos)
-        {
-            return;
-        }
-
-        var field = renderer["field"] as string ?? string.Empty;
-        foreach (var term in colorExpression[1].EnumerateArray().Skip(3))
-        {
-            switch (ParseClassRangeBound(term, field))
-            {
-                case { Comparison: ">=" } lower:
-                    renderer["minValue"] = lower.Value;
-                    break;
-                case { } upper:
-                    classBreakInfos[^1]["classMaxValue"] = upper.Value;
-                    classBreakInfos[^1]["label"] = FormatClassLabel(upper.Value);
-                    break;
-            }
-        }
-    }
-
     private static bool IsHasGuard(JsonElement expression, string field)
     {
         if (expression.ValueKind != JsonValueKind.Array)
