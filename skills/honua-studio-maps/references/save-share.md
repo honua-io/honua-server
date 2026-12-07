@@ -8,10 +8,10 @@ version and confirm layer order, labels, filter and extent still match.
 
 The MCP `honua_studio_set_layer_style` tool accepts either `styleRef` for an
 existing style or `styleBody` for inline paint/layout overrides keyed by the
-composition layer id (or `<layerId>__outline`). Do not send both. For a complete
-MapLibre style, discover `honua_studio_set_map_style` and its `mapSpec` schema;
-replacing the map style clears existing style references and bindings. Read
-back the draft before saving and verify the intended styles remain bound.
+composition layer id (or `<layerId>__outline`). Do not send both. Replace a
+complete MapLibre map style in Studio in Console; it is not part of the setup
+view. Read back the draft before saving and verify the intended styles remain
+bound.
 
 Use the latest returned generation for draft mutations. Saving refreshes the
 draft generation; read it again before further editing. Use the immutable

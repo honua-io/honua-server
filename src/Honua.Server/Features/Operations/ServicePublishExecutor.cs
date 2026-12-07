@@ -167,6 +167,7 @@ internal sealed class ServicePublishExecutor
             Table = GetRequired(request, "table"),
             LayerName = GetOptional(request, "layerName"),
             ServiceName = request.ServiceName,
+            PublicName = request.Parameters.GetValueOrDefault("publicName"),
             TargetSrid = GetInt(request, "srid"),
             GeometryColumn = GetOptional(request, "geometryColumn"),
             PrimaryKey = GetOptional(request, "primaryKey"),

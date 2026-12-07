@@ -109,10 +109,9 @@ public sealed class RelatedRecordsServiceTests
         group.RelatedRecords[0].Attributes.Should().ContainKey("label");
     }
 
-    // QueryRelatedRecords orderByFields must re-sort each origin object's
-    // related records in-memory according to the requested field/direction.
+    // The store applies orderByFields before the page window; grouping keeps that row order.
     [Fact]
-    public void GroupRelatedRecords_WithOrderByFieldsDescending_SortsRelatedRecords()
+    public void GroupRelatedRecords_StoreOrderedRows_KeepsTheStoreOrderInEachGroup()
     {
         var sut = CreateSut(Substitute.For<IRelationshipStore>());
 
@@ -166,13 +165,12 @@ public sealed class RelatedRecordsServiceTests
             geometryPrecision: null,
             maxAllowableOffset: null,
             outFields: null,
-            relatedResource: CreateRelatedResource(),
-            orderBy: [new OrderByClause("label", ascending: false)]);
+            relatedResource: CreateRelatedResource());
 
         var group = grouped.Groups.Should().ContainSingle().Which;
         group.RelatedRecords.Should().NotBeNull();
         group.RelatedRecords!.Select(r => r.Attributes["label"])
-            .Should().ContainInOrder("child-c", "child-b", "child-a");
+            .Should().Equal("child-a", "child-c", "child-b");
     }
 
     // ReturnCountOnly must emit a per-source-object count and omit both the
@@ -224,7 +222,6 @@ public sealed class RelatedRecordsServiceTests
             maxAllowableOffset: null,
             outFields: null,
             relatedResource: CreateRelatedResource(),
-            orderBy: null,
             returnCountOnly: true);
 
         grouped.Fields.Should().BeEmpty();
