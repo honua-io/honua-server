@@ -168,13 +168,13 @@ internal sealed partial class StreamingFileImportService
                     FileGdbPath = fileGdbScratch?.GdbPath,
                 }, cancellationToken);
                 var columnNames = new ImportColumnNames(request.KeyColumns);
-                var readable = columnNames.Publish(unreadableFeatures.Readable(featureStream), cancellationToken);
+                var readable = columnNames.Publish(unreadableFeatures.Readable(featureStream, cancellationToken), cancellationToken);
                 var inspected = ObserveSourceCrsPassAsync(
                     readable,
                     new SourceCrsPassCheck(sourceSrid, checksMixedSourceCrsInPass, undeclaredScan,
                         () => (wktGeometryDiagnostics?.UnparseableRecords ?? 0) + unreadableFeatures.Count),
                     cancellationToken);
-                await foreach (var feature in rowScreen.Screen(inspected).WithCancellation(cancellationToken))
+                await foreach (var feature in rowScreen.Screen(inspected, cancellationToken).WithCancellation(cancellationToken))
                 {
                     // FileGDB included: the resolved/explicit source SRID must win over whatever the
                     // reader's geometry factory carried. CSV is the exception: an EWKT/EWKB
