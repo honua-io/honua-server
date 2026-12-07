@@ -1,4 +1,26 @@
 <Project>
+  <!-- Run Roslyn's AOT and trim analyzers (IL2xxx/IL3xxx) on every AOT-eligible source
+       project under the repo root's src/ tree during Release/CI builds. Unlike
+       IsAotCompatible=true, these properties do not mark library assemblies as
+       IsTrimmable (avoiding a RequiresDynamicCode cascade) while still catching
+       IL2026/IL3050 in Honua.Hosting and all server libraries during PR Gate / Analyzers
+       instead of discovering them in the 55-minute ILC publish. Projects explicitly
+       opting out (<PublishAot>false</PublishAot>), test projects, and standalone trees
+       outside repo-root src/ (e.g. docker/worker-customcode-dotnet/harness) stay excluded. -->
+  <PropertyGroup>
+    <_HonuaNormalizedRepoRoot>$([System.String]::Copy('$(MSBuildThisFileDirectory)').Replace('\', '/'))</_HonuaNormalizedRepoRoot>
+    <_HonuaNormalizedProjectPath>$([System.String]::Copy('$(MSBuildProjectFullPath)').Replace('\', '/'))</_HonuaNormalizedProjectPath>
+  </PropertyGroup>
+  <PropertyGroup Condition="('$(Configuration)' == 'Release' or '$(ContinuousIntegrationBuild)' == 'true')
+                            and '$(PublishAot)' != 'false'
+                            and '$(IsTestProject)' != 'true'
+                            and '$(IsRoslynComponent)' != 'true'
+                            and '$(MSBuildProjectName)' != 'package-test'
+                            and $(_HonuaNormalizedProjectPath.StartsWith('$(_HonuaNormalizedRepoRoot)src/', System.StringComparison.OrdinalIgnoreCase))">
+    <EnableAotAnalyzer Condition="'$(EnableAotAnalyzer)' == ''">true</EnableAotAnalyzer>
+    <EnableTrimAnalyzer Condition="'$(EnableTrimAnalyzer)' == ''">true</EnableTrimAnalyzer>
+  </PropertyGroup>
+
   <!-- TargetFramework is set after Directory.Build.props is imported. Runtime async
        is a .NET 11 feature, so enable it only for net11.0.
        Clean bin/obj after changing this opt-in when validating incremental/AOT outputs. -->
