@@ -77,6 +77,38 @@ public sealed class UploadRequestHandlingTests : IAsyncLifetime
     }
 
     [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/import/upload")]
+    public async Task Upload_CsvWithNamedCoordinateColumns_ImportsPointsWithoutAGeometryWarning()
+    {
+        var warnings = await UploadCoordinateCsvAsync(("LongitudeColumn", "EAST_DEG"), ("LatitudeColumn", "NORTH_DEG"));
+
+        warnings.Should().NotContain(warning => warning.Contains("No geometry column", StringComparison.Ordinal));
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/import/upload")]
+    public async Task Upload_CsvWithUnrecognisedCoordinateColumns_WarnsThatNoGeometryWasMapped()
+    {
+        var warnings = await UploadCoordinateCsvAsync();
+
+        warnings.Should().Contain(warning => warning.Contains("No geometry column", StringComparison.Ordinal));
+    }
+
+    private async Task<List<string>> UploadCoordinateCsvAsync(params (string, string)[] coordinateFields)
+    {
+        const string csv = "site,EAST_DEG,NORTH_DEG\nA,-157.8,21.3\n";
+        (string, string)[] fields = [("TableName", $"xy_{Guid.NewGuid():N}"[..20]), .. coordinateFields];
+
+        using var response = await new ImportClient(_fixture.Client).PostAsync(Upload, Form("sites.csv", csv, fields));
+
+        var body = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, body);
+        using var result = JsonDocument.Parse(body);
+        result.RootElement.GetProperty("featureCount").GetInt32().Should().Be(1, body);
+        return result.RootElement.GetProperty("warnings").EnumerateArray().Select(warning => warning.GetString() ?? string.Empty).ToList();
+    }
+
+    [IntegrationTest]
     [Endpoint("POST /api/v1/admin/import/tile-package")]
     public async Task TilePackage_RawBodyAboveTheEditCeiling_ReachesTheHandler()
     {

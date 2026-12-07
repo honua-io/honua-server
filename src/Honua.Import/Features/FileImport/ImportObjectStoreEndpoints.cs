@@ -109,6 +109,7 @@ internal static partial class ImportEndpoints
                 DatumTransformationName = request.DatumTransformationName,
                 CoordinateEpoch = request.CoordinateEpoch,
                 TargetSrid = request.TargetSrid,
+                SourceLayer = string.IsNullOrWhiteSpace(request.SourceLayer) ? null : request.SourceLayer.Trim(),
                 LoadMode = request.LoadMode.ToLoadMode(),
                 OperationInstanceId = ReadLineageHeader(context, "X-Honua-Operation-Instance-Id"),
                 CorrelationId = context.TraceIdentifier,
@@ -328,6 +329,8 @@ internal sealed record ImportObjectStoreImportRequest
     public double? CoordinateEpoch { get; init; }
 
     public int? TargetSrid { get; init; }
+
+    public string? SourceLayer { get; init; }
 
     public ImportUploadLoadMode LoadMode { get; init; } = ImportUploadLoadMode.CreateOnly;
 }

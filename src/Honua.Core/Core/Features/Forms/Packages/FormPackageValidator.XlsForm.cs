@@ -116,21 +116,29 @@ public sealed partial class FormPackageValidator
         JsonElement submitted, XlsRepeatDefinition repeat, XlsRepeatContext context)
     {
         var rows = new List<Dictionary<string, JsonElement>>();
+        var rowIds = ResolveRepeatRowIds(context.Target.Request, repeat.SectionId);
+        var rowIndex = 0;
         foreach (var item in submitted.EnumerateArray())
         {
             if (item.ValueKind != JsonValueKind.Object)
             {
                 AddError(context.Issues, "xlsFormRepeatRow", "Each repeat row must be an object.", repeat.SectionId);
+                rowIndex++;
                 continue;
             }
-            rows.Add(ReadXlsRepeatRow(item, repeat, context));
+            var repeatRowId = rowIds is not null && rowIndex < rowIds.Length ? rowIds[rowIndex] : null;
+            rows.Add(ReadXlsRepeatRow(item, repeat, new(context, repeatRowId)));
+            rowIndex++;
         }
         return rows;
     }
 
+    private sealed record XlsRepeatRowContext(XlsRepeatContext Repeat, string? RepeatRowId);
+
     private static Dictionary<string, JsonElement> ReadXlsRepeatRow(
-        JsonElement item, XlsRepeatDefinition repeat, XlsRepeatContext context)
+        JsonElement item, XlsRepeatDefinition repeat, XlsRepeatRowContext rowContext)
     {
+        var context = rowContext.Repeat;
         var answers = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
         foreach (var property in item.EnumerateObject())
         {
@@ -140,7 +148,13 @@ public sealed partial class FormPackageValidator
             }
         }
 
-        NormalizeXlsScope(repeat.Fields, new(answers, new(context.Parent, StringComparer.Ordinal), context.Issues));
+        NormalizeXlsScope(repeat.Fields, new(answers, new(context.Parent, StringComparer.Ordinal), context.Issues)
+        {
+            Submission = context.Target.Request,
+            RequireVirtualAnswers = context.Target.RequireVirtualAnswers,
+            RepeatFieldId = repeat.SectionId,
+            RepeatRowId = rowContext.RepeatRowId
+        });
         foreach (var field in repeat.Fields)
         {
             if (field.FieldId is { } fieldId && answers.TryGetValue(fieldId, out var answer) &&
@@ -171,6 +185,9 @@ public sealed partial class FormPackageValidator
     {
         public FormSubmissionRequest? Submission { get; init; }
         public bool RequireVirtualAnswers { get; init; }
+        public string? RepeatFieldId { get; init; }
+        public string? RepeatRowId { get; init; }
+        public bool IsRepeatScope => RepeatFieldId is not null;
 
         public HashSet<string> Allowed { get; } = Context.Keys.ToHashSet(StringComparer.Ordinal);
     }
@@ -198,7 +215,7 @@ public sealed partial class FormPackageValidator
             EvaluateXlsCondition(FormXlsFormExpressions.Compile(field.RelevanceExpression, scope.Allowed), scope, field);
         if (IsXlsLocation(field) || IsAttachmentField(field))
         {
-            var supplied = HasXlsVirtualAnswer(field, scope.Submission);
+            var supplied = HasXlsVirtualAnswer(field, scope);
             if (values.ContainsKey(id) || (!visible && supplied))
             {
                 AddError(issues, "xlsFormUnexpectedAnswer", "Send visible location and media answers in their dedicated submission properties.", id);
@@ -223,7 +240,7 @@ public sealed partial class FormPackageValidator
     private static void RemoveHiddenXlsAnswer(FormFieldDefinition field, XlsAnswerScope scope)
     {
         var id = field.FieldId!;
-        if (scope.Submission is { } submission && OperationEquals(submission.Operation, FormSubmissionOperations.Update) &&
+        if (!scope.IsRepeatScope && scope.Submission is { } submission && OperationEquals(submission.Operation, FormSubmissionOperations.Update) &&
             !string.IsNullOrEmpty(field.TargetField) && (!field.ReadOnly || field.CalculatedExpression is not null))
         {
             // Attribute updates are partial, so omission would retain a now-hidden answer.
@@ -266,7 +283,7 @@ public sealed partial class FormPackageValidator
         }
         if (!hasAnswer)
         {
-            if (IsXlsMultipleChoice(field) && value.ValueKind == JsonValueKind.Array && scope.Submission is not null)
+            if (!scope.IsRepeatScope && IsXlsMultipleChoice(field) && value.ValueKind == JsonValueKind.Array && scope.Submission is not null)
             {
                 values[id] = JsonSerializer.SerializeToElement("[]", FormPackageJsonContext.Default.String);
             }
@@ -284,13 +301,13 @@ public sealed partial class FormPackageValidator
         if (IsXlsMultipleChoice(field))
         {
             ValidateXlsChoices(field, value, scope.Issues);
-            if (scope.Submission is not null)
+            if (!scope.IsRepeatScope && scope.Submission is not null)
             {
                 scope.Values[id] = JsonSerializer.SerializeToElement(
                     JsonSerializer.Serialize(value, FormPackageJsonContext.Default.JsonElement), FormPackageJsonContext.Default.String);
             }
         }
-        else if (scope.Submission is null)
+        else if (scope.IsRepeatScope)
         {
             ValidateSubmittedDomain(field, value, scope.Issues);
         }
@@ -329,9 +346,9 @@ public sealed partial class FormPackageValidator
         }
     }
 
-    private static bool HasXlsVirtualAnswer(FormFieldDefinition field, FormSubmissionRequest? submission)
+    private static bool HasXlsVirtualAnswer(FormFieldDefinition field, XlsAnswerScope scope)
         => IsXlsLocation(field)
-            ? submission?.Geometry is not null
-            : submission?.Attachments.Any(attachment =>
-                string.Equals(attachment.FieldId, field.FieldId, StringComparison.OrdinalIgnoreCase)) == true;
+            ? scope.Submission?.Geometry is not null
+            : scope.Submission?.Attachments.Any(attachment =>
+                MatchesAttachmentRepeatScope(attachment, field.FieldId, (scope.RepeatFieldId, scope.RepeatRowId))) == true;
 }

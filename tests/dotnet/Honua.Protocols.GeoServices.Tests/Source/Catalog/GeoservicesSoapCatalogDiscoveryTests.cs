@@ -88,8 +88,7 @@ public sealed class GeoservicesSoapCatalogDiscoveryTests : IClassFixture<Geoserv
             }
         }
         using var admin = ServiceRbacTestFixture.CreateClient(factory, "admin");
-        await AssertDeniedParityAsync(admin, HttpStatusCode.Forbidden);
-        await AssertDeniedChildMetadataAsync(admin, HttpStatusCode.Forbidden);
+        await AssertCatalogParityAsync(admin, [ServiceRbacTestFixture.AlphaService, ServiceRbacTestFixture.BetaService]);
         using var wrongRole = ServiceRbacTestFixture.CreateClient(factory, "other-role");
         await AssertDeniedParityAsync(wrongRole, HttpStatusCode.Forbidden);
         await AssertDeniedChildMetadataAsync(wrongRole, HttpStatusCode.Forbidden);
@@ -138,8 +137,9 @@ public sealed class GeoservicesSoapCatalogDiscoveryTests : IClassFixture<Geoserv
         }
 
         using var admin = ServiceRbacTestFixture.CreateClient(factory, "admin");
-        await AssertDeniedParityAsync(admin, HttpStatusCode.Forbidden);
-        (await ReadOperationHandoffOutcomesAsync(admin)).Should().OnlyContain(outcome => outcome.Value == 403);
+        await AssertCatalogParityAsync(admin, [ServiceRbacTestFixture.AlphaService, ServiceRbacTestFixture.BetaService]);
+        (await ReadOperationHandoffOutcomesAsync(admin)).Where(outcome => outcome.Value != 0)
+            .Should().BeEmpty("a full administrator passes every service role list");
 
         using var wrongRole = ServiceRbacTestFixture.CreateClient(factory, "other-role");
         await AssertDeniedParityAsync(wrongRole, HttpStatusCode.Forbidden);

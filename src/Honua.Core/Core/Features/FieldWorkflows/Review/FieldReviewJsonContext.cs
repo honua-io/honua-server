@@ -21,6 +21,8 @@ namespace Honua.Core.Features.FieldWorkflows.Review;
 [JsonSerializable(typeof(FieldSubmissionDetail))]
 [JsonSerializable(typeof(FieldSubmissionAttachmentInfo))]
 [JsonSerializable(typeof(FieldSubmissionAttachmentInfo[]))]
+[JsonSerializable(typeof(Dictionary<string, string[]>))]
+[JsonSerializable(typeof(string[]))]
 [JsonSerializable(typeof(JsonElement))]
 public sealed partial class FieldReviewJsonContext : JsonSerializerContext
 {

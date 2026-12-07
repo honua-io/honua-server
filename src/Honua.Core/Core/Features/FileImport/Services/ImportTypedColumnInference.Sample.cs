@@ -94,6 +94,11 @@ internal sealed partial class ImportTypedColumnInference
             {
                 warnings.Add(keptAsText);
             }
+
+            if (column.PostgresType == "timestamp with time zone" && ZonelessTimestampWarning(column.Name) is { } zoneless)
+            {
+                warnings.Add(zoneless);
+            }
         }
 
         return warnings;
@@ -111,7 +116,13 @@ internal sealed partial class ImportTypedColumnInference
             Tally(_late, name)?.Add(family, value, sourceRow);
         }
 
-        return Classify(value, preserveStringScalars, inferTemporalStrings);
+        var kind = Classify(value, preserveStringScalars, inferTemporalStrings);
+        if (kind == Kind.Timestamp)
+        {
+            NoteZonelessTimestamp(name, value);
+        }
+
+        return kind;
     }
 
     private void NoteSampledSpelling(string name)
