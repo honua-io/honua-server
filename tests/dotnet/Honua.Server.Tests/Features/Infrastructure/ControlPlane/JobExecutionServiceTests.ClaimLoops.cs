@@ -15,7 +15,7 @@ public sealed partial class JobExecutionServiceTests
     [UnitTest]
     public void BuildClaimLoopKinds_WithoutOptions_RunsOneLoopForEveryKind()
     {
-        var service = CreateClaimLoopService(new KindAwareJobQueue(new InMemoryExecutionJobStore()), [
+        using var service = CreateClaimLoopService(new KindAwareJobQueue(new InMemoryExecutionJobStore()), [
             new SignallingExecutor(ExecutionJobKind.FileImport),
             new SignallingExecutor(ExecutionJobKind.LayerPublish),
         ]);
@@ -27,7 +27,7 @@ public sealed partial class JobExecutionServiceTests
     [UnitTest]
     public void BuildClaimLoopKinds_WithRoomForThree_KeepsTheLastLoopForShortKinds()
     {
-        var service = CreateClaimLoopService(new KindAwareJobQueue(new InMemoryExecutionJobStore()), [
+        using var service = CreateClaimLoopService(new KindAwareJobQueue(new InMemoryExecutionJobStore()), [
             new SignallingExecutor(ExecutionJobKind.FileImport),
             new SignallingExecutor(ExecutionJobKind.LayerPublish),
             new SignallingExecutor(ExecutionJobKind.Export),
@@ -44,7 +44,7 @@ public sealed partial class JobExecutionServiceTests
     [UnitTest]
     public void BuildClaimLoopKinds_WorkerWithoutShortKinds_KeepsEveryLoopGeneral()
     {
-        var service = CreateClaimLoopService(new KindAwareJobQueue(new InMemoryExecutionJobStore()), [
+        using var service = CreateClaimLoopService(new KindAwareJobQueue(new InMemoryExecutionJobStore()), [
             new SignallingExecutor(ExecutionJobKind.Geoprocessing),
         ]);
         service.MaxConcurrentJobs = 2;
@@ -64,7 +64,7 @@ public sealed partial class JobExecutionServiceTests
         var importRelease = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var import = new SignallingExecutor(ExecutionJobKind.FileImport, importRelease.Task);
         var publish = new SignallingExecutor(ExecutionJobKind.LayerPublish);
-        var service = CreateClaimLoopService(queue, [import, publish]);
+        using var service = CreateClaimLoopService(queue, [import, publish]);
         service.MaxConcurrentJobs = 2;
 
         using var stopping = new CancellationTokenSource();
@@ -99,7 +99,7 @@ public sealed partial class JobExecutionServiceTests
         var queued = (await store.GetAsync("import-1"))!;
         await store.SetAsync(queued with { AttemptCount = earlierAttempts });
         var import = new SignallingExecutor(ExecutionJobKind.FileImport, new TaskCompletionSource().Task);
-        var service = CreateClaimLoopService(queue, [import]);
+        using var service = CreateClaimLoopService(queue, [import]);
         service.RequeueOnShutdown = true;
 
         await service.StartAsync(CancellationToken.None);

@@ -8,6 +8,7 @@ using FluentAssertions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Geoprocessing.Raster;
 using Honua.ControlPlane;
+using Honua.TestKit.Attributes;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -121,7 +122,7 @@ public sealed class AwsBatchComputeBackendTests
             .Contain(entry => entry.Name == "HONUA_CONTRACT_VERSION" && entry.Value == "1");
     }
 
-    [Theory]
+    [UnitTheory]
     [InlineData(null, 86400)]
     [InlineData("7200", 7200)]
     public async Task StartAsync_LongRunningJob_GetsAnAttemptLimitOfItsOwnDuration(string? configuredTimeout, int expected)
