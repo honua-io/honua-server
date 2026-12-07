@@ -38,18 +38,22 @@ internal sealed record ImportKeyField(string Name)
 
 internal sealed record ImportKeyTarget(string MetadataSchema, string Schema, string Table);
 
+// The transaction an import runs and the Dataset whose key field it reads or records.
+internal sealed record ImportKeyScope(NpgsqlTransaction Transaction, ImportKeyTarget Target);
+
+// The live table of a keyed Dataset and the staging table a replace or append loaded beside it.
+internal sealed record KeyedTables(NpgsqlTransaction Transaction, string Schema, string Live, string Staging);
+
 internal static class ImportKeyFields
 {
     private const string GeometryColumn = "geometry";
 
     // Which key field this import uses: the stored one, or the one the request names when the Dataset has none.
     internal static async Task<ImportKeyField?> ResolveAsync(
-        NpgsqlTransaction transaction, ImportKeyTarget target, (ImportRequest Request, bool Existed) load,
-        CancellationToken cancellationToken)
+        ImportKeyScope scope, (ImportRequest Request, bool Existed) load, CancellationToken cancellationToken)
     {
-        var mode = load.Request.LoadMode;
         var requested = load.Request.KeyColumns.Count == 0 ? null : load.Request.KeyColumns[0];
-        var stored = load.Existed ? await ReadAsync(transaction, target, cancellationToken) : null;
+        var stored = load.Existed ? await ReadAsync(scope, cancellationToken) : null;
         if (stored is not null && requested is not null && !string.Equals(stored.Name, requested, StringComparison.Ordinal))
         {
             throw new InvalidDataException(
@@ -61,40 +65,40 @@ internal static class ImportKeyFields
             return stored;
         }
 
-        if (requested is null && mode == ImportLoadMode.Upsert)
-        {
-            throw new InvalidDataException("An upsert matches features by the Dataset's key field, and this Dataset has none. Name the key field.");
-        }
-
         if (requested is null)
         {
-            return null;
+            return load.Request.LoadMode == ImportLoadMode.Upsert
+                ? throw new InvalidDataException("An upsert matches features by the Dataset's key field, and this Dataset has none. Name the key field.")
+                : null;
         }
 
+        ThrowIfKeyCannotBeSet(requested, load);
+        return load.Existed && load.Request.LoadMode == ImportLoadMode.Upsert
+            ? await CheckExistingFeaturesAsync(scope, requested, cancellationToken)
+            : new ImportKeyField(requested);
+    }
+
+    private static void ThrowIfKeyCannotBeSet(string requested, (ImportRequest Request, bool Existed) load)
+    {
         if (ImportTypedColumnInference.IsReservedName(requested))
         {
             throw new InvalidDataException(
                 $"'{requested}' is a column name the server reserves, so it cannot be the key field. A source 'id' is stored as 'source_id'; name that instead.");
         }
 
-        if (load.Existed && mode == ImportLoadMode.Append)
+        if (load.Existed && load.Request.LoadMode == ImportLoadMode.Append)
         {
             throw new InvalidDataException($"An append cannot set the key field. Set '{requested}' with a replace.");
         }
-
-        return load.Existed && mode == ImportLoadMode.Upsert
-            ? await CheckExistingFeaturesAsync(transaction, target, requested, cancellationToken)
-            : new ImportKeyField(requested);
     }
 
-    private static async Task<ImportKeyField?> ReadAsync(
-        NpgsqlTransaction transaction, ImportKeyTarget target, CancellationToken cancellationToken)
+    private static async Task<ImportKeyField?> ReadAsync(ImportKeyScope scope, CancellationToken cancellationToken)
     {
         await using var command = new NpgsqlCommand($"""
-            SELECT key_field, key_type FROM {ImportedDatasetSpatialMetadata.RegistryTable(target.MetadataSchema)}
+            SELECT key_field, key_type FROM {ImportedDatasetSpatialMetadata.RegistryTable(scope.Target.MetadataSchema)}
             WHERE schema_name = @schema AND table_name = @table AND geometry_column = @geometry AND key_field IS NOT NULL
-            """, transaction.Connection, transaction);
-        AddTarget(command, target);
+            """, scope.Transaction.Connection, scope.Transaction);
+        AddTarget(command, scope.Target);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         if (!await reader.ReadAsync(cancellationToken))
         {
@@ -109,15 +113,14 @@ internal static class ImportKeyFields
     }
 
     // Returns false when the Dataset has no spatial metadata row to record the key on.
-    internal static async Task<bool> WriteAsync(
-        NpgsqlTransaction transaction, ImportKeyTarget target, ImportKeyField key, CancellationToken cancellationToken)
+    internal static async Task<bool> WriteAsync(ImportKeyScope scope, ImportKeyField key, CancellationToken cancellationToken)
     {
         await using var command = new NpgsqlCommand($"""
-            UPDATE {ImportedDatasetSpatialMetadata.RegistryTable(target.MetadataSchema)}
+            UPDATE {ImportedDatasetSpatialMetadata.RegistryTable(scope.Target.MetadataSchema)}
             SET key_field = @key_field, key_type = @key_type, updated_at = now()
             WHERE schema_name = @schema AND table_name = @table AND geometry_column = @geometry
-            """, transaction.Connection, transaction);
-        AddTarget(command, target);
+            """, scope.Transaction.Connection, scope.Transaction);
+        AddTarget(command, scope.Target);
         command.Parameters.AddWithValue("key_field", key.Name);
         command.Parameters.AddWithValue("key_type", key.Type is { } type ? ImportKeyField.StoredName(type) : DBNull.Value);
         return await command.ExecuteNonQueryAsync(cancellationToken) > 0;
@@ -126,72 +129,79 @@ internal static class ImportKeyFields
     // An upsert that sets the key on a Dataset with rows first proves every row has a distinct value of a key type,
     // compared as the column stores it, and rewrites stored whole-number keys in the canonical form imports write.
     private static async Task<ImportKeyField> CheckExistingFeaturesAsync(
-        NpgsqlTransaction transaction, ImportKeyTarget target, string name, CancellationToken cancellationToken)
+        ImportKeyScope scope, string name, CancellationToken cancellationToken)
     {
-        if (!await HasRegistryRowAsync(transaction, target, cancellationToken))
+        if (!await HasRegistryRowAsync(scope, cancellationToken))
         {
             throw new InvalidDataException(
                 $"'{name}' cannot become the key field: this Dataset was not created by an import, so it has no record to keep a key field on.");
         }
 
-        var key = new ImportKeyField(name) { Type = ImportKeyField.FromColumnType(await ReadColumnTypeAsync(transaction, target, name, cancellationToken), name) };
-        await using var command = new NpgsqlCommand($"""
+        var key = new ImportKeyField(name) { Type = ImportKeyField.FromColumnType(await ReadColumnTypeAsync(scope, name, cancellationToken), name) };
+        await using (var command = new NpgsqlCommand($"""
             SELECT count(*),
                    count(*) FILTER (WHERE {KeyValueSql("properties", key)} IS NULL OR {KeyValueSql("properties", key)} = ''),
                    count({KeyValueSql("properties", key)}) - count(DISTINCT {KeyValueSql("properties", key)})
-            FROM {Relation(target.Schema, target.Table)}
-            """, transaction.Connection, transaction) { CommandTimeout = 0 };
-        command.Parameters.AddWithValue("key", name);
-        await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
+            FROM {Relation(scope.Target.Schema, scope.Target.Table)}
+            """, scope.Transaction.Connection, scope.Transaction) { CommandTimeout = 0 })
         {
+            command.Parameters.AddWithValue("key", name);
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
             await reader.ReadAsync(cancellationToken);
-            var (rows, empty, repeated) = (reader.GetInt64(0), reader.GetInt64(1), reader.GetInt64(2));
-            if (empty > 0 || repeated > 0)
-            {
-                throw new InvalidDataException(string.Create(CultureInfo.InvariantCulture,
-                    $"'{name}' cannot become the key field: {empty} feature(s) have no value in it and {repeated} repeat another feature's value."));
-            }
-
-            if (rows > 0 && key.Type is null)
-            {
-                throw new InvalidDataException($"'{name}' cannot become the key field: it is not a field of this Dataset.");
-            }
+            ThrowIfNotAKey(key, (reader.GetInt64(0), reader.GetInt64(1), reader.GetInt64(2)));
         }
 
         if (key.Type == ImportKeyType.Integer)
         {
-            await using var canonical = new NpgsqlCommand($"""
-                UPDATE {Relation(target.Schema, target.Table)}
-                SET properties = jsonb_set(properties, ARRAY[@key], to_jsonb(honua.import_typed_bigint(properties, @key)))
-                WHERE properties->@key IS DISTINCT FROM to_jsonb(honua.import_typed_bigint(properties, @key))
-                """, transaction.Connection, transaction) { CommandTimeout = 0 };
-            canonical.Parameters.AddWithValue("key", name);
-            await canonical.ExecuteNonQueryAsync(cancellationToken);
+            await StoreCanonicalWholeNumbersAsync(scope, name, cancellationToken);
         }
 
         return key;
     }
 
-    private static async Task<bool> HasRegistryRowAsync(
-        NpgsqlTransaction transaction, ImportKeyTarget target, CancellationToken cancellationToken)
+    private static void ThrowIfNotAKey(ImportKeyField key, (long Rows, long Empty, long Repeated) counts)
+    {
+        if (counts.Empty > 0 || counts.Repeated > 0)
+        {
+            throw new InvalidDataException(string.Create(CultureInfo.InvariantCulture,
+                $"'{key.Name}' cannot become the key field: {counts.Empty} feature(s) have no value in it and {counts.Repeated} repeat another feature's value."));
+        }
+
+        if (counts.Rows > 0 && key.Type is null)
+        {
+            throw new InvalidDataException($"'{key.Name}' cannot become the key field: it is not a field of this Dataset.");
+        }
+    }
+
+    private static async Task StoreCanonicalWholeNumbersAsync(ImportKeyScope scope, string name, CancellationToken cancellationToken)
+    {
+        await using var canonical = new NpgsqlCommand($"""
+            UPDATE {Relation(scope.Target.Schema, scope.Target.Table)}
+            SET properties = jsonb_set(properties, ARRAY[@key], to_jsonb(honua.import_typed_bigint(properties, @key)))
+            WHERE properties->@key IS DISTINCT FROM to_jsonb(honua.import_typed_bigint(properties, @key))
+            """, scope.Transaction.Connection, scope.Transaction) { CommandTimeout = 0 };
+        canonical.Parameters.AddWithValue("key", name);
+        await canonical.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    private static async Task<bool> HasRegistryRowAsync(ImportKeyScope scope, CancellationToken cancellationToken)
     {
         await using var command = new NpgsqlCommand($"""
-            SELECT EXISTS (SELECT 1 FROM {ImportedDatasetSpatialMetadata.RegistryTable(target.MetadataSchema)}
+            SELECT EXISTS (SELECT 1 FROM {ImportedDatasetSpatialMetadata.RegistryTable(scope.Target.MetadataSchema)}
                            WHERE schema_name = @schema AND table_name = @table AND geometry_column = @geometry)
-            """, transaction.Connection, transaction);
-        AddTarget(command, target);
+            """, scope.Transaction.Connection, scope.Transaction);
+        AddTarget(command, scope.Target);
         return (bool)(await command.ExecuteScalarAsync(cancellationToken))!;
     }
 
-    private static async Task<string?> ReadColumnTypeAsync(
-        NpgsqlTransaction transaction, ImportKeyTarget target, string name, CancellationToken cancellationToken)
+    private static async Task<string?> ReadColumnTypeAsync(ImportKeyScope scope, string name, CancellationToken cancellationToken)
     {
         await using var command = new NpgsqlCommand("""
             SELECT data_type::text FROM information_schema.columns
             WHERE table_schema = @schema AND table_name = @table AND column_name = @key
-            """, transaction.Connection, transaction);
-        command.Parameters.AddWithValue("schema", target.Schema);
-        command.Parameters.AddWithValue("table", target.Table);
+            """, scope.Transaction.Connection, scope.Transaction);
+        command.Parameters.AddWithValue("schema", scope.Target.Schema);
+        command.Parameters.AddWithValue("table", scope.Target.Table);
         command.Parameters.AddWithValue("key", name);
         return await command.ExecuteScalarAsync(cancellationToken) as string;
     }
@@ -220,9 +230,7 @@ internal static class ImportKeyFields
 
     // A replace gives a feature whose key survives the object id it had, and every new key an id past any the
     // Dataset has issued, so ids held by clients and dropped keys never point at a different feature.
-    internal static async Task KeepObjectIdsAsync(
-        NpgsqlTransaction transaction, (string Schema, string Live, string Staging) tables, ImportKeyField key,
-        CancellationToken cancellationToken)
+    internal static async Task KeepObjectIdsAsync(KeyedTables tables, ImportKeyField key, CancellationToken cancellationToken)
     {
         var live = Relation(tables.Schema, tables.Live);
         var staging = Relation(tables.Schema, tables.Staging);
@@ -245,7 +253,7 @@ internal static class ImportKeyFields
                 coalesce(pg_sequence_last_value(pg_get_serial_sequence(@live, 'id')::regclass), 0),
                 coalesce((SELECT max(id) FROM {live}), 0),
                 coalesce((SELECT max(id) FROM {staging}), 0), 1));
-            """, transaction.Connection, transaction);
+            """, tables.Transaction.Connection, tables.Transaction);
         command.CommandTimeout = 0;
         command.Parameters.AddWithValue("key", key.Name);
         command.Parameters.AddWithValue("live", live);
@@ -254,16 +262,14 @@ internal static class ImportKeyFields
     }
 
     // Appended rows add features; a key value the Dataset already has belongs to an upsert or a replace.
-    internal static async Task ThrowIfAppendRepeatsKeysAsync(
-        NpgsqlTransaction transaction, (string Schema, string Live, string Staging) tables, string keyField,
-        CancellationToken cancellationToken)
+    internal static async Task ThrowIfAppendRepeatsKeysAsync(KeyedTables tables, string keyField, CancellationToken cancellationToken)
     {
         await using var command = new NpgsqlCommand($"""
             SELECT count(*), string_agg(quote_literal(key_value), ', ') FILTER (WHERE position <= 3)
             FROM (SELECT fresh.properties->>@key AS key_value, row_number() OVER (ORDER BY fresh.id) AS position
                   FROM {Relation(tables.Schema, tables.Staging)} AS fresh
                   JOIN {Relation(tables.Schema, tables.Live)} AS live ON live.properties->>@key = fresh.properties->>@key) AS repeated
-            """, transaction.Connection, transaction);
+            """, tables.Transaction.Connection, tables.Transaction);
         command.CommandTimeout = 0;
         command.Parameters.AddWithValue("key", keyField);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);

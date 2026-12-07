@@ -164,6 +164,11 @@ public sealed record ImportRequest
             throw new InvalidOperationException("Only one of FileStream, CloudFileId, LocalFilePath, or ObjectStoreUri should be provided, not multiple sources.");
         }
 
+        ValidateKeyColumns();
+    }
+
+    private void ValidateKeyColumns()
+    {
         if (KeyColumns.Count > 1)
         {
             throw new InvalidOperationException("A Dataset has one key field; name a single key field.");

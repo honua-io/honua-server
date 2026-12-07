@@ -23,18 +23,24 @@ internal sealed partial class StreamingFileImportService
     }
 
     // Upsert and append write the live table batch by batch, so a key they set is recorded once their rows are in.
-    private async Task<bool> StoreKeyFieldAsync(
-        NpgsqlConnection connection, (string Schema, string Table) target, ImportKeyField key)
+    // Returns the warning to report when the Dataset has no record to keep it on.
+    private async Task<IReadOnlyList<string>> StoreKeyFieldAsync(
+        NpgsqlConnection connection, (string Schema, string Table) target, ImportKeyField? key)
     {
+        if (key is not { IsStored: false })
+        {
+            return [];
+        }
+
         await using var transaction = await connection.BeginTransactionAsync(CancellationToken.None);
         var stored = await ImportKeyFields.WriteAsync(
-            transaction, new(_schemaConfiguration.MetadataSchema, target.Schema, target.Table), key, CancellationToken.None);
+            new(transaction, new(_schemaConfiguration.MetadataSchema, target.Schema, target.Table)), key, CancellationToken.None);
         if (stored)
         {
             await EnsureUpsertKeyAsync(connection, target.Schema, target.Table, [key.Name], CancellationToken.None, transaction);
         }
         await transaction.CommitAsync(CancellationToken.None);
-        return stored;
+        return stored ? [] : [$"The key field '{key.Name}' could not be recorded on the Dataset; name it again on the next import."];
     }
 
     // Key values compare exactly. An integer key matches a whole number; '1.0' counts as 1 only in a format
@@ -80,7 +86,7 @@ internal sealed partial class StreamingFileImportService
             }
 
             var type = Key.Type ?? DecideType(value);
-            var canonical = type == ImportKeyType.Integer ? AsInteger(value) : value as string;
+            object? canonical = type == ImportKeyType.Integer ? AsInteger(value) : value as string;
             if (canonical is null)
             {
                 return Refuse(ImportRowCategories.TypeMismatch, type == ImportKeyType.Integer
@@ -98,14 +104,13 @@ internal sealed partial class StreamingFileImportService
             return null;
         }
 
-        // A key set by this import takes the type the first rows gave its column, or else the type of its first value.
+        // A key set by this import takes the type the sampled first rows gave its column, or else the type of its first value.
         private ImportKeyType DecideType(object value)
         {
             if (!_columnTypeRead)
             {
                 _columnTypeRead = true;
-                var column = source.Inference.Resolve().FirstOrDefault(column => string.Equals(column.Name, Key.Name, StringComparison.Ordinal));
-                Key = Key with { Type = ImportKeyField.FromColumnType(column?.PostgresType, Key.Name) };
+                Key = Key with { Type = ImportKeyField.FromColumnType(source.Inference.SampledPostgresType(Key.Name), Key.Name) };
             }
 
             Key = Key with { Type = Key.Type ?? TypeOfFirstValue(value) };
@@ -121,7 +126,7 @@ internal sealed partial class StreamingFileImportService
 
         private bool IsIntegerText(string text) => !_formatHasIntegers && IntegerText().IsMatch(text);
 
-        private object? AsInteger(object value) => value switch
+        private long? AsInteger(object value) => value switch
         {
             byte or sbyte or short or ushort or int or uint or long => Convert.ToInt64(value, CultureInfo.InvariantCulture),
             ulong unsigned when unsigned <= long.MaxValue => (long)unsigned,

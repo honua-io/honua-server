@@ -320,18 +320,8 @@ internal sealed partial class GeoservicesImportService
 
             if (deferredFeatures.Count > 0)
             {
-                await AdvanceObjectIdSequenceAsync(transaction, (targetSchema, loadTable), cancellationToken);
-                AbsorbInsertedBatch(
-                    await InsertFeaturesAsync(
-                        connection,
-                        transaction,
-                        targetSchema,
-                        loadTable,
-                        layerInfo,
-                        [.. deferredFeatures],
-                        new FeatureInsert(targetSrid) { AssignMissingObjectIds = true },
-                        cancellationToken),
-                    "Features without a source OBJECTID");
+                var deferred = new DeferredFeatures(transaction, (targetSchema, loadTable), layerInfo, [.. deferredFeatures]) { TargetSrid = targetSrid };
+                AbsorbInsertedBatch(await InsertDeferredFeaturesAsync(deferred, cancellationToken), "Features without a source OBJECTID");
             }
 
             if (objectIdWindows is { } && batchNumber < objectIdWindows.Length)

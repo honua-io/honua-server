@@ -79,7 +79,7 @@ internal sealed partial class StreamingFileImportService
                 connection, transaction, options.Schema, options.Table, "geometry", cancellationToken);
         }
         var keyField = await ImportKeyFields.ResolveAsync(
-            transaction, new(_schemaConfiguration.MetadataSchema, options.Schema, options.Table), (options.Request, existed), cancellationToken);
+            new(transaction, new(_schemaConfiguration.MetadataSchema, options.Schema, options.Table)), (options.Request, existed), cancellationToken);
         if (!mode.SwapsInWholeTable())
         {
             if (!existed)

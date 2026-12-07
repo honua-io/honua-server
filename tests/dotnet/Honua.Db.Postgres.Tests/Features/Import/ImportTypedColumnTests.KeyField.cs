@@ -80,11 +80,11 @@ public sealed partial class ImportTypedColumnTests
     {
         var dataset = await CreateKeyedDatasetAsync("keyed_csv");
         (await dataset.LoadAsync(
-            ImportLoadMode.CreateOnly, "parcel,name,longitude,latitude\n1,a,-157.1,21.3\n2,b,-157.2,21.3\n", "parcel", "base.csv"))
+            ImportLoadMode.CreateOnly, new SourceFile("parcel,name,longitude,latitude\n1,a,-157.1,21.3\n2,b,-157.2,21.3\n", "base.csv"), "parcel"))
             .Success.Should().BeTrue();
 
         var replaced = await dataset.LoadAsync(
-            ImportLoadMode.Replace, "parcel,name,longitude,latitude\n2,b2,-157.2,21.3\n1.0,a2,-157.1,21.3\n", fileName: "next.csv");
+            ImportLoadMode.Replace, new SourceFile("parcel,name,longitude,latitude\n2,b2,-157.2,21.3\n1.0,a2,-157.1,21.3\n", "next.csv"));
 
         replaced.Success.Should().BeTrue(replaced.ErrorMessage);
         (await dataset.ScalarAsync("SELECT string_agg(properties->>'parcel' || ':' || id::text || ':' || name, ',' ORDER BY id) FROM {0}"))
@@ -128,7 +128,7 @@ public sealed partial class ImportTypedColumnTests
     {
         var dataset = await CreateKeyedDatasetAsync("keyed_adopt");
         (await dataset.LoadAsync(
-            ImportLoadMode.CreateOnly, "parcel,name,longitude,latitude\n10.0,a,-157.1,21.3\n20,b,-157.2,21.3\n", fileName: "base.csv"))
+            ImportLoadMode.CreateOnly, new SourceFile("parcel,name,longitude,latitude\n10.0,a,-157.1,21.3\n20,b,-157.2,21.3\n", "base.csv")))
             .Success.Should().BeTrue();
 
         var upserted = await dataset.LoadAsync(ImportLoadMode.Upsert, Parcels((10, "a2")), "parcel");
@@ -141,7 +141,7 @@ public sealed partial class ImportTypedColumnTests
     private static string Parcels(params (long Parcel, string Name)[] parcels)
         => "{\"type\":\"FeatureCollection\",\"features\":[" + string.Join(",", parcels.Select(static (parcel, index) => string.Create(
             CultureInfo.InvariantCulture,
-            $$"""{"type":"Feature","geometry":{"type":"Point","coordinates":[{{index}},1]},"properties":{"parcel":{{parcel.Parcel}},"name":"{{parcel.Name}}"}}"""))) + "]}";
+            $$$"""{"type":"Feature","geometry":{"type":"Point","coordinates":[{{{index}}},1]},"properties":{"parcel":{{{parcel.Parcel}}},"name":"{{{parcel.Name}}}"}}"""))) + "]}";
 
     private async Task<KeyedDataset> CreateKeyedDatasetAsync(string logicalName)
     {
@@ -158,17 +158,22 @@ public sealed partial class ImportTypedColumnTests
         return new KeyedDataset(service, fixture, (schema, logicalName));
     }
 
+    private sealed record SourceFile(string Content, string Name = "parcels.geojson")
+    {
+        public static implicit operator SourceFile(string geoJson) => new(geoJson);
+    }
+
     private sealed class KeyedDataset(StreamingFileImportService service, PostgresFixture database, (string Schema, string LogicalName) target)
     {
         private string _physicalTable = string.Empty;
 
-        public async Task<ImportResult> LoadAsync(ImportLoadMode mode, string content, string? keyField = null, string fileName = "parcels.geojson")
+        public async Task<ImportResult> LoadAsync(ImportLoadMode mode, SourceFile file, string? keyField = null)
         {
-            await using var stream = new MemoryStream(Encoding.UTF8.GetBytes(content));
+            await using var stream = new MemoryStream(Encoding.UTF8.GetBytes(file.Content));
             var result = await service.ImportFileAsync(new ImportRequest
             {
                 FileStream = stream,
-                FileName = fileName,
+                FileName = file.Name,
                 TableName = target.LogicalName,
                 TargetSchema = target.Schema,
                 SourceSrid = 4326,

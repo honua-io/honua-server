@@ -121,9 +121,7 @@ internal sealed partial class StreamingFileImportService
                         SkippedRows = () => (wktGeometryDiagnostics?.UnparseableRecords ?? 0) + unreadableFeatures.Count,
                     },
                     typedColumnInference);
-                var keyScreen = target.KeyField is { } keyField
-                    ? new KeyScreen(new(keyField, format, request) { Limits = _limits, Inference = typedColumnInference })
-                    : null;
+                var keyScreen = target.KeyField is { } keyField ? new KeyScreen(new(keyField, format, request) { Limits = _limits, Inference = typedColumnInference }) : null;
                 var startTime = DateTimeOffset.UtcNow;
                 var sourceRows = 0;
                 var batchSourceRows = new List<int>(_limits.BatchSize);
@@ -168,14 +166,12 @@ internal sealed partial class StreamingFileImportService
                     }
 
                     sourceRows++;
-                    var sourceRow = rowScreen.ReleasedRow;
-                    sourceIds.Preserve(feature, sourceRow, typedColumnInference);
-                    if (keyScreen is not null && !await keyScreen.PassesAsync(feature, sourceRow, cancellationToken))
+                    sourceIds.Preserve(feature, rowScreen.ReleasedRow, typedColumnInference);
+                    if (keyScreen is not null && !await keyScreen.PassesAsync(feature, rowScreen.ReleasedRow, cancellationToken))
                     {
                         continue;
                     }
-
-                    batchSourceRows.Add(sourceRow);
+                    batchSourceRows.Add(rowScreen.ReleasedRow);
                     ObserveHiddenSourceProperties(feature, hiddenSourceWarnings);
                     batch.Add(feature);
                     ObserveTypedColumns(typedColumnInference, feature, batchSourceRows[^1]);
@@ -432,13 +428,7 @@ internal sealed partial class StreamingFileImportService
                             connection,
                             new TypedColumnPromotion(targetSchema, allowedTableName, [.. typedColumnInference.Resolve()]) { Appended = appendedTable },
                             CancellationToken.None);
-                    }
-
-                    if (!loadMode.SwapsInWholeTable() && keyScreen is { Key.IsStored: false }
-                        && !await StoreKeyFieldAsync(connection, (targetSchema, allowedTableName), keyScreen.Key))
-                    {
-                        completionWarningsBuilder.Add(
-                            $"The key field '{keyScreen.Key.Name}' could not be recorded on the Dataset; name it again on the next import.");
+                        completionWarningsBuilder.AddRange(await StoreKeyFieldAsync(connection, (targetSchema, allowedTableName), keyScreen?.Key));
                     }
 
                     try

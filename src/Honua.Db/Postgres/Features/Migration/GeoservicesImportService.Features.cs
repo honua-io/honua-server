@@ -33,7 +33,6 @@ internal sealed partial class GeoservicesImportService
         FeatureInsert insert,
         CancellationToken cancellationToken)
     {
-        var targetSrid = insert.TargetSrid;
         var deferred = new List<GeoServicesSourceFeature>();
         cancellationToken.ThrowIfCancellationRequested();
         var inserted = 0;
@@ -61,9 +60,8 @@ internal sealed partial class GeoservicesImportService
             columnList.Add("geom");
         }
 
-        // The source OBJECTID becomes the target object id, so ids held by apps and work orders keep
-        // resolving to the same features. A row without a readable OBJECTID is deferred until every source id
-        // is stored and the sequence is past them, then draws the next id, so it never takes a source id.
+        // The source OBJECTID becomes the target object id, so ids held by apps and work orders keep resolving to
+        // the same features. A row without one is deferred to InsertDeferredFeaturesAsync, so it never takes a source id.
         var objectIdSequence = sourceObjectIdField is null
             ? null
             : await ReadObjectIdSequenceAsync(transaction, (schemaName, tableName), cancellationToken);
@@ -79,7 +77,7 @@ internal sealed partial class GeoservicesImportService
         {
             // A geometry-only layer has no attribute placeholders. Appending with a comma
             // would emit VALUES (, geom-expr), which PostgreSQL rejects.
-            var geometryExpression = BuildGeometryInsertExpression(layerInfo.GeometryType, targetSrid);
+            var geometryExpression = BuildGeometryInsertExpression(layerInfo.GeometryType, insert.TargetSrid);
             parameterPlaceholders = parameterPlaceholders.Length == 0
                 ? geometryExpression
                 : $"{parameterPlaceholders}, {geometryExpression}";
@@ -96,7 +94,7 @@ internal sealed partial class GeoservicesImportService
         // Classify the source WKT, not the geometry stored after ST_MakeValid. A repaired
         // polygon remains an inherited source defect or an unrepaired rewrite.
         var sourceValidity = hasGeometry
-            ? $", CASE WHEN @geom IS NULL THEN NULL ELSE ST_IsValid(ST_GeomFromText(@geom, {targetSrid})) END"
+            ? $", CASE WHEN @geom IS NULL THEN NULL ELSE ST_IsValid(ST_GeomFromText(@geom, {insert.TargetSrid})) END"
             : string.Empty;
         var insertSql =
             $"INSERT INTO {SqlIdentifier.QuoteIdentifier(schemaName)}.{SqlIdentifier.QuoteIdentifier(tableName)} ({columnNames}) VALUES ({parameterPlaceholders}) RETURNING {FieldNames.ObjectId}{sourceValidity}";
@@ -146,46 +144,9 @@ internal sealed partial class GeoservicesImportService
             await transaction.SaveAsync(savepointName, cancellationToken).ConfigureAwait(false);
             try
             {
-                // Update attribute parameter values
-                for (var i = 0; i < fields.Length; i++)
-                {
-                    var field = fields[i];
-                    object? value = null;
-
-                    if (feature.Attributes?.TryGetValue(field.Name, out var jsonValue) == true)
-                    {
-                        value = ConvertJsonValue(jsonValue, field.Type);
-                    }
-
-                    cmd.Parameters[$"p{i}"].Value = value ?? DBNull.Value;
-                }
-
-                // Update geometry parameter value. A present source geometry that cannot be
-                // converted is still inserted as NULL so one bad shape does not drop the row,
-                // and the target id is recorded as transfer loss rather than an inherited null.
-                var sourceGeometryAbsent = false;
-                var sourceGeometryUnconverted = false;
-                if (hasGeometry && feature.Geometry.HasValue)
-                {
-                    if (HasHigherDimensionCoordinates(feature.Geometry.Value))
-                    {
-                        higherDimensionCount++;
-                    }
-
-                    var wkt = ConvertEsriGeometryToWkt(feature.Geometry.Value, layerInfo.HasZ, layerInfo.HasM);
-                    if (wkt is null)
-                    {
-                        sourceGeometryUnconverted = true;
-                        Log.GeometryConversionFailed(_logger, tableName);
-                    }
-
-                    cmd.Parameters["geom"].Value = wkt ?? (object)DBNull.Value;
-                }
-                else if (hasGeometry)
-                {
-                    sourceGeometryAbsent = true;
-                    cmd.Parameters["geom"].Value = DBNull.Value;
-                }
+                var (sourceGeometryAbsent, sourceGeometryUnconverted, higherDimension) =
+                    SetFeatureParameters(cmd, feature, new FeatureRowShape(fields, layerInfo, tableName));
+                higherDimensionCount += higherDimension ? 1 : 0;
 
                 if (objectIdSequence is not null)
                 {
@@ -275,6 +236,74 @@ internal sealed partial class GeoservicesImportService
             GeneratedObjectIds = generatedObjectIds,
             Deferred = deferred
         };
+    }
+
+    private sealed record DeferredFeatures(
+        NpgsqlTransaction Transaction, (string Schema, string Table) Target, GeoservicesLayerInfo Layer, GeoServicesSourceFeature[] Features)
+    {
+        public required int TargetSrid { get; init; }
+    }
+
+    // Rows without a readable source OBJECTID are inserted once every source id is stored, after the sequence
+    // has moved past the highest of them.
+    private async Task<InsertFeaturesResult> InsertDeferredFeaturesAsync(DeferredFeatures deferred, CancellationToken cancellationToken)
+    {
+        await AdvanceObjectIdSequenceAsync(deferred.Transaction, deferred.Target, cancellationToken);
+        return await InsertFeaturesAsync(
+            deferred.Transaction.Connection!,
+            deferred.Transaction,
+            deferred.Target.Schema,
+            deferred.Target.Table,
+            deferred.Layer,
+            deferred.Features,
+            new FeatureInsert(deferred.TargetSrid) { AssignMissingObjectIds = true },
+            cancellationToken);
+    }
+
+    private sealed record FeatureRowShape(GeoservicesFieldInfo[] Fields, GeoservicesLayerInfo Layer, string TableName)
+    {
+        public bool HasGeometry => !string.IsNullOrEmpty(Layer.GeometryType);
+    }
+
+    // Sets the attribute and geometry parameters for one feature. A present source geometry that cannot be
+    // converted is still inserted as NULL so one bad shape does not drop the row, and the target id is recorded
+    // as transfer loss rather than an inherited null.
+    private (bool GeometryAbsent, bool GeometryUnconverted, bool HigherDimension) SetFeatureParameters(
+        NpgsqlCommand cmd, GeoServicesSourceFeature feature, FeatureRowShape shape)
+    {
+        for (var i = 0; i < shape.Fields.Length; i++)
+        {
+            var field = shape.Fields[i];
+            object? value = null;
+
+            if (feature.Attributes?.TryGetValue(field.Name, out var jsonValue) == true)
+            {
+                value = ConvertJsonValue(jsonValue, field.Type);
+            }
+
+            cmd.Parameters[$"p{i}"].Value = value ?? DBNull.Value;
+        }
+
+        if (!shape.HasGeometry)
+        {
+            return (false, false, false);
+        }
+
+        if (!feature.Geometry.HasValue)
+        {
+            cmd.Parameters["geom"].Value = DBNull.Value;
+            return (true, false, false);
+        }
+
+        var higherDimension = HasHigherDimensionCoordinates(feature.Geometry.Value);
+        var wkt = ConvertEsriGeometryToWkt(feature.Geometry.Value, shape.Layer.HasZ, shape.Layer.HasM);
+        if (wkt is null)
+        {
+            Log.GeometryConversionFailed(_logger, shape.TableName);
+        }
+
+        cmd.Parameters["geom"].Value = wkt ?? (object)DBNull.Value;
+        return (false, wkt is null, higherDimension);
     }
 
     private static async Task<string?> ReadObjectIdSequenceAsync(

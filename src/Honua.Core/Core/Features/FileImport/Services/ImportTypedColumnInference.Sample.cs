@@ -80,6 +80,18 @@ internal sealed partial class ImportTypedColumnInference
             + $"because at least {TypedSharePercent}% of its values are {Plural(decided)}.");
     }
 
+    // The column type the sampled first rows decided, or null when no sampled value decided it. Numbers report as whole
+    // numbers: a caller that needs whole numbers rejects the values that are not.
+    internal string? SampledPostgresType(string name) => _decided.GetValueOrDefault(name) switch
+    {
+        Family.Number => "bigint",
+        Family.Boolean => "boolean",
+        Family.Date => "date",
+        Family.Timestamp => "timestamp with time zone",
+        Family.Code or Family.Text => "text",
+        _ => null,
+    };
+
     // Pass the columns the table publishes, so the warnings describe the stored types.
     public IReadOnlyList<string> ValueWarnings(IReadOnlyCollection<ImportTypedColumn> promoted)
     {

@@ -348,14 +348,7 @@ internal sealed partial class StreamingFileImportService
             }
             else
             {
-                await ImportPublishedGeometryGuard.ThrowIfContractChangesAsync(
-                    transaction, ReplacementContract(promotion, previousType), cancellationToken);
-                if (promotion.KeyField is { } replacementKey && expectedIdentity is not null)
-                {
-                    await ImportKeyFields.KeepObjectIdsAsync(
-                        transaction, (schemaName, tableName, promotion.StagingTable), replacementKey, cancellationToken);
-                }
-                familyViews = await SwapIntoTargetAsync(transaction, promotion, cancellationToken);
+                familyViews = await ReplaceLiveTableAsync(transaction, (promotion, previousType), cancellationToken);
             }
 
             if (expectedIdentity is null || previousType is not null)
@@ -371,12 +364,7 @@ internal sealed partial class StreamingFileImportService
             await ImportedDatasetSpatialMetadata.WriteAsync(
                 connection, transaction, _schemaConfiguration.MetadataSchema, schemaName, tableName,
                 "geometry", identity, promotion.StorageSrid, promotion.CoordinateEpoch, cancellationToken);
-            if (promotion.KeyField is { } key)
-            {
-                await ImportKeyFields.WriteAsync(
-                    transaction, new(_schemaConfiguration.MetadataSchema, schemaName, tableName), key, cancellationToken);
-                await EnsureUpsertKeyAsync(connection, schemaName, tableName, [key.Name], cancellationToken, transaction);
-            }
+            await RecordKeyFieldAsync(transaction, promotion, cancellationToken);
 
             await InvokeCommitParticipantAsync(
                 promotion.CommitParticipant, transaction, schemaName, tableName, promotion.FeatureCount, cancellationToken);
@@ -441,7 +429,7 @@ internal sealed partial class StreamingFileImportService
             if (append.KeyField is { IsStored: true } key)
             {
                 await ImportKeyFields.ThrowIfAppendRepeatsKeysAsync(
-                    transaction, (schemaName, liveTableName, stagingTableName), key.Name, cancellationToken);
+                    new(transaction, schemaName, liveTableName, stagingTableName), key.Name, cancellationToken);
             }
             var fitWarnings = await ImportAppendColumnFit.CheckAndWidenAsync(
                 transaction, new(schemaName, liveTableName, stagingTableName), cancellationToken);

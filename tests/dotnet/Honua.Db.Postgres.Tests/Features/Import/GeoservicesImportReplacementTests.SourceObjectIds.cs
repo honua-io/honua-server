@@ -14,9 +14,8 @@ public sealed partial class GeoservicesImportReplacementTests
         var schemaName = await fixture.CreateIsolatedSchemaAsync("ImportSourceObjectIds");
         try
         {
-            var service = CreateService(
-                new ReplacementFeatureServerHandler(["AAA", "BBB", "CCC"]) { SourceObjectIds = [10, 11, 57] },
-                targetSchema: schemaName);
+            using var handler = new ReplacementFeatureServerHandler(["AAA", "BBB", "CCC"]) { SourceObjectIds = [10, 11, 57] };
+            var service = CreateService(handler, targetSchema: schemaName);
 
             var result = await service.ImportLayerAsync(BuildRequest(schemaName, overwrite: false));
 
