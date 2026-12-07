@@ -45,10 +45,22 @@
       "path": "/coordinate-systems"
     },
     {
+      "operationId": "acknowledgeImportReport",
+      "catalogOperationId": null,
+      "method": "POST",
+      "path": "/import/reports/{reportId}/acknowledge"
+    },
+    {
       "operationId": "acknowledgeObservabilityAlert",
       "catalogOperationId": null,
       "method": "POST",
       "path": "/observability/alerts/{eventId}/acknowledge"
+    },
+    {
+      "operationId": "acknowledgeOpsFinding",
+      "catalogOperationId": null,
+      "method": "POST",
+      "path": "/observability/findings/{findingId}/acknowledge"
     },
     {
       "operationId": "activateGpProcessRelease",
@@ -417,6 +429,12 @@
       "path": "/import/raster/{rasterId}"
     },
     {
+      "operationId": "deleteLayer",
+      "catalogOperationId": null,
+      "method": "DELETE",
+      "path": "/connections/{id}/layers/{storageLayerId}"
+    },
+    {
       "operationId": "deleteNetworkDataset",
       "catalogOperationId": null,
       "method": "DELETE",
@@ -457,6 +475,12 @@
       "catalogOperationId": "admin.role.delete",
       "method": "DELETE",
       "path": "/roles/{id}"
+    },
+    {
+      "operationId": "deleteService",
+      "catalogOperationId": null,
+      "method": "DELETE",
+      "path": "/connections/{id}/services/{serviceName}"
     },
     {
       "operationId": "deleteShareExport",
@@ -523,6 +547,12 @@
       "catalogOperationId": null,
       "method": "POST",
       "path": "/import/geoservices/discover"
+    },
+    {
+      "operationId": "downloadImportRejectedRows",
+      "catalogOperationId": null,
+      "method": "GET",
+      "path": "/import/reports/{reportId}/rejected-rows"
     },
     {
       "operationId": "evaluateResidencyPolicy",
@@ -655,6 +685,12 @@
       "catalogOperationId": "admin.layer.filter.get",
       "method": "GET",
       "path": "/metadata/layers/{storageLayerId}/filter"
+    },
+    {
+      "operationId": "getAdminLayerForeignKeys",
+      "catalogOperationId": null,
+      "method": "GET",
+      "path": "/metadata/layers/{storageLayerId}/foreign-keys"
     },
     {
       "operationId": "getAdminLayerMetadataHistory",
@@ -1065,6 +1101,12 @@
       "path": "/import/limits"
     },
     {
+      "operationId": "getImportReport",
+      "catalogOperationId": null,
+      "method": "GET",
+      "path": "/import/reports/{reportId}"
+    },
+    {
       "operationId": "getImportUploadProgress",
       "catalogOperationId": null,
       "method": "GET",
@@ -1369,6 +1411,12 @@
       "catalogOperationId": "admin.role.permissions.get",
       "method": "GET",
       "path": "/roles/{id}/permissions"
+    },
+    {
+      "operationId": "getRuntimeCorsSettings",
+      "catalogOperationId": null,
+      "method": "GET",
+      "path": "/security/cors"
     },
     {
       "operationId": "getSceneAsset",
@@ -1729,6 +1777,24 @@
       "catalogOperationId": null,
       "method": "GET",
       "path": "/gp/process-releases"
+    },
+    {
+      "operationId": "listImportReportRows",
+      "catalogOperationId": null,
+      "method": "GET",
+      "path": "/import/reports/{reportId}/rows"
+    },
+    {
+      "operationId": "listImportReports",
+      "catalogOperationId": null,
+      "method": "GET",
+      "path": "/import/reports"
+    },
+    {
+      "operationId": "listImportsNeedingAttention",
+      "catalogOperationId": null,
+      "method": "GET",
+      "path": "/import/attention"
     },
     {
       "operationId": "listInvestigations",
@@ -2463,6 +2529,12 @@
       "path": "/tenants/{tenantId}/suspend"
     },
     {
+      "operationId": "syncAdminLayerSchema",
+      "catalogOperationId": null,
+      "method": "POST",
+      "path": "/metadata/layers/{storageLayerId}/sync-schema"
+    },
+    {
       "operationId": "testAlertRule",
       "catalogOperationId": null,
       "method": "POST",
@@ -2659,6 +2731,12 @@
       "catalogOperationId": "admin.role.update",
       "method": "PUT",
       "path": "/roles/{id}"
+    },
+    {
+      "operationId": "updateRuntimeCorsSettings",
+      "catalogOperationId": null,
+      "method": "PUT",
+      "path": "/security/cors"
     },
     {
       "operationId": "updateSceneDataset",

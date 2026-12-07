@@ -14,7 +14,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Honua.Ai.Protocols.Mcp.Tools;
 
-internal sealed class PublishResultTool : IMcpTool, IMcpInputRequiredTool
+internal sealed class PublishResultTool : IMcpApprovedReplayTool, IMcpInputRequiredTool
 {
     public const string ToolName = "honua_publish_result";
 
@@ -34,6 +34,8 @@ internal sealed class PublishResultTool : IMcpTool, IMcpInputRequiredTool
     }
 
     private const string DeploymentTargetKind = "deployment";
+    private const string VisibilityArgument = "visibility";
+    private const string PublicVisibility = "public";
 
     private readonly IGeoprocessingJobService _jobService;
     private readonly ILogger<PublishResultTool> _logger;
@@ -46,7 +48,13 @@ internal sealed class PublishResultTool : IMcpTool, IMcpInputRequiredTool
 
     public string Name => ToolName;
 
+    public IReadOnlyList<ReplayedOperation> ReplayedOperations { get; } = [ReplayedOperation.DatasetImport, ReplayedOperation.ServicePublish];
+
+    public string? SourceJobId(JsonElement arguments) => McpApprovedToolCall.StringArgument(arguments, "sourceId");
+
     public string WorkflowFamily => McpTelemetry.WorkflowFamily.Lifecycle;
+
+    public McpToolSideEffectClass SideEffectClass => McpToolSideEffectClass.ProposesChange;
 
     public bool Resumes(McpRequestStateKind kind) => kind == McpRequestStateKind.Approval;
 
@@ -56,17 +64,14 @@ internal sealed class PublishResultTool : IMcpTool, IMcpInputRequiredTool
         Title = "Publish result",
         Description =
             "Promote a completed analysis job's result artifact into a hosted, queryable/renderable layer. "
-            + "Chain: run honua_execute_plan → poll honua://jobs/{id} until terminal → call honua_publish_result "
-            + "with sourceId set to that job id → the returned serviceId + serviceLayerIndex chain straight into "
-            + "honua_query_features and honua_render_map. "
-            + "Supported artifact kinds are FeatureLayer and Table (vector/tabular datasets the job materialized "
-            + "into a table); Scalar, Raster, File, Report, Map, and AppBundle artifacts are not publishable and "
-            + "return a structured error. Large artifacts are promoted by reference — the tool publishes the "
-            + "materialized table, never the artifact bytes, so payload size is irrelevant. "
-            + "Publishing routes through the same operator-approval gate as honua_publish_service: the result is a "
-            + "structured operation handle — Completed carries serviceId + serviceLayerIndex + serviceUri + metadataRevision; "
-            + "RequiresApproval carries the approval lane to wait on; Queued carries the durable job id; Denied "
-            + "carries the reason.",
+            + "Set sourceId to a terminal honua_execute_plan job's id; the returned serviceId + serviceLayerIndex feed honua_query_features and "
+            + "honua_render_map. Supported kinds are FeatureLayer and Table; other kinds return a structured error. "
+            + "A result held in the job record (such as a built-in buffer) is first loaded into a new "
+            + "server-owned table in the producer's CRS: an agent's call files a proposal, and nothing is created until one person "
+            + "approves it; read honua://proposals/{proposalId} until Succeeded for serviceName and serviceLayerIndex. "
+            + "The layer requires sign-in; a result from a layer not every signed-in user may read is "
+            + "refused. Otherwise the result is an operation handle: Completed carries serviceId, serviceLayerIndex, serviceUri "
+            + "and metadataRevision; RequiresApproval the approval lane; Queued the job id; Denied the reason.",
         InputSchema = McpToolSchemas.PublishResultArgumentSchema,
         OutputSchema = McpToolOutputSchemas.PublishResultOutputSchema,
         // Write tool: it mutates the catalog by creating a new published layer.
@@ -101,6 +106,7 @@ internal sealed class PublishResultTool : IMcpTool, IMcpInputRequiredTool
             return resumed;
         }
 
+        RejectPublicVisibility(argument.Visibility);
         var sourceId = argument.SourceId;
         if (string.IsNullOrWhiteSpace(sourceId))
         {
@@ -133,9 +139,101 @@ internal sealed class PublishResultTool : IMcpTool, IMcpInputRequiredTool
                 $"Job '{sourceId}' did not complete successfully; its result cannot be published.");
         }
 
-        var artifact = SelectArtifact(package, argument.ArtifactId);
-        var (connectionId, schema, table) = RequireMaterializedTable(artifact);
+        var (artifact, proposal) = await MaterializeOrProposeAsync(
+            httpContext, new InlinePublish(argument, sourceId, package), cancellationToken).ConfigureAwait(false);
+        if (proposal is not null || artifact is null)
+        {
+            return proposal!;
+        }
 
+        var (connectionId, schema, table) = RequireMaterializedTable(artifact);
+        var submission = new PublishSubmission(
+            BuildRequest(argument, artifact, sourceId, connectionId, schema, table),
+            authorizationOutcome,
+            new PublishResultAttribution(sourceId, artifact.ArtifactId));
+        return await SubmitPublishAsync(httpContext, submission, cancellationToken).ConfigureAwait(false);
+    }
+
+    // An agent's request to publish a result held in the job record is filed as one proposal;
+    // the table is created and published only when a person approves it.
+    public Task<McpToolsCallResult> ProposeAsync(
+        HttpContext httpContext,
+        JsonElement? arguments,
+        CancellationToken cancellationToken)
+    {
+        if (arguments is { } value)
+        {
+            RejectPublicVisibility(McpApprovedToolCall.StringArgument(value, VisibilityArgument));
+        }
+
+        return McpApprovedToolCall.ProposeAsync(
+            httpContext,
+            new McpToolCallProposal
+            {
+                Tool = this,
+                Arguments = arguments,
+                NextStep = "Read the proposal until it is Succeeded; its resourceIds carry serviceName and serviceLayerIndex "
+                    + "for honua_query_features and honua_render_map.",
+            },
+            cancellationToken);
+    }
+
+    // A published result is always sign-in only; accepting "public" would let the caller report access it never got.
+    private static void RejectPublicVisibility(string? visibility)
+    {
+        if (string.Equals(visibility?.Trim(), PublicVisibility, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new GeoprocessingValidationException(
+                "publish_result publishes the layer for signed-in users only; visibility 'public' is not applied. "
+                + "Omit 'visibility' (or use 'workspace_shared'), then have an administrator grant public access to the layer.");
+        }
+    }
+
+    // Null means an agent's request that waits for a person's approval; nothing is created yet.
+    private sealed record InlinePublish(McpPublishResultArgument Argument, string JobId, AnalysisResultPackage Package);
+
+    // A result held only in the job record is materialized when a person has approved the call;
+    // an agent's call is instead bound to the artifact and catalog connection and filed as a proposal.
+    private async Task<(ArtifactRef? Artifact, McpToolsCallResult? Proposal)> MaterializeOrProposeAsync(
+        HttpContext httpContext,
+        InlinePublish inline,
+        CancellationToken cancellationToken)
+    {
+        var argument = inline.Argument;
+        var artifact = SelectArtifact(inline.Package, argument.ArtifactId);
+        if (IsMaterialized(artifact) || !PublishResultMaterializer.IsInlineArtifact(artifact))
+        {
+            return (artifact, null);
+        }
+
+        var source = new PublishResultSource
+        {
+            JobId = inline.JobId,
+            ResultPackageId = inline.Package.ResultPackageId,
+            Artifact = artifact,
+            ConnectionId = argument.ConnectionId,
+        };
+        var materialized = await MaterializeOnApprovalAsync(httpContext, source, cancellationToken).ConfigureAwait(false);
+        if (materialized is not null)
+        {
+            return (materialized, null);
+        }
+
+        argument.ArtifactId = artifact.ArtifactId;
+        argument.ConnectionId = await PublishResultMaterializer
+            .ResolveConnectionIdAsync(httpContext.RequestServices, argument.ConnectionId, cancellationToken)
+            .ConfigureAwait(false);
+        var bound = JsonSerializer.SerializeToElement(argument, McpJsonContext.Default.McpPublishResultArgument);
+        return (null, await ProposeAsync(httpContext, bound, cancellationToken).ConfigureAwait(false));
+    }
+
+    private sealed record PublishSubmission(OperationRequest Request, string AuthorizationOutcome, PublishResultAttribution Result);
+
+    private static async Task<McpToolsCallResult> SubmitPublishAsync(
+        HttpContext httpContext,
+        PublishSubmission submission,
+        CancellationToken cancellationToken)
+    {
         var invoker = httpContext.RequestServices.GetService<IOperationInvoker>();
         if (invoker is null)
         {
@@ -143,14 +241,45 @@ internal sealed class PublishResultTool : IMcpTool, IMcpInputRequiredTool
                 new InvalidOperationException("The operations toolset is unavailable (no IOperationInvoker is registered in this composition)."));
         }
 
-        var request = BuildRequest(argument, artifact, sourceId, connectionId, schema, table);
-        var context = PublishServiceTool.PolicyContext(httpContext, authorizationOutcome);
-
-        var handle = await invoker.SubmitAsync(request, context, cancellationToken).ConfigureAwait(false);
-
+        var context = PublishServiceTool.PolicyContext(httpContext, submission.AuthorizationOutcome) with
+        {
+            CoveringApproval = McpApprovedToolCall.ReplayedApproval(httpContext),
+        };
+        var handle = await invoker.SubmitAsync(submission.Request, context, cancellationToken).ConfigureAwait(false);
         return ApprovalContinuation.TryRequest(httpContext, handle)
-            ?? PublishResponse(handle, sourceId, artifact.ArtifactId);
+            ?? PublishResponse(handle, submission.Result.SourceJobId, submission.Result.ArtifactId);
     }
+
+    private async Task<ArtifactRef?> MaterializeOnApprovalAsync(
+        HttpContext httpContext,
+        PublishResultSource source,
+        CancellationToken cancellationToken)
+    {
+        var principal = McpAuthorizationHelper.EnsurePrincipal(httpContext);
+        var job = await _jobService.GetJobAsync(source.JobId, principal, cancellationToken).ConfigureAwait(false);
+        await PublishResultMaterializer.EnsureAudienceNotWidenedAsync(httpContext, job, cancellationToken).ConfigureAwait(false);
+        if (AgentPrincipal.IsAgent(httpContext) && !McpApprovedToolCall.IsApprovedReplay(httpContext))
+        {
+            return null;
+        }
+
+        var table = await PublishResultMaterializer.MaterializeAsync(httpContext, source, cancellationToken).ConfigureAwait(false);
+        var metadata = new Dictionary<string, string>(source.Artifact.Metadata, StringComparer.Ordinal)
+        {
+            [MetadataKeys.ConnectionId] = table.ConnectionId,
+            [MetadataKeys.Schema] = table.Schema,
+            [MetadataKeys.Table] = table.Table,
+            [MetadataKeys.GeometryColumn] = IngestDatasetTool.ImportedGeometryColumn,
+            [MetadataKeys.PrimaryKey] = IngestDatasetTool.ImportedPrimaryKey,
+            [MetadataKeys.Srid] = table.Srid.ToString(System.Globalization.CultureInfo.InvariantCulture),
+        };
+        return source.Artifact with { Metadata = metadata };
+    }
+
+    private static bool IsMaterialized(ArtifactRef artifact)
+        => TryGetMetadata(artifact, MetadataKeys.ConnectionId, out _)
+            && TryGetMetadata(artifact, MetadataKeys.Schema, out _)
+            && TryGetMetadata(artifact, MetadataKeys.Table, out _);
 
     private static ArtifactRef SelectArtifact(AnalysisResultPackage package, string? artifactId)
     {

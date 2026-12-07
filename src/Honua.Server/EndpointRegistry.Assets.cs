@@ -19,5 +19,9 @@ public static partial class EndpointRegistry
         new("GET", "/api/v1/tasks/{taskId}/history"),
         new("POST", "/api/v1/tasks/{taskId}/attachments"),
         new("GET", "/api/v1/tasks/{taskId}/attachments/{attachmentId}"),
+        new("PUT", "/api/v1/tasks/{taskId}/request-photos/{photoId}"),
+        new("GET", "/api/v1/tasks/{taskId}/request-photos"),
+        new("GET", "/api/v1/tasks/{taskId}/request-photos/{photoId}"),
+        new("GET", "/api/v1/tasks/{taskId}/request-photos/{photoId}/content"),
     ];
 }

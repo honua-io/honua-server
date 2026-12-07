@@ -10,6 +10,7 @@ using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Security.Abstractions;
 using Honua.Core.Features.Shared.Models;
 using Honua.Infrastructure.Authentication;
+using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Validation;
 using Honua.Protocols.OData.Models;
 using Honua.ServiceDefaults;
@@ -142,6 +143,13 @@ internal sealed partial class ODataBatchHandler
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             Log.BatchSingleRequestFailed(_logger, request.Id, ex);
+            if (ExceptionMapper.IsLayerSourceRefusal(ex))
+            {
+                var mapped = ExceptionMapper.Map(ex);
+                var code = mapped.StatusCode == StatusCodes.Status503ServiceUnavailable ? "ServiceUnavailable" : "BadGateway";
+                return CreateErrorResponse(request.Id, mapped.StatusCode, code, mapped.Detail);
+            }
+
             // Use safe error message to avoid leaking internal details
             return CreateErrorResponse(request.Id, 500, "InternalError", "An error occurred while processing the request.");
         }
@@ -391,7 +399,7 @@ internal sealed partial class ODataBatchHandler
             }
 
             // Declared publication capabilities bound $batch writes the same way they bound
-            // single-entity OData writes (SEC-5): 405, because no caller may edit this way.
+            // single-entity OData writes: 405, because no caller may edit this way.
             var undeclared = LayerValidationHelpers.FindUndeclaredEditCapability(
                 validation.Service,
                 validation.Publication,

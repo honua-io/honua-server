@@ -84,6 +84,27 @@ public sealed class AdminLayerDisplaySpatialTests
     }
 
     [IntegrationTest]
+    [Endpoint("GET /api/v1/admin/metadata/layers/{storageLayerId}/display")]
+    [Endpoint("PUT /api/v1/admin/metadata/layers/{storageLayerId}/display")]
+    public async Task Display_PartialUpdate_KeepsValuesItDidNotSend()
+    {
+        using var client = _fixture.CreateAdminClient();
+        const string path = "/api/v1/admin/metadata/layers/0/display";
+        using var seeded = await PutAsync(client, path,
+            """{"minScale":12000,"maxScale":500,"displayField":"name","queryable":false}""");
+        seeded.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        using var partial = await PutAsync(client, path, """{"minScale":20000}""");
+        partial.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var saved = await ReadAsync(client, path);
+        saved.GetProperty("minScale").GetDouble().Should().Be(20000);
+        saved.GetProperty("maxScale").GetDouble().Should().Be(500);
+        saved.GetProperty("displayField").GetString().Should().Be("name");
+        saved.GetProperty("queryable").GetBoolean().Should().BeFalse();
+    }
+
+    [IntegrationTest]
     [Endpoint("GET /api/v1/admin/metadata/layers/{storageLayerId}/spatial")]
     [Endpoint("PUT /api/v1/admin/metadata/layers/{storageLayerId}/spatial")]
     public async Task Spatial_Update_RoundTripsAndPreservesOtherResourceFields()
@@ -106,12 +127,31 @@ public sealed class AdminLayerDisplaySpatialTests
         after.Should().BeEquivalentTo(before with { Spatial = after.Spatial });
         after.Spatial!.SpatialReference.Should().BeEquivalentTo(before.Spatial!.SpatialReference);
         using var clear = await PutAsync(client, path,
-            """{"supportedCrs":[],"clearStorageCrs":true,"clearStorageCrsCoordinateEpoch":true}""");
+            """{"supportedCrs":[],"clearStorageCrsCoordinateEpoch":true}""");
         clear.StatusCode.Should().Be(HttpStatusCode.OK);
         var cleared = await ReadAsync(client, path);
         cleared.GetProperty("supportedCrs").GetArrayLength().Should().Be(0);
-        cleared.GetProperty("storageCrs").ValueKind.Should().Be(JsonValueKind.Null);
+        cleared.GetProperty("storageCrs").GetProperty("srid").GetInt32().Should().Be(4326);
         cleared.GetProperty("storageCrsCoordinateEpoch").ValueKind.Should().Be(JsonValueKind.Null);
+    }
+
+    [IntegrationTheory]
+    [InlineData("""{"clearStorageCrs":true}""")]
+    [InlineData("""{"storageCrs":{"srid":3857,"crs":"EPSG:3857"}}""")]
+    [Endpoint("PUT /api/v1/admin/metadata/layers/{storageLayerId}/spatial")]
+    public async Task Spatial_ClearOrChangeRecordedStorageCrs_IsRefusedWithTheReason(string body)
+    {
+        using var client = _fixture.CreateAdminClient();
+        const string path = "/api/v1/admin/metadata/layers/0/spatial";
+        using var recorded = await PutAsync(client, path, """{"storageCrs":{"srid":4326,"crs":"EPSG:4326"}}""");
+        recorded.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        using var response = await PutAsync(client, path, body);
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await response.Content.ReadAsStringAsync()).Should().Contain("reproject or re-import");
+        var saved = await ReadAsync(client, path);
+        saved.GetProperty("storageCrs").GetProperty("srid").GetInt32().Should().Be(4326);
     }
 
     [IntegrationTest]

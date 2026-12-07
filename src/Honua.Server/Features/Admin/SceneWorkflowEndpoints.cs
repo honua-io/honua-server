@@ -51,6 +51,7 @@ internal static partial class SceneWorkflowEndpoints
             .ProducesProblem(StatusCodes.Status503ServiceUnavailable)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status409Conflict)
+            .WithMetadata(StreamedUploadEndpointMetadata.Instance)
             .DisableAntiforgery();
 
         _ = ingestGroup.MapPost("/model", HandleIngestModel)
@@ -64,6 +65,7 @@ internal static partial class SceneWorkflowEndpoints
             .ProducesProblem(StatusCodes.Status503ServiceUnavailable)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status409Conflict)
+            .WithMetadata(StreamedUploadEndpointMetadata.Instance)
             .DisableAntiforgery();
 
         return endpoints;
@@ -525,7 +527,7 @@ internal static partial class SceneWorkflowEndpoints
     {
         context.Features.Set<IFormFeature>(new FormFeature(context.Request, new FormOptions
         {
-            MultipartBodyLengthLimit = maxFileBytes + ImportPayloadSize.SceneMultipartOverheadBytes,
+            MultipartBodyLengthLimit = maxFileBytes + ImportPayloadSize.MultipartOverheadBytes,
         }));
 
         try

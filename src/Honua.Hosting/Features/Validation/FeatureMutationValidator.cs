@@ -66,16 +66,15 @@ internal sealed class FeatureMutationValidator
             return GeometryMutationResult.Success(geometry);
         }
 
-        var validationResult = await _geometryValidator.ValidateCompleteAsync(geometry, cancellationToken);
+        var closedGeometry = RingClosure.CloseWkbRings(geometry);
+        var validationResult = await _geometryValidator.ValidateCompleteAsync(closedGeometry, cancellationToken);
         if (!validationResult.IsValid)
         {
             var errorMessages = string.Join("; ", validationResult.Errors.Select(error => error.Message));
             return GeometryMutationResult.Failure(errorMessages);
         }
 
-        var finalGeometry = validationResult.WasRepaired
-            ? validationResult.RepairedWkb
-            : geometry;
+        var finalGeometry = closedGeometry;
         if (geographicSrid is int layerSrid && finalGeometry is { Length: > 0 })
         {
             var geographicResult = ApplyGeographicChecks(finalGeometry, layerSrid);
@@ -87,12 +86,7 @@ internal sealed class FeatureMutationValidator
             finalGeometry = geographicResult.Geometry;
         }
 
-        return GeometryTypeEnforcement.Enforce(
-            geometry,
-            finalGeometry,
-            layerGeometryType,
-            validationResult.WasRepaired,
-            validationResult.GeometryTypeChanged);
+        return GeometryTypeEnforcement.Enforce(finalGeometry, layerGeometryType);
     }
 
     private GeometryMutationResult ApplyGeographicChecks(byte[] wkb, int layerSrid)
@@ -153,12 +147,7 @@ internal sealed class FeatureMutationValidator
 
 internal static class GeometryTypeEnforcement
 {
-    public static GeometryMutationResult Enforce(
-        byte[] inputGeometry,
-        byte[]? finalGeometry,
-        MetadataV2GeometryType layerGeometryType,
-        bool wasRepaired,
-        bool repairChangedType)
+    public static GeometryMutationResult Enforce(byte[]? finalGeometry, MetadataV2GeometryType layerGeometryType)
     {
         var expectedFamily = GetLayerFamily(layerGeometryType);
         if (expectedFamily is null || finalGeometry is null || finalGeometry.Length == 0)
@@ -199,23 +188,8 @@ internal static class GeometryTypeEnforcement
             return GeometryMutationResult.Success(WriteWkb(promoted, finalGeometry));
         }
 
-        var layerDescription = layerGeometryType.ToString();
-        if (wasRepaired)
-        {
-            if (parsed.OgcGeometryType == NetTopologySuite.Geometries.OgcGeometryType.GeometryCollection &&
-                TryExtractFamily(parsed, expectedFamily.Value, layerGeometryType, out var extracted))
-            {
-                return GeometryMutationResult.Success(WriteWkb(extracted));
-            }
-
-            var originalType = TryReadGeometryType(inputGeometry) ?? "the submitted type";
-            return GeometryMutationResult.Failure(repairChangedType
-                ? $"Geometry repair changed the geometry type from {originalType} to {parsed.GeometryType}, which does not match the layer geometry type {layerDescription}."
-                : $"Repaired geometry type {parsed.GeometryType} does not match the layer geometry type {layerDescription}.");
-        }
-
         return GeometryMutationResult.Failure(
-            $"Geometry type {parsed.GeometryType} does not match the layer geometry type {layerDescription}.");
+            $"Geometry type {parsed.GeometryType} does not match the layer geometry type {layerGeometryType}.");
     }
 
     private enum GeometryFamily
@@ -247,81 +221,6 @@ internal static class GeometryTypeEnforcement
             _ => null
         };
 
-    private static bool TryExtractFamily(
-        NetTopologySuite.Geometries.Geometry collection,
-        GeometryFamily expectedFamily,
-        MetadataV2GeometryType layerGeometryType,
-        out NetTopologySuite.Geometries.Geometry extracted)
-    {
-        extracted = collection;
-        var matches = new List<NetTopologySuite.Geometries.Geometry>();
-        var stack = new Stack<NetTopologySuite.Geometries.Geometry>();
-        stack.Push(collection);
-        while (stack.Count > 0)
-        {
-            var current = stack.Pop();
-            if (current.IsEmpty)
-            {
-                continue;
-            }
-
-            if (current.OgcGeometryType is NetTopologySuite.Geometries.OgcGeometryType.GeometryCollection
-                or NetTopologySuite.Geometries.OgcGeometryType.MultiPoint
-                or NetTopologySuite.Geometries.OgcGeometryType.MultiLineString
-                or NetTopologySuite.Geometries.OgcGeometryType.MultiPolygon)
-            {
-                for (var i = current.NumGeometries - 1; i >= 0; i--)
-                {
-                    stack.Push(current.GetGeometryN(i));
-                }
-
-                continue;
-            }
-
-            var family = GetFamily(current.OgcGeometryType);
-            if (family is null || family.Value > expectedFamily)
-            {
-                // A component of a higher dimension (or an unknown type) makes the extraction
-                // ambiguous: dropping it would silently discard part of the submitted shape.
-                return false;
-            }
-
-            if (family.Value == expectedFamily)
-            {
-                matches.Add(current);
-            }
-        }
-
-        if (matches.Count == 0)
-        {
-            return false;
-        }
-
-        var factory = collection.Factory;
-        var wantsMulti = layerGeometryType is MetadataV2GeometryType.MultiPoint
-            or MetadataV2GeometryType.MultiLineString
-            or MetadataV2GeometryType.MultiPolygon;
-        if (matches.Count == 1 && !wantsMulti)
-        {
-            extracted = matches[0];
-        }
-        else
-        {
-            extracted = expectedFamily switch
-            {
-                GeometryFamily.Point => factory.CreateMultiPoint(
-                    matches.Cast<NetTopologySuite.Geometries.Point>().ToArray()),
-                GeometryFamily.Line => factory.CreateMultiLineString(
-                    matches.Cast<NetTopologySuite.Geometries.LineString>().ToArray()),
-                _ => factory.CreateMultiPolygon(
-                    matches.Cast<NetTopologySuite.Geometries.Polygon>().ToArray())
-            };
-        }
-
-        extracted.SRID = collection.SRID;
-        return true;
-    }
-
     internal static byte[] WriteWkb(NetTopologySuite.Geometries.Geometry geometry, byte[]? source = null)
     {
         // Empty geometries have no coordinates from which to infer dimensions.
@@ -346,19 +245,6 @@ internal static class GeometryTypeEnforcement
             emitZ: emitZ,
             emitM: emitM);
         return writer.Write(geometry);
-    }
-
-    private static string? TryReadGeometryType(byte[] wkb)
-    {
-        try
-        {
-            return new NetTopologySuite.IO.WKBReader().Read(wkb).GeometryType;
-        }
-        catch (Exception ex) when (ex is ArgumentException or NetTopologySuite.IO.ParseException
-            or IOException or InvalidOperationException or IndexOutOfRangeException)
-        {
-            return null;
-        }
     }
 }
 

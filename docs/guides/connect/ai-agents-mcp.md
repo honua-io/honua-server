@@ -26,7 +26,7 @@ that also runs shell commands on the install host should follow
 [Work with AI coding agents](working-with-ai-agents.md), which the Compose
 package ships as `AGENTS.md`.
 
-The handshake methods (`initialize`, `tools/list`, `resources/list`, `resources/templates/list`) are open. Anonymous `tools/list` requests return an empty tools array with the selected view's metadata; the explicit `full` export requires authentication. Authenticate before discovering tools. `tools/call` and `resources/read` require an authenticated principal plus the matching operator grant. Obtain a scoped API key from your Honua administrator and send it in `X-API-Key`, or obtain an OAuth access token from the configured identity provider and send it in `Authorization: Bearer`. When both are present, the bearer token is evaluated first.
+The handshake methods (`initialize`, `tools/list`, `resources/list`, `resources/templates/list`) are open. Anonymous `tools/list` requests return an empty tools array with the selected view's metadata; the explicit `full` export requires authentication. With `Mcp:RequireAuthForDiscovery=true`, the production default and so the AWS Launch Stack's, the handshake methods need sign-in too. Authenticate before discovering tools. `tools/call` and `resources/read` require an authenticated principal plus the matching operator grant. Obtain a scoped API key from your Honua administrator and send it in `X-API-Key`, or obtain an OAuth access token from the configured identity provider and send it in `Authorization: Bearer`. When both are present, the bearer token is evaluated first.
 
 Layer references also require tenant-visible publications and shared resource access for the requested operation. Entity resolution and grounding rank only readable publications and omit services without readable publications or service metadata access. A layer-specific grant preserves the layer candidate while service candidates require service metadata access. `honua_render_map` checks every requested layer before invoking the renderer; layer-specific style operations use the same checked resolver. Rendering checks query access, catalog and layer discovery check metadata access, and applying a style preset checks administrative resource access in addition to its operation authorization.
 
@@ -106,7 +106,21 @@ deployment's port; in the packaged quickstart, admin work goes to the serving in
 instance for release status, upgrades and rollback; use it with `?view=operate`. View selection changes discovery only;
 every tool call still requires its usual authorization.
 
-**Agent API key.** In the authorized [API explorer](../../reference/openapi-and-explorer.md), run `POST /api/v1/admin/api-keys` with this body:
+### Sign in on the AWS Launch Stack
+
+MCP is enabled on a default [AWS Launch Stack](../deploy/cloud-deployments.md#launch-stack-aws)
+install; there is no switch to turn on. The endpoint is `/mcp` on the stack's public address.
+An agent signs in with an API key: an administrator creates it in Console under
+**Settings** > **API keys**, choosing the permissions below, and puts it in the agent's
+`X-API-Key` header. The key is shown once; keep it in the agent's secret store, out of
+prompts and transcripts.
+
+To register a database connection over MCP, store the password in Secrets Manager under the
+stack output `ConnectionSecretPrefix` (`honua/<installation-id>/connections/`); the agent passes
+`aws:secretsmanager:` followed by the secret's full name as `secretReference`. The server refuses
+any other reference before filing a proposal; register that connection in the Console instead.
+
+**Agent API key.** Create it in Console as above, or in the authorized [API explorer](../../reference/openapi-and-explorer.md), run `POST /api/v1/admin/api-keys` with this body:
 
 ```json
 {
@@ -124,6 +138,7 @@ every tool call still requires its usual authorization.
 Give an agent its own key with the `agent` grant, never the bootstrap admin password or a full-admin key. Every call on `/mcp` is treated as an agent call whatever key it carries, and so is any request made with an `agent`-grant key. For an agent caller:
 
 - An access-policy change, a change to a published layer's metadata, a staged dataset import or a publish (`honua_admin_services_access_policy_set`, `honua_admin_services_layer_metadata_set`, `honua_op_dataset_stage_import`, `honua_admin_layer_publish`, `honua_publish_service`, or the same operations through `POST /api/v1/operations/{operationId}/submit`) does not execute. It files a proposal and returns `status: "RequiresApproval"` with its `proposalId`. A person approves it in Console **Approvals**; see [approve an agent-proposed change](../secure/approve-agent-changes.md).
+- Running a plan, cancelling a job, ingesting a dataset or a job artifact, and publishing a job result (`honua_execute_plan`, `honua_cancel_job`, `honua_ingest_dataset`, `honua_ingest_job_artifact`, `honua_publish_result`) also file a proposal instead of running, and return `status: "AwaitingApproval"` with a `proposalId` and the next step. Read `honua://proposals/{proposalId}`: once a person approves, the call runs once with exactly the arguments the agent sent, and the proposal's `executionOperationId` (the `jobId` for a plan) or `resourceIds` (the imported table or published layer) carry the outcome. `Rejected`, `Expired` or `Failed` means nothing ran.
 - The administrator exemption from approval does not apply, even when the key also carries `admin` or `admin:write`. A direct admin REST call to change an access policy or a layer's metadata, or to publish a layer, is refused with `type: "urn:honua:approval-required"`, and the message says how to submit the change for approval.
 - Any other change made by calling a REST route directly that is under `/api/v1/admin` or `/api/v1/console`, or that requires administrator authority (`POST`, `PUT`, `PATCH` or `DELETE`), is refused the same way, with policy `operator.agent.admin-route`. Make the change through `POST /api/v1/operations/{operationId}/submit` or the matching MCP tool, which runs it or files a proposal as the operation policy decides; if no operation covers the change, ask a person. Reads are not affected. The exceptions are routes that apply their own agent rule, such as creating a Console content item the agent owns and keeps personal and editing that item (editing content someone else owns, or content that others can see or that is shared by tier, link or embed, is refused with policy `operator.agent.content-visibility` and made by a person; an agent matches as owner only by its key id or subject), and routes that change nothing, such as connection tests, validation and preview calls, source discovery and scans, and the permission check `POST /api/v1/console/actions/check`. Deleting a Console content item, commenting on a shared map, running a published workflow, and writes that require administrator authority outside the admin API (SensorThings writes, field collection sync, spec apply, OGC style changes, temporal rollback, enrichment dataset changes) are made by a person.
 - A Studio publication an agent requests is a proposal too, even when the caller is an administrator.
@@ -492,6 +507,8 @@ So a non-agent automation key with `admin:write` can publish without any operato
 
 ## Harden the MCP endpoint (production)
 
+`Mcp:RequireAuthForDiscovery=true` (the production default) refuses anonymous `initialize`, `tools/list` and other discovery calls with `401`. When an OpenID Connect authorization server is configured, the protected-resource metadata at `/.well-known/oauth-protected-resource/mcp` still answers anonymously, because a client reads it to learn where to sign in. Without one the route is not served, and agents sign in with an API key.
+
 `POST /mcp` issues a session id on `initialize` (returned on the `Mcp-Session-Id` header) and validates it on every later request. The defaults below bound host memory and bind each session to the caller so a public, anonymous-capable endpoint cannot be abused. Options live under the `Mcp` configuration section.
 
 | Setting | Default | Purpose |
@@ -523,13 +540,15 @@ Set `Mcp:SessionMode` to `InMemory` or `Stateless` to override the automatic cho
 
 ### Rate limiting
 
-Rate limiting stays at the edge by default (nginx/ALB/WAF). The optional app-level limiter (`RateLimiting:Enabled`, off by default) already partitions correctly for MCP: by tenant, then the authenticated principal (user/API key), falling back to source IP for anonymous traffic. Recommended opt-in config for the MCP surface:
+Rate limiting stays at the edge by default (nginx/ALB/WAF). Requests with an invalid MCP bearer are always throttled per source IP (`RateLimiting:Throttles:InvalidCredentialPerMinute`). The optional general limiter (`RateLimiting:General:Enabled`, off by default) partitions correctly for MCP: by tenant, then the authenticated principal (user/API key), falling back to source IP for anonymous traffic. Opt-in config for the MCP surface:
 
 ```jsonc
 {
   "RateLimiting": {
-    "Enabled": true,
-    "GlobalRequestsPerMinute": 120   // per principal / per IP, per node; tune to your load
+    "General": {
+      "Enabled": true,
+      "GlobalRequestsPerMinute": 600   // per principal / per IP, per node; tune to your load
+    }
   }
 }
 ```
@@ -582,7 +601,7 @@ Layer discovery, layer descriptions, feature pages, and counts use the shared RE
 
 ## Troubleshoot
 
-- **Empty anonymous `tools/list`, or `unauthenticated` on `tools/call` or `resources/read`** — obtain a scoped API key from your Honua administrator and attach it in `X-API-Key`, or obtain an OAuth access token from your configured identity provider and attach it in `Authorization: Bearer`. Discover the provider through `/.well-known/oauth-protected-resource/mcp`. See [troubleshooting](../deploy/troubleshooting.md).
+- **Empty anonymous `tools/list`, or `unauthenticated` on `tools/call` or `resources/read`** — obtain a scoped API key from your Honua administrator (on the AWS Launch Stack, created in Console under **Settings** > **API keys**) and attach it in `X-API-Key`, or obtain an OAuth access token from your configured identity provider and attach it in `Authorization: Bearer`. When an identity provider is configured, discover it through `/.well-known/oauth-protected-resource/mcp`, which answers without signing in. See [troubleshooting](../deploy/troubleshooting.md).
 - **`permission_denied`** — the identity authenticates but lacks the operator grant for that tool family; grant the relevant operator permission to the calling identity.
 - **`insufficient_scope`** — distinct from `permission_denied`: the identity *is* authorized by grant, but the OAuth bearer token's scopes do not cover the operation (or the token carries no recognized `honua.mcp.*` scope, which is fail-closed). Mint a token whose `scope` claim includes the scope for that operation — see [OAuth scopes](#oauth-21-bearer-tokens-and-scope-mapping). Does not apply to X-API-Key callers.
 - **HTTP 202 with an empty body** — not an error: MCP notifications (`notifications/*` without an `id`) are acknowledged with 202 by design.

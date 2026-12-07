@@ -11,7 +11,9 @@ using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Honua.TestKit.Extensions;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Honua.Core.Features.Licensing.Domain;
 using Honua.TestKit.Helpers;
 
@@ -31,7 +33,7 @@ public sealed class CloudDemoEndpointsTests : IAsyncLifetime
 
     public CloudDemoEndpointsTests()
     {
-        _fixture = new WebAppFixture().WithTestLicense(HonuaEdition.Pro);
+        _fixture = new WebAppFixture().WithTestLicense(HonuaEdition.Pro).UsePrivateDatabase();
         _fixture.ConfigureWebHost(builder =>
         {
             builder.ConfigureAppConfiguration((_, configBuilder) =>
@@ -195,5 +197,74 @@ public sealed class CloudDemoEndpointsTests : IAsyncLifetime
         };
         ((TestMetadataV2GraphProvider)_fixture.GetService<IMetadataV2GraphProvider>())
             .SetGraph(graph, schema: _fixture.CurrentSchema);
+    }
+}
+
+[Collection("Database")]
+[SecurityTest]
+[Protocol(TestProtocols.Streaming)]
+public sealed class CloudDemoHardeningTests
+{
+    private const string ResetToken = "hardened-reset-token";
+
+    [IntegrationTest]
+    [Operation(Operations.Update)]
+    [Endpoint("POST /api/v1/cloud-demo/reset")]
+    [Endpoint("GET /api/v1/realtime/incidents/sse")]
+    public async Task CloudDemo_DisabledByDefault_DoesNotMapEndpoints()
+    {
+        await using var fixture = new WebAppFixture();
+        await fixture.InitializeAsync();
+
+        var mappedRoutes = fixture.Services.GetServices<EndpointDataSource>()
+            .SelectMany(source => source.Endpoints)
+            .OfType<RouteEndpoint>()
+            .Select(endpoint => endpoint.RoutePattern.RawText)
+            .ToList();
+        mappedRoutes.Should().NotContain("/api/v1/cloud-demo/reset");
+        mappedRoutes.Should().NotContain("/api/v1/realtime/incidents/sse");
+
+        using var client = fixture.CreateAdminClient();
+        using var resetContent = new ByteArrayContent([]);
+        using var resetResponse = await client.PostAsync("/api/v1/cloud-demo/reset", resetContent);
+        resetResponse.StatusCode.Should().Be(HttpStatusCode.NotFound);
+
+        using var sseResponse = await client.GetAsync("/api/v1/realtime/incidents/sse?once=true");
+        sseResponse.StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Update)]
+    [Endpoint("POST /api/v1/cloud-demo/reset")]
+    public async Task Reset_WhenEnabledWithProductionAuth_RejectsAnonymousEvenWithResetToken()
+    {
+        await using var fixture = new WebAppFixture()
+            .WithTestLicense(HonuaEdition.Pro)
+            .UsePrivateDatabase()
+            .ConfigureWebHost(builder =>
+            {
+                builder.UseSetting("HONUA_DEV_AUTH", "false");
+                builder.UseSetting("HONUA_ADMIN_PASSWORD", WebAppFixture.SharedAdminPassword);
+                builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["CloudDemoServices:Enabled"] = "true",
+                    ["CloudDemoServices:AllowWrites"] = "true",
+                    ["CloudDemoServices:ResetToken"] = ResetToken,
+                }));
+            });
+        await fixture.InitializeAsync();
+        await ServerTestData.EnsureFixtureAttachmentsAsync(fixture.Postgres, "honua");
+
+        using var anonymous = fixture.CreateClient();
+        using var anonRequest = new HttpRequestMessage(HttpMethod.Post, "/api/v1/cloud-demo/reset");
+        anonRequest.Headers.Add("X-Honua-Demo-Reset-Token", ResetToken);
+        using var anonResponse = await anonymous.SendAsync(anonRequest);
+        anonResponse.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+
+        using var admin = fixture.CreateAdminClient();
+        using var adminRequest = new HttpRequestMessage(HttpMethod.Post, "/api/v1/cloud-demo/reset");
+        adminRequest.Headers.Add("X-Honua-Demo-Reset-Token", ResetToken);
+        using var adminResponse = await admin.SendAsync(adminRequest);
+        adminResponse.Be200Ok();
     }
 }

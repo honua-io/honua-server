@@ -50,7 +50,7 @@ public sealed class StagedImportMcpIntegrationTests
         await fixture.InitializeAsync();
         try
         {
-            await EnsureImportReceiptTableAsync(fixture);
+            await JobArtifactImportReceipts.InstallAsync(fixture);
             var schema = fixture.CurrentSchema ?? "public";
             // Approval replays under the proposer's stored API-key authority, so the agent uses one.
             using var agent = await HumanApprovedOperation.CreateProposerClientAsync(fixture);
@@ -170,23 +170,6 @@ public sealed class StagedImportMcpIntegrationTests
         return (proposalId, stagingTable);
     }
 
-    // The shared test database skips migrations; apply the shipped receipt migrations the
-    // durable import ledger needs (idempotent).
-    private static async Task EnsureImportReceiptTableAsync(WebAppFixture fixture)
-    {
-        await using var connection = new NpgsqlConnection(fixture.Postgres.ConnectionString);
-        await connection.OpenAsync();
-        var metadataSchema = fixture.Services.GetRequiredService<Microsoft.Extensions.Configuration.IConfiguration>()["Database:Schema"] ?? "honua";
-        foreach (var file in new[] { "138_CreateJobArtifactImportReceipt.sql", "225_AddDiscardedAtToJobArtifactImportReceipt.sql" })
-        {
-            var script = await File.ReadAllTextAsync(RepositoryPaths.Resolve(
-                "src", "Honua.Server", "Migrations", file));
-            await using var command = new NpgsqlCommand(
-                script.Replace("$HonuaSchema$", $"\"{metadataSchema}\"", StringComparison.Ordinal), connection);
-            await command.ExecuteNonQueryAsync();
-        }
-    }
-
     private static Dictionary<string, object?> Arguments(string schema, string artifact, string intentId = "intent-staged")
         => new(StringComparer.Ordinal)
         {
@@ -255,7 +238,7 @@ public sealed class StagedImportMcpIntegrationTests
     private static async Task<HttpClient> ReaderClientAsync(WebAppFixture fixture, HttpClient admin)
     {
         using var created = await admin.PostAsJsonAsync(
-            "/api/v1/admin/api-keys", new { name = $"reader-{Guid.NewGuid():N}", permissions = new[] { "read:layers" } });
+            "/api/v1/admin/api-keys", new { name = $"reader-{Guid.NewGuid():N}", permissions = new[] { "read:*" } });
         var body = await created.Content.ReadAsStringAsync();
         created.StatusCode.Should().Be(HttpStatusCode.Created, body);
         using var document = JsonDocument.Parse(body);

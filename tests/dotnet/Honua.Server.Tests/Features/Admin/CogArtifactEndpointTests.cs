@@ -10,6 +10,7 @@ using FluentAssertions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Raster.Abstractions;
+using Honua.Core.Features.Raster.CogParser;
 using Honua.Core.Features.Raster.Domain;
 using Honua.Core.Features.Security.Domain;
 using Honua.TestKit;
@@ -87,9 +88,39 @@ public sealed class CogArtifactEndpointTests : IAsyncLifetime
         var descriptor = await PublishAsync();
         var url = descriptor.GetProperty("url").GetString()!;
         await ArtifactHttpAssertions.AssertConditionalReadsAsync(_client, url);
-        await ArtifactHttpAssertions.AssertIgnoredRangePreservesBudgetAsync(
+        await ArtifactHttpAssertions.AssertIgnoredRangeServesWholeLargeArtifactAsync(
             _client, url, _fixture.GetOptionalService<ICloudFileStorage>()!,
             descriptor.GetProperty("artifactId").GetString()!);
+    }
+
+    [IntegrationTheory]
+    [Endpoint("GET /api/v1/rasters/cog/{*artifactId}")]
+    [Endpoint("HEAD /api/v1/rasters/cog/{*artifactId}")]
+    [InlineData(ReadRestriction.RowFilter)]
+    [InlineData(ReadRestriction.FieldMask)]
+    public async Task CogProxy_CallerReadPolicyRestrictsLayer_RefusesArtifactBytes(ReadRestriction restriction)
+    {
+        var url = (await PublishAsync()).GetProperty("url").GetString()!;
+        var snapshot = _fixture.GetCurrentV2GraphSnapshot();
+        var resource = snapshot.ResolveResource(CogPublicationBinding.Resolve(snapshot, WebAppFixture.TestLayerId)!)!;
+
+        await using (await CallerReadPolicy.RestrictAsync(_fixture.Services, resource.Metadata.Name, restriction))
+        {
+            foreach (var request in ArtifactHttpAssertions.RestrictedReadRequests(url, rangeEnd: 15))
+            {
+                using var sent = request;
+                using var response = await _client.SendAsync(sent);
+                response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+                response.Content.Headers.ContentRange.Should().BeNull();
+                (await response.Content.ReadAsByteArrayAsync()).Should().NotContainInOrder(CogBytes.Take(16));
+            }
+        }
+
+        using var unrestrictedRequest = new HttpRequestMessage(HttpMethod.Get, url);
+        unrestrictedRequest.Headers.Range = new RangeHeaderValue(0, 15);
+        using var unrestricted = await _client.SendAsync(unrestrictedRequest);
+        unrestricted.StatusCode.Should().Be(HttpStatusCode.PartialContent);
+        (await unrestricted.Content.ReadAsByteArrayAsync()).Should().Equal(CogBytes.Take(16));
     }
 
     [IntegrationTest]
@@ -198,10 +229,10 @@ public sealed class CogArtifactEndpointTests : IAsyncLifetime
                 BandCount = 1,
             });
 
-        var descriptor = await PublishAsync();
+        var descriptor = await PublishAsync(storageLayerId);
 
         descriptor.GetProperty("artifactId").GetString()
-            .Should().Be($"cog/{WebAppFixture.TestLayerId}/{boundRasterId}.tif");
+            .Should().Be($"cog/{storageLayerId}/{boundRasterId}.tif");
         await _rasterStore.Received(1).GetPrimaryRasterInfoAsync(storageLayerId, Arg.Any<CancellationToken>());
         await _rasterStore.Received(1).ExportImageAsync(storageLayerId, boundRasterId,
             Arg.Is<RasterQuery>(query => query.OutputFormat == RasterFormat.COG), Arg.Any<CancellationToken>());
@@ -212,6 +243,76 @@ public sealed class CogArtifactEndpointTests : IAsyncLifetime
         using var response = await _client.GetAsync(descriptor.GetProperty("url").GetString()!);
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         (await response.Content.ReadAsByteArrayAsync()).Should().Equal(boundBytes);
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/raster-artifacts/cog")]
+    [Endpoint("GET /api/v1/rasters/cog/{*artifactId}")]
+    public async Task PublishCog_TwoServicesAtLayerIndexZero_ResolvesBothByStorageLayerIdAndFailsClosedOnZero()
+    {
+        const int storageA = 2801;
+        const int storageB = 2802;
+        var bytesA = CogBytes.ToArray();
+        bytesA[16] ^= 0xAA;
+        var bytesB = CogBytes.ToArray();
+        bytesB[16] ^= 0x55;
+        SetGraph(BuildTwoServiceLayerZeroGraph(_fixture.GetCurrentV2GraphSnapshot().Graph.Revision, storageA, storageB));
+        ConfigureStubRaster(storageA, 101, bytesA);
+        ConfigureStubRaster(storageB, 102, bytesB);
+
+        var descriptorA = await PublishAsync(storageA);
+        var descriptorB = await PublishAsync(storageB);
+        descriptorA.GetProperty("artifactId").GetString().Should().Be($"cog/{storageA}/101.tif");
+        descriptorB.GetProperty("artifactId").GetString().Should().Be($"cog/{storageB}/102.tif");
+
+        using var ambiguous = await _client.PostAsJsonAsync("/api/v1/admin/raster-artifacts/cog", new { layerId = 0 });
+        ambiguous.StatusCode.Should().Be(HttpStatusCode.NotFound);
+
+        using var readA = await _client.GetAsync(descriptorA.GetProperty("url").GetString()!);
+        readA.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await readA.Content.ReadAsByteArrayAsync()).Should().Equal(bytesA);
+
+        using var readB = await _client.GetAsync(descriptorB.GetProperty("url").GetString()!);
+        readB.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await readB.Content.ReadAsByteArrayAsync()).Should().Equal(bytesB);
+    }
+
+    private static MetadataV2Graph BuildTwoServiceLayerZeroGraph(long revision, int storageA, int storageB)
+    {
+        var active = new MetadataV2Status { Lifecycle = MetadataV2LifecycleStatus.Active };
+        var allowAnon = new AccessPolicy { AllowAnonymous = true };
+        return new MetadataV2Graph
+        {
+            Revision = revision,
+            Services =
+            [
+                new MetadataV2Service { Metadata = new() { Id = "svc-cog-a", Name = "svc-cog-a" }, Protocols = [ServiceProtocols.ImageServer], AccessPolicy = allowAnon, Status = active },
+                new MetadataV2Service { Metadata = new() { Id = "svc-cog-b", Name = "svc-cog-b" }, Protocols = [ServiceProtocols.ImageServer], AccessPolicy = allowAnon, Status = active },
+            ],
+            Resources =
+            [
+                new MetadataV2Object { Metadata = new() { Id = "res-cog-a", Name = "cog_a" }, Type = MetadataV2ObjectType.RasterDataset, AccessPolicy = allowAnon, Status = active, StorageBindingIds = ["bind-cog-a"], PrimaryStorageBindingId = "bind-cog-a" },
+                new MetadataV2Object { Metadata = new() { Id = "res-cog-b", Name = "cog_b" }, Type = MetadataV2ObjectType.RasterDataset, AccessPolicy = allowAnon, Status = active, StorageBindingIds = ["bind-cog-b"], PrimaryStorageBindingId = "bind-cog-b" },
+            ],
+            StorageBindings =
+            [
+                new MetadataV2StorageBinding { Metadata = new() { Id = "bind-cog-a", Name = "bind-cog-a" }, ObjectId = "res-cog-a", StorageType = MetadataV2StorageType.RelationalTable, Locator = "cog.a", StorageLayerId = storageA, Status = active },
+                new MetadataV2StorageBinding { Metadata = new() { Id = "bind-cog-b", Name = "bind-cog-b" }, ObjectId = "res-cog-b", StorageType = MetadataV2StorageType.RelationalTable, Locator = "cog.b", StorageLayerId = storageB, Status = active },
+            ],
+            Publications =
+            [
+                new MetadataV2Layer { Metadata = new() { Id = "pub-cog-a", Name = "0" }, ServiceId = "svc-cog-a", ObjectId = "res-cog-a", StorageBindingId = "bind-cog-a", LayerTypeValue = MetadataV2LayerType.EsriImageLayer, LayerIndex = 0, IsPrimary = true, Status = active },
+                new MetadataV2Layer { Metadata = new() { Id = "pub-cog-b", Name = "0" }, ServiceId = "svc-cog-b", ObjectId = "res-cog-b", StorageBindingId = "bind-cog-b", LayerTypeValue = MetadataV2LayerType.EsriImageLayer, LayerIndex = 0, IsPrimary = true, Status = active },
+            ],
+        };
+    }
+
+    private void ConfigureStubRaster(int storageLayerId, long rasterId, byte[] bytes)
+    {
+        _rasterStore.GetPrimaryRasterInfoAsync(storageLayerId, Arg.Any<CancellationToken>())
+            .Returns(new RasterInfo { Id = rasterId, LayerId = storageLayerId, Name = $"raster-{storageLayerId}", Width = 64, Height = 64, BandCount = 1, Srid = 4326, PixelType = "32BF" });
+        _rasterStore.ExportImageAsync(storageLayerId, rasterId, Arg.Is<RasterQuery>(q => q.OutputFormat == RasterFormat.COG), Arg.Any<CancellationToken>())
+            .Returns(new RasterResult { Data = bytes, ContentType = "image/tiff", Width = 64, Height = 64, Srid = 4326, BandCount = 1 });
     }
 
     [IntegrationTest]
@@ -435,9 +536,9 @@ public sealed class CogArtifactEndpointTests : IAsyncLifetime
         => _fixture.Services.GetRequiredService<TestMetadataV2GraphProvider>()
             .SetGraph(graph with { Revision = graph.Revision + 1 }, schema: _fixture.MetadataGraphSchema);
 
-    private async Task<JsonElement> PublishAsync()
+    private async Task<JsonElement> PublishAsync(int? layerId = null)
     {
-        using var response = await _client.PostAsJsonAsync("/api/v1/admin/raster-artifacts/cog", new { layerId = WebAppFixture.TestLayerId });
+        using var response = await _client.PostAsJsonAsync("/api/v1/admin/raster-artifacts/cog", new { layerId = layerId ?? WebAppFixture.TestLayerId });
         var body = await response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(HttpStatusCode.Created, body);
         using var document = JsonDocument.Parse(body);

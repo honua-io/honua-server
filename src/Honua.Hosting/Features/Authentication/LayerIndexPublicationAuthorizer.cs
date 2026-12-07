@@ -15,6 +15,11 @@ internal readonly record struct LayerIndexAuthContext(
     ILayerAccessAuthorizer Authorizer,
     int LayerId);
 
+internal readonly record struct PublicationAuthTarget(
+    MetadataV2GraphSnapshot Snapshot,
+    ILayerAccessAuthorizer Authorizer,
+    System.Collections.Immutable.ImmutableArray<MetadataV2Layer> Publications);
+
 internal static class LayerIndexPublicationAuthorizer
 {
     internal static async Task<IResult?> AuthorizeQueryAsync(
@@ -23,14 +28,28 @@ internal static class LayerIndexPublicationAuthorizer
         CancellationToken cancellationToken)
     {
         var snapshot = await target.GraphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
-        if (!snapshot.Index.RoutablePublicationsByLayerIndex.TryGetValue(target.LayerId, out var publications)
-            || publications.IsDefaultOrEmpty)
+        var publications = ResolveTargetPublications(snapshot, target.LayerId);
+        if (publications.IsDefaultOrEmpty)
         {
             return StandardErrorHelpers.CreateForbidden(context, "Access to this resource is forbidden.");
         }
 
+        return await AuthorizeEachQueryAsync(
+                context,
+                new PublicationAuthTarget(snapshot, target.Authorizer, publications),
+                cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    // Every publication must allow the query; the caller resolves them from one snapshot.
+    internal static async Task<IResult?> AuthorizeEachQueryAsync(
+        HttpContext context,
+        PublicationAuthTarget target,
+        CancellationToken cancellationToken)
+    {
+        var snapshot = target.Snapshot;
         AccessDecision? denial = null;
-        foreach (var publication in publications)
+        foreach (var publication in target.Publications)
         {
             var resource = snapshot.ResolveResource(publication);
             var access = resource is null
@@ -51,6 +70,21 @@ internal static class LayerIndexPublicationAuthorizer
         }
 
         return denial is { } denied ? CreateDeniedResult(context, denied) : null;
+    }
+
+    private static System.Collections.Immutable.ImmutableArray<MetadataV2Layer> ResolveTargetPublications(
+        MetadataV2GraphSnapshot snapshot,
+        int layerId)
+    {
+        if (snapshot.Index.RoutablePublicationsByStorageLayerId.TryGetValue(layerId, out var byStorage)
+            && !byStorage.IsDefaultOrEmpty)
+        {
+            return byStorage;
+        }
+
+        return snapshot.Index.RoutablePublicationsByLayerIndex.TryGetValue(layerId, out var byIndex)
+            ? byIndex
+            : default;
     }
 
     private static IResult CreateDeniedResult(HttpContext context, AccessDecision access)

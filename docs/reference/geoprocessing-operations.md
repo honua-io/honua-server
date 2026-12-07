@@ -47,7 +47,7 @@ Single-geometry operations; inputs are base64-encoded WKB plus an SRID. Managed 
 
 | Process ID | Description | Key parameters | Entry points |
 | --- | --- | --- | --- |
-| `geometry.buffer` | Polygon at a distance around the input geometry (planar in the input CRS's coordinate units, or geodesic when `geodesic=true`). | `wkb`, `srid`, `distance` (> 0), `geodesic`, `unit` | job, workflow |
+| `geometry.buffer` | Polygon at a distance around the input geometry. `distance` is in `unit` (default meters): on a geographic CRS or Web Mercator (EPSG:3857) a linear distance buffers on the WGS84 ellipsoid, other projected CRSs convert it to their linear unit, and only `unit=degrees` buffers a geographic CRS in degrees; `geodesic=true` buffers on the WGS84 ellipsoid for any input CRS. | `wkb`, `srid`, `distance` (> 0), `geodesic`, `unit` | job, workflow |
 | `geometry.simplify` | Douglas-Peucker simplification, topology-preserving by default. | `wkb`, `srid`, `tolerance`, `preserveTopology` | job, workflow |
 | `geometry.project` | Reproject between spatial references. | `wkb`, `fromSrid`, `toSrid` | job, workflow |
 | `geometry.make-valid` | Repair self-intersections, duplicate vertices, ring orientation. | `wkb`, `srid` | job, workflow |
@@ -55,8 +55,8 @@ Single-geometry operations; inputs are base64-encoded WKB plus an SRID. Managed 
 | `geometry.intersect` | Intersection of two geometries. | `targetWkb`, `intersectorWkb`, `srid` | job, workflow |
 | `geometry.clip` | Clip to the bounding envelope of a clip geometry. | `targetWkb`, `clipEnvelopeWkb`, `srid` | job, workflow |
 | `geometry.difference` | Subtract an eraser geometry. | `targetWkb`, `eraserWkb`, `srid` | job, workflow |
-| `geometry.area` | Planar or geodesic (WGS84 ellipsoid) area of a polygon. | `wkb`, `srid`, `geodesic`, `unit` | job, workflow |
-| `geometry.length` | Planar or geodesic (WGS84 ellipsoid) length of a line (or polygon perimeter). | `wkb`, `srid`, `geodesic`, `unit` | job, workflow |
+| `geometry.area` | Planar or geodesic (WGS84 ellipsoid, any input CRS) area of a polygon, in `unit` (default square meters; planar area on a geographic CRS stays in square degrees; Web Mercator is always measured on the ellipsoid). | `wkb`, `srid`, `geodesic`, `unit` | job, workflow |
+| `geometry.length` | Planar or geodesic (WGS84 ellipsoid, any input CRS) length of a line (or polygon perimeter), in `unit` (default meters; planar length on a geographic CRS stays in degrees; Web Mercator is always measured on the ellipsoid). | `wkb`, `srid`, `geodesic`, `unit` | job, workflow |
 | `geometry.centroid` | Centroid point. | `wkb`, `srid` | job, workflow |
 | `geometry.convex-hull` | Convex hull (PostGIS `ST_ConvexHull` semantics). | `wkb`, `srid` | job, workflow |
 | `geometry.dissolve` | Union by optional group key, one feature per group. | `wkbs`, `srid`, `groupKeys` | job, workflow |
@@ -64,7 +64,7 @@ Single-geometry operations; inputs are base64-encoded WKB plus an SRID. Managed 
 
 ## Analytics (9)
 
-The layer-scoped cluster and density processes (`analytics.cluster`, `analytics.density`) run synchronously against PostGIS-backed layers and are **ProtocolOnly**; their `*-managed` counterparts run as managed jobs over inline FeatureCollections. `analytics.spatial-join` and `analytics.buffer-aggregate` have layer-aware job executors in addition to their inline `*-managed` counterparts. Layer-scoped processes accept the shared GeoServices filter parameters (`where`, `objectIds`, `geometry`, `geometryType`, `inSR`, `spatialRel`, `time`, `timeRelation`) on the target layer; `analytics.spatial-join` also takes `joinWhere`, which filters the join layer before its vertex and topology budgets are charged. For a geographic layer, cluster `eps`, density `cellSize`, and buffer `distance` are ground metres in an azimuthal equidistant plane. A request envelope centres that plane when its corner is within 1,500 km of the centre (a longitude span wider than 180° is the complementary short arc). Otherwise, and when filtered rows have no envelope, rows are centred on the short arc and split into planes of 400 km once one plane would put edge distances outside 1% of the spheroid. Projected layers, including feet and UTM, still convert through EPSG:3857. Managed-counterpart distances are evaluated in CRS units (no geodesic conversion).
+The layer-scoped cluster and density processes (`analytics.cluster`, `analytics.density`) run synchronously against PostGIS-backed layers and are **ProtocolOnly**; their `*-managed` counterparts run as managed jobs over inline FeatureCollections. `analytics.spatial-join` and `analytics.buffer-aggregate` have layer-aware job executors in addition to their inline `*-managed` counterparts. Layer-scoped processes accept the shared GeoServices filter parameters (`where`, `objectIds`, `geometry`, `geometryType`, `inSR`, `spatialRel`, `time`, `timeRelation`) on the target layer; `analytics.spatial-join` also takes `joinWhere`, which filters the join layer before its vertex and topology budgets are charged. For a geographic layer, cluster `eps`, density `cellSize`, and buffer `distance` are ground metres in an azimuthal equidistant plane. A request envelope centres that plane when its corner is within 1,500 km of the centre (a longitude span wider than 180° is the complementary short arc). Otherwise, and when filtered rows have no envelope, rows are centred on the short arc and split into planes of 400 km once one plane would put edge distances outside 1% of the spheroid. Buffer `distance` on a Web Mercator (EPSG:3857) layer is ground metres in the same way; cluster and density on Web Mercator stay in planar Mercator metres. Other projected layers, including feet and UTM, convert distances to their linear unit. Managed-counterpart distances are evaluated in CRS units (no geodesic conversion).
 
 | Process ID | Description | Key parameters | Entry points |
 | --- | --- | --- | --- |
@@ -85,7 +85,7 @@ and `within` means *the target contains the join geometry*. `intersects` and
 
 ## Enrichment (1)
 
-Asynchronous batch counterpart of the synchronous `POST /api/enrich` endpoint. Resolves a managed or configured enrichment dataset by `datasetId` through the same catalog the sync endpoint uses, then joins the target features against the dataset's layer with the shared managed spatial-join computation (`JOIN_COUNT`, carried attributes, `field:stat` aggregates) or annotates each target with its nearest dataset feature (`NEAR_DIST`). Targets come from EITHER a registered `layerId` (with `where`/`bbox` windowing) OR a staged inline FeatureCollection (`input` data URI). The dataset's minimum edition and the shared `analytics.spatial-join` (Pro) entitlement are enforced at execution, and the published FeatureCollection carries the dataset id and attribution as foreign members. Both layers are streamed in EPSG:4326 and the artifact is published in EPSG:4326, so a cross-SRID pair is never joined on incomparable ordinates and the GeoJSON output is valid WGS 84 (RFC 7946). Distances (`distance`, `NEAR_DIST`) are therefore in degrees — no geodesic conversion, matching the other managed analytics executors — so the sync endpoint's meters-based dataset default is not inherited. `maxInputFeatures` (default 250000, clamped to an operator ceiling of 1000000 — callers may only lower it) bounds each layer read while streaming — including a staged `input` collection — and `maxCarriedMatchValues` (default 20000000, likewise lower-only) bounds carried values across the whole operation: join methods charge every carried match value, while nearest-neighbor charges one value per output field for each annotated target.
+Asynchronous batch counterpart of the synchronous `POST /api/enrich` endpoint. Resolves a managed or configured enrichment dataset by `datasetId` through the same catalog the sync endpoint uses, then joins the target features against the dataset's layer with the shared managed spatial-join computation (`JOIN_COUNT`, carried attributes, `field:stat` aggregates) or annotates each target with its nearest dataset feature (`NEAR_DIST`). Targets come from EITHER a registered `layerId` (with `where`/`bbox` windowing) OR a staged inline FeatureCollection (`input` data URI). The dataset's minimum edition and the shared `analytics.spatial-join` (Pro) entitlement are enforced at execution, and the published FeatureCollection carries the dataset id and attribution as foreign members. Both layers are joined in EPSG:4326, so a cross-SRID pair is never joined on incomparable ordinates: a layer source is published in EPSG:4326, and a staged `input` in another CRS is transformed for the join and published in its own CRS. Distances (`distance`, `NEAR_DIST`) are geodesic metres on the WGS 84 ellipsoid, as on the sync endpoint; the dataset's default distance is not inherited, so state `distance` for within-distance. `maxInputFeatures` (default 250000, clamped to an operator ceiling of 1000000 — callers may only lower it) bounds each layer read while streaming — including a staged `input` collection — and `maxCarriedMatchValues` (default 20000000, likewise lower-only) bounds carried values across the whole operation: join methods charge every carried match value, while nearest-neighbor charges one value per output field for each annotated target.
 
 | Process ID | Description | Key parameters | Entry points |
 | --- | --- | --- | --- |
@@ -99,7 +99,7 @@ Managed (NetTopologySuite) overlay ops over **two inline FeatureCollections** ad
 | --- | --- | --- | --- |
 | `overlay.clip` | Truncate input geometries to the clip layer's union (Clip tool; also layer-level Extract). | `input`, `clip` | job, workflow |
 | `overlay.intersect` | Pairwise intersection of input × overlay, merging attributes (Intersect tool). | `input`, `overlay` | job, workflow |
-| `overlay.union` | Planar union: input-only, overlay-only, and intersection pieces (Union tool). | `input`, `overlay` | job, workflow |
+| `overlay.union` | Planar union: input-only, overlay-only, and intersection pieces (Union tool); overlay attributes are always prefixed `OVERLAY_`. | `input`, `overlay` | job, workflow |
 | `overlay.erase` | Subtract the erase layer's union from each input geometry (Erase tool). | `input`, `erase` | job, workflow |
 | `overlay.merge` | Concatenate two FeatureCollections into a union-schema output (Merge tool). | `input`, `merge` | job, workflow |
 | `overlay.split` | Partition the input, tagging each output with `SPLIT_TARGET` (Split tool). | `input`, `split`, `splitField` | job, workflow |
@@ -110,8 +110,8 @@ Nearest-feature and Euclidean-distance tools.
 
 | Process ID | Description | Key parameters | Profile | Entry points |
 | --- | --- | --- | --- | --- |
-| `proximity.near` | Append `NEAR_FID`/`NEAR_DIST` for the closest near-layer feature (Near tool). Planar CRS units. | `input`, `near`, `nearIdField`, `searchRadius` | managed | job, workflow |
-| `proximity.near-table` | Emit a table of `IN_FID`/`NEAR_FID`/`NEAR_DIST` rows (GenerateNearTable tool). | `input`, `near`, `inputIdField`, `nearIdField`, `searchRadius` | managed | job, workflow |
+| `proximity.near` | Append `NEAR_FID`/`NEAR_DIST` for the closest near-layer feature (Near tool). Planar CRS units; on a geographic CRS, nearest by ellipsoidal distance with `NEAR_DIST` and `searchRadius` in metres. | `input`, `near`, `nearIdField`, `searchRadius` | managed | job, workflow |
+| `proximity.near-table` | Emit a table of `IN_FID`/`NEAR_FID`/`NEAR_DIST` rows (GenerateNearTable tool). Same distance units as `proximity.near`. | `input`, `near`, `inputIdField`, `nearIdField`, `searchRadius` | managed | job, workflow |
 | `proximity.euclidean-distance` | Raster of distance from each cell to the nearest source cell (`gdal_proximity.py`). | `source` (base64 GeoTIFF), `maxDistance`, `distUnits`, `values` | **native** | job, workflow |
 | `proximity.euclidean-allocation` | Nearest-source allocation raster (discrete Voronoi): each cell takes the value/id of its nearest source cell. Custom worker step (`gdal_euclidean_allocation.py`, GDAL bindings + SciPy distance transform) since stock `gdal_proximity` computes distance only. | `source` (base64 GeoTIFF), `maxDistance`, `distUnits`, `values` | **native** | job, workflow |
 
@@ -207,7 +207,7 @@ Bulk, layer-level mutation workflows. `delete-features` and `calculate-field` ar
 
 | Process ID | Description | Key parameters | Entry points |
 | --- | --- | --- | --- |
-| `import.dataset` | End-to-end durable import: stage → import/chunk → publish with source attributes in a JSON properties column → optional raster tiling → extent/MVT refresh → provenance. The canonical execution layer the geospatial-mcp `publish_data` family submits into. Managed. | `connection`, `sourcePath`, `fileName`, `tableName`, `layerName`, `serviceName`, `targetSrid`, `rasterLayerId`, … | job, workflow |
+| `import.dataset` | End-to-end durable import: stage → import/chunk → publish with one field per typed source attribute → optional raster tiling → extent/MVT refresh → provenance. The canonical execution layer the geospatial-mcp `publish_data` family submits into. Managed. | `connection`, `sourcePath`, `fileName`, `tableName`, `layerName`, `serviceName`, `targetSrid`, `rasterLayerId`, … | job, workflow |
 
 ## Transform (12)
 
@@ -220,7 +220,7 @@ GeoETL transform nodes: read a FeatureCollection data URI on `input`, emit a Fea
 | `transform.computed-field` | Derive a new attribute via a fixed op set (concat/add/…) or a sandboxed, AOT-safe expression engine. | `target`, `op`, `expression`, `fields`, `left`, `right`, `value` | job, workflow |
 | `transform.attribute-filter` | Keep features matching a comparison (eq/neq/gt/gte/lt/lte/contains/exists). | `field`, `op`, `value` | job, workflow |
 | `transform.attribute-join` | Hash-join to a right FeatureCollection on key columns, carrying selected fields (inner/left). | `input`, `right`, `leftKeys`, `rightKeys`, `fields`, `type`, `prefix` | job, workflow |
-| `transform.aggregate` | Group-by aggregate (count/sum/min/max/mean/stddev/first/collect) with optional geometry reduction. | `input`, `groupBy`, `aggregates`, `geometry` | job, workflow |
+| `transform.aggregate` | Group-by aggregate (count/sum/min/max/mean/stddev/first/collect; stddev is the sample standard deviation) with optional geometry reduction. | `input`, `groupBy`, `aggregates`, `geometry` | job, workflow |
 | `transform.pivot` | Reshape long → wide: `pivotField` values become columns sourced from `valueField`. | `groupBy`, `pivotField`, `valueField`, `prefix` | job, workflow |
 | `transform.unpivot` | Melt wide → long: one output feature per `fields` column. | `fields`, `keep`, `nameField`, `valueField`, `dropNulls` | job, workflow |
 | `transform.spatial-filter` | Keep features intersecting/within a bbox or WKT region. | `bbox` or `wkt`, `predicate` | job, workflow |
@@ -251,8 +251,8 @@ Terminate a workflow by writing the input FeatureCollection and emitting a resul
 | --- | --- | --- | --- |
 | `sink.geojson-file` | Write an immutable GeoJSON file in the admitted job and attempt namespace. | `input`, `path` | workflow |
 | `sink.quarantine` | Write immutable job-owned rejected rows with batch id and reason. | `input`, `path`, `reasonField`, `batchId` | workflow |
-| `sink.external-postgis` | Load features into a customer-owned PostGIS database via a registered secure connection (never a raw connection string). | `input`, `connectionName`/`connectionId`, `table`, `targetSrid`, `schema`, `geometryColumn`, `batchSize` | workflow |
-| `sink.honua-layer` | Load features into a named layer in the Honua catalog database (append/replace/upsert). Executed by `HonuaLayerSinkExecutor` through the optional `IHonuaLayerSink` capability; **fails closed with a clear "unavailable in this deployment" message in lean, database-free deployments**. | `input`, `layer`, `targetSrid`, `loadMode`, `keyFields`, `schema`, `geometryColumn`, `batchId` | workflow |
+| `sink.external-postgis` | Load features into a customer-owned PostGIS database via a registered secure connection (never a raw connection string). Geometry is transformed from the features' SRID into `targetSrid`. | `input`, `connectionName`/`connectionId`, `table`, `targetSrid`, `schema`, `geometryColumn`, `batchSize` | workflow |
+| `sink.honua-layer` | Load features into a table in the Honua catalog database (append/replace/upsert). Fields are written by name to the destination's typed columns; a field with no matching column or a value of the wrong type fails the load and names the field. Geometry is transformed into the destination's SRID. A missing table is created with typed columns and a generated `id` key (`honua_id` when the features carry their own `id`) and is not published until you publish it as a layer. Executed by `HonuaLayerSinkExecutor` through the optional `IHonuaLayerSink` capability; **fails closed with a clear "unavailable in this deployment" message in lean, database-free deployments**. | `input`, `layer`, `targetSrid`, `loadMode`, `keyFields`, `schema`, `geometryColumn`, `batchId` | workflow |
 
 Native-format sinks (shapefile, GeoPackage) are deferred to the GDAL worker stream; for those, convert with `gdal.ogr2ogr`.
 

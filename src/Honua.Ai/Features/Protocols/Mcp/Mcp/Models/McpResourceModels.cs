@@ -30,6 +30,9 @@ internal sealed class McpProposalResource
     [JsonPropertyName("status")]
     public string Status { get; set; } = string.Empty;
 
+    [JsonPropertyName("resourceIds")]
+    public IReadOnlyDictionary<string, string>? ResourceIds { get; set; }
+
     [JsonPropertyName("summary")]
     public string Summary { get; set; } = string.Empty;
 
@@ -56,9 +59,6 @@ internal sealed class McpProposalResource
 
     [JsonPropertyName("executionOperationId")]
     public string? ExecutionOperationId { get; set; }
-
-    [JsonPropertyName("resourceIds")]
-    public IReadOnlyDictionary<string, string>? ResourceIds { get; set; }
 
     [JsonPropertyName("publicationId")]
     public string? PublicationId { get; set; }

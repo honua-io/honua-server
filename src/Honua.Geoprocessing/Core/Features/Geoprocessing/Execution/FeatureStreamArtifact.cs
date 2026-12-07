@@ -331,7 +331,7 @@ internal static class FeatureStreamArtifact
     {
         ArgumentNullException.ThrowIfNull(path);
 
-        var reader = GeoJsonArtifactCodec.CreateReader();
+        var reader = GeoJsonArtifactCodec.CreateProducerRowReader();
         await using var fileStream = new FileStream(
             path, FileMode.Open, FileAccess.Read, FileShare.Read, bufferSize: 1 << 16, useAsync: true);
         using var textReader = new StreamReader(fileStream, Encoding.UTF8);

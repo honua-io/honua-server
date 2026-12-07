@@ -51,6 +51,8 @@ internal sealed partial class ApplyStylePresetTool : IMcpTool, IMcpInputRequired
 
     public string WorkflowFamily => McpTelemetry.WorkflowFamily.Execution;
 
+    public McpToolSideEffectClass SideEffectClass => McpToolSideEffectClass.ProposesChange;
+
     public McpToolDescriptor Describe() => new()
     {
         Name = ToolName,

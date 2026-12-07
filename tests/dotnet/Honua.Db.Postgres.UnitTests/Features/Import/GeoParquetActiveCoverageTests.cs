@@ -210,6 +210,16 @@ public sealed class GeoParquetActiveCoverageTests
         await act.Should().ThrowAsync<InvalidDataException>();
     }
 
+    [UnitTest]
+    public async Task ExtractMetadataAsync_GeoParquet2Metadata_RefusesWithTheVersionAndTheRemedy()
+    {
+        await using var stream = await CreateEdgesStreamAsync("planar", mutateMetadata: metadata => metadata["version"] = "2.0.0");
+
+        var act = () => GeoParquetReader.ExtractMetadataAsync(stream, CancellationToken.None);
+
+        await act.Should().ThrowAsync<NotSupportedException>().WithMessage("GeoParquet 2.0 files are not supported yet;*GeoParquet 1.1*");
+    }
+
     [UnitTheory]
     [InlineData("identifier-only")]
     [InlineData("conflicting-definition")]
@@ -360,7 +370,7 @@ public sealed class GeoParquetActiveCoverageTests
             FileName = "spherical.parquet",
             TableName = "spherical_geoparquet",
             TargetSrid = 4326,
-            OverwriteExisting = true
+            LoadMode = ImportLoadMode.Replace
         });
 
         result.Success.Should().BeFalse();
@@ -610,7 +620,7 @@ public sealed class GeoParquetActiveCoverageTests
             FileName = "native-point.parquet",
             TableName = "native_geoparquet",
             TargetSrid = 4326,
-            OverwriteExisting = true
+            LoadMode = ImportLoadMode.Replace
         });
 
         result.Success.Should().BeFalse();

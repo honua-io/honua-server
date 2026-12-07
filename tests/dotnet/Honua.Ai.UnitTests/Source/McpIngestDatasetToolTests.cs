@@ -76,6 +76,38 @@ public sealed class McpIngestDatasetToolTests
 
     }
 
+    [UnitTest]
+    [Operation(Operations.Create)]
+    [Endpoint("POST /mcp tools/call honua_ingest_dataset")]
+    [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
+    public async Task ToolsCall_IngestWithRejectedRow_ReportsFailedRowCount()
+    {
+        var importService = Substitute.For<IFileImportService>();
+        importService.ImportFileAsync(Arg.Any<ImportRequest>(), Arg.Any<CancellationToken>())
+            .Returns(ImportResult.CreateSuccess(
+                "sites",
+                SupportedFileFormat.Csv,
+                featureCount: 2,
+                detectedSrid: 4326,
+                warnings: ["1 feature(s) were skipped."],
+                physicalTableName: "imported_sites",
+                schema: "honua_data") with
+            {
+                FailedFeatureCount = 1
+            });
+
+        var response = await DispatchAsync(
+            BuildServices(importService),
+            """
+            {"format":"csv","data":"name,lon,lat\nA,1,1\nB,2,2\nC,3,95\n","datasetName":"sites","longitudeColumn":"lon","latitudeColumn":"lat"}
+            """);
+
+        var structured = AssertToolSucceeded(response);
+        structured.GetProperty("rowCount").GetInt32().Should().Be(2);
+        structured.GetProperty("failedRowCount").GetInt32().Should().Be(1);
+        structured.GetProperty("warnings").GetArrayLength().Should().BeGreaterThan(0);
+    }
+
     [UnitTheory]
     [InlineData("geojson", 2193, null, 2193)]
     [InlineData("geojson", 2193, 4326, 4326)]
@@ -368,6 +400,36 @@ public sealed class McpIngestDatasetToolTests
     [Operation(Operations.Create)]
     [Endpoint("POST /mcp tools/call honua_ingest_dataset")]
     [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
+    public async Task ToolsCall_IngestAddressColumnWithProjectedSourceSrid_GeocodesInWgs84()
+    {
+        var importService = Substitute.For<IFileImportService>();
+        ImportRequest? captured = null;
+        importService.ImportFileAsync(Arg.Do<ImportRequest>(r => captured = r), Arg.Any<CancellationToken>())
+            .Returns(ImportResult.CreateSuccess(
+                "offices", SupportedFileFormat.Csv, featureCount: 1, detectedSrid: 4326, physicalTableName: "imported_offices", schema: "honua_data"));
+        var coordinator = Substitute.For<IGeocodeCoordinatorService>();
+        coordinator.ForwardGeocodeAsync(Arg.Any<ForwardGeocodeRequest>(), null, Arg.Any<bool>(), Arg.Any<CancellationToken>())
+            .Returns(call => call.Arg<ForwardGeocodeRequest>().SpatialReferenceWkid == 4326
+                ? GeocodeResults.Success<IReadOnlyList<GeocodeCandidate>>(
+                    [new GeocodeCandidate("1 Centre St, New York, NY", -74.0037, 40.7130, 99, new Dictionary<string, string?>())], "mock")
+                : GeocodeResults.Failure<IReadOnlyList<GeocodeCandidate>>("Only EPSG:4326 is supported.", "mock"));
+
+        var response = await DispatchAsync(
+            BuildServices(importService, coordinator: coordinator, license: ActiveLicense(IngestDatasetTool.GeocodeEntitlementKey)),
+            """
+            {"format":"csv","data":"name,address\nHall,1 Centre St\n","datasetName":"offices","addressColumn":"address","sourceSrid":2263}
+            """);
+
+        AssertToolSucceeded(response);
+        var resolved = await captured!.CsvOptions!.AddressGeocoder!("1 Centre St", CancellationToken.None);
+        resolved.Should().NotBeNull();
+        resolved!.Longitude.Should().BeApproximately(-74.0037, 1e-6);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Create)]
+    [Endpoint("POST /mcp tools/call honua_ingest_dataset")]
+    [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
     public async Task ToolsCall_IngestOversizeInlineData_ReturnsInvalidArgumentPointingAtUrlImport()
     {
         var oversize = new string('x', IngestDatasetTool.MaxInlineDataBytes + 1);
@@ -426,7 +488,7 @@ public sealed class McpIngestDatasetToolTests
     [Operation(Operations.Create)]
     [Endpoint("POST /mcp tools/call honua_ingest_dataset")]
     [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
-    public async Task ToolsCall_AgentIngest_RequiresHumanApprovalBeforeCallingImportService()
+    public async Task ToolsCall_AgentIngest_FilesProposalWithoutCallingImportService()
     {
         var importService = Substitute.For<IFileImportService>();
 
@@ -434,12 +496,7 @@ public sealed class McpIngestDatasetToolTests
             BuildServices(importService),
             $$"""{"format":"geojson","data":{{JsonSerializer.Serialize(GeoJsonData)}},"datasetName":"landmarks"}""");
 
-        var structured = AssertToolFailed(response);
-        structured.GetProperty("code").GetString().Should().Be("failed_precondition");
-        structured.GetProperty("approvalRequired").GetBoolean().Should().BeTrue();
-        structured.GetProperty("policyRef").GetString().Should().Be(IngestDatasetTool.AgentApprovalPolicyRef);
-        structured.GetProperty("message").GetString().Should().Contain("dataset.stage.import");
-        structured.GetProperty("error").GetProperty("kind").GetString().Should().Be("ApprovalRequired");
+        AssertProposal(response);
         await importService.DidNotReceive().ImportFileAsync(Arg.Any<ImportRequest>(), Arg.Any<CancellationToken>());
     }
 
@@ -447,7 +504,7 @@ public sealed class McpIngestDatasetToolTests
     [Operation(Operations.Create)]
     [Endpoint("POST /mcp tools/call honua_ingest_dataset")]
     [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
-    public async Task ToolsCall_McpRouteCallerWithoutExplicitAgentRole_RequiresHumanApproval()
+    public async Task ToolsCall_McpRouteCallerWithoutExplicitAgentRole_FilesProposal()
     {
         var importService = Substitute.For<IFileImportService>();
         var context = McpTestFactory.AuthenticatedHttpContext();
@@ -459,28 +516,38 @@ public sealed class McpIngestDatasetToolTests
             $$"""{"format":"geojson","data":{{JsonSerializer.Serialize(GeoJsonData)}},"datasetName":"landmarks"}""",
             CancellationToken.None);
 
-        var structured = AssertToolFailed(response);
-        structured.GetProperty("approvalRequired").GetBoolean().Should().BeTrue();
+        AssertProposal(response);
         await importService.DidNotReceive().ImportFileAsync(Arg.Any<ImportRequest>(), Arg.Any<CancellationToken>());
     }
 
-    [UnitTest]
+    [UnitTheory]
+    [InlineData("", ImportLoadMode.CreateOnly, "createOnly")]
+    [InlineData(",\"loadMode\":\"append\"", ImportLoadMode.Append, "append")]
+    [InlineData(",\"loadMode\":\"replace\"", ImportLoadMode.Replace, "replace")]
     [Operation(Operations.Create)]
     [Endpoint("POST /mcp tools/call honua_ingest_dataset")]
     [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
-    public async Task ToolsCall_HumanIngest_KeepsReplacingTheDataset()
+    public async Task ToolsCall_HumanIngest_ChangesAnExistingTableOnlyWhenTheLoadModeSaysSo(
+        string loadModeArgument, ImportLoadMode expected, string reportedMode)
     {
         var importService = Substitute.For<IFileImportService>();
         ImportRequest? captured = null;
+        var targetExisted = expected != ImportLoadMode.CreateOnly;
         importService.ImportFileAsync(Arg.Do<ImportRequest>(r => captured = r), Arg.Any<CancellationToken>())
-            .Returns(ImportResult.CreateFailure("landmarks", SupportedFileFormat.GeoJson, "No features found in file"));
+            .Returns(ImportResult.CreateSuccess("landmarks", SupportedFileFormat.GeoJson, 1) with
+            {
+                TargetChange = new ImportTargetChange { LoadMode = expected, TargetExisted = targetExisted, RowsBefore = 5, RowsAfter = 6 },
+            });
 
-        var response = await DispatchAsync(
+        var structured = AssertToolSucceeded(await DispatchAsync(
             BuildServices(importService),
-            $$"""{"format":"geojson","data":{{JsonSerializer.Serialize(GeoJsonData)}},"datasetName":"landmarks"}""");
+            $$"""{"format":"geojson","data":{{JsonSerializer.Serialize(GeoJsonData)}},"datasetName":"landmarks"{{loadModeArgument}}}"""));
 
-        AssertToolFailed(response).GetProperty("errorMessage").GetString().Should().NotContain("dataset.stage.import");
-        captured!.EffectiveLoadMode.Should().Be(ImportLoadMode.Replace);
+        captured!.LoadMode.Should().Be(expected);
+        structured.GetProperty("loadMode").GetString().Should().Be(reportedMode);
+        structured.GetProperty("targetExisted").GetBoolean().Should().Be(targetExisted);
+        structured.GetProperty("rowsBefore").GetInt64().Should().Be(5);
+        structured.GetProperty("rowsAfter").GetInt64().Should().Be(6);
     }
 
     [UnitTest]
@@ -550,13 +617,13 @@ public sealed class McpIngestDatasetToolTests
     }
 
     [UnitTest]
-    public void Describe_TellsAgentsThatDirectIngestionRequiresHumanApproval()
+    public void Describe_TellsAgentsThatIngestionWaitsForOneHumanApproval()
     {
         var descriptor = new IngestDatasetTool(NullLogger<IngestDatasetTool>.Instance).Describe();
 
         descriptor.Description.Should()
-            .Contain("Direct agent ingestion requires one human approval").And
-            .Contain("dataset.stage.import").And
+            .Contain("nothing is written until one person approves it").And
+            .Contain("honua://proposals/{proposalId}").And
             .NotContain("Re-ingesting the same datasetName replaces it.");
     }
 
@@ -576,7 +643,7 @@ public sealed class McpIngestDatasetToolTests
             .Contain("honua_admin_import_upload_url");
         descriptor.OutputSchema.Should().NotBeNull();
         descriptor.Annotations!.ReadOnlyHint.Should().BeFalse();
-        descriptor.Annotations.DestructiveHint.Should().BeFalse();
+        descriptor.Annotations.DestructiveHint.Should().BeTrue();
         descriptor.Annotations.IdempotentHint.Should().BeFalse();
     }
 
@@ -609,6 +676,7 @@ public sealed class McpIngestDatasetToolTests
     {
         var services = new ServiceCollection();
         services.AddSingleton(importService);
+        services.AddSingleton(ProposalInvokerStub.Create());
         var authorization = Substitute.For<IAuthorizationService>();
         authorization.AuthorizeAsync(
                 Arg.Any<ClaimsPrincipal>(),
@@ -664,6 +732,15 @@ public sealed class McpIngestDatasetToolTests
     }
 
     // The context carries the request services the tool resolves.
+    private static void AssertProposal(McpJsonRpcResponse? response)
+    {
+        var result = response!.Result!.Value;
+        (result.TryGetProperty("isError", out var isError) && isError.GetBoolean()).Should().BeFalse(result.GetRawText());
+        var structured = result.GetProperty("structuredContent");
+        structured.GetProperty("status").GetString().Should().Be("AwaitingApproval");
+        structured.GetProperty("proposalId").GetString().Should().Be(ProposalInvokerStub.ProposalId);
+    }
+
     private static async Task<McpJsonRpcResponse?> DispatchAsync(
         HttpContext context,
         string argumentsJson,

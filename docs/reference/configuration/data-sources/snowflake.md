@@ -128,7 +128,7 @@ The provider name resolves from `snowflake` (canonical) or the alias `snowflaked
 published with Native AOT must set `Snowflake:Enabled=false` (or otherwise exclude the assembly).
 The default Honua publish image builds with `HONUA_STORE_PROFILE=postgis`, which excludes
 Snowflake (`eng/Honua.BuildProfiles.props`); build with `HONUA_STORE_PROFILE=full` to include it.
-The AOT-verification publish also drops the
+The Lambda Native AOT publish drops the
 `Honua.Snowflake` project (via `HonuaSkipSnowflakeForAotVerification=true`, which defines
 `HONUA_SKIP_SNOWFLAKE`) so the non-single-file-safe driver is never linked into the AOT image. The
 `slim` build profile excludes Snowflake too. Operators publishing trimmed/AOT artifacts should

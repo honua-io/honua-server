@@ -427,7 +427,7 @@ public sealed partial class McpTaxonomyAlignmentTests
             ["honua_propose_deploy_operation"] = (Destructive: false, Idempotent: true),
             ["honua_propose_metadata_release"] = (Destructive: false, Idempotent: true),
             ["honua_propose_platform_release_convergence"] = (Destructive: false, Idempotent: true),
-            ["honua_ingest_dataset"] = (Destructive: false, Idempotent: false),
+            ["honua_ingest_dataset"] = (Destructive: true, Idempotent: false),
             ["honua_ingest_job_artifact"] = (Destructive: false, Idempotent: true),
             ["honua_publish_service"] = (Destructive: false, Idempotent: false),
             ["honua_publish_result"] = (Destructive: false, Idempotent: false),
@@ -461,6 +461,8 @@ public sealed partial class McpTaxonomyAlignmentTests
             ["honua_studio_remove_control"] = (Destructive: true, Idempotent: false),
             ["honua_studio_propose_publication"] = (Destructive: false, Idempotent: true),
         };
+
+    internal static IReadOnlyList<IMcpTool> BuildAllRegisteredToolsForTest() => BuildTools();
 
     [UnitTest]
     public void EveryTool_AdvertisesAnnotations_WithTitle()

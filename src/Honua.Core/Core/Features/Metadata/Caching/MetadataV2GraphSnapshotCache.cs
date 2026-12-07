@@ -24,7 +24,7 @@ public sealed class MetadataV2GraphSnapshotCache : IMetadataV2GraphCacheInvalida
     }
 
     // Only the newest partition remains reachable; in-flight readers may finish with their captured generation.
-    // A delayed probe cannot move a process back to an older generation or grow the cache without bound.
+    // A delayed reader cannot move a process back to an older generation or grow the cache without bound.
     // A database restored to a lower generation needs a process restart; the generation never decreases otherwise.
     public MetadataV2GraphSnapshotCache ForGeneration(string environment, long generation)
     {
@@ -109,47 +109,11 @@ public sealed class MetadataV2GraphSnapshotCache : IMetadataV2GraphCacheInvalida
         }
     }
 
-    public void InvalidateIfCurrent(string environment, string staleEtag)
+    // A generation partition holds one catalog state: nothing changes it without advancing the generation,
+    // so an expired snapshot there is kept for another lifetime instead of being read and parsed again.
+    public void RenewExpired(string environment)
     {
         ArgumentNullException.ThrowIfNull(environment);
-        ArgumentNullException.ThrowIfNull(staleEtag);
-        if (!_slots.TryGetValue(environment, out var slot))
-        {
-            return;
-        }
-
-        lock (slot.Gate)
-        {
-            if (slot.State is { Snapshot: { IsCompletedSuccessfully: true } snapshot }
-                && string.Equals(snapshot.Result.Etag, staleEtag, StringComparison.Ordinal))
-            {
-                slot.State = null;
-            }
-        }
-    }
-
-    // The last snapshot this node loaded, kept until it is invalidated even after its lifetime ends, so a caller can
-    // ask the database whether it is still current instead of reloading it.
-    public bool TryGetExpired(string environment, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out MetadataV2GraphSnapshot? snapshot)
-    {
-        ArgumentNullException.ThrowIfNull(environment);
-        snapshot = null;
-        if (!_slots.TryGetValue(environment, out var slot)
-            || slot.State is not { Snapshot: { IsCompletedSuccessfully: true } loaded } state
-            || !IsExpired(state, _timeProvider.GetTimestamp()))
-        {
-            return false;
-        }
-
-        snapshot = loaded.Result;
-        return true;
-    }
-
-    // The database confirmed this revision is still current: keep serving it for another lifetime.
-    public void Renew(string environment, string currentEtag)
-    {
-        ArgumentNullException.ThrowIfNull(environment);
-        ArgumentNullException.ThrowIfNull(currentEtag);
         var ttl = _options.Value.MetadataGraphTtl;
         if (ttl <= TimeSpan.Zero || !_slots.TryGetValue(environment, out var slot))
         {
@@ -158,10 +122,9 @@ public sealed class MetadataV2GraphSnapshotCache : IMetadataV2GraphCacheInvalida
 
         lock (slot.Gate)
         {
-            if (slot.State is { Snapshot: { IsCompletedSuccessfully: true } snapshot } state
-                && string.Equals(snapshot.Result.Etag, currentEtag, StringComparison.Ordinal))
+            var now = _timeProvider.GetTimestamp();
+            if (slot.State is { Snapshot.IsCompletedSuccessfully: true } state && IsExpired(state, now))
             {
-                var now = _timeProvider.GetTimestamp();
                 slot.State = state with { ExpiresAtTicks = now + (long)(ttl.TotalSeconds * _timeProvider.TimestampFrequency) };
             }
         }

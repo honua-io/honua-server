@@ -11,9 +11,9 @@ Owner: Honua Server platform
 This page is the single fixed-path answer to "what is the current OGC CITE
 pass rate for each protocol on `trunk`?" It exists so that number has one address.
 
-Every row is backed by a run of the CITE Evidence Report workflow. It runs for
-release candidates and on manual dispatch (it has no weekly schedule), and it
-fails if any suite regresses or this page goes stale.
+Every row is backed by a run of the CITE Evidence Report workflow. It runs on a
+weekly schedule, on `v*.*.*` release tags, for release candidates, and on manual
+dispatch, and it fails if any suite regresses or this page goes stale.
 
 ## Current Per-Protocol Status
 
@@ -25,7 +25,9 @@ and its `cite-conformance-evidence-33` bundle, built from `trunk` source commit
 (`allPassed=true`). OGC API Features includes the complete Part 2 CRS class.
 Every suite step, the bundle build and the run itself passed.
 
-These numbers certify the source commit above; reviewing this page does not
+These self-run OGC CITE test suite results cover the source commit above (Honua
+passes the official OGC CITE test suites in CI and is not yet listed in the
+official OGC compliance database); reviewing this page does not
 rerun the suites against later trunk commits. The August 28 WFS 2.0 `basic`
 result of 166/167 predates [the atomic multi-layer transaction repair in
 #3817](https://github.com/honua-io/honua-server/pull/3817), trunk commit

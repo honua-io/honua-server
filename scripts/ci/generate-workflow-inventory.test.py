@@ -47,26 +47,23 @@ class InventoryTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'duplicate live workflow row'):
                 inventory.render(root)
 
-    def test_output_projects_without_rewriting_the_tracked_page(self):
-        tracked = inventory.ROOT / 'docs/internal/ci/workflow-inventory.md'
-        before = tracked.read_bytes()
+    def test_output_projects_into_scratch_file(self):
         with tempfile.TemporaryDirectory() as temp:
             scratch = Path(temp) / 'inventory.md'
             subprocess.run([sys.executable, str(Path(__file__).with_name('generate-workflow-inventory.py')),
                             '--output', str(scratch)], check=True)
             self.assertEqual(scratch.read_text(), inventory.render(inventory.ROOT))
-        self.assertEqual(tracked.read_bytes(), before)
 
-    def test_only_the_regeneration_entry_point_rewrites_the_tracked_page(self):
+    def test_no_shell_script_rewrites_a_tracked_workflow_inventory_page(self):
         # PR Gate runs validators before steps that require an unchanged
-        # checkout (prove-nuget-auth.py), so a validator must not write it.
+        # checkout (prove-nuget-auth.py), so scripts only pass --check or --output.
         writers = []
         for script in sorted(inventory.ROOT.glob('scripts/ci/*.sh')):
             for line in script.read_text().splitlines():
                 call = line.split('#', 1)[0]
                 if 'generate-workflow-inventory.py' in call and not re.search(r'--(check|output)\b', call):
                     writers.append(script.name)
-        self.assertEqual(writers, ['regenerate-generated-files.sh'])
+        self.assertEqual(writers, [])
 
 
 if __name__ == '__main__':

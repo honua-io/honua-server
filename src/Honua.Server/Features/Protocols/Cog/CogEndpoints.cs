@@ -23,6 +23,9 @@ internal static class CogEndpoints
     private const string DuplicateRegistrationMessage =
         "A cloud raster with the same layer, provider, bucket, and object key is already registered.";
 
+    private const string StorageLayerIdRequiredMessage =
+        "layerId must be a storage layer id; a service layer index is not accepted.";
+
     public static void MapCogEndpoints(this IEndpointRouteBuilder endpoints)
     {
         var group = endpoints.MapGroup("/api/v{version:apiVersion}/admin/cloud-rasters")
@@ -111,27 +114,23 @@ internal static class CogEndpoints
         }
 
         var graphProvider = context.RequestServices.GetRequiredService<IMetadataV2GraphProvider>();
-        var store = context.RequestServices.GetRequiredService<ICogStore>();
-        var logger = context.RequestServices.GetRequiredService<ILogger<CogEndpointsLog>>();
-        var cancellationToken = context.RequestAborted;
-
-        if (!await LayerPublicationExistsAsync(graphProvider, context, request.LayerId).ConfigureAwait(false))
+        if (await FindLayerProblemAsync(graphProvider, context, request.LayerId).ConfigureAwait(false) is { } layerProblem)
         {
-            return TypedResults.NotFound("Layer not found.");
+            return layerProblem;
         }
 
+        var registrationRequest = ToRegistrationRequest(request);
+        return await FindUnservableSourceProblemAsync(context, registrationRequest).ConfigureAwait(false)
+            ?? await StoreRegistrationAsync(context, registrationRequest).ConfigureAwait(false);
+    }
+
+    private static async Task<IResult> StoreRegistrationAsync(HttpContext context, CogRegistrationRequest registrationRequest)
+    {
+        var store = context.RequestServices.GetRequiredService<ICogStore>();
         CogRegistration registration;
         try
         {
-            registration = await store.RegisterAsync(new CogRegistrationRequest
-            {
-                LayerId = request.LayerId,
-                Name = request.Name,
-                Description = request.Description,
-                Provider = request.Provider,
-                Bucket = request.Bucket,
-                ObjectKey = request.ObjectKey
-            }, cancellationToken);
+            registration = await store.RegisterAsync(registrationRequest, context.RequestAborted);
         }
         catch (InvalidOperationException ex) when (ex.InnerException is not null &&
             ex.Message.Contains("already registered", StringComparison.Ordinal))
@@ -139,30 +138,55 @@ internal static class CogEndpoints
             return TypedResults.Conflict(DuplicateRegistrationMessage);
         }
 
+        var logger = context.RequestServices.GetRequiredService<ILogger<CogEndpointsLog>>();
         var providerName = registration.Provider.ToString();
         CogLog.CogRegistered(logger, registration.Name, registration.Id, registration.LayerId,
             providerName, registration.Bucket, registration.ObjectKey);
-
         return Results.Json(ToResponse(registration), CogJsonContext.Default.CogRegistrationResponse, statusCode: 201);
     }
 
-    private static async Task<IResult> HandleList(
-        [FromServices] ICogStore store,
-        ILogger<CogEndpointsLog> logger,
-        int? layerId = null,
-        CancellationToken cancellationToken = default)
+    private static CogRegistrationRequest ToRegistrationRequest(RegisterCogRequest request) => new()
     {
-        // If layerId is specified, filter by layer; otherwise list all
-        CogRegistration[] registrations;
-        if (layerId.HasValue)
+        LayerId = request.LayerId,
+        Name = request.Name,
+        Description = request.Description,
+        Provider = request.Provider,
+        Bucket = request.Bucket,
+        ObjectKey = request.ObjectKey
+    };
+
+    private static async Task<IResult?> FindUnservableSourceProblemAsync(
+        HttpContext context,
+        CogRegistrationRequest registrationRequest)
+    {
+        var sourceCheck = context.RequestServices.GetRequiredService<CogRegistrationSourceCheck>();
+        if (await sourceCheck.FindUnservableSourceAsync(registrationRequest, context.RequestAborted).ConfigureAwait(false) is not { } unservable)
         {
-            registrations = await store.ListByLayerAsync(layerId.Value, cancellationToken);
+            return null;
         }
-        else
+
+        return await context.RequestServices.GetRequiredService<CogUnsupportedProblemWriter>()
+            .CreateAsync(context, unservable, StatusCodes.Status422UnprocessableEntity)
+            .ConfigureAwait(false);
+    }
+
+    private static async Task<IResult> HandleList(HttpContext context, int? layerId = null)
+    {
+        if (layerId is not { } storageLayerId)
         {
             return TypedResults.BadRequest("Query parameter 'layerId' is required.");
         }
 
+        var graphProvider = context.RequestServices.GetRequiredService<IMetadataV2GraphProvider>();
+        var snapshot = await graphProvider.GetCurrentAsync(context.RequestAborted).ConfigureAwait(false);
+        if (CogPublicationBinding.IsLayerIndexOnly(snapshot, storageLayerId))
+        {
+            return TypedResults.BadRequest(StorageLayerIdRequiredMessage);
+        }
+
+        var store = context.RequestServices.GetRequiredService<ICogStore>();
+        var registrations = await store.ListByLayerAsync(storageLayerId, context.RequestAborted).ConfigureAwait(false);
+        var logger = context.RequestServices.GetRequiredService<ILogger<CogEndpointsLog>>();
         CogLog.CogListRetrieved(logger, registrations.Length);
         var responses = registrations.Select(ToResponse).ToArray();
         return Results.Json(responses, CogJsonContext.Default.CogRegistrationResponseArray);
@@ -279,14 +303,21 @@ internal static class CogEndpoints
         }
     }
 
-    private static async Task<bool> LayerPublicationExistsAsync(
+    private static async Task<IResult?> FindLayerProblemAsync(
         IMetadataV2GraphProvider graphProvider,
         HttpContext context,
         int layerId)
     {
         var tenantId = TenantScopeHelpers.ResolveRequestTenantId(context);
         var snapshot = await graphProvider.GetCurrentAsync(context.RequestAborted).ConfigureAwait(false);
-        return CogPublicationBinding.Resolve(snapshot, layerId, tenantId) is not null;
+        if (CogPublicationBinding.Resolve(snapshot, layerId, tenantId) is not null)
+        {
+            return null;
+        }
+
+        return CogPublicationBinding.IsLayerIndexOnly(snapshot, layerId)
+            ? TypedResults.BadRequest(StorageLayerIdRequiredMessage)
+            : TypedResults.NotFound("Layer not found.");
     }
 
     private static CogRegistrationResponse ToResponse(CogRegistration reg) => new()

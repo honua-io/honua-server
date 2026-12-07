@@ -1040,13 +1040,18 @@ internal static partial class FeatureServerEndpoints
             return synchronizeRbacError;
         }
 
-        var syncDirection = GetValueString(values, "syncDirection") ?? "download";
+        var syncDirection = NormalizeSyncDirection(GetValueString(values, "syncDirection"));
+        if (syncDirection is null)
+        {
+            return StandardErrorHelpers.CreateBadRequest(context,
+                "Invalid syncDirection parameter. Allowed values are 'download', 'upload', or 'bidirectional'.");
+        }
+
         var editsJson = GetValueString(values, "edits");
         // "upload" and "bidirectional" carry client edits to apply; "download" and "bidirectional" return
         // a server-to-client delta. The default (download) delivers the delta only.
-        var isUploadDirection = !string.Equals(syncDirection, "download", StringComparison.OrdinalIgnoreCase);
-        var isDownloadDirection = string.Equals(syncDirection, "download", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(syncDirection, "bidirectional", StringComparison.OrdinalIgnoreCase);
+        var isUploadDirection = syncDirection is "upload" or "bidirectional";
+        var isDownloadDirection = syncDirection is "download" or "bidirectional";
 
         // A download returns feature data, so it needs Query access on every replica layer, as extractChanges
         // and createReplica do; write access alone must not read the layers.
@@ -2183,7 +2188,20 @@ internal static partial class FeatureServerEndpoints
         int PublicLayerId,
         int StorageLayerId,
         MetadataV2Layer Publication,
-        MetadataV2Object Resource);
+        MetadataV2Object Resource)
+    {
+        // Only the server's own features table records the change generations a replica syncs from.
+        public bool IsServerManaged { get; init; } = true;
+    }
+
+    private static IResult? RefuseSourceBackedReplicaLayer(HttpContext context, IEnumerable<ReplicaLayerV2> layers)
+        => layers.FirstOrDefault(static layer => !layer.IsServerManaged) is { } sourceBacked
+            ? StandardErrorHelpers.CreateBadRequest(
+                context,
+                $"Layer {sourceBacked.PublicLayerId} is published from a table in a connected database and cannot be replicated, "
+                + "because changes to that table are not tracked for sync. Remove it from the replica's layers, "
+                + "or read it through FeatureServer query or OGC API Features.")
+            : null;
 
     private static async Task<ReplicationServiceValidationResult> ValidateReplicationServiceV2Async(
         string serviceId,
@@ -2232,7 +2250,10 @@ internal static partial class FeatureServerEndpoints
                     }
 
                     var publicLayerId = publication.LayerIndex ?? storageLayerId.Value;
-                    return new ReplicaLayerV2(publicLayerId, storageLayerId.Value, publication, resource);
+                    return new ReplicaLayerV2(publicLayerId, storageLayerId.Value, publication, resource)
+                    {
+                        IsServerManaged = TracksChangesForSync(snapshot, (publication, resource))
+                    };
                 })
                 .Where(layer => layer is not null)
                 .Select(layer => layer!)
@@ -2284,7 +2305,6 @@ internal static partial class FeatureServerEndpoints
             var serviceLayers = ResolveServiceReplicaLayersV2(service, snapshot, context);
             var accessibleLayers = serviceLayers
                 .Where(layer => access.IsAccessible(layer.Resource))
-                .Select(layer => layer.PublicLayerId)
                 .ToArray();
 
             if (accessibleLayers.Length == 0)
@@ -2294,8 +2314,9 @@ internal static partial class FeatureServerEndpoints
                 return false;
             }
 
-            layerIds = accessibleLayers;
-            return true;
+            error = RefuseSourceBackedReplicaLayer(context, accessibleLayers);
+            layerIds = [.. accessibleLayers.Select(static layer => layer.PublicLayerId)];
+            return error is null;
         }
 
         var layerById = ResolveServiceReplicaLayersV2(service, snapshot, context)
@@ -2333,7 +2354,7 @@ internal static partial class FeatureServerEndpoints
                 return false;
             }
 
-            var accessError = access.RequireAccess(layer.Resource);
+            var accessError = access.RequireAccess(layer.Resource) ?? RefuseSourceBackedReplicaLayer(context, [layer]);
             if (accessError != null)
             {
                 error = accessError;
@@ -2381,7 +2402,7 @@ internal static partial class FeatureServerEndpoints
                 return false;
             }
 
-            var accessError = access.RequireAccess(layer.Resource);
+            var accessError = access.RequireAccess(layer.Resource) ?? RefuseSourceBackedReplicaLayer(context, [layer]);
             if (accessError != null)
             {
                 error = accessError;
@@ -2533,6 +2554,15 @@ internal static partial class FeatureServerEndpoints
                 includeZ: true,
                 includeM: true)
         };
+    }
+
+    private static readonly string[] SyncDirections = ["download", "upload", "bidirectional"];
+
+    // An absent syncDirection means download; any other value must name a direction exactly, so a typo is refused rather than applied as an upload.
+    internal static string? NormalizeSyncDirection(string? raw)
+    {
+        var requested = string.IsNullOrWhiteSpace(raw) ? "download" : raw.Trim();
+        return SyncDirections.FirstOrDefault(direction => direction.Equals(requested, StringComparison.OrdinalIgnoreCase));
     }
 
     // Z and M are requested because a plain WKB read strips them, and coordinates are reprojected to the advertised spatial reference so a storage-mapped resource is not returned in its storage CRS.

@@ -88,7 +88,6 @@ using Honua.Server.Startup;
 using Honua.ServiceDefaults;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.Extensions.FileProviders;
-using Microsoft.Extensions.Caching.Distributed;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Configuration.Json;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -131,7 +130,7 @@ await SettingsDocumentConfiguration.AddSettingsDocumentAsync(builder.Configurati
 if (Honua.Server.Hosting.MigrateOnly.MigrateOnlyMode.Resolve(builder.Configuration) !=
     Honua.Server.Hosting.MigrateOnly.MigrateOnlyRequest.NotRequested)
 {
-    Environment.ExitCode = await Honua.Server.Hosting.MigrateOnly.MigrateOnlyCommand.RunFromEntryPointAsync(builder.Configuration);
+    Environment.ExitCode = await Honua.Server.Hosting.MigrateOnly.MigrateOnlyCommand.RunFromEntryPointAsync(builder.Configuration, builder.Environment);
     return;
 }
 
@@ -176,7 +175,15 @@ if (Honua.Server.Startup.LicensingRegistration.DevGrantRefusal(builder.Configura
 }
 
 // Validate the declared paid deployment before registering or starting any data workers.
-await StartupConfigurationHelpers.LoadBootstrapLicenseSnapshotAsync(builder.Configuration, builder.Environment);
+try
+{
+    await StartupConfigurationHelpers.LoadBootstrapLicenseSnapshotAsync(builder.Configuration, builder.Environment);
+}
+catch (InvalidOperationException licenseRefusal)
+{
+    Honua.Server.Hosting.StartupRefusal.Exit(licenseRefusal.Message);
+    return;
+}
 // Start the license hosted service before any workload execution or reconciliation service.
 builder.Services.AddHonuaLicensing(builder.Configuration, builder.Environment);
 // Per-instance identity (Honua-Instance response header, admin status) lets the release harness
@@ -200,29 +207,12 @@ var operateObservabilityFixtureEnabled =
             $"{Honua.Server.Features.Admin.OperateFixtures.OperateObservabilityFixtureOptions.SectionName}:Enabled"));
 var hostManagesOwnMigrations = !builder.Configuration.GetValue<bool>("HONUA_SKIP_MIGRATIONS");
 
-// A standalone fixture host (Development/Test only) needs the connection-encryption master key
-// the Postgres secure-connection provider requires; the honua-console Testcontainers harness does
-// not supply it. Fill deterministic dev defaults for any keys not already configured so the seed
-// endpoint — and the audit-log/connection-provider path every request hits — works out of the box.
-// Skipped in Production because the fixture validator forbids it there.
-if (operateObservabilityFixtureEnabled &&
-    (builder.Environment.IsDevelopment() || isTestEnvironment))
-{
-    var operateFixtureHostDefaults =
-        Honua.Server.Features.Admin.OperateFixtures.OperateObservabilityFixtureHostDefaults
-            .CreateMissingDefaults(builder.Configuration);
-    if (operateFixtureHostDefaults.Count > 0)
-    {
-        builder.Configuration.AddInMemoryCollection(operateFixtureHostDefaults);
-    }
-}
 var serveApiDocs = builder.Configuration.GetValue(
     "ServeApiDocs",
     builder.Configuration.GetValue("HONUA_SERVE_API_DOCS", builder.Environment.IsDevelopment()));
 // The AWS serverless module injects these values as aws:secretsmanager: references. Validate the
-// admin credential while preserving its refreshable reference, and snapshot the encryption master
-// key and audit-chain key before their direct consumers can mistake the reference text for key
-// material.
+// admin credential while preserving its refreshable reference, and resolve the audit-chain key
+// before its consumer can mistake the reference text for key material.
 await StartupConfigurationHelpers.ResolveSecuritySecretReferencesAsync(
     builder.Configuration,
     builder.Environment.EnvironmentName);
@@ -244,14 +234,9 @@ if (clientCertificateMode != ClientCertificateAuthenticationMode.Disabled)
             });
         });
 }
-// Keep the protector purpose stable across replay nodes. Production deployments must also
-// persist/share the ASP.NET data-protection key ring; otherwise an approved operation whose
-// envelope was created on another node fails closed instead of being replayed with plaintext.
-builder.Services.AddDataProtection()
-    .SetApplicationName("Honua.Server");
 // Job capabilities in stored execution records are protected with the same key ring.
 builder.Services.TryAddSingleton<Honua.ControlPlane.IExecutionJobSecretProtector>(static services =>
-    new Honua.Server.Features.Infrastructure.SecurityState.DataProtectionExecutionJobSecrets(services));
+    new Honua.ControlPlane.DataProtectionExecutionJobSecrets(services));
 // Stored submitter snapshots on approval proposals and workflow records are sealed with it too.
 builder.Services.TryAddSingleton<Honua.Core.Features.Authorization.Abstractions.IJobSecurityContextSealer,
     Honua.Server.Features.Infrastructure.SecurityState.DataProtectionJobSecurityContextSealer>();
@@ -279,82 +264,27 @@ if (tracingSection.Exists() || tracingEnabled)
     builder.AddTelemetryDefaults();
 }
 
-var durableKeyRing = OperationSecretKeyRingProtection.RequiresDurableChannelCertificate(
-    builder.Environment.IsDevelopment(),
-    isTestEnvironment,
-    keyRingIsShared: systemDatabaseConfigured);
-if (durableKeyRing)
+Honua.ControlPlane.Security.ManagedKeyProviderSettings managedSecretSettings;
+try
 {
-    // The key ring lives in the system database so that every node unprotects what any node
-    // protected: an operation secret consumed on another node is deleted before it is
-    // unprotected. Both runtimes wrap new keys with the certificate using RSA-OAEP and AES-GCM,
-    // so a JIT and a native AOT node (or an upgrade or rollback between them) read one ring.
-    builder.Services.AddSingleton(static provider => new PostgresDataProtectionKeyRepository(
-        provider.GetRequiredService<Npgsql.NpgsqlDataSource>(),
-        provider.GetRequiredService<Honua.ControlPlane.JobStoreDatabase>()));
-    builder.Services.AddOptions<Microsoft.AspNetCore.DataProtection.KeyManagement.KeyManagementOptions>()
-        .Configure<PostgresDataProtectionKeyRepository, Honua.Infrastructure.Monitoring.DegradedStartupContext>(
-            static (options, keyRepository, degradedContext) =>
-            {
-                options.XmlRepository = keyRepository;
-                if (!degradedContext.IsAwaitingDatabase)
-                {
-                    keyRepository.EnsureAllElementsAreProtected();
-                }
-            });
-    var keyRing = builder.Services.AddDataProtection().SetApplicationName("Honua.Server");
+    managedSecretSettings = ManagedSecretStartup.ReadSettings(
+        builder.Configuration, builder.Environment.IsDevelopment() || isTestEnvironment
+            ? Honua.ControlPlane.Security.ManagedKeyRequirement.AllowEphemeral
+            : Honua.ControlPlane.Security.ManagedKeyRequirement.ManagedOnly);
+    ManagedSecretStartup.Configure(builder.Services, managedSecretSettings);
+}
+catch (InvalidOperationException exception)
+{
+    Honua.Server.Hosting.StartupRefusal.Exit(exception.Message);
+    return;
+}
 
-    // A key ring persisted beside the ciphertext it unlocks is not a boundary on its own. The
-    // certificate, or a random secret where no certificate can be made, is mandatory so a database
-    // reader or backup cannot carry both halves. Lambda cannot mount the file, so a Secrets Manager
-    // bundle is resolved and loaded directly in memory.
-    OperationKeyRingProtector keyRingProtector;
-    try
-    {
-        await StartupConfigurationHelpers.EnsureKeyRingCertificateMaterializedAsync(builder.Configuration);
-        await StartupConfigurationHelpers.EnsureKeyRingSecretResolvedAsync(builder.Configuration);
-        keyRingProtector = OperationSecretKeyRingProtection.ResolveProtector(builder.Configuration);
-    }
-    catch (System.Security.Cryptography.CryptographicException ex)
-    {
-        // A malformed bundle or wrong export password. The exception text can describe the
-        // certificate, so only its type is reported.
-        Honua.Server.Hosting.StartupRefusal.Exit(
-            $"'{OperationSecretKeyRingProtection.CertificatePathKey}' or '{OperationSecretKeyRingProtection.CertificateMaterialKey}' "
-            + $"could not be loaded as a PKCS#12 certificate ({ex.GetType().Name}). Check the bundle and its export password.");
-        return;
-    }
-    catch (InvalidOperationException ex)
-    {
-        // A missing or unreadable certificate, or a short secret, is an operator error. Left unhandled it aborts the
-        // runtime ("signal: aborted" on Lambda, exit 139 on the AOT image) with no usable status.
-        // Report it and leave with a plain exit status.
-        Honua.Server.Hosting.StartupRefusal.Exit(ex.Message);
-        return;
-    }
-
-    if (keyRingProtector.Certificate is { } keyRingCertificate)
-    {
-        builder.Services.AddSingleton(new Honua.Infrastructure.Monitoring.OpsKeyRingCertificateLifetime(
-            new DateTimeOffset(keyRingCertificate.NotAfter.ToUniversalTime())));
-    }
-
-    keyRing.ProtectKeysWith(keyRingProtector);
-    builder.Services.AddOptions<Microsoft.AspNetCore.DataProtection.KeyManagement.KeyManagementOptions>()
-        .Configure<PostgresDataProtectionKeyRepository, Honua.Infrastructure.Monitoring.DegradedStartupContext>(
-            (_, keyRepository, degradedContext) =>
-            {
-                if (!degradedContext.IsAwaitingDatabase)
-                {
-                    keyRepository.EnsureWrappedKeysAreReadable(keyRingProtector);
-                }
-            });
-    builder.Services.AddSingleton(provider => new Honua.Infrastructure.Monitoring.DeferredDatabaseRecoveryCheck(() =>
-    {
-        var keyRepository = provider.GetRequiredService<PostgresDataProtectionKeyRepository>();
-        keyRepository.EnsureAllElementsAreProtected();
-        keyRepository.EnsureWrappedKeysAreReadable(keyRingProtector);
-    }));
+var durableKeyRing = managedSecretSettings.IsManaged;
+var processLocalKeysOverSystemDatabase = !durableKeyRing && builder.Environment.IsDevelopment()
+    && Honua.Server.Startup.SystemDatabaseComposition.PrimaryProviderComposesIt(builder.Configuration);
+if (processLocalKeysOverSystemDatabase)
+{
+    ManagedSecretStartup.RegisterProcessLocalKeyGuard(builder.Services);
 }
 
 #if HONUA_POSTGIS_ONLY
@@ -483,7 +413,8 @@ builder.Services.AddResilientHttpClient(
     "import-source",
     "import-source",
     HttpResiliencePolicies.SlowServiceDefaults,
-    configureHandler: static () => Honua.Import.FileImport.ImportHttpClientHelper.CreatePinnedDnsHttpMessageHandler());
+    configureHandler: static () => Honua.Core.Features.Infrastructure.Validation.PinnedDnsConnector.CreatePinnedDnsHttpMessageHandler(
+        Honua.Import.FileImport.ImportHttpClientHelper.PinnedDnsOptions));
 builder.Services.AddControlPlaneHttpClients();
 builder.Services.AddResilientHttpClient(
     "control-plane-azure",
@@ -860,9 +791,6 @@ if (Honua.Infrastructure.Hosting.LambdaHostStopExitGuard.IsAwsLambda(Environment
 {
     builder.Services.AddHostedService<Honua.Infrastructure.Hosting.LambdaHostStopExitGuard>();
 }
-// Embed analytics ingestion is redacted, and the usage report reads a bounded buffer in this task's memory.
-builder.Services.AddSingleton<Honua.Core.Features.EmbedGovernance.InMemoryEmbedAnalyticsStore>(
-    new Honua.Core.Features.EmbedGovernance.InMemoryEmbedAnalyticsStore());
 // Admin metadata edits go through IMetadataV2GraphStore, on the canonical MetadataV2Graph document.
 
 // Console content, share, open-data and embed-key state: in the system database when there is one,
@@ -967,15 +895,6 @@ if (builder.Services.HasExecutionJobStore())
 }
 
 var offlineSyncEnabled = CapabilityFlagOptions.IsExperimentalEnabled(builder.Configuration, "sync.offline");
-#if !HONUA_EXCLUDE_GEOSERVICES
-if (offlineSyncEnabled)
-{
-    builder.Services.AddSingleton<Honua.Protocols.GeoServices.FeatureServer.DistributedReplicaStore>(sp =>
-        new Honua.Protocols.GeoServices.FeatureServer.DistributedReplicaStore(
-            sp.GetService<IDistributedCache>(),
-            sp.GetRequiredService<ILogger<Honua.Protocols.GeoServices.FeatureServer.DistributedReplicaStore>>()));
-}
-#endif
 // Replica/change-tracking services are provider-specific: Postgres registers concrete
 // implementations; DuckDB and MySQL (both read-only) register no-op stubs via their own
 // AddXxxServices extensions. Skip the Postgres registration for those providers so the
@@ -1036,8 +955,7 @@ if (offlineSyncEnabled)
 {
 #if !HONUA_EXCLUDE_GEOSERVICES
     builder.Services.AddScoped<Honua.Protocols.GeoServices.FeatureServer.IReplicaStore>(sp =>
-        new Honua.Protocols.GeoServices.FeatureServer.Services.CachingReplicaStore(
-            sp.GetRequiredService<Honua.Protocols.GeoServices.FeatureServer.DistributedReplicaStore>(),
+        new Honua.Protocols.GeoServices.FeatureServer.Services.RepositoryReplicaStore(
             sp.GetRequiredService<Honua.Core.Features.FeatureStore.Abstractions.IReplicaRepository>()));
 #endif
     builder.Services.AddScoped<Honua.Core.Features.FeatureStore.Services.ReplicaSyncService>();
@@ -1116,8 +1034,8 @@ builder.Services.AddHonuaTenantLifecycle();
 builder.Services.AddCorsPolicies(builder.Configuration, builder.Environment);
 builder.Services.AddBrowserSessionSecurity();
 builder.Services.AddInputValidation(builder.Configuration);
-// App-level rate limiting services. Controlled via RateLimiting:Enabled (enabled by
-// appsettings.Security.json unless overridden by environment settings). Registers options
+// App-level rate limiting: general request limits (RateLimiting:General) and the authentication
+// and abuse throttles (RateLimiting:Throttles), configured independently. Registers options
 // validation, the policy store backing the admin surface, and the partitioned middleware.
 builder.Services.AddRateLimiting(builder.Configuration);
 
@@ -1626,7 +1544,7 @@ Honua.Infrastructure.Authentication.AgentPrincipal.UseAgentPrincipalMarking(app)
 app.UseWhen(ScopedJobAuthentication.HasFailure, invalidJobCapability =>
 {
     invalidJobCapability.UseHonuaAuditLog();
-    invalidJobCapability.UseRateLimiting();
+    invalidJobCapability.UseInvalidCredentialThrottle();
     invalidJobCapability.UseScopedJobAuthenticationRejection();
 });
 
@@ -1649,8 +1567,8 @@ if (mcpSurfaceEnabled)
 // rejection boundary below, allowing the shared audit layer to record their 401.
 app.UseHonuaAuditLog();
 
-// Invalid bearer validation attempts use the normal application rate limiter,
-// partitioned by source IP because there is no trusted actor/tenant. The branch
+// Invalid bearer validation attempts are throttled (RateLimiting:Throttles) even when general
+// request limiting is off, partitioned by source IP because there is no trusted actor/tenant. The branch
 // terminates before tenant context, schema routing, status checks, or endpoints.
 #if !HONUA_EXCLUDE_MCP
 if (mcpSurfaceEnabled)
@@ -1660,12 +1578,17 @@ if (mcpSurfaceEnabled)
             .HasAuthenticationFailure(context),
         static invalidBearer =>
         {
-            invalidBearer.UseRateLimiting();
+            invalidBearer.UseInvalidCredentialThrottle();
             Honua.Ai.Protocols.Mcp.McpBearerAuthenticationEndpointExtensions
                 .UseMcpBearerAuthenticationRejection(invalidBearer);
         });
 }
 #endif
+
+// Invalid Esri portal tokens are metered here, before tenant routing or status checks can end the
+// request; the GeoServices 498 is written later so the response keeps its protocol shape.
+app.UseWhen(PortalTokenAuthenticationExtensions.HasAuthenticationFailure,
+    static invalidPortalToken => invalidPortalToken.UseInvalidCredentialThrottle());
 
 // Runs after every credential type is hydrated and before tenant, rate-limit, and authorization work.
 app.UseMiddleware<AnonymousPressureAdmissionMiddleware>();
@@ -1703,8 +1626,8 @@ app.UseHonuaTenantStatusEnforcement();
 // evaluate it; revocations take effect on the next request across replicas.
 Honua.Server.Features.Portal.Sharing.PortalAudienceHydrationExtensions.UsePortalAudienceHydration(app);
 
-// Reject invalid Esri portal tokens only after the shared rate limiter has metered the
-// request, so repeated bad credentials cannot bypass the configured source-IP bucket.
+// Reject invalid Esri portal tokens only after the invalid-credential throttle has metered the
+// request, so repeated bad credentials cannot bypass the source-IP bucket.
 app.UsePortalTokenAuthenticationRejection();
 
 // Bind URL-import retries to the canonical durable operation before any download or queue write.
@@ -1712,8 +1635,11 @@ app.UseMiddleware<Honua.Server.Features.Operations.UrlImportOperationMiddleware>
 
 // Map public demo service/layer contract IDs to internal seeded layer IDs and guard demo writes.
 app.UseGeoServicesServicePaths();
-app.UseCloudDemoServiceLayerAliases();
-app.UseCloudDemoWritableFeatureGuard();
+if (CloudDemoConfiguration.IsEnabled(app.Configuration))
+{
+    app.UseCloudDemoServiceLayerAliases();
+    app.UseCloudDemoWritableFeatureGuard();
+}
 
 // The output-cache entitlement is rechecked per request, so a runtime license replacement
 // cannot keep output caching active after it is removed. Without the branch, endpoint
@@ -1751,6 +1677,33 @@ catch (InvalidOperationException ex)
     // Leave through the host dispose path with a plain exit status.
     await Honua.Server.Hosting.GatedBootShutdown.StopRefusedHostAsync(app, ex.Message);
     return;
+}
+
+if ((durableKeyRing || processLocalKeysOverSystemDatabase)
+    && !app.Services.GetRequiredService<Honua.Infrastructure.Monitoring.DegradedStartupContext>().IsDegraded)
+{
+    try
+    {
+        await (durableKeyRing
+            ? ManagedSecretStartup.ValidateAsync(app.Services, app.Lifetime.ApplicationStopping)
+            : ManagedSecretStartup.RefuseProcessLocalKeysOverProtectedRecordsAsync(app.Services, app.Lifetime.ApplicationStopping));
+    }
+    catch (Honua.Infrastructure.Monitoring.DeferredDatabaseUnavailableException exception)
+        when (TryArmDegradedStart("managed key validation", exception.FailureClass,
+            migrationsPending: hostManagesOwnMigrations, schemaGuardPending: !hostManagesOwnMigrations))
+    {
+        // Database recovery checks custody before running migrations.
+    }
+    catch (InvalidOperationException exception)
+    {
+        if (Honua.Server.Hosting.GatedBootShutdown.IsInProcessTestServer(app))
+        {
+            throw;
+        }
+
+        await Honua.Server.Hosting.GatedBootShutdown.StopRefusedHostAsync(app, exception.Message);
+        return;
+    }
 }
 
 // Run database migrations on startup. A migration safety gate refusal is terminal, but it
@@ -1817,6 +1770,7 @@ app.MapAdminLive();
 
 // Configure layer publishing endpoints
 app.MapLayerPublishingEndpoints();
+app.MapLayerDeletionEndpoints();
 
 // Configure service settings endpoints (protocol toggles + MapServer config)
 app.MapServiceSettingsEndpoints();
@@ -1934,6 +1888,7 @@ app.MapUserManagementEndpoints();
 app.MapRoleEndpoints();
 app.MapRlsPolicyEndpoints();
 app.MapFieldMaskPolicyEndpoints();
+app.MapRuntimeCorsEndpoints();
 
 // Enterprise identity provisioning + SSO (SCIM 2.0, SAML 2.0)
 app.MapScimEndpoints();
@@ -2302,7 +2257,10 @@ async Task RunDatabaseMigrationsAsync()
 // so the background recovery loop retries connectivity and flips readiness once recovered.
 bool TryEnterDegradedStart(string phase, Exception error, bool migrationsPending, bool schemaGuardPending = false)
 {
-    if (!Honua.Core.Features.Infrastructure.Resilience.StartupDatabaseResilience.IsTransientConnectivityError(error))
+    var isTransient = migrationsPending
+        ? Honua.Core.Features.Infrastructure.Resilience.StartupDatabaseResilience.IsTransientMigrationError(error)
+        : Honua.Core.Features.Infrastructure.Resilience.StartupDatabaseResilience.IsTransientConnectivityError(error);
+    if (!isTransient)
     {
         // Real misconfiguration (bad migration SQL, incompatible PostGIS): never mask it.
         return false;
@@ -2376,13 +2334,19 @@ async Task RunPostGisPreflightCheckAsync()
     Honua.Core.Features.Infrastructure.Domain.DatabaseCompatibilityResult result;
     try
     {
-        // A transient result (no free connection slots, timeout) is retried twice, quickly; it is
-        // never retried without bound at startup.
-        result = await Honua.Infrastructure.Monitoring.StartupDatabasePreflight.CheckWithBoundedRetryAsync(
-            checker,
-            connectionString,
+        // A degraded start recovers in the background, so only a fail-fast start waits for a starting database.
+        var resilience = app.Services.GetRequiredService<Honua.Core.Configuration.StartupResilienceOptions>();
+        var retry = new Honua.Infrastructure.Monitoring.StartupPreflightRetry(
             Honua.Infrastructure.Monitoring.StartupDatabasePreflight.TransientRetryDelays,
-            static (delay, cancellationToken) => Task.Delay(delay, cancellationToken),
+            resilience.DegradedStartEnabled ? TimeSpan.Zero : resilience.DatabaseStartingWait,
+            static (delay, cancellationToken) => Task.Delay(delay, cancellationToken))
+        {
+            OnRetry = attempt => Honua.Infrastructure.Logging.Log.PostGisPreflightRetrying(
+                app.Logger, attempt.Attempt, attempt.Cause),
+        };
+        result = await Honua.Infrastructure.Monitoring.StartupDatabasePreflight.CheckWithBoundedRetryAsync(
+            token => checker.CheckCompatibilityAsync(connectionString, token),
+            retry,
             app.Lifetime.ApplicationStopping);
     }
     catch (Exception ex) when (ex is not OutOfMemoryException)

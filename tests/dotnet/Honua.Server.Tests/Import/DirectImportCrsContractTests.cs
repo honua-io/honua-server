@@ -59,6 +59,8 @@ public sealed partial class DirectImportCrsContractTests : IAsyncLifetime
         "{\"detectedSrid\":4326,\"sourceCrsDeclared\":false,\"detectionMethod\":\"format-defined\",\"effectiveSourceSrid\":4326,\"targetSrid\":null,\"storedSrid\":4326,\"reprojected\":false,\"requiresSourceOverride\":false}")]
     [InlineData("point.csv", "geometry,name\n\"POINT (1740000 5420000)\",Unknown\n",
         "{\"detectedSrid\":null,\"sourceCrsDeclared\":false,\"detectionMethod\":\"unknown\",\"effectiveSourceSrid\":null,\"targetSrid\":null,\"storedSrid\":null,\"reprojected\":false,\"requiresSourceOverride\":true}")]
+    [InlineData("lonlat.csv", "name,lon,lat\nHonolulu,-157.85,21.30\n",
+        "{\"detectedSrid\":4326,\"sourceCrsDeclared\":false,\"detectionMethod\":\"assumed\",\"effectiveSourceSrid\":4326,\"targetSrid\":null,\"storedSrid\":4326,\"reprojected\":false,\"requiresSourceOverride\":false}")]
     [Endpoint("POST /api/v1/admin/import/preview")]
     public async Task PreviewFile_SourceMetadata_ReportsCoordinateProvenance(string fileName, string contents, string expectedJson)
     {
@@ -104,10 +106,12 @@ public sealed partial class DirectImportCrsContractTests : IAsyncLifetime
     {
         var fields = NewImportFields();
         if (targetSrid is not null) fields["TargetSrid"] = targetSrid;
-        using var result = await PostFileAsync("upload", new("point.csv", "geometry,name\n\"POINT (1740000 5420000)\",Unknown\n", fields));
+        using var result = await PostFileAsync(
+            "upload",
+            new("point.csv", "geometry,name\n\"POINT (1740000 5420000)\",Unknown\n", fields),
+            HttpStatusCode.UnprocessableEntity);
 
-        result.RootElement.GetProperty("success").GetBoolean().Should().BeFalse();
-        result.RootElement.GetProperty("errorCode").GetString().Should().Be("import.source_srid_required");
+        result.RootElement.GetProperty("code").GetString().Should().Be("import.source_srid_required");
     }
 
     [IntegrationTest]
@@ -243,9 +247,11 @@ public sealed partial class DirectImportCrsContractTests : IAsyncLifetime
     public async Task ImportFile_MixedSourceDeclarations_RejectsBeforeCreatingDestination()
     {
         var fields = NewImportFields();
-        using var result = await PostFileAsync("upload", new("mixed.wkt", "SRID=2193;POINT(1740000 5420000)\nSRID=3857;POINT(1 2)", fields));
-        result.RootElement.GetProperty("success").GetBoolean().Should().BeFalse();
-        result.RootElement.GetProperty("errorCode").GetString().Should().Be("import.source_srid_heterogeneous");
+        using var result = await PostFileAsync(
+            "upload",
+            new("mixed.wkt", "SRID=2193;POINT(1740000 5420000)\nSRID=3857;POINT(1 2)", fields),
+            HttpStatusCode.UnprocessableEntity);
+        result.RootElement.GetProperty("code").GetString().Should().Be("import.source_srid_heterogeneous");
         await using var connection = await _fixture.Postgres.GetConnectionAsync();
         await using var query = new NpgsqlCommand("SELECT count(*) FROM pg_class WHERE relname = @logical OR relname = @physical", connection);
         query.Parameters.AddWithValue("logical", fields["TableName"]);
@@ -253,21 +259,26 @@ public sealed partial class DirectImportCrsContractTests : IAsyncLifetime
         Convert.ToInt64(await query.ExecuteScalarAsync(), CultureInfo.InvariantCulture).Should().Be(0);
     }
 
-    private async Task<JsonDocument> PostFileAsync(string operation, FileUpload upload)
+    private async Task<JsonDocument> PostFileAsync(string operation, FileUpload upload, HttpStatusCode expectedStatus = HttpStatusCode.OK)
     {
         using var content = new MultipartFormDataContent();
-        content.Add(new StringContent(upload.Contents, Encoding.UTF8), "File", upload.FileName);
-        foreach (var (name, value) in upload.Fields ?? []) content.Add(new StringContent(value), name);
+        using var file = new StringContent(upload.Contents, Encoding.UTF8);
+        content.Add(file, "File", upload.FileName);
+        foreach (var (name, part) in (upload.Fields ?? []).Select(field => (field.Key, new StringContent(field.Value))))
+        {
+            content.Add(part, name);
+        }
+
         using var response = await _fixture.Client.PostAsync($"/api/v1/admin/import/{operation}", content);
         var text = await response.Content.ReadAsStringAsync();
-        response.StatusCode.Should().Be(HttpStatusCode.OK, text);
+        response.StatusCode.Should().Be(expectedStatus, text);
         return JsonDocument.Parse(text);
     }
 
     private static Dictionary<string, string> NewImportFields() => new()
     {
         ["TableName"] = $"crs_contract_{Guid.NewGuid():N}"[..40],
-        ["OverwriteExisting"] = "true",
+        ["LoadMode"] = "Replace",
     };
 
     private static string QualifiedTable(string schema, string table)

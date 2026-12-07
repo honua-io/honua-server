@@ -103,9 +103,10 @@ internal static class ItemEndpoints
                 ?? throw new InvalidOperationException(
                     $"Publication {publication.Metadata.Id} is not bound to feature storage; the STAC items handler requires a storage layer.");
 
-            // Item collection ids, links and COG artifacts are keyed on the collection's
-            // protocol-facing layer index; reads go to readerResolution.StorageLayerId.
+            // COG artifacts and STAC item collection ids/links use the storage layer id;
+            // feature reads go to readerResolution.StorageLayerId.
             var layerId = publication.LayerIndex ?? readerResolution.StorageLayerId;
+            var collectionNumber = snapshot.ResolveStorageLayerId(publication, resource) ?? layerId;
 
             // Reject limit < 1 with 400 to match the canonical POST /search surface
             // (SearchEndpoints), which 400s on limit < 1, so the two STAC item-listing
@@ -117,7 +118,8 @@ internal static class ItemEndpoints
                 return StandardErrorHelpers.CreateBadRequest(context, "limit must be greater than or equal to 1.");
             }
 
-            var effectiveLimit = Math.Clamp(limit ?? StacConstants.DefaultSearchLimit, 1, StacConstants.MaxSearchLimit);
+            var maxSearchLimit = StacConstants.ResolveMaxSearchLimit(context);
+            var effectiveLimit = Math.Clamp(limit ?? StacConstants.DefaultSearchLimit, 1, maxSearchLimit);
             var effectiveOffset = Math.Max(offset ?? 0, 0);
             var maxOffset = context.RequestServices.GetService<IOptions<Honua.Core.Configuration.LimitsOptions>>()?.Value.Query.MaxOffset
                 ?? 1_000_000;
@@ -177,13 +179,13 @@ internal static class ItemEndpoints
 
             var cogArtifact = cogArtifactLocator is null
                 ? null
-                : await cogArtifactLocator.TryResolveAsync(layerId, cancellationToken)
+                : await cogArtifactLocator.TryResolveAsync(collectionNumber, cancellationToken)
                     .ConfigureAwait(false);
             var mappingContext = new StacMappingService.StacItemMappingContext(new StacMappingService.StacItemMappingOptions
             {
                 Resource = resource,
                 Publication = publication,
-                LayerIndex = layerId,
+                LayerIndex = collectionNumber,
                 BaseUrl = baseUrl,
                 GeometrySrid = Wgs84Srid,
                 CogArtifact = cogArtifact
@@ -199,7 +201,7 @@ internal static class ItemEndpoints
             var collectionSegment = Uri.EscapeDataString(collectionId);
             var itemsPath = $"{stacBase}/collections/{collectionSegment}/items";
             var requestedItemsUrl = $"{baseUrl}{context.Request.Path}{context.Request.QueryString}";
-            var collectionTitle = StacMappingService.ResolveDisplayName(publication, resource, layerId);
+            var collectionTitle = StacMappingService.ResolveDisplayName(publication, resource, collectionNumber);
             var linksBuilder = ImmutableArray.CreateBuilder<Link>();
             linksBuilder.Add(Link.Create(
                 href: requestedItemsUrl,
@@ -256,8 +258,8 @@ internal static class ItemEndpoints
         {
             StacTelemetry.RecordException(activity, ex);
             StacLog.OperationFailed(logger, ex);
-            return StandardErrorHelpers.CreateInternalServerError(
-                context, "An error occurred while retrieving STAC items.");
+            return StandardErrorHelpers.CreateReadFailure(
+                context, ex, "An error occurred while retrieving STAC items.");
         }
     }
 
@@ -320,9 +322,10 @@ internal static class ItemEndpoints
                 ?? throw new InvalidOperationException(
                     $"Publication {publication.Metadata.Id} is not bound to feature storage; the STAC item handler requires a storage layer.");
 
-            // Item collection ids, links and COG artifacts are keyed on the collection's
-            // protocol-facing layer index; reads go to readerResolution.StorageLayerId.
+            // COG artifacts and STAC item collection ids/links use the storage layer id;
+            // feature reads go to readerResolution.StorageLayerId.
             var layerId = publication.LayerIndex ?? readerResolution.StorageLayerId;
+            var collectionNumber = snapshot.ResolveStorageLayerId(publication, resource) ?? layerId;
 
             var isStorageBound = !string.IsNullOrEmpty(publication.StorageBindingId);
             var hasNumericItemId = long.TryParse(
@@ -390,9 +393,9 @@ internal static class ItemEndpoints
             var baseUrl = BaseUrlResolver.GetBaseUrl(context);
             var cogArtifact = cogArtifactLocator is null
                 ? null
-                : await cogArtifactLocator.TryResolveAsync(layerId, cancellationToken).ConfigureAwait(false);
+                : await cogArtifactLocator.TryResolveAsync(collectionNumber, cancellationToken).ConfigureAwait(false);
             var item = StacMappingService.MapFeatureToItem(feature.Value, resource, publication,
-                layerId, baseUrl, geometrySrid: Wgs84Srid, cogArtifact: cogArtifact);
+                collectionNumber, baseUrl, geometrySrid: Wgs84Srid, cogArtifact: cogArtifact);
 
             StacTelemetry.SetResultCount(activity, 1);
             return Results.Json(item, StacJsonContext.Default.StacItem, MediaTypes.GeoJson);
@@ -415,8 +418,8 @@ internal static class ItemEndpoints
         {
             StacTelemetry.RecordException(activity, ex);
             StacLog.OperationFailed(logger, ex);
-            return StandardErrorHelpers.CreateInternalServerError(
-                context, "An error occurred while retrieving the STAC item.");
+            return StandardErrorHelpers.CreateReadFailure(
+                context, ex, "An error occurred while retrieving the STAC item.");
         }
     }
 

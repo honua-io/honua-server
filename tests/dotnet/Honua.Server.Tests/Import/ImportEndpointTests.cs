@@ -36,7 +36,7 @@ namespace Honua.Server.Tests.Import;
 [Operation(Operations.Import)]
 public class ImportEndpointTests : IAsyncLifetime
 {
-    private readonly WebAppFixture _fixture = new();
+    private WebAppFixture _fixture = new();
     private HttpClient _client = null!;
 
     public async Task InitializeAsync()
@@ -46,6 +46,15 @@ public class ImportEndpointTests : IAsyncLifetime
     }
 
     public Task DisposeAsync() => _fixture.DisposeAsync();
+
+    // Publishing into the default operational schema creates layer and attachment tables in honua,
+    // which every other class on the shared database reads.
+    private async Task MoveToPrivateDatabaseAsync()
+    {
+        await _fixture.DisposeAsync();
+        _fixture = new WebAppFixture().UsePrivateDatabase();
+        await InitializeAsync();
+    }
 
     private static bool TryGetAllowValues(HttpResponseMessage response, out IEnumerable<string> values)
     {
@@ -519,7 +528,7 @@ public class ImportEndpointTests : IAsyncLifetime
         fileContent.Headers.ContentDisposition = new ContentDispositionHeaderValue("form-data")
         {
             Name = "file",
-            FileName = "test.txt"
+            FileName = "test.mif"
         };
         content.Add(fileContent);
 
@@ -568,7 +577,7 @@ public class ImportEndpointTests : IAsyncLifetime
 
         content.Add(new StringContent("test_import_table_v1"), "TableName");
         content.Add(new StringContent("4326"), "TargetSrid");
-        content.Add(new StringContent("true"), "OverwriteExisting");
+        content.AddLoadMode("Replace");
 
         // Act
         using var response = await _client.PostAsync("/api/v1/admin/import/upload", content);
@@ -589,6 +598,7 @@ public class ImportEndpointTests : IAsyncLifetime
     [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/query")]
     public async Task ImportFile_DefaultOperationalSchema_CanDiscoverPublishAndQueryFeatureServer()
     {
+        await MoveToPrivateDatabaseAsync();
         var requestedTableName = $"schema_boundary_{Guid.NewGuid():N}"[..48];
         string? physicalTableName = null;
         var serviceName = $"schema_boundary_svc_{Guid.NewGuid():N}"[..48];
@@ -624,7 +634,7 @@ public class ImportEndpointTests : IAsyncLifetime
             content.Add(fileContent);
             content.Add(new StringContent(requestedTableName), "TableName");
             content.Add(new StringContent("4326"), "TargetSrid");
-            content.Add(new StringContent("true"), "OverwriteExisting");
+            content.AddLoadMode("Replace");
 
             var importResponse = await _client.PostAsync("/api/v1/admin/import/upload", content);
             var importPayload = await importResponse.Content.ReadAsStringAsync();
@@ -709,7 +719,7 @@ public class ImportEndpointTests : IAsyncLifetime
             layerId = publishApi.Data.StorageLayerId;
 
             var queryResponse = await _client.GetAsync(
-                $"/rest/services/{serviceName}/FeatureServer/{layerId}/query?f=json&where=1%3D1&outFields=*&returnGeometry=true&resultRecordCount=10");
+                $"/rest/services/{serviceName}/FeatureServer/{publishApi.Data.ServiceLayerIndex!.Value}/query?f=json&where=1%3D1&outFields=*&returnGeometry=true&resultRecordCount=10");
             var queryPayload = await queryResponse.Content.ReadAsStringAsync();
             queryResponse.StatusCode.Should().Be(HttpStatusCode.OK, $"response: {queryPayload}");
 
@@ -771,7 +781,7 @@ public class ImportEndpointTests : IAsyncLifetime
             content.Add(new StringContent(requestedTableName), "TableName");
             content.Add(new StringContent(targetSchema), "TargetSchema");
             content.Add(new StringContent("4326"), "TargetSrid");
-            content.Add(new StringContent("true"), "OverwriteExisting");
+            content.AddLoadMode("Replace");
 
             var importResponse = await _client.PostAsync("/api/v1/admin/import/upload", content);
             var importPayload = await importResponse.Content.ReadAsStringAsync();
@@ -827,7 +837,7 @@ public class ImportEndpointTests : IAsyncLifetime
 
         content.Add(new StringContent("test_import_table"), "TableName");
         content.Add(new StringContent("4326"), "TargetSrid");
-        content.Add(new StringContent("true"), "OverwriteExisting");
+        content.AddLoadMode("Replace");
 
         // Act
         using var response = await _client.PostAsync("/api/v1/admin/import/upload", content);
@@ -866,7 +876,7 @@ public class ImportEndpointTests : IAsyncLifetime
         // Assert
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         var responseContent = await response.Content.ReadAsStringAsync();
-        responseContent.Should().Contain("Invalid table name");
+        responseContent.Should().Contain("Table name must start with a letter");
     }
 
     [IntegrationTest]
@@ -916,7 +926,7 @@ public class ImportEndpointTests : IAsyncLifetime
             using var content = new MultipartFormDataContent();
             content.Add(new StringContent("""{"type":"FeatureCollection","features":[{"type":"Feature","geometry":{"type":"Point","coordinates":[1,2]},"properties":{"name":"replacement"}}]}""", Encoding.UTF8, "application/json"), "File", "replacement.geojson");
             content.Add(new StringContent(tableName), "TableName");
-            content.Add(new StringContent("true"), "OverwriteExisting");
+            content.AddLoadMode("Replace");
             content.Add(new StringContent(background ? "true" : "false"), "ForceBackground");
 
             using var response = await _client.PostAsync("/api/v1/admin/import/upload", content);
@@ -949,10 +959,9 @@ public class ImportEndpointTests : IAsyncLifetime
             }
             else
             {
-                using var result = JsonDocument.Parse(body);
-                result.RootElement.GetProperty("success").GetBoolean().Should().BeFalse();
-                result.RootElement.GetProperty("errorCode").GetString().Should().Be(ImportTableOwnershipException.Code);
-                result.RootElement.GetProperty("errorMessage").GetString().Should().Contain(tableName);
+                using var problem = JsonDocument.Parse(body);
+                problem.RootElement.GetProperty("code").GetString().Should().Be(ImportTableOwnershipException.Code);
+                problem.RootElement.GetProperty("detail").GetString().Should().Contain(tableName);
             }
             await using var verify = new NpgsqlCommand($"SELECT sentinel, obj_description('honua_data.\"{physical}\"'::regclass, 'pg_class') FROM honua_data.\"{physical}\"", connection);
             await using var reader = await verify.ExecuteReaderAsync();

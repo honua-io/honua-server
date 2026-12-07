@@ -1,7 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Security.Cryptography;
 using Honua.Core.Configuration;
 using Honua.Core.Features.Admin.Abstractions;
 using Honua.Core.Features.Attachments.Abstractions;
@@ -14,6 +13,7 @@ using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Queries.Filters;
 using Honua.Db.Postgres.Features.Attachments;
 using Honua.TestKit.Infrastructure;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -31,12 +31,9 @@ internal static class WebAppFixturePostgresWiringMixin
     private static readonly Lazy<string> _temporaryFilesDirectory =
         new(() => Directory.CreateTempSubdirectory("honua-test-temp-files-").FullName);
 
-    // Keep material stable for this test process, including host restart proofs, but
-    // do not feed shipped example credentials to fixtures running as Production.
-    private static readonly string _testEncryptionMasterKey =
-        Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
-    private static readonly string _testEncryptionSalt =
-        Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
+    // Stored files (attachments, Exports) start empty in every test process, so a run never lists
+    // what an earlier run on the same host left behind.
+    private static readonly Lazy<string> _fileStorageDirectory = new(CreateProcessFileStorageDirectory);
 
     internal static void ApplyCommonHostSettings(IWebHostBuilder builder)
     {
@@ -50,9 +47,6 @@ internal static class WebAppFixturePostgresWiringMixin
         string connectionString,
         IDictionary<string, string?>? extraSettings = null)
     {
-        // "tmp" and "attachments" are fixed literals, so this combine can't drop the
-        // current directory.
-        var attachmentsPath = Path.Join(Directory.GetCurrentDirectory(), "tmp", "attachments");
         var settings = new Dictionary<string, string?>
         {
             ["ConnectionStrings:honua"] = connectionString,
@@ -63,14 +57,15 @@ internal static class WebAppFixturePostgresWiringMixin
             ["HONUA_SKIP_MIGRATIONS"] = "true",
             ["HONUA_TEST_SCHEMA_HEADERS"] = "true",
             ["Limits:Connections:RequestTimeout"] = "00:05:00",
+            ["Limits:Connections:MinConnectionPoolSize"] = "0",
+            ["Limits:Connections:ConnectionIdleLifetimeSeconds"] = "15",
+            ["Limits:Connections:ConnectionPruningIntervalSeconds"] = "5",
             ["Limits:Query:QueryTimeout"] = "00:02:00",
             // The shipped default is the fixed /tmp/honua-temp, which another OS user on a shared
             // CI host can own; each test process keeps temporary downloads in its own directory.
             ["TemporaryFiles:StorageDirectory"] = _temporaryFilesDirectory.Value,
             ["FileStorage:Provider"] = "Local",
-            ["FileStorage:LocalStorage:BasePath"] = attachmentsPath,
-            ["Security:ConnectionEncryption:MasterKey"] = _testEncryptionMasterKey,
-            ["Security:ConnectionEncryption:Salt"] = _testEncryptionSalt,
+            ["FileStorage:LocalStorage:BasePath"] = _fileStorageDirectory.Value,
             // Request-supplied secret references are refused unless an operator permits them;
             // integration tests name variables under this prefix.
             ["Security:RequestSecretReferences:AllowedEnvironmentVariablePrefixes:0"] = "HONUA_TEST_",
@@ -92,6 +87,27 @@ internal static class WebAppFixturePostgresWiringMixin
         }
 
         return settings;
+    }
+
+    private static string CreateProcessFileStorageDirectory()
+    {
+        // Outside the temp directory, because a Production-environment host refuses local storage there.
+        var path = Directory.CreateDirectory(
+            Path.Join(AppContext.BaseDirectory, "honua-test-file-storage", Guid.NewGuid().ToString("N"))).FullName;
+        AppDomain.CurrentDomain.ProcessExit += (_, _) => DeleteFileStorageDirectory(path);
+        return path;
+    }
+
+    private static void DeleteFileStorageDirectory(string path)
+    {
+        try
+        {
+            Directory.Delete(path, recursive: true);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            // A file still open at process exit leaves the directory behind in the test output folder.
+        }
     }
 
     internal static void RemovePostgresBackedServices(IServiceCollection services)
@@ -117,9 +133,13 @@ internal static class WebAppFixturePostgresWiringMixin
         services.RemoveAll<ISqlFilterTranslator>();
     }
 
+    // The edited-extent pass runs outside any test's schema, so a shared host would write its graph
+    // changes to the baseline partition and advance the shared cursor past other tests' edits; tests
+    // drive that pass themselves inside their own schema.
     private static readonly HashSet<string> _disabledTestHostPollers = new(StringComparer.Ordinal)
     {
         "MigrationBatchBackgroundService",
+        "EditedLayerExtentRefreshService",
     };
 
     internal static void RemoveBackgroundPollers(IServiceCollection services)
@@ -146,9 +166,10 @@ internal static class WebAppFixturePostgresWiringMixin
             ["ConnectionStrings:DefaultConnection"] = connectionString,
             ["HONUA_TEST_SCHEMA_HEADERS"] = "true",
             ["Limits:Connections:RequestTimeout"] = "00:05:00",
+            ["Limits:Connections:MinConnectionPoolSize"] = "0",
+            ["Limits:Connections:ConnectionIdleLifetimeSeconds"] = "15",
+            ["Limits:Connections:ConnectionPruningIntervalSeconds"] = "5",
             ["Limits:Query:QueryTimeout"] = "00:02:00",
-            ["Security:ConnectionEncryption:MasterKey"] = _testEncryptionMasterKey,
-            ["Security:ConnectionEncryption:Salt"] = _testEncryptionSalt,
         };
 
         if (extraSettings is not null)
@@ -166,13 +187,18 @@ internal static class WebAppFixturePostgresWiringMixin
 
     internal static void OverrideNonMultiplexingDataSource(
         IServiceCollection services,
-        string connectionString)
+        string connectionString,
+        int maxPoolSize = 32)
     {
         services.RemoveAll<NpgsqlDataSource>();
         services.AddSingleton<NpgsqlDataSource>(_ =>
         {
             var dataSourceBuilder = new NpgsqlDataSourceBuilder(connectionString);
             dataSourceBuilder.ConnectionStringBuilder.Multiplexing = false;
+            dataSourceBuilder.ConnectionStringBuilder.MinPoolSize = 0;
+            dataSourceBuilder.ConnectionStringBuilder.MaxPoolSize = maxPoolSize;
+            dataSourceBuilder.ConnectionStringBuilder.ConnectionIdleLifetime = 15;
+            dataSourceBuilder.ConnectionStringBuilder.ConnectionPruningInterval = 5;
             // Mirror production (PostgresDataSourceFactory): keep the password in the string
             // exposed by NpgsqlDataSource.ConnectionString so IDatabaseConnectionProvider
             // .GetConnectionString() returns a value that can open a fresh connection. Without
@@ -239,6 +265,7 @@ internal static class WebAppFixturePostgresWiringMixin
         // same accessor the connection provider uses.
         services.RemoveAll<ISchemaContext>();
         services.AddScoped<ISchemaContext>(_ => new FixtureCurrentSchemaContext(currentSchemaAccessor));
+        ShareEphemeralDataProtectionRing(services);
 
         foreach (var configure in userConfigurations)
         {
@@ -266,7 +293,7 @@ internal static class WebAppFixturePostgresWiringMixin
             Honua.Server.Startup.ServerCoreSchemaMigrations.Manifest);
         UseFixtureSchemaGuardBypass(services);
 
-        OverrideNonMultiplexingDataSource(services, connectionString);
+        OverrideNonMultiplexingDataSource(services, connectionString, maxPoolSize: 64);
         BindFixtureAttachmentStore(services);
 
         // Mirror the production composition root: wrap the provider raster-coverage
@@ -279,6 +306,7 @@ internal static class WebAppFixturePostgresWiringMixin
         // endpoints read the seeded snapshot without a migrated snapshot row being
         // present in the test database.
         WebAppFixtureMetadataV2Mixin.RegisterDefaultMetadataV2Graph(services);
+        ShareEphemeralDataProtectionRing(services);
 
         // Incremental shared-host seam: request-local service overrides are
         // selected by a per-fixture opaque header. General ConfigureServices actions
@@ -286,6 +314,21 @@ internal static class WebAppFixturePostgresWiringMixin
         // reach this registry, so unsupported registration shapes fail closed.
         services.AddSingleton<ScopedServiceOverrideRegistry>();
         services.AddSingleton<IStartupFilter, ScopedServiceOverrideStartupFilter>();
+    }
+
+    // Test hosts in one database share the configuration-document and job tables, and protected state
+    // fails closed when it cannot be read. Each host's own ephemeral ring would make the rows an earlier
+    // host wrote unreadable, so every ephemeral host in the process uses one ring. A host with managed
+    // keys or its own provider keeps it.
+    private static readonly EphemeralDataProtectionProvider SharedEphemeralRing = new();
+
+    private static void ShareEphemeralDataProtectionRing(IServiceCollection services)
+    {
+        var registered = services.LastOrDefault(descriptor => descriptor.ServiceType == typeof(IDataProtectionProvider));
+        if (registered?.ImplementationType == typeof(EphemeralDataProtectionProvider))
+        {
+            services.Replace(ServiceDescriptor.Singleton<IDataProtectionProvider>(SharedEphemeralRing));
+        }
     }
 
     private static void BindFixtureAttachmentStore(IServiceCollection services)

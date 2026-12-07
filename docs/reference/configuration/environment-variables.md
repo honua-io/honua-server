@@ -7,13 +7,17 @@ description: "Honua is configured entirely through environment variables (or the
 
 Honua is configured entirely through environment variables (or the equivalent `appsettings.json` keys). Nested configuration sections use the double-underscore convention: `Cache__Enabled` binds to `Cache:Enabled`. Defaults below are the compiled/shipped defaults; `.env.example`, `.env.docker.example`, and `.env.production.example` in the repository root are ready-to-copy templates. Runtime configuration metadata is also served at `GET /api/v1/admin/config`.
 
-**Required variables**
+## Production startup requirements
 
-| Variable | Required when |
+Outside Development and Test the server checks these settings before it serves anything, and refuses to start when one is missing or invalid. The error names the setting.
+
+| Setting | Requirement |
 | --- | --- |
-| `ConnectionStrings__DefaultConnection` | Always (PostgreSQL provider, the default). |
-| `HONUA_ADMIN_PASSWORD` | Production — admin endpoints refuse to operate without it. |
-| `Security__ConnectionEncryption__MasterKey` | Non-development environments — startup fails without it. Encrypts stored data-connection credentials (minimum 32 characters); in Development, registering a data connection fails until it is set. |
+| `ConnectionStrings__DefaultConnection` | Required with the PostgreSQL/PostGIS primary (the default). Without it startup is refused (`ConnectionStrings__DefaultConnection is required`); migrations are not skipped. |
+| [Managed wrapping keys](../../guides/deploy/configuration.md#managed-wrapping-keys) | Required whenever a system PostgreSQL database is configured: a managed wrapping provider with verified access to its two keys. |
+| `HONUA_ADMIN_PASSWORD` | Required unless OIDC sign-in is configured (`Oidc__Enabled=true` with a fully configured provider). When set, it must be at least 16 characters with uppercase, lowercase, a digit and a special character. An `aws:secretsmanager:` reference is resolved and the resolved value is checked. |
+| Example secrets | Any secret set to a value shipped in this repository's examples (admin password, connection-string passwords, OIDC signing key) is refused as a placeholder. |
+| `HONUA_DEV_AUTH` | Must be unset. |
 
 ## Settings document
 
@@ -31,7 +35,7 @@ Honua is configured entirely through environment variables (or the equivalent `a
 | `Observability__OpsFindings__Autonomy__DefaultWindowSeconds` | `3600` | Reservation budget window in seconds. |
 | `Observability__OpsFindings__Autonomy__DefaultMaxBlastRadius` | `10` | Maximum affected items allowed for an automatic fix. Larger changes require approval. |
 
-The unattended allow-list is currently empty because no shipped actuator has proven automatic compensation. Dead-letter redrive requires human approval; unattended remediation still needs release-gate proof. A finding must also recommend a catalogued tier-1 action; unknown actions and unsafe effects fail closed. See [the autonomy policy](../../internal/contributor/adr/0062-graduated-ops-autonomy-policy.md).
+The unattended allow-list is currently empty because no shipped actuator has proven automatic compensation. Dead-letter redrive requires human approval; unattended remediation still needs release-gate proof. A finding must also recommend a catalogued tier-1 action; unknown actions and unsafe effects fail closed.
 
 ## Database and providers
 
@@ -59,8 +63,16 @@ Provider capabilities and versions: [data sources](data-sources/README.md).
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `HONUA_ADMIN_PASSWORD` | — (**required in production**) | Password for the admin API (`/api/v1/admin/*`). Outside Development and Test, configured passwords must contain at least 16 characters, including uppercase, lowercase, a digit and a special character. This applies to inline values and Secrets Manager values at startup and after rotation. Environment names are matched case-insensitively. |
-| `Security__ConnectionEncryption__MasterKey` | — (**required outside Development**) | Master key (minimum 32 characters) used to encrypt stored data-connection credentials; startup fails without it outside Development. |
-| `Security__ConnectionEncryption__Salt` | derived from master key | Optional explicit salt for master-key derivation; set it to control salt rotation (a warning is logged when derived). |
+| `Operations__SecretChannel__KeyRingProvider` | — | `AwsKms` or `VaultTransit` for [managed key custody](../../guides/deploy/configuration.md#managed-wrapping-keys). Required with a system PostgreSQL database outside Development and Test. |
+| `Operations__SecretChannel__AwsKmsKeyArn` | — | Immutable symmetric KMS key ARN for the Data Protection key ring. |
+| `Operations__SecretChannel__AwsKmsConnectionKeyArn` | — | Different immutable symmetric KMS key ARN for saved connection credentials. |
+| `Operations__SecretChannel__VaultAddress` | — | HTTPS origin of the Vault service. |
+| `Operations__SecretChannel__VaultTransitMount` | `transit` | Transit secrets engine mount. |
+| `Operations__SecretChannel__VaultTransitKey` | — | Transit wrapping key for the Data Protection key ring. |
+| `Operations__SecretChannel__VaultTransitConnectionKey` | — | Different Transit wrapping key for saved connection credentials. |
+| `Operations__SecretChannel__VaultAuthMount` | `jwt` | Vault JWT auth mount. |
+| `Operations__SecretChannel__VaultRole` | — | Vault role bound to the workload identity. |
+| `Operations__SecretChannel__VaultJwtFile` | — | Projected workload JWT file readable by the server. |
 | `Security__RequestSecretReferences__AllowedEnvironmentVariables__0..n` | empty | Environment variable names that a request-supplied `env:NAME` secret reference may name (exact match). With every `RequestSecretReferences` list empty, all request-supplied secret references are refused. See [Secret references](../../guides/deploy/configuration.md#references-supplied-in-a-request). |
 | `Security__RequestSecretReferences__AllowedEnvironmentVariablePrefixes__0..n` | empty | Environment variable name prefixes that a request-supplied `env:NAME` reference may name. Never matches names containing `__`. |
 | `Security__RequestSecretReferences__AllowedSecretReferencePrefixes__0..n` | empty | Whole-reference prefixes (provider segment included, e.g. `aws:secretsmanager:honua/imports/`) that a request-supplied reference may name for non-environment providers. |
@@ -78,6 +90,8 @@ Provider capabilities and versions: [data sources](data-sources/README.md).
 | `Authentication__PortalToken__OAuth2__RotateRefreshTokens` | `true` | Rotate refresh tokens on each use. |
 | `SecurityHeaders__EnableHsts` | `true` (`false` in Development/Test) | Emit HSTS headers. |
 | `SecurityHeaders__HstsMaxAge` | `63072000` | HSTS max-age in seconds (2 years; minimum `86400` when HSTS is enabled). |
+| `SecurityHeaders__HstsIncludeSubdomains` | `true` | Add `includeSubDomains` to the HSTS header, so browsers also require HTTPS on every subdomain of the host. |
+| `SecurityHeaders__HstsPreload` | `false` | Add `preload` to this host's HSTS header. The token alone changes nothing: once the registrable (apex) domain is submitted to the preload list and browsers ship it, they hard-code HTTPS for that domain and its subdomains and is slow to undo; set `false` unless you own the apex domain and intend to submit it. |
 | `Honua__SceneAccessSigning__SigningKey` | — | HMAC-SHA256 key for protected 3D Tiles scene access envelopes; required when any scene has an `AccessPolicy`. |
 | `Honua__SceneAccessSigning__TokenTtlMinutes` | `15` | Scene access token lifetime. |
 | `Honua__SceneAccessSigning__RefreshAfterFractionOfTtl` | `0.5` | Fraction of the TTL after which clients should refresh. |
@@ -87,6 +101,7 @@ Provider capabilities and versions: [data sources](data-sources/README.md).
 | `Compliance__Soc2ReadinessClaimed` / `Compliance__FedRampReadinessClaimed` | unset | Operator readiness claims for the compliance posture report. |
 | `Compliance__DataResidency__Enforced` | `false` | Flips the data-residency policy view and dry-run verdict (does not block egress by itself). |
 | `Compliance__Encryption__FipsModeAttested` | `false` | Operator attestation of FIPS 140-2 host mode. |
+| `Compliance__Encryption__HybridTlsAttested` | `false` | Operator attestation that edge/ingress TLS has been qualified for hybrid post-quantum key exchange (`X25519MLKEM768`). |
 | `Compliance__DependencyOverrides__*` | unset | Attestations for sidecar-provided capabilities (audit log, SSO, RBAC, transport encryption, data residency). |
 
 Configured trust reconciliation preserves restrictions already stored by an administrator. Issuer subjects, issuer thumbprints and custom anchors retain only common values; incompatible chain restrictions fail closed rather than falling back to broader chain trust. Mapping validity uses the later start and earlier end. A disable on either side wins for profiles and mappings; an enabled revocation on either side remains active. If a configured revocation changes its target, both active targets are retained with stable distinct IDs. Expanding trust or removing an active revocation requires an explicit administrator change to the stored profile after reconciliation.
@@ -130,14 +145,24 @@ Operations__Policy__Rules__0__ApprovalLane=publish-review
 
 To run a pure fail-closed policy instead, set `Operations__Policy__BuiltInProductionRules=false` and allow each caller with your own rules. The startup check that `Enabled` is `true` and `DefaultDecision` is not `Allow` applies either way.
 
+### Approval
+
+A proposal needs one yes from a person signed in to Console with a live browser session (password or OIDC) and the approval permission. That person may be the one who requested the change, including through an agent acting for them. Agents, API keys, bearer tokens and other non-interactive callers can never approve, their own proposals included. Each approval records who approved and whether they also requested the change.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `Operations__Approval__AllowSelfApproval` | `true` | Set `false` to require two people: the requester's own approval is then refused with a message asking for another approver. An empty value counts as unset; any other value than `true` or `false` refuses self-approval. |
+
 ## Licensing
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `Licensing__LicensePath` | unset | Ordinary signed license file and path prefix for the persisted `.uploaded` override. Community mode applies when no source is configured. |
+| `Licensing__Mode` | `Enabled` | `Enabled` or `Disabled`; any other value refuses startup. `Disabled` requires no license and grants the catalog entitlements, while authorization, runtime dependencies and Preview/Experimental boundaries still apply; it is the 2026.1 deployment posture ([2026.1: licensing disabled](../../concepts/editions-and-licensing.md#20261-licensing-disabled)). The other settings in this table apply in `Enabled` mode. |
+| `Licensing__LicensePath` | unset | Ordinary signed license file and path prefix for the persisted `.uploaded` override. In `Enabled` mode, Community applies when no source is configured. |
 | `Licensing__LicenseContent` | unset | Inline signed envelope, used after any uploaded override and resolved secret. |
 | `Licensing__LicenseContentSecretRef` | unset | Secret-store reference to a signed envelope, used after any uploaded override. |
-| `Licensing__TrustedKeys__{keyId}` | — | Trusted raw Ed25519 public key (base64url) per license key id. |
+| `Licensing__TrustedKeys__{keyId}` | — | Trusted raw ML-DSA-65 public key (base64url) per license key id. |
+| `Licensing__TrustedKeysSecretRef` | unset | Separate secret-store reference to a JSON object mapping license key IDs to raw ML-DSA-65 public keys. IDs must be unique across the secret and inline entries. |
 | `Licensing__AllowAdminUpload` | `false` | Allow future admin uploads; turning it off does not undo a persisted upload. |
 | `Licensing__ExpiryWarningDays` | `30` | Days before expiry at which warnings are emitted. |
 
@@ -196,8 +221,9 @@ With a system database, MCP session records are shared through the `mcp_sessions
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `Connections__ObjectStorage__QuickCreateTemplateUrl` | — | HTTPS CloudFormation template that creates the `honua-connection-*` role. The object storage setup endpoint returns a quick-create link only when this is set. |
-| `Connections__ObjectStorage__TrustedPrincipalArn` | — | Principal the role template trusts, passed to the template as `TrustedPrincipalArn`. |
+| `Connections__ObjectStorage__QuickCreateTemplateUrl` | — | HTTPS CloudFormation template that creates the `honua-connection-*` role (the Launch Stack's `connection-role.yaml`). The object storage setup endpoint returns a quick-create link only when this, `TrustedPrincipalArn` and `InstallationId` are all set. |
+| `Connections__ObjectStorage__TrustedPrincipalArn` | — | The AWS identity the server runs as (on a Launch Stack install, the server task role): the only principal a `honua-connection-*` role trusts. Returned by the setup endpoint and passed to the template as `InstallationRoleArn`. |
+| `Connections__ObjectStorage__InstallationId` | — | The installation's GUID, which a `honua-connection-*` role must carry as its `honua-installation` tag. Returned by the setup endpoint and passed to the template as `InstallationId`. |
 | `Connections__ObjectStorage__MaxOpenSetupsPerPrincipal` | `5` | Open (unused, unexpired) object storage setups one caller may hold. A new setup past this limit replaces the caller's oldest one. The installation-wide limit is 100. |
 | `Connections__ObjectStorage__BuiltIn__Enabled` | `false` | Shows listed folders of the installation's own bucket as read-only built-in connections. |
 | `Connections__ObjectStorage__BuiltIn__DataPrefixes__N` | — | One folder under `FileStorage__AwsS3__KeyPrefix` per entry. Folders the server writes are refused. No entry means no data connection. |
@@ -207,14 +233,19 @@ With a system database, MCP session records are shared through the `mcp_sessions
 | `Import__ObjectStore__ServiceUrl` | — | Endpoint override for a development emulator. Refused when the environment is Production. |
 | `Import__ObjectStore__ForcePathStyle` | `false` (on when `ServiceUrl` is set) | Path-style addressing for the customer-bucket client. |
 | `Import__Limits__MaxObjectStoreImportBytes` | 50 GiB | Largest `s3://` object the import will accept. Published as `maxObjectStoreImportBytes` on `GET /api/v1/admin/import/limits`. An object above this size is refused before any byte is read. |
-| `Limits__Imports__MaxPreviewSize` | `10485760` (10 MiB) | Max file size for import preview. |
-| `Limits__Imports__MaxSyncImportSize` | `52428800` (50 MiB) | Max file size for general synchronous imports; direct PostGIS raster uploads use the lower of this value and the fixed 50 MiB serving-process ceiling. |
-| `Limits__Imports__MaxImportSize` | `524288000` (500 MiB) | Max file size for any import. |
-| `Limits__Imports__MaxPreviewFeatures` | `100` | Max features returned by a preview. |
-| `Limits__Imports__BatchSize` | `1000` | Insert batch size for import writes. |
+| `Import__Limits__MaxPreviewSizeBytes` | `10485760` (10 MiB) | Largest file a URL preview downloads. An uploaded file is previewed up to `Limits__Imports__MaxImportSize`; the preview returns at most `Import__Limits__MaxPreviewFeatures` features. |
+| `Import__Limits__MaxPreviewFeatures` | `100` | Max features returned by a preview. Published as `limits.preview.maxPreviewFeatures` in the capability manifest. |
+| `Import__Limits__MaxPreviewCountScan` | `100000` | Max features a preview reads to count a streaming file whose header carries no total. |
+| `Import__Limits__BatchSize` | `1000` | Insert batch size for import writes. |
+| `Import__Limits__BackgroundJobThresholdBytes` | `10485760` (10 MiB) | Largest vector upload or URL import that runs within the request. Larger files return `202 Accepted` and run as a background job. |
+| `Limits__Imports__MaxSyncImportSize` | `52428800` (50 MiB) | Max file size for direct PostGIS raster uploads, which use the lower of this value and the fixed 50 MiB serving-process ceiling. |
+| `Limits__Imports__MaxImportSize` | `524288000` (500 MiB) | Max file size for any upload or URL import; larger files are refused with `413`. |
 | `LayerPublishing__MaterializationTimeoutSeconds` | `300` | PostgreSQL budget, in seconds (1–3600), for the canonical snapshot copy made when a layer is published or its snapshot is refreshed, such as automatic publication after a large import. It is a wall-clock and command budget for that copy only; ordinary query timeouts are unchanged and caller cancellation still applies. Expiry rolls the publication back, keeps the imported table, and reports the import as needing review. Out-of-range values fail at startup. |
+| `LayerPublishing__AsyncMaterializationTimeoutCeilingSeconds` | `14400` | Ceiling, in seconds (at least `LayerPublishing__MaterializationTimeoutSeconds`, at most 43200), for a background publication job's snapshot budget. A job's budget grows with its source row count at 200 µs per row, never below `LayerPublishing__MaterializationTimeoutSeconds` and never above this ceiling. Synchronous publishes and snapshot refreshes keep the fixed budget. Out-of-range values fail at startup. |
 | `LayerPublishing__AsyncPublishRowThreshold` | `10000` | Nonnegative integer row threshold for a pollable publication job. Only sources strictly above the threshold queue: equality stays synchronous; zero queues every nonempty source. This changes operation observation, not its success criteria. Invalid values fail at startup. |
 | `LayerPublishing__MaterializationBatchSize` | `5000` | Positive integer row count per keyset snapshot statement within the publication transaction. Larger batches can increase memory use and lock pressure. Invalid values fail at startup. |
+| `LayerPublishing__ValidationSampleRows` | `100000` | Positive integer. Publish validation checks geometry validity, geometry types, SRIDs and row counts on at most this many source rows, so a large table never needs a full scan to publish. A larger source reports a `sampled-scan` warning. |
+| `LayerPublishing__ValidationTimeoutSeconds` | `20` | Seconds (1–3600) each publish validation scan and key uniqueness check may run. A geometry scan that runs out of time is a `geometry-scan` warning; a key uniqueness check that runs out of time refuses the key, because it is unproven. |
 | `Migration__AllowedServiceHostSuffixes__N` | — (unset) | Optional remote GIS migration/import source allowlist. Each entry matches the exact host or its subdomains. Unset permits any otherwise-safe public host; an explicitly empty array rejects all hosts. |
 | `Limits__MaxUploadSizeBytes` | `104857600` (100 MiB) | General upload ceiling. |
 | `Limits__GeoParquet__MaxRowsPerBatch` | `1024` | Maximum rows per Arrow batch. A query response starts one Parquet row group per batch. |
@@ -223,12 +254,12 @@ With a system database, MCP session records are shared through the `mcp_sessions
 | `Limits__GeoParquet__MaxScratchBytes` | `536870912` (512 MiB) | Combined disk ceiling for streaming Hilbert feature/index scratch files and encoded output (including simultaneous spools during schema upgrades). Streaming Hilbert exports spill to disk; `MaxEstimatedInputBytes` bounds their in-memory batch estimate rather than cumulative input. Scratch files are private and deleted on close. |
 | `Limits__GeoParquet__MaxResponseBytes` | `67108864` (64 MiB) | Encoded HTTP GeoParquet payload ceiling, including footer. Query responses ignore `MaxArtifactBytes`. |
 | `Limits__GeoParquet__RowsPerRowGroup` | unset | Stored-artifact row-group length. Unset uses 16384. Values outside 1–150000 fail startup. HTTP GeoParquet responses ignore this and keep one row group per batch. |
-| `Limits__GeoParquet__MaxArtifactBytes` | unset | Byte cap for a stored GeoParquet artifact. Unset uses `MaxResponseBytes`. It does not raise the HTTP response cap. |
+| `Limits__GeoParquet__MaxArtifactBytes` | unset | Byte cap for a stored GeoParquet artifact. Unset: an Export capture uses `MaxResponseBytes` and a background layer export uses `MaxScratchBytes`. It does not raise the HTTP response cap. A background export that hits a limit fails with the setting name and its value. |
 | `Limits__Query__MaxRecordCount` | `10000` | Max features per query response. |
 | `Limits__Query__DefaultRecordCount` | `1000` | Default page size when the client does not specify one. |
 | `Limits__Query__MaxOffset` | `1000000` | Max pagination offset. |
 | `Limits__Query__QueryTimeout` | `00:00:30` | Per-query timeout. |
-| `Limits__Query__MaxBboxAreaSqKm` | `100000` | Max bounding-box query area. |
+| `Limits__Query__MaxBboxAreaSqKm` | `0` (off) | Max ground area (km²) of a FeatureServer or MapServer query geometry's envelope. Off by default, because zoomed-out maps of global layers send whole-world envelopes and record limits, paging and the query timeout already bound query cost. Set it to refuse very large spatial sweeps; `100000000` admits every state and national extent and refuses hemisphere and whole-world envelopes. |
 | `Limits__Query__MaxMapLayersPerRequest` | `50` | Max layer tokens in one WMS GetMap/GetFeatureInfo `LAYERS` or `QUERY_LAYERS` list; larger lists are rejected with `InvalidParameterValue`. MapServer `dynamicLayers` entries and WFS 2.0 GetFeature queries (query × type name) use the same limit, raised to the service's own published layer count when that is larger; over-long requests get HTTP 400. |
 | `Limits__Replica__MaxChangesPerLayer` | `50000` | Max adds, updates, or deletes per layer in one offline replica response. Larger backlogs are delivered in consecutive generation windows (`exceededTransferLimit: true`), never rejected. |
 | `Limits__Geometry__MaxVerticesPerGeometry` | `50000` | Max vertices accepted per geometry. Also the most vertices a Geometry Service request may add to one geometry (`densify`, shape-preserving measurement). |
@@ -241,7 +272,7 @@ With a system database, MCP session records are shared through the `mcp_sessions
 | `Limits__Attachments__MaxAttachmentSize` | `5242880` (5 MiB) | Max single attachment size. |
 | `Limits__Attachments__MaxAttachmentsPerFeature` | `5` | Max attachments per feature. |
 | `Limits__Attachments__AllowedMimeTypes` | `image/*,application/pdf,text/plain,text/csv,application/json` | Allowed attachment MIME types. |
-| `Limits__Tiles__MaxFeaturesPerTile` | see `.env.example` | Max features rendered into one vector tile. |
+| `Limits__Tiles__MaxFeaturesPerTile` | see `.env.example` | Max features rendered into one vector tile. A denser tile keeps an even sample of its features (ordered by a hash of the object id), so it is thinned across its whole area rather than by import order. |
 | `Limits__Tiles__TileTimeout` | see `.env.example` | Per-tile generation timeout. |
 | `Limits__Tiles__MaxTileZoom` / `Limits__Tiles__MinTileZoom` | `22` / `0` | Served zoom range. |
 | `TileOptions__SimplifyZoom` | see `.env.example` | Zoom below which geometries are simplified. |
@@ -257,9 +288,13 @@ The effective import limits are also served at `GET /api/v1/admin/import/limits`
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `HONUA_OBSERVABILITY` | `false` | Enable metrics endpoints. Health probes (`/healthz/live`, `/healthz/ready`) are always registered. |
-| `HONUA_OPENTELEMETRY` | `false` | Enable OpenTelemetry distributed tracing. |
-| `Observability__Prometheus__Path` | `/metrics` | Native Prometheus scrape endpoint path. |
+| `Observability__Prometheus__Path` | `/metrics` | Native Prometheus scrape endpoint path. Metrics are always collected and the endpoint is always mapped; it requires the `Admin` policy. Health probes (`/healthz/live`, `/healthz/ready`) are always registered. |
+| `Tracing__Enabled` | `true` | OpenTelemetry distributed tracing. Spans are exported once `Tracing__OtlpEndpoint` or, failing that, `OTEL_EXPORTER_OTLP_ENDPOINT` is set; set `false` to turn tracing off. |
+| `Tracing__SamplingRatio` | `0.1` | Fraction of root traces sampled, from `0.0` to `1.0`, when adaptive sampling is not configured; the shipped `appsettings.json` sets `0.1`. `0` turns sampling off and `1` samples everything; a value in between samples root traces and lets child spans follow their parent. |
+| `Observability__OpsFindings__ServingLatencyWarmUpMinutes` | `10` | Requests that finish within this many minutes of process start do not count toward serving latency (0 to 120). Health probes, event streams, WebSocket upgrades and streaming gRPC calls never count. |
+| `Observability__OpsFindings__ServingLatencyBreachWindowCount` | `3` | A serving-latency or error-rate finding opens only when the breach holds over this many consecutive windows of `Observability__OpsFindings__ServingLatencyLookbackMinutes` (default `5`, the rolling serving window each one-minute bucket records): every bucket in that span breaches, the buckets reach back at least one window less than that, and no window goes unsampled (1 to 60). Each bucket also needs `Observability__OpsFindings__ServingLatencyMinSampleCount` requests (default `20`). |
+| `Observability__OpsFindings__CacheHitRatioMinLookups` | `200` | The cache hit ratio is not judged, and never makes production health Degraded, until the cache has seen this many lookups (at least 1). |
+| `Alerts__Ops__ConsoleBaseUrl` | — (none) | The address people open the Console at, such as `https://maps.example.org/console/`. Operations notices (SMTP email and the email subscriptions of an AWS SNS topic) link to the finding or approval under it and name the install by its host. Outside Development and Test it must be an absolute `https` URL. When unset, notices name the Console page to open instead of printing a link. |
 
 ## CORS
 
@@ -268,14 +303,22 @@ The effective import limits are also served at `GET /api/v1/admin/import/limits`
 | `Cors__AllowedOrigins__N` | — (none) | Allowed origin, one index per origin. |
 | `Cors__AllowCredentials` | `false` | Allow credentialed cross-origin requests. |
 
+Each `Cors__AllowedOrigins__N` entry is either an exact origin or a subdomain wildcard. The local Development policy reads `Cors__DevelopmentOrigins__N` first and accepts only exact origins there. Every entry must be one of these forms:
+
+- **Exact origin**, such as `https://app.example.com` or `https://app.example.com:8443`: an absolute URL, matched case-insensitively against the browser's `Origin` header, so scheme, host and port must all agree.
+- **Subdomain wildcard**: `*.example.com`, `https://*.example.com` or `http://*.example.com`. It matches any host that ends in `.example.com` on any port, but not `example.com` itself; with a scheme it also requires that scheme.
+- **Only exact origins when `Cors__AllowCredentials=true`**: a wildcard entry then refuses startup.
+- **Refused entries**: a bare `*`, a wildcard with a port (`https://*.example.com:8443`), a wildcard with a path, a `*` anywhere other than the leading `*.`, and an exact origin with a path or trailing slash. The server refuses to start and names each entry; the same rules apply to `HONUA_ADMIN_UI_CORS_ORIGINS` and to origins changed at runtime.
+
 ## Feature flags
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `HONUA_SERVE_API_DOCS` (`ServeApiDocs`) | `true` in Development, else `false` | Serve the interactive API explorer at `/docs` ([details](../openapi-and-explorer.md)). |
 | `HONUA_SKIP_MIGRATIONS` | `false` | Skip database migrations on startup; the server verifies the migration journal against its binary instead. Apply the migrations out of band first with `HONUA_MIGRATE_ONLY=true`. |
-| `HONUA_MIGRATE_ONLY` | `false` | Apply database migrations, print one JSON summary line to standard output and exit, without serving. Runs the PostGIS preflight and every migration-safety setting below; starts no listener or background service and needs no licence, admin password or encryption key. Also accepted as `--HONUA_MIGRATE_ONLY=true`. Ignores `HONUA_SKIP_MIGRATIONS`; refused inside AWS Lambda. Exit codes and summary fields: [Run migrations out of band](../../guides/deploy/upgrade-and-rollback.md#run-migrations-out-of-band). |
+| `HONUA_MIGRATE_ONLY` | `false` | Apply database migrations, print one JSON summary line to standard output and exit without serving. Runs the PostGIS preflight and migration-safety checks. Outside Development and Test, the migrator requires the deployment's [managed wrapping keys](../../guides/deploy/configuration.md#managed-wrapping-keys) and verifies access before planning migrations. A licence and admin password are unnecessary. Also accepted as `--HONUA_MIGRATE_ONLY=true`. Ignores `HONUA_SKIP_MIGRATIONS` and refuses to run inside AWS Lambda. See [exit codes and summary fields](../../guides/deploy/upgrade-and-rollback.md#run-migrations-out-of-band). |
 | `Database__PreferSerialBoundedSpatialReads` | unset (automatic) | Serial planning for eligible source-backed point bbox reads with limits of 1–1,000, offsets up to 1,000 and default ordering. Set `false` to opt out; `true` explicitly enables the same bounded policy. Counts have an independent policy below. Aggregates, streaming, tiles, pages over 1,000 features, offsets beyond 1,000 and caller-owned transactions retain ordinary planning. See the [PostGIS profile](data-sources/postgis.md#bounded-source-backed-spatial-reads). |
+| `Database__ForceCustomPlanForPointViewports` | `false` | Force a transaction-local custom plan for eligible unfiltered first-page point bbox reads with a limit of 100. Requires bounded serial reads. See the [PostGIS profile](data-sources/postgis.md#bounded-source-backed-spatial-reads). |
 | `Database__DisableJitForSourceSpatialCounts` | `false` | Opt-in transaction-local JIT suppression for exact counts on source-backed point layers with simple intersects/envelope bboxes. Preserves predicates and parallel-worker settings; excludes ambient and borrowed transactions. See the [PostGIS count profile](data-sources/postgis.md#source-backed-spatial-counts). |
 | `Database__PreferSerialSourceSpatialCounts` | unset (automatic) | Serial planning for exact counts associated with eligible bounded source-backed point bbox reads. Standalone and unbounded counts retain database planning. Set `false` to opt out or `true` to include eligible standalone spatial counts. Independent of count JIT suppression and the read option; excludes distinct, non-default versions and caller-owned transactions. See the [PostGIS profile](data-sources/postgis.md#source-backed-spatial-counts). |
 | `Database__MigrationSafety__ContractApplyPolicy` | `Gate` | `Gate` requires explicit approval before pending reviewed contract-phase (schema-narrowing) migrations apply on an existing database. Journal-scoped: fresh installs always provision fully. See [Deploy with Docker Compose — Upgrade & Rollback](../../guides/deploy/docker-compose.md#upgrade--rollback). |
@@ -288,7 +331,30 @@ The effective import limits are also served at `GET /api/v1/admin/import/limits`
 
 Outbound clients using DNS-validated direct connections, including feature-change webhooks, URL imports, migration sources and external-service discovery, ignore system HTTP proxy settings. Permit direct egress to their configured destinations.
 
-Application-level rate limiting is opt-in (`RateLimiting__Enabled=true`, off by default) and supplements edge enforcement; enforce rate limits at your edge proxy, load balancer, or WAF. Its counters are per node: a limit of N admits up to N requests per window on each replica.
+### Rate limits and throttles
+
+Request-rate limiting belongs at your edge proxy, load balancer, or WAF. The server has two independently configured groups:
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `RateLimiting__General__Enabled` | `false` | General per-caller request limits. Off by default so ordinary map, query, tile and upload traffic is never refused by the server; opt in only to supplement edge limits. |
+| `RateLimiting__General__GlobalRequestsPerMinute` | `6000` | All requests from one caller (authenticated user or API key, otherwise source address). |
+| `RateLimiting__General__QueryRequestsPerMinute` | `3000` | Feature queries (`/items`, `query`, `find`, `identify`, WFS, WMS, WCS, OData). |
+| `RateLimiting__General__MetadataRequestsPerMinute` | `1200` | Service, layer and capabilities documents. |
+| `RateLimiting__General__UploadRequestsPerMinute` | `60` | Uploads, imports and attachment adds. |
+| `RateLimiting__Throttles__Enabled` | `true` | Authentication and abuse throttles. They stay on when general limiting is off. |
+| `RateLimiting__Throttles__PasswordSignInPerMinute` | `30` | Built-in administrator password sign-in (session and bearer), per source address. Failed passwords are also limited by `Authentication__FailedAttempts__*`. |
+| `RateLimiting__Throttles__SingleSignOnPerMinute` | `300` | Single sign-on start (authorize URL), code exchange and the browser sign-in callback, per source address. |
+| `RateLimiting__Throttles__BearerIssuancePerMinute` | `60` | Console operator bearer issuance, per signed-in user. |
+| `RateLimiting__Throttles__InvalidCredentialPerMinute` | `1000` | Requests carrying an invalid MCP bearer, portal token or job capability, per source address. |
+| `RateLimiting__Throttles__PortalTokenPerMinute` | `300` | ArcGIS portal `generateToken`, per source address. |
+| `RateLimiting__Throttles__AiChatPerMinute` | `30` | Studio AI chat, per user. |
+
+Why the general defaults are this high: a desktop GIS paging through a layer asks for one page after another as fast as the server answers, and a web map with ten layers sends a query or tile request per layer on every pan and zoom. Several people behind one office address share an anonymous budget. Limits sized for an API (around 100 queries a minute) refuse that traffic; the defaults above leave room for it while still bounding a single runaway client.
+
+The sign-in throttles are sized for an office behind one address: password sign-in carries no account name (it is the one built-in administrator), so the limit is per address, counted together for every session or identity at that address, and set well above what colleagues signing in at the start of the day need, while the failed-credential lockout bounds password guessing. Source addresses come from forwarded headers only when `ForwardedHeaders__Enabled=true` and the proxy is listed in `ForwardedHeaders__KnownProxies__*` or `ForwardedHeaders__KnownNetworks__*`; otherwise the connection address is used.
+
+A refused request gets `429` with `Retry-After` and an error body that names the limit and the setting that controls it. MCP answers with HTTP 200 and a JSON-RPC error carrying the same text, `retryable` and `retryAfterSeconds`; gRPC answers with status 8 (`RESOURCE_EXHAUSTED`), the text in `grpc-message`, and the retry delay in response metadata. Counters are per node: a limit of N admits up to N requests per window on each replica. The removed keys `RateLimiting__Enabled`, `RateLimiting__GlobalRequestsPerMinute`, `RateLimiting__QueryRequestsPerMinute`, `RateLimiting__MetadataRequestsPerMinute`, `RateLimiting__UploadRequestsPerMinute` and `RateLimiting__StatusCode` are ignored: their values are not applied, and the server logs one startup configuration warning per key naming its replacement (`RateLimiting__General__*` or `RateLimiting__Throttles__*`; refusals always use `429`). Invalid values in the two new groups still stop startup.
 
 ## Admission and pooling
 
@@ -318,6 +384,8 @@ Database connection pool and query admission:
 | `Limits__Connections__Multiplexing` | `false` | Npgsql multiplexing (`false`, `true`, or `auto`). Incompatible with AWS RDS Proxy and transaction-mode poolers — see [PostGIS connection poolers and proxies](data-sources/postgis.md#connection-poolers-and-proxies-rds-proxy-pgbouncer). |
 | `Database__SessionSettings__Mode` | `connection` | `connection` sets the PostgreSQL session timeouts and default `search_path` on every connection; `role-defaults` issues no session `SET` (lets RDS Proxy multiplex) and relies on `ALTER ROLE` defaults, verified with a startup warning — see [PostGIS role defaults](data-sources/postgis.md#role-defaults-instead-of-per-connection-set). |
 
+The three PostgreSQL session timeouts are written as `hh:mm:ss` and must be between `00:00:01` and `01:00:00`; any other value, including `0`, a bare number (read as days) or `30s`, refuses startup.
+
 Session settings (`StatementTimeout`, `LockTimeout`, `IdleInTransactionTimeout`, default `search_path`) are applied with `SET` statements after each physical connection opens, so Honua works behind AWS RDS Proxy and PgBouncer (session mode); see the [PostGIS pooler notes](data-sources/postgis.md#connection-poolers-and-proxies-rds-proxy-pgbouncer).
 
 Geoprocessing job admission and executor guardrails:
@@ -334,7 +402,7 @@ Geoprocessing job admission and executor guardrails:
 | `Geoprocessing__Executors__MaxArtifactBytes` | `52428800` (50 MiB) | Max single artifact payload a built-in executor publishes. |
 | `Geoprocessing__Executors__OutputRootDirectory` | OS temp dir | Root for file-sink outputs; traversal outside is rejected. |
 | `Geoprocessing__Executors__ResultRetention` | `7.00:00:00` | How long a finished job's results stay available, measured from completion. Also the TTL of the durable result package. After it elapses, results requests return not-found while the job status record may still be readable. |
-| `Geoprocessing__OutputStaging__Enabled` | `false` | Stage outputs above the inline ceiling as referenced objects instead of failing or inlining them. |
+| `Geoprocessing__OutputStaging__Enabled` | `false` | Stage outputs above 1 MiB as referenced objects. Without staging, managed feature outputs stay inline up to `MaxInlineArtifactBytes` and larger ones fail. |
 | `Geoprocessing__OutputStaging__Provider` | `local` | `local` (shared persistent volume, see [output persistence](../../guides/gp-output-store-attestation.md)) or `object-storage` (the `FileStorage` bucket; required when instances do not share a disk). |
 | `Geoprocessing__OutputStaging__KeyPrefix` | `gp/outputs` | Key prefix of staged outputs. With `object-storage` it must start with the file storage key prefix when one is set. |
 | `Geoprocessing__OutputStaging__StoreReference` | `gp-outputs` | Opaque store identity recorded on output descriptors; identical on every instance. |

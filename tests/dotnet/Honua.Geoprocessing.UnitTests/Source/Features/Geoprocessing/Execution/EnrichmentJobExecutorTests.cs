@@ -35,6 +35,9 @@ public sealed class EnrichmentJobExecutorTests
     private const int DatasetLayerId = 8;
     private const int SourceLayerId = 7;
 
+    // WGS 84 semi-major axis times pi/180: the geodesic length of one degree along the equator.
+    private const double MetersPerDegreeAtEquator = 6378137.0 * Math.PI / 180.0;
+
     [UnitTest]
     public async Task Enrich_LayerSource_CarriesFieldsAndAggregates_WithProvenanceMembers()
     {
@@ -109,6 +112,38 @@ public sealed class EnrichmentJobExecutorTests
     }
 
     [UnitTest]
+    public async Task Enrich_InlineWebMercatorSource_JoinsInGroundCoordinatesAndKeepsItsCrs()
+    {
+        var services = DefaultServices(
+            dataset: Dataset(),
+            datasetFeatures:
+            [
+                BoxFeature(-122.01, 44.99, -121.99, 45.01, ("region", "A")),
+            ]);
+
+        var inline = InlineFeatureCollection(
+            WebMercatorPointNtsFeature(-122, 45, ("name", "inside")),
+            WebMercatorPointNtsFeature(-121, 45, ("name", "outside")));
+
+        var (status, uri) = await RunAsync(
+            services,
+            ("datasetId", DatasetId),
+            ("input", inline),
+            ("method", "point-in-polygon"),
+            ("outputFields", "region"));
+
+        status.Should().Be(ExecutionJobStatus.Succeeded);
+        var features = ReadFeatures(uri!);
+        var inside = features.Single(f => Equals(f.Attributes.GetOptionalValue("name"), "inside"));
+        Convert.ToInt64(inside.Attributes.GetOptionalValue(SpatialJoinSupport.JoinCountAttribute), CultureInfo.InvariantCulture)
+            .Should().Be(1, "the staged point lies inside the dataset polygon once both are in the same CRS");
+        var outside = features.Single(f => Equals(f.Attributes.GetOptionalValue("name"), "outside"));
+        Convert.ToInt64(outside.Attributes.GetOptionalValue(SpatialJoinSupport.JoinCountAttribute), CultureInfo.InvariantCulture)
+            .Should().Be(0);
+        inside.Geometry.Coordinate.X.Should().BeApproximately(WebMercatorX(-122), 1e-3, "the output keeps the staged collection's CRS");
+    }
+
+    [UnitTest]
     public async Task Enrich_NearestNeighborMethod_AnnotatesClosestDatasetFeature()
     {
         var services = DefaultServices(
@@ -136,9 +171,81 @@ public sealed class EnrichmentJobExecutorTests
         features.Should().ContainSingle();
         features[0].Attributes.GetOptionalValue("name").Should().Be("near");
         Convert.ToDouble(features[0].Attributes.GetOptionalValue(EnrichmentJobExecutor.NearDistanceAttribute), CultureInfo.InvariantCulture)
-            .Should().BeApproximately(3.0, 1e-9);
+            .Should().BeApproximately(3.0 * MetersPerDegreeAtEquator, 0.01, "NEAR_DIST is in metres on the ellipsoid");
         Convert.ToInt64(features[0].Attributes.GetOptionalValue(SpatialJoinSupport.JoinCountAttribute), CultureInfo.InvariantCulture)
             .Should().Be(1);
+    }
+
+    [UnitTest]
+    public async Task Enrich_NearestNeighborAtHighLatitude_PicksTheClosestFeatureOnTheGround()
+    {
+        var services = DefaultServices(
+            dataset: Dataset(),
+            datasetFeatures:
+            [
+                PointFeature(0, 80.5, ("name", "half a degree north")),
+                PointFeature(1, 80, ("name", "one degree east")),
+            ],
+            sourceFeatures: [PointFeature(0, 80, ("id", 1))]);
+
+        var (status, uri) = await RunAsync(
+            services,
+            ("datasetId", DatasetId),
+            ("layerId", SourceLayerId.ToString(CultureInfo.InvariantCulture)),
+            ("method", "nearest-neighbor"),
+            ("outputFields", "name"));
+
+        status.Should().Be(ExecutionJobStatus.Succeeded);
+        var feature = ReadFeatures(uri!).Should().ContainSingle().Subject;
+        feature.Attributes.GetOptionalValue("name").Should().Be("one degree east", "a degree of longitude at 80°N is about 19 km and half a degree of latitude about 56 km");
+        Convert.ToDouble(feature.Attributes.GetOptionalValue(EnrichmentJobExecutor.NearDistanceAttribute), CultureInfo.InvariantCulture)
+            .Should().BeInRange(19_000, 20_000);
+    }
+
+    [UnitTest]
+    public async Task Enrich_NearestNeighborJustBeyondTheDegreeDistance_PicksTheClosestFeatureOnTheGround()
+    {
+        var services = DefaultServices(
+            dataset: Dataset(),
+            datasetFeatures:
+            [
+                PointFeature(1, 0, ("name", "one degree east")),
+                PointFeature(0, 1.004, ("name", "just over a degree north")),
+            ],
+            sourceFeatures: [PointFeature(0, 0, ("id", 1))]);
+
+        var (status, uri) = await RunAsync(
+            services,
+            ("datasetId", DatasetId),
+            ("layerId", SourceLayerId.ToString(CultureInfo.InvariantCulture)),
+            ("method", "nearest-neighbor"),
+            ("outputFields", "name"));
+
+        status.Should().Be(ExecutionJobStatus.Succeeded);
+        ReadFeatures(uri!).Should().ContainSingle().Which.Attributes.GetOptionalValue("name")
+            .Should().Be("just over a degree north", "1.004 degrees of latitude is about 111 017 m and one degree of longitude at the equator about 111 319 m");
+    }
+
+    [UnitTheory]
+    [InlineData("600", 1L)]
+    [InlineData("400", 0L)]
+    public async Task Enrich_WithinDistance_ThresholdIsInMetres(string distanceMeters, long expectedJoinCount)
+    {
+        var services = DefaultServices(
+            dataset: Dataset(),
+            datasetFeatures: [PointFeature(500.0 / MetersPerDegreeAtEquator, 0, ("name", "500 m east"))],
+            sourceFeatures: [PointFeature(0, 0, ("id", 1))]);
+
+        var (status, uri) = await RunAsync(
+            services,
+            ("datasetId", DatasetId),
+            ("layerId", SourceLayerId.ToString(CultureInfo.InvariantCulture)),
+            ("method", "within-distance"),
+            ("distance", distanceMeters));
+
+        status.Should().Be(ExecutionJobStatus.Succeeded);
+        Convert.ToInt64(ReadFeatures(uri!).Single().Attributes.GetOptionalValue(SpatialJoinSupport.JoinCountAttribute), CultureInfo.InvariantCulture)
+            .Should().Be(expectedJoinCount);
     }
 
     [UnitTest]
@@ -782,6 +889,17 @@ public sealed class EnrichmentJobExecutorTests
         }
 
         return new Feature(factory.CreatePoint(new NetTopologySuite.Geometries.Coordinate(x, y)), attrs);
+    }
+
+    private static double WebMercatorX(double longitude) => 6_378_137d * longitude * Math.PI / 180d;
+
+    private static double WebMercatorY(double latitude) => 6_378_137d * Math.Log(Math.Tan((Math.PI / 4d) + (latitude * Math.PI / 360d)));
+
+    private static Feature WebMercatorPointNtsFeature(double longitude, double latitude, params (string Name, object Value)[] attributes)
+    {
+        var factory = NetTopologySuite.NtsGeometryServices.Instance.CreateGeometryFactory(srid: 3857);
+        var point = factory.CreatePoint(new NetTopologySuite.Geometries.Coordinate(WebMercatorX(longitude), WebMercatorY(latitude)));
+        return new Feature(point, PointNtsFeature(longitude, latitude, attributes).Attributes);
     }
 
     private static DagSourceFeature PointFeature(double x, double y, params (string Name, object Value)[] attributes)

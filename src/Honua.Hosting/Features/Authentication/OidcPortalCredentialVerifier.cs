@@ -182,7 +182,7 @@ internal sealed class OidcPortalCredentialVerifier : IPortalCredentialVerifier
                 string.Equals(tenantMappingMarker.Value, tenantClaim.Type, StringComparison.Ordinal));
 
         // Bind the issued portal token to the bridged token's own expiry so it can never
-        // outlive the credential it was minted from (SEC-9). The issuer/subject pair records
+        // outlive the credential it was minted from. The issuer/subject pair records
         // which identity it came from; no token material is kept.
         var bridged = result.SecurityToken as JsonWebToken;
         var bridgedExpiry = bridged?.ValidTo is { } validTo && validTo != DateTime.MinValue

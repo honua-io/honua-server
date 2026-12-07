@@ -54,10 +54,13 @@ internal static class CoreMigrationTestFixture
             "src", "Honua.Server", "Migrations", "055_SetRasterDataExternalStorage.sql");
 
     // 156 adds the generation trigger to metadata_v2_current, so the metadata tables come first.
+    public static Task ApplyConfigurationGenerationAsync(PostgresFixture fixture, string schema) =>
+        ApplyAsync(fixture, schema, "src", "Honua.Server", "Migrations", "156_CreateConfigurationDocuments.sql");
+
     public static async Task ApplyObjectStorageConnectionsAsync(PostgresFixture fixture, string schema)
     {
         await ApplyPreVocabularyMetadataV2Async(fixture, schema);
-        await ApplyAsync(fixture, schema, "src", "Honua.Server", "Migrations", "156_CreateConfigurationDocuments.sql");
+        await ApplyConfigurationGenerationAsync(fixture, schema);
         await ApplyAsync(fixture, schema, "src", "Honua.Server", "Migrations", "222_CreateObjectStorageConnections.sql");
     }
 

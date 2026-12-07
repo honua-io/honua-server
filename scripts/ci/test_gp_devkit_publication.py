@@ -199,7 +199,7 @@ class GpDevkitPublicationTests(unittest.TestCase):
         self.assertIn("do not establish published availability", guide)
         self.assertIn("honua-release#615", guide)
 
-        inventory = (ROOT / "docs/internal/ci/workflow-inventory.md").read_text(encoding="utf-8")
+        inventory = (ROOT / "scripts/ci/workflow-inventory.template.md").read_text(encoding="utf-8")
         self.assertIn("`gp-devkit-publish.yml`", inventory)
 
 

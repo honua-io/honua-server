@@ -120,7 +120,9 @@ internal sealed class AuthenticationAttempt : IDisposable
 
 internal static class TooManyAttemptsResponse
 {
-    private const string Detail = "Too many failed authentication attempts. Try again later.";
+    private const string Detail = "Too many failed authentication attempts. Try again later. " +
+        $"Operators change this lockout with {AuthenticationFailureLimiterOptions.SectionName} " +
+        "(Threshold, Window, BlockDuration, ExemptNetworks).";
 
     internal static IResult Create(HttpContext context, TimeSpan retryAfter)
         => StandardErrorHelpers.CreateTooManyRequests(context, Detail, Math.Max(1, (int)Math.Ceiling(retryAfter.TotalSeconds)));

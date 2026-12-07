@@ -16,6 +16,44 @@ namespace Honua.Db.Postgres.Tests.Features.Import;
 [global::Xunit.Trait("Tier", "Fast")]
 public sealed class GeoservicesLayerPublicationServiceTests
 {
+    [Fact]
+    public async Task TryPublishImportedLayerAsync_PrefersSourceLayerIdAsServiceLayerIndex()
+    {
+        LayerPublishRequest? captured = null;
+        var publishing = new Mock<ILayerPublishingService>(MockBehavior.Strict);
+        publishing.Setup(service => service.PublishLayerAsync("Host=unused", It.IsAny<LayerPublishRequest>(), CancellationToken.None))
+            .Callback<string, LayerPublishRequest, CancellationToken>((_, req, _) => captured = req)
+            .ReturnsAsync(new PublishedLayerSummary
+            {
+                StorageLayerId = 42,
+                ServiceLayerIndex = 3,
+                LayerName = "Parcels",
+                Schema = "honua_data",
+                Table = "parcels",
+                GeometryType = "Polygon",
+                Srid = 4326,
+                ServiceName = "planning",
+                Enabled = true,
+            });
+        var publication = new GeoservicesLayerPublicationService(NullLogger<GeoservicesLayerPublicationService>.Instance, publishing.Object);
+        var warnings = new List<string>();
+
+        var result = await publication.TryPublishImportedLayerAsync(new()
+        {
+            ServiceUrl = "https://example.com/rest/services/Planning/FeatureServer",
+            LayerId = 3,
+            TableName = "parcels",
+            ServiceName = "planning",
+        }, "honua_data", new() { Id = 3, Name = "Parcels", Fields = [] }, warnings, null, "job", DateTimeOffset.UtcNow,
+            1, "Host=unused", CancellationToken.None);
+
+        result.Should().NotBeNull();
+        captured.Should().NotBeNull();
+        captured!.PreferredServiceLayerIndex.Should().Be(3);
+        captured.ServiceLayerIndex.Should().BeNull("a taken source layer id must not fail the import");
+        warnings.Should().BeEmpty();
+    }
+
     [Theory]
     [InlineData(false, LayerPublishingErrorKind.Conflict)]
     [InlineData(false, LayerPublishingErrorKind.Validation)]
@@ -403,6 +441,49 @@ public sealed class GeoservicesLayerPublicationServiceTests
         GeometryType = "esriGeometryPolygon",
         Fields = []
     };
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TryPublishImportedLayerAsync_Republish_PurgesEveryCommittedLayer(bool laterLayerFails)
+    {
+        var committed = new MaterializedFeatureRefreshResult { StorageLayerId = 27, LayerName = "Parcels", Schema = "honua_data", Table = "parcels" };
+        var publishing = new Mock<ILayerPublishingService>();
+        publishing.Setup(service => service.PublishLayerAsync("Host=unused", It.IsAny<LayerPublishRequest>(), CancellationToken.None))
+            .ThrowsAsync(new LayerPublishingException(LayerPublishingErrorKind.Conflict, "Already published.", 27));
+        publishing.Setup(service => service.RewritePublishedLayerFieldsAsync("Host=unused", 27, It.IsAny<LayerPublishRequest>(), CancellationToken.None))
+            .ReturnsAsync(PublishedParcels());
+        var refresh = publishing.Setup(service => service.RefreshMaterializedFeaturesForSourceTableAsync(
+            "Host=unused", "honua_data", "parcels", CancellationToken.None));
+        if (laterLayerFails)
+            refresh.ThrowsAsync(SnapshotRefreshIncompleteException.ForFailures([committed], [new TimeoutException("budget")]));
+        else
+            refresh.ReturnsAsync([committed]);
+        var caches = new Mock<Honua.Core.Features.Caching.Abstractions.IEditedLayerCacheInvalidator>();
+        var sut = new GeoservicesLayerPublicationService(
+            NullLogger<GeoservicesLayerPublicationService>.Instance, publishing.Object, cacheInvalidator: caches.Object);
+        var warnings = new List<string>();
+
+        var result = await sut.TryPublishImportedLayerAsync(new()
+        {
+            ServiceUrl = "https://example.com/rest/services/Planning/FeatureServer",
+            LayerId = 0,
+            TableName = "parcels",
+            ServiceName = "planning",
+        }, "honua_data", new() { Id = 0, Name = "Parcels", Fields = [] }, warnings, null, "job", DateTimeOffset.UtcNow,
+            1, "Host=unused", CancellationToken.None, replacingExistingTarget: true);
+
+        caches.Verify(cache => cache.InvalidateEditedStorageLayerAsync(27, CancellationToken.None), Times.Once);
+        if (laterLayerFails)
+        {
+            result.Should().BeNull();
+            warnings.Should().ContainSingle().Which.Should().Be("AutoPublish was requested, but publishing did not complete.");
+        }
+        else
+        {
+            result.Should().NotBeNull();
+        }
+    }
 
     private static PublishedLayerSummary PublishedParcels() => new()
     {

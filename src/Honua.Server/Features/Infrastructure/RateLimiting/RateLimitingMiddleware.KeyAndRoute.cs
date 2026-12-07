@@ -137,25 +137,40 @@ internal sealed partial class RateLimitingMiddleware
         return charsWritten;
     }
 
-    private static ResolvedRateLimit? ResolveExplicitEndpointLimit(HttpContext context)
+    private const string RequestThrottleScope = "request-throttle";
+    private static readonly TimeSpan OneMinute = TimeSpan.FromMinutes(1);
+
+    private EndpointRateLimit? ResolveThrottle(HttpContext context)
     {
-        var endpoint = context.GetEndpoint();
-        var endpointRateLimit = endpoint?.Metadata.GetMetadata<RateLimitAttribute>();
-        if (endpointRateLimit is null)
+        if (!_throttles.Enabled)
         {
             return null;
         }
 
-        return new ResolvedRateLimit(
-            endpointRateLimit.RequestsPerMinute,
-            TimeSpan.FromMinutes(1),
-            GetEndpointScope(endpoint, context));
+        if (_requestThrottle is { } requestThrottle)
+        {
+            return NamedThrottle(requestThrottle, RequestThrottleScope, context);
+        }
+
+        var endpoint = context.GetEndpoint();
+        if (endpoint?.Metadata.GetMetadata<RateLimitAttribute>() is not { } attribute)
+        {
+            return null;
+        }
+
+        var scope = GetEndpointScope(endpoint, context);
+        return attribute.Throttle is { } throttle
+            ? NamedThrottle(throttle, scope, context)
+            : new EndpointRateLimit(new ResolvedRateLimit(attribute.RequestsPerMinute, OneMinute, scope), RateLimitLabel.FixedEndpoint);
     }
 
-    private ResolvedRateLimit? ResolveEndpointOrCategoryLimit(HttpContext context)
-        => ResolveExplicitEndpointLimit(context) ?? ResolveRouteCategoryLimit(context);
+    private EndpointRateLimit NamedThrottle(EndpointThrottle throttle, string scope, HttpContext context)
+        => new(
+            new ResolvedRateLimit(_throttles.LimitFor(throttle), OneMinute, scope),
+            RateLimitLabel.For(throttle),
+            RateLimitThrottleOptions.IsKeyedBySourceAddress(throttle) ? DetermineAddressKey(context) : null);
 
-    private ResolvedRateLimit? ResolveRouteCategoryLimit(HttpContext context)
+    private EndpointRateLimit? ResolveRouteCategoryLimit(HttpContext context)
     {
         var path = context.Request.Path.Value;
         if (string.IsNullOrEmpty(path))
@@ -165,12 +180,15 @@ internal sealed partial class RateLimitingMiddleware
 
         return ClassifyRouteCategory(context, path.AsSpan()) switch
         {
-            RouteLimitCategory.Upload => new ResolvedRateLimit(_options.UploadRequestsPerMinute, TimeSpan.FromMinutes(1), "category:upload"),
-            RouteLimitCategory.Metadata => new ResolvedRateLimit(_options.MetadataRequestsPerMinute, TimeSpan.FromMinutes(1), "category:metadata"),
-            RouteLimitCategory.Query => new ResolvedRateLimit(_options.QueryRequestsPerMinute, TimeSpan.FromMinutes(1), "category:query"),
+            RouteLimitCategory.Upload => CategoryLimit(_options.UploadRequestsPerMinute, RateLimitLabel.Upload),
+            RouteLimitCategory.Metadata => CategoryLimit(_options.MetadataRequestsPerMinute, RateLimitLabel.Metadata),
+            RouteLimitCategory.Query => CategoryLimit(_options.QueryRequestsPerMinute, RateLimitLabel.Query),
             _ => null
         };
     }
+
+    private static EndpointRateLimit CategoryLimit(int requestsPerMinute, RateLimitLabel label)
+        => new(new ResolvedRateLimit(requestsPerMinute, OneMinute, $"category:{label.Policy}"), label);
 
     private static RouteLimitCategory ClassifyRouteCategory(HttpContext context, ReadOnlySpan<char> path)
     {

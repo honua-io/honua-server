@@ -1,7 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Text.Json;
 using Honua.Core.Features.FileImport.Abstractions;
 using Honua.Core.Features.FileImport.Domain;
 using Honua.Core.Features.Import.Domain;
@@ -11,6 +10,8 @@ using Honua.Core.Features.ObjectStorage;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Models;
+using Honua.Infrastructure.Security;
+using Microsoft.Extensions.Options;
 
 namespace Honua.Import.FileImport;
 
@@ -33,16 +34,14 @@ internal static partial class ImportEndpoints
             return;
         }
 
-        var request = await JsonSerializer.DeserializeAsync(
-            context.Request.Body,
-            ImportJsonContext.Default.ImportObjectStoreImportRequest,
-            cancellationToken);
-
-        if (request == null)
+        var body = await ImportRequestFields.ReadJsonAsync(context, ImportJsonContext.Default.ImportObjectStoreImportRequest, cancellationToken);
+        if (body.Error is not null)
         {
-            await AdminResponseWriter.WriteErrorAsync(context, "Request body is required", StatusCodes.Status400BadRequest);
+            await AdminResponseWriter.WriteErrorAsync(context, body.Error, StatusCodes.Status400BadRequest);
             return;
         }
+
+        var request = body.Value!;
 
         if (request.SourceUri is not null || request.AssumeRoleArn is not null)
         {
@@ -110,7 +109,7 @@ internal static partial class ImportEndpoints
                 DatumTransformationName = request.DatumTransformationName,
                 CoordinateEpoch = request.CoordinateEpoch,
                 TargetSrid = request.TargetSrid,
-                OverwriteExisting = request.OverwriteExisting,
+                LoadMode = request.LoadMode.ToLoadMode(),
                 OperationInstanceId = ReadLineageHeader(context, "X-Honua-Operation-Instance-Id"),
                 CorrelationId = context.TraceIdentifier,
                 AuditId = ReadLineageHeader(context, "X-Honua-Audit-Id"),
@@ -121,7 +120,8 @@ internal static partial class ImportEndpoints
                 Limits = importService.Limits,
                 Reader = context.RequestServices.GetService<IImportObjectStoreReader>(),
                 CanAcceptBackground = CanAcceptBackgroundImports(context.RequestServices),
-                FormatSupported = fileName => importService.DetectFormat(fileName) is not null,
+                DetectFormat = importService.DetectFormat,
+                MaxScanBytes = context.RequestServices.GetService<IOptions<FileUploadSecurityOptions>>()?.Value.MaxSecurityScanSizeBytes,
             },
             cancellationToken).ConfigureAwait(false);
 
@@ -135,10 +135,10 @@ internal static partial class ImportEndpoints
             return;
         }
 
-        var importRequest = admission.Request! with
+        var importRequest = ImportRequester.Attach(context, admission.Request! with
         {
-            TenantId = context.RequestServices.GetService<ITenantContext>()?.TenantId
-        };
+            TenantId = context.RequestServices.GetService<ITenantContext>()?.TenantId,
+        });
         try
         {
             if (admission.Background)
@@ -182,20 +182,21 @@ internal static partial class ImportEndpoints
                 var snapshotTable = string.IsNullOrWhiteSpace(importResult.PhysicalTableName)
                     ? ResolvePhysicalImportedTableName(importRequest.TableName)
                     : importResult.PhysicalTableName;
-                await TryRefreshPublishedSnapshotAsync(context, snapshotSchema, snapshotTable, cancellationToken)
-                    .ConfigureAwait(false);
+                if (!await RefreshPublishedSnapshotAsync(context, snapshotSchema, snapshotTable, cancellationToken)
+                        .ConfigureAwait(false))
+                {
+                    importResult = ImportFailureCodes.WithPublishedLayerNotRefreshed(importResult);
+                }
             }
 
             await ImportObjectStoreAudit.TryRecordAsync(
                 context,
                 admission.ToAudit(importResult.Success ? ImportObjectStoreAudit.Succeeded : ImportObjectStoreAudit.Failed),
                 cancellationToken).ConfigureAwait(false);
-            await Results.Json(
-                importResult,
-                ImportJsonContext.Default.ImportResult,
-                statusCode: !importResult.Success && importResult.ErrorCode == ImportTableOwnershipException.Code
-                    ? StatusCodes.Status409Conflict
-                    : StatusCodes.Status200OK).ExecuteAsync(context);
+            var syncResult = importResult.Success
+                ? Results.Json(importResult, ImportJsonContext.Default.ImportResult)
+                : ImportFailureProblem.Create(context, importResult);
+            await syncResult.ExecuteAsync(context).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -245,11 +246,6 @@ internal static partial class ImportEndpoints
         }
         finally
         {
-            if (admission.DisposeStream && importRequest.FileStream is not null)
-            {
-                await importRequest.FileStream.DisposeAsync().ConfigureAwait(false);
-            }
-
             if (admission.DeleteLocalFile)
             {
                 MultipartParsingHelpers.TryDeleteFile(importRequest.LocalFilePath);
@@ -333,5 +329,5 @@ internal sealed record ImportObjectStoreImportRequest
 
     public int? TargetSrid { get; init; }
 
-    public bool OverwriteExisting { get; init; }
+    public ImportUploadLoadMode LoadMode { get; init; } = ImportUploadLoadMode.CreateOnly;
 }

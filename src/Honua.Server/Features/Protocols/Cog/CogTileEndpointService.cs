@@ -2,7 +2,6 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Globalization;
-using System.Text.Json.Serialization;
 using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.Licensing.Abstractions;
@@ -44,6 +43,8 @@ internal sealed record CogTileEndpointDependencies
 
     public required ILayerAccessAuthorizer LayerAccessAuthorizer { get; init; }
 
+    public required CogUnsupportedProblemWriter ProblemWriter { get; init; }
+
     public ILicenseEntitlementService? LicenseEntitlementService { get; init; }
 }
 
@@ -53,6 +54,7 @@ internal sealed class CogTileEndpointService
     private readonly CogTileResolver _resolver;
     private readonly IMetadataV2GraphProvider _graphProvider;
     private readonly ILayerAccessAuthorizer _layerAccessAuthorizer;
+    private readonly CogUnsupportedProblemWriter _problemWriter;
     private readonly ILicenseEntitlementService? _licenseEntitlementService;
 
     public CogTileEndpointService(CogTileEndpointDependencies dependencies)
@@ -62,27 +64,28 @@ internal sealed class CogTileEndpointService
         _resolver = dependencies.Resolver;
         _graphProvider = dependencies.GraphProvider;
         _layerAccessAuthorizer = dependencies.LayerAccessAuthorizer;
+        _problemWriter = dependencies.ProblemWriter;
         _licenseEntitlementService = dependencies.LicenseEntitlementService;
     }
 
     public async Task<IResult> HandleTileAsync(CogTileRouteInput route, CancellationToken cancellationToken)
     {
-        var (outputFormat, routeError) = ValidateTileRoute(route);
+        var (outputFormat, routeError) = await ValidateTileRouteAsync(route).ConfigureAwait(false);
         if (routeError is not null)
         {
             return routeError;
         }
 
         var registration = await _store.GetAsync(route.Id, cancellationToken).ConfigureAwait(false);
-        if (registration is null)
+        var publication = registration is null
+            ? null
+            : await ResolvePublicationAsync(registration.LayerId, cancellationToken).ConfigureAwait(false);
+        if (registration is null || publication is not { } target)
         {
             return StandardErrorHelpers.CreateNotFound(route.Context, "Cloud raster not found.");
         }
 
-        var denied = await LayerIndexPublicationAuthorizer.AuthorizeQueryAsync(
-                route.Context,
-                new LayerIndexAuthContext(_graphProvider, _layerAccessAuthorizer, registration.LayerId),
-                cancellationToken)
+        var denied = await LayerIndexPublicationAuthorizer.AuthorizeEachQueryAsync(route.Context, target, cancellationToken)
             .ConfigureAwait(false);
         if (denied is not null)
         {
@@ -98,6 +101,16 @@ internal sealed class CogTileEndpointService
 
         return await ResolveAdmittedTileAsync(route, (registration, outputFormat), cancellationToken)
             .ConfigureAwait(false);
+    }
+
+    // The publication is resolved and authorized from one snapshot, so a publication added in
+    // between cannot widen access.
+    private async Task<PublicationAuthTarget?> ResolvePublicationAsync(int storageLayerId, CancellationToken cancellationToken)
+    {
+        var snapshot = await _graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
+        return CogPublicationBinding.Resolve(snapshot, storageLayerId) is { } publication
+            ? new PublicationAuthTarget(snapshot, _layerAccessAuthorizer, [publication])
+            : null;
     }
 
     private async Task<IResult> ResolveAdmittedTileAsync(
@@ -119,10 +132,10 @@ internal sealed class CogTileEndpointService
                 cancellationToken)
             .ConfigureAwait(false);
 
-        return MapOutcomeToHttpResult(route.Context, outcome);
+        return await MapOutcomeToHttpResultAsync(route.Context, outcome).ConfigureAwait(false);
     }
 
-    private static (CogTileOutputFormat Format, IResult? Error) ValidateTileRoute(CogTileRouteInput route)
+    private async Task<(CogTileOutputFormat Format, IResult? Error)> ValidateTileRouteAsync(CogTileRouteInput route)
     {
         if (ParsePublicFormat(route.Format) is not { } outputFormat)
         {
@@ -134,7 +147,9 @@ internal sealed class CogTileEndpointService
         var tmsSupport = CogSupportMatrix.EvaluateTileMatrixSet(route.TileMatrixSetId);
         if (!tmsSupport.IsSupported)
         {
-            return (default, CreateUnsupportedCapabilityResult(route.Context, tmsSupport));
+            return (default, await _problemWriter
+                .CreateAsync(route.Context, tmsSupport, StatusCodes.Status501NotImplemented)
+                .ConfigureAwait(false));
         }
 
         if (!TryValidateCoordinates(route.Z, route.Y, route.X))
@@ -160,7 +175,7 @@ internal sealed class CogTileEndpointService
         };
     }
 
-    private static IResult MapOutcomeToHttpResult(HttpContext context, CogStandaloneTileOutcome outcome)
+    private async Task<IResult> MapOutcomeToHttpResultAsync(HttpContext context, CogStandaloneTileOutcome outcome)
     {
         if (outcome.AdmissionDenial is { } denial)
         {
@@ -169,7 +184,9 @@ internal sealed class CogTileEndpointService
 
         if (outcome.SupportFailure is { } supportFailure)
         {
-            return CreateUnsupportedCapabilityResult(context, supportFailure);
+            return await _problemWriter
+                .CreateAsync(context, supportFailure, StatusCodes.Status501NotImplemented)
+                .ConfigureAwait(false);
         }
 
         if (outcome.Tile is not { } tile)
@@ -187,34 +204,6 @@ internal sealed class CogTileEndpointService
 
     private bool IsCloudCogEntitled()
         => _licenseEntitlementService?.CheckEntitlement("raster.cloud-cog-serving").IsActive ?? true;
-
-    private static IResult CreateUnsupportedCapabilityResult(HttpContext context, CogSupportEvaluation evaluation)
-    {
-        var payload = new CogUnsupportedCapabilityProblem
-        {
-            Type = "https://honua.io/problems/cog-unsupported-capability",
-            Title = "Not Implemented",
-            Status = StatusCodes.Status501NotImplemented,
-            Detail = evaluation.Reason,
-            Instance = context.Request.Path.Value,
-            Code = evaluation.Code,
-            Disposition = evaluation.Disposition.ToString(),
-            Promotion = evaluation.PromotionProcessId is { } processId
-                ? new CogPromotionHint
-                {
-                    ProcessId = processId,
-                    SubmitUrl = RasterPromotionSpec.BuildExecutionUrl(processId),
-                    Guidance = "Promote this raster to an asynchronous GDAL geoprocessing job to warp, transcode, or tile it into WebMercatorQuad."
-                }
-                : null
-        };
-
-        return Results.Json(
-            payload,
-            CogTileProblemJsonContext.Default.CogUnsupportedCapabilityProblem,
-            contentType: RasterAdmissionHttpResults.ProblemMediaType,
-            statusCode: StatusCodes.Status501NotImplemented);
-    }
 
     private static CogTileOutputFormat? ParsePublicFormat(string format)
     {
@@ -254,41 +243,4 @@ internal sealed class CogTileEndpointService
         var trimmed = rawEtag.Trim().Trim('"');
         return string.Create(CultureInfo.InvariantCulture, $"W/\"{trimmed}\"");
     }
-}
-
-internal sealed class CogUnsupportedCapabilityProblem
-{
-    public required string Type { get; init; }
-
-    public required string Title { get; init; }
-
-    public required int Status { get; init; }
-
-    public required string Detail { get; init; }
-
-    public string? Instance { get; init; }
-
-    public required string Code { get; init; }
-
-    public required string Disposition { get; init; }
-
-    public CogPromotionHint? Promotion { get; init; }
-}
-
-internal sealed class CogPromotionHint
-{
-    public required string ProcessId { get; init; }
-
-    public required string SubmitUrl { get; init; }
-
-    public required string Guidance { get; init; }
-}
-
-[JsonSourceGenerationOptions(
-    PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
-    DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
-[JsonSerializable(typeof(CogUnsupportedCapabilityProblem))]
-[JsonSerializable(typeof(CogPromotionHint))]
-internal sealed partial class CogTileProblemJsonContext : JsonSerializerContext
-{
 }

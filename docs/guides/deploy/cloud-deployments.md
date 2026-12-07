@@ -7,12 +7,15 @@ description: "You'll pick a 2026.1 deployment pattern for Honua — ECS Fargate 
 
 You'll pick a 2026.1 deployment pattern for Honua — ECS Fargate (ARM64 / Graviton primary) is the certified 2026.1 production target, Compose is for local evaluation, Lambda and Kubernetes are Preview, Azure is not offered — and know which image, configuration, and rollout mechanism each one uses.
 
-**Prerequisites:** A PostGIS database (for example Amazon RDS for PostgreSQL), the required env vars from [Configure Honua Server](configuration.md) (`ConnectionStrings__DefaultConnection`, `HONUA_ADMIN_PASSWORD`, `Security__ConnectionEncryption__MasterKey`, `Cors__AllowedOrigins__0`), and TLS terminated at the edge (ALB or API Gateway) — Honua does not terminate TLS.
+**Prerequisites:** A PostGIS database (for example Amazon RDS for PostgreSQL), the required env vars from [Configure Honua Server](configuration.md) (`ConnectionStrings__DefaultConnection`, `HONUA_ADMIN_PASSWORD`, `Cors__AllowedOrigins__0`), [managed wrapping keys](configuration.md#managed-wrapping-keys), and TLS terminated at the edge (ALB or API Gateway).
 
-**The infrastructure-as-code for every pattern below is [honua-iac](https://github.com/honua-io/honua-iac),
-and it is public.** Start with its
-[operator deployment guide](https://github.com/honua-io/honua-iac/blob/trunk/docs/operator-deployment.md) — this page explains
-*which* pattern to pick and what each one implies; that guide is how you stand one up.
+**Customers install the certified target with the AWS Launch Stack** (see
+[Launch Stack (AWS)](#launch-stack-aws) below). The Terraform modules in the public
+[honua-iac](https://github.com/honua-io/honua-iac) repository are the self-managed option for
+teams that run their own infrastructure-as-code; its
+[operator deployment guide](https://github.com/honua-io/honua-iac/blob/trunk/docs/operator-deployment.md)
+is how you stand up a pattern that way. This page explains *which* pattern to pick and what each
+one implies.
 
 Modules are consumed by Git source pinned to a SemVer tag rather than from the public
 Terraform Registry, which the Fair Core License precludes
@@ -28,26 +31,43 @@ module "honua" {
 See [how modules are versioned and consumed](https://github.com/honua-io/honua-iac/blob/trunk/docs/module-versioning.md) for the
 ref policy, and [deployment presets](https://github.com/honua-io/honua-iac/blob/trunk/docs/deployment-presets.md) for sizing.
 
+## Launch Stack (AWS)
+
+The AWS Launch Stack is a CloudFormation template that installs Honua into your own AWS
+account. It is how customers install the certified 2026.1 target: ECS Fargate server tasks
+behind an internal ALB and a CloudFront distribution, encrypted RDS PostgreSQL with PostGIS,
+versioned S3 buckets for files and job outputs, generated secrets, and Console served
+from S3 through CloudFront. Administrators sign in through the identity provider the stack
+configures (Amazon Cognito by default, or your own OIDC provider); the break-glass
+administrator credential is sealed by default. Open the Launch Stack link for your release in
+the CloudFormation console, choose the parameters, and create the stack. Backups and restore
+for a Launch Stack install are described in
+[Back up and restore](backup-and-restore.md#launch-stack-aws).
+
+The Terraform `aws-ecs` module below deploys the same pattern for teams that manage their
+own infrastructure-as-code. It is the self-managed option, not the customer install path.
+
 ## Pick a pattern
 
-> **2026.1-rc.3 deployment scope:** Lambda and Kubernetes/Helm are not certified
-> in this release candidate. The supported production deployment is AWS ECS
-> Fargate (`ARM64` / Graviton primary, `x86_64` supported) with RDS PostGIS and Console in S3/CloudFront.
-> Docker Compose remains the local evaluation path, not a certified production target.
+> **2026.1 deployment scope:** ECS Fargate installed with the AWS Launch Stack is the only
+> certified production target. Lambda and Kubernetes/Helm are not certified. The production
+> deployment is AWS ECS Fargate (`ARM64` / Graviton primary, `x86_64` supported) with RDS
+> PostGIS and Console in S3/CloudFront. Docker Compose remains the local evaluation path, not a
+> certified production target.
 
-| Pattern | 2026.1 tier | Best for | Image family | Rollout mechanism | honua-iac module |
+| Pattern | 2026.1 tier | Best for | Image family | Rollout mechanism | honua-iac module (self-managed) |
 |---|---|---|---|---|---|
 | Docker Compose | Local evaluation | Dev/test on one host | generic web image | Recreate the container | — |
-| AWS ECS/Fargate + ALB | Certified rc.3 target | Steady production traffic | generic web image (multi-arch index; primary `ARM64` / Graviton, `x86_64` supported) | ALB weighted target groups (canary) | `aws-ecs` |
+| AWS ECS/Fargate + ALB | Certified (install with the [Launch Stack](#launch-stack-aws)) | Steady production traffic | generic web image (multi-arch index; primary `ARM64` / Graviton, `x86_64` supported) | ALB weighted target groups (canary) | `aws-ecs` |
 | AWS Lambda | Preview | Spiky/low traffic, scale-to-zero | `*-lambda-aot` (single-arch `x86_64`/amd64) | Alias weighted versions (canary) | `aws-serverless` |
 | Kubernetes (EKS) with Helm | Preview | Existing cluster estate | generic web image (`arm64` / `x86_64`) | See [Deploy on Kubernetes](kubernetes.md) | `aws-eks` |
 
-2026.1-rc.3 targets `ARM64` (AWS Graviton) as the primary ECS/Fargate deploy architecture, with `x86_64` also built and published in the same multi-arch generic web image index. Preview patterns stay available for evaluation and are outside GA operational, SLA, and scale commitments. A tier label does not remove routes or change authorization.
+2026.1 targets `ARM64` (AWS Graviton) as the primary ECS/Fargate deploy architecture, with `x86_64` also built and published in the same multi-arch generic web image index. Preview patterns stay available for evaluation and are outside GA operational, SLA, and scale commitments. A tier label does not remove routes or change authorization.
 
 The database and observability tiers are separate modules: `aws-data`
 for the managed PostGIS, and `observability-stack`.
 
-Generic web images are published to Docker Hub (`honuaio/honua-server`) and GHCR (`ghcr.io/honua-io/honua-server`). The 2026.1 default is the native-AOT image with PostGIS as its only database store; the 2026.1 release channel and unsuffixed nightly and trunk tags select it. The tag-triggered `latest` and `vX.Y.Z` tags from `deploy.yml` still select the chiseled JIT image, and every channel keeps an explicit `-jit` variant. Use the matching JIT `-full` variant for additional database stores. See [choose the serving image](choose-serving-image.md) for availability, store inventory, and upgrade checks.
+Generic web images are published to Docker Hub (`honuaio/honua-server`) and GHCR (`ghcr.io/honua-io/honua-server`). The 2026.1 default is the Oracle-free native-AOT image with PostGIS as its only database store; the 2026.1 release channel, tag-triggered `latest` and `vX.Y.Z` tags from `deploy.yml`, and unsuffixed nightly and trunk tags all select it, with `-aot` kept as an explicit alias. Every channel keeps an explicit `-jit` variant, and the matching JIT `-full` variant provides additional database stores. See [choose the serving image](choose-serving-image.md) for availability, store inventory, and upgrade checks.
 
 Cloud-targeted tags select their runtime explicitly: `*-ecs-jit` and `*-ecs-jit-full` are JIT variants, while `*-ecs-aot` and `*-lambda-aot` select Native AOT. The shorter `*-ecs` and `*-lambda` compatibility aliases still resolve to the corresponding AOT images; they do not follow the generic default. A published tag does not change the platform support tier in the table above.
 
@@ -59,10 +79,10 @@ These are the generic web image publication contracts (Docker Hub + GHCR). Confi
 
 | Tag | Means | Moves when | Published by |
 |---|---|---|---|
-| `latest` | Most recently promoted PostGIS JIT image | A stable release or manual default-branch deployment publishes | `deploy.yml` |
-| `vX.Y.Z` | A specific PostGIS JIT release | Never (immutable) | `deploy.yml` |
+| `latest`, `latest-aot` | Most recently promoted Oracle-free PostGIS Native-AOT image | A stable release or manual default-branch deployment publishes | `deploy.yml` |
+| `vX.Y.Z`, `vX.Y.Z-aot` | A specific Oracle-free PostGIS Native-AOT release | Never (immutable) | `deploy.yml` |
+| `latest-jit`, `vX.Y.Z-jit` | Corresponding PostGIS JIT image | `latest-jit`: stable release or manual default-branch deployment; versioned tag: immutable | `deploy.yml` |
 | `latest-full`, `vX.Y.Z-full` | Corresponding JIT image with additional stores | `latest-full`: stable release or manual default-branch deployment; versioned tag: immutable | `deploy.yml` |
-| `latest-aot`, `vX.Y.Z-aot` | Corresponding optional Native-AOT image | `latest-aot`: stable release or manual default-branch deployment; versioned tag: immutable | `deploy.yml` |
 | `trunk`, `trunk-aot` | Latest certified PostGIS native-AOT trunk image | A certified nightly candidate is published | `nightly-container-build.yml` |
 | `nightly`, `nightly-YYYYMMDD`, `nightly-<sha7>` | PostGIS native-AOT moving, dated, and revision-specific nightly images; each is the same index as its `nightly-aot` tag | A certified nightly candidate is published | `nightly-container-build.yml` |
 | `trunk-jit-full`, `nightly-jit-full`, `nightly-jit-<sha7>-full` | Corresponding JIT nightly with additional stores | A certified nightly candidate is published | `nightly-container-build.yml` |
@@ -80,7 +100,7 @@ promotion moves. The exact digest is in the release's `customer-install-manifest
 ## Pattern by team size
 
 - **Dev/test (1–5 people)**: single host with [Docker Compose](docker-compose.md); no HA, local volumes.
-- **Production, single region (5–50)**: managed Postgres with backups for data and durable control-plane state, ECS/Fargate, edge TLS and rate limiting. Configure the shared operation key ring described below.
+- **Production, single region (5–50)**: managed Postgres with backups for data and durable control-plane state, ECS/Fargate, edge TLS and rate limiting. Configure the [managed wrapping keys](configuration.md#managed-wrapping-keys).
 - **Enterprise (50+)**: multi-region or active/standby, database replication and failover, global load balancing/WAF, centralized logging and alerting. Honua replicas stay stateless in every tier — scale-out is adding replicas.
 
 ## Serve Honua on your own domain
@@ -113,7 +133,7 @@ Compose file derives it from `HONUA_HOST`).
 
 ## AWS ECS/Fargate
 
-The primary AWS runtime target for `2026.1-rc.3` is `ARM64` (AWS Graviton) Fargate behind an ALB. The release
+The primary AWS runtime target for 2026.1 is `ARM64` (AWS Graviton) Fargate behind an ALB. The release
 manifest (`platform-manifest.yaml` in honua-release) pins the generic multi-arch web image
 index — not an `*-ecs-aot` tag — which carries both `linux/arm64` and `linux/amd64` native-AOT
 manifests so `ARM64` (primary) and `X86_64` deployments run the same immutable digest.
@@ -122,7 +142,7 @@ manifests so `ARM64` (primary) and `X86_64` deployments run the same immutable d
 - Keep the default .NET 11 container GC settings (Server GC with DATAS enabled, no `DOTNET_GC*` overrides required); see [container garbage collection](scaling-and-performance.md#container-garbage-collection-gc) for benchmark findings and optional override knobs.
 - Health checks: ALB target group on `/healthz/ready`; container health on `/healthz/live`.
 - Inject secrets via ECS task-definition `secrets` from Secrets Manager or SSM Parameter Store.
-- Supply the operation key-ring certificate: any deployment with a database outside Development and Test refuses to start without `Operations__SecretChannel__KeyRingCertificatePath` (a mounted PKCS#12), or `Operations__SecretChannel__KeyRingCertificatePkcs12` set to a Secrets Manager reference when the task cannot mount the file. Where no certificate can be created, set `Operations__SecretChannel__KeyRingSecret` instead to a random secret of at least 43 characters (for example a Secrets Manager generated string injected through task-definition `secrets`). Keep that secret for the life of the database and restore it with every database restore: a ring wrapped with one secret cannot be read with another, so turn secret rotation off; the server refuses to use the ring and names both fingerprints when they differ. A build older than this setting cannot start on a secret-only install, so application rollback past it needs a certificate-based install. When a certificate is also configured it keeps wrapping new keys, and keys wrapped with either stay readable. Retain that certificate and its private key while certificate-wrapped keys remain: setting `KeyRingSecret` does not rewrap existing keys, and startup refuses a secret-only configuration for such a ring.
+- Configure [the AWS KMS key pair](configuration.md#aws-kms) on every Honua task. Keep both keys in a retained custody stack and grant encrypt/decrypt to the task role for the corresponding key and purpose. Use the same pair for supported Honua Batch workers that share system state.
 - Behind CloudFront to an ALB over HTTP, the ALB overwrites `X-Forwarded-Proto` with `http` for its own hop, so token issuance and other HTTPS-only surfaces refuse requests. Forward the `CloudFront-Forwarded-Proto` header in the origin request policy, set the ALB's `routing.http.xff_header_processing.mode` attribute to `preserve`, and trust forwarded headers only from the VPC. The ALB must be reachable only through CloudFront: use an internal ALB behind a CloudFront VPC origin, or protect a public ALB with both a security group admitting only the `com.amazonaws.global.cloudfront.origin-facing` prefix list and a secret origin header set by your distribution. For the public ALB, forward to the target group only when the listener matches that secret header; the default listener action must return `403`. Keep the header name and value secret, and use HTTPS from CloudFront to the public ALB to protect them in transit. The prefix list admits every CloudFront distribution, so it cannot authenticate your distribution on its own. Follow [AWS's origin access guidance](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/restrict-access-to-load-balancer.html) before trusting these headers:
 
   ```bash
@@ -228,9 +248,9 @@ How the document behaves:
   override never needs a document edit.
 - **References inside the document:** a value can itself be an `aws:secretsmanager:` reference.
   Startup resolves it exactly as if it had come from the environment (the admin password,
-  connection-encryption master key, audit-chain key, database connection strings,
-  license content, key-ring certificate). Keep key material in its own secret and reference it;
-  do not paste plaintext keys into the document.
+  audit-chain key, database connection strings and license content). The managed
+  wrapping settings carry KMS key ARNs or Vault key names and workload identity
+  configuration.
 - **Fail-closed:** an unreadable secret, a value that is not JSON, a root that is not a JSON
   object, a document larger than 64 KB, a key set twice, or a document that names another document
   refuses startup. The error names the document reference, never its content.
@@ -283,7 +303,7 @@ Every Lambda instance has its own connection pool, and an instance that is froze
 
 ### Start degraded when the database is out of connections
 
-If the database is unreachable when an instance cold-starts, the instance starts in degraded mode instead of exiting. This covers no free connection slots (SQLSTATE `53300` or any other class `53` code), `57P03`, class `08` connection errors, timeouts and socket failures. Exiting would make every route return a 5xx without CORS headers and spin up more instances. The startup PostGIS preflight retries such a failure twice within about 1.5 seconds. It then reports the database as unavailable, not incompatible. Degraded start is on by default when `AWS_LAMBDA_FUNCTION_NAME` is set. An explicit `Database:StartupResilience:DegradedStartEnabled` or `HONUA_DB_DEGRADED_START` overrides that default, and `false` restores fail-fast. A degraded instance answers `/healthz/live` with 200 and `/healthz/ready` with 503 and the `X-Honua-Readiness-Reason: database-startup-degraded` header. The body names the startup phase and the failure class, for example `PostGIS preflight: SQLSTATE 53300 (class 53: insufficient resources)`, and never includes the connection string or the provider message. A background loop retries with backoff. Once a check succeeds it runs the deferred migrations, or the journal/schema guard when `HONUA_SKIP_MIGRATIONS=true`, and readiness turns ready. A database that is reachable but incompatible still stops startup, for example when the PostGIS extension is missing or the schema guard finds a schema that contradicts its journal. The API function and the control-plane event functions run the same server startup, so both behave this way. Hosts outside Lambda, GP Batch jobs included, keep the fail-fast default unless you turn degraded start on.
+If the database is unreachable when an instance cold-starts, the instance starts in degraded mode instead of exiting. This covers no free connection slots (SQLSTATE `53300` or any other class `53` code), `57P03`, class `08` connection errors, timeouts and socket failures. Exiting would make every route return a 5xx without CORS headers and spin up more instances. The startup PostGIS preflight retries such a failure twice within about 1.5 seconds. It then reports the database as unavailable, not incompatible. With degraded start off, a database that refuses connections or is still starting up is first retried with backoff for up to `Database:StartupResilience:DatabaseStartingWait` (default 60 seconds), then gets the same two short retries before startup stops. Degraded start is on by default when `AWS_LAMBDA_FUNCTION_NAME` is set. An explicit `Database:StartupResilience:DegradedStartEnabled` or `HONUA_DB_DEGRADED_START` overrides that default, and `false` restores fail-fast. A degraded instance answers `/healthz/live` with 200 and `/healthz/ready` with 503 and the `X-Honua-Readiness-Reason: database-startup-degraded` header. The body names the startup phase and the failure class, for example `PostGIS preflight: SQLSTATE 53300 (class 53: insufficient resources)`, and never includes the connection string or the provider message. A background loop retries with backoff. Once a check succeeds it runs the deferred migrations, or the journal/schema guard when `HONUA_SKIP_MIGRATIONS=true`, and readiness turns ready. A database that is reachable but incompatible still stops startup, for example when the PostGIS extension is missing or the schema guard finds a schema that contradicts its journal. The API function and the control-plane event functions run the same server startup, so both behave this way. Hosts outside Lambda, GP Batch jobs included, keep the fail-fast default unless you turn degraded start on.
 
 The preflight names its cause class in the startup log line and in the readiness body:
 
@@ -329,9 +349,9 @@ See [Connection poolers and proxies](../../reference/configuration/data-sources/
 
 ## Ops control plane and batch-compute backends
 
-**ECS uses PostgreSQL for durable control-plane state.** Configure `ConnectionStrings__DefaultConnection` for every serving task. Durable execution jobs, queued imports, leases, deploy workflows and operation proposals share the system database. Use the same `Database__Schema` when overriding the default system schema. Back up and restore this database together with the operation key-ring material described above. Database availability and its backup/failover policy determine the durability of this state.
+**ECS uses PostgreSQL for durable control-plane state.** Configure `ConnectionStrings__DefaultConnection` for every serving task. Durable execution jobs, queued imports, leases, deploy workflows and operation proposals share the system database. Use the same `Database__Schema` when overriding the default system schema. Back up and restore this database together with the managed wrapping keys and their historical versions. Database availability and its backup/failover policy determine the durability of this state.
 
-**Share the operation key ring across tasks and workers.** Outside Development and Test, a configured system database requires `Operations__SecretChannel__KeyRingCertificatePath` (with the PKCS#12 file mounted), `Operations__SecretChannel__KeyRingCertificatePkcs12`, or `Operations__SecretChannel__KeyRingSecret`. Use the same configured material on the serving tasks and Batch workers, and retain it for the lifetime of the database. The scoped capability handed to a custom-code job is stored in the job record protected with this ring, so database readers and backups do not hold it; a task that cannot read the ring never sees a usable capability, so such a job fails closed until a task holding the ring handles it. The AWS Batch job itself receives only a single-use redemption code that the worker exchanges for the capability when it starts, so `batch:DescribeJobs` does not reveal a live capability; deploy the custom-code worker images from the same release as the server, because an older worker image expects the capability in its environment and refuses to start. See the production key-ring guidance above before changing or restoring it. Shared job state does not make host-local files accessible to another task: use shared file storage for staged uploads and job outputs.
+**Share managed wrapping key configuration across Honua tasks and execution workers.** The PostgreSQL database stores the protected key ring and the job credentials it protects. AWS Batch custom-code workers receive a single-use redemption code and exchange it with Honua when they start. Run worker images from the same release as the server. Use shared file storage for staged uploads and job outputs.
 
 **The local batch-compute backends are single-host only.** The in-process `local` backend and the child-process `honua-local-process` pool track launched jobs in an in-process registry that cannot survive a host restart or be observed from another node. They are the zero-dependency executors for single-host / air-gapped deployments; they **cannot** work on:
 
@@ -340,7 +360,7 @@ See [Connection poolers and proxies](../../reference/configuration/data-sources/
 
 On those substrates, route geoprocessing/import workloads to a remote batch backend (`honua-aws-batch` or a Kubernetes Job) instead. Declare the substrate so the server can fail closed rather than churn: set `ControlPlane:Substrate:Profile` to `MultiNode` or `Serverless` (serverless runtimes are also auto-detected from `AWS_LAMBDA_FUNCTION_NAME` / `K_SERVICE`), and `ControlPlane:Substrate:SharedWorkDir=true` if a multi-node deployment provides shared storage. When a local backend is registered on an incompatible substrate, the server raises a persistent Critical ops finding (`local-backend-substrate-incompatible`, visible via `GET /monitoring/health/comprehensive` and the ops-findings feed) instead of silently re-queuing doomed jobs.
 
-**The remote batch worker runs a worker-only profile.** Every remote backend (AWS Batch, a Kubernetes Job, the local process pool) launches the same server image for one job and passes `HONUA_OPERATION_ID`, `HONUA_JOB_KIND`, `HONUA_WORKLOAD_NAME`, `HONUA_EXECUTION_ATTEMPT` and `HONUA_CONTRACT_VERSION`. Workload `env.*` parameters cannot override these. When `HONUA_OPERATION_ID` is set, the process starts as a single-job execution worker. It claims only the launched attempt in the shared PostgreSQL job store, runs its executor, records the result or the typed failure there, and exits. It serves no HTTP and runs no migrations. It never submits jobs to a batch backend, runs the control-plane reconcilers or scheduled background services, or starts the proposal gateway. Give the worker the same system database (`ConnectionStrings__DefaultConnection` and, if configured, `Database__Schema`) and operation key-ring material as the server. It refuses to start without a composed durable job store; configure the system database so it can claim the job and report its outcome. It does not need `batch:SubmitJob`. On a Kubernetes Job, give the worker those credentials through Secret references; see [Geoprocessing on Kubernetes Jobs](kubernetes.md#geoprocessing-on-kubernetes-jobs).
+**The remote batch worker runs a worker-only profile.** Every remote backend (AWS Batch, a Kubernetes Job, the local process pool) launches the same server image for one job and passes `HONUA_OPERATION_ID`, `HONUA_JOB_KIND`, `HONUA_WORKLOAD_NAME`, `HONUA_EXECUTION_ATTEMPT` and `HONUA_CONTRACT_VERSION`. Workload `env.*` parameters cannot override these. When `HONUA_OPERATION_ID` is set, the process starts as a single-job execution worker. It claims only the launched attempt in the shared PostgreSQL job store, runs its executor, records the result or the typed failure there, and exits. It serves no HTTP and runs no migrations. It never submits jobs to a batch backend, runs the control-plane reconcilers or scheduled background services, or starts the proposal gateway. Give the worker the same system database (`ConnectionStrings__DefaultConnection` and, if configured, `Database__Schema`) and managed wrapping key configuration as the server. It refuses to start without a composed durable job store; configure the system database so it can claim the job and report its outcome. It does not need `batch:SubmitJob`. On a Kubernetes Job, give the worker those credentials through Secret references; see [Geoprocessing on Kubernetes Jobs](kubernetes.md#geoprocessing-on-kubernetes-jobs).
 
 ## Verify
 
@@ -353,7 +373,7 @@ against a deployed environment.
 ## Troubleshoot
 
 - **Serverless cold starts time out** — use the `-aot` image variants and confirm `HONUA_SKIP_MIGRATIONS=true`; migrations during cold start are the usual culprit.
-- **Job/import endpoints return `503`** — on ECS, check the system PostgreSQL connection, shared operation key-ring configuration and required shared file storage.
+- **Job/import endpoints return `503`** — on ECS, check the system PostgreSQL connection, managed wrapping provider configuration and required shared file storage.
 - **Admin calls return 401** — confirm the secret store value actually reaches the container env as `HONUA_ADMIN_PASSWORD` and requests send it in the `X-API-Key` header.
 
 ## Next steps

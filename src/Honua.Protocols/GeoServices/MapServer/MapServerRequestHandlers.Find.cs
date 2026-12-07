@@ -9,6 +9,7 @@ using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
@@ -40,8 +41,11 @@ internal static partial class MapServerEndpoints
         int PublicLayerId,
         int StorageLayerId,
         string Name,
-        MetadataV2Object Resource,
-        string? DefinitionExpression);
+        MetadataV2ServiceLayerTriple Source,
+        string? DefinitionExpression)
+    {
+        public MetadataV2Object Resource => Source.Resource;
+    }
 
     private static async Task<IResult> HandleFind(HttpContext context)
     {
@@ -182,7 +186,6 @@ internal static partial class MapServerEndpoints
             MapServerLog.FindRequested(logger, serviceId, searchText);
             var stopwatch = Stopwatch.StartNew();
 
-            var featureReader = context.RequestServices.GetRequiredService<IFeatureReader>();
             var geometryConverter = context.RequestServices.GetRequiredService<IGeometryConverter>();
             var filterExpressionService = context.RequestServices.GetRequiredService<IFilterExpressionService>();
             var fieldMaskSource = context.RequestServices.GetService<IFieldMaskSource>();
@@ -217,17 +220,7 @@ internal static partial class MapServerEndpoints
 
                 var maskedFields = await ResolveFindMaskedFieldsAsync(
                     fieldMaskSource, layer.Resource, cancellationToken).ConfigureAwait(false);
-                // An omitted searchFields searches every public string field except those
-                // masked for this caller. Naming a masked field explicitly is a 400: the
-                // store would otherwise reject the whole request.
-                if (searchFieldNames is { Count: > 0 } &&
-                    TryFindExplicitMaskedSearchField(layer.Resource, searchFieldNames, maskedFields, out var maskedSearchField))
-                {
-                    return StandardErrorHelpers.CreateBadRequest(
-                        context,
-                        $"Field '{maskedSearchField}' is not available for search.");
-                }
-
+                // A masked search field is skipped exactly like a field the layer does not have.
                 var fieldsToSearch = ResolveSearchFields(layer.Resource, searchFieldNames, maskedFields);
                 if (fieldsToSearch.Length == 0)
                 {
@@ -236,9 +229,14 @@ internal static partial class MapServerEndpoints
 
                 layerDefs.TryGetValue(layer.PublicLayerId, out var rawLayerDef);
                 var layerDef = CombineDefinitionExpressions(layer.DefinitionExpression, rawLayerDef);
+                var callerResource = layer.Resource.WithSchemaFieldsHidden(maskedFields);
+                if (FindWithheldFieldError(filterExpressionService, callerResource, rawLayerDef) is { } withheldFieldError)
+                {
+                    return StandardErrorHelpers.CreateBadRequest(context, withheldFieldError);
+                }
 
                 var objectIdField = GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(layer.Resource);
-                var displayField = ResolveDisplayField(layer.Resource, objectIdField);
+                var displayField = ResolveDisplayField(callerResource, objectIdField);
                 // esriFieldTypeDate attributes must serialize as epoch-ms integers uniformly,
                 // matching the MapServer identify and FeatureServer query paths (a date field
                 // searched via searchFields would otherwise leak its raw stored shape).
@@ -271,6 +269,7 @@ internal static partial class MapServerEndpoints
                 ImmutableArray<OrderByClause> stableOrderBy =
                     [new OrderByClause(stableOrderField?.Name ?? objectIdField, ascending: true, stableOrderField?.Type)];
 
+                var featureReader = await LayerFeatureReaders.ResolveAsync(context.RequestServices, layer.Source, cancellationToken);
                 while (results.Count < maxFindResults)
                 {
                     var featureQuery = new FeatureQuery
@@ -422,7 +421,7 @@ internal static partial class MapServerEndpoints
                 string.IsNullOrWhiteSpace(layerName)
                     ? publicLayerId.ToString(CultureInfo.InvariantCulture)
                     : layerName,
-                resource,
+                ToLayerSource(service, snapshot, (publication, resource, storageLayerId)),
                 null));
         }
 
@@ -463,18 +462,10 @@ internal static partial class MapServerEndpoints
         MetadataV2Object resource,
         HashSet<string>? requestedFields,
         HashSet<string> maskedFields)
-    {
-        if (requestedFields is { Count: > 0 })
-        {
-            return resource.VisibleSchemaFields()
-                .Where(f => f.Type == MetadataV2FieldType.String && requestedFields.Contains(f.Name))
-                .ToArray();
-        }
-
-        return resource.VisibleSchemaFields()
-            .Where(f => f.Type == MetadataV2FieldType.String && !maskedFields.Contains(f.Name))
+        => resource.VisibleSchemaFields()
+            .Where(f => f.Type == MetadataV2FieldType.String && !maskedFields.Contains(f.Name)
+                && (requestedFields is not { Count: > 0 } || requestedFields.Contains(f.Name)))
             .ToArray();
-    }
 
     private static async Task<HashSet<string>> ResolveFindMaskedFieldsAsync(
         IFieldMaskSource? fieldMaskSource,
@@ -490,27 +481,6 @@ internal static partial class MapServerEndpoints
         return masked.IsDefaultOrEmpty
             ? new HashSet<string>(StringComparer.OrdinalIgnoreCase)
             : masked.ToHashSet(StringComparer.OrdinalIgnoreCase);
-    }
-
-    private static bool TryFindExplicitMaskedSearchField(
-        MetadataV2Object resource,
-        HashSet<string> requestedFields,
-        HashSet<string> maskedFields,
-        out string fieldName)
-    {
-        foreach (var field in resource.SchemaFields)
-        {
-            if (field.Hidden || !requestedFields.Contains(field.Name) || !maskedFields.Contains(field.Name))
-            {
-                continue;
-            }
-
-            fieldName = field.Name;
-            return true;
-        }
-
-        fieldName = string.Empty;
-        return false;
     }
 
     private static List<FindLayerDescriptor> ResolveFindLayers(
@@ -638,6 +608,15 @@ internal static partial class MapServerEndpoints
         public bool SearchPushedDown { get; init; }
         public string? Error { get; init; }
     }
+
+    // A caller's layer definition naming a field its masks withhold fails as one naming a missing field.
+    internal static string? FindWithheldFieldError(
+        IFilterExpressionService filterExpressionService,
+        MetadataV2Object callerResource,
+        string? layerDef)
+        => string.IsNullOrWhiteSpace(layerDef)
+            ? null
+            : TranslateFindFilter(filterExpressionService, callerResource, layerDef).Error;
 
     internal static FindFilterTranslation TranslateFindFilter(
         IFilterExpressionService filterExpressionService,

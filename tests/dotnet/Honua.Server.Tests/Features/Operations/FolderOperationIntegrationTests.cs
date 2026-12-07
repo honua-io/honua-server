@@ -53,7 +53,7 @@ public sealed partial class FolderOperationIntegrationTests(FolderOperationInteg
     public async Task ServiceMove_ApprovedReplay_RevalidatesCurrentRequesterServiceRoles()
     {
         var initial = await SnapshotAsync();
-        await ApplyAsync("folder.create", new() { ["name"] = "Destination", ["If-Match"] = initial.Etag });
+        await ApplyAsync("folder.create", new() { ["name"] = "Destination", ["If-Match"] = FolderCatalogPrecondition.Compute(initial.Graph) });
         var before = await RestrictServiceToCurrentRequesterRoleAsync();
         var destination = before.Graph.Folders.Single().Metadata.Id;
         var payload = new AdminApiOperationApprovalPayload
@@ -62,7 +62,7 @@ public sealed partial class FolderOperationIntegrationTests(FolderOperationInteg
             TenantId = "public",
             SchemaName = _fixture.CurrentSchema,
             ServiceName = "test",
-            Parameters = new() { ["folderId"] = destination, ["If-Match"] = before.Etag }
+            Parameters = new() { ["folderId"] = destination, ["If-Match"] = FolderCatalogPrecondition.Compute(before.Graph) }
         };
         await WithRequesterContextAsync(payload, async context =>
         {
@@ -87,52 +87,12 @@ public sealed partial class FolderOperationIntegrationTests(FolderOperationInteg
             .Should().OnlyContain(service => service.FolderId == destination);
     }
 
-    private async Task<MetadataV2GraphSnapshot> RestrictServiceToCurrentRequesterRoleAsync()
-    {
-        using var scope = _fixture.Services.CreateScope();
-        var store = scope.ServiceProvider.GetRequiredService<IMetadataV2GraphStore>();
-        var current = await store.GetCurrentAsync();
-        return await store.SaveAsync(current.Graph with
+    private Task<MetadataV2GraphSnapshot> RestrictServiceToCurrentRequesterRoleAsync()
+        => RestrictServiceAsync(new AccessPolicy
         {
-            Services = current.Graph.Services.Select(service => service.Metadata.Name == "test"
-                ? service with
-                {
-                    AccessPolicy = new AccessPolicy
-                    {
-                        AllowedRoles = ["original-membership"],
-                        AllowedWriteRoles = ["original-membership"]
-                    }
-                } : service).ToArray()
-        }, current.Etag);
-    }
-
-    private async Task<MetadataV2GraphSnapshot> RestrictLastServiceFacetAsync()
-    {
-        using var scope = _fixture.Services.CreateScope();
-        var store = scope.ServiceProvider.GetRequiredService<IMetadataV2GraphStore>();
-        var before = await store.GetCurrentAsync();
-        var facet = before.Graph.Services.Last(service => service.Metadata.Name == "test");
-        var restricted = before.Graph with
-        {
-            Services = before.Graph.Services.Select(service => service.Metadata.Id == facet.Metadata.Id
-                ? service with { AccessPolicy = new AccessPolicy { AllowedRoles = ["service-owner"], AllowedWriteRoles = ["service-owner"] } }
-                : service).ToArray()
-        };
-        var saved = await store.SaveAsync(restricted, before.Etag);
-        saved.Etag.Should().NotBe(before.Etag);
-        var policyContext = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
-        policyContext.Request.Method = HttpMethods.Put;
-        policyContext.Request.Path = "/api/v1/admin/services/test/folder";
-        policyContext.Request.Headers["X-API-Key"] = _proposer.DefaultRequestHeaders.GetValues("X-API-Key").Single();
-        var authenticated = await policyContext.AuthenticateAsync(AuthenticationExtensions.ApiKeyScheme);
-        authenticated.Succeeded.Should().BeTrue();
-        policyContext.User = authenticated.Principal!;
-        var deniedFacet = saved.Graph.Services.Single(service => service.Metadata.Id == facet.Metadata.Id);
-        MetadataV2TenantVisibility.IsVisibleToTenant(deniedFacet, null).Should().BeTrue();
-        (await FolderEndpoints.RequireServiceAccessAsync(policyContext, deniedFacet)).Should().NotBeNull(
-            "the real authenticated requester must fail the shared service-policy check before testing proposal admission");
-        return saved;
-    }
+            AllowedRoles = ["original-membership"],
+            AllowedWriteRoles = ["original-membership"]
+        });
 
     public async Task InitializeAsync()
     {
@@ -269,22 +229,22 @@ public sealed partial class FolderOperationIntegrationTests(FolderOperationInteg
     {
         var initial = await SnapshotAsync();
         var listed = await SubmitAsync("folder.list", []);
-        listed.GetProperty("result").GetProperty("details").GetProperty("etag").GetString().Should().Be(initial.Etag);
-        await ApplyAsync("folder.create", new() { ["name"] = "Survey", ["title"] = "Field survey", ["If-Match"] = initial.Etag });
+        listed.GetProperty("result").GetProperty("details").GetProperty("etag").GetString().Should().Be(FolderCatalogPrecondition.Compute(initial.Graph));
+        await ApplyAsync("folder.create", new() { ["name"] = "Survey", ["title"] = "Field survey", ["If-Match"] = FolderCatalogPrecondition.Compute(initial.Graph) });
         var created = await SnapshotAsync();
         var folder = created.Graph.Folders.Should().ContainSingle().Subject;
-        await ApplyAsync("service.move", new() { ["folderId"] = folder.Metadata.Id, ["If-Match"] = created.Etag });
+        await ApplyAsync("service.move", new() { ["folderId"] = folder.Metadata.Id, ["If-Match"] = FolderCatalogPrecondition.Compute(created.Graph) });
         var moved = await SnapshotAsync();
         moved.Graph.Services.Where(service => service.Metadata.Name == "test")
             .Should().HaveCountGreaterThan(1).And.OnlyContain(service => service.FolderId == folder.Metadata.Id);
-        await ApplyAsync("folder.update", new() { ["id"] = folder.Metadata.Id, ["name"] = "Survey2", ["If-Match"] = moved.Etag });
+        await ApplyAsync("folder.update", new() { ["id"] = folder.Metadata.Id, ["name"] = "Survey2", ["If-Match"] = FolderCatalogPrecondition.Compute(moved.Graph) });
         var renamed = await SnapshotAsync();
         renamed.Graph.Folders.Single().PreviousNames.Should().Contain("Survey");
         renamed.Graph.Folders.Single().Metadata.Title.Should().Be("Field survey");
-        await ApplyAsync("service.move", new() { ["folderId"] = null, ["If-Match"] = renamed.Etag });
+        await ApplyAsync("service.move", new() { ["folderId"] = null, ["If-Match"] = FolderCatalogPrecondition.Compute(renamed.Graph) });
         var returned = await SnapshotAsync();
         returned.Graph.Services.Where(service => service.Metadata.Name == "test").Should().OnlyContain(service => service.FolderId == null);
-        await ApplyAsync("folder.delete", new() { ["id"] = folder.Metadata.Id, ["If-Match"] = returned.Etag });
+        await ApplyAsync("folder.delete", new() { ["id"] = folder.Metadata.Id, ["If-Match"] = FolderCatalogPrecondition.Compute(returned.Graph) });
         var deleted = await SnapshotAsync();
         deleted.Graph.Folders.Single().Deleted.Should().BeTrue();
         deleted.Etag.Should().NotBe(initial.Etag);
@@ -301,7 +261,7 @@ public sealed partial class FolderOperationIntegrationTests(FolderOperationInteg
         var parameters = new Dictionary<string, string?>
         {
             ["name"] = "Owned",
-            ["If-Match"] = initial.Etag,
+            ["If-Match"] = FolderCatalogPrecondition.Compute(initial.Graph),
             ["tenantId"] = "caller-supplied-tenant"
         };
         if (requestedNamespace is not null) parameters["namespace"] = requestedNamespace;
@@ -315,8 +275,8 @@ public sealed partial class FolderOperationIntegrationTests(FolderOperationInteg
     public async Task FolderCreate_ProposalBecomesStale_ApprovalCannotOverwriteNewRevision()
     {
         var initial = await SnapshotAsync();
-        var pending = await ProposeAsync("folder.create", new() { ["name"] = "Stale", ["If-Match"] = initial.Etag });
-        await ApplyAsync("folder.create", new() { ["name"] = "Winner", ["If-Match"] = initial.Etag });
+        var pending = await ProposeAsync("folder.create", new() { ["name"] = "Stale", ["If-Match"] = FolderCatalogPrecondition.Compute(initial.Graph) });
+        await ApplyAsync("folder.create", new() { ["name"] = "Winner", ["If-Match"] = FolderCatalogPrecondition.Compute(initial.Graph) });
         var winner = await SnapshotAsync();
         await ApproveAsync(pending);
         (await _proposals.GetAsync(pending, CancellationToken.None))!.Status.Should().Be(OperationProposalStatus.Failed);
@@ -358,7 +318,7 @@ public sealed partial class FolderOperationIntegrationTests(FolderOperationInteg
         var initial = await SnapshotAsync();
         using var reader = await CreateClientAsync("reader", ["admin:read"]);
         using var response = await reader.PostAsJsonAsync("/api/v1/operations/folder.create/submit",
-            new { parameters = new Dictionary<string, string?> { ["name"] = "Denied", ["If-Match"] = initial.Etag } });
+            new { parameters = new Dictionary<string, string?> { ["name"] = "Denied", ["If-Match"] = FolderCatalogPrecondition.Compute(initial.Graph) } });
         response.StatusCode.Should().Be(HttpStatusCode.Forbidden, await response.Content.ReadAsStringAsync());
         (await SnapshotAsync()).Etag.Should().Be(initial.Etag);
     }
@@ -369,12 +329,12 @@ public sealed partial class FolderOperationIntegrationTests(FolderOperationInteg
     public async Task ServiceMove_AccessDeniedAfterSubmission_ApprovalCannotMutateMembership()
     {
         var initial = await SnapshotAsync();
-        await ApplyAsync("folder.create", new() { ["name"] = "Destination", ["If-Match"] = initial.Etag });
+        await ApplyAsync("folder.create", new() { ["name"] = "Destination", ["If-Match"] = FolderCatalogPrecondition.Compute(initial.Graph) });
         var before = await SnapshotAsync();
         var proposal = await ProposeAsync("service.move", new()
         {
             ["folderId"] = before.Graph.Folders.Single().Metadata.Id,
-            ["If-Match"] = before.Etag
+            ["If-Match"] = FolderCatalogPrecondition.Compute(before.Graph)
         });
         _authorization.DeniedService = "test";
         await ApproveAsync(proposal);

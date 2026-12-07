@@ -15,6 +15,7 @@ using Honua.Core.Features.Operations.Abstractions;
 using Honua.Core.Features.Operations.Domain;
 using Honua.Core.Features.Operations.Policy;
 using Honua.Core.Features.Operations.Services;
+using Honua.Core.Features.Security.Abstractions;
 using Honua.Geoprocessing;
 using Honua.Infrastructure.Authentication;
 using Honua.Ai.Protocols.Mcp.Models;
@@ -84,6 +85,11 @@ internal sealed class PublishedOperationTool : IMcpTool, IMcpInputRequiredTool, 
         "results" or "admin" => McpTelemetry.WorkflowFamily.Results,
         _ => McpTelemetry.WorkflowFamily.Lifecycle,
     };
+
+    public McpToolSideEffectClass SideEffectClass =>
+        _descriptor.Policy.SideEffectClass == OperationSideEffectClass.ReadOnly
+            ? McpToolSideEffectClass.ReadOnly
+            : McpToolSideEffectClass.ProposesChange;
 
     public bool IsDeterministic =>
         _descriptor.Policy.Determinism == OperationDeterminism.Deterministic;
@@ -215,6 +221,11 @@ internal sealed class PublishedOperationTool : IMcpTool, IMcpInputRequiredTool, 
         // Before resume, policy, cache or proposal: a misspelled argument must not
         // become a silent no-op proposal that a human is then asked to approve.
         ValidateArgumentNames(arguments);
+        if (httpContext.RequestServices.GetService<IRequestSecretReferenceResolver>()?.RefusalFor(
+                ReadString(arguments, "secretReference")) is { } secretReferenceRefusal)
+        {
+            return McpToolHelpers.ErrorResult(new GeoprocessingValidationException(secretReferenceRefusal));
+        }
 
         var dryRun = ReadBool(arguments, "dryRun");
         if (dryRun && !_descriptor.Policy.SupportsDryRun)

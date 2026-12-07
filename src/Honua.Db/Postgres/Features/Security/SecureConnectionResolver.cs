@@ -70,7 +70,7 @@ internal sealed class SecureConnectionResolver : ISecureConnectionResolver, IRes
         LoggerMessage.Define<string, string>(LogLevel.Warning, new EventId(1019), "Health check failed for connection '{ConnectionName}': {Error}");
 
     private readonly ISecureConnectionRegistry _registry;
-    private readonly IConnectionEncryptionService _encryptionService;
+    private readonly IConnectionEncryptionService? _encryptionService;
     private readonly IRequestSecretReferenceResolver _secretResolver;
     private readonly ILogger<SecureConnectionResolver> _logger;
     // Optional: when present, health checks route to the per-provider driver so non-PostgreSQL connections
@@ -87,7 +87,7 @@ internal sealed class SecureConnectionResolver : ISecureConnectionResolver, IRes
 
     public SecureConnectionResolver(
         ISecureConnectionRegistry registry,
-        IConnectionEncryptionService encryptionService,
+        IConnectionEncryptionService? encryptionService,
         IRequestSecretReferenceResolver secretResolver,
         ILogger<SecureConnectionResolver> logger,
         Honua.Core.Features.Security.Abstractions.IConnectionDriverRegistry? connectionDriverRegistry = null,
@@ -96,7 +96,7 @@ internal sealed class SecureConnectionResolver : ISecureConnectionResolver, IRes
         ITenantContext? tenantContext = null)
     {
         _registry = registry ?? throw new ArgumentNullException(nameof(registry));
-        _encryptionService = encryptionService ?? throw new ArgumentNullException(nameof(encryptionService));
+        _encryptionService = encryptionService;
         _secretResolver = secretResolver ?? throw new ArgumentNullException(nameof(secretResolver));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _connectionDriverRegistry = connectionDriverRegistry;
@@ -151,6 +151,9 @@ internal sealed class SecureConnectionResolver : ISecureConnectionResolver, IRes
     }
 
     public async Task<bool> TestConnectionHealthAsync(string connectionName, CancellationToken cancellationToken = default)
+        => (await DiagnoseConnectionAsync(connectionName, cancellationToken).ConfigureAwait(false)).IsHealthy;
+
+    public async Task<ConnectionTestOutcome> DiagnoseConnectionAsync(string connectionName, CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(connectionName))
             throw new ArgumentException("Connection name cannot be null or empty", nameof(connectionName));
@@ -161,10 +164,9 @@ internal sealed class SecureConnectionResolver : ISecureConnectionResolver, IRes
             if (connection == null || !connection.IsActive)
             {
                 _logConnectionNotFoundOrInactive(_logger, connectionName, null);
-                return false;
+                return ConnectionTestOutcome.Failed(ConnectionFailureReason.Inactive);
             }
 
-            // Attempt to resolve and test the actual connection
             try
             {
                 var connectionString = await ResolveConnectionStringInternalAsync(connection, cancellationToken);
@@ -173,11 +175,13 @@ internal sealed class SecureConnectionResolver : ISecureConnectionResolver, IRes
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
                 // Resolution/probe failure for this specific connection: log, persist the unhealthy
-                // status so it surfaces in the registry, and return false rather than throwing.
+                // status so it surfaces in the registry, and report why rather than throwing.
                 _logConnectionStringResolveFailed(_logger, connectionName, ex);
 
                 await _registry.UpdateHealthStatusAsync(connection.ConnectionId.ToString(), false, cancellationToken);
-                return false;
+                return ConnectionTestOutcome.Failed(ex is DataConnectionUnusableException unusable
+                    ? unusable.Reason
+                    : ConnectionFailureReason.Unknown);
             }
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
@@ -185,7 +189,7 @@ internal sealed class SecureConnectionResolver : ISecureConnectionResolver, IRes
             // Outer guard for registry-lookup failures (not covered by the inner try): health-check
             // probe semantics — any failure means "unhealthy", not an exception the caller should handle.
             _logHealthCheckError(_logger, connectionName, ex);
-            return false;
+            return ConnectionTestOutcome.Failed(ConnectionFailureReason.Unknown);
         }
     }
 
@@ -215,43 +219,21 @@ internal sealed class SecureConnectionResolver : ISecureConnectionResolver, IRes
         {
             _logInactiveConnectionAttempt(_logger, connection.Name, null);
 
-            throw new InvalidOperationException($"Connection '{connection.Name}' is inactive");
+            throw new DataConnectionInactiveException($"Connection '{connection.Name}' is inactive");
         }
 
         try
         {
-            string connectionString;
+            var connectionString = await ReadConnectionStringAsync(connection, cancellationToken).ConfigureAwait(false);
 
-            // Resolve based on storage type
-            if (connection.ConnectionStringEncrypted != null)
+            try
             {
-                // Decrypt stored connection string
-                connectionString = await _encryptionService.DecryptConnectionStringAsync(
-                    connection.ConnectionStringEncrypted,
-                    connection.EncryptionKeyVersion);
-
-                _logConnectionStringDecrypted(_logger, connection.Name, null);
+                await ValidateConnectionStringAsync(connection, connectionString, cancellationToken).ConfigureAwait(false);
             }
-            else if (!string.IsNullOrWhiteSpace(connection.SecretRef))
+            catch (InvalidOperationException ex)
             {
-                // Resolve from external secret manager. The stored reference originated in a
-                // request, so it is resolved under the operator policy as a whole-string reference.
-                connectionString = await _secretResolver.ResolveAsync(connection.SecretRef, cancellationToken);
-
-                _logConnectionStringResolvedFromSecret(_logger, connection.Name, null);
+                throw new DataConnectionUnusableException(ConnectionFailureReason.SecurityPolicy, ResolveFailureMessage(connection), ex);
             }
-            else
-            {
-                throw new InvalidOperationException($"Connection '{connection.Name}' has neither encrypted credentials nor secret reference");
-            }
-
-            // Validate resolved connection string
-            if (string.IsNullOrWhiteSpace(connectionString))
-            {
-                throw new InvalidOperationException($"Resolved connection string for '{connection.Name}' is null or empty");
-            }
-
-            await ValidateConnectionStringAsync(connection, connectionString, cancellationToken).ConfigureAwait(false);
 
             _logConnectionStringResolved(_logger, connection.Name, null);
             return connectionString;
@@ -264,24 +246,64 @@ internal sealed class SecureConnectionResolver : ISecureConnectionResolver, IRes
             ex is not OperationCanceledException and not OutOfMemoryException)
         {
             _logConnectionStringResolveFailure(_logger, connection.Name, null);
-            throw new InvalidOperationException("The SQL Server connection settings could not be resolved.");
-        }
-        catch (InvalidOperationException ex)
-        {
-            _logConnectionStringResolveFailure(_logger, connection.Name, ex);
-            throw new InvalidOperationException(
-                $"Failed to resolve connection string for '{connection.Name}'.",
-                ex);
+            var reason = ex is DataConnectionUnusableException unusable
+                ? unusable.Reason
+                : ConnectionFailureReason.CredentialsUnreadable;
+            throw new DataConnectionUnusableException(reason, "The SQL Server connection settings could not be resolved.", innerException: null);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _logConnectionStringResolveFailure(_logger, connection.Name, ex);
+            if (ex is DataConnectionUnusableException)
+            {
+                throw;
+            }
 
-            throw new InvalidOperationException(
-                $"Failed to resolve connection string for '{connection.Name}'.",
-                ex);
+            throw new DataConnectionUnusableException(ConnectionFailureReason.CredentialsUnreadable, ResolveFailureMessage(connection), ex);
         }
     }
+
+    private static string ResolveFailureMessage(DataConnection connection)
+        => $"Failed to resolve connection string for '{connection.Name}'.";
+
+    private async Task<string> ReadConnectionStringAsync(DataConnection connection, CancellationToken cancellationToken)
+    {
+        string connectionString;
+        if (connection.ConnectionStringEncrypted != null)
+        {
+            var encryptionService = _encryptionService ?? throw new InvalidOperationException(
+                "The saved-connection encryption provider is not configured.");
+            connectionString = await encryptionService.DecryptConnectionStringAsync(
+                connection.ConnectionId,
+                connection.ConnectionStringEncrypted,
+                connection.EncryptionKeyVersion);
+
+            _logConnectionStringDecrypted(_logger, connection.Name, null);
+        }
+        else if (!string.IsNullOrWhiteSpace(connection.SecretRef))
+        {
+            // The stored reference originated in a request, so it is resolved under the operator
+            // policy as a whole-string reference.
+            var resolved = await _secretResolver.ResolveAsync(connection.SecretRef, cancellationToken);
+            connectionString = StoredSslModeApplier.Apply(connection, resolved);
+
+            _logConnectionStringResolvedFromSecret(_logger, connection.Name, null);
+        }
+        else
+        {
+            throw new InvalidOperationException($"Connection '{connection.Name}' has neither encrypted credentials nor secret reference");
+        }
+
+        if (string.IsNullOrWhiteSpace(connectionString))
+        {
+            throw new InvalidOperationException($"Resolved connection string for '{connection.Name}' is null or empty");
+        }
+
+        return connectionString;
+    }
+
+    public string ApplyStoredSslMode(DataConnection connection, string connectionString)
+        => StoredSslModeApplier.Apply(connection, connectionString);
 
     public async Task ValidateConnectionStringAsync(
         DataConnection connection,
@@ -423,68 +445,57 @@ internal sealed class SecureConnectionResolver : ISecureConnectionResolver, IRes
             _ => throw new InvalidOperationException($"Unsupported Npgsql SSL mode '{sslMode}'.")
         };
 
-    private async Task<bool> TestActualConnectionAsync(string connectionString, DataConnection connection, CancellationToken cancellationToken)
+    private async Task<ConnectionTestOutcome> TestActualConnectionAsync(string connectionString, DataConnection connection, CancellationToken cancellationToken)
+    {
+        var outcome = await ProbeAsync(connectionString, connection, cancellationToken).ConfigureAwait(false);
+        if (outcome.IsHealthy)
+        {
+            _logHealthCheckSuccess(_logger, connection.Name, null);
+        }
+        else
+        {
+            _logHealthCheckUnexpectedResult(_logger, connection.Name, outcome.FailureReason, null);
+        }
+
+        await _registry.UpdateHealthStatusAsync(connection.ConnectionId.ToString(), outcome.IsHealthy, cancellationToken);
+        return outcome;
+    }
+
+    private async Task<ConnectionTestOutcome> ProbeAsync(string connectionString, DataConnection connection, CancellationToken cancellationToken)
     {
         // Provider-aware path: route to the engine driver (MySQL/SQL Server/Oracle/PostgreSQL) so the probe
         // opens the right ADO.NET provider for this connection's engine instead of always speaking Npgsql.
-        var driver = _connectionDriverRegistry?.Find(connection.Provider);
-        if (driver is not null)
+        switch (_connectionDriverRegistry?.Find(connection.Provider))
         {
-            var status = await driver.TestConnectionAsync(connectionString, cancellationToken).ConfigureAwait(false);
-            var driverHealthy = status == Honua.Core.Features.Security.Domain.ConnectionHealthStatus.Healthy;
-            if (driverHealthy)
-            {
-                _logHealthCheckSuccess(_logger, connection.Name, null);
-            }
-            else
-            {
-                _logHealthCheckUnexpectedResult(_logger, connection.Name, status, null);
-            }
-
-            await _registry.UpdateHealthStatusAsync(connection.ConnectionId.ToString(), driverHealthy, cancellationToken);
-            return driverHealthy;
+            case IConnectionDiagnosingDriver diagnosingDriver:
+                return await diagnosingDriver.DiagnoseConnectionAsync(connectionString, cancellationToken).ConfigureAwait(false);
+            case { } driver:
+                var status = await driver.TestConnectionAsync(connectionString, cancellationToken).ConfigureAwait(false);
+                return status == ConnectionHealthStatus.Healthy
+                    ? ConnectionTestOutcome.Healthy
+                    : ConnectionTestOutcome.Failed(ConnectionFailureReason.Unknown);
         }
 
         try
         {
-            using var testConnection = new NpgsqlConnection(connectionString);
-
+            await using var testConnection = new NpgsqlConnection(connectionString);
             await testConnection.OpenAsync(cancellationToken);
 
-            // Perform a simple query to verify the connection works
-            using var command = testConnection.CreateCommand();
+            await using var command = testConnection.CreateCommand();
             command.CommandText = "SELECT 1";
-
-            // Set a short timeout for health checks
             command.CommandTimeout = 5;
-
             var result = await command.ExecuteScalarAsync(cancellationToken);
 
-            var isHealthy = result?.ToString() == "1";
-
-            if (isHealthy)
-            {
-                _logHealthCheckSuccess(_logger, connection.Name, null);
-                await _registry.UpdateHealthStatusAsync(connection.ConnectionId.ToString(), true, cancellationToken);
-            }
-            else
-            {
-                _logHealthCheckUnexpectedResult(_logger, connection.Name, result, null);
-
-                await _registry.UpdateHealthStatusAsync(connection.ConnectionId.ToString(), false, cancellationToken);
-            }
-
-            return isHealthy;
+            return result?.ToString() == "1"
+                ? ConnectionTestOutcome.Healthy
+                : ConnectionTestOutcome.Failed(ConnectionFailureReason.Unknown);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            // Connection probe failure: log, persist the unhealthy status, and return false rather
-            // than throwing — this is a health-check helper, not a query path.
+            // Connection probe failure: log and report why rather than throwing; this is a
+            // health-check helper, not a query path.
             _logHealthCheckFailed(_logger, connection.Name, ex.GetType().Name, ex);
-
-            await _registry.UpdateHealthStatusAsync(connection.ConnectionId.ToString(), false, cancellationToken);
-
-            return false;
+            return ConnectionTestOutcome.Failed(PostgresConnectionFailureClassifier.Classify(ex));
         }
     }
 

@@ -1,0 +1,71 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using System.Net;
+using System.Text;
+using FluentAssertions;
+using Honua.Core.Features.Styling.Abstractions;
+using Honua.TestKit.Attributes;
+using Honua.TestKit.Constants;
+using SkiaSharp;
+
+namespace Honua.Server.Tests.Features.Protocols.GeoServices.MapServer;
+
+[Collection("Database.GeoServicesMapServer")]
+[Protocol(TestProtocols.MapServer)]
+public sealed class MapServerExportDrawOrderTests : MapServerEndpointTestBase
+{
+    private const int PointLayerId = 110;
+    private const int PolygonLayerId = 112;
+    private const string PointOverPolygonExtent = "bbox=-157.9,21.2,-157.7,21.4&bboxSR=4326&imageSR=4326&size=100,100";
+
+    [IntegrationTest]
+    [Operation(Operations.Export)]
+    [Endpoint("GET /rest/services/{serviceId}/MapServer/export")]
+    public async Task MapServer_Export_OverlappingLayers_DrawsLayerZeroSideOnTop()
+    {
+        var serviceName = await SeedGenerateKmlGeometryServiceAsync();
+        var styles = Fixture.GetService<ILayerStyleCatalog>();
+        await styles.SetMapLibreStyleAsync(
+            PointLayerId,
+            """{"version":8,"layers":[{"id":"point","type":"circle","paint":{"circle-color":"#ff0000","circle-radius":12}}]}""");
+        await styles.SetMapLibreStyleAsync(
+            PolygonLayerId,
+            """{"version":8,"layers":[{"id":"polygon","type":"fill","paint":{"fill-color":"#0000ff","fill-opacity":1}}]}""");
+
+        using var bitmap = await ExportAsync(
+            serviceName,
+            $"{PointOverPolygonExtent}&layers=show:{PointLayerId},{PolygonLayerId}&format=png32&f=image");
+
+        bitmap.GetPixel(50, 50).Should().Be(SKColors.Red, "the lower layer id is higher in the table of contents");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Export)]
+    [Endpoint("GET /rest/services/{serviceId}/MapServer/export")]
+    public async Task MapServer_Export_OverlappingDynamicLayers_DrawsTheFirstDynamicLayerOnTop()
+    {
+        var serviceName = await SeedGenerateKmlGeometryServiceAsync();
+        const string dynamicLayers = """
+            [{"id":1,"source":{"type":"mapLayer","mapLayerId":110},"drawingInfo":{"renderer":{"type":"simple","symbol":{"type":"esriSMS","style":"esriSMSCircle","color":[255,0,0,255],"size":24}}}},
+             {"id":2,"source":{"type":"mapLayer","mapLayerId":112},"drawingInfo":{"renderer":{"type":"simple","symbol":{"type":"esriSFS","style":"esriSFSSolid","color":[0,0,255,255]}}}}]
+            """;
+
+        using var bitmap = await ExportAsync(
+            serviceName,
+            $"{PointOverPolygonExtent}&format=png32&f=image&dynamicLayers={Uri.EscapeDataString(dynamicLayers)}");
+
+        var center = bitmap.GetPixel(50, 50);
+        center.Red.Should().BeGreaterThan(200, "the first dynamic layer is drawn on top");
+        center.Blue.Should().BeLessThan(50);
+    }
+
+    private async Task<SKBitmap> ExportAsync(string serviceName, string query)
+    {
+        using var response = await Fixture.Client.GetAsync($"/rest/services/{serviceName}/MapServer/export?{query}");
+        var bytes = await response.Content.ReadAsByteArrayAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, Encoding.UTF8.GetString(bytes));
+        response.Content.Headers.ContentType?.MediaType.Should().Be("image/png");
+        return SKBitmap.Decode(bytes);
+    }
+}

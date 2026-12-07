@@ -57,7 +57,10 @@ public static class OperationScopeMapping
                 "admin.connections.layers.list" or "admin.connections.objects.list" or
                 "admin.exports.list" or "admin.exports.get" => OperatorOperation.Read,
             "admin.connections.create" or "admin.exports.create" or "admin.import.upload" or "admin.import.upload-url" or
-                "admin.import.upload-object" => OperatorOperation.Create,
+                "admin.import.upload-object" or "dataset.stage.import" => OperatorOperation.Create,
+            // Every tool whose call can be approved changes data. Before it replays, each operation the tool
+            // runs is also held to the proposer's own scope for it.
+            "agent.tool-call" => OperatorOperation.Create,
             "admin.connections.delete" or "admin.exports.delete" or "admin.import.jobs.cancel" => OperatorOperation.Delete,
             "admin.layer.set-enabled" or "admin.layer.fields.set" or "admin.layer.filter.set" or
                 "admin.layer.popup-info.set" or "admin.layer.drawing-info.set" or
@@ -127,10 +130,17 @@ public static class OperationScopeMapping
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(context);
         return context.ScopeGoverned
+            && (!TryResolve(request, out var requiredOperation) || ExceedsScopeAuthority(requiredOperation, context));
+    }
+
+    // A scope-governed caller's recorded scopes must all be recognized and must permit the operation.
+    public static bool ExceedsScopeAuthority(OperatorOperation requiredOperation, OperationPolicyContext context)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        return context.ScopeGoverned
             && (context.RecognizedScopes.Count == 0
                 || context.RecognizedScopes.Any(scope =>
                     !OperatorScopeCatalog.SupportedScopes.Contains(scope, StringComparer.Ordinal))
-                || !TryResolve(request, out var requiredOperation)
                 || !OperatorScopeCatalog.PermitsOperation(
                     context.RecognizedScopes.ToHashSet(StringComparer.Ordinal), requiredOperation));
     }

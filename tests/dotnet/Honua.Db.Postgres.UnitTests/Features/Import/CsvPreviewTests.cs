@@ -21,7 +21,7 @@ namespace Honua.Db.Postgres.Tests.Features.Import;
 public sealed class CsvPreviewTests
 {
     [Fact]
-    public async Task PreviewFileAsync_CsvWithLongitudeLatitudeColumns_ReturnsPreviewMetadata()
+    public async Task PreviewFileAsync_CsvWithLongitudeLatitudeColumns_AssumesWgs84LikeTheImport()
     {
         var csv = """
             id,name,longitude,latitude,category
@@ -36,7 +36,10 @@ public sealed class CsvPreviewTests
 
         preview.Format.Should().Be(SupportedFileFormat.Csv);
         preview.DetectedSrid.Should().BeNull();
-        preview.CoordinateSystem!.RequiresSourceOverride.Should().BeTrue();
+        preview.CoordinateSystem!.RequiresSourceOverride.Should().BeFalse();
+        preview.CoordinateSystem.DetectionMethod.Should().Be("assumed");
+        preview.CoordinateSystem.EffectiveSourceSrid.Should().Be(4326);
+        preview.Warnings.Should().Contain(warning => warning.Contains("WGS 84", StringComparison.Ordinal));
         preview.CoordinateSystem.SourceCrsDeclared.Should().BeFalse();
         preview.TotalFeatureCount.Should().Be(2);
         preview.SampleProperties.Should().ContainKey("name");
@@ -82,7 +85,10 @@ public sealed class CsvPreviewTests
 
         preview.Format.Should().Be(SupportedFileFormat.Csv);
         preview.DetectedSrid.Should().BeNull();
-        preview.CoordinateSystem!.RequiresSourceOverride.Should().BeTrue();
+        preview.CoordinateSystem!.RequiresSourceOverride.Should().BeFalse();
+        preview.CoordinateSystem.DetectionMethod.Should().Be("assumed");
+        preview.CoordinateSystem.EffectiveSourceSrid.Should().Be(4326);
+        preview.Warnings.Should().Contain(warning => warning.Contains("WGS 84", StringComparison.Ordinal));
         preview.CoordinateSystem.SourceCrsDeclared.Should().BeFalse();
         preview.TotalFeatureCount.Should().Be(2);
         preview.SampleProperties.Should().ContainKey("name");

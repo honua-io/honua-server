@@ -20,6 +20,7 @@ using Honua.Core.Features.Security.Abstractions;
 using Honua.Core.Features.Security.Domain;
 using Honua.Core.Queries.Filters;
 using Honua.TestKit.Infrastructure;
+using Honua.TestKit.Mixins;
 using Honua.TestKit.Seeding;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
@@ -47,6 +48,7 @@ public sealed class WebAppFixture : IAsyncLifetime
     private readonly Dictionary<Type, object> _scopedServiceOverrides = [];
     private Action<IWebHostBuilder>? _configureWebHost;
     private readonly Dictionary<string, string?> _configurationOverrides = new(StringComparer.OrdinalIgnoreCase);
+    private IReadOnlyDictionary<string, string?>? _bootstrapSettings;
     private WebApplicationFactory<Program>? _factory;
     private string? _currentSchema;
     private string _environmentName = "Test";
@@ -54,6 +56,8 @@ public sealed class WebAppFixture : IAsyncLifetime
     private bool _hasSharedReference;
     private int _disposeState;
     private bool _useKestrel;
+    private bool _usePrivateDatabase;
+    private PostgresFixture? _databaseOwner;
     private Action<KestrelServerOptions>? _configureKestrelListeners;
     private string? _seedPath;
     private string? _seedProfile;
@@ -64,10 +68,6 @@ public sealed class WebAppFixture : IAsyncLifetime
     public const string TestServiceId = "test";
 
     public const int TestLayerId = 0;
-
-    // WebAppFixturePostgresWiringMixin owns the geocoding URL and encryption material
-    // next to the configuration helpers that consume them.
-
 
     public const string SharedAdminPassword = "test-admin-password";
 
@@ -95,9 +95,11 @@ public sealed class WebAppFixture : IAsyncLifetime
 
     public IServiceProvider Services => ActiveFactory.Services;
 
-    private bool HasCustomConfiguration => _useKestrel || _serviceConfigurations.Count > 0
+    private bool HasCustomConfiguration => _useKestrel || _usePrivateDatabase || _databaseOwner is not null
+        || _serviceConfigurations.Count > 0
         || _configureWebHost != null
         || _configurationOverrides.Count > 0
+        || _bootstrapSettings is not null
         || !string.Equals(_environmentName, "Test", StringComparison.OrdinalIgnoreCase);
 
     private WebApplicationFactory<Program> ActiveFactory => _useSharedServer
@@ -115,7 +117,9 @@ public sealed class WebAppFixture : IAsyncLifetime
         }
 
         _postgres = new PostgresFixture();
-        await _postgres.InitializeAsync();
+        await (_databaseOwner is { } owner ? _postgres.InitializeOnDatabaseOfAsync(owner)
+            : _usePrivateDatabase ? _postgres.InitializePrivateDatabaseAsync(nameof(WebAppFixture))
+            : _postgres.InitializeAsync());
         await InitializeIsolatedHostAsync();
     }
 
@@ -191,7 +195,8 @@ public sealed class WebAppFixture : IAsyncLifetime
                     }
                 });
             },
-            _environmentName);
+            _environmentName,
+            GetBootstrapSettings(postgres.ConnectionString));
 
         if (_useKestrel)
         {
@@ -387,13 +392,23 @@ public sealed class WebAppFixture : IAsyncLifetime
         _serviceScope?.Dispose();
         _serviceScope = null;
 
-        if (_useSharedServer)
+        try
         {
-            await DisposeSharedServerAsync();
+            if (_hasSharedReference || _postgres is not null)
+            {
+                await Postgres.RefuseSharedHonuaAttachmentTablesAsync();
+            }
         }
-        else
+        finally
         {
-            await DisposePrivateServerAsync();
+            if (_useSharedServer)
+            {
+                await DisposeSharedServerAsync();
+            }
+            else
+            {
+                await DisposePrivateServerAsync();
+            }
         }
     }
 
@@ -471,6 +486,31 @@ public sealed class WebAppFixture : IAsyncLifetime
         return this;
     }
 
+    internal WebAppFixture WithBootstrapConfiguration(IReadOnlyDictionary<string, string?> settings)
+    {
+        _bootstrapSettings = settings;
+        return this;
+    }
+
+    private Dictionary<string, string?>? GetBootstrapSettings(string connectionString)
+    {
+        if (_bootstrapSettings is null)
+        {
+            return null;
+        }
+
+        var settings = new Dictionary<string, string?>(
+            WebAppFixturePostgresWiringMixin.BuildAppConfigurationDictionary(
+                connectionString, WebAppFixturePostgresWiringMixin.BuildFixtureOperationalSchemaSettings(_currentSchema)),
+            StringComparer.OrdinalIgnoreCase);
+        foreach (var setting in _configurationOverrides.Concat(_bootstrapSettings))
+        {
+            settings[setting.Key] = setting.Value;
+        }
+
+        return settings;
+    }
+
     public WebAppFixture ConfigureWebHost(Action<IWebHostBuilder> configure)
     {
         _configureWebHost = _configureWebHost == null ? configure : _configureWebHost + configure;
@@ -497,6 +537,19 @@ public sealed class WebAppFixture : IAsyncLifetime
         _configureWebHost = _configureWebHost == null
             ? configureEnvironment
             : _configureWebHost + configureEnvironment;
+        return this;
+    }
+
+    public WebAppFixture UsePrivateDatabase()
+    {
+        _usePrivateDatabase = true;
+        return this;
+    }
+
+    public WebAppFixture UseDatabaseOf(PostgresFixture owner)
+    {
+        ArgumentNullException.ThrowIfNull(owner);
+        _databaseOwner = owner;
         return this;
     }
 

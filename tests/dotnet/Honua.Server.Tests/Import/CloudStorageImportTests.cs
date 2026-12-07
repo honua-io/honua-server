@@ -115,7 +115,7 @@ public sealed class CloudStorageImportTests : IAsyncLifetime
             {
               "sourceUrl": "https://s3.amazonaws.com/bucket/test.geojson",
               "tableName": "{{tableName}}",
-              "overwriteExisting": true
+              "loadMode": "Replace"
             }
             """));
 
@@ -139,17 +139,12 @@ public sealed class CloudStorageImportTests : IAsyncLifetime
               "tableName": "{{tableName}}",
               "fileName": "test.gdb.zip",
               "targetSrid": 4326,
-              "overwriteExisting": true
+              "loadMode": "Replace"
             }
             """));
 
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
-        var content = await response.Content.ReadAsStringAsync();
-        content.Should().Contain(tableName);
-        content.Should().Contain("FileGdb");
-        using var document = JsonDocument.Parse(content);
-        document.RootElement.GetProperty("success").GetBoolean().Should().BeFalse();
-        document.RootElement.GetProperty("errorMessage").GetString().Should().Contain("multiple feature classes");
+        var failure = await ImportFailureBody.ReadAsync(response, HttpStatusCode.UnprocessableEntity);
+        failure.Detail.Should().Contain("multiple feature classes");
     }
 
     [IntegrationTest]
@@ -166,7 +161,7 @@ public sealed class CloudStorageImportTests : IAsyncLifetime
               "tableName": "{{tableName}}",
               "sourceSrid": 3750,
               "targetSrid": 4326,
-              "overwriteExisting": true
+              "loadMode": "Replace"
             }
             """));
 

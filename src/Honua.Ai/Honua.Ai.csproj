@@ -23,7 +23,7 @@
       wire-format objects; the Mcp PlanAnalysisTool stays in Server and
       reads them through the Honua.Ai project reference.
     -->
-    <NoWarn>$(NoWarn);CS1591;IL2104;IL2026;IL3002;IL3050;CA1041;CA1000;CA1862;IDE0051;IDE0052;IDE0005;CA1844;IL2075</NoWarn>
+    <NoWarn>$(NoWarn);CS1591;CA1041;CA1000;CA1862;IDE0051;IDE0052;IDE0005;CA1844</NoWarn>
     <RootNamespace>Honua.Ai</RootNamespace>
   </PropertyGroup>
 
@@ -60,6 +60,7 @@
          Mirrors the honua-devops agent's Bedrock provider. Confined to Honua.Ai so
          Honua.Core / Honua.Hosting / Honua.Server stay SDK-free (CloudSdkIsolationTests). -->
     <PackageReference Include="AWSSDK.BedrockRuntime" />
+    <PackageReference Include="AWSSDK.KeyManagementService" />
     <!-- Microsoft.Extensions.AI abstractions (IChatClient / ChatMessage / ChatResponseUpdate) are
          the provider-neutral chat surface the Studio AI proxy's Bedrock adapter bridges onto. -->
     <PackageReference Include="Microsoft.Extensions.AI" />
@@ -68,7 +69,11 @@
   </ItemGroup>
 
   <ItemGroup>
-    <EmbeddedResource Include="../../skills/**/*" LogicalName="Honua.Ai.Skills/%(RecursiveDir)%(Filename)%(Extension)" />
+    <!-- MCP serves only the skills that work on any deployment. The install, ops and tuning skills
+         drive a Compose install and ship only in the quickstart package. -->
+    <EmbeddedResource Include="../../skills/**/*"
+                      Exclude="../../skills/honua-install/**;../../skills/honua-ops/**;../../skills/honua-tuning/**"
+                      LogicalName="Honua.Ai.Skills/%(RecursiveDir)%(Filename)%(Extension)" />
     <!-- AiBuilder fixture JSON catalog. Logical names preserved so
          AiBuilderFixtureCatalog.GetManifestResourceStream lookups keep
          resolving with the original Honua.Ai.AiBuilder.Fixtures.*

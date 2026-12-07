@@ -8,4 +8,7 @@ namespace Honua.Core.Features.Raster.Abstractions;
 public interface IRasterStorageAvailability
 {
     Task<bool> IsInstalledAsync(CancellationToken cancellationToken);
+
+    // The GDAL drivers raster import and rendering need that the database has disabled.
+    Task<IReadOnlyList<string>> FindDisabledGdalDriversAsync(CancellationToken cancellationToken);
 }

@@ -17,7 +17,13 @@ namespace Honua.Db.Postgres.Features.GeometryService;
 internal sealed class PostgresGeometryOperationService(
     IAdoNetDatabaseConnectionProvider connectionProvider) : IGeometryOperationService
 {
-    private readonly record struct CrsMetrics(bool IsGeographic, double MetersPerUnit);
+    private readonly record struct CrsMetrics(bool IsGeographic, double MetersPerUnit)
+    {
+        public bool IsWebMercator { get; init; }
+
+        // Web Mercator metres stretch by sec(latitude) on the ground, so its distances and areas are measured on the spheroid.
+        public bool MeasuresOnSpheroid => IsGeographic || IsWebMercator;
+    }
     private static readonly ConcurrentDictionary<int, CrsMetrics> _crsMetricsCache = new();
 
     private readonly IAdoNetDatabaseConnectionProvider _connectionProvider = connectionProvider
@@ -41,10 +47,10 @@ internal sealed class PostgresGeometryOperationService(
             // Wrap result with ST_SetSRID to ensure the output geometry has SRID 4326 set explicitly.
             cmd.CommandText = "SELECT ST_AsBinary(ST_SetSRID(ST_Buffer(ST_Transform(ST_SetSRID($1::geometry, $2), 4326)::geography, $3)::geometry, 4326))";
         }
-        else if (crsMetrics.IsGeographic)
+        else if (crsMetrics.MeasuresOnSpheroid)
         {
             // The distance is already ground meters. Buffer on the spheroid and transform
-            // back to the geographic SRID. A single Web Mercator scale factor is wrong
+            // back to the input SRID. A single Web Mercator scale factor is wrong
             // across a tall geometry and near the poles.
             cmd.CommandText = "SELECT ST_AsBinary(ST_Transform(ST_Buffer(ST_Transform(ST_SetSRID($1::geometry, $2), 4326)::geography, $3)::geometry, $2))";
         }
@@ -230,7 +236,7 @@ internal sealed class PostgresGeometryOperationService(
         cmd.Parameters.Add(new NpgsqlParameter { Value = wkbs });
         cmd.Parameters.Add(new NpgsqlParameter { Value = srid });
 
-        var result = await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false);
+        var result = await ExecuteOverlayAsync(cmd, wkbs, ct).ConfigureAwait(false);
         return result as byte[] ?? throw new InvalidOperationException("PostGIS union returned null.");
     }
 
@@ -251,7 +257,7 @@ internal sealed class PostgresGeometryOperationService(
         cmd.Parameters.Add(new NpgsqlParameter { Value = intersectorWkb });
         cmd.Parameters.Add(new NpgsqlParameter { Value = srid });
 
-        var result = await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false);
+        var result = await ExecuteOverlayAsync(cmd, [targetWkb, intersectorWkb], ct).ConfigureAwait(false);
         return result as byte[] ?? throw new InvalidOperationException("PostGIS intersect returned null.");
     }
 
@@ -272,7 +278,7 @@ internal sealed class PostgresGeometryOperationService(
         cmd.Parameters.Add(new NpgsqlParameter { Value = clipEnvelopeWkb });
         cmd.Parameters.Add(new NpgsqlParameter { Value = srid });
 
-        var result = await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false);
+        var result = await ExecuteOverlayAsync(cmd, [targetWkb, clipEnvelopeWkb], ct).ConfigureAwait(false);
         return result as byte[] ?? throw new InvalidOperationException("PostGIS clip returned null.");
     }
 
@@ -293,8 +299,27 @@ internal sealed class PostgresGeometryOperationService(
         cmd.Parameters.Add(new NpgsqlParameter { Value = eraserWkb });
         cmd.Parameters.Add(new NpgsqlParameter { Value = srid });
 
-        var result = await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false);
+        var result = await ExecuteOverlayAsync(cmd, [targetWkb, eraserWkb], ct).ConfigureAwait(false);
         return result as byte[] ?? throw new InvalidOperationException("PostGIS difference returned null.");
+    }
+
+    // GEOS cannot overlay an input that crosses itself, such as a bow-tie ring. That is a problem
+    // with the request, so it is reported as invalid input rather than as a server error.
+    private static async Task<object?> ExecuteOverlayAsync(DbCommand command, IReadOnlyList<byte[]> inputs, CancellationToken ct)
+    {
+        try
+        {
+            return await command.ExecuteScalarAsync(ct).ConfigureAwait(false);
+        }
+        catch (PostgresException exception) when (exception.SqlState == PostgresErrorCodes.InternalError
+            && exception.MessageText.Contains("TopologyException", StringComparison.Ordinal)
+            && inputs.Any(wkb => !new WKBReader().Read(wkb).IsValid))
+        {
+            throw new ArgumentException(
+                "An input geometry is not valid for this operation: a ring crosses itself or another ring. "
+                + "Repair or simplify it first.",
+                exception);
+        }
     }
 
     public async Task<double> AreaAsync(byte[] wkb, int srid, CancellationToken ct = default)
@@ -303,7 +328,7 @@ internal sealed class PostgresGeometryOperationService(
         var crsMetrics = await GetCrsMetricsAsync(connection, srid, ct).ConfigureAwait(false);
         await using var cmd = connection.CreateCommand();
 
-        if (crsMetrics.IsGeographic)
+        if (crsMetrics.MeasuresOnSpheroid)
         {
             cmd.CommandText = "SELECT ST_Area(ST_Transform(ST_SetSRID($1::geometry, $2), 4326)::geography)";
             cmd.Parameters.Add(new NpgsqlParameter { Value = wkb });
@@ -329,7 +354,7 @@ internal sealed class PostgresGeometryOperationService(
         var crsMetrics = await GetCrsMetricsAsync(connection, srid, ct).ConfigureAwait(false);
         await using var cmd = connection.CreateCommand();
 
-        if (crsMetrics.IsGeographic)
+        if (crsMetrics.MeasuresOnSpheroid)
         {
             cmd.CommandText = "SELECT ST_Length(ST_Transform(ST_SetSRID($1::geometry, $2), 4326)::geography)";
             cmd.Parameters.Add(new NpgsqlParameter { Value = wkb });
@@ -510,6 +535,11 @@ internal sealed class PostgresGeometryOperationService(
 
     private static async Task<CrsMetrics> GetCrsMetricsAsync(DbConnection connection, int srid, CancellationToken ct)
     {
+        if (IsWebMercatorSrid(srid))
+        {
+            return new CrsMetrics(IsGeographic: false, MetersPerUnit: 1.0) { IsWebMercator = true };
+        }
+
         if (_crsMetricsCache.TryGetValue(srid, out var cached))
         {
             return cached;

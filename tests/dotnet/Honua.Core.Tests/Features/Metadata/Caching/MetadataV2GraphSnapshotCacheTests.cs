@@ -14,6 +14,9 @@ public sealed class MetadataV2GraphSnapshotCacheTests
 {
     private const string Environment = "test-env";
 
+    private static readonly IServiceScopeFactory NoServices =
+        new ServiceCollection().BuildServiceProvider().GetRequiredService<IServiceScopeFactory>();
+
     [Trait("Tier", "Fast")]
     [Fact]
     public async Task GetCurrentAsync_RepeatedCalls_LoadsBackingStoreOnce()
@@ -218,154 +221,66 @@ public sealed class MetadataV2GraphSnapshotCacheTests
 
     [Trait("Tier", "Fast")]
     [Fact]
-    public async Task GetCurrentAsync_WithRevisionProbe_PublishOnInstanceA_ReadOnInstanceBSeesItWithinTtl()
-    {
-        // One database, two Lambda instances, each with its own in-process cache and no broadcast.
-        var database = new CountingProvider(SnapshotWithRevision(1));
-        var probe = new DatabaseEtagProbe(database);
-        var cacheA = NewCache(ttlSeconds: 3600, out _);
-        var cacheB = NewCache(ttlSeconds: 3600, out _);
-
-        (await new CachingMetadataV2GraphProvider(database, cacheB, Environment, probe).GetCurrentAsync())
-            .Revision.Should().Be(1);
-
-        // Instance A publishes: the database moves to revision 2 and only A's cache is invalidated.
-        database.Next = SnapshotWithRevision(2);
-        cacheA.Invalidate(Environment);
-
-        // The next request on instance B (a new scope) must see the new revision, not 404 for the TTL.
-        var requestOnB = new CachingMetadataV2GraphProvider(database, cacheB, Environment, probe);
-        (await requestOnB.GetCurrentAsync()).Revision.Should()
-            .Be(2, "a publish on another instance must be visible on the next request without Redis (#6762)");
-        database.GetCurrentCalls.Should().Be(2, "the full catalog reloads only when the revision changed");
-
-        // Later requests reuse the reloaded snapshot: one probe each, no further loads.
-        (await new CachingMetadataV2GraphProvider(database, cacheB, Environment, probe).GetCurrentAsync())
-            .Revision.Should().Be(2);
-        database.GetCurrentCalls.Should().Be(2);
-    }
-
-    [Trait("Tier", "Fast")]
-    [Fact]
-    public async Task GetCurrentAsync_WithRevisionProbe_ProbesOncePerScope()
+    public async Task GetCurrentAsync_WithGeneration_ChangeOnAnotherTask_ReloadsOnceTheGenerationAdvances()
     {
         var database = new CountingProvider(SnapshotWithRevision(1));
-        var probe = new DatabaseEtagProbe(database);
-        var cache = NewCache(ttlSeconds: 3600, out _);
-        var scope = new CachingMetadataV2GraphProvider(database, cache, Environment, probe);
-
-        for (var i = 0; i < 5; i++)
-        {
-            (await scope.GetCurrentAsync()).Revision.Should().Be(1);
-        }
-
-        probe.Calls.Should().Be(1, "repeat reads inside one request reuse the validated snapshot");
-        database.GetCurrentCalls.Should().Be(1);
-
-        // A same-scope write invalidates the cache; the next read gets a different snapshot and is
-        // revalidated rather than served from the memo.
-        database.Next = SnapshotWithRevision(2);
-        cache.Invalidate(Environment);
-        (await scope.GetCurrentAsync()).Revision.Should().Be(2);
-        probe.Calls.Should().Be(2);
-    }
-
-    [Trait("Tier", "Fast")]
-    [Fact]
-    public async Task GetCurrentAsync_WithRevisionProbe_NoActivatedRevision_ServesCachedSnapshot()
-    {
-        var database = new CountingProvider(SnapshotWithRevision(1));
-        var probe = new DatabaseEtagProbe(database) { ReturnNull = true };
+        var generation = new FixedGeneration(1);
         var cache = NewCache(ttlSeconds: 3600, out _);
 
-        await new CachingMetadataV2GraphProvider(database, cache, Environment, probe).GetCurrentAsync();
-        await new CachingMetadataV2GraphProvider(database, cache, Environment, probe).GetCurrentAsync();
+        (await GenerationKeyed(database, cache, generation).GetCurrentAsync()).Revision.Should().Be(1);
 
-        database.GetCurrentCalls.Should().Be(1, "a compat/empty snapshot has no pointer row to compare, so the TTL governs");
+        database.Next = SnapshotWithRevision(2);
+        (await GenerationKeyed(database, cache, generation).GetCurrentAsync()).Revision.Should()
+            .Be(1, "a read serves the snapshot of the generation this task observed");
+
+        generation.Value = 2;
+        (await GenerationKeyed(database, cache, generation).GetCurrentAsync()).Revision.Should().Be(2);
+        (await GenerationKeyed(database, cache, generation).GetCurrentAsync()).Revision.Should().Be(2);
+        database.GetCurrentCalls.Should().Be(2, "the catalog is read once per generation");
     }
 
     [Trait("Tier", "Fast")]
     [Fact]
-    public async Task GetCurrentAsync_WithRevisionProbe_TtlExpiredAndRevisionUnchanged_DoesNotReload()
+    public async Task GetCurrentAsync_WithGeneration_TtlExpiredAndGenerationUnchanged_DoesNotReload()
     {
         var database = new CountingProvider(SnapshotWithRevision(1));
-        var probe = new DatabaseEtagProbe(database);
+        var generation = new FixedGeneration(1);
         var cache = NewCache(ttlSeconds: 10, out var clock);
 
-        await new CachingMetadataV2GraphProvider(database, cache, Environment, probe).GetCurrentAsync();
+        await GenerationKeyed(database, cache, generation).GetCurrentAsync();
         for (var lifetime = 0; lifetime < 5; lifetime++)
         {
             clock.Advance(TimeSpan.FromSeconds(11));
-            (await new CachingMetadataV2GraphProvider(database, cache, Environment, probe).GetCurrentAsync())
-                .Revision.Should().Be(1);
+            (await GenerationKeyed(database, cache, generation).GetCurrentAsync()).Revision.Should().Be(1);
         }
 
-        database.GetCurrentCalls.Should().Be(1, "a probe that confirms the revision renews the snapshot instead of re-reading the document");
+        database.GetCurrentCalls.Should().Be(1, "within one generation an expired snapshot is renewed, not read again");
     }
 
     [Trait("Tier", "Fast")]
     [Fact]
-    public async Task GetCurrentAsync_WithRevisionProbe_TtlExpiredAfterPublish_ReloadsOnce()
+    public async Task GetCurrentAsync_WithoutGeneration_TtlExpired_Reloads()
     {
         var database = new CountingProvider(SnapshotWithRevision(1));
-        var probe = new DatabaseEtagProbe(database);
         var cache = NewCache(ttlSeconds: 10, out var clock);
+        var sut = new CachingMetadataV2GraphProvider(database, cache, Environment);
 
-        await new CachingMetadataV2GraphProvider(database, cache, Environment, probe).GetCurrentAsync();
-        database.Next = SnapshotWithRevision(2);
+        await sut.GetCurrentAsync();
         clock.Advance(TimeSpan.FromSeconds(11));
+        await sut.GetCurrentAsync();
 
-        (await new CachingMetadataV2GraphProvider(database, cache, Environment, probe).GetCurrentAsync())
-            .Revision.Should().Be(2);
-        (await new CachingMetadataV2GraphProvider(database, cache, Environment, probe).GetCurrentAsync())
-            .Revision.Should().Be(2);
-        database.GetCurrentCalls.Should().Be(2);
+        database.GetCurrentCalls.Should().Be(2, "with no generation to key on, the lifetime bounds the snapshot");
     }
 
-    [Trait("Tier", "Fast")]
-    [Fact]
-    public async Task GetCurrentAsync_WithRevisionProbe_NoActivatedRevisionAfterTtl_ReloadsAsBefore()
-    {
-        var database = new CountingProvider(SnapshotWithRevision(1));
-        var probe = new DatabaseEtagProbe(database) { ReturnNull = true };
-        var cache = NewCache(ttlSeconds: 10, out var clock);
-
-        await new CachingMetadataV2GraphProvider(database, cache, Environment, probe).GetCurrentAsync();
-        clock.Advance(TimeSpan.FromSeconds(11));
-        await new CachingMetadataV2GraphProvider(database, cache, Environment, probe).GetCurrentAsync();
-
-        database.GetCurrentCalls.Should().Be(2, "with no revision to compare, the lifetime still bounds a compatibility snapshot");
-    }
-
-    [Trait("Tier", "Fast")]
-    [Fact]
-    public async Task GetCurrentAsync_WithRevisionProbe_CacheDisabled_DoesNotProbe()
-    {
-        var database = new CountingProvider(SnapshotWithRevision(1));
-        var probe = new DatabaseEtagProbe(database);
-        var cache = NewCache(ttlSeconds: 60, out _, enabled: false);
-
-        await new CachingMetadataV2GraphProvider(database, cache, Environment, probe).GetCurrentAsync();
-
-        probe.Calls.Should().Be(0, "every read already hits the store when caching is off");
-    }
-
-    [Trait("Tier", "Fast")]
-    [Fact]
-    public async Task InvalidateIfCurrent_KeepsNewerSnapshot()
-    {
-        var database = new CountingProvider(SnapshotWithRevision(2));
-        var cache = NewCache(ttlSeconds: 3600, out _);
-        await cache.GetOrLoadAsync(Environment, database.GetCurrentAsync);
-
-        cache.InvalidateIfCurrent(Environment, "\"rev-1\"");
-        await cache.GetOrLoadAsync(Environment, database.GetCurrentAsync);
-        database.GetCurrentCalls.Should().Be(1, "a stale-etag drop must not evict a snapshot that is already newer");
-
-        cache.InvalidateIfCurrent(Environment, "\"rev-2\"");
-        await cache.GetOrLoadAsync(Environment, database.GetCurrentAsync);
-        database.GetCurrentCalls.Should().Be(2);
-    }
+    private static CachingMetadataV2GraphProvider GenerationKeyed(
+        CountingProvider database, MetadataV2GraphSnapshotCache cache, FixedGeneration generation)
+        => new(database, cache, new MetadataV2GraphCacheConfiguration
+        {
+            Environment = Environment,
+            LoadScopeFactory = NoServices,
+            ResolveLoader = _ => database,
+            GenerationSource = generation,
+        });
 
     private static MetadataV2GraphSnapshotCache NewCache(int ttlSeconds, out TestClock clock, bool enabled = true)
     {
@@ -423,20 +338,12 @@ public sealed class MetadataV2GraphSnapshotCacheTests
             => new((MetadataV2GraphSnapshot?)null);
     }
 
-    private sealed class DatabaseEtagProbe(CountingProvider database)
-        : Honua.Core.Features.Metadata.Abstractions.IMetadataV2GraphRevisionProbe
+    private sealed class FixedGeneration(long value)
+        : Honua.Core.Features.Metadata.Abstractions.IConfigurationGenerationSource
     {
-        private int _calls;
+        public long Value { get; set; } = value;
 
-        public int Calls => Volatile.Read(ref _calls);
-
-        public bool ReturnNull { get; set; }
-
-        public ValueTask<string?> GetCurrentEtagAsync(CancellationToken cancellationToken = default)
-        {
-            Interlocked.Increment(ref _calls);
-            return new(ReturnNull ? null : database.Next.Etag);
-        }
+        public Task<long> GetGenerationAsync(CancellationToken cancellationToken) => Task.FromResult(Value);
     }
 
     private sealed class LoadGate

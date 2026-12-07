@@ -7,6 +7,7 @@ using Honua.Core.Exceptions;
 using Honua.Core.Features.Admin.Abstractions;
 using Honua.Core.Features.Admin.Domain;
 using Honua.Core.Features.Security.Abstractions;
+using Honua.Core.Features.Security.Domain;
 using Honua.Server.Features.Admin.Models;
 using Honua.Server.Features.Admin.Services;
 using Honua.Server.Features.Operations;
@@ -187,7 +188,10 @@ internal static class AdminEndpoints
 
             var response = new TableDiscoveryResponse
             {
-                Tables = tables
+                Tables = tables,
+                HiddenSchemas = await tableDiscoveryService.DiscoverHiddenSpatialSchemasAsync(
+                    connectionString,
+                    context.RequestAborted)
             };
 
             AdminLog.TableDiscoverySuccessful(logger, tables.Count, id);
@@ -207,8 +211,29 @@ internal static class AdminEndpoints
         }
     }
 
+    private static IResult CreateUnusableConnectionProblem(HttpContext context, DataConnectionUnusableException exception)
+        => exception.Reason == ConnectionFailureReason.CredentialsUnreadable
+            ? ProblemDetailsHelpers.CreateAdminProblem(
+                context, StatusCodes.Status503ServiceUnavailable, "Connection credentials unavailable", exception.ClientMessage)
+            : ProblemDetailsHelpers.CreateAdminProblem(
+                context, StatusCodes.Status422UnprocessableEntity, "Connection cannot be used", exception.ClientMessage);
+
     private static IResult CreateTableDiscoveryProblem(HttpContext context, Exception exception)
     {
+        if (exception is DataConnectionInactiveException)
+        {
+            return ProblemDetailsHelpers.CreateAdminProblem(
+                context,
+                StatusCodes.Status503ServiceUnavailable,
+                "Data connection inactive",
+                DataConnectionInactiveException.ClientMessage);
+        }
+
+        if (exception is DataConnectionUnusableException unusable)
+        {
+            return CreateUnusableConnectionProblem(context, unusable);
+        }
+
         if (exception is ServiceUnavailableException)
         {
             return ProblemDetailsHelpers.CreateAdminProblem(

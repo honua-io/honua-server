@@ -38,6 +38,19 @@ Install="$PWD"                      # the quickstart project directory
 dc() { docker compose --env-file .env "$@"; }
 ```
 
+<details>
+<summary>PowerShell</summary>
+
+```powershell
+$Install = (Get-Location).Path
+function dc {
+    & docker compose --env-file .env @args
+    if ($LASTEXITCODE -ne 0) { throw "Docker Compose exited with code $LASTEXITCODE" }
+}
+```
+
+</details>
+
 The quickstart's `.env` lists the project's files in `COMPOSE_FILE`: `compose.yaml`, the
 executor, Console when enabled, and the approved-image override `compose.executor.image.yaml`.
 Do not add `-f` to `dc`: an explicit file makes Compose ignore `COMPOSE_FILE`, so
@@ -61,12 +74,20 @@ single-host shape from the start: Production environment, Gate migration policy,
 a trusted proxy and hostname, and PostgreSQL and file storage on volumes.
 Run these blocks on the Linux Docker host from the root of the release source
 archive. Keep `docker/compose/docker-compose.production.yml` in that subdirectory,
-with `.env.production` and `secrets/` at the archive root. `scripts/docker/smoke-production.py` runs the
-same blocks against a published image on fresh volumes.
+with `.env.production` at the archive root. `scripts/docker/smoke-production.py`
+runs the same blocks against a published image on fresh volumes using a
+provisioned workload identity.
 
 Set `HONUA_IMAGE` to the release's immutable server image (`server.image` in its
-`customer-install-manifest.json`), then generate the private env file. The block
-fills every secret the Compose file requires; edit `HONUA_HOST` and
+`customer-install-manifest.json`). Set `HONUA_MANAGED_KEY_ENV` to an absolute
+path to a file with the applicable [managed wrapping key settings](configuration.md#managed-wrapping-keys).
+This file supplies both wrapping key references and the workload identity
+settings. For AWS web identity, include `AWS_REGION`, `AWS_ROLE_ARN` and
+`AWS_WEB_IDENTITY_TOKEN_FILE=/run/honua/identity/token`. For Vault, set
+`Operations__SecretChannel__VaultJwtFile=/run/honua/identity/token`.
+Set `HONUA_IDENTITY_DIRECTORY` in that file to the absolute path of the host
+directory containing that token. Keep the issuer-managed token readable by the
+server user (UID 1001) and mount it read-only. Edit `HONUA_HOST` and
 `HONUA_CORS_ORIGIN` in `.env.production` to your public hostname and browser origin.
 
 <!-- docs-validation:production.env mode=run -->
@@ -77,35 +98,16 @@ sed -i.orig \
   -e "s|^HONUA_IMAGE=.*|HONUA_IMAGE=${HONUA_IMAGE:?Set HONUA_IMAGE to the release server image digest}|" \
   -e "s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=$(openssl rand -hex 32)|" \
   -e "s|^HONUA_ADMIN_PASSWORD=.*|HONUA_ADMIN_PASSWORD=Aa1-$(openssl rand -hex 32)|" \
-  -e "s|^HONUA_MASTER_KEY=.*|HONUA_MASTER_KEY=$(openssl rand -hex 32)|" \
-  -e "s|^HONUA_KEYRING_PASSWORD=.*|HONUA_KEYRING_PASSWORD=$(openssl rand -hex 16)|" \
+  -e '/^Operations__SecretChannel__/d' \
   .env.production
 rm -f .env.production.orig
+printf '\n' >> .env.production
+cat "${HONUA_MANAGED_KEY_ENV:?Set the path to your managed key configuration file}" >> .env.production
 ```
 
-Production refuses to start until a PKCS#12 certificate encrypts the operation key
-ring that the database holds. Generate it under `secrets/` at the archive root. A
-one-shot step in the Compose file sets it to owner root, group 1001 (the server's
-group), mode `0640` before the server starts; the block removes any earlier copy
-first because you cannot overwrite that root-owned file.
-
-<!-- docs-validation:production.keyring mode=run -->
-```bash
-mkdir -p secrets
-HONUA_KEYRING_PASSWORD="$(sed -n 's/^HONUA_KEYRING_PASSWORD=//p' .env.production)"
-openssl req -x509 -newkey rsa:2048 \
-  -keyout secrets/keyring.pem -out secrets/keyring.crt \
-  -days 3650 -nodes -subj "/CN=honua-production"
-rm -f secrets/keyring.pfx
-openssl pkcs12 -export \
-  -inkey secrets/keyring.pem -in secrets/keyring.crt \
-  -out secrets/keyring.pfx -passout "pass:${HONUA_KEYRING_PASSWORD}"
-rm -f secrets/keyring.pem secrets/keyring.crt
-chmod 600 secrets/keyring.pfx
-```
-
-Keep `.env.production` and `secrets/keyring.pfx` with the volumes. Losing the env
-file loses the database credentials and the connection encryption key.
+Keep a private backup of `.env.production` and record the two provider keys
+and their retention policy. Restore workloads obtain fresh identity credentials
+with access to the original keys and their retained versions.
 
 Start the stack. The first `create` makes the Compose network so the block can
 read its gateway: that is the source address Honua sees for a reverse proxy (such
@@ -147,7 +149,11 @@ refused until the canonical migration or schema verification succeeds. Permanent
 database incompatibility or migration failures still require operator action.
 An explicit `HONUA_DB_DEGRADED_START` or
 `Database__StartupResilience__DegradedStartEnabled` setting takes precedence;
-Production container defaults retain fail-fast behavior unless opted in. If
+Production container defaults retain fail-fast behavior unless opted in. A
+fail-fast start still waits for a database that refuses connections or is still
+starting up: it retries with backoff, logging each attempt, for up to
+`Database__StartupResilience__DatabaseStartingWait` (default 60 seconds), then
+twice more within about 1.5 seconds, before it stops. Authentication failures and a missing PostGIS extension stop it at once. If
 background migrations are disabled, recovery verifies the externally prepared
 schema rather than assuming it is current. Docker health based on liveness is
 not evidence that Honua is ready: check `/healthz/ready` and its typed reason.
@@ -293,24 +299,22 @@ this recipe with live customer data.
 Write the binary files inside the containers and copy them out, rather than
 redirecting binary streams through the shell. Because the chiseled `honua`
 serving image ships no shell or `tar`, the one-off storage archive container
-uses the pinned Alpine utility image (`alpine:3.24`) as root with
+uses the pinned Alpine utility image (`alpine:3.25`) as root with
 file-ownership capabilities so the storage owner is preserved; the running
 server keeps its unprivileged, dropped-capabilities configuration. Keep
 `$Backup` — the restore needs it.
 
-The backup keeps the installation directory with the data, as `install.tar.gz`:
-`.env`, every Compose file including your own overrides and `edge.yaml`, the image
-lock `images.json`, the Console files, the PROJ grid build context, and `secrets/`,
-which holds the generated database and admin credentials, the connection
-encryption key and the operation key ring. Without `secrets/` a restored database
-cannot decrypt its stored connection credentials. The same root utility container
-as the storage archive takes it, because the quickstart makes `secrets/keyring.pfx`
-readable only by root and the containers' group; the executor's own `backups/` and
-earlier `backup-*` directories are left out. The bash block creates the backup
-directory owner-only (`mkdir -m 700`); keep the copy that private off-host. The
-local approved operations manager keeps its approvals and audit trail in its own
-volume (`compose-manager-postgres`), which this recipe does not copy: retain that
-volume, or follow the coordinated [backup and restore policy](backup-and-restore.md).
+The backup keeps the installation directory with the data as `install.tar.gz`.
+It includes `.env`, Compose files and overrides, `edge.yaml`, the image lock,
+Console files, the PROJ grid build context, and the generated database and admin
+credentials under `secrets/`. Keep any workload identity file outside the
+installation directory and exclude it from backups. Retain access to both
+managed wrapping keys, including historical versions used by the backup. Record
+the corresponding deployment configuration revision. The executor's own
+`backups/` and earlier `backup-*` directories are excluded. Keep the off-host
+copy private. The local approved operations manager keeps its approvals and audit
+trail in its own volume (`compose-manager-postgres`), which this recipe does not
+copy. Retain that volume or follow the coordinated [backup and restore policy](backup-and-restore.md).
 
 Take the backup:
 
@@ -318,7 +322,7 @@ Take the backup:
 Backup="$Install/backup-$(date +%Y%m%d-%H%M%S)"
 mkdir -m 700 "$Backup"
 docker run --rm --user 0 --cap-add DAC_OVERRIDE -v "$Install:/install:ro" -v "$Backup:/backup" \
-  alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf \
+  alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc \
   tar -czf /backup/install.tar.gz --exclude=./backups --exclude='./backup-*' -C /install .
 dc stop honua
 dc exec -T postgres pg_dump -U honua -d honua -Fc -f /tmp/honua-backup.dump
@@ -327,15 +331,14 @@ StorageVol="$(docker inspect "$(dc ps -aq honua)" --format '{{range .Mounts}}{{i
 docker run --rm --user 0 --cap-add DAC_OVERRIDE --cap-add CHOWN --cap-add FOWNER \
   -v "${StorageVol:?Missing storage volume}:/var/lib/honua/storage:ro" \
   -v "$Backup:/backup" \
-  alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf \
+  alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc \
   tar -czf /backup/storage.tar.gz -C /var/lib/honua/storage .
 sha256sum "$Backup/database.dump" "$Backup/storage.tar.gz"
 dc start honua
 dc up -d --wait --wait-timeout 180
 ```
 
-Then read a known layer back (the quickstart's `honua query`, or `journey.py --verify-only`
-on a Linux or Windows package install).
+Then read a known layer back with the quickstart's `honua query` on a managed-key installation.
 
 <details>
 <summary>PowerShell</summary>
@@ -344,7 +347,7 @@ on a Linux or Windows package install).
 $Backup = Join-Path $Install ('backup-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
 New-Item -ItemType Directory -Path $Backup | Out-Null
 docker run --rm --user 0 --cap-add DAC_OVERRIDE -v "${Install}:/install:ro" -v "${Backup}:/backup" `
-    alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf `
+    alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc `
     tar -czf /backup/install.tar.gz --exclude=./backups --exclude='./backup-*' -C /install .
 dc stop honua
 try {
@@ -355,7 +358,7 @@ try {
     docker run --rm --user 0 --cap-add DAC_OVERRIDE --cap-add CHOWN --cap-add FOWNER `
         -v "${StorageVol}:/var/lib/honua/storage:ro" `
         -v "${Backup}:/backup" `
-        alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf `
+        alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc `
         tar -czf /backup/storage.tar.gz -C /var/lib/honua/storage .
     Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $Backup 'database.dump'), (Join-Path $Backup 'storage.tar.gz') | Format-Table
 } finally { dc start honua }
@@ -389,28 +392,29 @@ restore command fails; do not resume with a partial database or storage restore.
 Restore it, using the backup directory from above:
 
 ```bash
+set -euo pipefail
 test -f "$Backup/database.dump"
 test -f "$Backup/storage.tar.gz"
 dc stop honua
 dc cp "$Backup/database.dump" postgres:/tmp/honua-restore.dump
 dc exec -T postgres dropdb -U honua --force --if-exists honua
 dc exec -T postgres pg_restore -U honua -d postgres --create --exit-on-error /tmp/honua-restore.dump
+dc exec -T postgres psql -X -U honua -d honua -v ON_ERROR_STOP=1 -c "DELETE FROM honua.operation_secrets; DELETE FROM honua.security_tokens WHERE kind <> 'PortalPrincipalRevocation';" || exit 1
+remaining="$(dc exec -T postgres psql -XAt -U honua -d honua -v ON_ERROR_STOP=1 -c "SELECT (SELECT count(*) FROM honua.operation_secrets) + (SELECT count(*) FROM honua.security_tokens WHERE kind <> 'PortalPrincipalRevocation')")" || exit 1
+test "$remaining" = 0 || exit 1
 StorageVol="$(docker inspect "$(dc ps -aq honua)" --format '{{range .Mounts}}{{if eq .Destination "/var/lib/honua/storage"}}{{.Name}}{{end}}{{end}}')"
 docker run --rm --user 0 --cap-add DAC_OVERRIDE --cap-add CHOWN --cap-add FOWNER \
   -v "${StorageVol:?Missing storage volume}:/var/lib/honua/storage" \
   -v "$Backup:/backup:ro" \
-  alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf \
+  alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc \
   sh -c 'tar -tzf /backup/storage.tar.gz >/dev/null && find /var/lib/honua/storage -mindepth 1 -maxdepth 1 -exec rm -rf -- {} + && tar -xzf /backup/storage.tar.gz -C /var/lib/honua/storage'
-dc start honua
-dc up -d --wait --wait-timeout 180
 ```
-
-Then read a known layer back before readmitting traffic.
 
 <details>
 <summary>PowerShell</summary>
 
 ```powershell
+$ErrorActionPreference = 'Stop'
 $Backup = 'C:\path\to\the\verified\backup'
 if (-not (Test-Path -LiteralPath (Join-Path $Backup 'database.dump'))) { throw 'Database backup not found' }
 if (-not (Test-Path -LiteralPath (Join-Path $Backup 'storage.tar.gz'))) { throw 'Storage backup not found' }
@@ -418,22 +422,30 @@ dc stop honua
 dc cp (Join-Path $Backup 'database.dump') postgres:/tmp/honua-restore.dump
 dc exec -T postgres dropdb -U honua --force --if-exists honua
 dc exec -T postgres pg_restore -U honua -d postgres --create --exit-on-error /tmp/honua-restore.dump
+dc exec -T postgres psql -X -U honua -d honua -v ON_ERROR_STOP=1 -c "DELETE FROM honua.operation_secrets; DELETE FROM honua.security_tokens WHERE kind <> 'PortalPrincipalRevocation';"
+$remaining = dc exec -T postgres psql -XAt -U honua -d honua -v ON_ERROR_STOP=1 -c "SELECT (SELECT count(*) FROM honua.operation_secrets) + (SELECT count(*) FROM honua.security_tokens WHERE kind <> 'PortalPrincipalRevocation')"
+if ("$remaining".Trim() -ne '0') { throw 'Restored credentials remain' }
 $StorageVol = docker inspect (dc ps -aq honua) --format '{{range .Mounts}}{{if eq .Destination "/var/lib/honua/storage"}}{{.Name}}{{end}}{{end}}'
 if (-not $StorageVol) { throw 'Missing storage volume' }
 docker run --rm --user 0 --cap-add DAC_OVERRIDE --cap-add CHOWN --cap-add FOWNER `
     -v "${StorageVol}:/var/lib/honua/storage" `
     -v "${Backup}:/backup:ro" `
-    alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf `
+    alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc `
     sh -c 'tar -tzf /backup/storage.tar.gz >/dev/null && find /var/lib/honua/storage -mindepth 1 -maxdepth 1 -exec rm -rf -- {} + && tar -xzf /backup/storage.tar.gz -C /var/lib/honua/storage'
-dc start honua
-dc up -d --wait --wait-timeout 180
+if ($LASTEXITCODE -ne 0) { throw 'Storage restore failed' }
 ```
 
 </details>
 
+Leave services and external deliveries stopped while reconciling principal and API-key revocations, queued jobs and deliveries against the independent recovery inventory. These commands use the packaged `honua` schema. Use your configured schema for a custom deployment. After reconciling and authorizing restart, run `dc up -d --wait --wait-timeout 180` and verify a known layer and its stored values before admitting traffic. [Restore and verify](backup-and-restore.md#restore-sequence)
+
 ## Upgrade & Rollback
 
-When the Compose executor from the [quickstart](../../get-started/quickstart.md#approved-operations-and-recovery) is enabled, convergence and rollback of the registered project are product-managed. The server asks a sidecar over a local socket. A rollback across a reader-incompatible or contract migration restores a verified database backup before the prior image starts. The file-storage archive in the backup recipe above stays an operator step. The executor does not run arbitrary Compose commands, and contract-migration nonces stay on the migrate-only path.
+Start the managed-key release in a fresh installation. For a cross-version recovery,
+use an image pair qualified with the same managed-key format and retain the original
+wrapping keys. [Managed key custody](upgrade-and-rollback.md#managed-key-custody).
+
+When the Compose executor from the [quickstart](../../get-started/quickstart.md#approved-operations-and-recovery) is enabled, convergence and rollback of the registered project are product-managed. The server asks a sidecar over a local socket. A rollback across a reader-incompatible or contract migration restores a verified database backup and invalidates credentials. The executor keeps a durable `restore-pending` file in its backup directory. Verify the restored schema and credentials, reconcile revocations and queued work, then clear the file and resume the rollback. The file-storage archive in the backup recipe above stays an operator step. The executor does not run arbitrary Compose commands, and contract-migration nonces stay on the migrate-only path.
 
 Use the signed release lock's next server digest and compatible clients together.
 Retain the previous `.env`, installed-package list and backup. A single-node

@@ -12,7 +12,7 @@ class AotContainerFixtureTests(unittest.TestCase):
     def test_capped_fixture_uses_shared_seed_and_restart(self) -> None:
         options = fixture.ContainerOptions(
             boot_timeout=90,
-            environment=("RateLimiting__Enabled=false",),
+            environment=("RateLimiting__General__Enabled=false",),
             memory_limit_bytes=1024**3,
         )
         lifecycle = Mock()
@@ -34,7 +34,7 @@ class AotContainerFixtureTests(unittest.TestCase):
         self.assertEqual(app[-1], "server-image")
         self.assertIn("--memory=1073741824", app)
         self.assertIn("--memory-swap=1073741824", app)
-        self.assertIn("RateLimiting__Enabled=false", app)
+        self.assertIn("RateLimiting__General__Enabled=false", app)
         self.assertEqual(stop, ["stop", session.app_container])
         self.assertEqual(start, ["start", session.app_container])
         self.assertEqual(lifecycle.mock_calls, [
@@ -71,9 +71,7 @@ class AotContainerFixtureTests(unittest.TestCase):
         mount = f"{fixture.REPO_ROOT / 'src/Honua.Server/appsettings.Test.json'}:/app/appsettings.Test.json:ro"
         self.assertIn(mount, args)
         self.assertEqual(args[args.index(mount) - 1], "-v")
-        key_entries = [a for a in args if a.startswith("Security__ConnectionEncryption__MasterKey=")]
-        self.assertEqual(len(key_entries), 1)
-        self.assertEqual(len(key_entries[0].split("=", 1)[1]), 64)
+        self.assertIn("ASPNETCORE_ENVIRONMENT=Test", args)
 
     def test_wait_for_postgis_probes_tcp_loopback_not_init_socket(self) -> None:
         ok = Mock(returncode=0)

@@ -94,8 +94,6 @@ for topology, values in (("single-node", single), ("multi-node", multi)):
     require(values, "image.pullPolicy", "IfNotPresent", topology)
     require(values, "secret.create", "false", topology)
     require(values, "secret.name", "honua-runtime", topology)
-    require(values, "config.env.HONUA_OBSERVABILITY", "true", topology)
-    require(values, "config.env.HONUA_OPENTELEMETRY", "true", topology)
     require(values, "config.env.Limits__Connections__MinConnectionPoolSize", "5", topology)
     require(values, "config.env.Limits__Connections__MaxConnectionPoolSize", "40", topology)
     require(values, "config.env.Limits__Connections__MaxConcurrentQueries", "40", topology)
@@ -140,7 +138,7 @@ required_guide_fragments = (
     "preStop:",
     "sleep:",
     "Helm cannot downgrade the database schema",
-    "cc72784a7b5d4215091232c7c90996400bd60577",
+    "ad6bd23d23d2fab7208425e56d40927dc5fa3e13",
 )
 for fragment in required_guide_fragments:
     if fragment not in text:

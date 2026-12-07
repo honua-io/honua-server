@@ -5,8 +5,12 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using FluentAssertions;
+using Honua.Core.Features.Infrastructure.Abstractions;
+using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Raster.Abstractions;
+using Honua.Core.Features.Raster.Domain;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
@@ -14,6 +18,7 @@ using Honua.TestKit.Extensions;
 using Honua.TestKit.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Protocols.Cog;
 
@@ -27,8 +32,9 @@ public class CogEndpointTests : IAsyncLifetime
 
     public CogEndpointTests()
     {
-        // Registration indexes 1 and 2 each identify one publication. Index 3 is
-        // deliberately shared by two services to exercise the fail-closed boundary.
+        // Storage layers 1 and 2 each have one publication. Storage layer 3 is deliberately
+        // published by two services to exercise the fail-closed boundary. Service layer
+        // indexes (11 to 15) never coincide with a storage layer id.
         var builder = new TestMetadataV2GraphBuilder();
         for (var storageLayerId = 1; storageLayerId <= 4; storageLayerId++)
         {
@@ -40,9 +46,11 @@ public class CogEndpointTests : IAsyncLifetime
                 .AddStorageBinding(bindingId, resourceId, $"rasters:{storageLayerId}", storageLayerId: storageLayerId)
                 .AddService(serviceId, serviceId, protocols: [ServiceProtocols.ImageServer])
                 .AddPublication($"cog-publication-{storageLayerId}", serviceId, resourceId,
-                    layerIndex: Math.Min(storageLayerId, 3), storageBindingId: bindingId,
+                    layerIndex: storageLayerId + 10, storageBindingId: bindingId,
                     publicationType: MetadataV2LayerType.EsriImageLayer);
         }
+        builder.AddPublication("cog-publication-3-shared", "cog-service-4", "cog-resource-3",
+            layerIndex: 15, storageBindingId: "cog-binding-3", publicationType: MetadataV2LayerType.EsriImageLayer);
         var graph = builder.BuildProvider();
         _fixture = new WebAppFixture().ConfigureServices(services =>
         {
@@ -50,7 +58,77 @@ public class CogEndpointTests : IAsyncLifetime
             services.RemoveAll<IMetadataV2GraphStore>();
             services.AddSingleton<IMetadataV2GraphProvider>(graph);
             services.AddSingleton<IMetadataV2GraphStore>(graph);
+            services.RemoveAll<ICloudRangeReader>();
+            services.AddSingleton(CreateRangeReaderWithUtmObject());
+            services.RemoveAll<ICogMetadataReader>();
+            services.AddSingleton(CreateMetadataReaderWithUtmObject());
         });
+    }
+
+    private const string UtmObjectKey = "utm-drone.tif";
+    private const string RotatedObjectKey = "rotated.tif";
+
+    // Only the UTM and rotated objects can be read; every other object stays unscanned at registration.
+    private static ICloudRangeReader CreateRangeReaderWithUtmObject()
+    {
+        var reader = Substitute.For<ICloudRangeReader>();
+        reader.Provider.Returns(CloudStorageProvider.AwsS3);
+        reader.GetObjectMetadataAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(new CloudObjectMetadata { SizeBytes = 0 });
+        reader.GetObjectMetadataAsync("test-bucket", UtmObjectKey, Arg.Any<CancellationToken>())
+            .Returns(new CloudObjectMetadata { SizeBytes = 4096, ETag = "utm-etag" });
+        reader.GetObjectMetadataAsync("test-bucket", RotatedObjectKey, Arg.Any<CancellationToken>())
+            .Returns(new CloudObjectMetadata { SizeBytes = 4096, ETag = "rotated-etag" });
+        return reader;
+    }
+
+    private static ICogMetadataReader CreateMetadataReaderWithUtmObject()
+    {
+        var metadataReader = Substitute.For<ICogMetadataReader>();
+        metadataReader.ReadMetadataAsync(Arg.Any<ICloudRangeReader>(), "test-bucket", UtmObjectKey, Arg.Any<CancellationToken>())
+            .Returns(new CogMetadata(
+                Width: 512,
+                Height: 512,
+                BandCount: 3,
+                PixelType: "uint8",
+                Srid: 32610,
+                Compression: "DEFLATE",
+                TileWidth: 256,
+                TileHeight: 256,
+                OverviewLevels: [new CogOverviewLevel(0, 512, 512, 8, [64, 128, 192, 256], [64, 64, 64, 64])],
+                Extent: new RasterExtent { XMin = 500000, YMin = 4100000, XMax = 500512, YMax = 4100512, Srid = 32610 },
+                PhotometricInterpretation: 2));
+        metadataReader.ReadMetadataAsync(Arg.Any<ICloudRangeReader>(), "test-bucket", RotatedObjectKey, Arg.Any<CancellationToken>())
+            .Returns<CogMetadata>(_ => throw new InvalidDataException("COG ModelTransformation is rotated."));
+        return metadataReader;
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/cloud-rasters")]
+    public async Task RegisterCog_UnreadableHeader_Returns422WithoutParserDetail()
+    {
+        using var response = await RegisterObjectAsync(layerId: 1, RotatedObjectKey);
+
+        response.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
+        var body = await response.Content.ReadAsStringAsync();
+        using var problem = JsonDocument.Parse(body);
+        problem.RootElement.GetProperty("code").GetString().Should().Be("COG_INVALID_SOURCE");
+        body.Should().NotContain("ModelTransformation");
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/cloud-rasters")]
+    public async Task RegisterCog_UtmSourceOnManagedOnlyInstall_Returns422WithoutGdalRemedy()
+    {
+        using var response = await RegisterObjectAsync(layerId: 1, UtmObjectKey);
+
+        response.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
+        using var problem = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        problem.RootElement.GetProperty("code").GetString().Should().Be("COG_UNSUPPORTED_CRS");
+        problem.RootElement.GetProperty("detail").GetString().Should().Contain("EPSG:32610");
+        problem.RootElement.TryGetProperty("promotion", out _).Should().BeFalse(
+            "a managed-only install has no native worker to run the GDAL promotion");
+        (await ListStoredRegistrationsAsync(1)).Should().NotContain(registration => registration.ObjectKey == UtmObjectKey);
     }
 
     public async Task InitializeAsync()
@@ -192,21 +270,50 @@ public class CogEndpointTests : IAsyncLifetime
 
     [IntegrationTest]
     [Endpoint("POST /api/v1/admin/cloud-rasters")]
-    public async Task RegisterCog_WithAmbiguousPublicationIndex_Returns404WithoutRegistration()
+    public async Task RegisterCog_WithAmbiguousStorageLayer_Returns404WithoutRegistration()
     {
-        var response = await _client.PostAsJsonAsync("/api/v1/admin/cloud-rasters", new
-        {
-            layerId = 3,
-            name = "ambiguous-cog",
-            provider = "AwsS3",
-            bucket = "test-bucket",
-            objectKey = "ambiguous.tif"
-        });
+        using var response = await RegisterObjectAsync(layerId: 3, "ambiguous.tif");
 
         response.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await ListStoredRegistrationsAsync(3)).Should().BeEmpty();
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/cloud-rasters")]
+    public async Task RegisterCog_WithServiceLayerIndex_Returns400WithoutRegistration()
+    {
+        using var response = await RegisterObjectAsync(layerId: 11, "index.tif");
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await response.Content.ReadAsStringAsync()).Should().Contain("layerId must be a storage layer id");
+        (await ListStoredRegistrationsAsync(11)).Should().BeEmpty();
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /api/v1/admin/cloud-rasters")]
+    public async Task ListCogs_WithServiceLayerIndex_Returns400()
+    {
+        using var response = await _client.GetAsync("/api/v1/admin/cloud-rasters?layerId=11");
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await response.Content.ReadAsStringAsync()).Should().Contain("layerId must be a storage layer id");
+    }
+
+    private Task<HttpResponseMessage> RegisterObjectAsync(int layerId, string objectKey)
+        => _client.PostAsJsonAsync("/api/v1/admin/cloud-rasters", new
+        {
+            layerId,
+            name = Path.GetFileNameWithoutExtension(objectKey),
+            provider = "AwsS3",
+            bucket = "test-bucket",
+            objectKey,
+        });
+
+    private async Task<Honua.Core.Features.Raster.Domain.CogRegistration[]> ListStoredRegistrationsAsync(int layerId)
+    {
         await using var scope = _fixture.Services.CreateAsyncScope();
         var store = scope.ServiceProvider.GetRequiredService<Honua.Core.Features.Raster.Abstractions.ICogStore>();
-        (await store.ListByLayerAsync(3)).Should().BeEmpty();
+        return await store.ListByLayerAsync(layerId);
     }
 
     [IntegrationTest]

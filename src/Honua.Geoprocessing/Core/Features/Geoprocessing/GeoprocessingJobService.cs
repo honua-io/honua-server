@@ -680,7 +680,7 @@ internal sealed partial class GeoprocessingJobService : IGeoprocessingJobService
         // Protocol metadata lands on the same durable parameter bag the operator's workload
         // definition, the server's own stamps and the compute backends use. Refuse request
         // metadata in those namespaces here, in the shared path and before the approval lane can
-        // persist it, so no adapter can carry such a key into the job spec (SEC-8). Server-owned
+        // persist it, so no adapter can carry such a key into the job spec. Server-owned
         // keys are stamped further down, after this check.
         if (GeoprocessingReservedParameterPolicy.FindReservedKey(protocolMetadata, inheritsSubmitterSecurityContext)
             is { } reservedKey)
@@ -1580,14 +1580,16 @@ internal sealed partial class GeoprocessingJobService : IGeoprocessingJobService
             GeoprocessingServiceLog.DestructivePlanDetected(_logger, plan.PlanId ?? "", approvalGatedProcessId);
         }
 
-        var approval = _authorizer.EvaluateApproval(
-            principal,
-            new OperatorAuthorizationRequest
-            {
-                ResourceType = OperatorResourceType.Process,
-                Operation = OperatorOperation.Execute,
-                IsDestructive = approvalGatedProcessId != null
-            });
+        var approval = AgentPrincipal.IsAgent(principal)
+            ? ApprovalRequirement.Required(AgentPlanExecutionPolicyRef, "agent-change-requires-human-approval")
+            : _authorizer.EvaluateApproval(
+                principal,
+                new OperatorAuthorizationRequest
+                {
+                    ResourceType = OperatorResourceType.Process,
+                    Operation = OperatorOperation.Execute,
+                    IsDestructive = approvalGatedProcessId != null
+                });
 
         if (!approval.IsRequired)
         {
@@ -1640,6 +1642,7 @@ internal sealed partial class GeoprocessingJobService : IGeoprocessingJobService
         // resource gates (mutating tier, per-layer read) are NOT bypassed —
         // SubmitJobCoreAsync re-runs them against the payload's revalidated submitter
         // snapshot, so a grant revoked while the proposal waited denies the resume.
+        ApprovedProcessDefaults.Verify(payload.Plan, _processCatalog, payload.Metadata);
         var principal = BuildResumePrincipal(payload.RequestedBy);
         return await SubmitJobCoreAsync(
                 payload.Plan,

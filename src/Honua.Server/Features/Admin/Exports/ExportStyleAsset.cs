@@ -98,18 +98,18 @@ internal static class ExportStyleAsset
         var layers = new JsonArray();
         if (geometryTypes.Count == 0 || geometryTypes.Any(type => type.Contains("Polygon", StringComparison.OrdinalIgnoreCase)))
         {
-            layers.Add(Layer("fill", new JsonObject { ["fill-color"] = Color, ["fill-opacity"] = 0.4 }));
-            layers.Add(Layer("line", new JsonObject { ["line-color"] = OutlineColor, ["line-width"] = 0.75 }));
+            layers.Add((JsonNode)Layer("fill", new JsonObject { ["fill-color"] = Color, ["fill-opacity"] = 0.4 }));
+            layers.Add((JsonNode)Layer("line", new JsonObject { ["line-color"] = OutlineColor, ["line-width"] = 0.75 }));
         }
 
         if (geometryTypes.Count == 0 || geometryTypes.Any(type => type.Contains("Line", StringComparison.OrdinalIgnoreCase)))
         {
-            layers.Add(Layer("line", new JsonObject { ["line-color"] = Color, ["line-width"] = 2 }));
+            layers.Add((JsonNode)Layer("line", new JsonObject { ["line-color"] = Color, ["line-width"] = 2 }));
         }
 
         if (geometryTypes.Count == 0 || geometryTypes.Any(type => type.Contains("Point", StringComparison.OrdinalIgnoreCase)))
         {
-            layers.Add(Layer("circle", new JsonObject
+            layers.Add((JsonNode)Layer("circle", new JsonObject
             {
                 ["circle-color"] = Color,
                 ["circle-radius"] = 4,

@@ -112,7 +112,7 @@ internal sealed class AdminPortalCredentialVerifier(
             Roles: AdminRoles,
             // Bind the token to the password value it was minted from, so rotating the
             // password (or the secret it resolves from) stops the tokens issued from the
-            // previous one instead of leaving them valid for their whole lifetime (SEC-9).
+            // previous one instead of leaving them valid for their whole lifetime.
             Source: new PortalCredentialSource(
                 PortalCredentialSourceKind.AdminPassword,
                 Reference: null,
@@ -136,28 +136,31 @@ internal sealed class AdminPortalCredentialVerifier(
 
     private PortalCredentialPrincipal? CreateManagedKeyPrincipal(AdminApiKeyRecord record)
     {
-        // This bridge mints token roles, not API-key permission, layer-write, or
-        // approved-operation claims. Refuse credentials whose authority it cannot
-        // preserve rather than widening scoped keys.
-        var roles = ManagedKeyExchangeAuthority.ResolveTokenRoles(record);
-        if (roles is null)
+        // This bridge preserves a full-admin key's role or a layer-scoped write key's own
+        // grants; any other constrained key is refused rather than widened.
+        var authority = ManagedKeyExchangeAuthority.ResolveTokenAuthority(record);
+        if (authority is null)
         {
             return null;
         }
 
+        // The key, not the shared admin account, is the principal, so edits and audit name it.
         return new PortalCredentialPrincipal(
-            PrincipalId: AdminUsername,
+            PrincipalId: record.Name,
             DisplayName: record.Name,
             TenantId: _tenantContext?.TenantId,
-            Roles: roles,
+            Roles: authority.Roles,
             // Record the key the token derives from, plus its expiry, so the issued token is
             // clamped to the key's own lifetime and stops the moment the key is revoked,
-            // expires or is rotated (SEC-9).
+            // expires or is rotated.
             Source: new PortalCredentialSource(
                 PortalCredentialSourceKind.ManagedApiKey,
                 Reference: record.Id.ToString("D"),
                 Version: PortalCredentialSourceVersion.ForManagedKey(record),
-                ExpiresAt: record.ExpiresAt));
+                ExpiresAt: record.ExpiresAt))
+        {
+            Permissions = authority.Permissions,
+        };
     }
 
     private async Task<AdminApiKeyValidationResult?> TryValidateStoredKeyAsync(

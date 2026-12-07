@@ -300,8 +300,13 @@ internal static class NAServerEndpoints
         {
             var caps = NAServerInputCaps.FromConfiguration(configuration);
             var request = NAServerParameterTranslation.BuildRouteSolveRequest(parameters, caps);
-            var includeRoutes = ReadBool(parameters, "returnRoutes", defaultValue: true);
-            var includeDirections = ReadBool(parameters, "returnDirections", defaultValue: false);
+            var output = new NAServerRouteOutput
+            {
+                OutSrid = request.OutSrid,
+                IncludeRoutes = ReadBool(parameters, "returnRoutes", defaultValue: true),
+                IncludeDirections = ReadBool(parameters, "returnDirections", defaultValue: false),
+                DirectionsLengthUnit = NAServerParameterTranslation.ParseDirectionsLengthUnits(parameters),
+            };
 
             var capabilityError = ValidateProviderCapabilities(
                 context, capabilities, request.Barriers, request.TravelMode);
@@ -311,8 +316,7 @@ internal static class NAServerEndpoints
             }
 
             var result = await routing.SolveRouteAsync(request, ct);
-            var response = NAServerResultMapping.MapRoute(
-                result, request.OutSrid, includeRoutes, includeDirections);
+            var response = NAServerResultMapping.MapRoute(result, output);
 
             return WriteResponse(
                 context,
@@ -435,7 +439,8 @@ internal static class NAServerEndpoints
     {
         if (IsPrettyJson(context, parameters))
         {
-            return Results.Json(response, PrettyJsonOptions, contentType: JsonContentType);
+            var prettyTypeInfo = PrettyJsonOptions.GetTypeInfo<T>();
+            return Results.Json(response, prettyTypeInfo, contentType: JsonContentType);
         }
 
         return Results.Json(response, typeInfo, contentType: JsonContentType);
@@ -486,7 +491,12 @@ internal static class NAServerEndpoints
         {
             var caps = NAServerInputCaps.FromConfiguration(configuration);
             var request = NAServerParameterTranslation.BuildClosestFacilitySolveRequest(parameters, caps);
-            var includeDirections = ReadBool(parameters, "returnDirections", defaultValue: false);
+            var output = new NAServerRouteOutput
+            {
+                OutSrid = request.OutSrid,
+                IncludeDirections = ReadBool(parameters, "returnDirections", defaultValue: false),
+                DirectionsLengthUnit = NAServerParameterTranslation.ParseDirectionsLengthUnits(parameters),
+            };
 
             var capabilityError = ValidateProviderCapabilities(
                 context, capabilities, request.Barriers, request.TravelMode);
@@ -496,7 +506,7 @@ internal static class NAServerEndpoints
             }
 
             var result = await routing.SolveClosestFacilityAsync(request, ct);
-            var response = NAServerResultMapping.MapClosestFacility(result, request.OutSrid, includeDirections);
+            var response = NAServerResultMapping.MapClosestFacility(result, output);
 
             return WriteResponse(
                 context,

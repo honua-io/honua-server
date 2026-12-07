@@ -96,6 +96,7 @@ internal sealed partial class PostgresMetadataV2GraphStore : ICatalogActivationW
             _cachedCurrent = null;
             _cacheInvalidator?.Invalidate(_environment);
         }
+        await NotifyGenerationRefresherAsync(cancellationToken).ConfigureAwait(false);
         return CatalogRollbackOutcome.RolledBack;
     }
 

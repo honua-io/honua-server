@@ -10,6 +10,15 @@ public sealed class ObjectStorageSetupResponse
     public string? QuickCreateUrl { get; init; }
 
     public required string RoleNamePrefix { get; init; }
+
+    // The principal the honua-connection-* role must trust; null when this server does not know it.
+    public string? TrustedPrincipalArn { get; init; }
+
+    // The value of the role's required honua-installation tag; null when this server does not know it.
+    public string? InstallationId { get; init; }
+
+    // One sentence per value above that this server does not know, saying where to find it.
+    public IReadOnlyList<string> UnknownValueNotes { get; init; } = [];
 }
 
 public sealed class ObjectStorageConnectionCreatedResponse
@@ -30,6 +39,9 @@ public sealed class ObjectStorageBrowseResponse
     public IReadOnlyList<ObjectStorageObjectResponse> Objects { get; init; } = [];
 
     public bool Truncated { get; init; }
+
+    // Pass back as continuationToken to read the next page of the same prefix.
+    public string? NextContinuationToken { get; init; }
 }
 
 public sealed class ObjectStorageObjectResponse

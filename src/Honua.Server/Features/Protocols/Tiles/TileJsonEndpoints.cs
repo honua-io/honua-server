@@ -4,9 +4,12 @@
 using Honua.Core.Configuration;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
 using Honua.Core.Features.Tiles;
+using Honua.Core.Features.Validation.Abstractions;
+using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Caching;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Models;
@@ -66,14 +69,17 @@ internal static class TileJsonEndpoints
         }
         var resource = layerValidation.Resource!;
         var publication = layerValidation.Publication!;
-        var publicLayerId = ResolvePublicTileLayerId(publication, layerId);
         var extentLayerId = ResolveExtentStorageLayerId(layerValidation.Snapshot, publication, resource, layerId);
+        var publicLayerId = ResolvePublicTileLayerId(layerValidation.Snapshot, publication, layerId);
 
         var tileLimits = limitsOptions.Value.Tiles;
         var minZoom = Math.Max(0, tileLimits.MinTileZoom);
         var maxZoom = Math.Max(minZoom, tileLimits.MaxTileZoom);
 
-        var extent = await ResolveExtentAsync(resource, extentLayerId, featureReader, cancellationToken);
+        var layerReader = await ResolveSourceReaderAsync(context, layerValidation.ToServiceLayer(), cancellationToken);
+        var extent = layerReader is null
+            ? await ResolveExtentAsync(resource, extentLayerId, featureReader, cancellationToken)
+            : await layerReader.GetExtentAsync(extentLayerId, CreateExtentQuery(resource), cancellationToken);
         var bounds = extent.HasValue ? ToTileBounds(extent.Value, maxZoom) : null;
 
         var center = bounds == null
@@ -86,6 +92,8 @@ internal static class TileJsonEndpoints
         var styleUrl = BaseUrlResolver.PreserveToken(context.Request,
             $"{baseUrl}/api/styles/{Uri.EscapeDataString(publication.Metadata.Id)}.json");
 
+        var callerResource = await CallerVisibleSchema.HideMaskedFieldsAsync(context, resource, cancellationToken)
+            .ConfigureAwait(false);
         var title = resource.Metadata.Title ?? resource.Metadata.Name;
         var description = resource.Metadata.Description;
 
@@ -100,7 +108,7 @@ internal static class TileJsonEndpoints
             MaxZoom = maxZoom,
             Bounds = bounds,
             Center = center,
-            VectorLayers = [BuildVectorLayer(resource, title, description, minZoom, maxZoom)],
+            VectorLayers = [BuildVectorLayer(callerResource, title, description, minZoom, maxZoom)],
             Style = styleUrl
         };
 
@@ -117,8 +125,11 @@ internal static class TileJsonEndpoints
         return storageLayerId ?? publication.LayerIndex ?? routeLayerId;
     }
 
-    internal static int ResolvePublicTileLayerId(MetadataV2Layer publication, int routeLayerId)
-        => publication.LayerIndex ?? routeLayerId;
+    internal static int ResolvePublicTileLayerId(
+        MetadataV2GraphSnapshot? snapshot,
+        MetadataV2Layer publication,
+        int routeLayerId)
+        => snapshot?.ResolveStorageLayerId(publication, resource: null) ?? publication.LayerIndex ?? routeLayerId;
 
     // A single point (or a line along one axis) would advertise zero-width bounds; widen it to
     // one finest-zoom tile, as the OGC Tiles and WMTS discovery documents do. TileJSON clients
@@ -137,13 +148,7 @@ internal static class TileJsonEndpoints
         CancellationToken cancellationToken)
     {
         var srid = resource.ReadSrid() ?? SpatialReference.WGS84.Wkid;
-        var query = new FeatureQuery
-        {
-            SpatialReferenceSrid = srid,
-            OutputSrid = SpatialReference.WGS84.Wkid
-        };
-
-        var extent = await featureReader.GetExtentAsync(layerId, query, cancellationToken);
+        var extent = await featureReader.GetExtentAsync(layerId, CreateExtentQuery(resource), cancellationToken);
         if (extent.HasValue)
         {
             return extent;
@@ -157,6 +162,28 @@ internal static class TileJsonEndpoints
 
         return null;
     }
+
+    // A live extent changes with the table and is filtered by the caller's row access, so no shared cache keeps it.
+    private static async Task<IFeatureReader?> ResolveSourceReaderAsync(
+        HttpContext context,
+        MetadataV2ServiceLayerTriple? layer,
+        CancellationToken cancellationToken)
+    {
+        var reader = await LayerFeatureReaders.ResolveSourceAsync(context.RequestServices, layer, cancellationToken).ConfigureAwait(false);
+        if (reader is not null)
+        {
+            context.Response.Headers.CacheControl = "no-store";
+        }
+
+        return reader;
+    }
+
+    private static FeatureQuery CreateExtentQuery(MetadataV2Object resource)
+        => new()
+        {
+            SpatialReferenceSrid = resource.ReadSrid() ?? SpatialReference.WGS84.Wkid,
+            OutputSrid = SpatialReference.WGS84.Wkid
+        };
 
     private static TileJsonVectorLayer BuildVectorLayer(
         MetadataV2Object resource,

@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Text;
+using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.Licensing.Domain;
 using Honua.Infrastructure.Licensing;
@@ -362,8 +363,11 @@ public sealed class FileBackedLicenseServiceTests
             logger,
             resolver);
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() => service.StartAsync(CancellationToken.None));
+        var refusal = await Assert.ThrowsAsync<InvalidOperationException>(() => service.StartAsync(CancellationToken.None));
 
+        refusal.Message.Should().Contain("the license secret could not be read (secret-resolution-failed)")
+            .And.Contain("Licensing:LicenseContentSecretRef")
+            .And.NotContain("license missing");
         var snapshot = service.GetSnapshot();
         snapshot.Edition.Should().Be(HonuaEdition.Community);
         snapshot.IsValid.Should().BeTrue();
@@ -406,23 +410,27 @@ public sealed class FileBackedLicenseServiceTests
     }
 
     [UnitTest]
-    public async Task LoadBootstrapSnapshotAsync_LicenseContentSecretRef_WithResolver_ActivatesProEntitlements()
+    public async Task LoadBootstrapSnapshotAsync_SeparateEnvelopeAndTrustSecrets_ActivatesProEntitlements()
     {
         // The bootstrap entitlement probe must honor a Secrets-Manager-only Pro
         // license (Licensing:LicenseContentSecretRef) just like the per-request service does, so a
         // startup gate sees its Pro entitlements.
-        const string secretRef = "aws:secretsmanager:honua/license-pro";
+        const string envelopeRef = "aws:secretsmanager:honua/license-pro";
+        const string trustRef = "aws:secretsmanager:honua/license-trust";
         var license = LicenseTestSupport.CreateSignedLicense(
             HonuaEdition.Pro,
             expiresAt: DateTimeOffset.UtcNow.AddDays(365),
             entitlements: ["caching.output-cache", "analytics.clustering"]);
         var envelopeJson = Encoding.UTF8.GetString(license.LicenseData);
-        var resolver = new FakeLicenseSecretResolver(envelopeJson);
+        var envelopeResolver = new FakeLicenseSecretResolver(envelopeJson, envelopeRef);
+        var trustResolver = new FakeLicenseSecretResolver(
+            JsonSerializer.Serialize(new Dictionary<string, string> { [LicenseTestSupport.KeyId] = license.PublicKeySetting }),
+            trustRef);
 
         var configuration = BuildLicenseConfiguration(new Dictionary<string, string?>
         {
-            ["Licensing:LicenseContentSecretRef"] = secretRef,
-            ["Licensing:TrustedKeys:" + LicenseTestSupport.KeyId] = license.PublicKeySetting
+            ["Licensing:LicenseContentSecretRef"] = envelopeRef,
+            ["Licensing:TrustedKeysSecretRef"] = trustRef
         });
 
         using var loggerFactory = LoggerFactory.Create(static builder => { });
@@ -430,14 +438,45 @@ public sealed class FileBackedLicenseServiceTests
             configuration,
             loggerFactory,
             honorDevGrant: false,
-            secretResolvers: [resolver]);
+            secretResolvers: [envelopeResolver, trustResolver]);
 
         snapshot.Edition.Should().Be(HonuaEdition.Pro);
         snapshot.IsValid.Should().BeTrue();
         snapshot.HasEntitlement("caching.output-cache").Should().BeTrue(
             "the SM-resolved Pro license carries caching.output-cache, so the bootstrap snapshot must see it");
         snapshot.HasEntitlement("analytics.clustering").Should().BeTrue();
-        resolver.ResolveCallCount.Should().Be(1);
+        envelopeResolver.ResolveCallCount.Should().Be(1);
+        trustResolver.ResolveCallCount.Should().Be(1);
+    }
+
+    [UnitTest]
+    public async Task StartAsync_ConfiguredTrustSecretInvalid_DoesNotUseInlineKey()
+    {
+        const string trustRef = "aws:secretsmanager:honua/license-trust";
+        var license = LicenseTestSupport.CreateSignedLicense(HonuaEdition.Pro, expiresAt: DateTimeOffset.UtcNow.AddDays(365));
+        var collidingTrust = JsonSerializer.Serialize(new Dictionary<string, string>
+        {
+            [LicenseTestSupport.KeyId.ToUpperInvariant()] = license.PublicKeySetting
+        });
+        var options = new LicenseOptions
+        {
+            Edition = HonuaEdition.Pro,
+            LicenseContent = Encoding.UTF8.GetString(license.LicenseData),
+            TrustedKeysSecretRef = trustRef,
+            TrustedKeys = new Dictionary<string, string>
+            {
+                [LicenseTestSupport.KeyId] = license.PublicKeySetting
+            }
+        };
+
+        foreach (var content in new[] { null, "{}", "[", collidingTrust, new string(' ', MaxLicenseFileBytes + 1) })
+        {
+            var resolver = new FakeLicenseSecretResolver(content, trustRef);
+            using var service = CreateService(options, new RecordingLogger<FileBackedLicenseService>(), resolver);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => service.StartAsync(CancellationToken.None));
+            service.GetSnapshot().ValidationState.Should().Be(LicenseValidationState.Malformed);
+            resolver.ResolveCallCount.Should().Be(1);
+        }
     }
 
     [UnitTest]
@@ -519,7 +558,7 @@ public sealed class FileBackedLicenseServiceTests
         ILicenseContentSecretResolver? secretResolver = null)
         => new(
             Options.Create(options),
-            new BouncyCastleEd25519Verifier(),
+            new MlDsaLicenseSignatureVerifier(),
             logger,
             secretResolver is null ? null : [secretResolver]);
 

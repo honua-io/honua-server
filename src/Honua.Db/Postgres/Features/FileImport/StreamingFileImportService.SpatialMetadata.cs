@@ -4,6 +4,8 @@
 using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.Infrastructure.Crs;
 using Honua.Db.Postgres.Features.Infrastructure;
+using NetTopologySuite.Features;
+using NetTopologySuite.Geometries;
 using Npgsql;
 
 namespace Honua.Db.Postgres.Features.FileImport;
@@ -25,6 +27,7 @@ internal sealed partial class StreamingFileImportService
         public ImportedDatasetSpatialMetadata.Identity? LiveIdentity { get; init; }
         public required int StorageSrid { get; init; }
         public DatumTransformationSelection? RequestedDatumSelection { get; init; }
+        public required ImportTargetChange Change { get; init; }
     }
 
     private sealed record ImportTargetOptions
@@ -48,8 +51,8 @@ internal sealed partial class StreamingFileImportService
         }
 
         var existed = await ImportTableExistsAsync(connection, options.Schema, options.Table, cancellationToken, transaction);
-        var mode = options.Request.EffectiveLoadMode;
-        if (existed && mode == ImportLoadMode.CreateOnly)
+        var mode = options.Request.LoadMode;
+        if (existed && mode.RefusesExistingTarget())
         {
             throw new ImportTargetExistsException();
         }
@@ -62,13 +65,19 @@ internal sealed partial class StreamingFileImportService
         {
             throw new ImportTableOwnershipException(options.Schema, options.Table);
         }
+        // An append writes the importer's row layout; a table without it was made by someone else.
+        if (existed && mode is (ImportLoadMode.Append or ImportLoadMode.Upsert) &&
+            !await HasImporterLayoutAsync(transaction, (options.Schema, options.Table), cancellationToken))
+        {
+            throw new ImportTableOwnershipException(options.Schema, options.Table);
+        }
         ImportedDatasetSpatialMetadata.Identity? identity = null;
         if (existed)
         {
             identity = await ImportedDatasetSpatialMetadata.LockAndResolveAsync(
                 connection, transaction, options.Schema, options.Table, "geometry", cancellationToken);
         }
-        if (mode is not (ImportLoadMode.Replace or ImportLoadMode.CreateOnly))
+        if (!mode.SwapsInWholeTable())
         {
             if (!existed)
             {
@@ -94,17 +103,18 @@ internal sealed partial class StreamingFileImportService
         }
 
         var requestedDatumSelection = ResolveRequestedDatumSelection(options.Request, options.SourceSrid, storageSrid);
+        var existingRows = existed ? await CountTargetRowsAsync(connection, (options.Schema, options.Table), cancellationToken) : (long?)null;
         var stagedAppend = mode == ImportLoadMode.Append &&
             await TargetIsImporterOwnedAsync(connection, options.Schema, options.Table, cancellationToken, transaction);
-        if (options.Request.CommitParticipant is not null && mode is not (ImportLoadMode.Replace or ImportLoadMode.CreateOnly) && !stagedAppend)
+        if (options.Request.CommitParticipant is not null && !mode.SwapsInWholeTable() && !stagedAppend)
         {
             // Keep the direct-mode refusal inside preparation so new schema/facts roll back too.
             throw new InvalidDataException(
                 "This import must commit its receipt with the rows. The target is not an importer-owned table.");
         }
-        var loadTable = mode == ImportLoadMode.CreateOnly
+        var loadTable = mode == ImportLoadMode.CreateValidated
             ? await CreateFreshStagingAsync(transaction, (options.Schema, storageSrid), cancellationToken)
-            : mode == ImportLoadMode.Replace || stagedAppend
+            : mode is ImportLoadMode.Replace or ImportLoadMode.CreateOnly || stagedAppend
             ? await CreateStagingTableAsync(connection, options.Schema, options.Table, storageSrid, cancellationToken, transaction)
             : options.Table;
         if (loadTable != options.Table)
@@ -119,7 +129,8 @@ internal sealed partial class StreamingFileImportService
             AppendUsesStaging = stagedAppend,
             LiveIdentity = identity,
             StorageSrid = storageSrid,
-            RequestedDatumSelection = requestedDatumSelection
+            RequestedDatumSelection = requestedDatumSelection,
+            Change = TargetBeforeLoad(mode, existingRows)
         };
     }
 
@@ -168,6 +179,51 @@ internal sealed partial class StreamingFileImportService
             schema, table, "geometry", identity, cancellationToken);
         ImportedDatasetSpatialMetadata.ValidateAppend(facts, storageSrid, guard.CoordinateEpoch);
     }
+    // A direct write goes straight into the live table, so each batch is checked against it first: the
+    // recorded identity and coordinate system, the declared geometry kind, and on import-owned tables
+    // the typed columns. Returns the import geometry constraint it lifted for the write.
+    private async Task<string?> PrepareDirectWriteAsync(
+        NpgsqlTransaction transaction, ImportBatchRequest batch, CancellationToken cancellationToken)
+    {
+        var connection = transaction.Connection!;
+        var (schema, table) = (batch.SchemaName, batch.TableName);
+        await ValidateDirectImportAsync(connection, transaction, schema, table, batch.TargetSrid, batch.DirectGuard!, cancellationToken);
+        await ImportPublishedGeometryGuard.ThrowIfDirectWriteDoesNotFitAsync(
+            transaction,
+            new(new(_schemaConfiguration.MetadataSchema, schema, table), GeometryFamilies(batch.Features), batch.TargetSrid),
+            cancellationToken);
+        var previousType = await ReadImportedGeometryTypeAsync(connection, transaction, schema, table, cancellationToken);
+        if (!await TargetIsImporterOwnedAsync(connection, schema, table, cancellationToken, transaction))
+        {
+            return previousType;
+        }
+
+        await ImportAppendColumnFit.ThrowIfDirectRowsDoNotFitAsync(
+            transaction,
+            new(schema, table, batch.Features.Select(BuildPropertiesJson).ToArray()) { FirstFeature = batch.FirstFeature },
+            cancellationToken);
+        if (previousType is not null)
+        {
+            await ClearImportedGeometryTypeAsync(connection, transaction, schema, table, cancellationToken);
+        }
+
+        return previousType;
+    }
+
+    private static string[] GeometryFamilies(IEnumerable<IFeature> features)
+        => features
+            .Select(static feature => feature.Geometry switch
+            {
+                Point or MultiPoint => "POINT",
+                LineString or MultiLineString => "LINESTRING",
+                Polygon or MultiPolygon => "POLYGON",
+                GeometryCollection => "GEOMETRYCOLLECTION",
+                _ => null
+            })
+            .OfType<string>()
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+
     private static async Task ValidatePromotionIdentityAsync(
         NpgsqlConnection connection, NpgsqlTransaction transaction, string schema, string table,
         ImportedDatasetSpatialMetadata.Identity? expectedIdentity, CancellationToken cancellationToken)

@@ -42,14 +42,7 @@ Your registry scanner may report findings that Honua's VEX document marks as not
 
 ## Move to a patched image
 
-A patch release publishes new image digests. To upgrade the AWS (CloudFormation Launch Stack) install:
-
-1. Read the advisory and the patch release notes. They list the new server image digest and, when the release changes it, the worker image digest.
-2. In the CloudFormation console, select the Honua stack and choose **Update**, then **Use existing template**.
-3. Set `ServerImageUri` to the new server image digest (`ghcr.io/honua-io/honua-server@sha256:...`, or your ECR copy of it). If heavy-job workers are enabled, set `BatchImageUri` to the worker digest from the same release. Leave every other parameter unchanged and complete the update.
-4. Wait for the ECS service deployment to finish, then confirm the service is healthy: `GET /healthz/ready` returns `200`.
-
-To roll back, update the stack again with the previous digests. If a patch release ever includes a database migration, its release notes say whether rolling back is safe.
+A patch release publishes new image digests. Its release notes list the new server image digest and, when the release changes it, the worker image digest. On an AWS Launch Stack install, follow the update procedure in that release's notes.
 
 For other installs, deploy the new image digest the same way you deploy any upgrade ([Upgrade and roll back](../deploy/upgrade-and-rollback.md)).
 

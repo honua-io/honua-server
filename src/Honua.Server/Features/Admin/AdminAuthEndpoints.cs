@@ -57,6 +57,7 @@ internal static partial class AdminAuthEndpoints
                 AdminOidcCallbackEndpoint endpoint, IHttpClientFactory clients) => endpoint.HandleAsync(context, clients))
             .WithDisplayName("Complete Browser Administrator Sign In")
             .WithMetadata(TenantIndependentControlPlaneMetadata.Instance)
+            .WithMetadata(new RateLimitAttribute(EndpointThrottle.SingleSignOn))
             .AllowAnonymous()
             .CacheOutput(static policy => policy.NoCache());
 
@@ -91,30 +92,30 @@ internal static partial class AdminAuthEndpoints
             .WithDisplayName("Sign In Browser Administrator Session")
             .AddEndpointFilter<RequireHttpsEndpointFilter>()
             .WithMetadata(new RequireBrowserCsrfMetadata())
-            .WithMetadata(new RateLimitAttribute(5));
+            .WithMetadata(new RateLimitAttribute(EndpointThrottle.PasswordSignIn));
 
         _ = group.MapPost("/password-token", (HttpContext context,
                 AdminPasswordSignInRequest request, AdminPasswordTokenEndpoint endpoint) => endpoint.HandleAsync(context, request))
             .WithDisplayName("Sign In Browser Administrator Bearer")
             .AddEndpointFilter<RequireHttpsEndpointFilter>()
-            .WithMetadata(new RateLimitAttribute(5));
+            .WithMetadata(new RateLimitAttribute(EndpointThrottle.PasswordSignIn));
 
         _ = group.MapPost("/providers/{providerKey}/authorize-url", HandleCreateAuthorizeUrl)
             .WithDisplayName("Create Admin Auth Authorize Url")
             .WithMetadata(new UsesBrowserSessionMetadata())
             .WithMetadata(new HttpMethodMetadata(new[] { HttpMethods.Post }))
-            .WithMetadata(new RateLimitAttribute(5)); // 5 requests per minute for auth initiation
+            .WithMetadata(new RateLimitAttribute(EndpointThrottle.SingleSignOn));
 
         _ = group.MapPost("/providers/{providerKey}/token", HandleRequestToken)
             .WithDisplayName("Request Admin Auth Token")
             .WithMetadata(new HttpMethodMetadata(new[] { HttpMethods.Post }))
-            .WithMetadata(new RateLimitAttribute(5)); // 5 requests per minute for token exchange
+            .WithMetadata(new RateLimitAttribute(EndpointThrottle.SingleSignOn));
 
         _ = group.MapPost("/bearer", HandleIssueOperatorBearer)
             .WithDisplayName("Issue Console Operator Bearer")
             .WithMetadata(new UsesBrowserSessionMetadata())
             .WithMetadata(new HttpMethodMetadata(new[] { HttpMethods.Post }))
-            .WithMetadata(new RateLimitAttribute(10)); // 10 requests per minute for bearer issuance
+            .WithMetadata(new RateLimitAttribute(EndpointThrottle.BearerIssuance));
 
         _ = group.MapPost("/logout", HandleLogout)
             .WithDisplayName("Logout Admin Auth Session")
@@ -139,12 +140,13 @@ internal static partial class AdminAuthEndpoints
     }
 
     private static async Task<Microsoft.AspNetCore.Http.HttpResults.Ok<AdminAuthConfigResponse>> HandleGetAuthConfig(
+        HttpContext context,
         [FromServices] IOptions<OidcAuthenticationOptions> oidcOptions,
         [FromServices] IOptions<ClientCertificateAuthenticationOptions> clientCertificateOptions,
         [FromServices] IClientCertificateTrustStore clientCertificateTrustStore,
-        [FromServices] ILogger<AdminAuthEndpointsLog> logger,
-        CancellationToken cancellationToken)
+        [FromServices] ILogger<AdminAuthEndpointsLog> logger)
     {
+        var cancellationToken = context.RequestAborted;
         var providers = oidcOptions.Value.Enabled
             ? OidcProviderCatalog.GetProviders(oidcOptions.Value)
                 .Where(static provider => provider.IsValid)
@@ -166,8 +168,23 @@ internal static partial class AdminAuthEndpoints
                 clientCertificateTrustStore,
                 cancellationToken).ConfigureAwait(false)
         };
+        response.BuiltinCredentialUnavailableReason = BuiltinCredentialUnavailableReason(
+            context.RequestServices.GetRequiredService<IOptions<ApiKeyAuthenticationOptions>>().Value,
+            ClientConnection.From(context).Reach);
+        response.BuiltinCredentialUsable = response.BuiltinCredentialUnavailableReason is null;
 
         return TypedResults.Ok(response);
+    }
+
+    // The network check comes first so a caller the credential is refused to learns nothing about its configuration.
+    internal static string? BuiltinCredentialUnavailableReason(ApiKeyAuthenticationOptions options, ClientReach reach)
+    {
+        if (!AdminPasswordNetworkPolicy.Permits(options, reach))
+        {
+            return "loopbackOnly";
+        }
+
+        return string.IsNullOrWhiteSpace(options.AdminPassword) ? "notConfigured" : null;
     }
 
     private static async Task<AdminAuthClientCertificateInfo> BuildClientCertificateInfoAsync(

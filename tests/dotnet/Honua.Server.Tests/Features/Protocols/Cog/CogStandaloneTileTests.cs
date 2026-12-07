@@ -283,6 +283,7 @@ public sealed class CogStandaloneTileTests
 [Operation(Operations.GetTile)]
 public sealed class CogStandaloneTileEndpointTests : IAsyncLifetime
 {
+    private const int SharedStorageLayerId = 2;
     private readonly WebAppFixture _fixture;
     private HttpClient _client = null!;
 
@@ -294,6 +295,13 @@ public sealed class CogStandaloneTileEndpointTests : IAsyncLifetime
             .AddService("cog-public-service", "cog-public-service", protocols: [ServiceProtocols.ImageServer])
             .AddPublication("cog-public-pub", "cog-public-service", "cog-public-resource",
                 layerIndex: 1, storageBindingId: "cog-public-binding", publicationType: MetadataV2LayerType.EsriImageLayer)
+            .AddResource("cog-shared-resource", "cog-shared-resource", MetadataV2ObjectType.RasterDataset)
+            .AddStorageBinding("cog-shared-binding", "cog-shared-resource", "rasters:2", storageLayerId: SharedStorageLayerId)
+            .AddService("cog-other-service", "cog-other-service", protocols: [ServiceProtocols.ImageServer])
+            .AddPublication("cog-shared-pub-a", "cog-public-service", "cog-shared-resource",
+                layerIndex: 2, storageBindingId: "cog-shared-binding", publicationType: MetadataV2LayerType.EsriImageLayer)
+            .AddPublication("cog-shared-pub-b", "cog-other-service", "cog-shared-resource",
+                layerIndex: 0, storageBindingId: "cog-shared-binding", publicationType: MetadataV2LayerType.EsriImageLayer)
             .BuildProvider();
 
         _fixture = new WebAppFixture().ConfigureServices(services =>
@@ -324,7 +332,7 @@ public sealed class CogStandaloneTileEndpointTests : IAsyncLifetime
 
     [IntegrationTest]
     [Endpoint("GET /api/v1/cloud-rasters/{id}/tiles/{tms}/{z}/{x}/{y}.{format}")]
-    public async Task GetCogTile_UnsupportedTileMatrixSet_Returns501WithPromotionHint()
+    public async Task GetCogTile_UnsupportedTileMatrixSetOnManagedOnlyInstall_Returns501WithoutGdalPromotion()
     {
         var response = await _client.GetAsync("/api/v1/cloud-rasters/1/tiles/WorldCRS84Quad/8/0/0.png");
 
@@ -332,8 +340,8 @@ public sealed class CogStandaloneTileEndpointTests : IAsyncLifetime
         response.Content.Headers.ContentType?.MediaType.Should().Be("application/problem+json");
         using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         doc.RootElement.GetProperty("code").GetString().Should().Be("COG_UNSUPPORTED_TMS");
-        doc.RootElement.GetProperty("promotion").GetProperty("submitUrl").GetString()
-            .Should().Be("/ogc/processes/processes/raster.resample/execution");
+        doc.RootElement.TryGetProperty("promotion", out _).Should().BeFalse(
+            "the GDAL promotion needs a native worker, which a managed-only install does not register");
     }
 
     [IntegrationTest]
@@ -343,5 +351,24 @@ public sealed class CogStandaloneTileEndpointTests : IAsyncLifetime
         var response = await _client.GetAsync("/api/v1/cloud-rasters/1/tiles/WebMercatorQuad/8/0/0.bmp");
 
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /api/v1/cloud-rasters/{id}/tiles/{tms}/{z}/{x}/{y}.{format}")]
+    public async Task GetCogTile_StorageLayerPublishedByTwoServices_Returns404()
+    {
+        await using var scope = _fixture.Services.CreateAsyncScope();
+        var registration = await scope.ServiceProvider.GetRequiredService<ICogStore>().RegisterAsync(new CogRegistrationRequest
+        {
+            LayerId = SharedStorageLayerId,
+            Name = "shared-cog",
+            Provider = CloudStorageProvider.AwsS3,
+            Bucket = "bucket",
+            ObjectKey = "shared.tif",
+        });
+
+        var response = await _client.GetAsync($"/api/v1/cloud-rasters/{registration.Id}/tiles/WebMercatorQuad/8/0/0.png");
+
+        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
     }
 }

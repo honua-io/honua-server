@@ -4,9 +4,9 @@
 using System.Diagnostics;
 using FluentAssertions;
 using Honua.Server.Hosting;
+using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
-using Honua.TestKit.Infrastructure;
 using Npgsql;
 using Testcontainers.PostgreSql;
 
@@ -26,6 +26,7 @@ public sealed class GatedBootExitTests
     [
         "HONUA_APPROVE_CONTRACT_MIGRATIONS",
         "HONUA_SKIP_MIGRATIONS",
+        "Operations__SecretChannel__KeyRingProvider",
         "Database__MigrationSafety__ContractApplyPolicy",
         "Database__MigrationSafety__Enforce",
         "HONUA_REGISTER_TEST_INFRASTRUCTURE",
@@ -67,19 +68,30 @@ public sealed class GatedBootExitTests
 
         await SeedExistingDatabaseAsync(connectionString);
 
-        File.Exists(Path.Join(serverDirectory, "appsettings.json")).Should().BeTrue(
-            "the server process uses its output directory as the content root ({0})",
-            serverDirectory);
+        await using var kms = await TestAwsKmsContainer.StartForHostAsync();
 
         var dumpDirectory = Path.Join(Path.GetTempPath(), "honua-gated-boot-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dumpDirectory);
         var dumpPath = Path.Join(dumpDirectory, "gated-boot.dmp");
         var dumpsBefore = SnapshotCrashDumps(serverDirectory, dumpDirectory);
 
+        var start = CreateProcessStart(serverAssembly, connectionString, dumpPath);
+        RefusedBootRun.ConfigureManagedKeys(start, kms);
+        var run = await RefusedBootRun.RunAsync(start, TimeSpan.FromMinutes(4));
+        var dumpsCreated = SnapshotCrashDumps(serverDirectory, dumpDirectory)
+            .Where(path => !dumpsBefore.Contains(path))
+            .ToArray();
+
+        AssertRefused(run, dumpsCreated);
+        await AssertMigrationJournalUnchangedAsync(connectionString);
+    }
+
+    private static ProcessStartInfo CreateProcessStart(string serverAssembly, string connectionString, string dumpPath)
+    {
         var start = new ProcessStartInfo
         {
             FileName = "bash",
-            WorkingDirectory = serverDirectory,
+            WorkingDirectory = Path.GetDirectoryName(serverAssembly)!,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             UseShellExecute = false
@@ -101,52 +113,38 @@ public sealed class GatedBootExitTests
         start.Environment["ASPNETCORE_URLS"] = "http://127.0.0.1:0";
         start.Environment["ConnectionStrings__DefaultConnection"] = connectionString;
         start.Environment["DataSource__Provider"] = "postgis";
-        // Production refuses to build a host without these. They are not the migration
-        // approval token and they do not skip migrations; they only let boot reach the gate.
         start.Environment["HONUA_ADMIN_PASSWORD"] = "GatedBoot-Refusal-1a";
-        start.Environment["Security__ConnectionEncryption__MasterKey"] =
-            "gated-boot-refusal-connection-encryption-key";
-        start.Environment["Security__ConnectionEncryption__Salt"] = "Z2F0ZWQtYm9vdC1yZWZ1c2FsLXNhbHQ=";
-        var keyRingPath = TestKeyRingCertificate.AddToEnvironment(start.Environment, "GatedBoot-Refusal-KeyRing");
+        RefusedBootRun.UseLastingLocalStorage(start);
         start.Environment["DOTNET_DbgEnableMiniDump"] = "1";
         start.Environment["DOTNET_DbgMiniDumpName"] = dumpPath;
         start.Environment["COMPlus_DbgEnableMiniDump"] = "1";
         start.Environment["COMPlus_DbgMiniDumpName"] = dumpPath;
 
-        using var process = new Process { StartInfo = start };
-        process.Start().Should().BeTrue();
+        return start;
+    }
 
-        var stdoutTask = process.StandardOutput.ReadToEndAsync();
-        var stderrTask = process.StandardError.ReadToEndAsync();
-        var exited = await WaitForExitAsync(process, TimeSpan.FromMinutes(4));
-        var output = await stdoutTask.ConfigureAwait(false) + await stderrTask.ConfigureAwait(false);
-        File.Delete(keyRingPath);
-        var tail = Tail(output);
-        var dumpsCreated = SnapshotCrashDumps(serverDirectory, dumpDirectory)
-            .Where(path => !dumpsBefore.Contains(path))
-            .ToArray();
-
-        exited.Should().BeTrue(
+    private static void AssertRefused(RefusedBootRun run, string[] dumpsCreated)
+    {
+        run.Exited.Should().BeTrue(
             "a refused boot must exit instead of serving. Output tail:{0}{1}",
             Environment.NewLine,
-            tail);
-        process.ExitCode.Should().Be(
+            run.Tail);
+        run.ExitCode.Should().Be(
             GatedBootShutdown.RefusalExitCode,
             "the gate refusal must exit {0}, not abort or signal (observed {1}; dumps: {2}). Output tail:{3}{4}",
             GatedBootShutdown.RefusalExitCode,
-            process.ExitCode,
+            run.ExitCode,
             dumpsCreated.Length == 0 ? "none" : string.Join(", ", dumpsCreated),
             Environment.NewLine,
-            tail);
-        output.Should().Contain(GatedBootShutdown.ContractGateRefusalPrefix);
-        output.Should().Contain(PendingContractScript);
-        output.Should().NotContain("Now listening on:", "a refused boot must never start serving");
-        output.Should().NotContain("Unhandled exception", "the gate refusal must be handled by the entry point");
-        await AssertMigrationJournalUnchangedAsync(connectionString);
+            run.Tail);
+        run.Output.Should().Contain(GatedBootShutdown.ContractGateRefusalPrefix);
+        run.Output.Should().Contain(PendingContractScript);
+        run.Output.Should().NotContain("Now listening on:", "a refused boot must never start serving");
+        run.Output.Should().NotContain("Unhandled exception", "the gate refusal must be handled by the entry point");
         dumpsCreated.Should().BeEmpty(
             "refused boot must not write a crash dump. Output tail:{0}{1}",
             Environment.NewLine,
-            tail);
+            run.Tail);
     }
 
     private static async Task SeedExistingDatabaseAsync(string connectionString)
@@ -236,37 +234,6 @@ public sealed class GatedBootExitTests
         return Path.Join(runtimeDirectory, "Honua.Server.dll");
     }
 
-    private static async Task<bool> WaitForExitAsync(Process process, TimeSpan timeout)
-    {
-        using var cancellation = new CancellationTokenSource(timeout);
-        try
-        {
-            await process.WaitForExitAsync(cancellation.Token);
-            return true;
-        }
-        catch (OperationCanceledException)
-        {
-            TryKill(process);
-            process.WaitForExit(TimeSpan.FromSeconds(15));
-            return false;
-        }
-    }
-
-    private static void TryKill(Process process)
-    {
-        try
-        {
-            if (!process.HasExited)
-            {
-                process.Kill(entireProcessTree: true);
-            }
-        }
-        catch (InvalidOperationException)
-        {
-            // The process exited between the check and the kill.
-        }
-    }
-
     private static HashSet<string> SnapshotCrashDumps(params string[] directories)
     {
         var found = new HashSet<string>(StringComparer.Ordinal);
@@ -289,16 +256,5 @@ public sealed class GatedBootExitTests
         }
 
         return found;
-    }
-
-    private static string Tail(string value)
-    {
-        const int limit = 4000;
-        if (value.Length <= limit)
-        {
-            return value;
-        }
-
-        return value[^limit..];
     }
 }

@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.ControlPlane;
 using Honua.Core.Exceptions;
 using Honua.Core.Features.Observability.Abstractions;
 using Honua.Core.Features.Observability.Domain;
@@ -57,6 +58,13 @@ internal static class OpsObservabilityEndpoints
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status409Conflict);
+
+        group.MapPost("/findings/{findingId}/acknowledge", HandleAcknowledgeFinding)
+            .WithDisplayName("Acknowledge Ops Finding")
+            .WithMetadata(new HttpMethodMetadata(new[] { HttpMethods.Post }))
+            .Produces<OpsFindingAcknowledgeResponse>()
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
 
         group.MapGet("/autonomy/policies", (Delegate)HandleListAutonomyPolicies)
             .WithDisplayName("List Ops Autonomy Policies")
@@ -125,17 +133,58 @@ internal static class OpsObservabilityEndpoints
         HttpContext context)
     {
         var evaluation = await service.EvaluateWithEvidenceAsync(context.RequestAborted).ConfigureAwait(false);
+        var episodes = context.RequestServices.GetService<PostgresOpsNotificationStore>() is { } schedules
+            ? await schedules.ReadOpenFindingEpisodesAsync(
+                evaluation.Findings.Select(finding => finding.Id).ToArray(), context.RequestAborted).ConfigureAwait(false)
+            : new Dictionary<string, OpsFindingEpisode>();
         var response = new OpsFindingsListResponse
         {
             // generatedAt remains response/evaluation time; source observation times live in the posture.
             GeneratedAt = evaluation.EvaluatedAt,
             EvidencePosture = evaluation.Posture,
             Findings = evaluation.Findings
-                .Select(finding => OpsFindingResponseMapper.Map(finding, evaluation.Posture))
+                .Select(finding => OpsFindingResponseMapper.Map(finding, evaluation.Posture,
+                    episodes.GetValueOrDefault(finding.Id)))
                 .ToList(),
         };
 
         return Results.Json(response, OpsObservabilityJsonContext.Default.OpsFindingsListResponse);
+    }
+
+    // Acknowledging stops the reminders for the finding's current episode on every node; a new episode or a
+    // higher severity reminds again. The admin audit trail records who acknowledged it.
+    private static async Task<IResult> HandleAcknowledgeFinding(
+        string findingId,
+        [FromServices] IOpsFindingsEvidenceSource service,
+        HttpContext context)
+    {
+        if (context.RequestServices.GetService<PostgresOpsNotificationStore>() is not { } schedules)
+        {
+            return ProblemDetailsHelpers.CreateAdminProblem(
+                StatusCodes.Status503ServiceUnavailable,
+                ProblemDetailsHelpers.GetTitle(StatusCodes.Status503ServiceUnavailable),
+                "Acknowledgements need the PostgreSQL control-plane store, which this server is not using.");
+        }
+
+        var evaluation = await service.EvaluateWithEvidenceAsync(context.RequestAborted).ConfigureAwait(false);
+        var finding = evaluation.Findings.FirstOrDefault(candidate =>
+            string.Equals(candidate.Id, findingId, StringComparison.Ordinal) && candidate.Severity >= OpsFindingSeverity.Warning);
+        if (finding is null)
+        {
+            return ProblemDetailsHelpers.CreateAdminProblem(
+                StatusCodes.Status404NotFound,
+                ProblemDetailsHelpers.GetTitle(StatusCodes.Status404NotFound),
+                $"Finding '{findingId}' is not open at Warning or Critical, so there is nothing to acknowledge.");
+        }
+
+        var actor = AuditContextResolver.ResolveActor(context, out _);
+        var now = evaluation.EvaluatedAt;
+        await schedules.ObserveAsync(new("finding", finding.Id, finding.Severity), now, context.RequestAborted)
+            .ConfigureAwait(false);
+        await schedules.AcknowledgeFindingAsync(new(finding.Id, actor, now), context.RequestAborted).ConfigureAwait(false);
+        return Results.Json(
+            new OpsFindingAcknowledgeResponse { FindingId = finding.Id, AcknowledgedAt = now, AcknowledgedBy = actor },
+            OpsObservabilityJsonContext.Default.OpsFindingAcknowledgeResponse);
     }
 
     private static async Task<IResult> HandleProposeFinding(

@@ -45,15 +45,14 @@ public sealed class McpIngestCatalogConnectionIntegrationTests
     [Endpoint("POST /mcp tools/call honua_ingest_dataset")]
     [Endpoint("POST /mcp tools/call honua_publish_service")]
     [Endpoint("POST /api/v1/admin/connections")]
-    public async Task RegisteredCatalogConnection_IngestHintFeedsPublish_AndSecondRegistrationIsAmbiguous()
+    public async Task FreshInstall_IngestCreatesTheImportedDataConnection_WhichFeedsPublish_AndStaysTheAnswerBesideAnotherRegistration()
     {
         var postgres = new PostgresFixture();
         await postgres.InitializeAsync();
         var suffix = Guid.NewGuid().ToString("N")[..8];
         var dataset = $"mcpingest{suffix}";
-        var secondDataset = $"mcpambiguous{suffix}";
+        var secondDataset = $"mcpsecond{suffix}";
         var serviceName = $"mcpingest{suffix}";
-        var catalogName = $"mcpcatalog{suffix}";
         var aliasName = $"mcpalias{suffix}";
         string? databaseName = null;
         try
@@ -79,7 +78,7 @@ public sealed class McpIngestCatalogConnectionIntegrationTests
             using var admin = factory.CreateClient();
             await McpPublicationFixtureSetup.UseManagedPublicationKeyAsync(factory.Services, admin);
             // An agent changes admin state only through the operations API or MCP, so a person
-            // registers the connections the agent then ingests into.
+            // registers any further connection to the same database.
             using var person = factory.CreateClient();
             person.DefaultRequestHeaders.Add("X-API-Key", WebAppFixture.SharedAdminPassword);
             using var scope = factory.Services.CreateScope();
@@ -94,23 +93,7 @@ public sealed class McpIngestCatalogConnectionIntegrationTests
                 GeneratedAt = DateTimeOffset.UtcNow
             }, expectedEtag: null);
 
-            using var registered = await person.PostAsJsonAsync("/api/v1/admin/connections", new
-            {
-                name = catalogName,
-                host = connectionBuilder.Host,
-                port = connectionBuilder.Port,
-                databaseName = connectionBuilder.Database,
-                username = connectionBuilder.Username,
-                password = connectionBuilder.Password,
-                provider = "postgis",
-                sslRequired = false,
-                sslMode = "Disable",
-            });
-            registered.StatusCode.Should().Be(HttpStatusCode.Created, await registered.Content.ReadAsStringAsync());
-            var catalogRegistration = await registry.GetConnectionByNameAsync(catalogName);
-            catalogRegistration.Should().NotBeNull("the supported admin route must persist the actual connection");
-
-            await AssertAgentIngestRequiresApprovalAsync(admin, new
+            await AssertAgentIngestFilesAProposalAsync(admin, new
             {
                 format = "geojson",
                 data = GeoJson,
@@ -126,7 +109,8 @@ public sealed class McpIngestCatalogConnectionIntegrationTests
             ingested.GetProperty("success").GetBoolean().Should().BeTrue(ingested.GetRawText());
             ingested.GetProperty("rowCount").GetInt32().Should().Be(1);
             var connectionName = ingested.GetProperty("connectionId").GetString();
-            connectionName.Should().Be(catalogRegistration!.Name);
+            connectionName.Should().Be("Imported data", "ingest creates the built-in connection on a fresh install");
+            (await registry.GetConnectionByNameAsync("Imported data")).Should().NotBeNull();
             var schema = ingested.GetProperty("schema").GetString();
             var table = ingested.GetProperty("table").GetString();
 
@@ -170,8 +154,8 @@ public sealed class McpIngestCatalogConnectionIntegrationTests
             features[0].GetProperty("geometry").GetProperty("x").GetDouble().Should().BeApproximately(-157.86, 1e-6);
             features[0].GetProperty("geometry").GetProperty("y").GetDouble().Should().BeApproximately(21.31, 1e-6);
 
-            // The supported admin route adds a second valid registration for
-            // this same catalog. Ingest must stop suggesting an arbitrary one.
+            // A person registers a second connection to this same database. Imported tables still
+            // live behind the built-in connection, so ingest keeps naming it.
             using var created = await person.PostAsJsonAsync("/api/v1/admin/connections", new
             {
                 name = aliasName,
@@ -188,16 +172,14 @@ public sealed class McpIngestCatalogConnectionIntegrationTests
             var alias = await registry.GetConnectionByNameAsync(aliasName);
             alias.Should().NotBeNull("the API should persist its allocated registration");
 
-            var ambiguous = await CallHumanIngestToolAsync(factory.Services, new
+            var second = await CallHumanIngestToolAsync(factory.Services, new
             {
                 format = "geojson",
                 data = GeoJson,
                 datasetName = secondDataset
             });
-            ambiguous.GetProperty("success").GetBoolean().Should().BeTrue();
-            ambiguous.TryGetProperty("connectionId", out _).Should().BeFalse();
-            ambiguous.GetProperty("warnings").EnumerateArray()
-                .Should().Contain(w => w.GetString()!.Contains("More than one registered", StringComparison.Ordinal));
+            second.GetProperty("success").GetBoolean().Should().BeTrue(second.GetRawText());
+            second.GetProperty("connectionId").GetString().Should().Be("Imported data");
         }
         finally
         {
@@ -296,7 +278,7 @@ public sealed class McpIngestCatalogConnectionIntegrationTests
         return result.GetProperty("structuredContent").Clone();
     }
 
-    private static async Task AssertAgentIngestRequiresApprovalAsync(HttpClient client, object arguments)
+    private static async Task AssertAgentIngestFilesAProposalAsync(HttpClient client, object arguments)
     {
         using var response = await client.PostAsJsonAsync("/mcp", new
         {
@@ -309,10 +291,11 @@ public sealed class McpIngestCatalogConnectionIntegrationTests
         response.StatusCode.Should().Be(HttpStatusCode.OK, payload);
         using var document = JsonDocument.Parse(payload);
         var result = document.RootElement.GetProperty("result");
-        result.GetProperty("isError").GetBoolean().Should().BeTrue(payload);
+        result.GetProperty("isError").GetBoolean().Should().BeFalse(payload);
         var structured = result.GetProperty("structuredContent");
-        structured.GetProperty("approvalRequired").GetBoolean().Should().BeTrue(payload);
-        structured.GetProperty("policyRef").GetString().Should().Be(IngestDatasetTool.AgentApprovalPolicyRef, payload);
+        structured.GetProperty("status").GetString().Should().Be("AwaitingApproval", payload);
+        structured.GetProperty("requiresApproval").GetBoolean().Should().BeTrue(payload);
+        structured.GetProperty("proposalId").GetString().Should().NotBeNullOrWhiteSpace(payload);
     }
 
     private static async Task<JsonElement> CallHumanIngestToolAsync(IServiceProvider services, object arguments)

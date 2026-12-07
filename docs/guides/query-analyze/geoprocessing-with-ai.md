@@ -105,13 +105,17 @@ does not replace checking the executed result.
 Pass the same `plan` to `honua_execute_plan`. For retry-safe submission, supply
 an `idempotencyKey` unique to this logical request and retain it across retries.
 
-The response includes `jobId` and `resourceUri`. Poll `honua_list_jobs` for that
+An agent's call does not start the job. It returns `status: "AwaitingApproval"`
+with a `proposalId`, and one person approves the plan in Console **Approvals**. Read
+`honua://proposals/{proposalId}` until its status is `Succeeded`; its
+`executionOperationId` is the `jobId`. `Rejected`, `Expired` or `Failed` means the
+plan did not run. Poll `honua_list_jobs` for that
 `jobId`, following `nextCursor` when present, until status is `Succeeded`, `Failed`,
 or `Cancelled`. Call `honua_get_job_results` with the same `jobId` for the terminal
 result package. The returned status/result resources remain available to clients
 using `resources/read`. Use a
-bounded wait; on timeout inspect the job or request cancellation with
-`honua_cancel_job` rather than submitting duplicates. Progress notifications can
+bounded wait; on timeout inspect the job or propose its cancellation with
+`honua_cancel_job` (a person approves that too) rather than submitting duplicates. Progress notifications can
 supplement polling when supported by the client session.
 
 On success, inspect the `artifacts` from `honua_get_job_results` (or the result resource)
@@ -154,16 +158,18 @@ MCP artifacts identify themselves with `artifactId` and carry their reference in
 its media type and encoding before inspecting the geometry.
 
 This sample's coordinates are metric. Before importing into a map that expects
-WGS 84 GeoJSON, reproject to EPSG:4326; do not relabel the CRS. A completed
-built-in artifact that is inline GeoJSON has no table binding. Import it with
+WGS 84 GeoJSON, reproject to EPSG:4326; do not relabel the CRS. To publish a
+completed built-in result as a layer, call `honua_publish_result` with the `jobId`
+as `sourceId`. An agent's call returns a `proposalId`; after one person approves it,
+the server loads the result it stored into a new table in the producer's CRS and
+publishes it. Read `honua://proposals/{proposalId}` until `Succeeded`; its
+`resourceIds` carry `serviceId` and `serviceLayerIndex` for `honua_query_features`.
+The layer requires sign-in, and a result computed from a layer that not every
+signed-in user may read is refused. To import the result without publishing it, use
 `honua_ingest_job_artifact` (`kind` `server-job-artifact`, the job and artifact
-identities, and `targetSrid`). The server reads the artifact it stored. Do not
-paste the GeoJSON into the prompt, invent a browser or local-run source, or
-pass a server path. A known producer CRS is kept or transformed to `targetSrid`.
-`honua_ingest_dataset` is the separate inline CSV/GeoJSON path, capped at 4 MB.
-`honua_publish_result` still requires a materialized table (`connectionId`,
-`schema`, `table`) and refuses this inline artifact. Publish the imported table
-with `honua_publish_service`, then query that layer. See [Honua Studio](../../studio/README.md)
+identities, and `targetSrid`); that is a proposal too. Do not paste the GeoJSON into
+the prompt, invent a browser or local-run source, or pass a server path.
+`honua_ingest_dataset` is the separate inline CSV/GeoJSON path, capped at 4 MB. See [Honua Studio](../../studio/README.md)
 for the map application path.
 
 For a Python-only agent, the [SDK quickstart](gp-local-dev-quickstart.md#2-submit-and-verify-a-buffer)

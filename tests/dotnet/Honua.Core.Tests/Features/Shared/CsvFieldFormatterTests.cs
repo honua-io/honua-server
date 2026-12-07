@@ -48,4 +48,33 @@ public sealed class CsvFieldFormatterTests
     {
         CsvFieldFormatter.Escape(null).Should().BeEmpty();
     }
+
+    [UnitTheory]
+    [InlineData('\u0000')]
+    [InlineData('\uD800')]
+    public void Escape_TextWithNulOrUnpairedSurrogate_WritesTheReplacementCharacter(char unencodable)
+    {
+        CsvFieldFormatter.Escape($"a{unencodable}b").Should().Be("a\uFFFDb");
+    }
+
+    [UnitTheory]
+    [InlineData("=1+1")]
+    [InlineData("+SUM(A1)")]
+    [InlineData("-2+3")]
+    [InlineData("@cmd")]
+    [InlineData("\t=1+1")]
+    [InlineData("\r=1+1")]
+    public void RemoveFormulaGuard_EscapedFormula_RestoresTheValue(string value)
+    {
+        CsvFieldFormatter.RemoveFormulaGuard(CsvFieldFormatter.Escape(value).Trim('"')).Should().Be(value);
+    }
+
+    [UnitTheory]
+    [InlineData("'plain")]
+    [InlineData("'-5")]
+    [InlineData("'")]
+    public void RemoveFormulaGuard_ApostropheBeforeNonFormula_KeepsTheValue(string value)
+    {
+        CsvFieldFormatter.RemoveFormulaGuard(value).Should().Be(value);
+    }
 }

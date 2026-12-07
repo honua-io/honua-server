@@ -7,7 +7,9 @@ using Honua.Core.Exceptions;
 using Honua.Core.Features.Admin.Abstractions;
 using Honua.Core.Features.Admin.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
+using Honua.Core.Features.Security.Domain;
 using Honua.Db.Postgres.Features.Infrastructure;
+using Honua.Db.Postgres.Features.Security;
 using Microsoft.Extensions.Logging;
 using Npgsql;
 using NpgsqlTypes;
@@ -17,7 +19,10 @@ namespace Honua.Db.Postgres.Features.Admin;
 internal sealed record PostgreSqlTableDiscoveryOptions(
     ISchemaContext? SchemaContext = null,
     PostgresSchemaConfiguration? SchemaConfiguration = null,
-    Func<string, CancellationToken, ValueTask<NpgsqlConnection>>? ConnectionFactory = null);
+    Func<string, CancellationToken, ValueTask<NpgsqlConnection>>? ConnectionFactory = null)
+{
+    public ServerFeatureTable? ServerFeatureTable { get; init; }
+}
 
 internal sealed class PostgreSqlTableDiscoveryService(
     ILogger<PostgreSqlTableDiscoveryService> logger,
@@ -66,6 +71,11 @@ internal sealed class PostgreSqlTableDiscoveryService(
             catch (Exception ex) when (ex is DbException or TimeoutException or System.Security.Authentication.AuthenticationException)
             {
                 throw new ServiceUnavailableException("The database connection could not be opened.", ex);
+            }
+
+            if (!await PostGisPresence.IsInstalledAsync(connection, cancellationToken).ConfigureAwait(false))
+            {
+                throw new DataConnectionUnusableException(ConnectionFailureReason.PostGisMissing);
             }
 
             return await DiscoverPostGisTablesCoreAsync(connection, cancellationToken);
@@ -226,13 +236,20 @@ internal sealed class PostgreSqlTableDiscoveryService(
             }
         }
 
+        var tables = await DescribeCustomerTablesAsync(connection, discoveredTables.Values, cancellationToken);
+        TableDiscoveryLog.PostGisTablesDiscovered(_logger, tables.Count);
+        return tables;
+    }
+
+    private async Task<List<TableInfo>> DescribeCustomerTablesAsync(
+        NpgsqlConnection connection,
+        IEnumerable<(string Schema, string Table, string GeometryColumn, string GeometryType, int Srid)> discovered,
+        CancellationToken cancellationToken)
+    {
+        var serverOwned = await FindServerOwnedTablesAsync(connection, cancellationToken).ConfigureAwait(false);
         var tables = new List<TableInfo>();
-
-        foreach (var table in discoveredTables.Values)
+        foreach (var table in discovered.Where(table => !serverOwned.Contains(new DatabaseTableName(table.Schema, table.Table))))
         {
-            long? rowCount = await GetEstimatedRowCountAsync(connection, table.Schema, table.Table, cancellationToken);
-            List<ColumnInfo> columns = await GetTableColumnsAsync(connection, table.Schema, table.Table, cancellationToken);
-
             tables.Add(new TableInfo
             {
                 Schema = table.Schema,
@@ -240,13 +257,88 @@ internal sealed class PostgreSqlTableDiscoveryService(
                 GeometryColumn = table.GeometryColumn,
                 GeometryType = table.GeometryType,
                 Srid = table.Srid,
-                EstimatedRows = rowCount,
-                Columns = columns
+                EstimatedRows = await GetEstimatedRowCountAsync(connection, table.Schema, table.Table, cancellationToken),
+                Columns = await GetTableColumnsAsync(connection, table.Schema, table.Table, cancellationToken)
             });
         }
 
-        TableDiscoveryLog.PostGisTablesDiscovered(_logger, tables.Count);
         return tables;
+    }
+
+    private async Task<IReadOnlySet<DatabaseTableName>> FindServerOwnedTablesAsync(
+        NpgsqlConnection connection, CancellationToken cancellationToken)
+        => options.ServerFeatureTable is null
+            ? new HashSet<DatabaseTableName>()
+            : await options.ServerFeatureTable.FindAllOnAsync(connection, cancellationToken).ConfigureAwait(false);
+
+    // A lookup matches the table name case-insensitively and prefers the exact name, so a
+    // server-owned table stays hidden under any casing that does not name another existing table.
+    private async Task<bool> IsDiscoverableAsync(
+        NpgsqlConnection connection, PostGisTableLookup lookup, CancellationToken cancellationToken)
+    {
+        if (!CommittedSinkSchemaGate.Allows(_schemaConfiguration, _schemaContext?.CurrentSchema, lookup.Schema))
+        {
+            return false;
+        }
+
+        var serverOwned = (await FindServerOwnedTablesAsync(connection, cancellationToken).ConfigureAwait(false))
+            .FirstOrDefault(owned => string.Equals(owned.Schema, lookup.Schema, StringComparison.Ordinal)
+                && string.Equals(owned.Table, lookup.Table, StringComparison.OrdinalIgnoreCase));
+        return serverOwned is null
+            || (serverOwned.Table != lookup.Table && await RelationExistsAsync(connection, lookup, cancellationToken).ConfigureAwait(false));
+    }
+
+    private static async Task<bool> RelationExistsAsync(
+        NpgsqlConnection connection, PostGisTableLookup lookup, CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand("SELECT to_regclass(format('%I.%I', @schema::text, @table::text)) IS NOT NULL", connection);
+        command.Parameters.AddWithValue("schema", lookup.Schema);
+        command.Parameters.AddWithValue("table", lookup.Table);
+        return await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is true;
+    }
+
+    private const string HiddenSpatialSchemasSql = """
+        SELECT DISTINCT spatial.schema_name
+        FROM (
+            SELECT f_table_schema AS schema_name FROM geometry_columns
+            UNION
+            SELECT f_table_schema FROM geography_columns) AS spatial
+        WHERE spatial.schema_name <> ALL(@discoverySchemas)
+          AND spatial.schema_name <> ALL(@metadataSchemas)
+          AND spatial.schema_name <> 'information_schema'
+          AND spatial.schema_name !~ '^pg_'
+        ORDER BY spatial.schema_name
+        """;
+
+    public async Task<List<string>> DiscoverHiddenSpatialSchemasAsync(
+        string connectionString,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(connectionString);
+        try
+        {
+            await using var connection = await CreateConnectionAsync(connectionString, cancellationToken).ConfigureAwait(false);
+            await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+            await using var command = new NpgsqlCommand(HiddenSpatialSchemasSql, connection);
+            command.Parameters.Add("discoverySchemas", NpgsqlDbType.Array | NpgsqlDbType.Text).Value =
+                _schemaConfiguration.ResolveDiscoverySchemas(_schemaContext?.CurrentSchema).ToArray();
+            command.Parameters.Add("metadataSchemas", NpgsqlDbType.Array | NpgsqlDbType.Text).Value =
+                _schemaConfiguration.MetadataSchemas.ToArray();
+            var schemas = new List<string>();
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                schemas.Add(reader.GetString(0));
+            }
+
+            return schemas;
+        }
+        catch (Exception ex) when (ex is not (OperationCanceledException or OutOfMemoryException))
+        {
+            // A hint for the operator only; discovery itself already succeeded.
+            TableDiscoveryLog.PostGisDiscoveryError(_logger, ex);
+            return [];
+        }
     }
 
     internal async Task<TableInfo?> DiscoverPostGisTableAsync(
@@ -269,7 +361,9 @@ internal sealed class PostgreSqlTableDiscoveryService(
 
             await SchemaSearchPath.ApplyAsync(connection, _schemaContext?.CurrentSchema, cancellationToken: cancellationToken).ConfigureAwait(false);
 
-            return await DiscoverPostGisTableAsync(connection, schema, table, cancellationToken).ConfigureAwait(false);
+            return await DiscoverPostGisTableAsync(
+                    connection, new PostGisTableLookup { Schema = schema, Table = table }, cancellationToken)
+                .ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -282,17 +376,10 @@ internal sealed class PostgreSqlTableDiscoveryService(
         }
     }
 
-    internal async Task<TableInfo?> DiscoverPostGisTableAsync(
-        NpgsqlConnection connection, string schema, string table,
-        CancellationToken cancellationToken, NpgsqlTransaction? transaction = null)
-    {
-        if (!CommittedSinkSchemaGate.Allows(_schemaConfiguration, _schemaContext?.CurrentSchema, schema))
-        {
-            return null;
-        }
-        var discoverySchemas = CommittedSinkSchemaGate.DiscoverySchemas(
-            _schemaConfiguration, _schemaContext?.CurrentSchema, schema);
-        const string sql = """
+    private const string PostGisTableLookupSql = """
+        SELECT candidate.schema, candidate.table_name, candidate.geometry_column,
+               candidate.geometry_type, candidate.srid
+        FROM (
             SELECT
                 f_table_schema as schema,
                 f_table_name as table_name,
@@ -320,9 +407,28 @@ internal sealed class PostgreSqlTableDiscoveryService(
               AND f_table_schema <> ALL(@metadataSchemas)
               AND f_table_name NOT LIKE '\_\_honua\_wfs\_stage\_%' ESCAPE '\'
               AND f_table_schema = ANY(@discoverySchemas)
+        ) candidate
+        LEFT JOIN pg_attribute attribute
+          ON attribute.attrelid = to_regclass(format('%I.%I', candidate.schema, candidate.table_name))
+         AND attribute.attname = candidate.geometry_column
+        WHERE @geometryColumn::text IS NULL
+           OR lower(candidate.geometry_column) = lower(@geometryColumn::text)
+        ORDER BY candidate.table_name = @table DESC, attribute.attnum NULLS LAST, candidate.geometry_column
+        LIMIT 1
+        """;
 
-            LIMIT 1
-            """;
+    internal async Task<TableInfo?> DiscoverPostGisTableAsync(
+        NpgsqlConnection connection, PostGisTableLookup lookup, CancellationToken cancellationToken)
+    {
+        var schema = lookup.Schema;
+        var table = lookup.Table;
+        var transaction = lookup.Transaction;
+        if (!await IsDiscoverableAsync(connection, lookup, cancellationToken).ConfigureAwait(false))
+        {
+            return null;
+        }
+        var discoverySchemas = CommittedSinkSchemaGate.DiscoverySchemas(
+            _schemaConfiguration, _schemaContext?.CurrentSchema, schema);
 
         string resolvedSchema;
         string resolvedTable;
@@ -330,10 +436,12 @@ internal sealed class PostgreSqlTableDiscoveryService(
         string geometryType;
         int srid;
 
-        await using (var command = new NpgsqlCommand(sql, connection, transaction))
+        await using (var command = new NpgsqlCommand(PostGisTableLookupSql, connection, transaction))
         {
             _ = command.Parameters.AddWithValue("schema", schema);
             _ = command.Parameters.AddWithValue("table", table);
+            command.Parameters.Add("geometryColumn", NpgsqlDbType.Text).Value =
+                string.IsNullOrWhiteSpace(lookup.GeometryColumn) ? DBNull.Value : lookup.GeometryColumn.Trim();
             command.Parameters.Add("discoverySchemas", NpgsqlDbType.Array | NpgsqlDbType.Text).Value = discoverySchemas.ToArray();
             command.Parameters.Add("metadataSchemas", NpgsqlDbType.Array | NpgsqlDbType.Text).Value = _schemaConfiguration.MetadataSchemas.ToArray();
 
@@ -405,58 +513,11 @@ internal sealed class PostgreSqlTableDiscoveryService(
         CancellationToken cancellationToken,
         NpgsqlTransaction? transaction = null)
     {
-        var columns = new List<ColumnInfo>();
-
         try
         {
-            const string sql = """
-                SELECT
-                    c.column_name,
-                    c.data_type,
-                    c.is_nullable,
-                    c.character_maximum_length,
-                    CASE WHEN pk.column_name IS NOT NULL THEN true ELSE false END as is_primary_key,
-                    (c.column_name IN ('properties', 'created_at') AND
-                     col_description(to_regclass(format('%I.%I', c.table_schema, c.table_name)), c.ordinal_position)
-                        = 'honua:import-bookkeeping:v1') IS TRUE AS is_internal_import_column
-                FROM information_schema.columns c
-                LEFT JOIN (
-                    SELECT a.attname as column_name
-                    FROM pg_index i
-                    JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = ANY(i.indkey)
-                    JOIN pg_class cl ON cl.oid = i.indrelid
-                    JOIN pg_namespace n ON n.oid = cl.relnamespace
-                    WHERE i.indisprimary
-                      AND n.nspname = @schema
-                      AND cl.relname = @tableName
-                ) pk ON pk.column_name = c.column_name
-                WHERE c.table_schema = @schema
-                  AND c.table_name = @tableName
-                  AND c.data_type NOT IN ('geometry', 'geography')
-                  AND c.udt_name NOT IN ('geometry', 'geography')
-                ORDER BY c.ordinal_position
-                """;
-
-            await using var command = new NpgsqlCommand(sql, connection, transaction);
-            _ = command.Parameters.AddWithValue("schema", schema);
-            _ = command.Parameters.AddWithValue("tableName", tableName);
-
-            await using NpgsqlDataReader reader = await command.ExecuteReaderAsync(cancellationToken);
-
-            while (await reader.ReadAsync(cancellationToken))
-            {
-                var columnInfo = new ColumnInfo
-                {
-                    Name = reader.GetString(0),
-                    DataType = reader.GetString(1),
-                    IsNullable = reader.GetString(2) == "YES",
-                    IsPrimaryKey = reader.GetBoolean(4),
-                    MaxLength = reader.IsDBNull(3) ? null : reader.GetInt32(3),
-                    IsInternalImportColumn = reader.GetBoolean(5)
-                };
-
-                columns.Add(columnInfo);
-            }
+            await using var command = SourceRelationColumns.CreateCommand(
+                connection, new SourceRelationName(schema, tableName), transaction);
+            return await SourceRelationColumns.ReadAsync(command, cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -464,11 +525,10 @@ internal sealed class PostgreSqlTableDiscoveryService(
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            // Best-effort column introspection: on failure, log and return whatever columns were read
-            // so far (possibly empty) rather than failing the caller's table discovery entirely.
+            // Best-effort column introspection: on failure, log and return no columns rather than
+            // failing the caller's table discovery entirely.
             TableDiscoveryLog.ColumnDiscoveryFailed(_logger, schema, tableName, ex);
+            return [];
         }
-
-        return columns;
     }
 }

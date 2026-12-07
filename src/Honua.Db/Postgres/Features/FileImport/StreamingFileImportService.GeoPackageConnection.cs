@@ -13,6 +13,12 @@ internal sealed partial class StreamingFileImportService
     private const int GeoPackageMaxColumns = 1_000;
     private const int GeoPackageMaxExprDepth = 100;
     private const int GeoPackageMaxVdbeOps = 100_000;
+    private const string DamagedGeoPackageMessage = "The GeoPackage is damaged or incomplete: its SQLite database could not be read.";
+
+    // Corrupt pages, a truncated file, an unreadable header and GeoPackage tables missing required columns
+    // all surface as these primary SQLite codes.
+    private static bool IsDamagedGeoPackage(SqliteException exception)
+        => (exception.SqliteErrorCode & 0xff) is raw.SQLITE_CORRUPT or raw.SQLITE_NOTADB or raw.SQLITE_FORMAT or raw.SQLITE_IOERR or raw.SQLITE_ERROR;
 
     private static async Task<SqliteConnection> OpenGeoPackageReadOnlyAsync(
         string filePath,
@@ -32,8 +38,18 @@ internal sealed partial class StreamingFileImportService
             ConfigureGeoPackageConnection(connection, raw.SQLITE_DBCONFIG_ENABLE_VIEW, 0);
             ConfigureGeoPackageConnection(connection, raw.SQLITE_DBCONFIG_ENABLE_TRIGGER, 0);
             ConfigureGeoPackageLimits(connection);
-            await EnableGeoPackageQueryOnlyAsync(connection, cancellationToken);
+            await EnableQueryOnlyAndReadGeoPackageHeaderAsync(connection, cancellationToken);
             return connection;
+        }
+        catch (SqliteException ex) when (ex.SqliteErrorCode == raw.SQLITE_NOTADB)
+        {
+            await connection.DisposeAsync();
+            throw new InvalidDataException("The file is not a GeoPackage: it is not an SQLite database.", ex);
+        }
+        catch (SqliteException ex) when (IsDamagedGeoPackage(ex))
+        {
+            await connection.DisposeAsync();
+            throw new InvalidDataException(DamagedGeoPackageMessage, ex);
         }
         catch
         {
@@ -68,12 +84,12 @@ internal sealed partial class StreamingFileImportService
         }
     }
 
-    private static async Task EnableGeoPackageQueryOnlyAsync(
+    private static async Task EnableQueryOnlyAndReadGeoPackageHeaderAsync(
         SqliteConnection connection,
         CancellationToken cancellationToken)
     {
         await using var command = connection.CreateCommand();
-        command.CommandText = "PRAGMA query_only = ON";
+        command.CommandText = "PRAGMA query_only = ON; PRAGMA main.schema_version;";
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
@@ -94,17 +110,23 @@ internal sealed partial class StreamingFileImportService
         await using var command = connection.CreateCommand();
         command.CommandText = "PRAGMA main.table_list";
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        var present = false;
         while (await reader.ReadAsync(cancellationToken))
         {
             if (reader.GetString(0) == "main" &&
-                string.Equals(reader.GetString(1), tableName, StringComparison.OrdinalIgnoreCase) &&
-                reader.GetString(2) == "table")
+                string.Equals(reader.GetString(1), tableName, StringComparison.OrdinalIgnoreCase))
             {
-                return;
+                present = true;
+                if (reader.GetString(2) == "table")
+                {
+                    return;
+                }
             }
         }
 
-        throw new InvalidDataException("GeoPackage metadata and feature layers must use ordinary SQLite tables.");
+        throw new InvalidDataException(present
+            ? "GeoPackage metadata and feature layers must use ordinary SQLite tables."
+            : $"The file is an SQLite database but not a complete GeoPackage: it has no {tableName} table.");
     }
 
     private static async Task<IReadOnlyList<string>> ReadOrdinaryGeoPackageColumnsAsync(

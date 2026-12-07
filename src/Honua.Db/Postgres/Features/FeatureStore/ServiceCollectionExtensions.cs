@@ -3,6 +3,7 @@
 
 using System.Text;
 using Honua.Core.Configuration;
+using Honua.Core.Features.Admin.Abstractions;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Monitoring;
@@ -10,11 +11,13 @@ using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Security.Abstractions;
 using Honua.Core.Features.SpatialAnalytics.Abstractions;
 using Honua.Core.Queries.Filters;
+using Honua.Db.Postgres.Features.Admin;
 using Honua.Db.Postgres.Features.Attachments;
 using Honua.Db.Postgres.Features.FeatureStore.Services;
 using Honua.Db.Postgres.Features.Infrastructure;
 using Honua.Db.Postgres.Features.Infrastructure.Caching;
 using Honua.Db.Postgres.Features.SpatialAnalytics;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
@@ -23,11 +26,26 @@ using Microsoft.Extensions.Options;
 
 namespace Honua.Db.Postgres.Features.FeatureStore;
 
+internal sealed class PostgresFeaturePlannerOptions
+{
+    public bool? PreferSerialBoundedSpatialReads { get; init; }
+    public bool DisableJitForSourceSpatialCounts { get; init; }
+    public bool? PreferSerialSourceSpatialCounts { get; init; }
+    public bool ForceCustomPlanForPointViewports { get; init; }
+
+    public static PostgresFeaturePlannerOptions FromConfiguration(IConfiguration configuration) => new()
+    {
+        PreferSerialBoundedSpatialReads = configuration.GetValue<bool?>("Database:PreferSerialBoundedSpatialReads"),
+        DisableJitForSourceSpatialCounts = configuration.GetValue<bool>("Database:DisableJitForSourceSpatialCounts"),
+        PreferSerialSourceSpatialCounts = configuration.GetValue<bool?>("Database:PreferSerialSourceSpatialCounts"),
+        ForceCustomPlanForPointViewports = configuration.GetValue<bool>("Database:ForceCustomPlanForPointViewports")
+    };
+}
+
 internal static class ServiceCollectionExtensions
 {
-    public static IServiceCollection AddRefactoredFeatureStore(this IServiceCollection services, string? schemaName = null,
-        bool? preferSerialBoundedSpatialReads = null, bool disableJitForSourceSpatialCounts = false,
-        bool? preferSerialSourceSpatialCounts = null)
+    public static IServiceCollection AddRefactoredFeatureStore(this IServiceCollection services, string? schemaName,
+        PostgresFeaturePlannerOptions planner)
     {
         var poolProvider = new DefaultObjectPoolProvider();
 
@@ -79,7 +97,7 @@ internal static class ServiceCollectionExtensions
             return new FeatureDataAccess(dependencies);
         });
 
-        services.AddScoped<PostgresBoundConnectionProvider>();
+        services.AddScoped<PostgresBoundConnectionProvider>().AddLayerSourceChangeLog(schemaName);
 
         // Register the main feature store implementation.
         services.AddScoped<PostgresFeatureStoreRefactored>(provider =>
@@ -97,11 +115,15 @@ internal static class ServiceCollectionExtensions
                 provider.GetService<Honua.Core.Features.Authorization.Abstractions.IFieldMaskSource>(),
                 PostgresSchemaConfiguration.ResolveFeatureStoreSchema(schemaName),
                 provider.GetRequiredService<PostgresBoundConnectionProvider>(),
-                preferSerialBoundedSpatialReads,
-                disableJitForSourceSpatialCounts,
-                preferSerialSourceSpatialCounts: preferSerialSourceSpatialCounts,
+                planner.PreferSerialBoundedSpatialReads,
+                planner.DisableJitForSourceSpatialCounts,
+                preferSerialSourceSpatialCounts: planner.PreferSerialSourceSpatialCounts,
                 secretReferenceResolver: provider.GetService<Honua.Core.Features.Security.Abstractions.IRequestSecretReferenceResolver>(),
-                resolvedConnectionStringValidator: provider.GetService<Honua.Core.Features.Security.Abstractions.IResolvedConnectionStringValidator>()));
+                resolvedConnectionStringValidator: provider.GetService<Honua.Core.Features.Security.Abstractions.IResolvedConnectionStringValidator>())
+            {
+                SourceChangeLog = provider.GetService<ILayerSourceChangeLog>(),
+                ForceCustomPlanForPointViewports = planner.ForceCustomPlanForPointViewports
+            });
 
         // Register segregated interfaces
         services.AddScoped<IFeatureDataProvider>(provider => provider.GetRequiredService<PostgresFeatureStoreRefactored>());
@@ -111,8 +133,7 @@ internal static class ServiceCollectionExtensions
         // Related-record queries that involve a source-backed resource (e.g. an imported table) are
         // routed through the storage-bound readers; managed relationships keep the managed store.
         services.AddScoped<IRelationshipStore>(provider => new SourceBackedRelationshipStore(
-            provider.GetRequiredService<PostgresFeatureStoreRefactored>(),
-            provider.GetService<IMetadataV2GraphProvider>(),
+            provider.GetRequiredService<PostgresFeatureStoreRefactored>(), provider.GetService<IMetadataV2GraphProvider>(),
             provider.GetService<Honua.Core.Features.FeatureStore.Services.FeatureProviderQueryRouter>(),
             provider.GetService<IFilterExpressionService>(),
             provider.GetService<Honua.Core.Features.Authorization.Abstractions.IFieldMaskSource>()));
@@ -153,4 +174,8 @@ internal static class ServiceCollectionExtensions
 
         return services;
     }
+
+    private static IServiceCollection AddLayerSourceChangeLog(this IServiceCollection services, string? schemaName)
+        => services.AddScoped<ILayerSourceChangeLog>(provider =>
+            new PostgresLayerSourceChangeLog(provider.GetRequiredService<IAdoNetDatabaseConnectionProvider>(), schemaName));
 }

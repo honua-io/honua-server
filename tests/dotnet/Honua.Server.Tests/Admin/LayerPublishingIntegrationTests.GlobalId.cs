@@ -3,6 +3,7 @@
 
 using System.Net;
 using System.Net.Http.Json;
+using System.Text;
 using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.Admin.Domain;
@@ -66,7 +67,7 @@ public sealed partial class LayerPublishingIntegrationTests
 
         using var content = JsonContent.Create(new { editing = new { globalIdField = "gid" } });
         var response = await _client.PutAsync(
-            $"/api/v1/admin/services/{_serviceName}/layers/{_layerId.Value}/metadata",
+            $"/api/v1/admin/services/{_serviceName}/layers/{published.ServiceLayerIndex}/metadata",
             content);
 
         var payload = await response.Content.ReadAsStringAsync();
@@ -74,6 +75,41 @@ public sealed partial class LayerPublishingIntegrationTests
         payload.Should().Contain("Repair those values");
         (await GetGlobalIdIndexDefinitionAsync(_layerId.Value)).Should().BeEmpty();
         (await GetManagedStoreRowCountAsync(_layerId.Value)).Should().Be(2);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Create)]
+    [Protocol(TestProtocols.OgcApiFeatures, TestProtocols.ODataV4)]
+    [Endpoint("POST /api/v1/admin/connections/{id}/layers")]
+    [Endpoint("POST /ogc/features/collections/{collectionId}/items")]
+    [Endpoint("POST /odata/Features")]
+    [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/query")]
+    public async Task CreateFeature_OnLayerWithGlobalIdField_StampsADistinctGlobalIdOnEveryProtocol()
+    {
+        await _fixture.Postgres.ExecuteDdlUnderLockAsync($"""
+            ALTER TABLE public.{_tableName} ADD COLUMN gid uuid;
+            UPDATE public.{_tableName} SET gid = '6f1c2d3e-4b5a-4c6d-8e7f-0a1b2c3d4e5f';
+            """);
+        await UseServerFeatureStoreConnectionAsync();
+        TrackPublishedLayer(await PublishLayerAsync(ManagedGidPublishRequest(globalIdField: "gid")));
+
+        using var ogcBody = new StringContent(
+            """{"type":"Feature","geometry":{"type":"Point","coordinates":[-122.3,37.8]},"properties":{"name":"OGC create"}}""",
+            Encoding.UTF8, "application/geo+json");
+        using var ogc = await _client.PostAsync($"/ogc/features/collections/{_layerId}/items", ogcBody);
+        ogc.StatusCode.Should().Be(HttpStatusCode.Created, await ogc.Content.ReadAsStringAsync());
+        using var odataBody = new StringContent(
+            $$$"""{"LayerId":{{{_layerId}}},"Geometry":{"type":"Point","coordinates":[-122.2,37.9]},"Attributes":{"name":"OData create"}}""",
+            Encoding.UTF8, "application/json");
+        using var odata = await _client.PostAsync("/odata/Features", odataBody);
+        odata.StatusCode.Should().Be(HttpStatusCode.Created, await odata.Content.ReadAsStringAsync());
+
+        using var query = JsonDocument.Parse(await _client.GetStringAsync(
+            $"/rest/services/{_serviceName}/FeatureServer/{_layerIndex}/query?f=json&where=1%3D1&outFields=name,gid&returnGeometry=false"));
+        var globalIds = query.RootElement.GetProperty("features").EnumerateArray()
+            .Select(feature => feature.GetProperty("attributes").GetProperty("gid").GetString())
+            .ToList();
+        globalIds.Should().HaveCount(3).And.OnlyHaveUniqueItems().And.NotContainNulls();
     }
 
     private async Task<(HttpStatusCode StatusCode, string Payload)> PublishManagedGidLayerTimedAsync()

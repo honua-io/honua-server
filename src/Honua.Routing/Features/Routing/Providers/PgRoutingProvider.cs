@@ -660,12 +660,21 @@ internal sealed partial class PgRoutingProvider : IRoutingProvider
                     ranked = ranked.Take(k);
                 }
 
+                var rankedPairs = ranked.ToList();
+                var lengths = await OneToManyLengthAsync(
+                    session,
+                    new OneToManyPaths(dataset, edgesSql, originVid.Value)
+                    {
+                        Targets = rankedPairs.Select(pair => destVertices[pair.DestinationId].VertexId!.Value).Distinct().ToArray(),
+                    },
+                    cancellationToken).ConfigureAwait(false);
                 var rank = 1;
-                foreach (var (destinationId, cost) in ranked)
+                foreach (var (destinationId, cost) in rankedPairs)
                 {
                     // Emit the impedance in travel-time minutes (OdLine.TotalCostMinutes).
                     var costMinutes = RoutingCostUnitConverter.CostToMinutes(cost, _costUnit);
-                    lines.Add(new OdLine(originId, destinationId, rank, costMinutes, 0));
+                    var lengthMeters = lengths.GetValueOrDefault(destVertices[destinationId].VertexId!.Value);
+                    lines.Add(new OdLine(originId, destinationId, rank, costMinutes, lengthMeters));
                     rank++;
                 }
             }
@@ -937,6 +946,48 @@ internal sealed partial class PgRoutingProvider : IRoutingProvider
         return costs;
     }
 
+    private sealed record OneToManyPaths(NetworkDataset Dataset, string EdgesSql, long SourceVertex)
+    {
+        public required long[] Targets { get; init; }
+    }
+
+    // Sums the geodesic length of the edges on each least-cost path, the same paths
+    // pgr_dijkstraCost ranks; a destination at the source vertex has length 0.
+    private static async Task<IReadOnlyDictionary<long, double>> OneToManyLengthAsync(
+        IDatabaseSession session,
+        OneToManyPaths paths,
+        CancellationToken cancellationToken)
+    {
+        var targets = paths.Targets.Where(vertex => vertex != paths.SourceVertex).ToArray();
+        var lengths = new Dictionary<long, double>();
+        if (targets.Length == 0)
+        {
+            return lengths;
+        }
+
+        var sql = $"""
+            SELECT path.end_vid, COALESCE(SUM(ST_Length(edge.the_geom::geography)), 0) AS length_m
+            FROM pgr_dijkstra(@edges_sql, @source, @targets, directed => true) AS path
+            JOIN {paths.Dataset.EdgeTable} edge ON edge.gid = path.edge
+            GROUP BY path.end_vid;
+            """;
+        await foreach (var row in session.QueryAsync(
+                           sql,
+                           static row => (EndVid: row.GetFieldValue<long>(0), Length: row.GetFieldValue<double>(1)),
+                           new Dictionary<string, object?>
+                           {
+                               ["edges_sql"] = paths.EdgesSql,
+                               ["source"] = paths.SourceVertex,
+                               ["targets"] = targets,
+                           },
+                           cancellationToken).ConfigureAwait(false))
+        {
+            lengths[row.EndVid] = row.Length;
+        }
+
+        return lengths;
+    }
+
     private static async Task<long?> SnapToNearestVertexAsync(
         IDatabaseSession session,
         NetworkDataset dataset,
@@ -948,18 +999,21 @@ internal sealed partial class PgRoutingProvider : IRoutingProvider
         // table. The probe point is built in the request SRID then transformed to the
         // graph SRID (4326); when @in_srid = 4326 the transform is an identity no-op.
         // The vertex table name is a validated schema-qualified identifier (not a user
-        // value), safe to embed.
+        // value), safe to embed. A nearest vertex beyond the snap tolerance leaves the
+        // point unlocated; the distance is spherical, like the KNN ordering, so both agree.
         var sql = $"""
-            SELECT id
+            SELECT id,
+                ST_Distance(the_geom::geography, ST_Transform(
+                    ST_SetSRID(ST_MakePoint(@lon, @lat), @in_srid), 4326)::geography, false) AS snap_distance_m
             FROM {dataset.VertexTable}
             ORDER BY the_geom::geography <-> ST_Transform(
                 ST_SetSRID(ST_MakePoint(@lon, @lat), @in_srid), 4326)::geography
             LIMIT 1;
             """;
 
-        return await session.QuerySingleOrDefaultAsync<long?>(
+        var nearest = await session.QuerySingleOrDefaultAsync<(long VertexId, double DistanceMeters)?>(
                 sql,
-                static row => row.IsNull(0) ? null : row.GetFieldValue<long>(0),
+                static row => row.IsNull(0) ? null : (row.GetFieldValue<long>(0), row.GetFieldValue<double>(1)),
                 new Dictionary<string, object?>
                 {
                     ["lon"] = point.Lon,
@@ -968,6 +1022,10 @@ internal sealed partial class PgRoutingProvider : IRoutingProvider
                 },
                 cancellationToken)
             .ConfigureAwait(false);
+
+        return nearest is { DistanceMeters: <= NetworkLocateTolerance.MaximumSnapDistanceMeters } located
+            ? located.VertexId
+            : null;
     }
 
     private static async Task<(IReadOnlyList<RouteStep> Steps, double Cost)?> SolveDijkstraLegAsync(

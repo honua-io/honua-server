@@ -21,11 +21,11 @@ All endpoints require admin authentication — see [Authentication](../../guides
 | PATCH | `/api/v1/admin/api-keys/{id}/restrictions` | Replace referrer and IP restrictions without changing the secret |
 | GET | `/api/v1/admin/api-keys/{id}/effective-permissions` | Get the key's effective permissions |
 
-In the authorized [API explorer](../openapi-and-explorer.md), run `POST /api/v1/admin/api-keys` with `{"name":"ci-publisher","permissions":["admin:write"]}`. The body takes `name`, `permissions`, an optional `kind` (`standard` or `agent`; an agent key always carries the `agent` grant, and a key created by an agent or from an agent's proposal is always an agent key), an optional `expiresAt`, and optional request restrictions `allowedReferrers` (origin patterns such as `https://app.example.com` or `https://*.example.com`) and `allowedIpRanges` (CIDR ranges or addresses); an empty `permissions` list grants full admin access. Restrictions are recommended for keys used from browsers or in the `token` query parameter; see [Restrict keys used from browsers or in URLs](../../guides/secure/authentication.md#restrict-keys-used-from-browsers-or-in-urls).
+In the authorized [API explorer](../openapi-and-explorer.md), run `POST /api/v1/admin/api-keys` with `{"name":"ci-publisher","permissions":["admin:write"]}`. The body takes `name`, `permissions`, an optional `kind` (`standard` or `agent`; an agent key always carries the `agent` grant, and a key created by an agent or from an agent's proposal is always an agent key), an optional `expiresAt`, and optional request restrictions `allowedReferrers` (origin patterns such as `https://app.example.com` or `https://*.example.com`) and `allowedIpRanges` (CIDR ranges or addresses); `permissions` needs at least one grant from the [grant grammar](#grant-grammar). Restrictions are recommended for keys used from browsers or in the `token` query parameter; see [Restrict keys used from browsers or in URLs](../../guides/secure/authentication.md#restrict-keys-used-from-browsers-or-in-urls).
 
 ### Grant grammar
 
-Grants are case-insensitive and trimmed. A key may combine grants; its authority is the union.
+Grants are case-insensitive and trimmed. A key may combine grants; its authority is the union. Creating a key requires at least one grant from this table; an unknown grant, or a `read:`, `write:` or `execute:` grant naming a service that does not exist, answers `400` naming the grant.
 
 | Grant | Authority |
 |---|---|
@@ -34,6 +34,9 @@ Grants are case-insensitive and trimmed. A key may combine grants; its authority
 | `admin:read` | Admin read only (safe HTTP methods). Grants **no** service or layer data access on its own. |
 | `admin:approve` | Admin read. Approving or rejecting a proposal additionally requires a verified interactive human session (and, to approve, a private review capability); an API key can do neither. Grants no data access on its own. |
 | `ops:read`, `ops:reader`, `ops:*` | Read-only operational surfaces (operate status, ops health, findings, alerts). No data access. |
+| `ops:propose` | Propose a fix for a finding; a person approves it before anything changes. No data access. |
+| `agent` | Marks the key as an agent key, so its changes need a person's approval. Combine it with the grants the agent needs. |
+| `execute:{service}/{process-id}` | Run the named geoprocessing process through the named service. |
 | `write:{service}` | Write any layer of the named service. No read or admin authority. |
 | `write:{service}/{layer}` | Write the single named layer. |
 | `read:{service}`, `read:{service}/*` | Read (query, metadata, export, render) any layer of the named service. |
@@ -132,7 +135,7 @@ To undo, send `{"expectedRevisionId": <newest revisionId>}`. The previous state 
 
 ## License
 
-Runtime licensing validates an offline Ed25519-signed JSON envelope. Without an uploaded override, configured sources retain their precedence: a resolved `Licensing:LicenseContentSecretRef`, then `Licensing:LicenseContent`, then `Licensing:LicensePath`. With no declared paid edition and no source the server runs in Community mode. Declare `Licensing:Edition=Pro` or `Enterprise` for paid deployments: missing, malformed, unknown-key, invalid-signature and expired licenses refuse startup with a non-zero exit, without Community fallback. Runtime expiry stops reads and exports as well as other data operations; in-flight jobs fail with reason `license expired`. License files are bounded to 64 KiB.
+Runtime licensing validates an offline ML-DSA-65-signed JSON envelope. Without an uploaded override, configured sources retain their precedence: a resolved `Licensing:LicenseContentSecretRef`, then `Licensing:LicenseContent`, then `Licensing:LicensePath`. With no declared paid edition and no source the server runs in Community mode. Declare `Licensing:Edition=Pro` or `Enterprise` for paid deployments: missing, malformed, unknown-key, invalid-signature and expired licenses refuse startup with a non-zero exit, without Community fallback. Runtime expiry stops reads and exports as well as other data operations; in-flight jobs fail with reason `license expired`. License files are bounded to 64 KiB.
 
 | Method | Path | Purpose |
 |---|---|---|
@@ -162,12 +165,12 @@ before expiry. See [the exact startup errors and remedies](../../guides/deploy/t
 
 ### Trusted-key rotation
 
-License signing keys rotate additively: a new key takes over signing while the old key stays valid for verification until every file it signed has expired. The runtime resolves the verification key from the license envelope `keyId` against `Licensing:TrustedKeys:<keyId>` (values are `base64url:`- or `base64:`-prefixed raw Ed25519 public keys); there is no baked-in key.
+License signing keys rotate additively: a new key takes over signing while the old key stays valid for verification until every file it signed has expired. The runtime resolves the verification key from the license envelope `keyId` against `Licensing:TrustedKeys:<keyId>` (values are `base64url:`- or `base64:`-prefixed raw ML-DSA-65 public keys) or the JSON map referenced by `Licensing:TrustedKeysSecretRef`. Keep each key ID in one source.
 
-1. Add the new public key as `Licensing:TrustedKeys:<new-key-id>` on every server and restart. Confirm both key IDs appear in the effective configuration (`GET /api/v1/admin/config`).
+1. Add the new public key to each server’s inline trust configuration or referenced trust map, then restart each instance to validate the new configuration.
 2. Switch issuance to the new key on the signing side; newly issued files carry the new `keyId`.
 3. Re-issue in-flight license files signed by the old key.
-4. After the last old-key file expires (plus a margin), remove the old `Licensing:TrustedKeys:<old-key-id>` entry and restart. A file signed by a removed key reports `validationState=UnknownKey` and a paid server refuses startup for that file.
+4. After the last old-key file expires (plus a margin), remove the old key from its configured source and restart. A file signed by a removed key reports `validationState=UnknownKey` and a paid server refuses startup for that file.
 
 Verify each step with `GET /api/v1/admin/license/status` (expect `isValid=true`, `validationState="Valid"`) and, on a staging instance with `Licensing:AllowAdminUpload=true`, by uploading test files via `POST /api/v1/admin/license/upload`. If status reports `UnknownKey` or `InvalidSignature` after rollout, halt the rotation and keep the old key trusted until the cause is found.
 

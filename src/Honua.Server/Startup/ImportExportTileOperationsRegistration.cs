@@ -13,11 +13,13 @@ using Honua.ControlPlane;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Server.Features.Admin.TileOperations;
+using Honua.Server.Features.Import.Reports;
 using Honua.Io.Export;
 using Honua.Import;
 using Honua.Migration;
 using Honua.Import.FileImport;
 using Honua.Import.RasterImport;
+using Honua.Import.TileCachePackage;
 using Honua.Infrastructure.Abstractions;
 using Honua.Infrastructure.Caching;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -39,6 +41,8 @@ internal static class ImportExportTileOperationsRegistration
             sp.GetService<Npgsql.NpgsqlDataSource>() is not null
                 ? sp.GetRequiredService<Honua.Server.Features.Infrastructure.Progress.PostgresUniversalProgressStore>()
                 : new UniversalProgressStore());
+        services.AddImportReports();
+        services.AddHostedService<ImportRecoveryCompositionCheck>();
 
         services.Configure<FileUploadOptions>(
             configuration.GetSection(FileUploadOptions.SectionName));
@@ -81,6 +85,8 @@ internal static class ImportExportTileOperationsRegistration
             sp.GetRequiredService<ILogger<GeoServerImportJobManager>>(),
             sp.GetService<IExecutionJobStore>(), sp.GetService<IJobQueue>()));
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IJobExecutor, GeoServerImportJobExecutor>());
+        services.AddSingleton(TileCachePackageImportJobs.Create);
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IJobExecutor, TileCachePackageImportJobExecutor>());
 
         // Migration performance evidence store.
         // Surface the source-generated JsonTypeInfo so the Postgres store can round-trip the artifact

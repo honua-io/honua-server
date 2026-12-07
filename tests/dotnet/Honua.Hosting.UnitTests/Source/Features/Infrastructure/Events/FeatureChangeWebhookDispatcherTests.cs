@@ -88,7 +88,8 @@ public sealed class FeatureChangeWebhookDispatcherTests
     [Operation(Operations.TestInfrastructure)]
     public void CreatePinnedDnsHttpMessageHandler_UsesSocketsHandlerWithPinnedConnectCallback()
     {
-        using var handler = WebhookDeliveryHelper.CreatePinnedDnsHttpMessageHandler();
+        using var handler = Honua.Core.Features.Infrastructure.Validation.PinnedDnsConnector.CreatePinnedDnsHttpMessageHandler(
+            WebhookDeliveryHelper.PinnedDnsOptions);
 
         var socketsHandler = Assert.IsType<SocketsHttpHandler>(handler);
         Assert.False(socketsHandler.AllowAutoRedirect);

@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Exceptions;
 using Honua.Core.Features.Security;
 using Honua.Core.Features.Security.Abstractions;
 using Honua.Core.Features.Security.Domain;
@@ -35,12 +36,21 @@ public sealed class ResolvedConnectionPolicyTests
     [InlineData("mysql", "Server=db.example.com;User ID=app;Password=secret;SSL Mode=Preferred")]
     [InlineData("sqlserver", "Data Source=db.example.com;User ID=app;Password=secret;Encrypt=false")]
     [InlineData("oracle", "Data Source=db.example.com:1521/ORCL;User ID=app;Password=secret")]
-    [InlineData("redshift", "Host=db.example.com;Database=analytics;Username=app;Password=secret;SSL Mode=Prefer")]
     [InlineData("snowflake", "account=acme;user=app;password=secret;scheme=http")]
     public async Task RequiredTls_RefusesProviderPlaintextFallback(string provider, string connectionString)
     {
         var resolver = CreateResolver(provider, connectionString, true, "db.example.com");
-        await Assert.ThrowsAsync<InvalidOperationException>(() => resolver.ResolveConnectionStringAsync("policy-test"));
+        await Assert.ThrowsAsync<DataConnectionUnusableException>(() => resolver.ResolveConnectionStringAsync("policy-test"));
+    }
+
+    [UnitTest]
+    public async Task RequiredTls_RaisesRedshiftSecretPlaintextFallbackToTheConnectionSslMode()
+    {
+        var resolver = CreateResolver("redshift", "Host=db.example.com;Database=analytics;Username=app;Password=secret;SSL Mode=Prefer", true, "db.example.com");
+
+        var resolved = new Npgsql.NpgsqlConnectionStringBuilder(await resolver.ResolveConnectionStringAsync("policy-test"));
+
+        Assert.True(resolved.SslMode >= Npgsql.SslMode.Require);
     }
 
     [UnitTheory]
@@ -85,7 +95,19 @@ public sealed class ResolvedConnectionPolicyTests
         var allowed = CreateResolver("snowflake", connectionString, true, "org-account.us-east-1.snowflakecomputing.com");
         Assert.Equal(connectionString, await allowed.ResolveConnectionStringAsync("policy-test"));
         var refused = CreateResolver("snowflake", connectionString, true, "org_account.us-east-1.snowflakecomputing.com");
-        await Assert.ThrowsAsync<InvalidOperationException>(() => refused.ResolveConnectionStringAsync("policy-test"));
+        await Assert.ThrowsAsync<DataConnectionUnusableException>(() => refused.ResolveConnectionStringAsync("policy-test"));
+    }
+
+    [UnitTheory]
+    [InlineData("postgresql")]
+    [InlineData("pgsql")]
+    public void DriverRegistry_RoutesPlainPostgreSqlToThePostgisDriver(string provider)
+    {
+        var postgres = new PostgresConnectionDriver(NullLogger<PostgresConnectionDriver>.Instance);
+
+        var registry = new ConnectionDriverRegistry([postgres]);
+
+        Assert.Same(postgres, registry.Find(provider));
     }
 
     public static IEnumerable<object[]> Cases =>
@@ -108,12 +130,13 @@ public sealed class ResolvedConnectionPolicyTests
             Assert.Equal(allowedString, await permitted.ResolveConnectionStringAsync("policy-test"));
 
             var forbiddenKeyword = CreateResolver(provider, allowedString + ";" + refusedSetting, secretReference, expectedHost);
-            await Assert.ThrowsAsync<InvalidOperationException>(() => forbiddenKeyword.ResolveConnectionStringAsync("policy-test"));
+            await Assert.ThrowsAsync<DataConnectionUnusableException>(() => forbiddenKeyword.ResolveConnectionStringAsync("policy-test"));
 
             var forbiddenHost = CreateResolver(provider, allowedString, secretReference, "other.example.com");
-            var failure = await Assert.ThrowsAsync<InvalidOperationException>(() => forbiddenHost.ResolveConnectionStringAsync("policy-test"));
+            var failure = await Assert.ThrowsAsync<DataConnectionUnusableException>(() => forbiddenHost.ResolveConnectionStringAsync("policy-test"));
             if (provider == "sqlserver")
             {
+                Assert.Equal(ConnectionFailureReason.SecurityPolicy, failure.Reason);
                 Assert.Equal("The SQL Server connection settings could not be resolved.", failure.Message);
                 Assert.Null(failure.InnerException);
             }
@@ -129,7 +152,7 @@ public sealed class ResolvedConnectionPolicyTests
     public async Task ResolveConnectionString_MySqlChecksEveryHost(string connectionString)
     {
         var resolver = CreateResolver("mysql", connectionString, true, "db.example.com");
-        await Assert.ThrowsAsync<InvalidOperationException>(() => resolver.ResolveConnectionStringAsync("policy-test"));
+        await Assert.ThrowsAsync<DataConnectionUnusableException>(() => resolver.ResolveConnectionStringAsync("policy-test"));
     }
 
     private static SecureConnectionResolver CreateResolver(string provider, string connectionString, bool secretReference, string allowedHost)
@@ -143,7 +166,7 @@ public sealed class ResolvedConnectionPolicyTests
         var registry = Substitute.For<ISecureConnectionRegistry>();
         registry.GetConnectionByNameAsync("policy-test", Arg.Any<CancellationToken>()).Returns(connection);
         var encryption = Substitute.For<IConnectionEncryptionService>();
-        encryption.DecryptConnectionStringAsync(Arg.Any<byte[]>(), Arg.Any<int>()).Returns(connectionString);
+        encryption.DecryptConnectionStringAsync(Arg.Any<Guid>(), Arg.Any<byte[]>(), Arg.Any<int>()).Returns(connectionString);
         var secrets = Substitute.For<IRequestSecretReferenceResolver>();
         secrets.ResolveAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(connectionString);
         var hosts = Substitute.For<IConnectionHostAllowlist>();

@@ -3,6 +3,7 @@
 
 using Honua.Core.Features.Security.Abstractions;
 using Honua.Core.Features.Security.Domain;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Honua.Core.Features.Security;
@@ -34,6 +35,27 @@ public static class CatalogConnectionDiscovery
         }
     }
 
+    public static async Task<bool> IsCatalogConnectionAsync(
+        IServiceProvider services,
+        Guid connectionId,
+        CancellationToken cancellationToken)
+    {
+        var connectionString = services.GetService<IConfiguration>()?["ConnectionStrings:DefaultConnection"];
+        var resolver = services.GetService<ISecureConnectionResolver>();
+        var registry = services.GetService<ISecureConnectionRegistry>();
+        var matcher = services.GetService<ICatalogConnectionIdentityMatcher>();
+        if (resolver is null || registry is null || matcher is null || string.IsNullOrWhiteSpace(connectionString))
+        {
+            return false;
+        }
+
+        var connection = await registry.GetConnectionAsync(connectionId, cancellationToken).ConfigureAwait(false);
+        return connection is { IsActive: true }
+            && !string.IsNullOrWhiteSpace(connection.Name)
+            && await new RegistrationScanner(resolver, registry, matcher)
+                .MatchesAsync(connection, connectionString, cancellationToken).ConfigureAwait(false);
+    }
+
     private sealed class RegistrationScanner(
         ISecureConnectionResolver resolver,
         ISecureConnectionRegistry registry,
@@ -63,7 +85,7 @@ public static class CatalogConnectionDiscovery
             return new CatalogConnectionMatch(match, false);
         }
 
-        private async Task<bool> MatchesAsync(DataConnection connection, string connectionString, CancellationToken token)
+        public async Task<bool> MatchesAsync(DataConnection connection, string connectionString, CancellationToken token)
         {
             try
             {

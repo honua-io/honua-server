@@ -252,6 +252,10 @@ internal static partial class SceneGenerationEndpoints
         {
             config[SceneTilesPublishExecutor.TargetConfigEditionGate] = request.EditionGate;
         }
+        if (!string.IsNullOrEmpty(request.VerticalUnit))
+        {
+            config[SceneTilesPublishExecutor.TargetConfigVerticalUnit] = request.VerticalUnit;
+        }
         var createdBy = context.User.Identity?.Name;
         if (!string.IsNullOrEmpty(createdBy))
         {

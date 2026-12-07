@@ -77,6 +77,33 @@ public sealed class PublishedServiceOrganizationTests
         publish.Should().Throw<LayerPublishingException>().Which.ErrorKind.Should().Be(LayerPublishingErrorKind.Validation);
     }
 
+    [UnitTheory]
+    [InlineData("Kona Parcels")]
+    [InlineData("Kailua-Kona Parcels \u02bbOhana")]
+    [InlineData("Kona\u2019s parcels")]
+    public void RequirePublicNameForNewService_NonIdentifierName_StatesTheRuleBeforePublishing(string serviceName)
+    {
+        var publish = () => PublishedServiceOrganization.RequirePublicNameForNewService(Graph(), serviceName, Request());
+
+        publish.Should().Throw<LayerPublishingException>()
+            .Which.Message.Should().Contain(serviceName).And.Contain("ASCII letters, digits, '_' and '-'");
+        PublishedServiceOrganization.NewServiceNameProblem(Graph(), serviceName, publicName: null)
+            .Should().Contain("ASCII letters, digits, '_' and '-'");
+    }
+
+    [UnitTest]
+    public void NewServiceNameProblem_ExistingServiceOrValidName_ReportsNothing()
+    {
+        var legacy = Service() with { Metadata = Service().Metadata with { Name = "Legacy Parcels" } };
+        var graph = Graph() with { Services = [legacy] };
+
+        PublishedServiceOrganization.NewServiceNameProblem(graph, "legacy parcels", publicName: null).Should().BeNull();
+        PublishedServiceOrganization.NewServiceNameProblem(Graph(), "Kona_Parcels-2", publicName: null).Should().BeNull();
+        PublishedServiceOrganization.NewServiceNameProblem(Graph(), "Utilities", publicName: null).Should().BeNull();
+        PublishedServiceOrganization.NewServiceNameProblem(Graph(), "MapServer", publicName: null).Should().NotBeNull();
+        PublishedServiceOrganization.NewServiceNameProblem(Graph(), "Kona Parcels", publicName: "Kona_Parcels").Should().BeNull();
+    }
+
     private static MetadataV2Graph Graph() => new()
     {
         Folders = [new() { Metadata = new() { Id = "folder", Name = "Survey" } }]

@@ -108,7 +108,10 @@ public enum ExecutionJobKind
 
     GeoservicesImport,
 
-    GeoServerImport
+    GeoServerImport,
+
+    // A tile-cache package above the in-request import size.
+    TileCachePackageImport
 }
 
 public enum ExecutionJobStatus
@@ -549,6 +552,10 @@ public sealed record ExecutionJobDefinition
 
 public sealed record ExecutionJobRecord : Honua.Core.Serialization.ExtensibleJsonRecord
 {
+    // Identifies the store that supplied this record on the current read.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? ReadStore { get; init; }
+
     public required string OperationId { get; init; }
 
     public required ExecutionJobStatus Status { get; init; }
@@ -626,6 +633,10 @@ public sealed record ExecutionJobRecord : Honua.Core.Serialization.ExtensibleJso
     // The admission rate principal charged for this submission; the per-principal rate window counts
     // the jobs that carry it.
     public string? AdmissionRatePrincipal { get; init; }
+
+    // The deployment revision of the worker whose planned drain handed this attempt back. Only a worker
+    // running the same revision may run it again; another revision fails it instead of re-executing.
+    public string? DrainHandoffRevision { get; init; }
 }
 
 public sealed record DeployPlan

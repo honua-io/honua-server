@@ -5,7 +5,6 @@ using System.Collections.Immutable;
 using System.Globalization;
 using System.IO;
 using System.Net;
-using System.Security;
 using System.Text.Json.Serialization.Metadata;
 using System.Text.Json;
 using System.Text;
@@ -221,7 +220,7 @@ internal static partial class OgcResponseFormatter
 
         if (!string.IsNullOrWhiteSpace(gmlApplicationSchemaUrl))
         {
-            var escapedSchemaUrl = SecurityElement.Escape(gmlApplicationSchemaUrl);
+            var escapedSchemaUrl = OutputText.EscapeXml(gmlApplicationSchemaUrl);
             builder.Append($" xsi:schemaLocation=\"{OgcFeaturesUtilities.WfsNamespace} {Wfs20SchemaUrl} {OgcFeaturesUtilities.AppNamespace} {escapedSchemaUrl}\"");
         }
 
@@ -713,7 +712,7 @@ internal static partial class OgcResponseFormatter
             builder.Append(IsXmlNcNameChar(ch) ? ch : '_');
         }
 
-        return SecurityElement.Escape(builder.ToString()) ?? string.Concat(prefix, "unknown");
+        return OutputText.EscapeXml(builder.ToString()) ?? string.Concat(prefix, "unknown");
     }
 
     private static bool IsXmlNcNameChar(char ch)
@@ -731,7 +730,7 @@ internal static partial class OgcResponseFormatter
         var resolvedCrsUri = string.IsNullOrWhiteSpace(outputCrsUri)
             ? OgcFeaturesUtilities.Crs84Uri
             : outputCrsUri;
-        return SecurityElement.Escape(resolvedCrsUri) ?? OgcFeaturesUtilities.Crs84Uri;
+        return OutputText.EscapeXml(resolvedCrsUri) ?? OgcFeaturesUtilities.Crs84Uri;
     }
 
     private static string NormalizeGmlGeometryMarkup(
@@ -795,8 +794,8 @@ internal static partial class OgcResponseFormatter
                 continue;
             }
 
-            var safeKey = SecurityElement.Escape(key.Replace(" ", "_", StringComparison.Ordinal));
-            var safeValue = SecurityElement.Escape(value.ToString());
+            var safeKey = EscapeXmlAttribute(key);
+            var safeValue = OutputText.EscapeXml(value.ToString());
 
             builder.AppendLine($"{indent}<app:property name=\"{safeKey}\">{safeValue}</app:property>");
         }
@@ -866,7 +865,7 @@ internal static partial class OgcResponseFormatter
             return geometryMarkup;
         }
 
-        var safeId = SecurityElement.Escape($"geom_{trimmedId.Replace(':', '_').Replace('.', '_')}");
+        var safeId = OutputText.EscapeXml($"geom_{trimmedId.Replace(':', '_').Replace('.', '_')}");
         var elementStart = geometryMarkup.IndexOf("<gml:", StringComparison.Ordinal);
         if (elementStart < 0)
         {
@@ -882,6 +881,14 @@ internal static partial class OgcResponseFormatter
         return geometryMarkup.Insert(insertAt, $" gml:id=\"{safeId}\"");
     }
 
+    // XML attribute-value normalisation turns a literal tab or line break into a space, so they are written as
+    // character references to reach the reader unchanged.
+    private static string EscapeXmlAttribute(string value)
+        => OutputText.EscapeXml(value)!
+            .Replace("\t", "&#9;", StringComparison.Ordinal)
+            .Replace("\n", "&#10;", StringComparison.Ordinal)
+            .Replace("\r", "&#13;", StringComparison.Ordinal);
+
     private static void WriteGmlProperties(TextWriter writer, ImmutableDictionary<string, object?> properties, string indent, IReadOnlySet<string>? hiddenFields)
     {
         if (properties.IsEmpty)
@@ -896,8 +903,8 @@ internal static partial class OgcResponseFormatter
                 continue;
             }
 
-            var safeKey = SecurityElement.Escape(key.Replace(" ", "_", StringComparison.Ordinal));
-            var safeValue = SecurityElement.Escape(value.ToString());
+            var safeKey = EscapeXmlAttribute(key);
+            var safeValue = OutputText.EscapeXml(value.ToString());
 
             writer.WriteLine($"{indent}<app:property name=\"{safeKey}\">{safeValue}</app:property>");
         }

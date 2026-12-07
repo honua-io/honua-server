@@ -27,10 +27,9 @@ public sealed partial class ImportTypedColumnTests
             """;
         var imported = await ImportAsync("reserved_source", "reserved.geojson", Encoding.UTF8.GetBytes(json));
 
-        imported.Result.Warnings.Should().ContainSingle(warning =>
-            warning.Contains($"'{name}'", StringComparison.Ordinal)
-            && warning.Contains("source_" + name.ToLowerInvariant(), StringComparison.Ordinal)
-            && warning.Contains("published", StringComparison.Ordinal));
+        imported.Result.Warnings.Should().ContainSingle(warning => name.Equals("id", StringComparison.OrdinalIgnoreCase)
+            ? warning == "The source 'id' property is available as 'source_id'; 'id' is the generated feature key."
+            : warning.Contains($"'{name}'", StringComparison.Ordinal) && warning.Contains("source_geometry", StringComparison.Ordinal));
         await using var connection = await fixture.DataSource.OpenConnectionAsync();
         await using var command = connection.CreateCommand();
         command.CommandText = $"""
@@ -47,5 +46,30 @@ public sealed partial class ImportTypedColumnTests
             reader.GetString(2).Should().Be(value);
         }
         (await reader.ReadAsync()).Should().BeFalse();
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Import)]
+    public async Task ImportFileAsync_GeoJsonTopLevelIdAndPropertyId_KeepsBothAndReportsTheRename()
+    {
+        const string json = """
+            {"type":"FeatureCollection","features":[
+              {"type":"Feature","id":"A-1","geometry":{"type":"Point","coordinates":[1,2]},"properties":{"id":7,"name":"row0"}}]}
+            """;
+        var imported = await ImportAsync("both_ids", "both-ids.geojson", Encoding.UTF8.GetBytes(json));
+
+        imported.Result.Warnings.Should().Contain(
+            "Some features carry both a top-level 'id' and a 'properties.id'; the top-level id is in 'source_id' and the property was kept as 'property_id'.");
+        await using var connection = await fixture.DataSource.OpenConnectionAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = $"""
+            SELECT properties->>'id', properties->>'source_id', properties->>'property_id'
+            FROM "{imported.Schema}"."{imported.Table}"
+            """;
+        await using var reader = await command.ExecuteReaderAsync();
+        (await reader.ReadAsync()).Should().BeTrue();
+        reader.GetString(0).Should().Be("A-1");
+        reader.GetString(1).Should().Be("A-1");
+        reader.GetString(2).Should().Be("7");
     }
 }

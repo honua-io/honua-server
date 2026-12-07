@@ -24,15 +24,14 @@ internal sealed class ProximityNearExecutor(
         var opts = _options.CurrentValue;
         var nearLayer = await OverlayExecutorSupport.ReadLayerAsync(
             inputs, "near", opts.MaxArtifactBytes, opts.OutputRootDirectory, context, cancellationToken).ConfigureAwait(false);
-        var idField = inputs.GetOrDefault("nearIdField", string.Empty);
-        var searchRadius = ProximityNearSupport.ReadSearchRadius(inputs);
-        var nearIds = ProximityNearSupport.ResolveIds(nearLayer, string.IsNullOrWhiteSpace(idField) ? null : idField);
+        OverlayExecutorSupport.AlignToInputSrid(nearLayer, source);
+        var nearSearch = ProximityNearSupport.NearSearch.Create(nearLayer, inputs, cancellationToken);
 
         var output = new List<IFeature>(source.Count);
         foreach (var feature in source)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var result = ProximityNearSupport.FindNearest(feature.Geometry, nearLayer, nearIds, searchRadius);
+            var result = nearSearch.FindNearest(feature.Geometry);
 
             var attributes = OverlayExecutorSupport.CopyAttributes(feature);
             OverlayExecutorSupport.Upsert(attributes, "NEAR_FID", result.NearFid);

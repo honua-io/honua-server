@@ -232,62 +232,29 @@ internal sealed class CatalogRasterSourceResolver(
                 return null;
             }
 
-            var resolvedStorageLayerId = ResolveStorageLayerId(snapshot, registration.LayerId);
-            if (resolvedStorageLayerId is null)
-            {
-                return null;
-            }
-
-            // When a layerId is also supplied it is a consistency hint: reject a
-            // rasterId whose publication resolves to a different STORAGE layer rather
-            // than comparing the service-local publication index to a storage id.
-            if (reference.LayerId is { } layerHint && resolvedStorageLayerId.Value != layerHint)
-            {
-                return null;
-            }
-
-            return new ResolvedCogRegistration(registration, resolvedStorageLayerId.Value);
+            // A layerId supplied alongside a rasterId is a consistency hint for its storage layer.
+            var isConsistent = reference.LayerId is not { } layerHint || layerHint == registration.LayerId;
+            return isConsistent && IsServableStorageLayer(snapshot, registration.LayerId)
+                ? new ResolvedCogRegistration(registration, registration.LayerId)
+                : null;
         }
 
         if (reference.LayerId is { } storageLayerId
-            && snapshot.Index.ResourcesByStorageLayerId.TryGetValue(storageLayerId, out var resource))
+            && IsServableStorageLayer(snapshot, storageLayerId))
         {
-            var publicationLayerIds = snapshot.Index.PublicationsByResource[resource.Metadata.Id]
-                .Where(snapshot.IsRoutable)
-                .Select(publication => publication.LayerIndex)
-                .Where(layerIndex => layerIndex is not null)
-                .Select(layerIndex => layerIndex!.Value)
-                // A service-local index can collide across services. Only query indexes
-                // whose live publications all resolve to this same storage layer; otherwise
-                // the registration row has no service id with which to disambiguate it.
-                .Where(layerIndex => ResolveStorageLayerId(snapshot, layerIndex) == storageLayerId)
-                .Distinct()
-                .ToArray();
-
-            CogRegistration? newest = null;
-            foreach (var publicationLayerId in publicationLayerIds)
-            {
-                var registrations = await cogStore.ListByLayerAsync(publicationLayerId, cancellationToken)
-                    .ConfigureAwait(false);
-                var candidate = registrations.FirstOrDefault();
-                if (candidate is not null && (newest is null || candidate.CreatedAt > newest.CreatedAt))
-                {
-                    newest = candidate;
-                }
-            }
-
-            return newest is null ? null : new ResolvedCogRegistration(newest, storageLayerId);
+            var registrations = await cogStore.ListByLayerAsync(storageLayerId, cancellationToken)
+                .ConfigureAwait(false);
+            return registrations.FirstOrDefault() is { } registration
+                ? new ResolvedCogRegistration(registration, storageLayerId)
+                : null;
         }
 
         return null;
     }
 
-    // A numeric collision between publications is ambiguous and fails closed.
-    private static int? ResolveStorageLayerId(MetadataV2GraphSnapshot snapshot, int publicationLayerId)
-    {
-        var publication = CogPublicationBinding.Resolve(snapshot, publicationLayerId);
-        return publication is null ? null : snapshot.ResolveStorageLayerId(publication);
-    }
+    // A storage layer published more than once is ambiguous and fails closed.
+    private static bool IsServableStorageLayer(MetadataV2GraphSnapshot snapshot, int storageLayerId)
+        => CogPublicationBinding.Resolve(snapshot, storageLayerId) is not null;
 
     private sealed record ResolvedCogRegistration(CogRegistration Registration, int StorageLayerId);
 

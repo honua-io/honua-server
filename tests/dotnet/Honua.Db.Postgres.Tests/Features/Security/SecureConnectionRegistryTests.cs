@@ -12,14 +12,14 @@ namespace Honua.Db.Postgres.Tests.Features.Security;
 
 [Collection("Database")]
 [SecurityTest]
-public partial class SecureConnectionRegistryTests : IClassFixture<WebAppFixture>
+public partial class SecureConnectionRegistryTests : IClassFixture<SecureConnectionRegistryTests.PrivateDatabaseHost>
 {
     private readonly WebAppFixture _fixture;
     private readonly PostgresSecureConnectionRegistry _registry;
 
-    public SecureConnectionRegistryTests(WebAppFixture fixture)
+    public SecureConnectionRegistryTests(PrivateDatabaseHost host)
     {
-        _fixture = fixture;
+        _fixture = host.Fixture;
         var primaryProvider = _fixture.GetService<IPrimaryDatabaseConnectionProvider>();
         _registry = new PostgresSecureConnectionRegistry(
             primaryProvider,
@@ -333,5 +333,16 @@ public partial class SecureConnectionRegistryTests : IClassFixture<WebAppFixture
         Assert.NotNull(retrieved);
         Assert.Equal(ConnectionHealthStatus.Healthy, retrieved.HealthStatus);
         Assert.NotNull(retrieved.LastHealthCheck);
+    }
+
+    // Other classes in this assembly seed the honua catalog of the shared database, attachment tables
+    // included, so this host gets a database of its own.
+    public sealed class PrivateDatabaseHost : IAsyncLifetime
+    {
+        public WebAppFixture Fixture { get; } = new WebAppFixture().UsePrivateDatabase();
+
+        public Task InitializeAsync() => Fixture.InitializeAsync();
+
+        public Task DisposeAsync() => Fixture.DisposeAsync();
     }
 }

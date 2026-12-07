@@ -93,16 +93,18 @@ internal sealed partial class HonuaLayerSinkExecutor : IProcessExecutor
 
         string schema;
         string table;
-        string geometryColumn;
-        int targetSrid;
+        string? geometryColumn;
+        int? targetSrid;
         HonuaLayerLoadMode loadMode;
         List<string> keyFields;
         try
         {
             schema = SinkFeatureEncoder.Identifier(inputs.GetOrDefault("schema", "public"));
             table = SinkFeatureEncoder.Identifier(inputs.Require("layer"));
-            geometryColumn = SinkFeatureEncoder.Identifier(inputs.GetOrDefault("geometryColumn", "geom"));
-            targetSrid = inputs.RequireSrid("targetSrid");
+            geometryColumn = inputs.TryGet("geometryColumn", out var requestedGeometryColumn)
+                ? SinkFeatureEncoder.Identifier(requestedGeometryColumn!)
+                : null;
+            targetSrid = inputs.OptionalSrid("targetSrid");
             loadMode = ParseLoadMode(inputs.GetOrDefault("loadMode", "append"));
             keyFields = ParseKeyFields(inputs.GetOrDefault("keyFields", string.Empty));
 
@@ -173,6 +175,7 @@ internal sealed partial class HonuaLayerSinkExecutor : IProcessExecutor
 
             rows.Add(new HonuaLayerSinkRow(
                 wkbWriter.Write(feature.Geometry),
+                SinkFeatureEncoder.RequireSourceSrid(feature.Geometry),
                 SinkFeatureEncoder.BuildAttributesJson(feature, batchId)));
         }
 
@@ -194,6 +197,16 @@ internal sealed partial class HonuaLayerSinkExecutor : IProcessExecutor
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
+        }
+        catch (HonuaLayerSinkTargetRefusedException ex)
+        {
+            Log.SinkLoadFailed(_logger, job.OperationId, ex);
+            return JobExecutionResult.InvalidInput($"Invalid {HandledProcessId} inputs: {ex.Message}");
+        }
+        catch (HonuaLayerSinkRejectedException ex)
+        {
+            Log.SinkLoadFailed(_logger, job.OperationId, ex);
+            return JobExecutionResult.Failed($"{HandledProcessId} load failed: {ex.Message}");
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {

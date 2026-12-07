@@ -8,9 +8,14 @@ resource: "honua://capability/import.geoservices"
 
 Use `honua-migrate` to discover a GeoServices REST FeatureServer or MapServer, create a reviewable plan, apply it with explicit acknowledgement, and monitor the resulting Honua job. The service workflow is deliberately staged so discovery and planning cannot mutate either system.
 
-**Prerequisites:** a running Honua server ([quickstart](../../get-started/quickstart.md)), admin credentials ([authentication](../secure/authentication.md)), the `honua-migrate` CLI (`pipx install honua-migrate` - pipx keeps it isolated,
-which avoids the [console-script collision](https://github.com/honua-io/honua-migrate/blob/trunk/docs/console-script-collision.md)
-with `honua-sdk`'s legacy launcher), and a GeoServices REST service root ending in `FeatureServer` or `MapServer`.
+**Prerequisites:** a running Honua server ([quickstart](../../get-started/quickstart.md)), admin credentials ([authentication](../secure/authentication.md)), the `honua-migrate` CLI version 0.10.1 (below), and a GeoServices REST service root ending in `FeatureServer` or `MapServer`.
+
+Install the CLI from its 0.10.1 release. The package index still serves 0.9.1, whose service command has a different name, so `pipx install honua-migrate` does not give you the commands on this page. pipx keeps the CLI isolated, which avoids the [console-script collision](https://github.com/honua-io/honua-migrate/blob/trunk/docs/console-script-collision.md) with `honua-sdk`'s legacy launcher:
+
+```bash
+pipx install https://github.com/honua-io/honua-migrate/releases/download/honua-migrate-v0.10.1/honua_migrate-0.10.1-py3-none-any.whl
+honua-migrate services geoservices-rest --help
+```
 
 Set the Honua connection once. The CLI reads these values without writing them to artifacts:
 
@@ -23,11 +28,11 @@ export GEOSERVICES_REST_SERVICE=https://gis.example.com/rest/services/Public/Par
 ## 1. Assess with read-only discovery
 
 ```bash
-honua-migrate services arcgis discover "$GEOSERVICES_REST_SERVICE" \
+honua-migrate services geoservices-rest discover "$GEOSERVICES_REST_SERVICE" \
   --output geoservices-rest-discovery.json
 ```
 
-`discover` reads the source and emits a versioned, credential-free artifact. For a secured source, pass a server-side secret reference such as `--token-secret-ref env:GEOSERVICES_REST_TOKEN`; the secret value must be available to Honua, and the reference is not retained in the artifact.
+`discover` reads the source and emits a versioned, credential-free artifact. For a secured source, pass a server-side secret reference such as `--token-secret-ref env:GEOSERVICES_REST_TOKEN`; the reference is not retained in the artifact. Honua resolves it, so the variable must be set in the server environment and an operator entry under `Security__RequestSecretReferences__*` must permit it, for example `Security__RequestSecretReferences__AllowedEnvironmentVariables__0=GEOSERVICES_REST_TOKEN` ([References supplied in a request](../deploy/configuration.md#references-supplied-in-a-request)). No reference is permitted by default. Queued imports of a secured source accept only secret references. On an AWS Launch Stack install the stack permits Secrets Manager secrets whose names start with the stack output `ConnectionSecretPrefix` (`honua/<installation-id>/connections/`) and lets the server read them; pass `aws:secretsmanager:` followed by the secret's full name. Store the source token there and pass that reference, or add an entry for the variable you use.
 
 Review the discovered layers, fields, spatial references, relationships, styles, attachments, and unsupported capabilities before planning. The current command works on one service root at a time; organization-wide Portal content assessment remains a separate inventory workflow.
 
@@ -36,7 +41,7 @@ Review the discovered layers, fields, spatial references, relationships, styles,
 Create one plan per source layer:
 
 ```bash
-honua-migrate services arcgis plan "$GEOSERVICES_REST_SERVICE" \
+honua-migrate services geoservices-rest plan "$GEOSERVICES_REST_SERVICE" \
   --layer-id 0 \
   --table-name parcels \
   --service-name parcels \
@@ -53,7 +58,7 @@ The current GeoServices REST service command creates a single-layer plan. A mult
 ## 3. Apply the reviewed plan
 
 ```bash
-honua-migrate services arcgis apply parcels-plan.json \
+honua-migrate services geoservices-rest apply parcels-plan.json \
   --yes \
   --output parcels-apply.json
 ```
@@ -65,17 +70,17 @@ honua-migrate services arcgis apply parcels-plan.json \
 ```bash
 export JOB_ID=the-job-id-from-apply
 
-honua-migrate services arcgis status "$JOB_ID" --output parcels-status.json
-honua-migrate services arcgis resume "$JOB_ID" \
+honua-migrate services geoservices-rest status "$JOB_ID" --output parcels-status.json
+honua-migrate services geoservices-rest resume "$JOB_ID" \
   --max-wait 600 \
   --output parcels-terminal.json
-honua-migrate services arcgis list --output geoservices-rest-jobs.json
+honua-migrate services geoservices-rest list --output geoservices-rest-jobs.json
 ```
 
 `status`, `list`, and `resume` are read-only. `resume` only polls the existing job and never requeues it. Cancellation is a separate mutation and requires acknowledgement:
 
 ```bash
-honua-migrate services arcgis cancel "$JOB_ID" --yes
+honua-migrate services geoservices-rest cancel "$JOB_ID" --yes
 ```
 
 ## 5. Reconcile the result

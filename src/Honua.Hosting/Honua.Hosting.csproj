@@ -16,7 +16,7 @@
       Namespaces preserved (Honua.Infrastructure.<SubArea>)
       so consumers do not need using-clause changes.
     -->
-    <NoWarn>$(NoWarn);CS1591;IL2104;IL2026;IL3002;IL3050;CA1041;CA1000;CA1862;IDE0051;IDE0052;IDE0005;CA1844;IL2075</NoWarn>
+    <NoWarn>$(NoWarn);CS1591;CA1041;CA1000;CA1862;IDE0051;IDE0052;IDE0005;CA1844</NoWarn>
     <RootNamespace>Honua.Infrastructure</RootNamespace>
   </PropertyGroup>
 
@@ -48,9 +48,9 @@
          heavier NTS-IO codecs; only the small thread-static WkbReaderCache
          and envelope reader are carved into Hosting. -->
     <PackageReference Include="NetTopologySuite" />
-    <!-- BouncyCastle.Cryptography is required by the carved Licensing sub-area
-         (BouncyCastleEd25519Verifier + FileBackedLicenseService signature
-         verification). -->
+    <!-- BouncyCastle.Cryptography is required by the carved Signing and Licensing
+         sub-areas (MlDsa65, MlDsaLicenseSignatureVerifier, and FileBackedLicenseService
+         signature verification). -->
     <PackageReference Include="BouncyCastle.Cryptography" />
     <!-- Grpc.AspNetCore brings Grpc.Core.Api transitively for LicenseGate's
          RpcException factory (carved Licensing sub-area). Mirrors Server. -->

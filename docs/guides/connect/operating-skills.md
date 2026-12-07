@@ -60,8 +60,11 @@ The source stays in `skills/`; repeat the copy after upgrading the package.
 Honua also advertises `io.modelcontextprotocol/skills` through MCP
 `server/discover` on protocol revision `2026-07-28`. Clients can page through
 `skills/list`, fetch one manifest with `skills/get`, then read every listed file
-using `resources/read`. Files are embedded from the canonical `skills/` directory
-at build time; a deployed release serves the same bytes as its quickstart package.
+using `resources/read`. MCP serves the three skills that work on any install:
+`honua-services`, `honua-exports` and `honua-studio-maps`. `honua-install`,
+`honua-ops` and `honua-tuning` drive a Compose install, so they ship only in the
+quickstart package. Served files are embedded from the canonical `skills/`
+directory at build time, with the same bytes as the quickstart package.
 The legacy MCP revision does not advertise the extension.
 
 Each manifest includes the complete frontmatter and every supporting file's URI,

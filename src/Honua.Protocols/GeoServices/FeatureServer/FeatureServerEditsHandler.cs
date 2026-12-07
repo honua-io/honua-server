@@ -328,10 +328,13 @@ internal sealed partial class FeatureServerEditsHandler(
                 ambientTransaction?.HeldReservations.Add((replayScope, reservationToken));
             }
 
-            // Partial updates are assembled from a read snapshot. Guard ordinary single-row
-            // updates with that snapshot's token, then re-read, merge and validate again only
-            // after a confirmed precondition failure. Never retry an ambiguous commit or a
-            // caller-supplied precondition, and never replay a multi-operation request.
+            // Partial updates are assembled from a read snapshot. Guard a single-row update, and
+            // every update on a layer whose rules or contingent values read other stored fields,
+            // with that snapshot's token. After a confirmed precondition failure with nothing
+            // committed, re-read, merge and validate again. Never retry an ambiguous commit or a
+            // caller-supplied precondition, and never replay a request that also adds or deletes.
+            // Inside a caller's shared transaction the rows written before a failed row stay staged,
+            // so only a single-row update is replayed there.
             // Collaborative-editing lock enforcement. A lease handed out by
             // /collaboration/feature-locks is binding on this write path: an update or
             // delete of a feature another editor currently holds is rejected with the
@@ -341,9 +344,13 @@ internal sealed partial class FeatureServerEditsHandler(
             var lockScope = await ResolveEditLockScopeAsync(
                 httpContext, service, publication, layerId, cancellationToken).ConfigureAwait(false);
 
-            var retryStaleUpdate = request.Updates is { Length: 1 } &&
-                request.Adds is not { Length: > 0 } && request.Deletes is not { Length: > 0 } &&
+            var guardableUpdates = request.Updates is { Length: > 0 } &&
                 request.Preconditions.IsDefaultOrEmpty && versionContext is not { IsDefault: false };
+            var updatesOnly = request.Adds is not { Length: > 0 } && request.Deletes is not { Length: > 0 };
+            var guardUpdateSnapshot = guardableUpdates &&
+                ((updatesOnly && request.Updates!.Length == 1) || UpdatesReadStoredFields(resource));
+            var retryStaleUpdate = guardUpdateSnapshot && updatesOnly &&
+                (ambientTransaction is null || request.Updates!.Length == 1);
             EditOperationContext editContext;
             FeatureEditResult editResult;
             for (var attempt = 0; ; attempt++)
@@ -356,12 +363,12 @@ internal sealed partial class FeatureServerEditsHandler(
                         StorageLayerId = storageLayerId.Value,
                         Principal = editPrincipal,
                         LockScope = lockScope,
-                        GuardUpdateSnapshot = retryStaleUpdate,
+                        GuardUpdateSnapshot = guardUpdateSnapshot,
                         VersionContext = versionContext,
                         StorageBinding = snapshot.ResolveStorageBinding(publication)
                     },
                     cancellationToken);
-                editContext.GuardUpdateSnapshot = retryStaleUpdate;
+                editContext.GuardUpdateSnapshot = guardUpdateSnapshot;
                 await ApplyPluginEditPipelineAsync(serviceId, layerId, resource, editContext, cancellationToken)
                     .ConfigureAwait(false);
                 if (editContext.HasValidationErrors && request.RollbackOnFailure)
@@ -381,8 +388,7 @@ internal sealed partial class FeatureServerEditsHandler(
                     ambientTransaction?.Transaction);
                 writeOutcome.MayHaveCommitted = editResult.MayHaveCommitted;
                 if (!retryStaleUpdate || attempt >= 15 || editResult.MayHaveCommitted ||
-                    editResult.UpdateResults is not { Length: 1 } ||
-                    editResult.UpdateResults[0].ErrorCode != EditOperationResult.PreconditionFailedErrorCode)
+                    !HasPreconditionFailure(editResult.UpdateResults))
                 {
                     break;
                 }
@@ -569,7 +575,52 @@ internal sealed partial class FeatureServerEditsHandler(
         internal bool GuardUpdateSnapshot { get; init; }
     }
 
-    private async Task<EditOperationContext> ProcessEditOperationsAsync(
+    private readonly record struct DeleteRuleTarget(int StorageLayerId, Feature Resolved, VersionContext? Version);
+
+    // Delete-triggered attribute rules judge the full stored row through the shared edit gate, and the
+    // write is guarded on that same row so a concurrent edit cannot turn an approved delete invalid.
+    // A named-version delete is judged on the row resolved in that version; version writes carry no
+    // row-state guard, as for updates.
+    private async Task<(string? Violation, FeatureEditPrecondition? Guard)> CheckDeleteRulesAsync(
+        MetadataV2Object resource,
+        DeleteRuleTarget target,
+        CancellationToken cancellationToken)
+    {
+        if (resource.AttributeRules.Count == 0)
+        {
+            return (null, null);
+        }
+
+        var isDefaultVersion = target.Version is not { IsDefault: false };
+        var stored = isDefaultVersion
+            ? await _featureReader.GetAsync(target.StorageLayerId, target.Resolved.Id, cancellationToken).ConfigureAwait(false)
+            : target.Resolved;
+        if (stored is not { } row)
+        {
+            return (null, null);
+        }
+
+        var storedRows = new Dictionary<long, Feature> { [row.Id] = FeatureEditGate.ValidationSnapshot(row) };
+        var check = new FeatureEditCheck(
+            resource,
+            new FeatureEditHookScope(resource.Metadata.Name ?? "geoservices", target.StorageLayerId),
+            FeatureEditBatch.Create(deletes: [row.Id]))
+        {
+            EffectiveAttributes = editRow => FeatureEditGate.EffectiveAttributes(editRow, storedRows),
+            UnsupportedExpressions = new UnsupportedExpressionLogger(_logger)
+        };
+        var rejections = FeatureEditGate.ApplyAttributeRules(check).Rejections;
+        if (rejections.Count > 0)
+        {
+            return (rejections[0].Message, null);
+        }
+
+        return (null, isDefaultVersion
+            ? new FeatureEditPrecondition { ObjectId = row.Id, ExpectedStateToken = FeatureStateToken.FromReadSnapshot(row) }
+            : null);
+    }
+
+    internal async Task<EditOperationContext> ProcessEditOperationsAsync(
         ApplyEditsRequest request, EditTarget target, CancellationToken cancellationToken)
     {
         var resource = target.Resource;
@@ -580,7 +631,8 @@ internal sealed partial class FeatureServerEditsHandler(
             UpdateResults = request.Updates is { Length: > 0 } ? new EditResult?[request.Updates.Length] : null,
             DeleteResults = request.Deletes is { Length: > 0 } ? new EditResult?[request.Deletes.Length] : null,
             RequiresOwnerGuards = OwnerEditPolicyFieldAccess.RequiresStoredOwner(resource.OwnerEditPolicy, principal),
-            LockScope = target.LockScope
+            LockScope = target.LockScope,
+            ObjectIdsAreStorageKeys = ObjectIdsResolveAsStorageKeys(target)
         };
 
         await ProcessAddOperationsAsync(request, context, resource, principal, cancellationToken);
@@ -713,6 +765,8 @@ internal sealed partial class FeatureServerEditsHandler(
             cancellationToken,
             versionContext).ConfigureAwait(false);
 
+        // A row named by several slots is guarded by one read, so every slot merges from the token's row.
+        var guardedRows = new Dictionary<long, Feature?>();
         for (var i = 0; i < request.Updates.Length; i++)
         {
             if (slotObjectIds[i] is not { } objectId)
@@ -766,12 +820,13 @@ internal sealed partial class FeatureServerEditsHandler(
                 {
                     // QueryAsync masks in SQL and does not stamp ReadStateToken. GetAsync
                     // hashes the full row first, then strips masked keys before returning.
-                    var precondition = await TryCreateGuardedUpdatePreconditionAsync(
-                        _featureReader,
-                        storageLayerId,
-                        internalObjectId,
-                        cancellationToken).ConfigureAwait(false);
-                    if (precondition is not { } guarded)
+                    // The merge, rules and validation below use this same read, so the token
+                    // guards exactly the row they were computed from.
+                    var guardedRow = guardedRows.TryGetValue(internalObjectId, out var earlierRead)
+                        ? earlierRead
+                        : await _featureReader.GetAsync(storageLayerId, internalObjectId, cancellationToken)
+                            .ConfigureAwait(false);
+                    if (guardedRow is not { } guardedSnapshot)
                     {
                         context.HasValidationErrors = true;
                         context.UpdateResults![i] = CreateFailureResult(
@@ -782,7 +837,9 @@ internal sealed partial class FeatureServerEditsHandler(
                         continue;
                     }
 
-                    context.UpdateSnapshotPreconditions[internalObjectId] = guarded;
+                    guardedRows[internalObjectId] = guardedSnapshot;
+                    context.UpdateSnapshotPreconditions[internalObjectId] = GuardedUpdatePrecondition(guardedSnapshot);
+                    existingFeature = guardedSnapshot;
                 }
                 // Capture request intent BEFORE BuildFeatureFromGeoServicesAsync runs;
                 // that helper preserves existingFeature.Geometry when update.Geometry is
@@ -854,7 +911,6 @@ internal sealed partial class FeatureServerEditsHandler(
         var storageLayerId = target.StorageLayerId;
         var principal = target.Principal;
         var versionContext = target.VersionContext;
-        var storageBinding = target.StorageBinding;
         if (request.Deletes == null)
             return;
 
@@ -881,8 +937,7 @@ internal sealed partial class FeatureServerEditsHandler(
                 .Where(static precondition => precondition.ExpectedRowAbsent)
                 .Select(static precondition => precondition.ObjectId)
                 .ToHashSet();
-        var usesInternalObjectIds = ShouldUseInternalObjectIdFastPath(resource) ||
-            HasConfirmedStorageObjectId(resource, storageBinding);
+        var usesInternalObjectIds = ObjectIdsResolveAsStorageKeys(target);
         var ownerSnapshots = await ReadOwnerSnapshotsAsync(
             resource,
             storageLayerId,
@@ -972,6 +1027,19 @@ internal sealed partial class FeatureServerEditsHandler(
             }
 
             var internalObjectId = existingFeature.Value.Id;
+            var (ruleViolation, ruleGuard) = await CheckDeleteRulesAsync(
+                resource, new DeleteRuleTarget(storageLayerId, existingFeature.Value, versionContext), cancellationToken).ConfigureAwait(false);
+            if (ruleViolation is not null)
+            {
+                context.HasValidationErrors = true;
+                context.DeleteResults![i] = CreateFailureResult(
+                    code: GeoServicesEditErrorCodes.ValidationFailed,
+                    description: SanitizeEditErrorMessage(ruleViolation, "Attribute rule violation."),
+                    objectId: objectId,
+                    globalId: slotGlobalIds[i]);
+                continue;
+            }
+
             if (!TryCaptureOwnerGuard(context, resource, ownerSnapshots, internalObjectId))
             {
                 context.HasValidationErrors = true;
@@ -983,6 +1051,11 @@ internal sealed partial class FeatureServerEditsHandler(
                 continue;
             }
             context.InternalObjectIdsByPublicObjectId[objectId] = internalObjectId;
+            if (ruleGuard is { } guard)
+            {
+                context.DeleteRulePreconditions[internalObjectId] = guard;
+            }
+
             context.DeleteIds.Add(internalObjectId);
             context.DeleteResponseObjectIds.Add(objectId);
             context.DeleteResponseGlobalIds.Add(slotGlobalIds[i]
@@ -1066,6 +1139,8 @@ internal sealed partial class FeatureServerEditsHandler(
                     .ToImmutableArray()
             };
         }
+
+        editBatch = WithDeleteRuleGuards(editBatch, context.DeleteRulePreconditions);
 
         // Thread the resolved branch version onto the canonical edit batch. A null/DEFAULT context
         // leaves the byte-identical non-versioned write path unchanged (ADR-0051).
@@ -1536,6 +1611,7 @@ internal sealed partial class FeatureServerEditsHandler(
     internal sealed class EditOperationContext
     {
         public bool RequiresOwnerGuards { get; init; }
+        public bool ObjectIdsAreStorageKeys { get; init; }
         public Dictionary<long, OwnerEditGuard> OwnerGuards { get; } = new();
         public EditResult?[]? AddResults { get; init; }
         public EditResult?[]? UpdateResults { get; init; }
@@ -1550,6 +1626,7 @@ internal sealed partial class FeatureServerEditsHandler(
         public List<Feature> UpdateWriteFeatures { get; } = new();
         public bool GuardUpdateSnapshot { get; set; }
         public Dictionary<long, FeatureEditPrecondition> UpdateSnapshotPreconditions { get; } = new();
+        public Dictionary<long, FeatureEditPrecondition> DeleteRulePreconditions { get; } = new();
         public List<int> UpdateIndexes { get; } = new();
         public List<long> UpdateObjectIds { get; } = new();
         public List<string?> UpdateGlobalIds { get; } = new();
@@ -1635,22 +1712,8 @@ internal sealed partial class FeatureServerEditsHandler(
 
         if (ShouldUseInternalObjectIdFastPath(resource))
         {
-            var fastPathResult = await _featureReader.QueryAsync(
-                storageLayerId,
-                new FeatureQuery
-                {
-                    ObjectIds = objectIds.ToImmutableArray(),
-                    Limit = objectIds.Count,
-                    VersionContext = versionContext is { IsDefault: false } ? versionContext : null
-                },
-                cancellationToken).ConfigureAwait(false);
-
-            foreach (var feature in fastPathResult.Items)
-            {
-                resolved[feature.Id] = feature;
-            }
-
-            return resolved;
+            return await ResolveFeaturesByStorageKeysAsync(
+                new StorageKeyLookup(storageLayerId, slotObjectIds, versionContext), cancellationToken).ConfigureAwait(false);
         }
 
         var objectIdField = GeoServicesObjectIdFieldResolver.ResolveObjectIdField(resource);
@@ -1697,19 +1760,60 @@ internal sealed partial class FeatureServerEditsHandler(
         return resolved;
     }
 
+    private readonly record struct StorageKeyLookup(int StorageLayerId, long?[] SlotObjectIds, VersionContext? VersionContext);
+
+    // The read is RLS-enforced, so a key missing from the result is absent or hidden from the caller.
+    private async Task<IReadOnlyDictionary<long, Feature>> ResolveFeaturesByStorageKeysAsync(
+        StorageKeyLookup lookup, CancellationToken cancellationToken)
+    {
+        var objectIds = lookup.SlotObjectIds.OfType<long>().Distinct().ToImmutableArray();
+        var resolved = new Dictionary<long, Feature>(objectIds.Length);
+        if (objectIds.IsEmpty)
+        {
+            return resolved;
+        }
+
+        var result = await _featureReader.QueryAsync(
+            lookup.StorageLayerId,
+            new FeatureQuery
+            {
+                ObjectIds = objectIds,
+                Limit = objectIds.Length,
+                VersionContext = lookup.VersionContext is { IsDefault: false } ? lookup.VersionContext : null
+            },
+            cancellationToken).ConfigureAwait(false);
+        foreach (var feature in result.Items)
+        {
+            resolved[feature.Id] = feature;
+        }
+
+        return resolved;
+    }
+
+    private static bool ObjectIdsResolveAsStorageKeys(EditTarget target)
+        => ShouldUseInternalObjectIdFastPath(target.Resource) || HasConfirmedStorageObjectId(target.Resource, target.StorageBinding);
+
     // A declared objectid may be a source attribute with a separate storage key.
     private static bool ShouldUseInternalObjectIdFastPath(MetadataV2Object resource)
         => GeoServicesObjectIdFieldResolver.ResolveObjectIdField(resource) is null;
 
+    // The binding confirms the object id is the storage key when its key column has the object id's name,
+    // or when it keeps attributes in a document, where the declared integer primary id is the row key.
     private static bool HasConfirmedStorageObjectId(
         MetadataV2Object resource, MetadataV2StorageBinding? storageBinding)
-        => storageBinding is { StorageType: MetadataV2StorageType.RelationalTable } &&
-            storageBinding.Options.TryGetValue("primaryKeyColumn", out var primaryKey) &&
-            primaryKey.ValueKind == JsonValueKind.String &&
-            string.Equals(
-                GeoServicesObjectIdFieldResolver.ResolveObjectIdField(resource)?.Name,
-                primaryKey.GetString(),
-                StringComparison.OrdinalIgnoreCase);
+    {
+        var objectIdField = GeoServicesObjectIdFieldResolver.ResolveObjectIdField(resource)?.Name;
+        if (objectIdField is null || storageBinding is not { StorageType: MetadataV2StorageType.RelationalTable })
+        {
+            return false;
+        }
+
+        return objectIdField.Equals(ReadStringOption(storageBinding, "primaryKeyColumn"), StringComparison.OrdinalIgnoreCase)
+            || objectIdField.Equals(storageBinding.FindDocumentStoreKeyField(resource)?.Name, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string? ReadStringOption(MetadataV2StorageBinding binding, string name)
+        => binding.Options.TryGetValue(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
 
     internal async Task<Feature> BuildFeatureFromGeoServicesAsync(
         GeoServicesFeature feature,
@@ -1830,10 +1934,11 @@ internal sealed partial class FeatureServerEditsHandler(
                 .ToDictionary(entry => entry.Key, entry => entry.Value, StringComparer.OrdinalIgnoreCase);
         }
 
-        // Drop client GlobalID, editor-tracking, and (on insert) other non-editable
-        // values before validation. Stamp replaces them after rules run.
+        // Drop client GlobalID, editor-tracking, unchanged read-only echoes and (on insert) other
+        // non-editable values before validation. Stamp replaces them after rules run.
         attributesToValidate = existingFeature is not null
-            ? ServerMaintainedEditFields.OmitClientUpdateValues(resource, attributesToValidate)
+            ? ServerMaintainedEditFields.OmitClientUpdateValues(
+                resource, UpdateEchoes.Omit(resource, attributesToValidate, existingFeature.Value.Attributes))
             : ServerMaintainedEditFields.OmitClientInsertValues(
                 resource,
                 attributesToValidate,
@@ -1877,28 +1982,32 @@ internal sealed partial class FeatureServerEditsHandler(
             attributes[objectIdFieldName] = currentObjectId;
         }
 
-        // Esri attribute rules fire on the shared edit path after attribute validation
-        // and merge: calculation rules populate their target field, constraint/validation
-        // rules reject violating edits. Expressions outside the supported safe subset are
-        // routed out of scope (skipped with a logged warning) by the engine, keeping full
-        // Arcade parity a non-goal of this path. Throwing ArgumentException lets the
-        // surrounding per-feature try/catch convert a violation into a clean edit failure
-        // result rather than a 500.
-        var ruleResult = AttributeRuleEngine.Apply(
+        // Route attribute rules through the shared FeatureEditGate so calculation,
+        // constraint, validation, and calculated-field schema checks match OGC, WFS, gRPC, and OData.
+        var ruleCandidate = Feature.Create(objectId, geometry, attributes.ToImmutable());
+        var ruleBatch = editEvent == AttributeRuleEditEvent.Insert
+            ? FeatureEditBatch.Create(creates: [ruleCandidate])
+            : FeatureEditBatch.Create(updates: [ruleCandidate]);
+        var rulePreparation = FeatureEditGate.ApplyAttributeRules(new FeatureEditCheck(
             resource,
-            attributes,
-            editEvent,
-            new UnsupportedExpressionLogger(_logger));
-        if (!ruleResult.IsValid)
+            new FeatureEditHookScope(resource.Metadata.Name ?? "geoservices", 0),
+            ruleBatch)
         {
-            var message = ruleResult.Violations[0].Message;
-            throw new ArgumentException(SanitizeEditErrorMessage(message, "Attribute rule violation."));
+            UnsupportedExpressions = new UnsupportedExpressionLogger(_logger)
+        });
+        if (rulePreparation.Rejections.Count > 0)
+        {
+            throw new ArgumentException(
+                SanitizeEditErrorMessage(rulePreparation.Rejections[0].Message, "Attribute rule violation."));
         }
 
-        if (!ReferenceEquals(ruleResult.Attributes, (IReadOnlyDictionary<string, object?>)attributes))
+        var ruledFeature = editEvent == AttributeRuleEditEvent.Insert
+            ? rulePreparation.Batch.Creates[0]
+            : rulePreparation.Batch.Updates[0];
+        if (!ReferenceEquals(ruledFeature.Attributes, ruleCandidate.Attributes))
         {
             attributes = ImmutableDictionary.CreateBuilder<string, object?>(StringComparer.OrdinalIgnoreCase);
-            foreach (var (key, value) in ruleResult.Attributes)
+            foreach (var (key, value) in ruledFeature.Attributes)
             {
                 attributes[key] = value;
             }
@@ -1957,17 +2066,25 @@ internal sealed partial class FeatureServerEditsHandler(
             useGlobalIds,
             existingFeature?.Attributes);
 
-        // Contingent-value enforcement: the effective merged attribute row (existing
-        // values + this edit) must satisfy the resource's restrictive contingent-value groups.
-        // An invalid cross-field combination is rejected per-feature naming the offending group.
-        var contingentResult = ContingentValueValidator.Validate(resource, attributes);
-        if (!contingentResult.IsValid)
+        // Shared FeatureEditGate row checks: z on a z-enabled layer when the edit sends geometry, vertex
+        // dimensions, and the effective merged attribute row (existing values + this edit) against the
+        // resource's restrictive contingent-value groups.
+        var edited = Feature.Create(objectId, geometry, attributes.ToImmutable());
+        var rowBatch = editEvent == AttributeRuleEditEvent.Insert
+            ? FeatureEditBatch.Create(creates: [edited])
+            : FeatureEditBatch.Create(updates: [edited]);
+        IReadOnlyList<FeatureEditHookRejection> dimensionRejections = feature.Geometry is null
+            ? []
+            : FeatureEditGate.ValidateGeometryDimensions(resource, rowBatch);
+        var rowRejections = dimensionRejections
+            .Concat(FeatureEditGate.ValidateVertexDimensions(rowBatch))
+            .Concat(FeatureEditGate.ValidateContingentValues(resource, rowBatch))
+            .ToList();
+        if (rowRejections.Count > 0)
         {
             throw new ArgumentException(
-                SanitizeEditErrorMessage(contingentResult.Violations[0].Message, "Invalid attribute combination."));
+                SanitizeEditErrorMessage(rowRejections[0].Message, "Invalid attribute combination."));
         }
-
-        var edited = Feature.Create(objectId, geometry, attributes.ToImmutable());
         var isPartialUpdate = existingFeature is not null && !feature.ReplaceAttributes;
         edited = MarkPartialGeoServicesUpdate(edited, isPartialUpdate);
         if (!edited.PreserveOmittedMaskedAttributes &&
@@ -2043,6 +2160,23 @@ internal sealed partial class FeatureServerEditsHandler(
         };
     }
 
+    private static FeatureEditBatch WithDeleteRuleGuards(
+        FeatureEditBatch batch,
+        Dictionary<long, FeatureEditPrecondition> deleteRuleGuards)
+    {
+        if (deleteRuleGuards.Count == 0 || batch.Deletes.IsDefaultOrEmpty)
+        {
+            return batch;
+        }
+
+        var existing = batch.Preconditions.IsDefault ? [] : batch.Preconditions;
+        var guarded = existing.Select(static precondition => precondition.ObjectId).ToHashSet();
+        var added = batch.Deletes
+            .Where(id => !guarded.Contains(id) && deleteRuleGuards.ContainsKey(id))
+            .Select(id => deleteRuleGuards[id]);
+        return batch with { Preconditions = [.. existing, .. added] };
+    }
+
     internal static async Task<FeatureEditPrecondition?> TryCreateGuardedUpdatePreconditionAsync(
         IFeatureReader reader,
         int storageLayerId,
@@ -2050,18 +2184,21 @@ internal sealed partial class FeatureServerEditsHandler(
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(reader);
-        if (await reader.GetAsync(storageLayerId, storageFeatureId, cancellationToken).ConfigureAwait(false)
-            is not { } editSnapshot)
-        {
-            return null;
-        }
-
-        return new FeatureEditPrecondition
-        {
-            ObjectId = editSnapshot.Id,
-            ExpectedStateToken = FeatureStateToken.FromReadSnapshot(editSnapshot)
-        };
+        return await reader.GetAsync(storageLayerId, storageFeatureId, cancellationToken).ConfigureAwait(false)
+            is { } editSnapshot
+            ? GuardedUpdatePrecondition(editSnapshot)
+            : null;
     }
+
+    private static FeatureEditPrecondition GuardedUpdatePrecondition(Feature editSnapshot)
+        => new() { ObjectId = editSnapshot.Id, ExpectedStateToken = FeatureStateToken.FromReadSnapshot(editSnapshot) };
+
+    private static bool UpdatesReadStoredFields(MetadataV2Object resource)
+        => resource.AttributeRules.Count > 0 || resource.ContingentValueGroups.Count > 0;
+
+    private static bool HasPreconditionFailure(ImmutableArray<EditOperationResult> results)
+        => !results.IsDefaultOrEmpty && results.Any(static result =>
+            result.IsPreconditionFailure || result.ErrorCode == EditOperationResult.PreconditionFailedErrorCode);
 
     // A null owner load means this caller does not need the stored owner, so inserts and administrators skip the query.
     private async Task<IReadOnlyDictionary<long, OwnerFieldSnapshot>?> ReadOwnerSnapshotsAsync(

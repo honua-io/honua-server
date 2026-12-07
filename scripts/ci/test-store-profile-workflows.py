@@ -349,24 +349,25 @@ class StoreProfileWorkflowTests(unittest.TestCase):
         names = [step.get('name', '') for step in steps]
         rows = job['strategy']['matrix']['include']
         for row in rows:
-            self.assertEqual(row['tag_suffix'], {'jit': '', 'jit-full': '-full', 'aot': '-aot'}[row['image_key']])
+            self.assertEqual(row['tag_suffix'], {'aot': '', 'jit': '-jit', 'jit-full': '-full'}[row['image_key']])
+        build = steps[names.index('Build serving candidate by digest')]
+        self.assertIn('HONUA_INCLUDE_ORACLE=false', build['with']['build-args'])
         verify = steps[names.index('Verify serving candidate before registry publication')]
         self.assertIn('--published', verify['run'])
-        self.assertNotIn('--default-image', verify['run'], 'The old AOT size target must not gate the JIT fallback')
         self.assertLess(names.index(verify['name']), names.index('Publish verified serving architecture tags'))
         self.assertNotIn('if', verify)
         self.assertEqual(verify['env']['IMAGE_TAGS'], '${{ steps.arch_tags.outputs.tags }}')
         manifests = workflow('deploy.yml')['jobs']['publish-manifests']['strategy']['matrix']['include']
         self.assertEqual([(row['tag_suffix'], row['compatibility_alias']) for row in manifests],
-                         [('', '-jit'), ('-full', ''), ('-aot', '')])
+                         [('', '-aot'), ('-jit', ''), ('-full', '')])
         upload = steps[names.index('Upload exact published image sizes')]
         self.assertEqual(upload['if'], 'always()')
         self.assertEqual(upload['with']['if-no-files-found'], 'error')
 
-    def test_tag_release_aot_stays_optional(self):
+    def test_tag_release_aot_is_blocking_default(self):
         jobs = workflow('deploy.yml')['jobs']
-        self.assertEqual(jobs['build-and-push'].get('continue-on-error'), "${{ matrix.image_key == 'aot' }}")
-        self.assertEqual(jobs['publish-manifests'].get('continue-on-error'), "${{ matrix.tag_suffix == '-aot' }}")
+        self.assertNotIn('continue-on-error', jobs['build-and-push'])
+        self.assertNotIn('continue-on-error', jobs['publish-manifests'])
 
     def test_nightly_default_tags_and_customer_package_use_aot(self):
         nightly = workflow('nightly-container-build.yml')['jobs']
@@ -403,19 +404,28 @@ class StoreProfileWorkflowTests(unittest.TestCase):
                                 text=True, capture_output=True)
         self.assertNotEqual(result.returncode, 0)
 
-    def test_lifecycle_proves_manual_legacy_and_automated_compatible_rollback(self):
-        steps = workflow('compose-release-lifecycle.yml')['jobs']['compose-release-lifecycle']['steps']
-        catalog = next(step for step in steps if step.get('with', {}).get('repository') == 'honua-io/honua-release')
-        self.assertRegex(catalog['with']['ref'], r'^[a-f0-9]{40}$')
-        self.assertEqual(catalog['with']['persist-credentials'], 'false')
-        journey = next(step for step in steps if 'tests/integration/test_compose_release_lifecycle.py' in step.get('run', ''))
-        self.assertIn('install pytest jsonschema', journey['run'])
-        self.assertIn('HONUA_DEPLOYMENT_CONFIGURATION_ROOT', journey['env'])
-        self.assertLess(journey['run'].index('tests/integration/test_compose_manual_rc1_rollback.py'),
-                        journey['run'].index('tests/integration/test_compose_release_lifecycle.py'))
+    def test_lifecycle_proves_fresh_managed_candidate_and_postgres_recovery(self):
+        job = workflow('compose-release-lifecycle.yml')['jobs']['compose-release-lifecycle']
+        steps = job['steps']
+        self.assertNotIn('continue-on-error', job)
         candidate = next(step for step in steps if step.get('name') == 'Build production candidate image')
         self.assertEqual(candidate['with']['file'], 'docker/Dockerfile.aot')
         self.assertIn('buildcache:honua-aot-amd64', candidate['with']['cache-from'])
+        managed_test = 'tests/integration/test_compose_managed_custody_lifecycle.py'
+        partitioned_restore = ('tests/integration/test_compose_manual_rc1_rollback.py'
+                               '::test_manual_database_restore_replaces_partitioned_schema')
+        journey = next(step for step in steps if managed_test in step.get('run', ''))
+        self.assertNotIn('if', journey)
+        self.assertNotIn('continue-on-error', journey)
+        self.assertIn('install pytest jsonschema', journey['run'])
+        self.assertIn("docker image inspect --format '{{.Id}}' honua-lifecycle:candidate", journey['run'])
+        self.assertIn(partitioned_restore, journey['run'])
+        scripts = '\n'.join(step.get('run', '') for step in steps)
+        self.assertNotIn('build-lifecycle-prior.sh', scripts)
+        self.assertNotIn('HONUA_DEPLOYMENT_CONFIGURATION_ROOT', scripts)
+        self.assertNotIn('tests/integration/test_compose_release_lifecycle.py', scripts)
+        scope = next(step for step in steps if step.get('name') == 'Report lifecycle qualification scope')
+        self.assertIn('outside this qualification', scope['run'])
 
     def test_store_measurement_verifies_arm64_aot_as_primary(self):
         jobs = workflow('store-image-size.yml')['jobs']
@@ -450,6 +460,26 @@ class StoreProfileWorkflowTests(unittest.TestCase):
                                         text=True, capture_output=True)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(result.stdout, 'ghcr.io/honua/server:' + source)
+
+    def test_nightly_container_build_runs_candidate_aot_certification_tests(self):
+        job = workflow('nightly-container-build.yml')['jobs']['candidate-aot-certification']
+        self.assertIn('manifest-aot', job['needs'])
+        run_step = next(step for step in job['steps'] if step.get('id') == 'run-tests')
+        self.assertEqual(run_step['env']['HONUA_CANDIDATE_IMAGE'], '${{ needs.manifest-aot.outputs.image }}')
+        self.assertIn('Category=CandidateCertification', run_step['run'])
+        prove_step = next(step for step in job['steps'] if step.get('name') == 'Prove all candidate certification tests executed')
+        self.assertIn('scripts/ci/assert-trx-executed.py', prove_step['run'])
+        self.assertIn('--min-passed 5', prove_step['run'])
+        self.assertIn('--max-skipped 0', prove_step['run'])
+
+    def test_cite_evidence_report_runs_on_schedule_outside_quiet_window_and_on_release_tags(self):
+        triggers = workflow('cite-evidence-report.yml')['on']
+        self.assertIn('schedule', triggers)
+        for entry in triggers['schedule']:
+            minute, hour, *_ = entry['cron'].split()
+            minutes_utc = int(hour) * 60 + int(minute)
+            self.assertFalse(12 * 60 <= minutes_utc <= 13 * 60 + 15, f"cron {entry['cron']} falls in 12:00-13:15 UTC quiet window")
+        self.assertIn('v*.*.*', triggers['push']['tags'])
 
     def run_gate(self, required, result, **overrides):
         script = workflow('ci.yml')['jobs']['ci-gate']['steps'][0]['run']

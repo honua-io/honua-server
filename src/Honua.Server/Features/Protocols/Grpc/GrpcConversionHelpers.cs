@@ -13,6 +13,7 @@ using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Services;
+using Honua.Infrastructure.Validation;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.IO;
 using DomainDistanceUnit = Honua.Core.Features.FeatureStore.Domain.DistanceUnit;
@@ -28,11 +29,8 @@ internal static partial class GrpcConversionHelpers
 
     [ThreadStatic]
     private static WKBReader? _wkbReader;
-    [ThreadStatic]
-    private static WKBWriter? _wkbWriter;
 
     private static WKBReader WkbReader => _wkbReader ??= new WKBReader();
-    private static WKBWriter WkbWriter => _wkbWriter ??= new WKBWriter();
 
     public static int NarrowPagination(long value, string fieldName)
     {
@@ -297,120 +295,81 @@ internal static partial class GrpcConversionHelpers
     }
 
     private static Proto.AttributeValue ToAttributeValue(object? value, MetadataV2FieldType? fieldType = null)
+        => value is not null && fieldType is { } type && GrpcTypedValues.IsExactWireType(type)
+            ? ToExactAttributeValue(value, type)
+            : ToPlainAttributeValue(value);
+
+    private static Proto.AttributeValue ToExactAttributeValue(object value, MetadataV2FieldType type)
     {
-        if (value is not null && fieldType is MetadataV2FieldType.Decimal or MetadataV2FieldType.TimestampOffset)
+        if (type == MetadataV2FieldType.Json)
         {
-            try
-            {
-                if (value is string text)
-                {
-                    if (fieldType == MetadataV2FieldType.Decimal)
-                    {
-                        _ = GrpcTypedValues.ExactDecimal(text);
-                        return new Proto.AttributeValue { DecimalValue = text };
-                    }
-                    _ = GrpcTypedValues.ExactTimestampOffset(text);
-                    return new Proto.AttributeValue { TimestampOffsetValue = text };
-                }
-            }
-            catch (Exception exception) when (exception is ArgumentException or UnstorableValueException)
-            {
-                throw new RpcException(new Status(StatusCode.FailedPrecondition, "Stored exact value does not match its declared type."));
-            }
-            throw new RpcException(new Status(StatusCode.FailedPrecondition, "Stored exact value does not match its declared type."));
+            return new Proto.AttributeValue { JsonValue = GrpcJsonValueText.From(value) };
         }
 
-        var av = new Proto.AttributeValue();
-        switch (value)
+        try
         {
-            case null:
-                av.NullValue = Proto.NullValue.NullValue;
-                break;
-            case string s:
-                av.StringValue = s;
-                break;
-            case int i:
-                av.Int32Value = i;
-                break;
-            case long l:
-                av.Int64Value = l;
-                break;
-            case double d:
-                av.DoubleValue = d;
-                break;
-            case float f:
-                av.FloatValue = f;
-                break;
-            case bool b:
-                av.BoolValue = b;
-                break;
-            case DateTime dt:
-                av.DatetimeValue = ToUnixMilliseconds(dt);
-                break;
-            case DateTimeOffset dto:
-                av.DatetimeValue = dto.ToUnixTimeMilliseconds();
-                break;
-            case DateOnly dateOnly:
-                av.StringValue = GrpcTypedValues.FormatDate(dateOnly);
-                break;
-            case TimeOnly timeOnly:
-                av.StringValue = GrpcTypedValues.FormatTime(timeOnly);
-                break;
-            case Guid guid:
-                av.StringValue = guid.ToString("D", CultureInfo.InvariantCulture);
-                break;
-            case JsonElement jsonElement:
-                switch (jsonElement.ValueKind)
-                {
-                    case JsonValueKind.Null:
-                    case JsonValueKind.Undefined:
-                        av.NullValue = Proto.NullValue.NullValue;
-                        break;
-                    case JsonValueKind.String:
-                        av.StringValue = jsonElement.GetString() ?? string.Empty;
-                        break;
-                    case JsonValueKind.Number:
-                        if (jsonElement.TryGetInt64(out var lVal))
-                        {
-                            av.Int64Value = lVal;
-                        }
-                        else if (jsonElement.TryGetDouble(out var dVal))
-                        {
-                            av.DoubleValue = dVal;
-                        }
-                        else
-                        {
-                            av.StringValue = jsonElement.GetRawText();
-                        }
-                        break;
-                    case JsonValueKind.True:
-                        av.BoolValue = true;
-                        break;
-                    case JsonValueKind.False:
-                        av.BoolValue = false;
-                        break;
-                    default:
-                        av.StringValue = jsonElement.GetRawText();
-                        break;
-                }
-                break;
-            case byte[] bytes:
-                av.BytesValue = ByteString.CopyFrom(bytes);
-                break;
-            case short s:
-                av.Int32Value = s;
-                break;
-            case decimal dec:
-                av.DoubleValue = (double)dec;
-                break;
-            case IFormattable formattable:
-                av.StringValue = formattable.ToString(null, CultureInfo.InvariantCulture);
-                break;
-            default:
-                av.StringValue = GrpcTypedValues.ToInvariantText(value);
-                break;
+            if (value is string text && type == MetadataV2FieldType.Decimal)
+            {
+                _ = GrpcTypedValues.ExactDecimal(text);
+                return new Proto.AttributeValue { DecimalValue = text };
+            }
+            if (value is string offsetText)
+            {
+                _ = GrpcTypedValues.ExactTimestampOffset(offsetText);
+                return new Proto.AttributeValue { TimestampOffsetValue = offsetText };
+            }
         }
-        return av;
+        catch (Exception exception) when (exception is ArgumentException or UnstorableValueException)
+        {
+            throw StoredExactValueMismatch();
+        }
+        throw StoredExactValueMismatch();
+    }
+
+    private static RpcException StoredExactValueMismatch()
+        => new(new Status(StatusCode.FailedPrecondition, "Stored exact value does not match its declared type."));
+
+    private static Proto.AttributeValue ToPlainAttributeValue(object? value) => value switch
+    {
+        null => new Proto.AttributeValue { NullValue = Proto.NullValue.NullValue },
+        string s => new Proto.AttributeValue { StringValue = s },
+        int i => new Proto.AttributeValue { Int32Value = i },
+        long l => new Proto.AttributeValue { Int64Value = l },
+        double d => new Proto.AttributeValue { DoubleValue = d },
+        float f => new Proto.AttributeValue { FloatValue = f },
+        bool b => new Proto.AttributeValue { BoolValue = b },
+        DateTime dt => new Proto.AttributeValue { DatetimeValue = ToUnixMilliseconds(dt) },
+        DateTimeOffset dto => new Proto.AttributeValue { DatetimeValue = dto.ToUnixTimeMilliseconds() },
+        DateOnly dateOnly => new Proto.AttributeValue { StringValue = GrpcTypedValues.FormatDate(dateOnly) },
+        TimeOnly timeOnly => new Proto.AttributeValue { StringValue = GrpcTypedValues.FormatTime(timeOnly) },
+        Guid guid => new Proto.AttributeValue { StringValue = guid.ToString("D", CultureInfo.InvariantCulture) },
+        JsonElement element => FromJsonElement(element),
+        byte[] bytes => new Proto.AttributeValue { BytesValue = ByteString.CopyFrom(bytes) },
+        short s => new Proto.AttributeValue { Int32Value = s },
+        decimal dec => new Proto.AttributeValue { DoubleValue = (double)dec },
+        IFormattable formattable => new Proto.AttributeValue { StringValue = formattable.ToString(null, CultureInfo.InvariantCulture) },
+        _ => new Proto.AttributeValue { StringValue = GrpcTypedValues.ToInvariantText(value) },
+    };
+
+    private static Proto.AttributeValue FromJsonElement(JsonElement element) => element.ValueKind switch
+    {
+        JsonValueKind.Null or JsonValueKind.Undefined => new Proto.AttributeValue { NullValue = Proto.NullValue.NullValue },
+        JsonValueKind.String => new Proto.AttributeValue { StringValue = element.GetString() ?? string.Empty },
+        JsonValueKind.Number => FromJsonNumber(element),
+        JsonValueKind.True => new Proto.AttributeValue { BoolValue = true },
+        JsonValueKind.False => new Proto.AttributeValue { BoolValue = false },
+        _ => new Proto.AttributeValue { StringValue = element.GetRawText() },
+    };
+
+    private static Proto.AttributeValue FromJsonNumber(JsonElement number)
+    {
+        if (number.TryGetInt64(out var whole))
+        {
+            return new Proto.AttributeValue { Int64Value = whole };
+        }
+        return number.TryGetDouble(out var real)
+            ? new Proto.AttributeValue { DoubleValue = real }
+            : new Proto.AttributeValue { StringValue = number.GetRawText() };
     }
 
     // Local times are converted; unspecified ones are stored UTC, as every other read path treats them.
@@ -476,7 +435,10 @@ internal static partial class GrpcConversionHelpers
             Proto.AttributeValue.ValueOneofCase.DoubleValue => value.DoubleValue,
             Proto.AttributeValue.ValueOneofCase.FloatValue => value.FloatValue,
             Proto.AttributeValue.ValueOneofCase.BoolValue => value.BoolValue,
-            Proto.AttributeValue.ValueOneofCase.DatetimeValue => DateTimeOffset.FromUnixTimeMilliseconds(value.DatetimeValue).UtcDateTime,
+            Proto.AttributeValue.ValueOneofCase.DatetimeValue
+                => ExactAttributeValues.ToUtcInstant(value.DatetimeValue) is { } instant
+                    ? instant
+                    : new UnrepresentableInstant(value.DatetimeValue),
             Proto.AttributeValue.ValueOneofCase.BytesValue => value.BytesValue.ToByteArray(),
             // Validated, then stored as canonical text like every other edit protocol does: the
             // managed writer serializes attributes without DateOnly/TimeOnly converters.
@@ -487,6 +449,7 @@ internal static partial class GrpcConversionHelpers
             Proto.AttributeValue.ValueOneofCase.TimestampOffsetValue
                 => GrpcTypedValues.ExactTimestampOffset(value.TimestampOffsetValue),
             Proto.AttributeValue.ValueOneofCase.DecimalValue => GrpcTypedValues.ExactDecimal(value.DecimalValue),
+            Proto.AttributeValue.ValueOneofCase.JsonValue => new GrpcExactValue(MetadataV2FieldType.Json, value.JsonValue),
             _ => null
         };
     }
@@ -772,7 +735,7 @@ internal static partial class GrpcConversionHelpers
         if (ntsGeometry == null)
             return null;
 
-        return WkbWriter.Write(ntsGeometry);
+        return GeometryTypeEnforcement.WriteWkb(ntsGeometry);
     }
 
     private static Polygon BuildPolygon(Proto.PolygonGeometry poly)
@@ -780,12 +743,19 @@ internal static partial class GrpcConversionHelpers
         if (poly.Rings.Count == 0)
             return Polygon.Empty;
 
-        var shell = _geoFactory.CreateLinearRing(ToCoordinates(poly.Rings[0]));
-        var holes = poly.Rings.Skip(1)
-            .Select(r => _geoFactory.CreateLinearRing(ToCoordinates(r)))
-            .ToArray();
+        var shell = ClosedRing(poly.Rings[0]);
+        var holes = poly.Rings.Skip(1).Select(ClosedRing).ToArray();
 
         return _geoFactory.CreatePolygon(shell, holes);
+    }
+
+    // Clients often leave a ring open; repeating its first point closes it as they meant it.
+    private static LinearRing ClosedRing(Proto.CoordinateSequence ring)
+    {
+        var coordinates = ToCoordinates(ring);
+        return _geoFactory.CreateLinearRing(coordinates.Length > 2 && !coordinates[0].Equals2D(coordinates[^1])
+            ? [.. coordinates, coordinates[0].Copy()]
+            : coordinates);
     }
 
     private static MultiLineString BuildPolyline(Proto.PolylineGeometry polyline)

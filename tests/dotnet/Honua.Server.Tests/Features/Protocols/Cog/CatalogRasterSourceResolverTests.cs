@@ -25,7 +25,7 @@ public sealed class CatalogRasterSourceResolverTests
     public async Task ResolveLayerIdAsync_RasterIdOnly_ReturnsOwningLayerWithoutCloudReader()
     {
         var store = Substitute.For<ICogStore>();
-        store.GetAsync(91, Arg.Any<CancellationToken>()).Returns(CreateRegistration(91, layerId: 42));
+        store.GetAsync(91, Arg.Any<CancellationToken>()).Returns(CreateRegistration(91, layerId: 900));
         await using var services = BuildServices(store, BuildSnapshot((42, 900)));
         var resolver = CreateResolver(services);
 
@@ -38,7 +38,7 @@ public sealed class CatalogRasterSourceResolverTests
     public async Task ResolveLayerIdAsync_MismatchedHintAndUnknownRaster_AreIndistinguishable()
     {
         var store = Substitute.For<ICogStore>();
-        store.GetAsync(91, Arg.Any<CancellationToken>()).Returns(CreateRegistration(91, layerId: 42));
+        store.GetAsync(91, Arg.Any<CancellationToken>()).Returns(CreateRegistration(91, layerId: 900));
         store.GetAsync(404, Arg.Any<CancellationToken>()).Returns((CogRegistration?)null);
         await using var services = BuildServices(store, BuildSnapshot((42, 900)));
         var resolver = CreateResolver(services);
@@ -53,25 +53,10 @@ public sealed class CatalogRasterSourceResolverTests
     [UnitTest]
     public async Task ResolveAsync_ProjectsImmutableReferenceWithBoundedHeaderProbe()
     {
-        var store = Substitute.For<ICogStore>();
-        store.GetAsync(91, Arg.Any<CancellationToken>()).Returns(CreateRegistration(91, layerId: 42));
-        var reader = Substitute.For<ICloudRangeReader>();
-        reader.Provider.Returns(CloudStorageProvider.AwsS3);
-        reader.GetObjectMetadataAsync("test-bucket", "test.tif", Arg.Any<CancellationToken>())
-            .Returns(new CloudObjectMetadata
-            {
-                SizeBytes = 9_876_543_210,
-                Version = "s3-version-9",
-                ETag = "etag-9",
-            });
-        reader.ReadRangeAsync(
-                "test-bucket",
-                "test.tif",
-                0,
-                4096,
-                "etag-9",
-                Arg.Any<CancellationToken>())
-            .Returns(BuildMinimalTiffHeader(width: 4096, height: 2048, bands: 3, bitsPerSample: 16));
+        var store = StoreWithRegistration();
+        var reader = HeaderProbeReader(
+            new CloudObjectMetadata { SizeBytes = 9_876_543_210, Version = "s3-version-9", ETag = "etag-9" },
+            Task.FromResult(BuildMinimalTiffHeader(width: 4096, height: 2048, bands: 3, bitsPerSample: 16)));
         await using var services = BuildServices(store, BuildSnapshot((42, 900)), reader);
         var resolver = CreateResolver(services);
 
@@ -86,40 +71,17 @@ public sealed class CatalogRasterSourceResolverTests
         descriptor.Content.SizeBytes.Should().Be(9_876_543_210);
         descriptor.DeclaredDimensions.Should().Be(new RasterSourceDimensions(4096, 2048, 3, 16));
         descriptor.DeclaredPixelScale.Should().Be(new RasterSourcePixelScale(1d, 1d));
-        await reader.Received(1).ReadRangeAsync(
-            "test-bucket",
-            "test.tif",
-            0,
-            4096,
-            "etag-9",
-            Arg.Any<CancellationToken>());
-        await reader.DidNotReceiveWithAnyArgs().ReadRangeAsync(
-            default!, default!, default, default, default(CancellationToken));
+        await AssertOnlyHeaderProbeReadAsync(reader);
         await reader.DidNotReceiveWithAnyArgs().ReadRangeStreamAsync(default!, default!, default, default, default);
     }
 
     [UnitTest]
     public async Task ResolveAsync_HeaderExceedingProbeCap_FailsClosedWithoutObjectStream()
     {
-        var store = Substitute.For<ICogStore>();
-        store.GetAsync(91, Arg.Any<CancellationToken>()).Returns(CreateRegistration(91, layerId: 42));
-        var reader = Substitute.For<ICloudRangeReader>();
-        reader.Provider.Returns(CloudStorageProvider.AwsS3);
-        reader.GetObjectMetadataAsync("test-bucket", "test.tif", Arg.Any<CancellationToken>())
-            .Returns(new CloudObjectMetadata
-            {
-                SizeBytes = 9_876_543_210,
-                Version = "s3-version-9",
-                ETag = "etag-9",
-            });
-        reader.ReadRangeAsync(
-                "test-bucket",
-                "test.tif",
-                0,
-                4096,
-                "etag-9",
-                Arg.Any<CancellationToken>())
-            .Returns(BuildOversizedIfdHeader());
+        var store = StoreWithRegistration();
+        var reader = HeaderProbeReader(
+            new CloudObjectMetadata { SizeBytes = 9_876_543_210, Version = "s3-version-9", ETag = "etag-9" },
+            Task.FromResult(BuildOversizedIfdHeader()));
         await using var services = BuildServices(store, BuildSnapshot((42, 900)), reader);
         var resolver = CreateResolver(services);
 
@@ -127,41 +89,17 @@ public sealed class CatalogRasterSourceResolverTests
 
         result.Found.Should().BeFalse();
         result.FailureReason.Should().Contain("could not be bounded");
-        await reader.Received(1).ReadRangeAsync(
-            "test-bucket",
-            "test.tif",
-            0,
-            4096,
-            "etag-9",
-            Arg.Any<CancellationToken>());
-        await reader.DidNotReceiveWithAnyArgs().ReadRangeAsync(
-            default!, default!, default, default, default(CancellationToken));
+        await AssertOnlyHeaderProbeReadAsync(reader);
         await reader.DidNotReceiveWithAnyArgs().ReadRangeStreamAsync(default!, default!, default, default, default);
     }
 
     [UnitTest]
     public async Task ResolveAsync_ObjectChangedAfterMetadataRead_FailsClosed()
     {
-        var store = Substitute.For<ICogStore>();
-        store.GetAsync(91, Arg.Any<CancellationToken>()).Returns(CreateRegistration(91, layerId: 42));
-        var reader = Substitute.For<ICloudRangeReader>();
-        reader.Provider.Returns(CloudStorageProvider.AwsS3);
-        reader.GetObjectMetadataAsync("test-bucket", "test.tif", Arg.Any<CancellationToken>())
-            .Returns(new CloudObjectMetadata
-            {
-                SizeBytes = 9_876_543_210,
-                Version = "s3-version-9",
-                ETag = "etag-9",
-            });
-        reader.ReadRangeAsync(
-                "test-bucket",
-                "test.tif",
-                0,
-                4096,
-                "etag-9",
-                Arg.Any<CancellationToken>())
-            .Returns(Task.FromException<byte[]>(
-                new InvalidOperationException("object precondition failed")));
+        var store = StoreWithRegistration();
+        var reader = HeaderProbeReader(
+            new CloudObjectMetadata { SizeBytes = 9_876_543_210, Version = "s3-version-9", ETag = "etag-9" },
+            Task.FromException<byte[]>(new InvalidOperationException("object precondition failed")));
         await using var services = BuildServices(store, BuildSnapshot((42, 900)), reader);
         var resolver = CreateResolver(services);
 
@@ -169,40 +107,17 @@ public sealed class CatalogRasterSourceResolverTests
 
         result.Found.Should().BeFalse();
         result.FailureReason.Should().Contain("could not be bounded");
-        await reader.Received(1).ReadRangeAsync(
-            "test-bucket",
-            "test.tif",
-            0,
-            4096,
-            "etag-9",
-            Arg.Any<CancellationToken>());
-        await reader.DidNotReceiveWithAnyArgs().ReadRangeAsync(
-            default!, default!, default, default, default(CancellationToken));
+        await AssertOnlyHeaderProbeReadAsync(reader);
     }
 
     [UnitTest]
     public async Task ResolveAsync_DeclaredHugeDecodedGrid_FailsClosedWithoutMaterializing()
     {
-        var store = Substitute.For<ICogStore>();
-        store.GetAsync(91, Arg.Any<CancellationToken>()).Returns(CreateRegistration(91, layerId: 42));
-        var reader = Substitute.For<ICloudRangeReader>();
-        reader.Provider.Returns(CloudStorageProvider.AwsS3);
-        reader.GetObjectMetadataAsync("test-bucket", "test.tif", Arg.Any<CancellationToken>())
-            .Returns(new CloudObjectMetadata
-            {
-                SizeBytes = 4_096,
-                Version = "s3-version-9",
-                ETag = "etag-9",
-            });
-        reader.ReadRangeAsync(
-                "test-bucket",
-                "test.tif",
-                0,
-                4096,
-                "etag-9",
-                Arg.Any<CancellationToken>())
-            // 50000 x 50000 x 1 band x 8 bits declares a ~2.3 GiB decoded grid from a tiny object.
-            .Returns(BuildMinimalTiffHeader(width: 50_000, height: 50_000, bands: 1, bitsPerSample: 8));
+        var store = StoreWithRegistration();
+        // 50000 x 50000 x 1 band x 8 bits declares a ~2.3 GiB decoded grid from a tiny object.
+        var reader = HeaderProbeReader(
+            new CloudObjectMetadata { SizeBytes = 4_096, Version = "s3-version-9", ETag = "etag-9" },
+            Task.FromResult(BuildMinimalTiffHeader(width: 50_000, height: 50_000, bands: 1, bitsPerSample: 8)));
         await using var services = BuildServices(store, BuildSnapshot((42, 900)), reader);
         var resolver = CreateResolver(services, maxDecodedRasterBytes: 64L * 1024 * 1024);
 
@@ -221,28 +136,13 @@ public sealed class CatalogRasterSourceResolverTests
     [UnitTest]
     public async Task ResolveAsync_DecodedSizeProductOverflowsLong_FailsClosed()
     {
-        var store = Substitute.For<ICogStore>();
-        store.GetAsync(91, Arg.Any<CancellationToken>()).Returns(CreateRegistration(91, layerId: 42));
-        var reader = Substitute.For<ICloudRangeReader>();
-        reader.Provider.Returns(CloudStorageProvider.AwsS3);
-        reader.GetObjectMetadataAsync("test-bucket", "test.tif", Arg.Any<CancellationToken>())
-            .Returns(new CloudObjectMetadata
-            {
-                SizeBytes = 4_096,
-                Version = "s3-version-10",
-                ETag = "etag-10",
-            });
-        reader.ReadRangeAsync(
-                "test-bucket",
-                "test.tif",
-                0,
-                4096,
-                "etag-10",
-                Arg.Any<CancellationToken>())
-            // 3e9 x 3e9 x 4 bands x 8 bits = ~3.6e19 decoded bytes: the unchecked product wraps
-            // 64-bit math negative, which would sail under MaxDecodedRasterBytes and defeat the
-            // decompression-bomb gate.
-            .Returns(BuildMinimalTiffHeader(width: 3_000_000_000, height: 3_000_000_000, bands: 4, bitsPerSample: 8));
+        var store = StoreWithRegistration();
+        // 3e9 x 3e9 x 4 bands x 8 bits = ~3.6e19 decoded bytes: the unchecked product wraps
+        // 64-bit math negative, which would sail under MaxDecodedRasterBytes and defeat the
+        // decompression-bomb gate.
+        var reader = HeaderProbeReader(
+            new CloudObjectMetadata { SizeBytes = 4_096, Version = "s3-version-10", ETag = "etag-10" },
+            Task.FromResult(BuildMinimalTiffHeader(width: 3_000_000_000, height: 3_000_000_000, bands: 4, bitsPerSample: 8)));
         await using var services = BuildServices(store, BuildSnapshot((42, 900)), reader);
         var resolver = CreateResolver(services, maxDecodedRasterBytes: 64L * 1024 * 1024);
 
@@ -255,27 +155,27 @@ public sealed class CatalogRasterSourceResolverTests
     }
 
     [UnitTest]
-    public async Task ResolveLayerIdAsync_StorageLayerSelector_QueriesItsPublicationIndex()
+    public async Task ResolveLayerIdAsync_StorageLayerSelector_QueriesOnlyTheStorageLayer()
     {
         var store = Substitute.For<ICogStore>();
-        store.ListByLayerAsync(42, Arg.Any<CancellationToken>())
-            .Returns([CreateRegistration(91, layerId: 42)]);
+        store.ListByLayerAsync(900, Arg.Any<CancellationToken>())
+            .Returns([CreateRegistration(91, layerId: 900)]);
         await using var services = BuildServices(store, BuildSnapshot((42, 900)));
         var resolver = CreateResolver(services);
 
         var result = await resolver.ResolveLayerIdAsync(new RasterSourceReference(900, null));
 
         result.Should().Be(RasterSourceLayerResolution.Success(900));
-        await store.Received(1).ListByLayerAsync(42, Arg.Any<CancellationToken>());
-        await store.DidNotReceive().ListByLayerAsync(900, Arg.Any<CancellationToken>());
+        await store.Received(1).ListByLayerAsync(900, Arg.Any<CancellationToken>());
+        await store.DidNotReceive().ListByLayerAsync(42, Arg.Any<CancellationToken>());
     }
 
     [UnitTest]
-    public async Task ResolveLayerIdAsync_AmbiguousPublicationIndex_FailsClosed()
+    public async Task ResolveLayerIdAsync_RegistrationKeyedByServiceLayerIndex_IsNotServed()
     {
         var store = Substitute.For<ICogStore>();
         store.GetAsync(91, Arg.Any<CancellationToken>()).Returns(CreateRegistration(91, layerId: 42));
-        await using var services = BuildServices(store, BuildSnapshot((42, 900), (42, 901)));
+        await using var services = BuildServices(store, BuildSnapshot((42, 900)));
         var resolver = CreateResolver(services);
 
         var result = await resolver.ResolveLayerIdAsync(new RasterSourceReference(null, 91));
@@ -284,10 +184,39 @@ public sealed class CatalogRasterSourceResolverTests
     }
 
     [UnitTest]
-    public async Task ResolveLayerIdAsync_PublicationCollisionWithMissingBinding_FailsClosed()
+    public async Task ResolveLayerIdAsync_TwoServicesWithLayerZero_ResolvesByStorageLayerId()
     {
         var store = Substitute.For<ICogStore>();
-        store.GetAsync(91, Arg.Any<CancellationToken>()).Returns(CreateRegistration(91, layerId: 42));
+        store.ListByLayerAsync(900, Arg.Any<CancellationToken>())
+            .Returns([CreateRegistration(91, layerId: 900)]);
+        await using var services = BuildServices(store, BuildSnapshot((0, 900), (0, 901)));
+        var resolver = CreateResolver(services);
+
+        var result = await resolver.ResolveLayerIdAsync(new RasterSourceReference(900, null));
+
+        result.Should().Be(RasterSourceLayerResolution.Success(900));
+        await store.Received(1).ListByLayerAsync(900, Arg.Any<CancellationToken>());
+        await store.DidNotReceive().ListByLayerAsync(0, Arg.Any<CancellationToken>());
+    }
+
+    [UnitTest]
+    public async Task ResolveLayerIdAsync_StoragePublishedTwice_FailsClosed()
+    {
+        var store = Substitute.For<ICogStore>();
+        store.GetAsync(91, Arg.Any<CancellationToken>()).Returns(CreateRegistration(91, layerId: 900));
+        await using var services = BuildServices(store, BuildSnapshot((42, 900), (43, 900)));
+        var resolver = CreateResolver(services);
+
+        var result = await resolver.ResolveLayerIdAsync(new RasterSourceReference(null, 91));
+
+        result.Should().Be(RasterSourceLayerResolution.NotFound());
+    }
+
+    [UnitTest]
+    public async Task ResolveLayerIdAsync_PublicationIndexSharedWithUnboundLayer_ResolvesByStorageLayer()
+    {
+        var store = Substitute.For<ICogStore>();
+        store.GetAsync(91, Arg.Any<CancellationToken>()).Returns(CreateRegistration(91, layerId: 900));
         await using var services = BuildServices(
             store,
             BuildSnapshot((42, 900), (42, (int?)null)));
@@ -295,7 +224,31 @@ public sealed class CatalogRasterSourceResolverTests
 
         var result = await resolver.ResolveLayerIdAsync(new RasterSourceReference(null, 91));
 
-        result.Should().Be(RasterSourceLayerResolution.NotFound());
+        result.Should().Be(RasterSourceLayerResolution.Success(900));
+    }
+
+    private static ICogStore StoreWithRegistration()
+    {
+        var store = Substitute.For<ICogStore>();
+        store.GetAsync(91, Arg.Any<CancellationToken>()).Returns(CreateRegistration(91, layerId: 900));
+        return store;
+    }
+
+    private static ICloudRangeReader HeaderProbeReader(CloudObjectMetadata metadata, Task<byte[]> header)
+    {
+        var reader = Substitute.For<ICloudRangeReader>();
+        reader.Provider.Returns(CloudStorageProvider.AwsS3);
+        reader.GetObjectMetadataAsync("test-bucket", "test.tif", Arg.Any<CancellationToken>()).Returns(metadata);
+        reader.ReadRangeAsync("test-bucket", "test.tif", 0, 4096, metadata.ETag!, Arg.Any<CancellationToken>())
+            .Returns(header);
+        return reader;
+    }
+
+    private static async Task AssertOnlyHeaderProbeReadAsync(ICloudRangeReader reader)
+    {
+        await reader.Received(1).ReadRangeAsync("test-bucket", "test.tif", 0, 4096, "etag-9", Arg.Any<CancellationToken>());
+        await reader.DidNotReceiveWithAnyArgs().ReadRangeAsync(
+            default!, default!, default, default, default(CancellationToken));
     }
 
     private static ServiceProvider BuildServices(

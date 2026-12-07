@@ -66,11 +66,11 @@ internal static class ServiceMoveEvidence
         };
     }
 
-    internal static ServiceMoveRecoveryKind Decide(MetadataV2Graph current, string currentEtag, ServiceMoveEvidenceRecord evidence)
+    internal static ServiceMoveRecoveryKind Decide(MetadataV2Graph current, ServiceMoveEvidenceRecord evidence)
     {
         if (evidence.Assignments.Count == 0) return ServiceMoveRecoveryKind.NotRestorable;
         if (IsAtPriorFolders(current, evidence)) return ServiceMoveRecoveryKind.AlreadyRestored;
-        if (!string.Equals(currentEtag, evidence.PostconditionEtag, StringComparison.Ordinal))
+        if (!FolderCatalogPrecondition.Matches(current, evidence.PostconditionEtag))
             return ServiceMoveRecoveryKind.CatalogChanged;
         return ServicesMatch(current, evidence) ? ServiceMoveRecoveryKind.Ready : ServiceMoveRecoveryKind.NotRestorable;
     }
@@ -86,7 +86,7 @@ internal static class ServiceMoveEvidence
         var now = context.RequestServices.GetService<TimeProvider>()?.GetUtcNow() ?? TimeProvider.System.GetUtcNow();
         var correlation = context.Request.Headers["X-Correlation-ID"].ToString();
         var details = new Dictionary<string, string>(StringComparer.Ordinal);
-        Write(details, new ServiceMoveEvidenceRecord(changed.MovedServiceName, saved.Etag, changed.PriorAssignments)
+        Write(details, new ServiceMoveEvidenceRecord(changed.MovedServiceName, FolderCatalogPrecondition.Compute(saved.Graph), changed.PriorAssignments)
         {
             Namespace = execution.Namespace
         });

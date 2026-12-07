@@ -11,7 +11,7 @@ using Honua.Ai.Protocols.Mcp.Models;
 
 namespace Honua.Ai.Protocols.Mcp.Tools;
 
-internal static class McpToolHelpers
+internal static partial class McpToolHelpers
 {
     public static AnalysisPlan ToDomainPlan(McpPlanInput? input)
     {
@@ -151,6 +151,12 @@ internal static class McpToolHelpers
     public const int InlineTextThresholdChars = 1024;
 
     public const int MaxInlineTextContentBytes = 64 * 1024;
+
+    // Leaves headroom under the 128 KiB MCP view budget for framing and input guidance added after the tool returns.
+    public const int MaxToolResultBytes = 112 * 1024;
+
+    public static int SerializedResultBytes(McpToolsCallResult result)
+        => JsonSerializer.SerializeToUtf8Bytes(result, McpJsonContext.Default.McpToolsCallResult).Length;
 
     public const string UntrustedDataTrust = "untrusted_external_data";
 

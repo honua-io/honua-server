@@ -231,6 +231,8 @@ internal sealed class DatabaseRecoveryBackgroundService : BackgroundService
             }
         }
 
+        await RunDeferredRecoveryChecksAsync(DeferredDatabaseRecoveryStage.PreMigration, cancellationToken).ConfigureAwait(false);
+
         // Migrations skipped by configuration: degraded start deferred the journal/schema guard,
         // it did not waive it.
         if (_context.SchemaGuardPending || (_context.MigrationsPending && !_options.RetryMigrationsInBackground))
@@ -251,7 +253,7 @@ internal sealed class DatabaseRecoveryBackgroundService : BackgroundService
             }
 
             await schemaGuard.VerifyAsync(connectionString, cancellationToken);
-            await RunDeferredRecoveryChecksAsync(cancellationToken).ConfigureAwait(false);
+            await RunDeferredRecoveryChecksAsync(DeferredDatabaseRecoveryStage.PreReadiness, cancellationToken).ConfigureAwait(false);
             _migrationState.MarkSkipped("Migrations skipped by configuration; journal/schema consistency verified after recovery.");
             return;
         }
@@ -274,18 +276,18 @@ internal sealed class DatabaseRecoveryBackgroundService : BackgroundService
             }
         }
 
-        await RunDeferredRecoveryChecksAsync(cancellationToken).ConfigureAwait(false);
+        await RunDeferredRecoveryChecksAsync(DeferredDatabaseRecoveryStage.PreReadiness, cancellationToken).ConfigureAwait(false);
         _migrationState.MarkSucceeded("Database recovered; migrations are up to date.");
     }
 
-    private async Task RunDeferredRecoveryChecksAsync(CancellationToken cancellationToken)
+    private async Task RunDeferredRecoveryChecksAsync(DeferredDatabaseRecoveryStage stage, CancellationToken cancellationToken)
     {
         if (_services.GetService(typeof(IEnumerable<DeferredDatabaseRecoveryCheck>)) is not IEnumerable<DeferredDatabaseRecoveryCheck> checks)
         {
             return;
         }
 
-        foreach (var check in checks)
+        foreach (var check in checks.Where(check => check.Stage == stage))
         {
             await check.ValidateAsync(cancellationToken).ConfigureAwait(false);
         }
@@ -311,13 +313,14 @@ internal sealed class DatabaseRecoveryBackgroundService : BackgroundService
         => "schema guard: migration '" + migrationScript + "' not applied";
 
     private static bool IsTransient(Exception exception)
-        => exception is TransientRecoveryFailureException
-            || StartupDatabaseResilience.IsTransientConnectivityError(exception);
+        => exception is TransientRecoveryFailureException or DeferredDatabaseUnavailableException
+            || StartupDatabaseResilience.IsTransientMigrationError(exception);
 
     private static string DescribeFailure(Exception exception)
         => exception switch
         {
             TransientRecoveryFailureException transient => transient.FailureClass,
+            DeferredDatabaseUnavailableException unavailable => unavailable.FailureClass,
             IncompatibleDatabaseException incompatible => incompatible.Message,
             _ => StartupDatabaseResilience.DescribeFailureClass(exception),
         };
@@ -329,6 +332,12 @@ internal sealed class DatabaseRecoveryBackgroundService : BackgroundService
     }
 
     private sealed class IncompatibleDatabaseException(string message) : InvalidOperationException(message);
+}
+
+internal enum DeferredDatabaseRecoveryStage
+{
+    PreReadiness,
+    PreMigration,
 }
 
 internal sealed class DeferredDatabaseRecoveryCheck
@@ -345,10 +354,19 @@ internal sealed class DeferredDatabaseRecoveryCheck
         };
     }
 
-    public DeferredDatabaseRecoveryCheck(Func<CancellationToken, Task> validateAsync)
+    public DeferredDatabaseRecoveryCheck(Func<CancellationToken, Task> validateAsync, DeferredDatabaseRecoveryStage stage = DeferredDatabaseRecoveryStage.PreReadiness)
     {
         _validateAsync = validateAsync ?? throw new ArgumentNullException(nameof(validateAsync));
+        Stage = stage;
     }
 
+    internal DeferredDatabaseRecoveryStage Stage { get; }
+
     internal Task ValidateAsync(CancellationToken cancellationToken) => _validateAsync(cancellationToken);
+}
+
+internal sealed class DeferredDatabaseUnavailableException(string failureClass)
+    : InvalidOperationException($"Database recovery is waiting for PostgreSQL ({failureClass}).")
+{
+    public string FailureClass { get; } = failureClass;
 }

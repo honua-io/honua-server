@@ -6,10 +6,12 @@ using System.Text.Json;
 using Honua.Core.Configuration;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Crosswalk;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Metadata.Services;
 using Honua.Core.Features.Shared.Models;
+using Honua.Core.Features.Validation.Abstractions;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Helpers;
 using Honua.Protocols.GeoServices.FeatureServer.Models;
@@ -40,6 +42,7 @@ internal static partial class FeatureServerEndpoints
         var snapshot = editAvailability.Snapshot;
         publications = [.. publications.Select(pair =>
             (editAvailability.Project(service, pair.Publication), pair.Resource))];
+        offlineSyncEnabled &= publications.All(pair => TracksChangesForSync(snapshot, pair));
 
         var objectIdField = ResolveServiceObjectIdFieldV2(service, snapshot);
         var supportsStatistics = true;
@@ -201,7 +204,12 @@ internal static partial class FeatureServerEndpoints
             UniqueIdField = new UniqueIdFieldInfo { Name = objectIdField, IsSystemMaintained = true },
             DrawingInfo = drawingInfo.HasValue ? drawingInfo.Value : null,
             PopupInfo = popupInfo.HasValue ? popupInfo.Value : null,
-            Capabilities = BuildLayerCapabilitiesV2(service, resource, publication, supportsAttachmentUploads, offlineSyncEnabled),
+            Capabilities = BuildLayerCapabilitiesV2(
+                service,
+                resource,
+                publication,
+                supportsAttachmentUploads,
+                offlineSyncEnabled && TracksChangesForSync(snapshot, (publication, resource))),
             SupportsAdvancedQueries = supportsAdvancedQueries,
             SupportsStatistics = supportsStatistics,
             SupportsCountDistinct = supportsStatistics,
@@ -371,8 +379,19 @@ internal static partial class FeatureServerEndpoints
                 .Where(pair => pair.Resource is not null && visible.Contains(pair.Resource))
                 .Select(static pair => (pair.Publication, pair.Resource!))
         ];
-        return BuildServiceCapabilitiesV2(service, publications, supportsAttachmentUploads: false, offlineSyncEnabled);
+        return BuildServiceCapabilitiesV2(
+            service,
+            publications,
+            supportsAttachmentUploads: false,
+            offlineSyncEnabled && publications.All(pair => TracksChangesForSync(snapshot, pair)));
     }
+
+    // Only the server's own features table records the change generations a replica syncs from.
+    internal static bool TracksChangesForSync(
+        MetadataV2GraphSnapshot snapshot,
+        (MetadataV2Layer Publication, MetadataV2Object Resource) layer)
+        => snapshot.ResolveStorageBinding(layer.Publication) is not { } binding
+            || FeatureStorageMapping.IsServerManagedTable(layer.Resource, binding);
 
     internal static string BuildServiceCapabilitiesV2(
         MetadataV2Service service,
@@ -566,18 +585,15 @@ internal static partial class FeatureServerEndpoints
             field.Type is not (MetadataV2FieldType.Geometry or MetadataV2FieldType.Geography));
     }
 
+    // The layer's time extent is read through the reader bound to its storage, so a layer published from a
+    // customer's table reports the table's current time range rather than the range at publish.
     internal static async Task<FeatureServerTimeInfo?> BuildTimeInfoV2Async(
-        MetadataV2Object resource,
-        MetadataV2Layer publication,
-        MetadataV2GraphSnapshot snapshot,
-        IFeatureReader featureReader,
+        MetadataV2ServiceLayerTriple layer,
+        IServiceProvider services,
         CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(resource);
-        ArgumentNullException.ThrowIfNull(publication);
-        ArgumentNullException.ThrowIfNull(snapshot);
-        ArgumentNullException.ThrowIfNull(featureReader);
-
+        var (resource, publication, snapshot) = (layer.Resource, layer.Publication, layer.Snapshot
+            ?? throw new ArgumentException("The layer must carry the snapshot it was resolved from.", nameof(layer)));
         if (!TemporalExtentHelpers.HasOptInTemporalFields(resource))
         {
             return null;
@@ -592,6 +608,8 @@ internal static partial class FeatureServerEndpoints
             return null;
         }
 
+        var featureReader = await LayerFeatureReaders.ResolveAsync(
+            services, layer with { StorageLayerId = storageLayerId }, cancellationToken).ConfigureAwait(false);
         var temporalRange = await TemporalExtentHelpers.TryResolveTemporalRangeV2Async(
             resource,
             storageLayerId,
@@ -604,7 +622,7 @@ internal static partial class FeatureServerEndpoints
 
         var range = temporalRange.Value;
         long? minMs = range.Min?.ToUnixTimeMilliseconds();
-        long? maxMs = range.Max?.ToUnixTimeMilliseconds();
+        long? maxMs = range.Max is { } max ? TemporalExtentResult.CeilingToMillisecond(max).ToUnixTimeMilliseconds() : null;
 
         return new FeatureServerTimeInfo
         {
@@ -656,8 +674,7 @@ internal static partial class FeatureServerEndpoints
                 return false;
             }
 
-            requestedLayerIds ??= [];
-            requestedLayerIds.Add(layerId);
+            requestedLayerIds = [layerId];
         }
 
         if (TryGetValue(values, "layers", out var layersRaw) && !StringValues.IsNullOrEmpty(layersRaw))
@@ -731,12 +748,6 @@ internal static partial class FeatureServerEndpoints
         var result = new List<LayerRelationshipInfo>(resource.Relationships.Count);
         foreach (var relationship in resource.Relationships)
         {
-            // GeoServices REST clients expect a numeric relationship id; prefer the explicit protocol id on
-            // the V2 relationship, else derive a stable integer from the relationship's
-            // string id hash so it round-trips across requests.
-            var relationshipId = relationship.GeoServicesRelationshipId
-                ?? StableStringHash(relationship.Id);
-
             var relatedResource = snapshot.Index.ResourcesById.TryGetValue(relationship.RelatedResourceId, out var found)
                 ? found
                 : null;
@@ -758,23 +769,44 @@ internal static partial class FeatureServerEndpoints
                 continue;
             }
 
-            result.Add(new LayerRelationshipInfo
-            {
-                Id = relationshipId,
-                Name = relationship.Name,
-                RelatedTableId = relatedLayerId,
-                Role = MapEsriRelationshipRole(relationship.Role),
-                Cardinality = MapEsriCardinality(relationship.Cardinality),
-                Composite = relationship.Composite,
-                KeyField = relationship.OriginField,
-                OriginKeyField = relationship.OriginField,
-                DestinationKeyField = relationship.DestinationField,
-                Description = relationship.Description
-            });
+            result.Add(ToRelationshipInfo(relationship, relatedLayerId));
         }
 
         return [.. result];
     }
+
+    // Relationships to the layers a protocol serves, each named by the layer ID that protocol serves its related layer at.
+    internal static LayerRelationshipInfo[] BuildRelationshipResponseV2(
+        MetadataV2Object resource,
+        IReadOnlyDictionary<string, int> relatedLayerIds)
+    {
+        ArgumentNullException.ThrowIfNull(resource);
+        ArgumentNullException.ThrowIfNull(relatedLayerIds);
+        return
+        [
+            .. resource.Relationships
+                .Where(relationship => relatedLayerIds.ContainsKey(relationship.RelatedResourceId))
+                .Select(relationship => ToRelationshipInfo(relationship, relatedLayerIds[relationship.RelatedResourceId]))
+        ];
+    }
+
+    private static LayerRelationshipInfo ToRelationshipInfo(MetadataV2Relationship relationship, int relatedLayerId)
+        => new()
+        {
+            // GeoServices REST clients expect a numeric relationship id; prefer the explicit protocol id on
+            // the V2 relationship, else derive a stable integer from the relationship's
+            // string id hash so it round-trips across requests.
+            Id = relationship.GeoServicesRelationshipId ?? StableStringHash(relationship.Id),
+            Name = relationship.Name,
+            RelatedTableId = relatedLayerId,
+            Role = MapEsriRelationshipRole(relationship.Role),
+            Cardinality = MapEsriCardinality(relationship.Cardinality),
+            Composite = relationship.Composite,
+            KeyField = relationship.OriginField,
+            OriginKeyField = relationship.OriginField,
+            DestinationKeyField = relationship.DestinationField,
+            Description = relationship.Description
+        };
 
     private static string MapEsriCardinality(string? cardinality)
         => (cardinality ?? string.Empty).Trim().ToLowerInvariant() switch

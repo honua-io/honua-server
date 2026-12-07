@@ -1,7 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Collections.Frozen;
 using System.Diagnostics;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -59,29 +58,28 @@ internal sealed partial class StreamingFileImportService : IFileImportService
     private const long DefaultMaxArchiveExtractedBytes = 1024L * 1024 * 1024;
     private const double DefaultMaxArchiveCompressionRatio = 200d;
 
-    private static readonly FrozenSet<string> _shapefileComponentExtensions = new[]
-        {
-            ".shp", ".dbf", ".shx", ".prj", ".cpg"
-        }
-        .ToFrozenSet(StringComparer.OrdinalIgnoreCase);
     private static readonly CompositeFormat _partialImportWarningFormat =
         CompositeFormat.Parse("{0} row(s) failed while continue-on-error was enabled; previously imported rows were retained.");
     private static readonly CompositeFormat _csvUnparseableGeometryWarningFormat =
         CompositeFormat.Parse("{0} row(s) had a geometry value that could not be read as longitude/latitude numbers or as WKT, EWKT, or WKB; each raw value was preserved as an attribute and the row was imported without geometry.");
+    private static readonly CompositeFormat _csvFallbackEncodingWarningFormat =
+        CompositeFormat.Parse("The CSV text was not valid UTF-8 and no encoding was given, so it was read as {0}. If characters look wrong, import it again with the encoding option set to the encoding the file was saved in.");
+    private static readonly CompositeFormat _shapefileFallbackEncodingWarningFormat =
+        CompositeFormat.Parse("The shapefile declares no text encoding and its text was not valid UTF-8, so it was read as {0}. If characters look wrong, add a .cpg file naming the encoding the shapefile was saved in and import it again.");
     private static readonly CompositeFormat _wktUnparseableGeometryWarningFormat =
         CompositeFormat.Parse("{0} record(s) could not be parsed as WKT, EWKT, or WKB and were skipped.");
     private static readonly CompositeFormat _csvGeocodeFailureWarningFormat =
         CompositeFormat.Parse("{0} row(s) had an address that could not be geocoded; each row was imported without geometry.");
     private static readonly CompositeFormat _repairedGeometryWarningFormat =
-        CompositeFormat.Parse("{0} feature(s) had invalid geometry that was automatically repaired (ST_MakeValid-equivalent) before import.");
+        CompositeFormat.Parse("{0} feature(s) had invalid geometry that was repaired before import: each outer ring and hole was fixed on its own, splitting self-intersections, and holes were cut from the area they lie in.");
     private static readonly CompositeFormat _skippedInvalidGeometryWarningFormat =
         CompositeFormat.Parse("{0} feature(s) were skipped because their geometry was invalid or exceeded geometry size limits (SkipInvalidGeometry is enabled).");
     private static readonly Regex _wktSridRegex = new(
         @"SRID\s*=\s*(\d+)\s*;",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
-    [GeneratedRegex(@"^[a-zA-Z_][a-zA-Z0-9_]{0,128}$")]
-    private static partial Regex GeoPackageTableNameRegex();
+    private static bool IsListableGeoPackageLayerName(string name)
+        => name.Length <= MaxGeoPackageLayerNameLength && !name.Any(char.IsControl);
 
     public StreamingFileImportService(
         IAdoNetDatabaseConnectionProvider connectionProvider,
@@ -210,7 +208,7 @@ internal sealed partial class StreamingFileImportService : IFileImportService
         var mode = progress == null ? "sync" : "background";
         var jobId = Guid.NewGuid().ToString("N")[..8];
         string[] warnings = [];
-        if (request.EffectiveLoadMode == ImportLoadMode.CreateOnly && !SupportsCreateOnly(format))
+        if (request.LoadMode == ImportLoadMode.CreateValidated && !SupportsCreateOnly(format))
         {
             // Refuse before any staging table exists: only GeoJSON and CSV have complete create-only validation.
             return ImportResult.CreateFailure(request.TableName, format ?? SupportedFileFormat.GeoJson,
@@ -239,7 +237,8 @@ internal sealed partial class StreamingFileImportService : IFileImportService
                     format ?? SupportedFileFormat.GeoJson,
                     cloudErrorMessage,
                     stopwatch.Elapsed,
-                    warnings);
+                    warnings,
+                    ImportFailureCodes.ServerFault);
             }
 
             fileStream = downloadStream;
@@ -355,8 +354,10 @@ internal sealed partial class StreamingFileImportService : IFileImportService
                     return result;
                 }
 
-                shapefileScratch = await PrepareShapefileScratchAsync(fileStream, request.FileName, cancellationToken);
+                shapefileScratch = await PrepareShapefileScratchAsync(
+                    new ShapefileArchiveSource(fileStream, request.FileName) { SourceLayer = request.SourceLayer }, cancellationToken);
                 detectedSrid = await _crsDetectionService.DetectFromShapefilePrjAsync(shapefileScratch.ShpPath, cancellationToken);
+                warnings = shapefileScratch.AddEncodingWarning(warnings);
             }
             else if (format.Value == SupportedFileFormat.Kml && IsKmzFileName(request.FileName))
             {
@@ -429,10 +430,11 @@ internal sealed partial class StreamingFileImportService : IFileImportService
 
                 fileStream = prep.Stream!;
             }
-            else if (format.Value is SupportedFileFormat.FlatGeobuf or SupportedFileFormat.GeoJson or SupportedFileFormat.GeoServicesJson && !fileStream.CanSeek)
+            else if (NeedsSeekableSource(format.Value) && !fileStream.CanSeek)
             {
                 // GeoJSON and GeoServices JSON need a complete CRS inspection before validation (a declaration
-                // can sit past the CRS-detection header); FlatGeobuf requires seeking to deserialize.
+                // can sit past the CRS-detection header); FlatGeobuf requires seeking to deserialize; CSV text
+                // is checked for UTF-8 before it is read.
                 fgbTempStream = await SpillToSeekableTempAsync(fileStream, cancellationToken);
                 if (shouldDisposeStream)
                 {
@@ -467,6 +469,8 @@ internal sealed partial class StreamingFileImportService : IFileImportService
                 }
             }
 
+            detectedSrid = ReadsOnlyMappedCsvColumns(format.Value, request.CsvOptions) ? null : detectedSrid;
+
             // FlatGeobuf CRS detection reads the binary header, advancing stream position.
             // Reset so Deserialize can read from the start (magic bytes at offset 0).
             if (format.Value == SupportedFileFormat.FlatGeobuf && fileStream.CanSeek)
@@ -474,10 +478,10 @@ internal sealed partial class StreamingFileImportService : IFileImportService
                 fileStream.Position = 0;
             }
 
-            var sourceSrid = request.SourceSrid ?? detectedSrid;
+            (var sourceSrid, warnings, var sourceCrsRefusal) = await ResolveSourceCrsAsync(new(request, format.Value, fileStream) { DetectedSrid = detectedSrid, Shapefile = shapefileScratch, Warnings = warnings }, cancellationToken);
             if (!sourceSrid.HasValue)
             {
-                errorMessage = $"Source SRID is required for {format.Value} imports when CRS cannot be detected. Supply the EPSG code of the source CRS as sourceSrid.";
+                errorMessage = sourceCrsRefusal;
                 var validationErrors = SourceSridRequiredIssues(errorMessage);
                 result = ImportResult.CreateFailure(
                     request.TableName,
@@ -529,14 +533,14 @@ internal sealed partial class StreamingFileImportService : IFileImportService
                     shouldDisposeStream = true;
                     totalBytes = seekable.Length;
                 }
-                if (!await HasUniformSourceCrsAsync(
+                if (await FindMixedSourceCrsAsync(
                         fileStream,
                         new SourceCrsUniformityCheck(format.Value, sourceSrid.Value, request.CsvOptions),
-                        cancellationToken))
+                        cancellationToken) is { } mixedSourceCrs)
                 {
-                    return ImportResult.CreateFailure(request.TableName, format.Value, MixedSourceCrsMessage,
+                    return ImportResult.CreateFailure(request.TableName, format.Value, mixedSourceCrs,
                         stopwatch.Elapsed, warnings, ImportValidationErrorCodes.SourceSridHeterogeneous,
-                        [ImportValidationIssue.Create(ImportValidationErrorCodes.SourceSridHeterogeneous, MixedSourceCrsMessage)]);
+                        [ImportValidationIssue.Create(ImportValidationErrorCodes.SourceSridHeterogeneous, mixedSourceCrs)]);
                 }
             }
 
@@ -547,10 +551,8 @@ internal sealed partial class StreamingFileImportService : IFileImportService
             if (format.Value == SupportedFileFormat.GeoJson)
             {
                 var geoJsonValidation = await _geoJsonReader.ValidateAsync(fileStream, cancellationToken);
-                if (!geoJsonValidation.IsValid)
+                if (FileRefusingGeoJsonIssue(geoJsonValidation) is { } issue)
                 {
-                    var issue = geoJsonValidation.Issues.First(
-                        i => i.Severity == ImportValidationSeverity.Error);
                     errorMessage = issue.Message;
                     result = ImportResult.CreateFailure(
                         request.TableName,
@@ -566,6 +568,7 @@ internal sealed partial class StreamingFileImportService : IFileImportService
                 preflightWarnings = geoJsonValidation.Issues
                     .Where(i => i.Severity == ImportValidationSeverity.Warning)
                     .ToArray();
+                warnings = geoJsonValidation.RootShapeWarning is { } rootShapeWarning ? [.. warnings, rootShapeWarning] : warnings;
             }
 
             // Report initial progress
@@ -587,7 +590,8 @@ internal sealed partial class StreamingFileImportService : IFileImportService
             string physicalTableName;
             bool replacementBlocked;
             IReadOnlyList<ImportTypedColumn> typedColumns;
-            (importedCount, failedCount, repairedCount, warnings, rowIssues, physicalTableName, replacementBlocked, typedColumns, targetSrid) = await ImportStreamingAsync(
+            ImportTargetChange? targetChange;
+            (importedCount, failedCount, repairedCount, warnings, rowIssues, physicalTableName, replacementBlocked, typedColumns, targetSrid, targetChange) = await ImportStreamingAsync(
                 request,
                 fileStream,
                 format.Value,
@@ -613,7 +617,11 @@ internal sealed partial class StreamingFileImportService : IFileImportService
                     format.Value,
                     errorMessage,
                     stopwatch.Elapsed,
-                    warnings);
+                    warnings,
+                    validationErrors: rowIssues) with
+                {
+                    FailedFeatureCount = failedCount
+                };
                 return result;
             }
 
@@ -629,7 +637,11 @@ internal sealed partial class StreamingFileImportService : IFileImportService
                         errorMessage,
                         stopwatch.Elapsed,
                         warnings,
-                        ImportValidationErrorCodes.AllRowsFailed);
+                        ImportValidationErrorCodes.AllRowsFailed,
+                        rowIssues) with
+                    {
+                        FailedFeatureCount = failedCount
+                    };
                 }
                 else
                 {
@@ -657,6 +669,7 @@ internal sealed partial class StreamingFileImportService : IFileImportService
                 schema: ResolveTargetSchema(request.TargetSchema),
                 repairedGeometryCount: repairedCount) with
             {
+                FailedFeatureCount = failedCount,
                 SourceSrid = sourceSrid.Value,
                 StoredSrid = targetSrid,
                 Reprojected = sourceSrid.Value != targetSrid,
@@ -667,7 +680,8 @@ internal sealed partial class StreamingFileImportService : IFileImportService
                 ValidationErrors = preflightWarnings.Length == 0
                     ? rowIssues
                     : [.. preflightWarnings, .. rowIssues],
-                TypedColumns = typedColumns
+                TypedColumns = typedColumns,
+                TargetChange = targetChange
             };
             return result;
         }
@@ -747,18 +761,21 @@ internal sealed partial class StreamingFileImportService : IFileImportService
                 stopwatch.Elapsed, warnings, ImportValidationErrorCodes.TargetExists);
             return result;
         }
-        catch (InvalidDataException ex)
+        catch (Exception ex) when (ex is UnreadableSourceAfterSkippedFeaturesException || IsUnreadableSource(ex))
         {
             // Preserve the specific message (e.g. "Row X in row group Y contains
             // invalid WKB geometry data") after stripping unsafe environment details.
-            ImportLog.ImportFailedWithException(_logger, ex, jobId, request.TableName);
-            errorMessage = SanitizeInvalidDataMessage(ex);
+            var skipped = ex as UnreadableSourceAfterSkippedFeaturesException;
+            var cause = skipped?.InnerException ?? ex;
+            ImportLog.ImportFailedWithException(_logger, cause, jobId, request.TableName);
+            errorMessage = UnreadableSourceMessage(cause);
             result = ImportResult.CreateFailure(
                 request.TableName,
                 format ?? SupportedFileFormat.GeoJson,
                 errorMessage,
                 stopwatch.Elapsed,
-                warnings);
+                skipped is null ? warnings : [.. warnings, skipped.SkippedWarning],
+                validationErrors: skipped?.SkippedIssues);
             return result;
         }
         catch (Npgsql.PostgresException ex)
@@ -780,8 +797,7 @@ internal sealed partial class StreamingFileImportService : IFileImportService
                 errorMessage,
                 stopwatch.Elapsed,
                 warnings,
-                errorCode: ImportTargetDependencies.IsFailure(ex) ? ImportTargetDependencies.Code
-                    : ex.SqlState == "HN409" ? ImportTableOwnershipException.Code : null);
+                errorCode: PostgresFailureCode(ex));
             return result;
         }
         // Intentionally broad: this is the top-level import job handler — any unexpected failure
@@ -797,7 +813,8 @@ internal sealed partial class StreamingFileImportService : IFileImportService
                 format ?? SupportedFileFormat.GeoJson,
                 errorMessage,
                 stopwatch.Elapsed,
-                warnings);
+                warnings,
+                ImportFailureCodes.ServerFault);
             return result;
         }
         finally
@@ -852,11 +869,9 @@ internal sealed partial class StreamingFileImportService : IFileImportService
         "23502" => "a required value was missing",
         "23503" => "a referenced record was missing",
         "22P02" or "22P04" or "22023" => "the data could not be parsed for the target columns",
+        "2200H" => "the table's feature id sequence reached its limit of 2147483647; replace the table or import into a new one",
         _ => "an unexpected database error occurred",
     };
-
-    private static string SanitizeInvalidDataMessage(InvalidDataException exception)
-        => SanitizeImportValidationMessage(exception);
 
     private static string SanitizeImportValidationMessage(Exception exception)
     {

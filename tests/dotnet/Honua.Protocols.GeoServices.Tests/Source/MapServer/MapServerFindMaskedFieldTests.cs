@@ -55,22 +55,20 @@ public sealed class MapServerFindMaskedFieldTests
     [IntegrationTest]
     [Operation(Operations.Find)]
     [Endpoint("GET /rest/services/{serviceId}/MapServer/find")]
-    public async Task Find_SearchFieldsNamingMaskedField_ReturnsBadRequest()
+    public async Task Find_SearchFieldsNamingMaskedField_FindsNothingLikeAnUnknownField()
     {
         using var factory = MapServerDynamicJoinTests.CreateFactory(
             rightLayerAnonymous: true,
             fieldMaskSource: new FixedFieldMaskSource("category"));
         using var client = factory.CreateClient();
 
-        using var response = await client.GetAsync(
+        using var masked = await client.GetAsync(
             $"{ServicePath}/find?searchText=sample&layers=0&searchFields=category&f=json");
-        var content = await response.Content.ReadAsStringAsync();
-        await response.AssertGeoServicesErrorAsync(400);
-        using var errorDocument = JsonDocument.Parse(content);
-        var details = errorDocument.RootElement.GetProperty("error").GetProperty("details")
-            .EnumerateArray().Select(detail => detail.GetString()).ToArray();
-        details.Should().Contain("Field 'category' is not available for search.");
-        details.Should().NotContain("Invalid find request parameters.");
+        using var unknown = await client.GetAsync(
+            $"{ServicePath}/find?searchText=sample&layers=0&searchFields=no_such_field&f=json");
+        var maskedContent = await masked.Content.ReadAsStringAsync();
+        masked.StatusCode.Should().Be(HttpStatusCode.OK, maskedContent);
+        maskedContent.Should().Be(await unknown.Content.ReadAsStringAsync());
 
         using var allowed = await client.GetAsync(
             $"{ServicePath}/find?searchText=Feature&layers=0&searchFields=name&f=json");

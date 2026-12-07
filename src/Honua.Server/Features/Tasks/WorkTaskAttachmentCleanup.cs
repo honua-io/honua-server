@@ -6,26 +6,43 @@ using Honua.Core.Features.Infrastructure.Abstractions;
 
 namespace Honua.Server.Features.Tasks;
 
-internal sealed class WorkTaskAttachmentCleanup(IWorkTaskAttachmentStore attachments, ICloudFileStorage storage)
+internal readonly record struct ExpiredTaskBlob(Guid Id, string BlobKey);
+
+internal static class TaskEvidenceCleanup
 {
-    public async Task<int> RunAsync(CancellationToken cancellationToken)
+    public static async Task<int> RunAsync(
+        ICloudFileStorage storage,
+        (Func<CancellationToken, Task<ExpiredTaskBlob[]>> Schedule, Func<Guid, CancellationToken, Task> MarkCleaned) operations,
+        CancellationToken cancellationToken)
     {
-        var expired = await attachments.ScheduleCleanupAsync(cancellationToken).ConfigureAwait(false);
+        var expired = await operations.Schedule(cancellationToken).ConfigureAwait(false);
         var removed = 0;
-        foreach (var attachment in expired)
+        foreach (var item in expired)
         {
-            if (await storage.DeleteAsync(attachment.BlobKey, cancellationToken).ConfigureAwait(false))
+            if (await storage.DeleteAsync(item.BlobKey, cancellationToken).ConfigureAwait(false))
             {
-                await attachments.MarkCleanedAsync(attachment.AttachmentId, cancellationToken).ConfigureAwait(false);
+                await operations.MarkCleaned(item.Id, cancellationToken).ConfigureAwait(false);
                 removed++;
             }
-            else if (!await storage.ExistsAsync(attachment.BlobKey, cancellationToken).ConfigureAwait(false))
+            else if (!await storage.ExistsAsync(item.BlobKey, cancellationToken).ConfigureAwait(false))
             {
-                await attachments.MarkCleanedAsync(attachment.AttachmentId, cancellationToken).ConfigureAwait(false);
+                await operations.MarkCleaned(item.Id, cancellationToken).ConfigureAwait(false);
             }
         }
+
         return removed;
     }
+}
+
+internal sealed class WorkTaskAttachmentCleanup(IWorkTaskAttachmentStore attachments, ICloudFileStorage storage)
+{
+    public Task<int> RunAsync(CancellationToken cancellationToken)
+        => TaskEvidenceCleanup.RunAsync(
+            storage,
+            (async ct => [.. (await attachments.ScheduleCleanupAsync(ct).ConfigureAwait(false))
+                .Select(static item => new ExpiredTaskBlob(item.AttachmentId, item.BlobKey))],
+             attachments.MarkCleanedAsync),
+            cancellationToken);
 }
 
 internal sealed partial class WorkTaskAttachmentCleanupWorker(IServiceScopeFactory scopes, ILogger<WorkTaskAttachmentCleanupWorker> logger) : BackgroundService
@@ -43,6 +60,10 @@ internal sealed partial class WorkTaskAttachmentCleanupWorker(IServiceScopeFacto
                     return;
                 }
                 await scope.ServiceProvider.GetRequiredService<WorkTaskAttachmentCleanup>().RunAsync(stoppingToken).ConfigureAwait(false);
+                if (scope.ServiceProvider.GetService<WorkTaskRequestPhotoCleanup>() is { } requestPhotos)
+                {
+                    await requestPhotos.RunAsync(stoppingToken).ConfigureAwait(false);
+                }
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { return; }
             catch (Exception exception) { CleanupFailed(logger, exception); }

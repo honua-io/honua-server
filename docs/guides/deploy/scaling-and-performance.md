@@ -62,7 +62,7 @@ Each replica's in-memory cache drops entries at their TTL and evicts entries onc
 
 - **Durable execution**: PostgreSQL holds shared job queues, execution logs, workflow state, and coordination records. Every participating replica and compatible worker needs access to the shared system database.
 - **Output artifacts**: use retained storage accessible to the workers and clients that need the output; a worker's temporary file is insufficient.
-- **Catalog consistency**: each replica caches metadata in-process for `Cache__MetadataGraphTtlSeconds` (default 10). Read requests revalidate the active revision with `Cache__MetadataGraphRevalidationSeconds` (default 2, range 0–60). Administrative and mutation requests require the current revision.
+- **Catalog consistency**: every configuration change, including a layer or service change, advances one configuration generation in PostgreSQL in the same transaction. Each replica reads it once per `ConfigurationGeneration__PollInterval` (default `00:00:01`, range 50 ms to 60 s) and keys its cached metadata by it, so a change reaches every replica within one interval. Administrative and mutation requests read the current generation before they run. A replica that cannot read the generation for `ConfigurationGeneration__StaleAfter` (default `00:00:30`) reads it again on every request and answers 503 while the database is unreachable.
 - **Caching**: each replica caches metadata and output in memory; the CDN provides the shared edge cache.
 
 A read-replica database connection is not currently supported; all queries use `ConnectionStrings__DefaultConnection`.

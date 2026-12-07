@@ -30,7 +30,6 @@ jobs:
   build-and-push:
     name: Build & Push ${{ matrix.image_name }} (${{ matrix.arch }})
     needs: authorize-publish
-    continue-on-error: ${{ matrix.image_key == 'aot' }}
     environment: publish-images
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 150
@@ -38,25 +37,47 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - image_key: aot
+            image_name: PostGIS Native-AOT Image
+            dockerfile: docker/Dockerfile.aot
+            tag_suffix: ""
+            store_profile: postgis
+            cache_scope: honua-aot
+            sarif_output: trivy-results
+            sarif_category: trivy
+            arch: amd64
+            platform: linux/amd64
+            runner: ubuntu-24.04
+          - image_key: aot
+            image_name: PostGIS Native-AOT Image
+            dockerfile: docker/Dockerfile.aot
+            tag_suffix: ""
+            store_profile: postgis
+            cache_scope: honua-aot
+            sarif_output: trivy-results
+            sarif_category: trivy
+            arch: arm64
+            platform: linux/arm64
+            runner: ubuntu-24.04-arm
           - image_key: jit
             image_name: PostGIS JIT Image
             dockerfile: Dockerfile
-            tag_suffix: ""
+            tag_suffix: -jit
             store_profile: postgis
             cache_scope: honua-jit
-            sarif_output: trivy-results
-            sarif_category: trivy
+            sarif_output: trivy-results-jit
+            sarif_category: trivy-jit
             arch: amd64
             platform: linux/amd64
             runner: ubuntu-24.04
           - image_key: jit
             image_name: PostGIS JIT Image
             dockerfile: Dockerfile
-            tag_suffix: ""
+            tag_suffix: -jit
             store_profile: postgis
             cache_scope: honua-jit
-            sarif_output: trivy-results
-            sarif_category: trivy
+            sarif_output: trivy-results-jit
+            sarif_category: trivy-jit
             arch: arm64
             platform: linux/arm64
             runner: ubuntu-24.04-arm
@@ -79,28 +100,6 @@ jobs:
             cache_scope: honua-jit-full
             sarif_output: trivy-results-full
             sarif_category: trivy-full
-            arch: arm64
-            platform: linux/arm64
-            runner: ubuntu-24.04-arm
-          - image_key: aot
-            image_name: Optional Native-AOT Image
-            dockerfile: docker/Dockerfile.aot
-            tag_suffix: -aot
-            store_profile: postgis
-            cache_scope: honua-aot
-            sarif_output: trivy-results-aot
-            sarif_category: trivy-aot
-            arch: amd64
-            platform: linux/amd64
-            runner: ubuntu-24.04
-          - image_key: aot
-            image_name: Optional Native-AOT Image
-            dockerfile: docker/Dockerfile.aot
-            tag_suffix: -aot
-            store_profile: postgis
-            cache_scope: honua-aot
-            sarif_output: trivy-results-aot
-            sarif_category: trivy-aot
             arch: arm64
             platform: linux/arm64
             runner: ubuntu-24.04-arm
@@ -289,6 +288,7 @@ jobs:
           build-args: |
             HONUA_GIT_SHA=${{ github.sha }}
             HONUA_STORE_PROFILE=${{ matrix.store_profile }}
+            HONUA_INCLUDE_ORACLE=false
           secrets: |
             github_actor=${{ github.actor }}
             github_token=${{ github.token }}
@@ -383,7 +383,6 @@ jobs:
 
   publish-manifests:
     name: Publish ${{ matrix.image_name }} Manifest
-    continue-on-error: ${{ matrix.tag_suffix == '-aot' }}
     needs: build-and-push
     if: ${{ needs.build-and-push.result == 'success' }}
     environment: publish-images
@@ -393,14 +392,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - image_name: PostGIS JIT Image
+          - image_name: PostGIS Native-AOT Image
             tag_suffix: ""
-            compatibility_alias: -jit
+            compatibility_alias: -aot
+          - image_name: PostGIS JIT Image
+            tag_suffix: -jit
+            compatibility_alias: ""
           - image_name: Full-store JIT Image
             tag_suffix: -full
-            compatibility_alias: ""
-          - image_name: Optional Native-AOT Image
-            tag_suffix: -aot
             compatibility_alias: ""
     permissions:
       contents: read

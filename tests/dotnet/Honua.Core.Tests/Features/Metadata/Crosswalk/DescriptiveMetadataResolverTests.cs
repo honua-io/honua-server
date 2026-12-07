@@ -204,6 +204,62 @@ public sealed class DescriptiveMetadataResolverTests
 
     [UnitTest]
     [Operation(Operations.Metadata)]
+    public void ForDataset_DatasetEditedAfterPublication_MetadataDateIsTheEdit()
+    {
+        var published = new DateTimeOffset(2024, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        var edited = published.AddDays(30);
+        var graph = CrosswalkFixtures.Graph(resource: CrosswalkFixtures.FullDataset with { UpdatedAt = edited });
+        var layer = new MetadataV2Layer
+        {
+            Metadata = new MetadataV2ObjectMetadata { Id = "layer.trails", Name = "0", CreatedAt = published, UpdatedAt = published },
+        };
+
+        var record = DescriptiveMetadataResolver.ForDataset(graph, new(graph.Resources[0], graph.Services[0], layer));
+
+        record.MetadataDate.Should().Be(edited);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Metadata)]
+    public void ForDataset_GovernanceParentEditedLater_MetadataDateIsTheParentEdit()
+    {
+        var published = new DateTimeOffset(2024, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        var folderEdited = published.AddDays(10);
+        var environmentEdited = published.AddDays(20);
+        var graph = CrosswalkFixtures.Graph(
+            resource: CrosswalkFixtures.FullDataset with { UpdatedAt = published },
+            service: new MetadataV2ObjectMetadata { Id = "service.parks", Name = "parks", CreatedAt = published },
+            folder: Folder with { UpdatedAt = folderEdited });
+
+        DescriptiveMetadataResolver.ForDataset(graph, new(graph.Resources[0], graph.Services[0])).MetadataDate
+            .Should().Be(folderEdited);
+        DescriptiveMetadataResolver.ForService(graph, graph.Services[0]).MetadataDate.Should().Be(folderEdited);
+
+        var environmentEdit = graph with { Metadata = graph.Metadata with { UpdatedAt = environmentEdited } };
+        DescriptiveMetadataResolver.ForDataset(environmentEdit, new(environmentEdit.Resources[0], environmentEdit.Services[0])).MetadataDate
+            .Should().Be(environmentEdited);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Metadata)]
+    public void ForDataset_TimeFieldHidden_DoesNotDescribeItsSpan()
+    {
+        var graph = CrosswalkFixtures.Graph();
+        var resource = graph.Resources[0] with
+        {
+            SchemaFields = [new MetadataV2Field { Name = "observed_at", Type = MetadataV2FieldType.DateTime, Hidden = true }],
+            Temporal = new MetadataV2ObjectTemporal
+            {
+                StartTimeField = "observed_at",
+                Extent = new MetadataV2TimeRange { Start = CrosswalkFixtures.Updated, End = CrosswalkFixtures.Updated },
+            },
+        };
+
+        DescriptiveMetadataResolver.ForDataset(graph, new(resource, graph.Services[0])).TemporalExtent.Should().BeNull();
+    }
+
+    [UnitTest]
+    [Operation(Operations.Metadata)]
     public void ForService_NoTitle_KeepsPublicNameAndInheritsGovernance()
     {
         var graph = CrosswalkFixtures.Graph(folder: Folder);

@@ -168,4 +168,30 @@ public sealed class GeoServicesSpatialFilterBuilderTests
         filter.Distance.Should().BeApproximately(1200d, 1e-9);
         filter.DistanceUnit.Should().Be(DistanceUnit.Meters);
     }
+
+    [UnitTheory]
+    [InlineData("esriSpatialRelContains")]
+    [InlineData("esriSpatialRelWithin")]
+    [InlineData("esriSpatialRelTouches")]
+    [InlineData("esriSpatialRelEnvelopeIntersects")]
+    public void BuildSpatialFilter_DistanceWithNonIntersectsRelationship_IsRefused(string spatialRel)
+    {
+        var build = () => GeoServicesSpatialFilterBuilder.BuildSpatialFilter(
+            new QueryParameters { SpatialRel = spatialRel, Distance = 500, Units = "esriSRUnit_Foot" },
+            new GeoServicesGeometry { X = 0, Y = 0 },
+            2229);
+
+        build.Should().Throw<ArgumentException>().WithMessage($"*{spatialRel}*");
+    }
+
+    [UnitTest]
+    public void BuildSpatialFilter_ZeroDistanceWithContains_KeepsTheExactPredicate()
+    {
+        var filter = GeoServicesSpatialFilterBuilder.BuildSpatialFilter(
+            new QueryParameters { SpatialRel = "esriSpatialRelContains", Distance = 0 },
+            new GeoServicesGeometry { X = 0, Y = 0 },
+            4326);
+
+        filter.SpatialRelationship.Should().Be(SpatialRelationship.Contains);
+    }
 }

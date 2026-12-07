@@ -5,14 +5,17 @@ using System.Collections.Immutable;
 using System.Diagnostics;
 using System.Globalization;
 using Honua.Core.Configuration;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.FeatureStore.Abstractions;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Shared.Models;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Crosswalk;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Tiles;
+using Honua.Core.Features.Validation.Abstractions;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Models;
@@ -200,7 +203,7 @@ internal static class CollectionsEndpoints
         }
         // Intentionally generic: this is the top-level request handler boundary; any
         // unanticipated failure must map to a generic 500 rather than crash the request.
-        catch (Exception ex) when (ex is not OutOfMemoryException)
+        catch (Exception ex) when (ex is not OutOfMemoryException && !ExceptionMapper.IsLayerSourceRefusal(ex))
         {
             OgcTilesCollectionsEndpointLogging.LogCollectionsQueryFailed(logger, ex);
             HonuaTelemetry.RecordException(Activity.Current, ex);
@@ -308,8 +311,7 @@ internal static class CollectionsEndpoints
         CancellationToken cancellationToken)
     {
         var baseUrl = BaseUrlResolver.GetBaseUrl(context);
-        var collectionId = publication.ServiceLocalId
-            ?? publication.Path
+        var collectionId = LayerValidationHelpers.AdvertisedCollectionId(snapshot, publication, resource)
             ?? resource.Metadata.Name;
         var displayName = DescriptiveMetadataResolver.DatasetTitle(resource, publication) ?? resource.Metadata.Name;
         var escapedCollectionId = Uri.EscapeDataString(collectionId);
@@ -381,10 +383,16 @@ internal static class CollectionsEndpoints
         var storageLayerId = snapshot.ResolveStorageLayerId(publication);
         if (storageLayerId.HasValue)
         {
+            var layerReader = snapshot.Index.ServicesById.TryGetValue(publication.ServiceId, out var service)
+                ? await LayerFeatureReaders.ResolveSourceAsync(
+                    context.RequestServices,
+                    new MetadataV2ServiceLayerTriple(service, publication, resource) { StorageLayerId = storageLayerId, Snapshot = snapshot },
+                    cancellationToken).ConfigureAwait(false)
+                : null;
             temporalExtent = await OgcFeaturesUtilities.BuildTemporalExtentAsync(
                 resource,
                 storageLayerId.Value,
-                featureReader,
+                layerReader ?? featureReader,
                 cancellationToken).ConfigureAwait(false);
         }
 

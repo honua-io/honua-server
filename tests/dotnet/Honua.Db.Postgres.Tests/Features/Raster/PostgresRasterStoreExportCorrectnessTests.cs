@@ -104,6 +104,69 @@ public sealed class PostgresRasterStoreExportCorrectnessTests(PostgresFixture fi
         }
     }
 
+    [IntegrationTheory]
+    [InlineData("16BUI", "ARRAY[ARRAY[0.0, 3000.0], ARRAY[6000.0, 10000.0]]", RasterFormat.PNG)]
+    [InlineData("16BUI", "ARRAY[ARRAY[0.0, 3000.0], ARRAY[6000.0, 10000.0]]", RasterFormat.JPEG)]
+    [InlineData("16BSI", "ARRAY[ARRAY[-500.0, 0.0], ARRAY[1500.0, 3000.0]]", RasterFormat.PNG)]
+    [InlineData("16BSI", "ARRAY[ARRAY[-500.0, 0.0], ARRAY[1500.0, 3000.0]]", RasterFormat.JPEG)]
+    [InlineData("32BF", "ARRAY[ARRAY[-10.5, 100.25], ARRAY[800.0, 1500.25]]", RasterFormat.PNG)]
+    [InlineData("32BF", "ARRAY[ARRAY[-10.5, 100.25], ARRAY[800.0, 1500.25]]", RasterFormat.JPEG)]
+    public async Task ExportImageAsync_NonEightBitRasterAsDisplayImageWithoutRenderingRule_StretchesToTheDisplayRange(
+        string pixelType,
+        string valuesSql,
+        RasterFormat format)
+    {
+        var schemaName = await CreateIsolatedRasterSchemaAsync();
+        try
+        {
+            var rasterId = await InsertGridRasterAsync(
+                schemaName,
+                $"display-{pixelType}",
+                ($"'{pixelType}'::text, 0, NULL", $"{valuesSql}::double precision[][]"));
+
+            var exported = await CreateStore(schemaName).ExportImageAsync(
+                LayerId,
+                rasterId,
+                new RasterQuery { OutputFormat = format });
+
+            var band = await ReadBandDistributionAsync(schemaName, exported.Data);
+            band.PixelType.Should().Be("8BUI");
+            band.Min.Should().BeLessThan(40d, "the lowest stored value maps to the dark end of the display range");
+            band.Max.Should().BeGreaterThan(215d, "the highest stored value maps to the bright end of the display range");
+            band.SaturatedPixels.Should().Be(1, "a stretch keeps intermediate values distinct, where clamping saturates them");
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schemaName);
+        }
+    }
+
+    [IntegrationTest]
+    public async Task ExportImageAsync_NonEightBitRasterAsTiff_KeepsTheStoredValues()
+    {
+        var schemaName = await CreateIsolatedRasterSchemaAsync();
+        try
+        {
+            var rasterId = await InsertGridRasterAsync(
+                schemaName,
+                "analytic-16BUI",
+                ("'16BUI'::text, 0, NULL", "ARRAY[ARRAY[0.0, 3000.0], ARRAY[6000.0, 10000.0]]::double precision[][]"));
+
+            var exported = await CreateStore(schemaName).ExportImageAsync(
+                LayerId,
+                rasterId,
+                new RasterQuery { OutputFormat = RasterFormat.TIFF });
+
+            var band = await ReadBandDistributionAsync(schemaName, exported.Data);
+            band.PixelType.Should().Be("16BUI");
+            band.Max.Should().Be(10000d);
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schemaName);
+        }
+    }
+
     private PostgresRasterStore CreateStore(string schemaName)
         => new(
             new PostgresRasterMapRendererTests.FixtureConnectionProvider(fixture.DataSource),
@@ -125,8 +188,22 @@ public sealed class PostgresRasterStoreExportCorrectnessTests(PostgresFixture fi
                 acquisition_date TIMESTAMPTZ,
                 created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
             );
+            CREATE TABLE IF NOT EXISTS raster_statistics (
+                id BIGSERIAL PRIMARY KEY,
+                raster_data_id BIGINT NOT NULL,
+                band_number INTEGER NOT NULL,
+                min_value DOUBLE PRECISION,
+                max_value DOUBLE PRECISION,
+                mean_value DOUBLE PRECISION,
+                std_dev DOUBLE PRECISION,
+                valid_pixel_count BIGINT,
+                nodata_pixel_count BIGINT,
+                computed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                CONSTRAINT raster_statistics_unique_band UNIQUE (raster_data_id, band_number)
+            );
             """;
         await command.ExecuteNonQueryAsync();
+        await fixture.InstallRasterBlocksAsync(schemaName);
         return schemaName;
     }
 
@@ -217,6 +294,24 @@ public sealed class PostgresRasterStoreExportCorrectnessTests(PostgresFixture fi
         await using var reader = await inspect.ExecuteReaderAsync();
         (await reader.ReadAsync()).Should().BeTrue();
         return (reader.GetBoolean(0), reader.IsDBNull(1), reader.GetDouble(1), reader.GetDouble(2));
+    }
+
+    private async Task<(string PixelType, double Min, double Max, long SaturatedPixels)> ReadBandDistributionAsync(
+        string schemaName,
+        byte[] data)
+    {
+        await using var connection = await fixture.GetConnectionAsync(schemaName);
+        await using var inspect = connection.CreateCommand();
+        inspect.CommandText = """
+            WITH r AS (SELECT ST_FromGDALRaster(@data) AS rast)
+            SELECT ST_BandPixelType(rast, 1), (ST_SummaryStats(rast, 1, FALSE)).min, (ST_SummaryStats(rast, 1, FALSE)).max,
+                   (SELECT count(*) FROM unnest(ST_DumpValues(rast, 1)) AS v WHERE v >= 240)
+            FROM r
+            """;
+        inspect.Parameters.AddWithValue("data", data);
+        await using var reader = await inspect.ExecuteReaderAsync();
+        (await reader.ReadAsync()).Should().BeTrue();
+        return (reader.GetString(0), reader.GetDouble(1), reader.GetDouble(2), reader.GetInt64(3));
     }
 
     private static byte[] CreateEnvelopeWkb((double MinX, double MinY, double MaxX, double MaxY) box)

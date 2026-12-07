@@ -43,7 +43,7 @@ public sealed class OperationHumanApprovalReplayTests
     public async Task VerifyAsync_ApprovedExecution_RequiresItsExactDurableHumanEvidence(string change, bool expected, int originValue)
     {
         var origin = (AdminAuthSessionOrigin)originValue;
-        using var host = new OperationHumanApprovalTestHost(options: new() { AllowSelfApproval = true });
+        using var host = new OperationHumanApprovalTestHost();
         var human = await host.CreateHumanAsync(origin: origin);
         var proposal = OperationHumanApprovalTestHost.Proposal(CanonicalSecurityActor.Resolve(human.Principal)!.ActorId);
         proposal = proposal with

@@ -147,6 +147,7 @@
   - [Approve agent-proposed changes](guides/secure/approve-agent-changes.md)
   - [Access control](guides/secure/access-control.md)
   - [TLS & mTLS](guides/secure/tls-and-mtls.md)
+  - [Post-quantum cryptography](guides/secure/post-quantum-cryptography.md)
   - [Production checklist](guides/secure/production-checklist.md)
   - [Container vulnerabilities and security updates](guides/secure/container-vulnerabilities.md)
   - [Compliance](guides/secure/compliance.md)
@@ -242,8 +243,9 @@
   - [Editing parity conformance](reference/compatibility/editing-parity-conformance.md)
   - [SCIM / SAML IdP conformance](reference/compatibility/idp-conformance-matrix.md)
   - [ImageServer admin mapping](reference/compatibility/imageserver-admin-mapping.md)
+- Operations & Runtime Reference
+  - [2026.1 capacity evidence producer](CAPACITY-ENVELOPE-2026.1.md)
+  - [Nightly image guide compatibility](ops/nightly-images.md)
+  - [Managed GP feature streams](reference/gp-managed-feature-streams.md)
 ## Security
 - [Security policy](../SECURITY.md)
-## Internal
-- [Internal engineering docs](internal/README.md)
-- [Demo runbooks (moved to honua-demo)](internal/demo/README.md)

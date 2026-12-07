@@ -20,6 +20,7 @@ using Honua.Core.Features.Shared.Models;
 using Honua.Core.Queries.Filters;
 using Honua.Db.Postgres.Features.Infrastructure;
 using Honua.Db.Postgres.Features.Infrastructure.Caching;
+using Honua.Db.Postgres.Features.Security;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.ObjectPool;
@@ -37,6 +38,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
     private readonly PostgresBoundConnectionProvider? _boundConnectionProvider;
     private readonly ObjectPool<Dictionary<string, object?>> _dictionaryPool;
     private readonly MetadataV2Object _resource;
+    private readonly ImmutableArray<string>? _jsonFields;
     private readonly FeatureStorageMapping _mapping;
     private readonly DataConnection? _connection;
     private readonly IConnectionEncryptionService? _connectionEncryptionService;
@@ -55,11 +57,16 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
     private readonly string _primaryIdFieldName;
     private readonly string _encodedPrimaryIdName;
     private readonly bool _injectObjectId;
+    private readonly string? _documentStorePrimaryIdName;
     private readonly string? _geometryColumn;
     private readonly int _storageSrid;
+    // A layer is served in the SRID it advertises, which may differ from its table's SRID.
+    private readonly int _advertisedSrid;
     private readonly string? _layerDiscriminatorColumn;
     private readonly int? _layerDiscriminatorValue;
     private string? _resolvedBoundConnectionString;
+
+    internal bool ForceCustomPlanForPointViewports { get; init; }
 
     public PostgresStorageMappedFeatureReader(
         IAdoNetDatabaseConnectionProvider connectionProvider,
@@ -85,6 +92,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         _connectionProvider = connectionProvider ?? throw new ArgumentNullException(nameof(connectionProvider));
         _dictionaryPool = dictionaryPool ?? throw new ArgumentNullException(nameof(dictionaryPool));
         _resource = resource ?? throw new ArgumentNullException(nameof(resource));
+        _jsonFields = FeatureQuery.JsonFieldsOf(_resource.SchemaFields);
         _mapping = mapping ?? throw new ArgumentNullException(nameof(mapping));
         _managedFeatureSchema = string.IsNullOrWhiteSpace(managedFeatureSchema) ? null : managedFeatureSchema.Trim();
         _preferSerialBoundedSpatialReads = preferSerialBoundedSpatialReads;
@@ -106,10 +114,12 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         _qualifiedTableName = QuoteQualifiedTableName(_mapping);
         _primaryKeyColumn = ValidateAndQuoteIdentifier(_mapping.PrimaryKeyColumn);
         (_primaryIdFieldName, _injectObjectId, _encodedPrimaryIdName) = ResolvePrimaryIdNames();
+        _documentStorePrimaryIdName = ResolveDocumentStorePrimaryIdField()?.Name;
         _geometryColumn = string.IsNullOrWhiteSpace(_mapping.GeometryColumn)
             ? null
             : ValidateAndQuoteIdentifier(_mapping.GeometryColumn!);
         _storageSrid = _mapping.StorageSrid ?? _resource.ReadSrid() ?? SpatialReference.WGS84.Wkid;
+        _advertisedSrid = _resource.ReadSrid() ?? _storageSrid;
         // When the binding declares a layer-discriminator column (rows for many layers
         // share one physical table, e.g. the shared 'features' table keyed by 'layer_id'),
         // capture the column and the bound layer's id so every read is constrained to this
@@ -123,9 +133,11 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
 
     private (string PrimaryId, bool InjectObjectId, string EncodedPrimaryId) ResolvePrimaryIdNames()
     {
-        // Storage keys follow the binding; a semantic public ID remains a source attribute.
-        var primaryIdFieldName = _resource.SchemaFields.FirstOrDefault(field =>
-            field.Name.Equals(_mapping.PrimaryKeyColumn, StringComparison.OrdinalIgnoreCase))?.Name
+        // On a source table a semantic public ID remains a source attribute. In the managed store
+        // the public ID is the physical key under its published name.
+        var primaryIdFieldName = ResolveDocumentStorePrimaryIdField()?.Name
+            ?? _resource.SchemaFields.FirstOrDefault(field =>
+                field.Name.Equals(_mapping.PrimaryKeyColumn, StringComparison.OrdinalIgnoreCase))?.Name
             ?? _mapping.PrimaryKeyColumn;
         var objectIdField = _resource.SchemaFields.FirstOrDefault(field =>
             field.Name.Equals(FieldNames.ObjectId, StringComparison.OrdinalIgnoreCase));
@@ -134,6 +146,9 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         var encodedPrimaryIdName = injectObjectId ? FieldNames.ObjectId : primaryIdFieldName;
         return (primaryIdFieldName, injectObjectId, encodedPrimaryIdName);
     }
+
+    private MetadataV2Field? ResolveDocumentStorePrimaryIdField()
+        => _mapping.StoresAttributesAsDocument ? _resource.FindDeclaredIntegerPrimaryIdField() : null;
 
     public async Task<Feature?> GetAsync(int layerId, long featureId, CancellationToken cancellationToken = default)
     {
@@ -291,7 +306,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
 
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
-            yield return reader.GetInt64(0);
+            yield return ReadKey(reader);
         }
     }
 
@@ -372,7 +387,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             return null;
         }
 
-        var srid = effectiveQuery.OutputSrid ?? _storageSrid;
+        var srid = effectiveQuery.OutputSrid ?? _advertisedSrid;
         return FeatureExtent.Create(
             reader.GetDouble(0),
             reader.GetDouble(1),
@@ -498,20 +513,28 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         query = await ApplyReadSecurityAsync(query, cancellationToken).ConfigureAwait(false);
+        await using var budget = await OpenBudgetedConnectionAsync(query, cancellationToken).ConfigureAwait(false);
         await using var session = await OpenFeatureReadSessionAsync(
             query,
-            new FeatureReadOpenOptions(FeatureReadPagingMode.Exact, FeatureReadPlanMode.Default),
+            new FeatureReadOpenOptions(FeatureReadPagingMode.Exact, FeatureReadPlanMode.Default, budget?.Lease),
             cancellationToken).ConfigureAwait(false);
         var reader = session.Reader!;
         var rowContext = new MappedFeatureRowContext
         {
             NativeAttributes = session.NativeAttributes,
-            AttributesReader = new FeatureAttributeReadContext(),
-            DistanceOrdinal = ResolveDistanceOrdinal(reader, session.NativeAttributes)
+            AttributesReader = new FeatureAttributeReadContext(_jsonFields),
+            DistanceOrdinal = ResolveDistanceOrdinal(reader, session.NativeAttributes),
+            IsDistinctRow = session.ReadsDistinctRows
         };
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
             yield return ReadFeature(reader, rowContext);
+        }
+
+        await session.DisposeQueryAsync().ConfigureAwait(false);
+        if (budget is not null)
+        {
+            await budget.CommitAsync(cancellationToken).ConfigureAwait(false);
         }
     }
 
@@ -572,8 +595,9 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             var rowContext = new MappedFeatureRowContext
             {
                 NativeAttributes = session.NativeAttributes,
-                AttributesReader = new FeatureAttributeReadContext(),
-                DistanceOrdinal = ResolveDistanceOrdinal(reader, session.NativeAttributes)
+                AttributesReader = new FeatureAttributeReadContext(_jsonFields),
+                DistanceOrdinal = ResolveDistanceOrdinal(reader, session.NativeAttributes),
+                IsDistinctRow = session.ReadsDistinctRows
             };
             while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
             {
@@ -660,12 +684,18 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             return "NULL";
         }
 
-        var geometryExpression = $"{_geometryColumn}::geometry";
-        var storageSrid = _storageSrid;
-        if (query.OutputSrid.HasValue && query.OutputSrid.Value != storageSrid)
+        var column = $"{_geometryColumn}::geometry";
+        var outputSrid = query.OutputSrid ?? _advertisedSrid;
+        var projectsGeographicStorage = GeographicSridClassifier.IsGeographicSrid(_storageSrid)
+            && !GeographicSridClassifier.IsGeographicSrid(outputSrid)
+            && !SpatialReferenceExtensions.IsWebMercatorSrid(outputSrid);
+        var geometryExpression = projectsGeographicStorage
+            ? FiniteGeometrySql.NullIfNonFiniteOrOutsideGeographicRange(column)
+            : FiniteGeometrySql.NullIfNonFinite(column);
+        if (outputSrid != _storageSrid)
         {
             geometryExpression = DatumTransformSql.BuildTransformExpression(
-                geometryExpression, query.OutputSrid.Value, query.OutputDatumTransformation, storageSrid);
+                geometryExpression, outputSrid, query.OutputDatumTransformation, _storageSrid);
         }
 
         return geometryExpression;
@@ -766,7 +796,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
     // timestamptz already serialises as RFC 3339 text inside jsonb, so it keeps the column.
     private static string ColumnValueExpression(MetadataV2Field field)
     {
-        var column = ValidateAndQuoteIdentifier(field.Name);
+        var column = QuoteSourceColumn(field);
         return field.Type == MetadataV2FieldType.Decimal ? $"{column}::text" : column;
     }
 
@@ -788,10 +818,8 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         var maskedFields = query.EnforcedMaskedFields is { IsDefaultOrEmpty: false } fields
             ? fields.ToHashSet(StringComparer.OrdinalIgnoreCase)
             : [];
-        // A field name only has to be a safe SQL identifier when the resource maps
-        // each field to its own column — that is the branch in
-        // BuildAttributesExpressionChunk which emits ValidateAndQuoteIdentifier.
-        // When the resource declares an attributes JSONB column the name is used
+        // A field mapped to its own column only needs a column name QuoteSourceColumn can
+        // emit. When the resource declares an attributes JSONB column the name is used
         // solely as a JSON key and an escaped string literal, so requiring
         // identifier safety there silently dropped legitimate field names from
         // every protocol's projection. STAC extension properties are the concrete
@@ -801,11 +829,11 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         // ungated, though: it keeps the jsonb-key allow-list (which admits the prefixed
         // shapes but no quote, whitespace or control character), so nothing that could
         // break out of the escaped string literal reaches the emitted SQL either way.
-        var requiresIdentifierSafeNames = string.IsNullOrWhiteSpace(_mapping.AttributesColumn);
+        var readsPhysicalColumns = string.IsNullOrWhiteSpace(_mapping.AttributesColumn);
         var declaredFields = _resource.SchemaFields
              .Where(field => field.Type is not (MetadataV2FieldType.Geometry or MetadataV2FieldType.Geography)
-                 && (requiresIdentifierSafeNames
-                     ? IsSafeIdentifier(field.Name)
+                 && (readsPhysicalColumns
+                     ? SqlIdentifier.IsQuotableIdentifier(SourceColumnOf(field))
                      : FeatureQueryBuilder.IsValidJsonAttributeKey(field.Name))
                 && !maskedFields.Contains(field.Name))
             .ToArray();
@@ -909,7 +937,8 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
                 $"Permanent filter enforcement is unavailable for source-backed resource '{_resource.Metadata.Id}'.");
         }
 
-        return await _readSecurity.ApplyAsync(_resource, query, cancellationToken).ConfigureAwait(false);
+        return RememberDriftHiddenFields(
+            await _readSecurity.ApplyAsync(_resource, query, cancellationToken).ConfigureAwait(false));
     }
 
     // OGC API Features `datetime` (and any temporal query) lands here as a
@@ -993,7 +1022,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         {
             foreach (var groupByField in query.GroupByFields.Value)
             {
-                var groupByExpression = ResolveColumnExpression(groupByField, sql);
+                var groupByExpression = ResolveGroupKeyExpression(groupByField, sql);
                 selectParts.Add($"{groupByExpression} AS {ValidateAndQuoteIdentifier(groupByField)}");
                 groupByExpressions.Add(groupByExpression);
             }
@@ -1014,6 +1043,34 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         AppendPagination(sql, query);
 
         return await ReadStatisticsRowsAsync(sql, cancellationToken).ConfigureAwait(false);
+    }
+
+    // A JSONB accessor yields text: group and return numeric keys by their declared type so
+    // 2 sorts before 10, 1 and 1.0 share a group, and the value matches the advertised field type.
+    // A stored value that is not a number groups with NULL.
+    private string ResolveGroupKeyExpression(string fieldName, SqlBuilder sql)
+    {
+        var column = ResolveColumnExpression(fieldName, sql);
+        if (!IsJsonNumericField(fieldName))
+        {
+            return column;
+        }
+
+        // Decimal keys stay text: the statistics reader would turn a numeric key into a double and merge distinct values.
+        return TryResolveFieldType(fieldName) switch
+        {
+            MetadataV2FieldType.Integer or MetadataV2FieldType.BigInteger => $"({BuildLenientNumericExpression(column)})::bigint",
+            MetadataV2FieldType.Double or MetadataV2FieldType.Float => $"({BuildLenientNumericExpression(column)})::double precision",
+            _ => column,
+        };
+    }
+
+    // Stored JSONB values of a numeric field can be "1.0", "" or text that is not a number at
+    // all. Read the numeric ones as numbers and the rest as NULL rather than failing the query.
+    private static string BuildLenientNumericExpression(string valueExpression)
+    {
+        var text = $"btrim(({valueExpression})::text)";
+        return $"(CASE WHEN {text} ~ '^[-+]?([0-9]+[.]?[0-9]*|[.][0-9]+)([eE][-+]?[0-9]+)?$' THEN {text}::numeric END)";
     }
 
     private void AddOutStatistics(List<string> selectParts, ImmutableArray<StatisticDefinition> statistics, SqlBuilder sql)
@@ -1065,13 +1122,15 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         string fieldExpression,
         MetadataV2FieldType fieldType)
     {
-        var numericExpression = BuildNullableNumericExpression(fieldExpression);
+        var numericExpression = FeatureQueryBuilder.IsFractionalFieldType(fieldType)
+            ? FeatureQueryBuilder.BuildFiniteNumericExpression($"NULLIF(({fieldExpression})::text, '')")
+            : BuildNullableNumericExpression(fieldExpression);
         var orderedExpression = IsNumericFieldType(fieldType)
             ? numericExpression
             : IsTemporalFieldType(fieldType)
                 ? FeatureQueryBuilder.BuildEpochAwareTemporalExpression(fieldExpression, fieldType)
                 : fieldExpression;
-        return statisticType switch
+        var aggregate = statisticType switch
         {
             StatisticType.Count => IsNumericFieldType(fieldType)
                 ? $"COUNT({numericExpression})"
@@ -1084,6 +1143,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             StatisticType.Var => $"VAR_SAMP({numericExpression})",
             _ => throw new ArgumentOutOfRangeException(nameof(statisticType), statisticType, "Unsupported statistic type")
         };
+        return FeatureQueryBuilder.AsStatisticsResult(aggregate, statisticType, fieldType);
     }
 
     private static string BuildNullableNumericExpression(string fieldExpression)
@@ -1204,19 +1264,43 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
                 return sql.AddParameter(sqlFilter.Parameters[index]);
             });
 
-        converted = RewriteAttributeTextAccessExpressions(
-            converted,
-            fieldName => ResolveColumnExpression(fieldName, sql),
+        return ResolveFieldReferences(converted, sql);
+    }
+
+    // Accessors and quoted identifiers both name fields. A column the accessor pass emits waits
+    // behind a placeholder, so the identifier pass never reads it again as a field name.
+    private string ResolveFieldReferences(string filterSql, SqlBuilder sql)
+    {
+        if (filterSql.AsSpan().IndexOfAny('\u0001', '\u0002') >= 0)
+        {
+            throw new ArgumentException(UnsupportedWhereClauseMessage);
+        }
+
+        var resolvedColumns = new List<string>();
+        var withPlaceholders = RewriteAttributeTextAccessExpressions(
+            filterSql,
+            fieldName =>
+            {
+                resolvedColumns.Add(ResolveColumnExpression(fieldName, sql));
+                return string.Create(CultureInfo.InvariantCulture, $"\u0001{resolvedColumns.Count - 1}\u0002");
+            },
             TryResolveFieldType,
             usePhysicalNumericColumns: string.IsNullOrWhiteSpace(_mapping.AttributesColumn));
+        var resolved = QuotedIdentifierRegex().Replace(
+            withPlaceholders, match => ResolveQuotedIdentifier(withPlaceholders, match, sql));
+        return ResolvedColumnPlaceholderRegex().Replace(
+            resolved, match => resolvedColumns[int.Parse(match.Groups["index"].Value, CultureInfo.InvariantCulture)]);
+    }
 
-        return QuotedIdentifierRegex().Replace(
-            converted,
-            match =>
-            {
-                var identifier = match.Groups["identifier"].Value.Replace("\"\"", "\"", StringComparison.Ordinal);
-                return ResolveWhereColumnExpression(identifier, sql);
-            });
+    // A JSON operator after the document column reads the document itself, not a field named like it.
+    private string ResolveQuotedIdentifier(string filterSql, Match match, SqlBuilder sql)
+    {
+        var identifier = match.Groups["identifier"].Value.Replace("\"\"", "\"", StringComparison.Ordinal);
+        var following = filterSql.AsSpan(match.Index + match.Length).TrimStart();
+        return identifier.Equals(_mapping.AttributesColumn, StringComparison.OrdinalIgnoreCase)
+            && (following.StartsWith("->", StringComparison.Ordinal) || following.StartsWith("#>", StringComparison.Ordinal))
+            ? ValidateAndQuoteIdentifier(identifier)
+            : ResolveWhereColumnExpression(identifier, sql);
     }
 
     internal static string RewriteAttributeTextAccessExpressions(
@@ -1345,7 +1429,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             var minY = sql.AddParameter(filter.EnvelopeMinY.Value);
             var maxX = sql.AddParameter(filter.EnvelopeMaxX.Value);
             var maxY = sql.AddParameter(filter.EnvelopeMaxY.Value);
-            var srid = filter.Srid ?? _storageSrid;
+            var srid = filter.Srid ?? _advertisedSrid;
             var envelope = $"ST_MakeEnvelope({minX}, {minY}, {maxX}, {maxY}, {srid})";
             if (filter.EnvelopeMaxX.Value <= filter.EnvelopeMinX.Value ||
                 filter.EnvelopeMaxY.Value <= filter.EnvelopeMinY.Value)
@@ -1360,7 +1444,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         }
 
         var geometryParameter = sql.AddParameter(filter.Geometry);
-        var sourceSrid = filter.Srid ?? _storageSrid;
+        var sourceSrid = filter.Srid ?? _advertisedSrid;
         var rawGeometry = $"ST_GeomFromEWKB({geometryParameter})";
         var geometry = $"ST_SetSRID({rawGeometry}, COALESCE(NULLIF(ST_SRID({rawGeometry}), 0), {sourceSrid}))";
         return TransformFilterGeometryIfNeeded(geometry, sourceSrid, query.SpatialFilterDatumTransformation);
@@ -1451,7 +1535,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         yield return (_primaryKeyColumn, string.Empty);
     }
 
-    private static void AppendDistinctOrderBy(SqlBuilder sql, FeatureQuery query)
+    private void AppendDistinctOrderBy(SqlBuilder sql, FeatureQuery query)
     {
         if (!query.OrderBy.HasValue || query.OrderBy.Value.IsDefaultOrEmpty)
         {
@@ -1463,7 +1547,10 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         foreach (var clause in query.OrderBy.Value)
         {
             var key = sql.AddParameter(clause.Field);
-            var expression = $"NULLIF(attributes::jsonb ->> {key}::text, '')";
+            var valueText = $"(attributes::jsonb ->> {key}::text)";
+            var expression = TryResolveFieldType(clause.Field) is { } fieldType && IsNumericFieldType(fieldType)
+                ? BuildLenientNumericExpression(valueText)
+                : $"NULLIF({valueText}, '')";
             clauses.Add($"{expression} {(clause.Ascending ? "ASC" : "DESC")}{FeatureQueryBuilder.GetNullOrderingSuffix(clause.NullOrdering)}");
         }
 
@@ -1583,13 +1670,16 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         // `"attributes"` token. That is the storage column itself, not a schema
         // field, so resolve it back to the quoted identifier verbatim.
         if (!string.IsNullOrWhiteSpace(_mapping.AttributesColumn) &&
-            fieldName.Equals(_mapping.AttributesColumn, StringComparison.OrdinalIgnoreCase))
+            fieldName.Equals(_mapping.AttributesColumn, StringComparison.OrdinalIgnoreCase) &&
+            !fieldName.Equals(_primaryIdFieldName, StringComparison.OrdinalIgnoreCase))
         {
             return ValidateAndQuoteIdentifier(_mapping.AttributesColumn!);
         }
 
+        // A mapped source column resolves to its own field. A document store keys values by field name only.
         var field = _resource.SchemaFields.FirstOrDefault(candidate =>
-            candidate.Name.Equals(fieldName, StringComparison.OrdinalIgnoreCase));
+            candidate.Name.Equals(fieldName, StringComparison.OrdinalIgnoreCase)
+            || (!_mapping.StoresAttributesAsDocument && string.Equals(candidate.SourceColumn, fieldName, StringComparison.Ordinal)));
         if (field == null)
         {
             if (IsObjectIdField(fieldName))
@@ -1626,7 +1716,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             return $"({jsonbAccessor} ->> {sql.AddParameter(field.Name)}::text)";
         }
 
-        return ValidateAndQuoteIdentifier(field.Name);
+        return QuoteSourceColumn(field);
     }
 
     private string ResolveSortColumnExpression(string fieldName, SqlBuilder sql)
@@ -1697,11 +1787,14 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         public NativeAttributeDecoder? NativeAttributes { get; init; }
         public required FeatureAttributeReadContext AttributesReader { get; init; }
         public int? DistanceOrdinal { get; init; }
+
+        // A distinct row aggregates many features: it has no key of its own, only the values it projects.
+        public bool IsDistinctRow { get; init; }
     }
 
     private Feature ReadFeature(NpgsqlDataReader reader, MappedFeatureRowContext context)
     {
-        var id = reader.GetInt64(0);
+        var id = ReadKey(reader);
         var geometry = reader.IsDBNull(1) ? null : reader.GetFieldValue<byte[]>(1);
         var attributesDictionary = _dictionaryPool.Get();
 
@@ -1716,6 +1809,11 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             if (_injectObjectId)
             {
                 attributesDictionary[FieldNames.ObjectId] = id;
+            }
+
+            if (_documentStorePrimaryIdName is not null && !context.IsDistinctRow)
+            {
+                attributesDictionary[_documentStorePrimaryIdName] = id;
             }
 
             var resolvedDistanceOrdinal = context.DistanceOrdinal ?? ResolveDistanceOrdinal(reader, context.NativeAttributes);
@@ -1779,7 +1877,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         if (_connection.EncryptedConnectionString.Length > 0 && _connectionEncryptionService != null)
         {
             var decrypted = await _connectionEncryptionService
-                .DecryptConnectionStringAsync(_connection.EncryptedConnectionString, _connection.EncryptionKeyVersion)
+                .DecryptConnectionStringAsync(_connection.ConnectionId, _connection.EncryptedConnectionString, _connection.EncryptionKeyVersion)
                 .ConfigureAwait(false);
             if (!string.IsNullOrWhiteSpace(decrypted))
             {
@@ -1797,8 +1895,9 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         {
             try
             {
-                var resolved = await _secretReferenceResolver
-                    .ResolveAsync(_connection.SecretRef, cancellationToken).ConfigureAwait(false);
+                var resolved = StoredSslModeApplier.Apply(
+                    _connection,
+                    await _secretReferenceResolver.ResolveAsync(_connection.SecretRef, cancellationToken).ConfigureAwait(false));
                 if (!string.IsNullOrWhiteSpace(resolved))
                 {
                     // The referenced value can change after registration, so it gets the same
@@ -1941,15 +2040,37 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         };
     }
 
-    private Task<OwnedNpgsqlDataReader> ExecuteReaderWithPlanHealAsync(
+    private async Task<OwnedNpgsqlDataReader> ExecuteReaderWithPlanHealAsync(
         CachedPlanReadRequest request,
         CancellationToken cancellationToken)
-        => PostgresCachedPlanHealer.ExecuteReaderAsync(request, _planHealContext, cancellationToken);
+    {
+        try
+        {
+            return await PostgresCachedPlanHealer.ExecuteReaderAsync(request, _planHealContext, cancellationToken).ConfigureAwait(false);
+        }
+        catch (PostgresException exception) when (IsPossibleSchemaDrift(exception))
+        {
+            await ThrowIfSchemaDriftAsync(exception, new SchemaDriftProbe(request.Connection, request.Transaction), cancellationToken)
+                .ConfigureAwait(false);
+            throw;
+        }
+    }
 
-    private Task<object?> ExecuteScalarWithPlanHealAsync(
+    private async Task<object?> ExecuteScalarWithPlanHealAsync(
         CachedPlanReadRequest request,
         CancellationToken cancellationToken)
-        => PostgresCachedPlanHealer.ExecuteScalarAsync(request, _planHealContext, cancellationToken);
+    {
+        try
+        {
+            return await PostgresCachedPlanHealer.ExecuteScalarAsync(request, _planHealContext, cancellationToken).ConfigureAwait(false);
+        }
+        catch (PostgresException exception) when (IsPossibleSchemaDrift(exception))
+        {
+            await ThrowIfSchemaDriftAsync(exception, new SchemaDriftProbe(request.Connection, request.Transaction), cancellationToken)
+                .ConfigureAwait(false);
+            throw;
+        }
+    }
 
     private static NpgsqlCommand CreateReadCommand(NpgsqlConnection connection, SqlBuilder sql)
     {
@@ -2021,6 +2142,24 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
 
         return SqlIdentifier.QuoteIdentifier(sanitized);
     }
+
+    private static string SourceColumnOf(MetadataV2Field field) => field.SourceColumn ?? field.Name;
+
+    private static string QuoteSourceColumn(MetadataV2Field field)
+    {
+        var column = SourceColumnOf(field);
+        if (!SqlIdentifier.IsQuotableIdentifier(column))
+        {
+            throw new InvalidOperationException($"Invalid PostGIS column '{column}'.");
+        }
+
+        return SqlIdentifier.QuoteIdentifier(column);
+    }
+
+    private string QuoteFieldColumn(string fieldName)
+        => QuoteSourceColumn(_resource.SchemaFields.FirstOrDefault(candidate =>
+                candidate.Name.Equals(fieldName, StringComparison.OrdinalIgnoreCase))
+            ?? new MetadataV2Field { Name = fieldName });
 
     // Column names may use any script (a table column `名前` is as legitimate as `name`);
     // the predicate still rejects quotes, whitespace and control characters and enforces
@@ -2187,6 +2326,11 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         @"""(?<identifier>(?:[^""]|"""")+)""",
         RegexOptions.CultureInvariant)]
     private static partial Regex QuotedIdentifierRegex();
+
+    [GeneratedRegex(
+        @"\u0001(?<index>\d+)\u0002",
+        RegexOptions.CultureInvariant)]
+    private static partial Regex ResolvedColumnPlaceholderRegex();
 
     private sealed class SqlBuilder
     {

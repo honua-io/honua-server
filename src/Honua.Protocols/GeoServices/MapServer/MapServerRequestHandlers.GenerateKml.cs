@@ -11,9 +11,11 @@ using Honua.Core.Configuration;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
+using Honua.Core.Features.Shared.Services;
 using Honua.Core.Features.Validation.Abstractions;
 using Honua.Core.Queries.Filters;
 using Honua.Infrastructure.Authentication;
@@ -41,8 +43,11 @@ internal static partial class MapServerEndpoints
         int PublicLayerId,
         int StorageLayerId,
         string Name,
-        MetadataV2Object Resource,
-        string? DefinitionExpression);
+        MetadataV2ServiceLayerTriple Source,
+        string? DefinitionExpression)
+    {
+        public MetadataV2Object Resource => Source.Resource;
+    }
 
     private static async Task<IResult> HandleGenerateKml(HttpContext context)
     {
@@ -165,9 +170,7 @@ internal static partial class MapServerEndpoints
             activity?.SetTag(HonuaTelemetry.Tags.Operation, "generateKml");
             activity?.SetTag("honua.mapserver.output_format", outputFormat);
 
-            var featureReader = context.RequestServices.GetRequiredService<IFeatureReader>();
             var filterExpressionService = context.RequestServices.GetRequiredService<IFilterExpressionService>();
-            var kmlFeatureStore = featureReader as IKmlFeatureStore;
             var wkbReader = new WKBReader();
 
             var (resolvedLayers, renderLayerError) = ResolveGenerateKmlLayers(
@@ -199,7 +202,7 @@ internal static partial class MapServerEndpoints
             var totalPlacemarkCount = 0;
 
             using var stream = new MemoryStream();
-            using (var writer = XmlWriter.Create(stream, settings))
+            using (var writer = OutputXmlWriter.Open(stream, settings))
             {
                 writer.WriteStartDocument();
                 writer.WriteStartElement("kml", "http://www.opengis.net/kml/2.2");
@@ -245,7 +248,7 @@ internal static partial class MapServerEndpoints
                     {
                         SpatialReferenceSrid = resource.ReadSrid() ?? SpatialReference.WGS84.Wkid,
                         OutputSrid = 4326,
-                        Limit = maxFeaturesPerLayer,
+                        Limit = maxFeaturesPerLayer + 1,
                         SqlFilter = sqlFilter
                     };
 
@@ -253,12 +256,18 @@ internal static partial class MapServerEndpoints
                     var displayField = ResolveDisplayField(resource, objectIdField);
                     var hiddenFields = resource.HiddenSchemaFieldNames();
 
+                    var featureReader = await LayerFeatureReaders.ResolveAsync(context.RequestServices, renderLayer.Source, cancellationToken);
+
                     writer.WriteStartElement("Folder");
                     writer.WriteElementString("name", renderLayer.Name);
 
-                    if (kmlFeatureStore is not null)
+                    if (featureReader is IKmlFeatureStore kmlFeatureStore)
                     {
                         var queryResult = await kmlFeatureStore.QueryKmlAsync(renderLayer.StorageLayerId, featureQuery, cancellationToken);
+                        if (queryResult.Items.Length > maxFeaturesPerLayer)
+                        {
+                            return CreateLayerTooLargeError(context, renderLayer.Name, maxFeaturesPerLayer);
+                        }
                         totalFeatureCount += queryResult.Items.Length;
 
                         foreach (var feature in queryResult.Items)
@@ -273,6 +282,10 @@ internal static partial class MapServerEndpoints
                     else
                     {
                         var queryResult = await featureReader.QueryAsync(renderLayer.StorageLayerId, featureQuery, cancellationToken);
+                        if (queryResult.Items.Length > maxFeaturesPerLayer)
+                        {
+                            return CreateLayerTooLargeError(context, renderLayer.Name, maxFeaturesPerLayer);
+                        }
                         totalFeatureCount += queryResult.Items.Length;
 
                         foreach (var feature in queryResult.Items)
@@ -368,7 +381,7 @@ internal static partial class MapServerEndpoints
                 string.IsNullOrWhiteSpace(layerName)
                     ? publicLayerId.ToString(CultureInfo.InvariantCulture)
                     : layerName,
-                resource,
+                ToLayerSource(service, snapshot, (publication, resource, storageLayerId)),
                 null));
         }
 
@@ -520,6 +533,11 @@ internal static partial class MapServerEndpoints
 
         return (renderLayers.ToArray(), null);
     }
+
+    // generateKml reads one row past the per-layer cap, so a layer over it is refused rather than truncated.
+    private static IResult CreateLayerTooLargeError(HttpContext context, string layerName, int maxFeaturesPerLayer)
+        => StandardErrorHelpers.CreateBadRequest(context, string.Create(CultureInfo.InvariantCulture,
+            $"Layer '{layerName}' has more than {maxFeaturesPerLayer} features, the generateKml limit per layer. Narrow it with layerDefs or time."));
 
     private static bool HasGenerateKmlGeometry(MetadataV2Object resource)
     {

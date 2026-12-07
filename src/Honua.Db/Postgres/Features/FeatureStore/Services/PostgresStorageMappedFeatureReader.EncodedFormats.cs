@@ -36,8 +36,9 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFlatGeobufFe
             Resource = _resource,
             Query = query,
             ProjectedFields = ResolveAttributeFields(query),
-            OutputSrid = query.OutputSrid ?? _storageSrid,
-            ResolvedPrimaryIdName = _primaryIdFieldName
+            OutputSrid = query.OutputSrid ?? _advertisedSrid,
+            ResolvedPrimaryIdName = _primaryIdFieldName,
+            Logger = _logger
         }, cancellationToken);
     }
 
@@ -52,7 +53,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFlatGeobufFe
             return null;
         }
 
-        var sql = BuildEncodedBinarySelect("ST_AsGeobuf", includeIndex: false, query);
+        var sql = BuildGeobufSelect(query);
         return await ExecuteEncodedBinaryQueryAsync(sql, cancellationToken).ConfigureAwait(false);
     }
 
@@ -73,13 +74,12 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFlatGeobufFe
         return reader.GetFieldValue<byte[]>(0);
     }
 
-    private SqlBuilder BuildEncodedBinarySelect(string encoderFunction, bool includeIndex, FeatureQuery query)
+    private SqlBuilder BuildGeobufSelect(FeatureQuery query)
     {
         var sql = new SqlBuilder();
-        var geometryExpression = BuildGeometryExpression(query);
-        var indexArgument = includeIndex ? ", true" : string.Empty;
+        var geometryExpression = GeobufGeometrySql.KeepRowsWithoutGeometry(BuildGeometryExpression(query), _resource);
 
-        sql.Append(CultureInfo.InvariantCulture, $"SELECT {encoderFunction}(q{indexArgument}, '{FeatureQueryEncoding.GeometryColumn}') FROM (SELECT ");
+        sql.Append(CultureInfo.InvariantCulture, $"SELECT {GeobufGeometrySql.Encoder}(q, '{FeatureQueryEncoding.GeometryColumn}') FROM (SELECT ");
         sql.Append(CultureInfo.InvariantCulture, $"{_primaryKeyColumn}::bigint AS {ValidateAndQuoteIdentifier(_encodedPrimaryIdName)}");
         sql.Append(CultureInfo.InvariantCulture, $", {geometryExpression} AS {ValidateAndQuoteIdentifier(FeatureQueryEncoding.GeometryColumn)}");
         AppendEncodedBinaryAttributeColumns(sql, query);

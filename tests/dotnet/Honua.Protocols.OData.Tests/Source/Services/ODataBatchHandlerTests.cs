@@ -40,7 +40,7 @@ namespace Honua.Server.Tests.Features.Protocols.OData.Services;
 
 public sealed class ODataBatchHandlerTests
 {
-    [Fact]
+    [UnitTest]
     public async Task ProcessBatchAsync_WithAtomicCreate_ReadsPersistedFeatureForResponse()
     {
         var featureReader = Substitute.For<IFeatureReader>();
@@ -100,7 +100,7 @@ public sealed class ODataBatchHandlerTests
         await featureReader.Received(1).GetAsync(1, 101, Arg.Any<CancellationToken>());
     }
 
-    [Fact]
+    [UnitTest]
     public async Task ProcessBatchAsync_WithAtomicUpdate_ReadsPersistedFeatureForResponse()
     {
         var featureReader = Substitute.For<IFeatureReader>();
@@ -158,6 +158,54 @@ public sealed class ODataBatchHandlerTests
 
         await featureReader.Received(2).GetAsync(1, existingFeature.Id, Arg.Any<CancellationToken>());
     }
+
+    [UnitTest]
+    public async Task ProcessBatchAsync_SuccessivePatchesOfOneFeature_WritesBothInOneChangeset()
+    {
+        var featureReader = Substitute.For<IFeatureReader>();
+        var featureWriter = Substitute.For<IFeatureWriter>();
+        var existingFeature = CreateFeature(25, "Before");
+        featureReader.GetAsync(1, existingFeature.Id, Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult<Feature?>(existingFeature));
+        featureWriter.ApplyEditsAsync(default, default!, default)
+            .ReturnsForAnyArgs(FeatureEditResult.Success(
+                createdCount: 0,
+                updatedCount: 2,
+                deletedCount: 0,
+                updateResults: ImmutableArray.Create(
+                    EditOperationResult.Success(existingFeature.Id),
+                    EditOperationResult.Success(existingFeature.Id))));
+
+        var sut = CreateSut(featureReader, featureWriter);
+        var response = await sut.ProcessBatchAsync(
+            CreateContext(featureReader, featureWriter, "admin"),
+            new ODataBatchRequest
+            {
+                Requests =
+                [
+                    NamePatch("first", existingFeature.Id, "Middle"),
+                    NamePatch("second", existingFeature.Id, "After")
+                ]
+            },
+            "https://example.test",
+            CancellationToken.None);
+
+        response.Responses.Select(static item => item.Status).Should().Equal(200, 200);
+        await featureWriter.ReceivedWithAnyArgs(1).ApplyEditsAsync(default, default!, default);
+    }
+
+    private static ODataBatchRequestItem NamePatch(string id, long objectId, string name)
+        => new()
+        {
+            Id = id,
+            Method = "PATCH",
+            Url = $"Features({1},{objectId})",
+            AtomicityGroup = "g1",
+            Body = new Dictionary<string, object?>
+            {
+                ["Attributes"] = new Dictionary<string, object?> { ["name"] = name }
+            }
+        };
 
     private const string NonOwnerDenial =
         "Feature is owned by another principal and cannot be modified under the owner-based edit policy.";

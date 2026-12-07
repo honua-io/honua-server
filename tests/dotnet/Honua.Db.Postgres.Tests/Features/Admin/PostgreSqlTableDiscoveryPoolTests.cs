@@ -39,8 +39,10 @@ public sealed class PostgreSqlTableDiscoveryPoolTests(PostgresFixture fixture, I
         var services = new ServiceCollection().AddLogging().AddSingleton(_source);
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
-            ["ConnectionStrings:DefaultConnection"] = _configured
+            ["ConnectionStrings:DefaultConnection"] = _configured,
+            ["Security:ConnectionEncryption:MasterKey"] = "discovery-pool-test-master-key-0123456789"
         }).Build();
+        services.AddSingleton<IConfiguration>(configuration);
         services.AddPostgreSqlServices(configuration, new PostgresCoreSchemaMigrationManifest(
             "test", "snapshot", "packages", "raster", "sensors", "overviews", "footprints", "adoption", "lineage"));
         _services = services.BuildServiceProvider();

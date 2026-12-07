@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using FluentAssertions;
+using Honua.ControlPlane;
 using Honua.Core.Features.Console.Abstractions;
 using Honua.Core.Features.Console.Domain;
 using Honua.Core.Features.EmbedGovernance;
@@ -31,6 +32,8 @@ public sealed class ConsoleStateStoreRegistrationTests
         provider.GetRequiredService<IConsoleShareStore>().Should().BeOfType<PostgresConsoleShareStore>();
         provider.GetRequiredService<IConsoleOpenDataStore>().Should().BeOfType<PostgresConsoleOpenDataStore>();
         provider.GetRequiredService<IEmbedKeyStore>().Should().BeOfType<PostgresEmbedKeyStore>();
+        provider.GetServices<IExpiredRowSweep>().OfType<PostgresEmbedAnalyticsStore>().Should().ContainSingle()
+            .Which.Should().BeSameAs(provider.GetRequiredService<IEmbedAnalyticsStore>());
         provider.GetRequiredService<ConsolePersistenceNotice>().Should().BeEquivalentTo(ConsolePersistenceNotice.Postgres);
     }
 
@@ -43,6 +46,7 @@ public sealed class ConsoleStateStoreRegistrationTests
         provider.GetRequiredService<IConsoleShareStore>().Should().BeOfType<InMemoryConsoleShareStore>();
         provider.GetRequiredService<IConsoleOpenDataStore>().Should().BeOfType<InMemoryConsoleOpenDataStore>();
         provider.GetRequiredService<IEmbedKeyStore>().Should().BeOfType<InMemoryEmbedKeyStore>();
+        provider.GetRequiredService<IEmbedAnalyticsStore>().Should().BeOfType<InMemoryEmbedAnalyticsStore>();
         provider.GetRequiredService<ConsolePersistenceNotice>().Durable.Should().BeFalse();
     }
 
@@ -76,6 +80,7 @@ public sealed class ConsoleStateStoreRegistrationTests
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddSingleton<IDataProtectionProvider>(new EphemeralDataProtectionProvider());
+        services.AddSingleton<IExecutionJobSecretProtector>(static provider => new DataProtectionExecutionJobSecrets(provider));
         if (dataSource is not null)
         {
             services.AddSingleton(dataSource);

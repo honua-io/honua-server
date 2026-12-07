@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Immutable;
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using Honua.Analyzers;
@@ -133,6 +134,59 @@ public sealed class ReviewBaselineSuppressorTests
             Encoding.UTF8.GetBytes("Existing finding\n" + oldScope + "\nthrow null!;")));
         var baseline = "CA2000\tsrc/C.cs\t" + hash + "\t1\n";
         Assert.Single(await AnalyzeAsync(new Scenario("CA2000", source, "src/C.cs") { Baseline = baseline }));
+    }
+
+    [Fact]
+    public void CheckedInBaseline_HasValidRowsForExistingFilesOnly()
+    {
+        var repoRoot = ArchitectureTestHelpers.ResolveRepositoryRoot();
+        var baselinePath = ArchitectureTestHelpers.CombinePath(
+            repoRoot, "scripts", "ci", "analyzer-baseline", "AnalyzerBaseline.tsv");
+        var supportedIds = new ReviewBaselineSuppressor().SupportedSuppressions
+            .Select(rule => rule.SuppressedDiagnosticId)
+            .ToHashSet(StringComparer.Ordinal);
+        var seenKeys = new HashSet<string>(StringComparer.Ordinal);
+        var lines = File.ReadAllLines(baselinePath);
+        Assert.NotEmpty(lines);
+
+        foreach (var line in lines.Skip(1))
+        {
+            var fields = line.Split('\t');
+            Assert.Equal(4, fields.Length);
+            Assert.Contains(fields[0], supportedIds);
+            Assert.True(
+                int.TryParse(fields[3], NumberStyles.None, CultureInfo.InvariantCulture, out var count) && count > 0,
+                $"Invalid count in row: {line}");
+            Assert.True(seenKeys.Add($"{fields[0]}\t{fields[1]}\t{fields[2]}"), $"Duplicate baseline key: {line}");
+            var fullPath = ArchitectureTestHelpers.CombinePath(
+                repoRoot, fields[1].Replace('/', Path.DirectorySeparatorChar));
+            Assert.True(File.Exists(fullPath), $"Stale analyzer baseline row references missing file '{fields[1]}'.");
+        }
+    }
+
+    [Fact]
+    public void CheckedInPolicy_EnforcesAllAssignedReviewPreventionRules()
+    {
+        string[] expectedRules = ["CA2000", "IDE0063", "RS0030", "S1244", "S2486", "S108", "CA1508", "CA1851"];
+        var suppressorRules = new ReviewBaselineSuppressor().SupportedSuppressions
+            .Select(rule => rule.SuppressedDiagnosticId)
+            .ToHashSet(StringComparer.Ordinal);
+        var repoRoot = ArchitectureTestHelpers.ResolveRepositoryRoot();
+        var globalConfig = File.ReadAllText(ArchitectureTestHelpers.CombinePath(
+            repoRoot, "scripts", "ci", "analyzer-baseline", "sonar.globalconfig"));
+        var bannedSymbols = File.ReadAllText(ArchitectureTestHelpers.CombinePath(
+            repoRoot, "scripts", "ci", "analyzer-baseline", "BannedSymbols.txt"));
+
+        foreach (var rule in expectedRules)
+        {
+            Assert.Contains(rule, suppressorRules);
+            Assert.True(
+                globalConfig.Contains($"dotnet_diagnostic.{rule}.severity = warning", StringComparison.Ordinal) ||
+                globalConfig.Contains($"dotnet_diagnostic.{rule}.severity = error", StringComparison.Ordinal),
+                $"Rule {rule} must be enabled at warning or error severity in sonar.globalconfig.");
+        }
+
+        Assert.Contains("M:System.IO.Path.Combine(", bannedSymbols, StringComparison.Ordinal);
     }
 
     private static string Baseline(string id)

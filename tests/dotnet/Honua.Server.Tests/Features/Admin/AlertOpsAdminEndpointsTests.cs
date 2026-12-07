@@ -12,6 +12,7 @@ using Honua.Core.Features.Alerts.Domain;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
+using Honua.Server.Tests.Features.Alerts;
 using Npgsql;
 
 namespace Honua.Server.Tests.Features.Admin;
@@ -21,7 +22,7 @@ namespace Honua.Server.Tests.Features.Admin;
 [Operation(Operations.Configuration)]
 public sealed class AlertOpsAdminEndpointsTests : IAsyncLifetime
 {
-    private readonly WebAppFixture _fixture = new();
+    private readonly WebAppFixture _fixture = new WebAppFixture().UsePrivateDatabase();
     private HttpClient _client = null!;
 
     public async Task InitializeAsync()
@@ -37,7 +38,7 @@ public sealed class AlertOpsAdminEndpointsTests : IAsyncLifetime
     public async Task RedriveDeadLetters_WithSeededDeadLetterBacklog_DrainsBacklogToPending()
     {
         var eventId = await SeedDispatchAsync(AlertChannelType.Webhook);
-        await SetDispatchStateAsync(eventId, status: 4, attempts: 5);
+        await _fixture.GetService<NpgsqlDataSource>().DeadLetterAsync(eventId, attempts: 5);
 
         var response = await _client.PostAsync("/api/v1/admin/alerts/dispatch/redrive", content: null);
 
@@ -57,7 +58,7 @@ public sealed class AlertOpsAdminEndpointsTests : IAsyncLifetime
     public async Task RedriveDeadLetters_IsIdempotent_SecondCallRedrivesNothingNew()
     {
         var eventId = await SeedDispatchAsync(AlertChannelType.Webhook);
-        await SetDispatchStateAsync(eventId, status: 4, attempts: 5);
+        await _fixture.GetService<NpgsqlDataSource>().DeadLetterAsync(eventId, attempts: 5);
 
         var first = await _client.PostAsync("/api/v1/admin/alerts/dispatch/redrive", content: null);
         first.StatusCode.Should().Be(HttpStatusCode.OK);
@@ -332,27 +333,6 @@ public sealed class AlertOpsAdminEndpointsTests : IAsyncLifetime
         short? LifecycleStatus,
         string? Actor,
         long AuditCount);
-
-    private async Task SetDispatchStateAsync(long eventId, short status, int attempts)
-    {
-        var dataSource = _fixture.GetService<NpgsqlDataSource>();
-        await using var connection = await dataSource.OpenConnectionAsync();
-        await using var command = new NpgsqlCommand("""
-            UPDATE honua.alert_dispatch
-            SET status = 1, claim_token = @claim_token, updated_at = now()
-            WHERE event_id = @event_id;
-
-            UPDATE honua.alert_dispatch
-            SET status = @status, attempts = @attempts, last_error = 'seeded failure',
-                claim_token = NULL, updated_at = now()
-            WHERE event_id = @event_id;
-            """, connection);
-        command.Parameters.AddWithValue("status", status);
-        command.Parameters.AddWithValue("attempts", attempts);
-        command.Parameters.AddWithValue("event_id", eventId);
-        command.Parameters.AddWithValue("claim_token", Guid.NewGuid());
-        (await command.ExecuteNonQueryAsync()).Should().BeGreaterThan(0);
-    }
 
     private async Task<(short Status, int Attempts, string? LastError)> ReadDispatchStateAsync(long eventId)
     {

@@ -4,10 +4,12 @@
 using System.Globalization;
 using System.Text.Json;
 using Honua.Core.Features.Infrastructure.Abstractions;
+using Honua.Core.Features.FeatureExport;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Infrastructure.Internal;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Shared.Services;
 using Honua.Core.Queries.Filters;
 using Honua.Core.Features.Shared.Models;
 using Microsoft.Data.Sqlite;
@@ -22,7 +24,7 @@ internal static class GeoPackageExportWriter
     private const int BatchSize = 1000;
     private const string TableName = "features";
 
-    public static async Task<int> WriteAsync(
+    public static async Task<GeoPackageWriteResult> WriteAsync(
         string gpkgPath,
         IAsyncEnumerable<Feature> features,
         ExportField[] fields,
@@ -68,7 +70,7 @@ internal static class GeoPackageExportWriter
             .ConfigureAwait(false);
         await RegisterGeometryColumnAsync(connection, geometryType, srid, geometryColumn, insertSummary.Dimensions, cancellationToken).ConfigureAwait(false);
 
-        return insertSummary.TotalInserted;
+        return new GeoPackageWriteResult(insertSummary.TotalInserted, insertSummary.OutOfRange);
     }
 
     private static async Task CreateMetadataTablesAsync(SqliteConnection connection, CancellationToken ct)
@@ -227,6 +229,7 @@ internal static class GeoPackageExportWriter
         var anyGeometryWithoutZ = false;
         var anyGeometryWithoutM = false;
         var wkbReader = new WkbReader();
+        var outOfRange = new OutOfRangeTemporalValues();
 
         // Build parameterized INSERT statement
         var fieldNames = new List<string> { SqlIdentifier.QuoteIdentifier(geometryColumn) };
@@ -279,7 +282,7 @@ internal static class GeoPackageExportWriter
                 for (var i = 0; i < fields.Length; i++)
                 {
                     feature.Attributes.TryGetValue(fields[i].Name, out var value);
-                    fieldParams[i].Value = NormalizeSqliteValue(value, fields[i].Type);
+                    fieldParams[i].Value = NormalizeSqliteValue(value, fields[i], outOfRange);
                 }
 
                 await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
@@ -315,7 +318,8 @@ internal static class GeoPackageExportWriter
             totalInserted,
             new GeometryDimensionMetadata(
                 DetermineDimensionRequirement(anyGeometry, anyGeometryHasZ, anyGeometryWithoutZ),
-                DetermineDimensionRequirement(anyGeometry, anyGeometryHasM, anyGeometryWithoutM)));
+                DetermineDimensionRequirement(anyGeometry, anyGeometryHasM, anyGeometryWithoutM)),
+            outOfRange);
     }
 
     private static SqliteType MapSqliteParamType(ExportFieldType fieldType) => fieldType switch
@@ -375,8 +379,9 @@ internal static class GeoPackageExportWriter
         _ => "TEXT"
     };
 
-    private static object NormalizeSqliteValue(object? value, ExportFieldType fieldType)
+    private static object NormalizeSqliteValue(object? value, ExportField field, OutOfRangeTemporalValues outOfRange)
     {
+        var fieldType = field.Type;
         if (value is JsonElement element)
             value = NormalizeJsonValue(element, fieldType);
 
@@ -388,11 +393,19 @@ internal static class GeoPackageExportWriter
             ExportFieldType.Boolean when value is bool b => b ? 1 : 0,
             // An exact decimal arrives as canonical text; REAL columns store the double.
             ExportFieldType.Double when value is string text && ExactAttributeValues.ToFiniteDouble(text) is { } number => number,
-            ExportFieldType.DateTime => FormatDateTime(value),
-            ExportFieldType.Date => FormatDate(value),
+            // A date outside the range a GeoPackage date can carry (infinity, year 10000, BC) keeps the database's text.
+            ExportFieldType.DateTime => FormatDateTime(value) ?? OutOfRangeText(value, field, outOfRange),
+            ExportFieldType.Date => FormatDate(value) ?? OutOfRangeText(value, field, outOfRange),
             ExportFieldType.Time when value is TimeSpan ts => ts.ToString(@"hh\:mm\:ss", CultureInfo.InvariantCulture),
+            _ when value is string text => OutputText.ForText(text),
             _ => value
         };
+    }
+
+    private static string OutOfRangeText(object value, ExportField field, OutOfRangeTemporalValues outOfRange)
+    {
+        outOfRange.Record(field.Name);
+        return OutputText.ForText(Convert.ToString(value, CultureInfo.InvariantCulture)!);
     }
 
     private static object? NormalizeJsonValue(JsonElement element, ExportFieldType fieldType) => element.ValueKind switch
@@ -408,9 +421,9 @@ internal static class GeoPackageExportWriter
     private static object? DecodeBinary(JsonElement element) =>
         element.TryGetBytesFromBase64(out var bytes) ? bytes : element.GetString();
 
-    private static string FormatDate(object value)
+    private static string? FormatDate(object value)
     {
-        var date = value switch
+        DateOnly? date = value switch
         {
             DateOnly day => day,
             DateTime timestamp => DateOnly.FromDateTime(timestamp),
@@ -418,14 +431,14 @@ internal static class GeoPackageExportWriter
             _ when IsEpochValue(value) => DateOnly.FromDateTime(EpochToUtc(value)),
             string text when DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture,
                 DateTimeStyles.AssumeUniversal, out var timestamp) => DateOnly.FromDateTime(timestamp.DateTime),
-            _ => throw new InvalidDataException("GeoPackage DATE values must contain a valid date.")
+            _ => null
         };
-        return date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        return date?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
     }
 
-    private static string FormatDateTime(object value)
+    private static string? FormatDateTime(object value)
     {
-        var utc = value switch
+        DateTime? utc = value switch
         {
             DateTimeOffset dto => dto.UtcDateTime,
             _ when IsEpochValue(value) => EpochToUtc(value),
@@ -434,11 +447,11 @@ internal static class GeoPackageExportWriter
                 : dt.ToUniversalTime(),
             string text when DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture,
                 DateTimeStyles.AssumeUniversal, out var parsed) => parsed.UtcDateTime,
-            _ => throw new InvalidDataException("GeoPackage DATETIME values must contain a valid timestamp.")
+            _ => null
         };
 
         // DateTime's UTC round-trip format emits Z and retains fractional precision.
-        return utc.ToString("O", CultureInfo.InvariantCulture);
+        return utc?.ToString("O", CultureInfo.InvariantCulture);
     }
 
     private static bool IsEpochValue(object value) => value is
@@ -499,7 +512,10 @@ internal static class GeoPackageExportWriter
         return anyWithoutDimension ? (byte)2 : (byte)1;
     }
 
-    private readonly record struct FeatureInsertSummary(int TotalInserted, GeometryDimensionMetadata Dimensions);
+    private readonly record struct FeatureInsertSummary(
+        int TotalInserted, GeometryDimensionMetadata Dimensions, OutOfRangeTemporalValues OutOfRange);
 
     private readonly record struct GeometryDimensionMetadata(byte Z, byte M);
 }
+
+internal sealed record GeoPackageWriteResult(int WrittenCount, OutOfRangeTemporalValues OutOfRange);

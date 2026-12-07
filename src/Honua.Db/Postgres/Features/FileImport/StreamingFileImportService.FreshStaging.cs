@@ -5,6 +5,7 @@ using System.Runtime.CompilerServices;
 using Honua.Core.Features.FileImport.Domain;
 using Honua.Core.Features.FileImport.Services;
 using Honua.Core.Features.Import.Domain;
+using Honua.Core.Queries.Filters;
 using Honua.Db.Postgres.Features.Infrastructure;
 using Microsoft.Extensions.Logging;
 using NetTopologySuite.Features;
@@ -43,7 +44,7 @@ internal sealed partial class StreamingFileImportService
     // Replace and staged append keep the shared sibling cleanup, which also reclaims its sequence and indexes.
     private static Task DropLoadStagingAsync(NpgsqlConnection connection,
         (ImportLoadMode Mode, string Schema, string Table, string Staging) tables, CancellationToken cancellationToken)
-        => tables.Mode == ImportLoadMode.CreateOnly
+        => tables.Mode == ImportLoadMode.CreateValidated
             ? DiscardStagingAsync(connection, (tables.Schema, tables.Staging), cancellationToken)
             : DropStagingTableAsync(connection, tables.Schema, tables.Table, cancellationToken);
 
@@ -65,6 +66,36 @@ internal sealed partial class StreamingFileImportService
         await using var drop = new NpgsqlCommand(sql, connection, transaction);
         await drop.ExecuteNonQueryAsync(cancellationToken);
         // Callers clean up with CancellationToken.None; never abandon a half-finished discard.
+        await transaction.CommitAsync(CancellationToken.None);
+    }
+
+    private sealed record CreatedTarget(string Schema, string Table, ImportedDatasetSpatialMetadata.Identity Identity);
+
+    // An append or upsert that created its target and then failed leaves nothing behind: the table and its
+    // spatial facts are dropped together, but only while the name still holds the relation this import created.
+    private async Task DiscardCreatedTargetAsync(
+        NpgsqlConnection connection, CreatedTarget target, CancellationToken cancellationToken)
+    {
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        if (!await ImportTableOwnership.AssertOwnedAsync(connection, target.Schema, target.Table, cancellationToken))
+        {
+            return;
+        }
+
+        var qualifiedTable = $"{SqlIdentifier.QuoteIdentifier(target.Schema)}.{SqlIdentifier.QuoteIdentifier(target.Table)}";
+        await using (var relation = new NpgsqlCommand("SELECT to_regclass(@relation)::oid", connection, transaction))
+        {
+            relation.Parameters.AddWithValue("relation", qualifiedTable);
+            if (await relation.ExecuteScalarAsync(cancellationToken) is not uint oid || oid != target.Identity.RelationOid)
+            {
+                return;
+            }
+        }
+
+        await using var drop = new NpgsqlCommand($"DROP TABLE {qualifiedTable}", connection, transaction);
+        await drop.ExecuteNonQueryAsync(cancellationToken);
+        await ImportedDatasetSpatialMetadata.DeleteAsync(
+            transaction, (_schemaConfiguration.MetadataSchema, target.Schema, target.Table), cancellationToken);
         await transaction.CommitAsync(CancellationToken.None);
     }
 
@@ -92,10 +123,10 @@ internal sealed partial class StreamingFileImportService
     private async IAsyncEnumerable<IFeature> ReadGeoJsonFeatures(
         Stream source, ImportLoadMode loadMode, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        var reader = loadMode == ImportLoadMode.CreateOnly
+        var reader = loadMode == ImportLoadMode.CreateValidated
             ? new StreamingGeoJsonReader(_limits with { MaxFeaturesPerFile = 0 })
             : _geoJsonReader;
-        int? expectedCount = loadMode == ImportLoadMode.CreateOnly
+        int? expectedCount = loadMode == ImportLoadMode.CreateValidated
             ? await ValidateCreateOnlyGeoJsonAsync(reader, source, cancellationToken)
             : null;
         var count = 0;
@@ -124,6 +155,11 @@ internal sealed partial class StreamingFileImportService
         }
         return validation.FeatureCount;
     }
+
+    // A feature the import cannot store fails only its own row when rows may fail; the reader reports it then.
+    private ImportValidationIssue? FileRefusingGeoJsonIssue(GeoJsonValidationResult validation)
+        => validation.Issues.FirstOrDefault(issue => issue.Severity == ImportValidationSeverity.Error
+            && (issue.FeatureIndex is null || !_limits.ContinueOnError));
 
     private const string CreateOnlyFormatMessage = "Create-only imports accept GeoJSON or CSV with complete input validation.";
 

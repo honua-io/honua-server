@@ -41,7 +41,7 @@ internal sealed partial class PortalTokenIssuer(
 
         // A derived credential may never outlive the credential it was derived from, so the
         // requested lifetime (already clamped to the configured maximum by the caller) is
-        // clamped again to the source's own expiry (SEC-9).
+        // clamped again to the source's own expiry.
         var expiresAt = source.ExpiresAt is { } sourceExpiresAt && sourceExpiresAt < request.ExpiresAt
             ? sourceExpiresAt
             : request.ExpiresAt;
@@ -56,6 +56,7 @@ internal sealed partial class PortalTokenIssuer(
             RolesRequireClaimsMappingEntitlement = request.RolesRequireClaimsMappingEntitlement,
             RolesDependOnlyOnRoleClaimSelection = request.RolesDependOnlyOnRoleClaimSelection,
             RolesWithoutClaimsMapping = request.RolesWithoutClaimsMapping?.ToArray(),
+            Permissions = request.Permissions.Count == 0 ? null : request.Permissions.ToArray(),
             TenantRequiresClaimsMappingEntitlement = request.TenantRequiresClaimsMappingEntitlement,
             ClientType = request.ClientType,
             BindingValue = NormalizeBindingValue(request.ClientType, request.BindingValue),
@@ -141,6 +142,7 @@ internal sealed partial class PortalTokenIssuer(
             RolesRequireClaimsMappingEntitlement = presented.RolesRequireClaimsMappingEntitlement,
             RolesDependOnlyOnRoleClaimSelection = presented.RolesDependOnlyOnRoleClaimSelection,
             RolesWithoutClaimsMapping = presented.RolesWithoutClaimsMapping,
+            Permissions = presented.Permissions,
             TenantRequiresClaimsMappingEntitlement = presented.TenantRequiresClaimsMappingEntitlement,
             ClientType = clientType,
             BindingValue = NormalizeBindingValue(clientType, bindingValue),
@@ -400,8 +402,8 @@ internal sealed partial class PortalTokenIssuer(
         List<Claim> claims =
         [
             new(ClaimTypes.Name, record.PrincipalId),
-            new(ClaimTypes.NameIdentifier, record.PrincipalId),
-            new("auth_type", AuthTypeClaimValue),
+            new(ClaimTypes.NameIdentifier, Subject(record)),
+            .. AuthenticationTypeClaims(record, roles),
             new(BindingClaimType, record.ClientType.ToString()),
             .. FederatedIdentityClaims(record.Source),
         ];
@@ -433,6 +435,31 @@ internal sealed partial class PortalTokenIssuer(
 
         return new ClaimsPrincipal(identity);
     }
+
+    private static IEnumerable<Claim> AuthenticationTypeClaims(PortalTokenRecord record, string[] roles)
+        => LayerWriteKeyGrants(record, roles) is { } grants
+            ? LayerWriteKeyClaims(record, grants)
+            : [new Claim("auth_type", AuthTypeClaimValue)];
+
+    // A managed-key token owns what the key owns when presented directly, which is keyed by the key's id.
+    private static string Subject(PortalTokenRecord record)
+        => record.Source is { Kind: PortalCredentialSourceKind.ManagedApiKey, Reference: { Length: > 0 } keyId }
+            ? keyId
+            : record.PrincipalId;
+
+    // Only a token minted from a managed layer-scoped write key carries grants, and only beside that key's role.
+    private static string[]? LayerWriteKeyGrants(PortalTokenRecord record, string[] roles)
+        => record.Permissions is { Length: > 0 } grants
+            && record.Source is { Kind: PortalCredentialSourceKind.ManagedApiKey }
+            && roles.Contains(LayerScopedWriteKey.Role, StringComparer.Ordinal)
+                ? grants
+                : null;
+
+    // The same authentication type, scope marker and grants the API-key handler gives the key, so every
+    // layer-scoped write check treats the token exactly like the key presented directly.
+    private static IEnumerable<Claim> LayerWriteKeyClaims(PortalTokenRecord record, string[] grants)
+        => [.. LayerScopedWriteKey.AuthorityMarkerClaims(),
+            .. LayerScopedWriteKey.KeyClaims(record.Source!.Reference, record.PrincipalId, grants)];
 
     // A token exchanged from a federated sign-in keeps its provider, so owner checks qualify it like the original bearer.
     private static IEnumerable<Claim> FederatedIdentityClaims(PortalTokenSourceRecord? source)
@@ -515,6 +542,9 @@ internal sealed class PortalTokenRecord
     public string[]? RolesWithoutClaimsMapping { get; init; }
 
     public bool? TenantRequiresClaimsMappingEntitlement { get; init; }
+
+    // Resource grants of the layer-scoped write key the token was minted from; null for every other token.
+    public string[]? Permissions { get; init; }
 
     public required PortalTokenClientType ClientType { get; init; }
 

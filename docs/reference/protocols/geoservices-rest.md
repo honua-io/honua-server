@@ -64,18 +64,18 @@ a fresh import; this correction does not rewrite those tables in place.
 | Edits | `applyEdits` (service and layer), `/{layerId}/addFeatures`, `updateFeatures`, `deleteFeatures` | POST only. |
 | Attachments | `/{layerId}/queryAttachments`, `/{layerId}/{featureId}/attachments`, `addAttachment`, `updateAttachment`, `deleteAttachments`, `attachments/{attachmentId}` | |
 | Related records | `/{layerId}/queryRelatedRecords` (GET, POST), `/relationships` | |
-| Offline sync | `createReplica`, `extractChanges`, `synchronizeReplica`, `unRegisterReplica`, `replicas`, `replicas/{replicaId}` | Preview/opt-in in 2026.1, with service-local `Sync` capability required. Security/isolation and lifecycle truth are in scope; broader parity is deferred to release/2026.2. |
+| Offline sync | `createReplica`, `extractChanges`, `synchronizeReplica`, `unRegisterReplica`, `replicas`, `replicas/{replicaId}` | Preview/opt-in in 2026.1, with service-local `Sync` capability required. Security/isolation and lifecycle truth are in scope; broader parity is deferred to release/2027.1. |
 | Branch versioning (Pro; Preview in 2026.1) | `/rest/services/{serviceId}/VersionManagementServer` — `versions`, `create`, per-version operations and jobs | Experimental and off by default; routes return 404 until `versioning.branch` is enabled. |
 | Bulk and SQL | `append` (service and layer), `/{layerId}/calculate`, `validateSQL`, `queryDomains`, `getEstimates` | |
 | Temporal and binning | `/{layerId}/queryTopFeatures`, `queryDateBins`, `temporalExtent`, `queryBins` | |
-| Spatial analytics (Pro tier) | `/{layerId}/queryH3` (GET, POST), `queryClusters`, `spatialJoin`, `queryBufferAggregate`, `queryDensity` (POST) | Return 402 when the entitlement is inactive (POST operations validate required parameters with 400 first); `queryH3` returns 501 when the configured feature provider does not support H3, when the PostGIS database lacks the h3-pg extensions, or for a source-backed PostGIS layer; `limits.analysis.h3Available` in the capability manifest reports database support. |
+| Spatial analytics (Pro tier) | `/{layerId}/queryH3` (GET, POST), `queryClusters`, `spatialJoin`, `queryBufferAggregate`, `queryDensity` (POST) | Return 402 when the entitlement is inactive (POST operations validate required parameters with 400 first); `queryH3` returns 501 when the configured feature provider does not support H3, when the PostGIS database lacks the h3-pg extensions, or for a source-backed PostGIS layer; `queryClusters`, `spatialJoin`, `queryBufferAggregate` and `queryDensity` also return 501 for a source-backed PostGIS layer (target or join layer); `limits.analysis.h3Available` in the capability manifest reports database support. |
 | Renderer | `/{layerId}/generateRenderer` (GET, POST) | |
 
 Registered read-only or no-op stubs (return HTTP `200` empty/default documents rather than fabricating stored state): `sharedTemplates` and `sharedTemplates/query` (`{"sharedTemplates":[]}`), `htmlPopup` (`esriServerHTMLPopupTypeNone`), `/{layerId}/hasAssets` (`{"hasAssets":false}`), `/{layerId}/queryAssets` (`{"assets":[],"exceededTransferLimit":false}`), and `/{layerId}/cleanupAssets`. Registered but **not implemented** (return a GeoServices JSON error envelope in an HTTP `200` response — `{"error":{"code":400,...}}`): `POST sharedTemplates/add`, `update`, and `delete`, `/{layerId}/uploadAssets`, `/{layerId}/convert3D`, `/{layerId}/query3D`, and `POST /{layerId}/metadata/update`; `GET image` returns `{"error":{"code":404,...}}` in an HTTP `200` response. GET-only `queryContingentValues` is implemented and returns graph-backed definitions (or an empty collection).
 
 ### Layer index
 
-`{layerId}` in these paths is the layer's `serviceLayerIndex`: the `id` listed for it in the service document at `/rest/services/{serviceId}/FeatureServer?f=json`. It is an integer scoped to one service, assigned when the layer is published. It is not always `0`, and a layer migrated from another GeoServices server does not keep its source number, so read it from the service document instead of assuming it.
+`{layerId}` in these paths is the layer's `serviceLayerIndex`: the `id` listed for it in the service document at `/rest/services/{serviceId}/FeatureServer?f=json`. It is an integer scoped to one service. New services default to the next free integer starting at `0`, a publish request may name an unused `serviceLayerIndex`, and GeoServices migration preserves each layer's source number. Existing installs keep their current indexes, so read `id` from the service document when targeting an existing service.
 
 > Open `https://server.example.com/rest/services/roads/FeatureServer?f=json` in a browser, take a layer `id`, then open `https://server.example.com/rest/services/roads/FeatureServer/{id}/query?where=1%3D1&outFields=*&resultRecordCount=10&f=json`.
 
@@ -141,7 +141,7 @@ See [GeoServices parity — MapServer](../compatibility/geoservices-parity.md#ma
 
 ImageServer is **GA in 2026.1** (2026-10-24 operator ruling, superseding the
 2026-09-03 Preview ruling for ImageServer only). ImageServer WMTS routes stay
-**Preview in 2026.1**; their non-security parity work is deferred to release/2026.2.
+**Preview in 2026.1**; their non-security parity work is deferred to release/2027.1.
 See the [lifecycle and contract](../compatibility/geoservices-parity.md#imageserver),
 including the explicit unavailable-export error behavior.
 
@@ -206,7 +206,7 @@ Operations: `findAddressCandidates`, `reverseGeocode`, `suggest`, `geocodeAddres
 
 ## NAServer (network analysis)
 
-Route and ServiceArea solves are available over GET and POST; ClosestFacility, ODCostMatrix, and LocationAllocation solves are POST-only. All five live under `/rest/services/{serviceId}/NAServer` and read query-string or form parameters; see the parity matrix for per-solver limitations.
+Route and ServiceArea solves are available over GET and POST; ClosestFacility, ODCostMatrix, and LocationAllocation solves are POST-only. All five live under `/rest/services/{serviceId}/NAServer` and read query-string or form parameters; see the parity matrix for per-solver limitations. Route and closest-facility `Total_Length` and OD cost matrix `Total_Distance` are in kilometres, the unit of the advertised `Kilometers` distance attribute. Directions lengths follow `directionsLengthUnits` (`esriNAUMeters`, `esriNAUKilometers`, `esriNAUFeet`, `esriNAUYards`, `esriNAUMiles` or `esriNAUNauticalMiles`; default kilometres, as the layer metadata advertises).
 
 The synchronous `FindRoutes` subset is available at both `GPServer/FindRoutes/execute` and `NAServer/FindRoutes/execute` over GET and POST, with task metadata at the corresponding `FindRoutes` URL. It visits stops in input order and reports travel time in minutes. `Measurement_Units` supports only `Minutes`; `Reorder_Stops_to_Find_Optimal_Routes` supports only `false`. Other units, reordering, unknown options and conflicting aliases return errors before solving. An omitted `Travel_Mode` uses the provider default; supplied modes and barriers must be supported by that provider. This subset does not establish compatibility with every native routing client (tracked in #5192).
 

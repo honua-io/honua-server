@@ -142,11 +142,21 @@ internal static class FileGdbReader
             {
                 cancellationToken.ThrowIfCancellationRequested();
 
-                var feature = ConvertRowToFeature(row, tableReader.Fields, geomFieldIndex, geomReader);
-                if (feature != null)
+                IFeature feature;
+                try
                 {
-                    yield return feature;
+                    feature = ConvertRowToFeature(row, tableReader.Fields, geomFieldIndex, geomReader);
                 }
+                catch (NotSupportedException ex)
+                {
+                    throw new InvalidDataException(BuildUnsupportedGeometryMessage(layer.Name, ex.Message), ex);
+                }
+                catch (UnreadableGeometryException ex)
+                {
+                    feature = new UnreadableSourceFeature(recordIndex, ex.Message);
+                }
+
+                yield return feature;
 
                 if (++recordIndex % 256 == 0)
                 {
@@ -161,6 +171,9 @@ internal static class FileGdbReader
         var layerNames = string.Join(", ", layers.Select(layer => layer.Name));
         return $"File Geodatabase contains multiple feature classes ({layerNames}). Import requires a single feature class; preview AvailableLayers lists the source layers to export or split before import.";
     }
+
+    internal static string BuildUnsupportedGeometryMessage(string layerName, string geometryDescription)
+        => $"File Geodatabase feature class '{layerName}' contains {geometryDescription}, which cannot be imported without altering it. Densify curves or convert multipatches to simple features before import.";
 
     internal static FileGdbLayerInfo[] DiscoverLayers(string gdbPath)
     {
@@ -196,30 +209,22 @@ internal static class FileGdbReader
 
         using (catalogReader)
         {
-            // Find field indices for "Name" in the catalog.
-            var nameFieldIndex = -1;
-            for (var i = 0; i < catalogReader.Fields.Count; i++)
-            {
-                if (string.Equals(catalogReader.Fields[i].Name, "Name", StringComparison.OrdinalIgnoreCase))
-                {
-                    nameFieldIndex = i;
-                    break;
-                }
-            }
-
-            if (nameFieldIndex < 0)
+            var nameField = catalogReader.Fields.FirstOrDefault(
+                field => string.Equals(field.Name, "Name", StringComparison.OrdinalIgnoreCase));
+            var objectIdField = catalogReader.Fields.FirstOrDefault(field => field.FieldType == GdbFieldType.ObjectId);
+            if (nameField is null || objectIdField is null)
             {
                 return [];
             }
 
-            // The row's ObjectID (1-based) maps to filename a{objectId:08x}.gdbtable.
-            var objectId = 0;
+            // A catalog row's ObjectID names its data file a{objectId:x8}.gdbtable. Deleted rows leave
+            // gaps in the ObjectIDs, so the id must come from the row, not from a count of rows read.
             foreach (var row in catalogReader.ReadRows())
             {
-                objectId++;
-
-                if (!row.TryGetValue(catalogReader.Fields[nameFieldIndex].Name, out var nameObj) ||
-                    nameObj is not string tableName)
+                if (!row.TryGetValue(nameField.Name, out var nameObj) ||
+                    nameObj is not string tableName ||
+                    !row.TryGetValue(objectIdField.Name, out var objectIdObj) ||
+                    objectIdObj is not int objectId)
                 {
                     continue;
                 }
@@ -312,33 +317,17 @@ internal static class FileGdbReader
         }
     }
 
-    private static Feature? ConvertRowToFeature(
+    private static Feature ConvertRowToFeature(
         Dictionary<string, object?> row,
         IReadOnlyList<GdbField> fields,
         int geomFieldIndex,
         GdbGeometryReader geomReader)
     {
-        NtsGeometry? geometry = null;
-
-        // Parse geometry from the geometry field's blob.
-        if (geomFieldIndex >= 0)
-        {
-            var geomFieldName = fields[geomFieldIndex].Name;
-            if (row.TryGetValue(geomFieldName, out var geomObj) && geomObj is byte[] geomBlob)
-            {
-                geometry = geomReader.ReadGeometry(geomBlob);
-                row.Remove(geomFieldName);
-            }
-        }
-
-        // Build attributes table from remaining fields.
+        var geometry = geomFieldIndex >= 0 ? ReadRowGeometry(row, fields[geomFieldIndex].Name, geomReader) : null;
         var attributes = new AttributesTable();
-        for (var i = 0; i < fields.Count; i++)
+        foreach (var field in fields)
         {
-            var field = fields[i];
-
-            // Skip ObjectID and geometry fields in attributes.
-            if (field.FieldType == GdbFieldType.ObjectId || field.FieldType == GdbFieldType.Geometry)
+            if (field.FieldType is GdbFieldType.ObjectId or GdbFieldType.Geometry)
             {
                 continue;
             }
@@ -350,6 +339,24 @@ internal static class FileGdbReader
         }
 
         return new Feature(geometry, attributes);
+    }
+
+    private static NtsGeometry? ReadRowGeometry(
+        Dictionary<string, object?> row,
+        string geomFieldName,
+        GdbGeometryReader geomReader)
+    {
+        if (!row.TryGetValue(geomFieldName, out var geomObj))
+        {
+            return null;
+        }
+
+        if (geomObj is GdbTruncatedGeometry)
+        {
+            throw new UnreadableGeometryException(GdbTruncatedGeometry.Reason);
+        }
+
+        return geomObj is byte[] geomBlob ? geomReader.ReadGeometry(geomBlob) : null;
     }
 
     internal readonly record struct FileGdbLayerInfo(

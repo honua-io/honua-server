@@ -79,7 +79,7 @@ Every response carries a `Honua-Instance` header naming the server instance that
 
 Instead of stitching the endpoints above and inventing your own "is the system healthy" verdict, call the one aggregated surface:
 
-> Open Honua Console's **Operate → Health** view. It reads `/api/v1/operate/status`; Console/Operate routes are not exposed by the OpenAPI explorer.
+> Call `GET /api/v1/operate/status`; Console/Operate routes are not exposed by the OpenAPI explorer. Honua Console's **Operate → Health** view shows the related operational snapshot from `GET /api/v1/admin/observability/ops-health` (and its history from `/api/v1/admin/observability/ops-health/history`).
 
 It returns a server-computed `status` (`healthy` / `degraded` / `unhealthy`) with the machine-readable `reasons` that drove it, per-domain rollups (`deploys`, `jobs`, `alerts`, `migrations`, `findings`, `telemetryBackends`) each carrying a `source` hint you can drill down to, and a `schemaVersion` + `generatedAt` so a consumer can version its parsing. The verdict rules are fixed and documented server-side: the health-check roll-up being `Unhealthy` ⇒ `unhealthy`; a `Critical` finding, a deploy parked in manual intervention, dead-lettered alerts, or an impaired dispatcher ⇒ `degraded`; otherwise `healthy`.
 

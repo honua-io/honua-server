@@ -3,6 +3,7 @@
 
 using System.Diagnostics;
 using FluentAssertions;
+using Honua.TestKit;
 
 namespace Honua.Server.Tests.Hosting;
 
@@ -47,12 +48,38 @@ internal sealed record RefusedBootRun(bool Exited, int ExitCode, string Output)
         start.Environment["ASPNETCORE_ENVIRONMENT"] = "Production";
         start.Environment["DOTNET_ENVIRONMENT"] = "Production";
         start.Environment["ASPNETCORE_URLS"] = "http://127.0.0.1:0";
+        UseLastingLocalStorage(start);
         foreach (var (key, value) in environment)
         {
             start.Environment[key] = value;
         }
 
         return start;
+    }
+
+    // CI points local storage at the runner's temporary directory, which Production refuses before the
+    // refusal under test can surface; the test payload directory is a lasting path.
+    public static void UseLastingLocalStorage(ProcessStartInfo start)
+        => start.Environment["FileStorage__LocalStorage__BasePath"] = Path.Join(AppContext.BaseDirectory, "honua-storage");
+
+    public static void ConfigureManagedKeys(ProcessStartInfo start)
+    {
+        start.Environment["Operations__SecretChannel__KeyRingProvider"] = "AwsKms";
+        start.Environment["Operations__SecretChannel__AwsKmsKeyArn"] = "arn:aws:kms:us-east-1:000000000000:key/fixture-ring";
+        start.Environment["Operations__SecretChannel__AwsKmsConnectionKeyArn"] = "arn:aws:kms:us-east-1:000000000000:key/fixture-connections";
+    }
+
+    public static void ConfigureManagedKeys(ProcessStartInfo start, TestAwsKmsContainer kms)
+    {
+        foreach (var key in start.Environment.Keys.Where(key => key.StartsWith("AWS_", StringComparison.OrdinalIgnoreCase)).ToArray())
+        {
+            start.Environment.Remove(key);
+        }
+
+        foreach (var (key, value) in kms.Environment)
+        {
+            start.Environment[key] = value;
+        }
     }
 
     public static async Task<RefusedBootRun> RunAsync(ProcessStartInfo start, TimeSpan deadline)

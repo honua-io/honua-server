@@ -26,6 +26,121 @@ public sealed class LayerValidationHelpersV2Tests
 {
     [UnitTest]
     [Operation(Operations.Metadata)]
+    public async Task ValidateLayerWithAccessV2_TwoServicesWithLayerZero_ResolvesByStorageIdAndReturnsConflictOnZero()
+    {
+        var context = BuildTwoServiceLayerZeroContext();
+
+        var storageA = await LayerValidationHelpers.ValidateLayerWithAccessV2Async(
+            context, layerId: 10, LayerValidationHelpers.ValidationProtocol.ProblemJson, AccessScope.Read);
+        storageA.IsValid.Should().BeTrue();
+        storageA.Resource!.Metadata.Id.Should().Be("res-a");
+
+        var storageB = await LayerValidationHelpers.ValidateLayerWithAccessV2Async(
+            context, layerId: 11, LayerValidationHelpers.ValidationProtocol.OData, AccessScope.Read, ServiceProtocols.OData);
+        storageB.IsValid.Should().BeTrue();
+        storageB.Resource!.Metadata.Id.Should().Be("res-b");
+
+        var ambiguousTiles = await LayerValidationHelpers.ValidateLayerWithAccessV2Async(
+            context, layerId: 0, LayerValidationHelpers.ValidationProtocol.ProblemJson, AccessScope.Read);
+        ambiguousTiles.IsValid.Should().BeFalse();
+        ambiguousTiles.ErrorResult.Should().BeAssignableTo<IStatusCodeHttpResult>().Which.StatusCode.Should().Be(StatusCodes.Status409Conflict);
+
+        var ambiguousDefault = await LayerValidationHelpers.ValidateLayerWithAccessV2Async(
+            context, layerId: 0, AccessScope.Read);
+        ambiguousDefault.IsValid.Should().BeFalse();
+        ambiguousDefault.ErrorResult.Should().BeAssignableTo<IStatusCodeHttpResult>().Which.StatusCode.Should().Be(StatusCodes.Status409Conflict);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Metadata)]
+    public async Task ValidateCollectionWithAccessV2_TwoServicesWithLayerZero_ResolvesByStorageIdAndReturnsConflictOnZero()
+    {
+        var context = BuildTwoServiceLayerZeroContext();
+
+        var storageA = await LayerValidationHelpers.ValidateCollectionWithAccessV2Async(
+            context, "10", AccessScope.Read, ServiceProtocols.OgcFeatures, preferAdvertisedCollectionId: true);
+        storageA.IsValid.Should().BeTrue();
+        storageA.Resource!.Metadata.Id.Should().Be("res-a");
+
+        var ambiguous = await LayerValidationHelpers.ValidateCollectionWithAccessV2Async(
+            context, "0", AccessScope.Read, ServiceProtocols.OgcFeatures, preferAdvertisedCollectionId: true);
+        ambiguous.IsValid.Should().BeFalse();
+        ambiguous.ErrorResult.Should().BeAssignableTo<IStatusCodeHttpResult>().Which.StatusCode.Should().Be(StatusCodes.Status409Conflict);
+
+        var snapshot = await context.RequestServices
+            .GetRequiredService<IMetadataV2GraphProvider>()
+            .GetCurrentAsync(CancellationToken.None);
+        var primaryByResource = LayerValidationHelpers.BuildPrimaryServiceMapByResourceV2(snapshot, ServiceProtocols.OData);
+        primaryByResource.Should().ContainKeys("res-a", "res-b");
+        primaryByResource["res-a"].Metadata.Id.Should().Be("svc-a");
+        primaryByResource["res-b"].Metadata.Id.Should().Be("svc-b");
+    }
+
+    [UnitTest]
+    [Operation(Operations.Metadata)]
+    public async Task AdvertisedCollectionId_NumericServiceIndex_UsesStorageLayerIdAndResolvesUniquely()
+    {
+        var policy = new AccessPolicy { AllowAnonymous = true };
+        var graph = new TestMetadataV2GraphBuilder()
+            .AddService("svc-a", "svc-a", protocols: [ServiceProtocols.FeatureServer, ServiceProtocols.OgcFeatures])
+            .AddResource("res-a", "parcels_a")
+            .AddResource("res-b", "roads_b")
+            .AddStorageBinding("bind-1", "res-a", "public.parcels_a", storageLayerId: 1)
+            .AddStorageBinding("bind-2", "res-b", "public.roads_b", storageLayerId: 2)
+            .AddPublication("pub-0", "svc-a", "res-a", null, 0, "bind-1", null, MetadataV2LayerType.EsriFeatureLayer)
+            .AddPublication("pub-1", "svc-a", "res-b", null, 1, "bind-2", null, MetadataV2LayerType.EsriFeatureLayer)
+            .Build();
+        graph = graph with
+        {
+            Services = graph.Services.Select(s => s with { AccessPolicy = policy }).ToArray(),
+            Resources = graph.Resources.Select(r => r with { AccessPolicy = policy }).ToArray(),
+        };
+        var snapshot = new MetadataV2GraphSnapshot(graph, "\"ogc-advertised\"", DateTimeOffset.UtcNow);
+        var services = new ServiceCollection();
+        services.AddSingleton<IAccessPolicyEvaluator, AccessPolicyEvaluator>();
+        services.AddSingleton<IMetadataV2GraphProvider>(new TestMetadataV2GraphProvider(graph));
+        var context = new DefaultHttpContext { RequestServices = services.BuildServiceProvider() };
+
+        var firstAdvertised = LayerValidationHelpers.AdvertisedCollectionId(snapshot, graph.Publications[0], graph.Resources[0]);
+        var secondAdvertised = LayerValidationHelpers.AdvertisedCollectionId(snapshot, graph.Publications[1], graph.Resources[1]);
+        firstAdvertised.Should().Be("1");
+        secondAdvertised.Should().Be("2");
+
+        var resolvedFirst = await LayerValidationHelpers.ValidateCollectionWithAccessV2Async(
+            context, firstAdvertised!, AccessScope.Read, ServiceProtocols.OgcFeatures, preferAdvertisedCollectionId: true);
+        var resolvedSecond = await LayerValidationHelpers.ValidateCollectionWithAccessV2Async(
+            context, secondAdvertised!, AccessScope.Read, ServiceProtocols.OgcFeatures, preferAdvertisedCollectionId: true);
+        resolvedFirst.Resource!.Metadata.Id.Should().Be("res-a");
+        resolvedSecond.Resource!.Metadata.Id.Should().Be("res-b");
+    }
+
+    private static DefaultHttpContext BuildTwoServiceLayerZeroContext()
+    {
+        var policy = new AccessPolicy { AllowAnonymous = true };
+        var graph = new TestMetadataV2GraphBuilder()
+            .AddService("svc-a", "svc-a", protocols: [ServiceProtocols.FeatureServer, ServiceProtocols.OgcFeatures, ServiceProtocols.OData])
+            .AddService("svc-b", "svc-b", protocols: [ServiceProtocols.FeatureServer, ServiceProtocols.OgcFeatures, ServiceProtocols.OData])
+            .AddResource("res-a", "parcels_a")
+            .AddResource("res-b", "roads_b")
+            .AddStorageBinding("bind-a", "res-a", "public.parcels_a", storageLayerId: 10)
+            .AddStorageBinding("bind-b", "res-b", "public.roads_b", storageLayerId: 11)
+            .AddPublication("pub-a-0", "svc-a", "res-a", null, 0, "bind-a", null, MetadataV2LayerType.EsriFeatureLayer)
+            .AddPublication("pub-b-0", "svc-b", "res-b", null, 0, "bind-b", null, MetadataV2LayerType.EsriFeatureLayer)
+            .Build();
+        graph = graph with
+        {
+            Services = graph.Services.Select(s => s with { AccessPolicy = policy }).ToArray(),
+            Resources = graph.Resources.Select(r => r with { AccessPolicy = policy }).ToArray(),
+        };
+
+        var services = new ServiceCollection();
+        services.AddSingleton<IAccessPolicyEvaluator, AccessPolicyEvaluator>();
+        services.AddSingleton<IMetadataV2GraphProvider>(new TestMetadataV2GraphProvider(graph));
+        return new DefaultHttpContext { RequestServices = services.BuildServiceProvider() };
+    }
+
+    [UnitTest]
+    [Operation(Operations.Metadata)]
     public async Task ValidateLayerWithAccessV2_PublicationMatch_ReturnsTriple()
     {
         var (context, _) = BuildContext(allowAnonymous: true);

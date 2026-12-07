@@ -36,7 +36,7 @@ LANES = {
         r'|^scripts/client-compat/diff-baselines[.]py$'
         r'|^scripts/ci/fixtures/import-export-fidelity-baseline[.]json$'
         r'|^scripts/ci/(run-import-export-fidelity-proof[.]py|decode-vector-export-proof[.]py'
-        r'|prepull-testcontainers-postgis[.]sh|prepull-pr-gate-proof-images[.]sh'
+        r'|prepull-testcontainers-postgis[.]sh'
         r'|managed-test-build[.]py|server-test-shard-free-disk[.]sh)$)'
     ),
 }

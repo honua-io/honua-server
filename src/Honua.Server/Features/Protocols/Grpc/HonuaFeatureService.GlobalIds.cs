@@ -251,10 +251,10 @@ internal sealed partial class HonuaFeatureService
     // selector must name a row the caller can read (otherwise NOT_FOUND before any write), and a
     // client global ID on an add must not already exist.
     private async Task<FeatureEditBatch> ResolveGlobalIdTargetsAsync(
-        GlobalIdEdit edit,
-        FeatureEditBatch batch,
+        PreparedGrpcEdit prepared,
         CancellationToken cancellationToken)
     {
+        var (edit, batch) = (prepared.GlobalIds, prepared.Batch);
         await EnsureClientAddIdsAreNewAsync(edit, cancellationToken).ConfigureAwait(false);
         if (!edit.Request.UseGlobalIds)
         {
@@ -263,7 +263,14 @@ internal sealed partial class HonuaFeatureService
 
         var updateIds = edit.Request.Updates.Select(static update => GrpcGlobalIds.Normalize(update.GlobalId)).ToArray();
         var deleteIds = edit.Request.DeleteGlobalIds.Select(GrpcGlobalIds.Normalize).ToArray();
-        var targets = updateIds.Concat(deleteIds).ToImmutableArray();
+        // A row rejected by validation is never resolved, so its result cannot reveal whether its target exists.
+        var invalidUpdates = prepared.InvalidUpdates;
+        var targets = updateIds.Where((_, index) => !invalidUpdates.Contains(index)).Concat(deleteIds).ToImmutableArray();
+        if (GrpcGlobalIds.FirstRepeat(targets) is { } repeated)
+        {
+            throw new RpcException(new Status(StatusCode.InvalidArgument, $"update and delete global IDs repeats global ID {repeated}."));
+        }
+
         var objectIds = await ResolveObjectIdsAsync(edit, targets, cancellationToken).ConfigureAwait(false);
         var missing = targets.FirstOrDefault(id => !objectIds.ContainsKey(id));
         if (missing is not null)
@@ -273,7 +280,7 @@ internal sealed partial class HonuaFeatureService
 
         return batch with
         {
-            Updates = [.. batch.Updates.Select((update, index) => update with { Id = objectIds[updateIds[index]] })],
+            Updates = [.. batch.Updates.Select((update, index) => invalidUpdates.Contains(index) ? update : update with { Id = objectIds[updateIds[index]] })],
             Deletes = [.. deleteIds.Select(id => objectIds[id])],
         };
     }

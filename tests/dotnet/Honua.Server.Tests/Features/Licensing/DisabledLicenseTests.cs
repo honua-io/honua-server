@@ -104,7 +104,7 @@ public sealed class DisabledLicenseTests
                 services.AddSingleton<TimeProvider>(new RejectTimerTimeProvider());
                 services.AddHonuaLicensing(configuration, context.HostingEnvironment);
                 Assert.DoesNotContain(services, descriptor => descriptor.ServiceType == typeof(FileBackedLicenseService));
-                Assert.DoesNotContain(services, descriptor => descriptor.ServiceType == typeof(IEd25519Verifier));
+                Assert.DoesNotContain(services, descriptor => descriptor.ServiceType == typeof(ILicenseSignatureVerifier));
                 Assert.DoesNotContain(services, descriptor => descriptor.ServiceType == typeof(ILicenseContentSecretResolver));
             }).Build();
         await host.StartAsync();

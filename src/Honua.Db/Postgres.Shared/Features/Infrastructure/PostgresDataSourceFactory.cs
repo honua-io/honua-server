@@ -52,6 +52,7 @@ internal static class PostgresDataSourceFactory
         limits.LockTimeout = ReadTimeSpan(section, nameof(ConnectionLimits.LockTimeout), limits.LockTimeout);
         limits.StatementTimeout = ReadTimeSpan(section, nameof(ConnectionLimits.StatementTimeout), limits.StatementTimeout);
         limits.IdleInTransactionTimeout = ReadTimeSpan(section, nameof(ConnectionLimits.IdleInTransactionTimeout), limits.IdleInTransactionTimeout);
+        ThrowIfSessionTimeoutsInvalid(limits);
 
         var isLambda = ControlPlaneEventHandlerHost.IsLambda(configuration);
         if (isLambda)
@@ -230,9 +231,8 @@ internal static class PostgresDataSourceFactory
         // canonical-snapshot refresh and layer-publish materialize paths take that string and
         // open a *fresh* NpgsqlConnection from it. Npgsql strips the password by default
         // (Persist Security Info=false), so those fresh connections failed SCRAM auth with
-        // "No password has been provided but the backend requires one (in SASL/SCRAM-SHA-256)"
-        // — swallowed as a warning in TryRefreshPublishedSnapshotAsync, leaving published MVT
-        // tiles silently stale after an import. This does NOT weaken auth:
+        // "No password has been provided but the backend requires one (in SASL/SCRAM-SHA-256)",
+        // and every import into a published table failed its snapshot refresh. This does NOT weaken auth:
         // the backend still requires the password; it only stops Npgsql from redacting it from
         // the string handed back to code that must reconnect.
         connectionStringBuilder.PersistSecurityInfo = true;
@@ -449,5 +449,25 @@ internal static class PostgresDataSourceFactory
         => bool.TryParse(section[key], out var value) ? value : fallback;
 
     private static TimeSpan ReadTimeSpan(IConfiguration section, string key, TimeSpan fallback)
-        => TimeSpan.TryParse(section[key], CultureInfo.InvariantCulture, out var value) ? value : fallback;
+    {
+        var configured = section[key];
+        if (string.IsNullOrWhiteSpace(configured))
+        {
+            return fallback;
+        }
+
+        return TimeSpan.TryParse(configured, CultureInfo.InvariantCulture, out var value)
+            ? value
+            : throw new InvalidOperationException(
+                $"Limits:Connections:{key} value '{configured}' is not a time span. Write it as hh:mm:ss, for example 00:00:30.");
+    }
+
+    private static void ThrowIfSessionTimeoutsInvalid(ConnectionLimits limits)
+    {
+        var failures = LimitsOptionsValidator.SessionTimeoutFailures(limits);
+        if (failures.Count > 0)
+        {
+            throw new InvalidOperationException("Invalid limits configuration: " + string.Join(" ", failures));
+        }
+    }
 }

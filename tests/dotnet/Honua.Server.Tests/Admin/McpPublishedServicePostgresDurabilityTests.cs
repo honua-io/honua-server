@@ -54,7 +54,7 @@ public sealed partial class McpPublishedServicePostgresDurabilityTests : IAsyncL
 
     public McpPublishedServicePostgresDurabilityTests()
     {
-        _fixture = new WebAppFixture().WithProductionJobSubstrate().WithTestLicense(HonuaEdition.Pro)
+        _fixture = new WebAppFixture().WithProductionJobSubstrate().WithTestLicense(HonuaEdition.Pro).UsePrivateDatabase()
             .ConfigureWebHost(builder =>
             {
                 // Human approval capabilities are audience-bound to the configured public origin.
@@ -200,17 +200,19 @@ public sealed partial class McpPublishedServicePostgresDurabilityTests : IAsyncL
         };
         await using var scope = _fixture.Services.CreateAsyncScope();
         var encryption = scope.ServiceProvider.GetRequiredService<IConnectionEncryptionService>();
+        var connectionId = Guid.NewGuid();
         var connection = DataConnection.CreateWithEncryptedCredentials(
             name: _serviceName,
             host: builder.Host!,
             port: builder.Port,
             databaseName: builder.Database!,
             username: builder.Username!,
-            encryptedConnectionString: await encryption.EncryptConnectionStringAsync(builder.ConnectionString),
+            encryptedConnectionString: await encryption.EncryptConnectionStringAsync(connectionId, builder.ConnectionString),
             encryptionKeyVersion: await encryption.GetCurrentKeyVersionAsync(),
             createdBy: nameof(McpPublishedServicePostgresDurabilityTests),
             sslRequired: builder.SslMode is Npgsql.SslMode.Require or Npgsql.SslMode.VerifyCA or Npgsql.SslMode.VerifyFull,
             sslMode: Enum.Parse<CoreSslMode>(builder.SslMode.ToString(), true));
+        connection.ConnectionId = connectionId;
         var created = await scope.ServiceProvider.GetRequiredService<ISecureConnectionRegistry>()
             .CreateConnectionAsync(connection);
         _connectionId = created.ConnectionId;
@@ -321,13 +323,13 @@ public sealed partial class McpPublishedServicePostgresDurabilityTests : IAsyncL
             snapshot.ResolveStorageBinding(publication)!.StorageLayerId == firstStorageId);
         var secondPublication = publications.Single(publication =>
             snapshot.ResolveStorageBinding(publication)!.StorageLayerId == secondStorageId);
-        // Query the IDs actually returned by publication/job completion. A
-        // different working graph ID must not conceal a broken public contract.
-        firstPublication.LayerIndex.Should().Be(firstStorageId);
-        secondPublication.LayerIndex.Should().Be(secondStorageId);
-        await AssertPublishedRowsAsync(firstStorageId,
+        // Publications resolve from the storage IDs returned by publication/job
+        // completion and take per-service indexes in publish order.
+        firstPublication.LayerIndex.Should().Be(0);
+        secondPublication.LayerIndex.Should().Be(1);
+        await AssertPublishedRowsAsync(firstPublication.LayerIndex!.Value,
             [(1, "first-authored-row", 1d, 2d)]);
-        await AssertPublishedRowsAsync(secondStorageId,
+        await AssertPublishedRowsAsync(secondPublication.LayerIndex!.Value,
             [(1, "second-authored-row-a", 3d, 4d), (2, "second-authored-row-b", 5d, 6d)]);
 
         var detail = await ReadResourceAsync(exactUri!);
@@ -437,11 +439,11 @@ public sealed partial class McpPublishedServicePostgresDurabilityTests : IAsyncL
     }
 
     private async Task AssertPublishedRowsAsync(
-        int publicLayerId,
+        int serviceLayerIndex,
         IReadOnlyList<(long Id, string Name, double X, double Y)> expected)
     {
         using var response = await _client.GetAsync(
-            $"/rest/services/{_serviceName}/FeatureServer/{publicLayerId}/query" +
+            $"/rest/services/{_serviceName}/FeatureServer/{serviceLayerIndex}/query" +
             "?f=json&where=1%3D1&outFields=*&returnGeometry=true&resultRecordCount=10");
         var body = await response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(HttpStatusCode.OK, body);

@@ -6,16 +6,61 @@ using Honua.Ai.Protocols.Mcp.Models;
 
 namespace Honua.Ai.Protocols.Mcp.Tools;
 
+internal enum McpToolSideEffectClass
+{
+    ReadOnly,
+    DraftAuthoring,
+    ProposesChange,
+    MutatesState,
+}
+
+internal enum McpToolOutputTrust
+{
+    Untrusted,
+    TrustedSystem,
+}
+
+internal sealed record McpToolApprovalPolicy(string PolicyRef, string Guidance);
+
 internal interface IMcpTool
 {
     string Name { get; }
 
     string WorkflowFamily { get; }
 
+    McpToolSideEffectClass SideEffectClass { get; }
+
+    McpToolOutputTrust OutputTrust => McpToolOutputTrust.Untrusted;
+
+    McpToolApprovalPolicy? ApprovalPolicy => null;
+
     McpToolDescriptor Describe();
+
+    Task AuthorizeAsync(HttpContext httpContext, CancellationToken cancellationToken) => Task.CompletedTask;
 
     Task<McpToolsCallResult> InvokeAsync(
         HttpContext httpContext,
         JsonElement? arguments,
         CancellationToken cancellationToken);
+}
+
+// A state-changing tool whose agent call becomes a proposal one person approves. The central
+// approval gate calls ProposeAsync instead of InvokeAsync for an agent caller; the proposal
+// must have no side effect beyond recording what will run.
+internal interface IMcpProposingTool : IMcpTool
+{
+    Task<McpToolsCallResult> ProposeAsync(
+        HttpContext httpContext,
+        JsonElement? arguments,
+        CancellationToken cancellationToken);
+}
+
+// A tool whose agent call is filed as an agent.tool-call proposal and, once a person approves it,
+// replayed with the same arguments on the approving person's request.
+internal interface IMcpApprovedReplayTool : IMcpProposingTool
+{
+    IReadOnlyList<ReplayedOperation> ReplayedOperations { get; }
+
+    // The job the call reads or acts on, when it has one.
+    string? SourceJobId(JsonElement arguments);
 }

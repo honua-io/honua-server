@@ -9,13 +9,84 @@ using Honua.Infrastructure.Models;
 
 namespace Honua.Server.Features.Admin.Models;
 
+public sealed record DiscoveryContactPoint
+{
+    public string? Name { get; init; }
+    public string? Email { get; init; }
+    public string? Url { get; init; }
+    public string? Phone { get; init; }
+}
+
+// An omitted title, description or keyword list keeps the stored value; an explicit null clears it.
 public sealed record DiscoveryMetadataUpdateRequest
 {
+    private readonly string? _title;
+    private readonly bool _titleSpecified;
+    private readonly string? _description;
+    private readonly bool _descriptionSpecified;
+    private readonly string[]? _keywords;
+    private readonly bool _keywordsSpecified;
+
     public required string Etag { get; init; }
-    public string? Title { get; init; }
-    public string? Description { get; init; }
-    public string[] Keywords { get; init; } = [];
+
+    public string? Title
+    {
+        get => _title;
+        init
+        {
+            _title = value;
+            _titleSpecified = true;
+        }
+    }
+
+    public string? Description
+    {
+        get => _description;
+        init
+        {
+            _description = value;
+            _descriptionSpecified = true;
+        }
+    }
+
+    public string[]? Keywords
+    {
+        get => _keywords;
+        init
+        {
+            _keywords = value;
+            _keywordsSpecified = true;
+        }
+    }
+
+    [JsonIgnore]
+    public bool TitleSpecified => _titleSpecified;
+
+    [JsonIgnore]
+    public bool DescriptionSpecified => _descriptionSpecified;
+
+    [JsonIgnore]
+    public bool KeywordsSpecified => _keywordsSpecified;
+
     public IReadOnlyDictionary<string, JsonElement>? CustomFields { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? License { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Attribution { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Publisher { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DiscoveryContactPoint? ContactPoint { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Fees { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? AccessConstraints { get; init; }
 }
 
 public sealed record DiscoveryMetadataResponse
@@ -25,6 +96,12 @@ public sealed record DiscoveryMetadataResponse
     public string? Title { get; init; }
     public string? Description { get; init; }
     public IReadOnlyList<string> Keywords { get; init; } = [];
+    public string? License { get; init; }
+    public string? Attribution { get; init; }
+    public string? Publisher { get; init; }
+    public DiscoveryContactPoint? ContactPoint { get; init; }
+    public string? Fees { get; init; }
+    public string? AccessConstraints { get; init; }
     public IReadOnlyList<DiscoveryPublicationImpact> AffectedPublications { get; init; } = [];
     public IReadOnlyDictionary<string, JsonElement> CustomFields { get; init; } = new Dictionary<string, JsonElement>();
     public IReadOnlyList<MetadataV2CustomFieldSchema> CustomFieldSchemas { get; init; } = [];
@@ -87,6 +164,7 @@ public sealed record MetadataCustomFieldSchemasUpdateRequest
 }
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
+[JsonSerializable(typeof(DiscoveryContactPoint))]
 [JsonSerializable(typeof(DiscoveryMetadataUpdateRequest))]
 [JsonSerializable(typeof(ApiResponse<DiscoveryMetadataResponse>))]
 [JsonSerializable(typeof(ApiResponse<MetadataFieldHistoryResponse>))]

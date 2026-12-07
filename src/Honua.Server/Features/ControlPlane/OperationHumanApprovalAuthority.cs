@@ -6,6 +6,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Honua.Core.Exceptions;
+using Honua.Core.Features.AuditLog.Abstractions;
 using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
@@ -29,6 +30,7 @@ internal sealed partial class OperationHumanApprovalAuthority(
     IHttpContextAccessor requestContext) : IOperationHumanApprovalVerifier
 {
     internal const string CapabilityHeader = AdminHumanApprovalEndpointMetadata.CapabilityHeaderName;
+    internal const string AllowSelfApprovalKey = "Operations:Approval:AllowSelfApproval";
     private const int MaximumCapabilityLength = 16384;
     private static readonly TimeSpan CapabilityLifetime = TimeSpan.FromMinutes(5);
     private readonly IDataProtector _protector = protection.CreateProtector("Honua.OperationHumanApproval.v1");
@@ -62,6 +64,7 @@ internal sealed partial class OperationHumanApprovalAuthority(
             Channel = verified.Channel,
             SessionReference = verified.SessionReference,
             CapabilityReference = verified.CapabilityReference,
+            ApproverIsRequester = verified.ApproverIsRequester,
             PlanHash = proposal.SealedPlanHash!,
             InitiationDigest = ComputeInitiationDigest(proposal.Initiation!),
             BindingDigest = ComputeBindingDigest(proposal),
@@ -151,12 +154,12 @@ internal sealed partial class OperationHumanApprovalAuthority(
             || CanonicalSecurityActor.Resolve(context.User)?.ActorId != human.ActorId
             || capability.SessionReference != human.SessionReference || capability.ClaimsDigest != human.ClaimsDigest
             || capability.ExpiresAt > human.ExpiresAt
-            || (target.ExpiresAt is { } targetExpiry && capability.ExpiresAt > targetExpiry)
-            || IsSelfApprovalBlocked(target, human.ActorId))
+            || (target.ExpiresAt is { } targetExpiry && capability.ExpiresAt > targetExpiry))
             throw new HumanApprovalRequiredException();
         return new VerifiedHumanDecision
         {
             ActorId = human.ActorId,
+            ApproverIsRequester = ResolveApproverIsRequester(target.RequestedBy, human.ActorId),
             SessionReference = human.SessionReference,
             Channel = human.Channel,
             CapabilityReference = Hash(Encoding.UTF8.GetBytes(capability.Nonce)),
@@ -164,17 +167,46 @@ internal sealed partial class OperationHumanApprovalAuthority(
         };
     }
 
-    // Four-eyes separation is enabled by default for all gated operations, including human-initiated
-    // ones. Single-operator deployments may explicitly opt in via Operations:Approval:AllowSelfApproval=true.
-    private bool IsSelfApprovalBlocked(HumanApprovalTarget target, string approverActorId)
+    // Every refused direct deploy or release approval is audited like a refused proposal approval.
+    private async Task<T> AuditWorkflowRefusalAsync<T>(
+        WorkflowApprovalAttempt attempt, Func<Task<T>> verify, CancellationToken cancellationToken)
     {
-        if (!IsSameActor(target.RequestedBy, approverActorId))
+        try
         {
-            return false;
+            if (string.IsNullOrWhiteSpace(attempt.Approval.ApprovedBy))
+                throw new HumanApprovalRefusedException(OperationApprovalDenialReason.ActorIdentityMissing);
+            return await verify().ConfigureAwait(false);
+        }
+        catch (HumanApprovalRequiredException exception)
+        {
+            await OperationApprovalDenialRecorder.RecordAsync(scopes, new()
+            {
+                Subject = OperationApprovalDenialSubject.For(attempt.Operation),
+                Actor = string.IsNullOrWhiteSpace(attempt.Approval.ApprovedBy)
+                    ? AuditEvent.AnonymousActor : attempt.Approval.ApprovedBy,
+                Reason = OperationApprovalDenialRecorder.HumanApprovalReason(exception),
+                Decision = OperationApprovalDecision.Approve,
+            }, cancellationToken).ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    private bool ResolveApproverIsRequester(string? requestedBy, string approverActorId)
+    {
+        var approverIsRequester = IsSameActor(requestedBy, approverActorId);
+        if (approverIsRequester && !IsSelfApprovalAllowed())
+        {
+            throw new SecondApproverRequiredException();
         }
 
-        var configured = configuration["Operations:Approval:AllowSelfApproval"];
-        return !bool.TryParse(configured, out var allowSelfApproval) || !allowSelfApproval;
+        return approverIsRequester;
+    }
+
+    // The rule is one human yes, so a person may approve what they requested; two-person control is an operator opt-in.
+    private bool IsSelfApprovalAllowed()
+    {
+        var configured = configuration[AllowSelfApprovalKey];
+        return string.IsNullOrWhiteSpace(configured) || (bool.TryParse(configured, out var allowed) && allowed);
     }
 
     private static bool IsSameActor(string? requestedBy, string approverActorId)
@@ -320,10 +352,12 @@ internal sealed partial class OperationHumanApprovalAuthority(
     private sealed record HumanApprovalTarget(string Kind, string Id, long Version, string? TenantId,
         string BindingDigest, DateTimeOffset? ExpiresAt, Func<ClaimsPrincipal, bool> PermitsScope,
         string? RequestedBy = null);
+    private sealed record WorkflowApprovalAttempt(WorkflowOperationRecord Operation, OperationProposalApprovalContext Approval);
     private sealed record HumanApprovalGrant(DateTimeOffset ExpiresAt, string Capability);
     private sealed record VerifiedHumanDecision
     {
         public required string ActorId { get; init; }
+        public required bool ApproverIsRequester { get; init; }
         public required string SessionReference { get; init; }
         public required string Channel { get; init; }
         public required string CapabilityReference { get; init; }
@@ -340,5 +374,18 @@ internal sealed partial class OperationHumanApprovalAuthority(
     }
 }
 
-internal sealed class HumanApprovalRequiredException() : InvalidOperationException(
-    "Human approval requires a live interactive browser session and a valid review capability. Open the proposal in Console; MCP tokens and API keys cannot approve it.");
+internal class HumanApprovalRequiredException(string message) : InvalidOperationException(message)
+{
+    public HumanApprovalRequiredException()
+        : this("Human approval requires a live interactive browser session and a valid review capability. Open the proposal in Console; MCP tokens and API keys cannot approve it.")
+    {
+    }
+}
+
+internal sealed class HumanApprovalRefusedException(OperationApprovalDenialReason reason) : HumanApprovalRequiredException
+{
+    public OperationApprovalDenialReason Reason { get; } = reason;
+}
+
+internal sealed class SecondApproverRequiredException() : HumanApprovalRequiredException(
+    "This server requires a second person to approve changes: you requested this one, so another approver must approve it in Console.");

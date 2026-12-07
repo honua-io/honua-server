@@ -20,6 +20,7 @@ public sealed partial class AdminOperationRequestContractTests
     [InlineData(HttpStatusCode.ServiceUnavailable, "true", 5)]
     [InlineData(HttpStatusCode.TooManyRequests, "true", 15)]
     [InlineData(HttpStatusCode.ServiceUnavailable, "false", null)]
+    [InlineData(HttpStatusCode.UnprocessableEntity, "false", null)]
     public async Task ConnectImportExecutor_RetryableHeaders_PropagateToHandleAndCallerResponse(
         HttpStatusCode statusCode,
         string retryable,
@@ -34,11 +35,7 @@ public sealed partial class AdminOperationRequestContractTests
         factory.CreateClient(AdminConnectImportOperationExecutor.HttpClientName).Returns(client);
         var executor = new AdminConnectImportOperationExecutor(
             AdminConnectImportOperationCatalog.Definitions.Single(d => d.OperationId == "admin.connections.list"),
-            factory,
-            accessor,
-            new InMemoryAdminApiKeyStore(TimeProvider.System),
-            TimeProvider.System,
-            new OperationLineageAttestationStore(TimeProvider.System));
+            ConnectImportTestDependencies.Create(factory, accessor));
 
         var handle = await executor.SubmitAsync(
             new OperationRequest { OperationId = executor.OperationId },

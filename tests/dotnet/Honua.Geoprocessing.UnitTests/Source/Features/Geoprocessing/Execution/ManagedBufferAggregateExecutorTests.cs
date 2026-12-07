@@ -9,7 +9,11 @@ using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Geoprocessing;
 using Honua.Geoprocessing.Execution;
 using Honua.ControlPlane;
+using Honua.Core.Features.Infrastructure.Crs;
+using Honua.Core.Features.Shared.Models;
 using Honua.TestKit.Attributes;
+using Honua.TestKit.Helpers;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using NetTopologySuite.Features;
 using NetTopologySuite.Geometries;
@@ -18,9 +22,143 @@ using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Geoprocessing.Execution;
 
-public sealed class ManagedBufferAggregateExecutorTests
+public sealed class ManagedBufferAggregateExecutorTests : ManagedExecutorTestBase
 {
-    private const string DataUriPrefix = "data:application/geo+json;base64,";
+    private const int WebMercator = 3857;
+    private const int CaliforniaZone3Feet = 2227;
+    private const double MetersPerDegreeAtEquator = 111319.49;
+
+    private static Point PointIn(int srid, double x, double y)
+        => NetTopologySuite.NtsGeometryServices.Instance.CreateGeometryFactory(srid).CreatePoint(new Coordinate(x, y));
+
+    private static string InCrs(int srid, params IFeature[] features)
+    {
+        features.Should().AllSatisfy(feature => feature.Geometry.SRID.Should().Be(srid));
+        return FeatureCollectionArtifact.BuildDataUri(FeatureCollectionArtifact.WriteFeatureCollection(features, "source.test"));
+    }
+
+    [UnitTest]
+    public async Task WithoutSourceCrs_LabelledWgs84Input_BuffersFeetGeodesically()
+    {
+        var (status, uri) = await RunAsync(
+            new ManagedBufferAggregateExecutor(Options()),
+            ManagedBufferAggregateExecutor.HandledProcessId,
+            ("input", InCrs(4326, Feature(PointIn(4326, 0, 0)))),
+            ("distance", "500"),
+            ("unit", "feet"));
+
+        status.Should().Be(ExecutionJobStatus.Succeeded);
+        ReadFeatures(uri!).Should().ContainSingle().Subject.Geometry.EnvelopeInternal.Width
+            .Should().BeApproximately(2 * 152.4 / MetersPerDegreeAtEquator, 1e-5);
+    }
+
+    [UnitTest]
+    public async Task WithoutSourceCrs_LabelledWebMercatorInput_BuffersFeetOnTheGround()
+    {
+        var center = GeodesicTestOracle.LonLatToWebMercator(-122, 45);
+
+        var (status, uri) = await RunAsync(
+            new ManagedBufferAggregateExecutor(Options()),
+            ManagedBufferAggregateExecutor.HandledProcessId,
+            ("input", InCrs(WebMercator, Feature(PointIn(WebMercator, center.X, center.Y)))),
+            ("distance", "500"),
+            ("unit", "feet"));
+
+        status.Should().Be(ExecutionJobStatus.Succeeded);
+        FeatureCollectionArtifact.TryParseDataUri(uri, out var labelled, out _).Should().BeTrue();
+        var buffered = labelled.Should().ContainSingle().Subject.Geometry;
+        buffered.SRID.Should().Be(WebMercator);
+        buffered.Coordinates
+            .Select(coordinate => GeodesicTestOracle.VincentyMeters((-122, 45), GeodesicTestOracle.WebMercatorToLonLat(coordinate.X, coordinate.Y)))
+            .Should().OnlyContain(radius => Math.Abs(radius - 152.4) <= 1.524, "500 ft is 152.4 m on the ground, not 152.4 Mercator units");
+    }
+
+    [UnitTest]
+    public async Task WithoutSourceCrs_LabelledStatePlaneFeetInput_BuffersInFeet()
+    {
+        var (status, uri) = await RunAsync(
+            new ManagedBufferAggregateExecutor(Options()),
+            ManagedBufferAggregateExecutor.HandledProcessId,
+            ("input", InCrs(CaliforniaZone3Feet, Feature(PointIn(CaliforniaZone3Feet, 6_000_000, 2_000_000)))),
+            ("distance", "500"),
+            ("unit", "feet"));
+
+        status.Should().Be(ExecutionJobStatus.Succeeded);
+        ReadFeatures(uri!).Should().ContainSingle().Subject.Geometry.EnvelopeInternal.Width
+            .Should().BeApproximately(2 * 500 * 0.3048 * 3937d / 1200d, 1e-6);
+    }
+
+    [UnitTheory]
+    [InlineData(3424)]
+    [InlineData(3734)]
+    [InlineData(3759)]
+    [InlineData(2287)]
+    public async Task UsSurveyFootStatePlaneInput_BuffersFeetInCrsFeet(int footSrid)
+    {
+        var (status, uri) = await RunAsync(
+            new ManagedBufferAggregateExecutor(Options()),
+            ManagedBufferAggregateExecutor.HandledProcessId,
+            ("input", InCrs(footSrid, Feature(PointIn(footSrid, 500_000, 500_000)))),
+            ("distance", "500"),
+            ("unit", "feet"));
+
+        status.Should().Be(ExecutionJobStatus.Succeeded);
+        (ReadFeatures(uri!).Should().ContainSingle().Subject.Geometry.EnvelopeInternal.Width / 2)
+            .Should().BeApproximately(500, 1, "500 international feet is 499.999 US survey feet");
+    }
+
+    [UnitTest]
+    public async Task FootCrsResolvedFromRegistry_BuffersInCrsFeet()
+    {
+        const int OhioNorthHarnFeet = 3753;
+        var classifier = Substitute.For<IGeographicSridClassifier>();
+        classifier.IsGeographicAsync(OhioNorthHarnFeet, Arg.Any<CancellationToken>()).Returns(false);
+        classifier.TryResolveLinearUnitFactorAsync(OhioNorthHarnFeet, Arg.Any<CancellationToken>())
+            .Returns(CrsLinearUnitFactor.UsSurveyFootMeters);
+        await using var services = new ServiceCollection().AddSingleton(classifier).BuildServiceProvider();
+        var frame = new CrsMeasurementFrame(services.GetRequiredService<IServiceScopeFactory>());
+
+        var (status, uri) = await RunAsync(
+            new ManagedBufferAggregateExecutor(Options(), frame),
+            ManagedBufferAggregateExecutor.HandledProcessId,
+            ("input", InCrs(OhioNorthHarnFeet, Feature(PointIn(OhioNorthHarnFeet, 2_000_000, 500_000)))),
+            ("distance", "500"),
+            ("unit", "feet"));
+
+        status.Should().Be(ExecutionJobStatus.Succeeded);
+        (ReadFeatures(uri!).Should().ContainSingle().Subject.Geometry.EnvelopeInternal.Width / 2)
+            .Should().BeApproximately(500, 1);
+    }
+
+    [UnitTest]
+    public async Task WithoutSourceCrs_UnlabelledInputInFeet_IsRefused()
+    {
+        var (status, _) = await RunAsync(
+            new ManagedBufferAggregateExecutor(Options()),
+            ManagedBufferAggregateExecutor.HandledProcessId,
+            ("input", InCrs(0, Feature(PointIn(0, 6_000_000, 2_000_000)))),
+            ("distance", "500"),
+            ("unit", "feet"));
+
+        status.Should().Be(ExecutionJobStatus.Failed);
+    }
+
+    [UnitTest]
+    public async Task WithoutSourceCrs_InlineMixedMetreInput_IsRefusedLikeASpilledStream()
+    {
+        const int UtmZone18North = 32618;
+        var mixed = FeatureCollectionArtifact.BuildDataUri(FeatureCollectionArtifact.WriteFeatureCollection(
+            [Feature(PointIn(WebMercator, -8_237_000, 4_970_000)), Feature(PointIn(UtmZone18North, 585_000, 4_511_000))],
+            "source.test"));
+
+        var (status, _) = await RunAsync(
+            new ManagedBufferAggregateExecutor(Options()),
+            ManagedBufferAggregateExecutor.HandledProcessId,
+            ("input", mixed),
+            ("distance", "10"));
+
+        status.Should().Be(ExecutionJobStatus.Failed);
+    }
 
     [UnitTest]
     public async Task Dissolve_GroupsBuffersByField_AndCarriesCount()
@@ -28,10 +166,11 @@ public sealed class ManagedBufferAggregateExecutorTests
         var executor = new ManagedBufferAggregateExecutor(Options());
 
         // Two features in group "A" (overlap after buffering) and one in group "B".
-        var input = BuildUri(
-            Feature(Point(0, 0), ("kind", "A")),
-            Feature(Point(0.5, 0), ("kind", "A")),
-            Feature(Point(100, 100), ("kind", "B")));
+        var input = InCrs(
+            WebMercator,
+            Feature(PointIn(WebMercator, 0, 0), ("kind", "A")),
+            Feature(PointIn(WebMercator, 0.5, 0), ("kind", "A")),
+            Feature(PointIn(WebMercator, 100, 100), ("kind", "B")));
 
         var (status, uri) = await RunAsync(
             executor,
@@ -64,10 +203,11 @@ public sealed class ManagedBufferAggregateExecutorTests
     {
         var executor = new ManagedBufferAggregateExecutor(Options());
 
-        var input = BuildUri(
-            Feature(Point(0, 0)),
-            Feature(Point(10, 10)),
-            Feature(Point(20, 20)));
+        var input = InCrs(
+            WebMercator,
+            Feature(PointIn(WebMercator, 0, 0)),
+            Feature(PointIn(WebMercator, 10, 10)),
+            Feature(PointIn(WebMercator, 20, 20)));
 
         var (status, uri) = await RunAsync(
             executor,
@@ -87,9 +227,10 @@ public sealed class ManagedBufferAggregateExecutorTests
     {
         var executor = new ManagedBufferAggregateExecutor(Options());
 
-        var input = BuildUri(
-            Feature(Point(0, 0), ("kind", "A")),
-            Feature(Point(100, 100), ("kind", "B")));
+        var input = InCrs(
+            WebMercator,
+            Feature(PointIn(WebMercator, 0, 0), ("kind", "A")),
+            Feature(PointIn(WebMercator, 100, 100), ("kind", "B")));
 
         var (status, uri) = await RunAsync(
             executor,
@@ -111,7 +252,7 @@ public sealed class ManagedBufferAggregateExecutorTests
     {
         var executor = new ManagedBufferAggregateExecutor(Options());
 
-        var input = BuildUri(Feature(Point(0, 0)));
+        var input = InCrs(WebMercator, Feature(PointIn(WebMercator, 0, 0)));
 
         var (status, uri) = await RunAsync(
             executor,
@@ -192,96 +333,37 @@ public sealed class ManagedBufferAggregateExecutorTests
         ReadFeatures(uri!).Should().HaveCount(1);
     }
 
-    // -------------------------------------------------------------------------
-    // Helpers
-    // -------------------------------------------------------------------------
-
-    private static IOptionsMonitor<GeoprocessingExecutorOptions> Options()
+    [UnitTest]
+    public async Task MetersOnStatePlaneFeetSourceCrs_BuffersInSurveyFeet()
     {
-        var options = new GeoprocessingExecutorOptions
-        {
-            MaxArtifactBytes = 50L * 1024L * 1024L,
-            ResultRetention = TimeSpan.FromDays(7)
-        };
-        var monitor = Substitute.For<IOptionsMonitor<GeoprocessingExecutorOptions>>();
-        monitor.CurrentValue.Returns(options);
-        return monitor;
+        var executor = new ManagedBufferAggregateExecutor(Options());
+        var (status, uri) = await RunAsync(
+            executor,
+            ManagedBufferAggregateExecutor.HandledProcessId,
+            ("input", BuildUri(Feature(Point(6_000_000, 2_000_000)))),
+            ("distance", "100"),
+            ("unit", "meters"),
+            ("sourceCrs", "EPSG:2227"));
+
+        status.Should().Be(ExecutionJobStatus.Succeeded);
+        ReadFeatures(uri!).Should().ContainSingle().Subject.Geometry.EnvelopeInternal.Width
+            .Should().BeApproximately(2 * 100 * 3937d / 1200d, 1e-6);
+        FeatureCollectionArtifact.TryParseDataUri(uri, out var labelled, out _).Should().BeTrue();
+        labelled.Single().Geometry.SRID.Should().Be(CaliforniaZone3Feet, "the declared sourceCrs labels the output");
     }
 
-    private static Point Point(double x, double y)
-        => NetTopologySuite.NtsGeometryServices.Instance.CreateGeometryFactory(4326).CreatePoint(new Coordinate(x, y));
-
-    private static Feature Feature(Geometry geometry, params (string Name, object Value)[] attributes)
+    [UnitTest]
+    public async Task GeodesicOnProjectedSourceCrs_IsRejected()
     {
-        var table = new AttributesTable();
-        foreach (var (name, value) in attributes)
-        {
-            table.Add(name, value);
-        }
+        var executor = new ManagedBufferAggregateExecutor(Options());
+        var (status, _) = await RunAsync(
+            executor,
+            ManagedBufferAggregateExecutor.HandledProcessId,
+            ("input", BuildUri(Feature(Point(6_000_000, 2_000_000)))),
+            ("distance", "100"),
+            ("geodesic", "true"),
+            ("sourceCrs", "EPSG:2227"));
 
-        return new Feature(geometry, table);
-    }
-
-    private static string BuildUri(params IFeature[] features)
-    {
-        var collection = new FeatureCollection();
-        foreach (var feature in features)
-        {
-            collection.Add(feature);
-        }
-
-        var json = new GeoJsonWriter().Write(collection);
-        return DataUriPrefix + Convert.ToBase64String(Encoding.UTF8.GetBytes(json));
-    }
-
-    private static List<IFeature> ReadFeatures(string dataUri)
-    {
-        var bytes = Convert.FromBase64String(dataUri[DataUriPrefix.Length..]);
-        var json = Encoding.UTF8.GetString(bytes);
-        return new GeoJsonReader().Read<FeatureCollection>(json).ToList();
-    }
-
-    private static async Task<(ExecutionJobStatus Status, string? Uri)> RunAsync(
-        ManagedBufferAggregateExecutor executor,
-        string processId,
-        params (string Name, string Value)[] inputs)
-    {
-        var context = Substitute.For<IJobExecutionContext>();
-        context.OperationId.Returns("op-test");
-        string? publishedUri = null;
-        context
-            .When(c => c.PublishArtifactAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()))
-            .Do(call => publishedUri = call.ArgAt<string>(0));
-
-        var parameters = new Dictionary<string, string>(StringComparer.Ordinal)
-        {
-            [ExecutionJobParameterKeys.GeoprocessingProcessDefinitions] = processId,
-            ["protocolProcessId"] = processId,
-        };
-
-        var prefix = $"{ExecutionJobParameterKeys.GeoprocessingStepInputPrefix}0.";
-        foreach (var (name, value) in inputs)
-        {
-            parameters[prefix + name] = value;
-        }
-
-        var record = new ExecutionJobRecord
-        {
-            OperationId = "op-test",
-            Status = ExecutionJobStatus.Running,
-            CreatedAt = DateTimeOffset.UtcNow,
-            UpdatedAt = DateTimeOffset.UtcNow,
-            Spec = new ExecutionJobSpec
-            {
-                Kind = ExecutionJobKind.Geoprocessing,
-                TargetKind = BatchComputeTargetKind.KubernetesJob,
-                Backend = "local",
-                WorkloadName = "geoprocessing:test",
-                Parameters = parameters
-            }
-        };
-
-        var result = await executor.ExecuteAsync(record, context, CancellationToken.None);
-        return (result.Status, publishedUri);
+        status.Should().Be(ExecutionJobStatus.Failed);
     }
 }

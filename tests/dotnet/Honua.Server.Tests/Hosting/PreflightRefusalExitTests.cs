@@ -6,7 +6,6 @@ using FluentAssertions;
 using Honua.Server.Hosting;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
-using Honua.TestKit.Infrastructure;
 
 namespace Honua.Server.Tests.Hosting;
 
@@ -54,20 +53,10 @@ public sealed class PreflightRefusalExitTests
             "Host=127.0.0.1;Port=5432;Database=honua;Username=honua;Password==" + SecretPart + ";SSL Mode=Require";
         start.Environment["DataSource__Provider"] = "postgis";
         start.Environment["HONUA_ADMIN_PASSWORD"] = "Preflight-Refusal-1a";
-        start.Environment["Security__ConnectionEncryption__MasterKey"] =
-            "preflight-refusal-connection-encryption-key";
-        start.Environment["Security__ConnectionEncryption__Salt"] = "cHJlZmxpZ2h0LXJlZnVzYWwtc2FsdA==";
-        var keyRingPath = TestKeyRingCertificate.AddToEnvironment(start.Environment, "Preflight-Refusal-KeyRing");
+        RefusedBootRun.UseLastingLocalStorage(start);
 
-        RefusedBootRun run;
-        try
-        {
-            run = await RefusedBootRun.RunAsync(start, TimeSpan.FromMinutes(4));
-        }
-        finally
-        {
-            File.Delete(keyRingPath);
-        }
+        RefusedBootRun.ConfigureManagedKeys(start);
+        var run = await RefusedBootRun.RunAsync(start, TimeSpan.FromMinutes(4));
 
         run.Exited.Should().BeTrue("a refused boot must exit instead of serving. Output tail:{0}{1}", Environment.NewLine, run.Tail);
         run.ExitCode.Should().Be(

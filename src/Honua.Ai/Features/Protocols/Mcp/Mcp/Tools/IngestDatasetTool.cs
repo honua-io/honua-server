@@ -5,6 +5,7 @@ using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Honua.Core.Features.Admin.Abstractions;
 using Honua.Core.Features.FileImport.Abstractions;
 using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.Security;
@@ -18,7 +19,7 @@ using Honua.Ai.Protocols.Mcp.Models;
 
 namespace Honua.Ai.Protocols.Mcp.Tools;
 
-internal sealed partial class IngestDatasetTool : IMcpTool
+internal sealed partial class IngestDatasetTool : IMcpApprovedReplayTool
 {
     public const string ToolName = "honua_ingest_dataset";
 
@@ -42,9 +43,7 @@ internal sealed partial class IngestDatasetTool : IMcpTool
     internal const string AgentApprovalPolicyRef = "operator.agent.dataset-ingest";
 
     internal const string AgentApprovalGuidance =
-        "Agent dataset ingestion requires one human approval: submit dataset.stage.import "
-        + "(or POST /api/v1/operations/dataset.stage.import/submit) to file a proposal for human approval in Console Approvals. "
-        + "Do not retry with another credential.";
+        "Agent dataset ingestion requires one human approval; the call files that proposal.";
 
     private const string CsvFormat = "csv";
     private const string GeoJsonFormat = "geojson";
@@ -58,7 +57,27 @@ internal sealed partial class IngestDatasetTool : IMcpTool
 
     public string Name => ToolName;
 
+    public IReadOnlyList<ReplayedOperation> ReplayedOperations { get; } = [ReplayedOperation.DatasetImport];
+
+    public string? SourceJobId(JsonElement arguments) => null;
+
     public string WorkflowFamily => McpTelemetry.WorkflowFamily.Lifecycle;
+
+    public McpToolSideEffectClass SideEffectClass => McpToolSideEffectClass.MutatesState;
+
+    public McpToolApprovalPolicy? ApprovalPolicy => new(AgentApprovalPolicyRef, AgentApprovalGuidance);
+
+    public async Task AuthorizeAsync(HttpContext httpContext, CancellationToken cancellationToken)
+    {
+        var principal = McpAuthorizationHelper.EnsurePrincipal(httpContext);
+        if (!await ImportAdminAuthorization.IsAuthorizedAsync(
+                httpContext, principal, cancellationToken).ConfigureAwait(false))
+        {
+            throw new GeoprocessingAuthorizationException(
+                requiresAuthentication: false,
+                message: "Caller requires admin write authority to import a dataset.");
+        }
+    }
 
     public McpToolDescriptor Describe() => new()
     {
@@ -66,19 +85,16 @@ internal sealed partial class IngestDatasetTool : IMcpTool
         Title = "Ingest dataset",
         Description = "Load inline GeoJSON or CSV (up to 4 MB) into a database table for honua_publish_service. "
             + "GeoJSON must be a FeatureCollection with WGS84 (EPSG:4326) lon/lat coordinates per RFC 7946. "
-            + "CSV needs a header row and longitude/latitude columns (auto-detected: lon/lng/long/longitude/x and lat/latitude/y; "
-            + "override with longitudeColumn/latitudeColumn), or a WKT column named wkt/geom/geometry/shape. "
-            + "Undeclared CRS requires sourceSrid. Omit targetSrid to keep the source CRS. "
+            + "CSV needs a header row and lon/lat columns or a WKT column named wkt/geom/geometry/shape. "
             + "For address-only CSV, first use honua_geocode_addresses, or set addressColumn for server-side geocoding "
-            + "(up to 100 rows; addressColumn requires the Enterprise edition and 'geocoding.batch'; Community and Pro must use coordinates or GeoJSON). "
-            + "Returns row count, per-row errors, and connectionId/schema/table/geometryColumn/primaryKey for honua_publish_service. "
-            + "Direct agent ingestion requires one human approval: submit dataset.stage.import to file a proposal. "
+            + "(addressColumn requires the Enterprise edition; up to 100 rows). "
+            + "An agent's call files a proposal (up to 256 KB of data); nothing is written until one person approves it. Read honua://proposals/{proposalId} "
+            + "until Succeeded for the table. "
             + "Above 4 MB, import from a URL with honua_admin_import_upload_url.",
         InputSchema = McpToolSchemas.IngestDatasetArgumentSchema,
         OutputSchema = McpToolOutputSchemas.IngestDatasetOutputSchema,
-        // Write tool: it creates or replaces a table in the catalog database for authorized human callers.
-        // Direct unapproved agent calls are refused and routed to dataset.stage.import.
-        Annotations = McpToolAnnotationSets.Write("Ingest dataset", destructive: false, idempotent: false)
+        // Destructive because loadMode replace swaps out the rows of a published table once a person approves.
+        Annotations = McpToolAnnotationSets.Write("Ingest dataset", destructive: true, idempotent: false)
     };
 
     public async Task<McpToolsCallResult> InvokeAsync(
@@ -89,19 +105,12 @@ internal sealed partial class IngestDatasetTool : IMcpTool
         McpTelemetry.EnrichActivity("IngestDataset");
         McpLog.ToolInvoked(_logger, ToolName, WorkflowFamily);
 
-        var principal = McpAuthorizationHelper.EnsurePrincipal(httpContext);
-        if (!await ImportAdminAuthorization.IsAuthorizedAsync(
-                httpContext, principal, cancellationToken).ConfigureAwait(false))
-        {
-            throw new GeoprocessingAuthorizationException(
-                requiresAuthentication: false,
-                message: "Caller requires admin write authority to import a dataset.");
-        }
-
-        EnsureAgentApproved(httpContext, principal);
+        await McpCentralApprovalGate.EnsureToolAuthorizedAsync(httpContext, this, cancellationToken)
+            .ConfigureAwait(false);
 
         var argument = McpToolHelpers.ParseArguments(arguments, McpJsonContext.Default.McpIngestDatasetArgument);
         var validated = ValidateArguments(argument);
+        var loadMode = ResolveLoadMode(argument.LoadMode);
 
         var importService = httpContext.RequestServices.GetService<IFileImportService>();
         if (importService is null)
@@ -127,8 +136,7 @@ internal sealed partial class IngestDatasetTool : IMcpTool
                 SourceKind = "mcp-inline",
                 SourceSrid = validated.SourceSrid ?? (validated.AddressColumn is not null ? GeocodedSourceSrid : null),
                 TargetSrid = validated.TargetSrid,
-                OverwriteExisting = true,
-                LoadMode = ImportLoadMode.Replace,
+                LoadMode = loadMode,
                 CsvOptions = csvOptions
             };
 
@@ -148,13 +156,28 @@ internal sealed partial class IngestDatasetTool : IMcpTool
         return IngestResult(output);
     }
 
-    private static void EnsureAgentApproved(HttpContext httpContext, ClaimsPrincipal principal)
+    public async Task<McpToolsCallResult> ProposeAsync(
+        HttpContext httpContext,
+        JsonElement? arguments,
+        CancellationToken cancellationToken)
     {
-        if (AgentPrincipal.IsAgent(httpContext)
-            && !AdminApiKeyPermission.IsServerMintedApprovedOperation(principal))
-        {
-            throw new GeoprocessingApprovalRequiredException(AgentApprovalPolicyRef, AgentApprovalGuidance);
-        }
+        McpTelemetry.EnrichActivity("ProposeIngestDataset");
+        McpLog.ToolInvoked(_logger, ToolName, WorkflowFamily);
+
+        await McpCentralApprovalGate.EnsureToolAuthorizedAsync(httpContext, this, cancellationToken)
+            .ConfigureAwait(false);
+        var argument = McpToolHelpers.ParseArguments(arguments, McpJsonContext.Default.McpIngestDatasetArgument);
+        _ = ValidateArguments(argument);
+        _ = ResolveLoadMode(argument.LoadMode);
+        return await McpApprovedToolCall.ProposeAsync(
+            httpContext,
+            new McpToolCallProposal
+            {
+                Tool = this,
+                Arguments = arguments,
+                NextStep = "Read the proposal until it is Succeeded; its resourceIds name the imported table for honua_publish_service.",
+            },
+            cancellationToken).ConfigureAwait(false);
     }
 
     private static McpToolsCallResult IngestResult(McpIngestDatasetOutput output)
@@ -274,7 +297,7 @@ internal sealed partial class IngestDatasetTool : IMcpTool
         var allowFailover = LicenseGate
             .CheckEntitlement(httpContext.RequestServices, GeocodeTool.FailoverEntitlementKey)
             .IsActive;
-        var sourceSrid = validated.SourceSrid ?? GeocodedSourceSrid;
+        // Geocoders answer in WGS 84; the import keeps geocoded points there whatever sourceSrid says.
         return new CsvImportOptions
         {
             AddressColumn = validated.AddressColumn,
@@ -286,7 +309,7 @@ internal sealed partial class IngestDatasetTool : IMcpTool
                     var request = new ForwardGeocodeRequest(
                         Query: address,
                         MaxResults: 1,
-                        SpatialReferenceWkid: sourceSrid);
+                        SpatialReferenceWkid: GeocodedSourceSrid);
                     var result = await coordinator
                         .ForwardGeocodeAsync(request, providerName: null, allowFailover, cancellationToken)
                         .ConfigureAwait(false);
@@ -333,6 +356,7 @@ internal sealed partial class IngestDatasetTool : IMcpTool
             {
                 Success = false,
                 DatasetName = validated.DatasetName,
+                FailedRowCount = importResult.FailedFeatureCount,
                 Warnings = importResult.Warnings,
                 RowErrors = rowErrors,
                 ErrorCode = importResult.ErrorCode,
@@ -356,6 +380,7 @@ internal sealed partial class IngestDatasetTool : IMcpTool
             Success = true,
             DatasetName = validated.DatasetName,
             RowCount = importResult.FeatureCount,
+            FailedRowCount = importResult.FailedFeatureCount,
             ConnectionId = catalogConnection.ConnectionId,
             Schema = importResult.Schema,
             Table = importResult.PhysicalTableName ?? importResult.TableName,
@@ -365,23 +390,56 @@ internal sealed partial class IngestDatasetTool : IMcpTool
             Reprojected = importResult.Reprojected,
             GeometryColumn = ImportedGeometryColumn,
             PrimaryKey = ImportedPrimaryKey,
+            LoadMode = importResult.TargetChange is { } change ? JsonNamingPolicy.CamelCase.ConvertName(change.LoadMode.ToString()) : null,
+            TargetExisted = importResult.TargetChange?.TargetExisted,
+            RowsBefore = importResult.TargetChange?.RowsBefore,
+            RowsAfter = importResult.TargetChange?.RowsAfter,
             Warnings = warnings,
             RowErrors = rowErrors
         };
     }
 
+    // Imported tables live in the server's own database, so its built-in connection is the answer
+    // whenever it can exist; on a fresh install it is created here rather than on first listing.
     // Lookup failures return a CatalogConnectionMatch with a null connection id so the ingest can still succeed, but cancellation is not swallowed.
     private static async Task<CatalogConnectionMatch> TryResolveCatalogConnectionIdAsync(
         IServiceProvider services,
         CancellationToken cancellationToken)
     {
+        if (await TryEnsureImportedDataConnectionAsync(services, cancellationToken).ConfigureAwait(false) is { } builtIn)
+        {
+            return new CatalogConnectionMatch(builtIn, Ambiguous: false);
+        }
+
         var configuration = services.GetService<IConfiguration>();
         var match = await CatalogConnectionDiscovery.FindUniqueAsync(
             services, configuration?["ConnectionStrings:DefaultConnection"], cancellationToken).ConfigureAwait(false);
         return new CatalogConnectionMatch(match.Connection?.Name, match.Ambiguous);
     }
 
+    private static async Task<string?> TryEnsureImportedDataConnectionAsync(IServiceProvider services, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return services.GetService<IImportedDataConnection>() is { } importedData
+                ? await importedData.EnsureNameAsync(cancellationToken).ConfigureAwait(false)
+                : null;
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException and not OutOfMemoryException)
+        {
+            return null;
+        }
+    }
+
     private readonly record struct CatalogConnectionMatch(string? ConnectionId, bool Ambiguous);
+
+    private static ImportLoadMode ResolveLoadMode(string? loadMode) => NormalizeOption(loadMode) switch
+    {
+        null or "createOnly" => ImportLoadMode.CreateOnly,
+        "append" => ImportLoadMode.Append,
+        "replace" => ImportLoadMode.Replace,
+        _ => throw new GeoprocessingValidationException("'loadMode' must be \"createOnly\", \"append\" or \"replace\"."),
+    };
 
     private static string? NormalizeOption(string? value)
         => string.IsNullOrWhiteSpace(value) ? null : value.Trim();

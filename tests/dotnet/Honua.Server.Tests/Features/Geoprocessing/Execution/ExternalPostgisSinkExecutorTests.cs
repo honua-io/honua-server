@@ -1,15 +1,20 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Data;
+using System.Data.Common;
 using System.Text;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
+using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Security.Abstractions;
 using Honua.Geoprocessing;
 using Honua.Geoprocessing.Execution;
 using Honua.ControlPlane;
 using Honua.Server.Tests.Infrastructure;
 using Honua.TestKit.Attributes;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using NetTopologySuite.Features;
 using NetTopologySuite.Geometries;
@@ -96,6 +101,75 @@ public sealed class ExternalPostgisSinkExecutorTests : IAsyncLifetime
         Assert.Equal("committed-external-batch", json.RootElement.GetProperty("batchId").GetString());
         Assert.Equal(1, json.RootElement.GetProperty("featuresWritten").GetInt64());
         Assert.True(json.RootElement.GetProperty("committed").GetBoolean());
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task ExecuteAsync_TargetSridDiffersFromInput_StoresTransformedCoordinates()
+    {
+        var resolver = Substitute.For<ISecureConnectionResolver>();
+        resolver.ResolveConnectionStringAsync("external-target", Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult(_fixture.ConnectionString));
+        var executor = new ExternalPostgisSinkExecutor(Options(), resolver);
+        var input = BuildInputUri(new Feature(
+            new GeometryFactory(new PrecisionModel(), 4326).CreatePoint(new Coordinate(13.405, 52.52)),
+            new AttributesTable { { "name", "berlin" } }));
+
+        var result = await executor.ExecuteAsync(
+            Record(("input", input), ("connectionName", "external-target"), ("schema", _schemaName),
+                ("table", "mercator_out"), ("targetSrid", "3857")),
+            Substitute.For<IJobExecutionContext>(),
+            CancellationToken.None);
+
+        Assert.Equal(ExecutionJobStatus.Succeeded, result.Status);
+        const double earthRadius = 6378137.0;
+        var expectedX = earthRadius * 13.405 * Math.PI / 180.0;
+        var expectedY = earthRadius * Math.Log(Math.Tan(Math.PI / 4.0 + 52.52 * Math.PI / 360.0));
+        await using var connection = await _fixture.DataSource.OpenConnectionAsync();
+        await using var read = new NpgsqlCommand(
+            $"SELECT ST_X(geom), ST_Y(geom), ST_SRID(geom) FROM \"{_schemaName}\".mercator_out", connection);
+        await using var reader = await read.ExecuteReaderAsync();
+        Assert.True(await reader.ReadAsync());
+        Assert.Equal(expectedX, reader.GetDouble(0), 0.01);
+        Assert.Equal(expectedY, reader.GetDouble(1), 0.01);
+        Assert.Equal(3857, reader.GetInt32(2));
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.ProcessExecution)]
+    [Endpoint("POST /geospatial.v1.ProcessService/ExecutePlan")]
+    public async Task ExecuteAsync_ServerOwnedTargetTable_RefusesAsInvalidInputBeforeWriting()
+    {
+        var resolver = Substitute.For<ISecureConnectionResolver>();
+        resolver.ResolveConnectionStringAsync("external-target", Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult(_fixture.ConnectionString));
+        var serverOwnedTables = Substitute.For<IServerOwnedTableCheck>();
+        serverOwnedTables
+            .IsServerOwnedAsync(
+                Arg.Is<DbConnection>(connection => connection.State == ConnectionState.Open),
+                new DatabaseTableName(_schemaName, "owned_out"),
+                Arg.Any<CancellationToken>())
+            .Returns(true);
+        using var services = new ServiceCollection()
+            .AddSingleton(resolver)
+            .AddSingleton(serverOwnedTables)
+            .BuildServiceProvider();
+        var executor = new ExternalPostgisSinkExecutor(
+            Options(), services.GetRequiredService<IServiceScopeFactory>(), NullLogger<ExternalPostgisSinkExecutor>.Instance);
+        var input = BuildInputUri(new Feature(
+            new GeometryFactory(new PrecisionModel(), 4326).CreatePoint(new Coordinate(1, 2)), new AttributesTable()));
+
+        var result = await executor.ExecuteAsync(
+            Record(("input", input), ("connectionName", "external-target"), ("schema", _schemaName),
+                ("table", "owned_out"), ("targetSrid", "4326")),
+            Substitute.For<IJobExecutionContext>(),
+            CancellationToken.None);
+
+        Assert.False(result.IsRetryable);
+        Assert.Contains($"'{_schemaName}.owned_out' is a server-owned table", result.ErrorMessage, StringComparison.Ordinal);
+        await using var connection = await _fixture.DataSource.OpenConnectionAsync();
+        await using var exists = new NpgsqlCommand($"SELECT to_regclass('\"{_schemaName}\".owned_out') IS NULL", connection);
+        Assert.Equal(true, await exists.ExecuteScalarAsync());
     }
 
     [IntegrationTest]

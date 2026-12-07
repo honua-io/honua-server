@@ -45,6 +45,7 @@ internal static class GpxFormatReader
         using var innerReader = XmlReader.Create(stream, settings);
         using var reader = new BoundedDepthXmlReader(innerReader, limits.MaxXmlDepth);
         var geometryFactory = new GeometryFactory(new PrecisionModel(), 4326);
+        var featureIndex = 0;
 
         while (await reader.ReadAsync())
         {
@@ -52,23 +53,33 @@ internal static class GpxFormatReader
 
             if (reader.NodeType == XmlNodeType.Element)
             {
-                IFeature? feature = null;
-                switch (reader.LocalName)
-                {
-                    case "wpt":
-                        feature = await ParseWaypointAsync(reader, geometryFactory, cancellationToken);
-                        break;
-                    case "trk":
-                        feature = await ParseTrackAsync(reader, geometryFactory, cancellationToken);
-                        break;
-                    case "rte":
-                        feature = await ParseRouteAsync(reader, geometryFactory, cancellationToken);
-                        break;
-                }
-
+                var feature = await ReadFeatureAsync(reader, geometryFactory, cancellationToken);
                 if (feature != null)
-                    yield return feature;
+                {
+                    yield return UnreadableSourceFeature.AtIndex(feature, featureIndex++);
+                }
             }
+        }
+    }
+
+    private static async Task<IFeature?> ReadFeatureAsync(
+        XmlReader reader,
+        GeometryFactory factory,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            return reader.LocalName switch
+            {
+                "wpt" => await ParseWaypointAsync(reader, factory, cancellationToken),
+                "trk" => await ParseTrackAsync(reader, factory, cancellationToken),
+                "rte" => await ParseRouteAsync(reader, factory, cancellationToken),
+                _ => null
+            };
+        }
+        catch (UnreadableGeometryException ex)
+        {
+            return UnreadableSourceFeature.Unplaced(ex.Message);
         }
     }
 
@@ -77,16 +88,13 @@ internal static class GpxFormatReader
         GeometryFactory factory,
         CancellationToken cancellationToken)
     {
-        var lat = reader.GetAttribute("lat");
-        var lon = reader.GetAttribute("lon");
-
-        if (lat == null || lon == null ||
-            !double.TryParse(lat, NumberStyles.Float, CultureInfo.InvariantCulture, out var latitude) ||
-            !double.TryParse(lon, NumberStyles.Float, CultureInfo.InvariantCulture, out var longitude))
-            return null;
+        if (ReadLatLon(reader) is not { } position)
+        {
+            return UnreadableSourceFeature.Unplaced("the waypoint's lat or lon attribute is missing or not a number");
+        }
 
         var attributes = new AttributesTable();
-        var geometry = factory.CreatePoint(new Coordinate(longitude, latitude));
+        var geometry = factory.CreatePoint(new Coordinate(position.Longitude, position.Latitude));
 
         using (var subtree = reader.ReadSubtree())
         {
@@ -149,6 +157,13 @@ internal static class GpxFormatReader
         }
     }
 
+    private static (double Longitude, double Latitude)? ReadLatLon(XmlReader reader)
+        => double.TryParse(reader.GetAttribute("lat"), NumberStyles.Float, CultureInfo.InvariantCulture, out var latitude)
+            && double.TryParse(reader.GetAttribute("lon"), NumberStyles.Float, CultureInfo.InvariantCulture, out var longitude)
+            && double.IsFinite(latitude) && double.IsFinite(longitude)
+                ? (longitude, latitude)
+                : null;
+
     private static bool IsContainerElement(string localName) =>
         string.Equals(localName, "extensions", StringComparison.OrdinalIgnoreCase);
 
@@ -176,6 +191,7 @@ internal static class GpxFormatReader
         var isTrack = pointElement == "trkpt";
         var gpxNamespace = reader.NamespaceURI;
         string? pendingName = null;
+        string? unreadablePoint = null;
 
         using var subtree = reader.ReadSubtree();
         await subtree.ReadAsync(); // Position on the container root (trk/rte).
@@ -192,16 +208,15 @@ internal static class GpxFormatReader
                     {
                         AddSegment();
                     }
-                    else if (string.Equals(subtree.LocalName, pointElement, StringComparison.Ordinal))
+                    else if (subtree.NamespaceURI == gpxNamespace && string.Equals(subtree.LocalName, pointElement, StringComparison.Ordinal))
                     {
-                        var lat = subtree.GetAttribute("lat");
-                        var lon = subtree.GetAttribute("lon");
-                        if (lat != null && lon != null &&
-                            double.TryParse(lat, NumberStyles.Float, CultureInfo.InvariantCulture, out var latitude) &&
-                            double.TryParse(lon, NumberStyles.Float, CultureInfo.InvariantCulture, out var longitude))
+                        if (ReadLatLon(subtree) is not { } position)
                         {
-                            coordinates.Add(await ReadPointCoordinateAsync(subtree, longitude, latitude, cancellationToken));
+                            unreadablePoint ??= $"a {pointElement} lat or lon attribute is missing or not a number";
+                            break;
                         }
+
+                        coordinates.Add(await ReadPointCoordinateAsync(subtree, position.Longitude, position.Latitude, cancellationToken));
                     }
                     else if (string.Equals(subtree.LocalName, "name", StringComparison.Ordinal) &&
                              !subtree.IsEmptyElement && !attributes.Exists("name"))
@@ -233,9 +248,9 @@ internal static class GpxFormatReader
         }
 
         AddSegment();
-        if (parts.Count == 0)
+        if (unreadablePoint is not null || parts.Count == 0)
         {
-            return null;
+            return UnreadableSourceFeature.Unplaced(unreadablePoint ?? $"the {(isTrack ? "track" : "route")} has no points");
         }
 
         // BuildGeometry keeps homogeneous segments as MultiLineString/MultiPoint and
@@ -280,7 +295,7 @@ internal static class GpxFormatReader
             if (!double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var elevation) ||
                 !double.IsFinite(elevation))
             {
-                throw new InvalidDataException("GPX point elevation must be a finite number.");
+                throw new UnreadableGeometryException("a point elevation is not a number");
             }
 
             coordinate.Z = elevation;

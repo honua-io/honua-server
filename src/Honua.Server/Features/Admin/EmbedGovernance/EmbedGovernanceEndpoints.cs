@@ -13,6 +13,7 @@ using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Mvc;
 using System.Buffers;
 using System.ComponentModel.DataAnnotations;
+using Honua.Server.Features.Infrastructure.Validation;
 
 namespace Honua.Server.Features.Admin.EmbedGovernance;
 
@@ -182,7 +183,7 @@ internal static partial class EmbedGovernanceEndpoints
     }
 
     private static async Task<Results<Ok<ApiResponse<EmbedUsageResponse>>, BadRequest<ApiResponse<object>>>> HandleUsage(
-        [FromServices] InMemoryEmbedAnalyticsStore analytics,
+        [FromServices] IEmbedAnalyticsStore analytics,
         [FromQuery] string? groupBy,
         [FromQuery] string? integrationId,
         [FromQuery] string? tenantId,
@@ -238,7 +239,7 @@ internal static partial class EmbedGovernanceEndpoints
         scope = new EmbedKeyScope();
 
         var validationResults = new List<ValidationResult>();
-        if (!Validator.TryValidateObject(request, new ValidationContext(request), validationResults, true))
+        if (!TrimSafeDataAnnotationValidator.TryValidate(request, validationResults))
         {
             validationMessage = $"Validation failed: {string.Join(", ", validationResults.Select(r => r.ErrorMessage))}";
             return false;
@@ -403,7 +404,7 @@ internal static partial class EmbedGovernanceEndpoints
             return true;
         }
 
-        return Enum.TryParse(value, ignoreCase: true, out dimension);
+        return Enum.TryParse(value, ignoreCase: true, out dimension) && Enum.IsDefined(dimension);
     }
 
     private static bool TryParseEventType(string value, out EmbedAnalyticsEventType eventType) =>

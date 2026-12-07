@@ -23,6 +23,7 @@ public sealed partial class OperationDispatcher : IOperationInvoker, IOperationP
     private readonly IAuditLog _auditLog;
     private readonly OperationEnvelopeFactory _envelopeFactory;
     private readonly IOperationApprovalReplayVerifier? _approvalReplayVerifier;
+    private readonly IOperationApprovalCoverageVerifier? _approvalCoverageVerifier;
     private readonly TimeProvider _clock;
     private readonly IAgentAuthorityStore? _agentAuthorityStore;
 
@@ -48,6 +49,7 @@ public sealed partial class OperationDispatcher : IOperationInvoker, IOperationP
         _auditLog = auditLog ?? new VolatileOperationAuditLog();
         _envelopeFactory = new OperationEnvelopeFactory(_instanceStore, _auditLog, clock);
         _approvalReplayVerifier = guards?.ApprovalReplayVerifier;
+        _approvalCoverageVerifier = guards?.ApprovalCoverageVerifier;
         _agentAuthorityStore = guards?.AgentAuthorityStore;
         _executors = executors.ToDictionary(executor => executor.OperationId, StringComparer.Ordinal);
     }

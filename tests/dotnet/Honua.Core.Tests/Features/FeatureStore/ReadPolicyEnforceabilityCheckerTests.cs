@@ -82,6 +82,55 @@ public sealed class ReadPolicyEnforceabilityCheckerTests
         target.Should().Be(new UnenforceableReadPolicyTarget("parcels", DataProviderNames.DuckDb));
     }
 
+    // A layer with no numeric identifier field is still described with the fallback object ID name.
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task FindLayerIdentifiedByMaskedFieldAsync_FallbackObjectIdName_ReturnsTheLayer()
+    {
+        var checker = CreateChecker();
+
+        var layer = await checker.FindLayerIdentifiedByMaskedFieldAsync(new FieldMaskTarget("*", "parcels", "objectid"));
+
+        layer.Should().Be("parcels");
+    }
+
+    [Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData("*", "parcels", "PARCELS_OWNER")]
+    [InlineData("maps", "parcels", "parcels_owner")]
+    [InlineData("*", "*", "roads_owner")]
+    [InlineData("Maps", "*", "parcels_owner")]
+    public async Task FindUnknownTargetAsync_ExistingServiceLayerAndField_ReturnsNull(string service, string layer, string attribute)
+    {
+        var checker = CreateChecker();
+
+        var refusal = await checker.FindUnknownTargetAsync(new FieldMaskTarget(service, layer, attribute));
+
+        refusal.Should().BeNull();
+    }
+
+    public static TheoryData<FieldMaskTarget, string> UnknownTargets() => new()
+    {
+        { new FieldMaskTarget("nope", "parcels", "parcels_owner"), "No service named 'nope'." },
+        { new FieldMaskTarget("*", "nope", "parcels_owner"), "No layer named 'nope'." },
+        { new FieldMaskTarget("Maps", "nope", "parcels_owner"), "No layer named 'nope' in service 'Maps'." },
+        { new FieldMaskTarget("*", "parcels", "ssn_typo"), "No field named 'ssn_typo' on the targeted layers." },
+        { new FieldMaskTarget("*", "parcels", "roads_owner"), "No field named 'roads_owner' on the targeted layers." },
+        { new FieldMaskTarget("*", "*", "ssn_typo"), "No field named 'ssn_typo' on the targeted layers." },
+    };
+
+    [Trait("Tier", "Fast")]
+    [Theory]
+    [MemberData(nameof(UnknownTargets))]
+    public async Task FindUnknownTargetAsync_UnknownServiceLayerOrField_ReturnsTheReason(FieldMaskTarget target, string expected)
+    {
+        var checker = CreateChecker();
+
+        var refusal = await checker.FindUnknownTargetAsync(target);
+
+        refusal.Should().Be(expected);
+    }
+
     private static ReadPolicyEnforceabilityChecker CreateChecker()
     {
         var registry = new FeatureDataProviderRegistry(
@@ -147,7 +196,8 @@ public sealed class ReadPolicyEnforceabilityCheckerTests
     {
         Metadata = new MetadataV2ObjectMetadata { Id = id, Name = name },
         Type = MetadataV2ObjectType.FeatureDataset,
-        StorageBindingIds = [bindingId, .. alternativeBindingIds]
+        StorageBindingIds = [bindingId, .. alternativeBindingIds],
+        SchemaFields = [new MetadataV2Field { Name = name + "_owner", Type = MetadataV2FieldType.String }]
     };
 
     private static MetadataV2StorageBinding CreateBinding(string id, string resourceId, string? connectionId, int storageLayerId) => new()

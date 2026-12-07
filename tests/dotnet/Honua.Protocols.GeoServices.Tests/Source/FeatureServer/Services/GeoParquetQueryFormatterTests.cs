@@ -415,7 +415,7 @@ public sealed partial class GeoParquetQueryFormatterTests(ITestOutputHelper outp
         reader.NumRowGroups.Should().BeGreaterThanOrEqualTo(10);
     }
 
-    [Fact]
+    [UnitTest]
     public async Task FormatAsGeoParquet_WithFeatures_WritesReadableParquetWithGeoMetadata()
     {
         var layer = CreateLayer(
@@ -509,7 +509,7 @@ public sealed partial class GeoParquetQueryFormatterTests(ITestOutputHelper outp
         geoDoc.RootElement.GetProperty("primary_column").GetString().Should().Be("geometry");
     }
 
-    [Fact]
+    [UnitTest]
     public void FormatAsGeoParquet_WithUntypedGeometry_EmitsEmptyGeometryTypes()
     {
         var resource = CreateResourceWithGeometryType(
@@ -535,7 +535,7 @@ public sealed partial class GeoParquetQueryFormatterTests(ITestOutputHelper outp
             .GetProperty("geometry_types").EnumerateArray().Should().BeEmpty();
     }
 
-    [Fact]
+    [UnitTest]
     public void FormatAsGeoParquet_WithMixed2DAnd3DPage_AdvertisesBothGeometryTypes()
     {
         var resource = CreateResource(
@@ -564,7 +564,7 @@ public sealed partial class GeoParquetQueryFormatterTests(ITestOutputHelper outp
             .Select(element => element.GetString()).Should().Equal("Point", "Point Z");
     }
 
-    [Fact]
+    [UnitTest]
     public void FormatAsGeoParquet_EmptyResult_ReturnsValidParquetWithEmptyGeometryTypes()
     {
         var layer = CreateLayer(
@@ -599,7 +599,7 @@ public sealed partial class GeoParquetQueryFormatterTests(ITestOutputHelper outp
             "empty GeoParquet file must have geometry_types:[] per spec §4.1");
     }
 
-    [Fact]
+    [UnitTest]
     public async Task FormatAsGeoParquet_AppliesGeometryPrecisionAndDimensionFiltering()
     {
         var layer = CreateLayer(Field("objectid", MetadataV2FieldType.BigInteger, nullable: false));
@@ -638,7 +638,7 @@ public sealed partial class GeoParquetQueryFormatterTests(ITestOutputHelper outp
         double.IsNaN(point.Coordinate.M).Should().BeTrue();
     }
 
-    [Fact]
+    [UnitTest]
     public void FormatAsGeoParquet_WithZmGeometryAndReturnMTrue_ThrowsInvalidOperation()
     {
         var layer = CreateLayer(Field("objectid", MetadataV2FieldType.BigInteger, nullable: false));
@@ -663,7 +663,7 @@ public sealed partial class GeoParquetQueryFormatterTests(ITestOutputHelper outp
             .WithMessage("*GeoParquet*returnM=true*XY and XYZ geometries*");
     }
 
-    [Fact]
+    [UnitTest]
     public async Task FormatAsGeoParquet_WithoutGeometry_OmitsGeometryColumn()
     {
         var layer = CreateLayer(
@@ -700,7 +700,7 @@ public sealed partial class GeoParquetQueryFormatterTests(ITestOutputHelper outp
         hasGeoKey.Should().BeFalse();
     }
 
-    [Fact]
+    [UnitTest]
     public async Task FormatAsGeoParquet_WithOutFields_IncludesOnlyRequestedFields()
     {
         var layer = CreateLayer(
@@ -739,7 +739,7 @@ public sealed partial class GeoParquetQueryFormatterTests(ITestOutputHelper outp
             .Should().Equal("objectid", "geometry", "name", "bbox");
     }
 
-    [Fact]
+    [UnitTest]
     public void FormatAsGeoParquet_GeoMetadata_IncludesCrsAndGeometryType()
     {
         var layer = CreateLayer(
@@ -775,7 +775,7 @@ public sealed partial class GeoParquetQueryFormatterTests(ITestOutputHelper outp
         geomCol.TryGetProperty("crs", out _).Should().BeFalse("EPSG:4326 should omit crs key (implies OGC:CRS84)");
     }
 
-    [Fact]
+    [UnitTest]
     public async Task FormatAsGeoParquet_WithDateTimeField_MapsToTimestampType()
     {
         var layer = CreateLayer(
@@ -810,7 +810,7 @@ public sealed partial class GeoParquetQueryFormatterTests(ITestOutputHelper outp
         updatedAtField.DataType.Should().BeOfType<Apache.Arrow.Types.TimestampType>();
     }
 
-    [Fact]
+    [UnitTest]
     public async Task FormatAsGeoParquet_WithUnspecifiedDateTimeKind_TreatsAsUtc()
     {
         var layer = CreateLayer(
@@ -849,7 +849,7 @@ public sealed partial class GeoParquetQueryFormatterTests(ITestOutputHelper outp
         storedValue!.Value.DateTime.Should().Be(unspecifiedTimestamp);
     }
 
-    [Fact]
+    [UnitTest]
     public async Task FormatAsGeoParquet_WithEpochMillisecondTemporalValues_PreservesDateAndTimestampColumns()
     {
         var layer = CreateLayer(
@@ -932,7 +932,7 @@ public sealed partial class GeoParquetQueryFormatterTests(ITestOutputHelper outp
             .Which.Unit.Should().Be(Apache.Arrow.Types.TimeUnit.Microsecond);
     }
 
-    [Fact]
+    [UnitTest]
     public void FormatAsGeoParquet_EmptyResultWithUnresolvableSrid_ThrowsInvalidOperation()
     {
         var layer = CreateLayer(
@@ -953,7 +953,7 @@ public sealed partial class GeoParquetQueryFormatterTests(ITestOutputHelper outp
             .WithMessage("*SRID 987654*no PROJJSON*");
     }
 
-    [Fact]
+    [UnitTest]
     public async Task FormatAsGeoParquet_WithNon4326Srid_EmitsProjJsonCrs()
     {
         var layer = CreateLayer(Field("objectid", MetadataV2FieldType.BigInteger, nullable: false));
@@ -998,7 +998,7 @@ public sealed partial class GeoParquetQueryFormatterTests(ITestOutputHelper outp
         point.Y.Should().BeApproximately(northing, 1e-6);
     }
 
-    [Fact]
+    [UnitTest]
     public void FormatAsGeoParquet_WithWebMercatorAliasSrid_EmitsEpsg3857Crs()
     {
         var layer = CreateLayer(Field("objectid", MetadataV2FieldType.BigInteger, nullable: false));
@@ -1028,7 +1028,7 @@ public sealed partial class GeoParquetQueryFormatterTests(ITestOutputHelper outp
         id.GetProperty("code").GetInt32().Should().Be(3857);
     }
 
-    [Fact]
+    [UnitTest]
     public void FormatAsGeoParquet_WithNon4326SridEmptyResult_EmitsProjJsonCrs()
     {
         var layer = CreateLayer(Field("objectid", MetadataV2FieldType.BigInteger, nullable: false));
@@ -1052,7 +1052,7 @@ public sealed partial class GeoParquetQueryFormatterTests(ITestOutputHelper outp
         geomCol.GetProperty("crs").GetProperty("id").GetProperty("code").GetInt32().Should().Be(25832);
     }
 
-    [Fact]
+    [UnitTest]
     public void FormatAsGeoParquet_WithUnresolvableSrid_ThrowsPreciseError()
     {
         var layer = CreateLayer(Field("objectid", MetadataV2FieldType.BigInteger, nullable: false));
@@ -1074,7 +1074,7 @@ public sealed partial class GeoParquetQueryFormatterTests(ITestOutputHelper outp
             .WithMessage("*SRID 987654*no PROJJSON*");
     }
 
-    [Fact]
+    [UnitTest]
     public async Task FormatAsGeoParquet_WithRuntimeDistanceAttribute_IncludesDistanceColumn()
     {
         var layer = CreateLayer(
@@ -1112,7 +1112,7 @@ public sealed partial class GeoParquetQueryFormatterTests(ITestOutputHelper outp
         distanceArray.GetValue(0).Should().BeApproximately(42.5, 1e-9);
     }
 
-    [Fact]
+    [UnitTest]
     public async Task FormatAsGeoParquet_WithRuntimeDistanceOnlyOnLaterRow_IncludesDistanceColumn()
     {
         var layer = CreateLayer(
@@ -1158,7 +1158,7 @@ public sealed partial class GeoParquetQueryFormatterTests(ITestOutputHelper outp
         distanceArray.GetValue(1).Should().BeApproximately(42.5, 1e-9);
     }
 
-    [Fact]
+    [UnitTest]
     public async Task FormatAsGeoParquet_WithOutFieldsAndRuntimeDistance_ExcludesUnrequestedRuntimeFields()
     {
         var layer = CreateLayer(
@@ -1197,7 +1197,7 @@ public sealed partial class GeoParquetQueryFormatterTests(ITestOutputHelper outp
                 "runtime fields not in outFields should be excluded, matching JSON/GeoJSON behavior");
     }
 
-    [Fact]
+    [UnitTest]
     public async Task FormatAsGeoParquet_WithBase64ByteaAttribute_DecodesBytes()
     {
         var layer = CreateLayer(
@@ -1236,7 +1236,7 @@ public sealed partial class GeoParquetQueryFormatterTests(ITestOutputHelper outp
         dataArray.GetBytes(0).ToArray().Should().Equal(rawBytes);
     }
 
-    [Fact]
+    [UnitTest]
     public async Task FormatAsGeoParquet_WithNativeByteArrayAttribute_PreservesBytes()
     {
         var layer = CreateLayer(
@@ -1272,7 +1272,7 @@ public sealed partial class GeoParquetQueryFormatterTests(ITestOutputHelper outp
         dataArray.GetBytes(0).ToArray().Should().Equal(rawBytes);
     }
 
-    [Fact]
+    [UnitTest]
     public async Task FormatAsGeoParquet_AllSqlTypes_SchemaAndBuilderTypesAreConsistent()
     {
         var layer = CreateLayer(
@@ -1418,7 +1418,7 @@ public sealed partial class GeoParquetQueryFormatterTests(ITestOutputHelper outp
         }
     }
 
-    [Fact]
+    [UnitTest]
     public void FormatAsGeoParquet_With2DGeometryAndReturnZTrue_DoesNotAdvertiseZ()
     {
         // A 2D-only layer/feature with returnZ=true must not claim "Point Z" in metadata
@@ -1451,7 +1451,7 @@ public sealed partial class GeoParquetQueryFormatterTests(ITestOutputHelper outp
             .Should().Be("Point", "2D geometry should not advertise Z even when returnZ=true");
     }
 
-    [Fact]
+    [UnitTest]
     public void FormatAsGeoParquet_GeoMetadata_DeclaresCoveringBbox()
     {
         var layer = CreateLayer(Field("objectid", MetadataV2FieldType.BigInteger, nullable: false));
@@ -1490,7 +1490,7 @@ public sealed partial class GeoParquetQueryFormatterTests(ITestOutputHelper outp
         structType.Fields.Select(f => f.Name).Should().Equal("xmin", "ymin", "xmax", "ymax");
     }
 
-    [Fact]
+    [UnitTest]
     public async Task FormatAsGeoParquet_PerRowBbox_EqualsGeometryEnvelope()
     {
         var layer = CreateLayer(Field("objectid", MetadataV2FieldType.BigInteger, nullable: false));
@@ -1527,7 +1527,7 @@ public sealed partial class GeoParquetQueryFormatterTests(ITestOutputHelper outp
         BboxOrdinate(bbox, "ymax", 0).Should().Be(expected.MaxY);
     }
 
-    [Fact]
+    [UnitTest]
     public async Task FormatAsGeoParquet_NullOrEmptyGeometry_ProducesNullBbox()
     {
         var layer = CreateLayer(Field("objectid", MetadataV2FieldType.BigInteger, nullable: false));
@@ -1591,7 +1591,7 @@ public sealed partial class GeoParquetQueryFormatterTests(ITestOutputHelper outp
     // graph compiled from a source with a geometry column but no declared layer geometry type leaves
     // it unset. Reading only the typed slot would serve an attribute-only Parquet file and silently
     // drop the geometry for every consumer.
-    [Fact]
+    [UnitTest]
     public async Task FormatAsGeoParquet_WhenSpatialSlotIsAbsentButSchemaDeclaresGeometry_StillWritesGeometryColumn()
     {
         // The expected ordinates are chosen here, encoded to WKB by NetTopologySuite and read back
@@ -1652,7 +1652,7 @@ public sealed partial class GeoParquetQueryFormatterTests(ITestOutputHelper outp
             .Select(e => e.GetString()).Should().Equal("Point");
     }
 
-    [Fact]
+    [UnitTest]
     public async Task FormatAsGeoParquet_WithReflectionDisabled_WritesConcreteGeometryTypesValuesAndMetadata()
     {
         var run = await ReflectionDisabledCloudNativeProbe.RunAsync(ReflectionDisabledCloudNativeProbe.GeoParquetFormat);
@@ -1717,7 +1717,7 @@ public sealed partial class GeoParquetQueryFormatterTests(ITestOutputHelper outp
             .Select(element => element.GetString()).Should().Equal("bbox", "xmin");
     }
 
-    [Fact]
+    [UnitTest]
     public void SerializeGeometryTypes_SortsOrdinallyAndEscapesLikeTheDefaultSerializer()
     {
         string[] geometryTypes = ["Polygon", "Point Z", "Point", "\"odd\\<type>+"];

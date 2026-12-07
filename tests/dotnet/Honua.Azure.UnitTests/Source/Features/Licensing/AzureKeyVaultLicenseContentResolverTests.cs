@@ -175,7 +175,7 @@ public sealed class AzureKeyVaultLicenseContentResolverTests
                     [relabeledKeyId] = license.PublicKeySetting
                 }
             }),
-            new BouncyCastleEd25519Verifier(),
+            new MlDsaLicenseSignatureVerifier(),
             NullLogger<FileBackedLicenseService>.Instance,
             [resolver]);
 
@@ -195,12 +195,12 @@ public sealed class AzureKeyVaultLicenseContentResolverTests
         var resolver = CreateResolver(_ => throw new RequestFailedException(404, "SecretNotFound"));
         using var service = new FileBackedLicenseService(
             Options.Create(new LicenseOptions { Edition = HonuaEdition.Pro, LicenseContentSecretRef = ValidRef }),
-            new BouncyCastleEd25519Verifier(),
+            new MlDsaLicenseSignatureVerifier(),
             NullLogger<FileBackedLicenseService>.Instance,
             [resolver]);
 
         var error = await Assert.ThrowsAsync<InvalidOperationException>(() => service.StartAsync(CancellationToken.None));
-        Assert.Contains("Honua Pro startup refused: license missing.", error.Message);
+        Assert.Contains("Honua Pro startup refused: the license secret could not be read", error.Message);
 
         var snapshot = service.GetSnapshot();
         snapshot.Edition.Should().Be(HonuaEdition.Pro);

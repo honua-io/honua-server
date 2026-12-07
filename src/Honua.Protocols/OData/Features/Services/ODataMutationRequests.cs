@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Features.FeatureStore.Abstractions;
+using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 
 namespace Honua.Protocols.OData.Services;
@@ -11,7 +12,12 @@ internal sealed record ODataCreateRequest(
     MetadataV2Object? Resource, IFeatureReader Reader);
 
 internal sealed record ODataMutationTarget(
-    int StorageLayerId, MetadataV2Object Resource, IFeatureReader Reader);
+    int StorageLayerId, MetadataV2Object Resource, IFeatureReader Reader)
+{
+    public required int PublicLayerId { get; init; }
+
+    public Feature? StoredFeature { get; init; }
+}
 
 internal sealed record ODataUpdateRequest(
     int LayerId, long ObjectId, ParsedFeaturePayload Payload, string BaseUrl,

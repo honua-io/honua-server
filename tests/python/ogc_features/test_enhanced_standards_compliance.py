@@ -32,7 +32,18 @@ SCHEMA_VALID_FES_TEMPORAL_OPERATORS = {
 }
 
 MINIMUM_FES_TEMPORAL_OPERATORS = {"After", "Before", "During"}
+FES_SPATIAL_OPERATORS = {
+    "BBOX", "Equals", "Disjoint", "Intersects", "Touches", "Crosses",
+    "Within", "Contains", "Overlaps", "Beyond", "DWithin",
+}
 ADVERTISED_FES_TEMPORAL_OPERATORS = MINIMUM_FES_TEMPORAL_OPERATORS | {"TEquals"}
+FES_CONFORMANCE_CONSTRAINTS = {
+    "ImplementsQuery", "ImplementsAdHocQuery", "ImplementsFunctions", "ImplementsResourceId",
+    "ImplementsMinStandardFilter", "ImplementsStandardFilter", "ImplementsMinSpatialFilter",
+    "ImplementsSpatialFilter", "ImplementsMinTemporalFilter", "ImplementsTemporalFilter",
+    "ImplementsVersionNav", "ImplementsSorting", "ImplementsExtendedOperators",
+    "ImplementsMinimumXPath", "ImplementsSchemaElementFunc",
+}
 
 
 def _wfs_get_capabilities(http_client: httpx.Client) -> httpx.Response:
@@ -104,16 +115,9 @@ class TestEnhancedStandardsCompliance:
         for constraint in required_constraints:
             assert constraint in constraint_names, f"Missing required constraint: {constraint}"
 
-        # Enhanced conformance classes
-        enhanced_constraints = {
-            "ImplementsCQL2Text",
-            "ImplementsCQL2JSON",
-            "ImplementsCQL2SpatialOperators",
-            "ImplementsCQL2TemporalOperators"
-        }
-
-        for constraint in enhanced_constraints:
-            assert constraint in constraint_names, f"Missing enhanced constraint: {constraint}"
+        assert constraint_names <= FES_CONFORMANCE_CONSTRAINTS, (
+            f"Constraints outside FES 2.0: {sorted(constraint_names - FES_CONFORMANCE_CONSTRAINTS)}"
+        )
 
     @pytest.mark.integration
     @pytest.mark.ogc
@@ -134,8 +138,6 @@ class TestEnhancedStandardsCompliance:
         assert temporal_names == ADVERTISED_FES_TEMPORAL_OPERATORS
         assert constraint_defaults["ImplementsMinTemporalFilter"] == "TRUE"
         assert constraint_defaults["ImplementsTemporalFilter"] == "FALSE"
-        assert constraint_defaults["ImplementsTemporalInstant"] == "TRUE"
-        assert constraint_defaults["ImplementsTemporalPeriod"] == "TRUE"
 
     @pytest.mark.integration
     @pytest.mark.ogc
@@ -173,8 +175,7 @@ class TestEnhancedStandardsCompliance:
 
         assert functions == []
         assert constraint_defaults["ImplementsFunctions"] == "FALSE"
-        assert constraint_defaults["ImplementsArithmeticOperators"] == "FALSE"
-        assert constraint_defaults["ImplementsCQL2Functions"] == "FALSE"
+        assert constraint_defaults["ImplementsExtendedOperators"] == "FALSE"
 
     @pytest.mark.integration
     @pytest.mark.ogc
@@ -277,7 +278,7 @@ class TestEnhancedStandardsCompliance:
         spatial_ops = root.findall(".//fes:SpatialOperator", ns)
         if len(spatial_ops) >= 8:
             passed_checks += 1
-        if len(spatial_ops) >= 12:
+        if {op.attrib["name"] for op in spatial_ops} == FES_SPATIAL_OPERATORS:
             passed_checks += 1
 
         # FES function advertisement consistency (2 checks)
@@ -285,18 +286,13 @@ class TestEnhancedStandardsCompliance:
         functions = root.findall(".//fes:Function", ns)
         if constraint_defaults.get("ImplementsFunctions") == "FALSE" and len(functions) == 0:
             passed_checks += 1
-        if constraint_defaults.get("ImplementsArithmeticOperators") == "FALSE":
+        if constraint_defaults.get("ImplementsExtendedOperators") == "FALSE":
             passed_checks += 1
 
-        # CQL2 support (3 checks)
-        total_checks += 3
-        cql2_constraints = {"ImplementsCQL2Text", "ImplementsCQL2JSON", "ImplementsCQL2SpatialOperators"}
-        passed_checks += len(cql2_constraints.intersection(constraint_names))
-
-        # Enhanced features (3 checks)
-        total_checks += 3
-        enhanced_constraints = {"ImplementsFunctions", "ImplementsArithmeticOperators", "ImplementsExtendedOperators"}
-        passed_checks += len(enhanced_constraints.intersection(constraint_names))
+        # Only FES 2.0 conformance constraint names (1 check)
+        total_checks += 1
+        if constraint_names <= FES_CONFORMANCE_CONSTRAINTS:
+            passed_checks += 1
 
         compliance_score = passed_checks / total_checks
 

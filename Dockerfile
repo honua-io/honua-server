@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.7@sha256:a57df69d0ea827fb7266491f2813635de6f17269be881f696fbfdf2d83dda33e
-# Default rc.2 serving image: chiseled JIT runtime and PostGIS-only database stores.
-# Native AOT remains available separately through docker/Dockerfile.aot.
+# Chiseled JIT serving image variant (-jit / -full); PostGIS-only by default, additional stores via HONUA_STORE_PROFILE=full.
+# The default published serving image is Native AOT (docker/Dockerfile.aot).
 # Enhanced security: minimal attack surface, non-root user, read-only filesystem
 
 # Base images are digest-pinned for reproducible builds and supply-chain integrity.
@@ -10,8 +10,8 @@
 # These ARG defaults are the single source of truth for the mirrored bases:
 # scripts/ci/base-image-mirrors.sh reads them and the nightly `mirror-base-images`
 # job mirrors exactly what it prints, so no second digest list needs updating.
-ARG DOTNET_SDK_IMAGE=mcr.microsoft.com/dotnet/sdk:11.0.100-resolute@sha256:65f3c7c6a25a239ab3e6719f2896147e7b68242ff2d8818dd70498bde6ef8bea
-ARG DOTNET_ASPNET_IMAGE=mcr.microsoft.com/dotnet/aspnet:11.0.0-resolute-chiseled-extra@sha256:cea9d5494f358fe43082300c24d1cd9f651066b6b7de1e5735bca8d3ade68649
+ARG DOTNET_SDK_IMAGE=mcr.microsoft.com/dotnet/sdk:11.0.100-resolute@sha256:df45bb838cf806ad4436aac1bf2246187824dd6b87c7c6d08b35238a33a57112
+ARG DOTNET_ASPNET_IMAGE=mcr.microsoft.com/dotnet/aspnet:11.0.0-resolute-chiseled-extra@sha256:7155f29d8f7a7e45497d1b47ff8ea880919f1a8879d02368cd63bec71ef8d5f0
 
 ARG HONUA_STORE_PROFILE=postgis
 ARG HONUA_INCLUDE_SQLSERVER
@@ -117,7 +117,7 @@ RUN --mount=type=cache,target=/root/.nuget/packages \
 # Copy source code
 COPY . .
 
-# Build application (disable AOT for default image).
+# Build application (JIT variant; Native AOT default is built by docker/Dockerfile.aot).
 # SC2086 suppression rationale: EXTRA_MSBUILD_ARGS holds multiple MSBuild flags that must
 # word-split into separate `-p:` arguments. Quoting collapses them into a single (invalid) argument.
 ARG CONFIGURATION=Release
@@ -233,7 +233,7 @@ ENV HOME=/tmp/honua \
     TMPDIR=/tmp/honua \
     XDG_CACHE_HOME=/tmp/honua/cache \
     TemporaryFiles__StorageDirectory=/tmp/honua/temp \
-    FileStorage__LocalStorage__BasePath=/tmp/honua/storage \
+    FileStorage__LocalStorage__BasePath=/var/lib/honua/storage \
     SceneGeneration__OutputRoot=/var/lib/honua/storage/scenes-generated \
     ASPNETCORE_ENVIRONMENT=Production \
     HONUA_DEFAULT_FONT_PATH=/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf \

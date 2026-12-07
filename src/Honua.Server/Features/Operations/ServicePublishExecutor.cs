@@ -167,6 +167,7 @@ internal sealed class ServicePublishExecutor
             Table = GetRequired(request, "table"),
             LayerName = GetOptional(request, "layerName"),
             ServiceName = request.ServiceName,
+            PublicName = request.Parameters.GetValueOrDefault("publicName"),
             TargetSrid = GetInt(request, "srid"),
             GeometryColumn = GetOptional(request, "geometryColumn"),
             PrimaryKey = GetOptional(request, "primaryKey"),
@@ -246,6 +247,7 @@ internal sealed class ServicePublishExecutor
             ExactTypes = GetBool(request, "exactTypes"),
             Fields = request.Fields,
             ServiceName = request.ServiceName,
+            ServiceLayerIndex = GetInt(request, "serviceLayerIndex"),
             FolderId = request.Parameters.TryGetValue("folderId", out var folderId)
                 ? new MetadataV2FolderSelection(folderId) : default,
             PublicName = request.Parameters.GetValueOrDefault("publicName"),

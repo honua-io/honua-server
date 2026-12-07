@@ -41,4 +41,47 @@ public sealed class FileStorageServiceExtensionsTests
         options.LocalStorage.CreateDirectoryIfNotExists.Should().BeTrue();
         storage.Should().BeOfType<LocalFileStorage>();
     }
+
+    [UnitTheory]
+    [InlineData("S3")]
+    [InlineData("1")]
+    [InlineData("Blob")]
+    public void AddCloudFileStorage_UnrecognisedProvider_RefusesNamingTheAcceptedValues(string configured)
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["FileStorage:Provider"] = configured })
+            .Build();
+
+        var register = () => new ServiceCollection().AddCloudFileStorage(configuration);
+
+        register.Should().Throw<InvalidOperationException>()
+            .WithMessage($"FileStorage:Provider '{configured}' is not a storage provider. Use one of: Local, AwsS3, AzureBlob.");
+    }
+
+    [UnitTheory]
+    [InlineData(null, CloudStorageProvider.Local)]
+    [InlineData("local", CloudStorageProvider.Local)]
+    [InlineData(" awss3 ", CloudStorageProvider.AwsS3)]
+    [InlineData("AzureBlob", CloudStorageProvider.AzureBlob)]
+    public void Parse_AcceptedValue_ReturnsProvider(string? configured, CloudStorageProvider expected)
+    {
+        CloudStorageProviderSetting.Parse(configured).Should().Be(expected);
+    }
+
+    [UnitTheory]
+    [InlineData("/tmp/honua/storage")]
+    [InlineData("/var/tmp/honua")]
+    [InlineData("/tmp")]
+    public void IsTemporary_TemporaryDirectory_IsRecognised(string basePath)
+    {
+        LocalStorageDurability.IsTemporary(basePath).Should().BeTrue();
+    }
+
+    [UnitTheory]
+    [InlineData("/var/lib/honua/storage")]
+    [InlineData("/tmpdata/honua")]
+    public void IsTemporary_LastingDirectory_IsNotTemporary(string basePath)
+    {
+        LocalStorageDurability.IsTemporary(basePath).Should().BeFalse();
+    }
 }

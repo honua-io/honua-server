@@ -10,6 +10,7 @@ using Honua.Core.Features.Identity.Abstractions;
 using Honua.Core.Features.Identity.Domain;
 using Honua.Infrastructure.Models;
 using Honua.Server.Features.Admin.Models;
+using Honua.Server.Features.Console;
 using Honua.Server.Features.Console.Models;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
@@ -90,7 +91,7 @@ public sealed class ConsoleAccessEndpointsTests : IAsyncLifetime
         Assert.Equal(EnvironmentId, overview.EnvironmentId);
         Assert.Contains(overview.Roles, static role => role.Name == "admin" && !role.IsCustom);
         Assert.Contains(overview.Permissions, static permission => permission.Key == "manage-roles");
-        Assert.True(overview.CanManageRoles);
+        Assert.False(overview.CanManageRoles);
 
         var membersResponse = await _client.GetAsync($"/api/v1/console/access/{EnvironmentId}/members");
         Assert.Equal(HttpStatusCode.OK, membersResponse.StatusCode);
@@ -120,7 +121,7 @@ public sealed class ConsoleAccessEndpointsTests : IAsyncLifetime
             grant.Service == "console-access" && grant.Layer == EnvironmentId && grant.Operation == "environment-membership");
         Assert.DoesNotContain(persistedCreate.Permissions, static grant => grant.Operation == "workspace-membership");
         Assert.Contains(persistedCreate.Permissions, static grant => grant.Operation == "query");
-        Assert.Contains(persistedCreate.Permissions, static grant => grant.Operation == "publish");
+        Assert.Contains(persistedCreate.Permissions, static grant => grant.Operation == "approve");
         Assert.DoesNotContain(persistedCreate.Permissions, static grant => grant.Operation == "view-public");
 
         var updateRequest = createRequest with
@@ -145,7 +146,7 @@ public sealed class ConsoleAccessEndpointsTests : IAsyncLifetime
         Assert.Contains(persistedUpdate.Permissions, static grant =>
             grant.Service == "console-access" && grant.Layer == EnvironmentId && grant.Operation == "environment-membership");
         Assert.DoesNotContain(persistedUpdate.Permissions, static grant => grant.Operation == "workspace-membership");
-        Assert.Contains(persistedUpdate.Permissions, static grant => grant.Operation == "write");
+        Assert.Contains(persistedUpdate.Permissions, static grant => grant.Operation == "insert");
         Assert.DoesNotContain(persistedUpdate.Permissions, static grant => grant.Operation == "comment");
 
         var auditResponse = await _client.GetAsync(
@@ -472,7 +473,7 @@ public sealed class ConsoleAccessEndpointsTests : IAsyncLifetime
 
     [IntegrationTest]
     [Endpoint("GET /api/v1/console/access/{environmentId}/members")]
-    public async Task ConsoleAccess_Members_OnlyIncludeRolesAssignedInRequestedEnvironment()
+    public async Task ConsoleAccess_Members_IncludeBuiltInRolesAndOnlyCustomRolesOfRequestedEnvironment()
     {
         const string firstEnvironment = "members-first";
         const string secondEnvironment = "members-second";
@@ -510,7 +511,8 @@ public sealed class ConsoleAccessEndpointsTests : IAsyncLifetime
         Assert.Contains(firstMembership.Members, member =>
             member.Id == both.UserId && member.RoleName == firstRole.Name);
         Assert.DoesNotContain(firstMembership.Members, member => member.Id == secondOnly.UserId);
-        Assert.DoesNotContain(firstMembership.Members, member => member.Id == builtInOnly.UserId);
+        Assert.Contains(firstMembership.Members, member =>
+            member.Id == builtInOnly.UserId && member.RoleName == "admin" && !member.IsCustomRole);
 
         var secondMembership = await ReadAsync<ConsoleTeamMembership>(
             await _client.GetAsync($"/api/v1/console/access/{secondEnvironment}/members"));
@@ -518,14 +520,14 @@ public sealed class ConsoleAccessEndpointsTests : IAsyncLifetime
         Assert.Contains(secondMembership.Members, member =>
             member.Id == both.UserId && member.RoleName == secondRole.Name);
         Assert.DoesNotContain(secondMembership.Members, member => member.Id == firstOnly.UserId);
-        Assert.DoesNotContain(secondMembership.Members, member => member.Id == builtInOnly.UserId);
+        Assert.Contains(secondMembership.Members, member => member.Id == builtInOnly.UserId);
 
         var firstOverview = await ReadAsync<ConsoleRbacOverview>(
             await _client.GetAsync($"/api/v1/console/access/{firstEnvironment}/roles"));
         var secondOverview = await ReadAsync<ConsoleRbacOverview>(
             await _client.GetAsync($"/api/v1/console/access/{secondEnvironment}/roles"));
-        Assert.Equal(2, firstOverview.MembersAffected);
-        Assert.Equal(2, secondOverview.MembersAffected);
+        Assert.Equal(firstMembership.ActiveCount, firstOverview.MembersAffected);
+        Assert.Equal(secondMembership.ActiveCount, secondOverview.MembersAffected);
     }
 
     private async Task<ConsoleRbacRole> CreateRoleAsync(string environmentId, string name)
@@ -560,4 +562,16 @@ public sealed class ConsoleAccessEndpointsTests : IAsyncLifetime
         var message = Assert.IsType<string>(envelope.Message);
         Assert.Contains("unique across environments", message, StringComparison.OrdinalIgnoreCase);
     }
+
+    [UnitTheory]
+    [InlineData("view-public", "query")]
+    [InlineData("read", "query")]
+    [InlineData("comment", "insert")]
+    [InlineData("draft", "update")]
+    [InlineData("publish", "approve")]
+    [InlineData("manage-roles", "admin")]
+    [InlineData(" Export ", "export")]
+    [InlineData("*", "*")]
+    public void ToCanonicalOperation_ConsolePermissionKey_ReturnsExpectedOperation(string permissionKey, string operation)
+        => Assert.Equal(operation, ConsoleAccessEndpoints.ToCanonicalOperation(permissionKey));
 }

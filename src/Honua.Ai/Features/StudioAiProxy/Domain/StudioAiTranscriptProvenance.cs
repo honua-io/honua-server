@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Text.Json.Serialization;
+using Honua.Infrastructure.Signing;
 
 namespace Honua.Ai.StudioAiProxy.Domain;
 
@@ -20,10 +21,12 @@ public sealed class StudioAiTranscriptCertification
 
 public sealed class StudioAiSignedTranscript
 {
-    [JsonPropertyName("schemaVersion")] public string SchemaVersion { get; init; } = "honua.studio-ai.transcript.v1";
-    [JsonPropertyName("canonicalization")] public string Canonicalization { get; init; } = "honua-canonical-json-v1";
-    [JsonPropertyName("digestAlgorithm")] public string DigestAlgorithm { get; init; } = "sha-256";
-    [JsonPropertyName("signatureAlgorithm")] public string SignatureAlgorithm { get; init; } = "Ed25519";
+    internal const string CurrentSchemaVersion = "honua.studio-ai.transcript.v2";
+
+    [JsonRequired, JsonPropertyName("schemaVersion")] public string SchemaVersion { get; init; } = CurrentSchemaVersion;
+    [JsonRequired, JsonPropertyName("canonicalization")] public string Canonicalization { get; init; } = "honua-canonical-json-v1";
+    [JsonRequired, JsonPropertyName("digestAlgorithm")] public string DigestAlgorithm { get; init; } = "sha-256";
+    [JsonRequired, JsonPropertyName("signatureAlgorithm")] public string SignatureAlgorithm { get; init; } = MlDsa65.Algorithm;
     [JsonPropertyName("keyId")] public required string KeyId { get; init; }
     [JsonPropertyName("canonicalTranscript")] public required string CanonicalTranscript { get; init; }
     [JsonPropertyName("transcriptDigest")] public required string TranscriptDigest { get; init; }
@@ -39,7 +42,7 @@ public sealed class StudioAiTranscriptSigningManifest
 public sealed class StudioAiTranscriptVerificationKey
 {
     [JsonPropertyName("keyId")] public required string KeyId { get; init; }
-    [JsonPropertyName("algorithm")] public string Algorithm { get; init; } = "Ed25519";
+    [JsonPropertyName("algorithm")] public string Algorithm { get; init; } = MlDsa65.Algorithm;
     [JsonPropertyName("publicKey")] public required string PublicKey { get; init; }
     [JsonPropertyName("fingerprint")] public required string Fingerprint { get; init; }
     [JsonPropertyName("notBefore")] public DateTimeOffset? NotBefore { get; init; }

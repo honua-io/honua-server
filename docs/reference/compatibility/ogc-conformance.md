@@ -6,8 +6,9 @@ resource: "honua://capability/serve.ogc-api-features"
 ---
 # OGC conformance
 
-Honua Server currently passes 1138/1138 OGC CITE assertions across 14 suites on
-`trunk`, including WFS 2.0 `basic` at 167/167. The canonical per-suite pass rates and evidence-run links
+Honua Server passes official OGC CITE test suites (1138/1138 assertions across 14 suites on
+`trunk`, including WFS 2.0 `basic` at 167/167) in self-run CI; Honua is not yet listed in the
+official OGC compliance database. The canonical per-suite pass rates and evidence-run links
 live in [`docs/cite-status.md`](../../cite-status.md) — see that page for the
 current numbers; they are not restated here so there is nothing for this page
 to fall out of sync with.
@@ -30,7 +31,7 @@ the canonical passed/total counts and pass rate per suite, including the WFS
   OGC API - Common classes (13 in total).
 - **OGC API - EDR** — Preview surface in release 2026.1. Its remaining CRS,
   temporal-selection, output-format, and MULTIPOINT coordinate behavior is deferred
-  to release 2026.2 and is not a GA conformance claim.
+  to release 2027.1 and is not a GA conformance claim.
 - **WFS 1.0 / 1.1 / 2.0** — the `basic` profile: capabilities, DescribeFeatureType,
   GetFeature, spatial/temporal filters, paging, and managed stored queries. The
   separate WFS 2.0 Transactional leg covers Transaction. LockFeature is not

@@ -26,11 +26,13 @@ public sealed partial class RuntimeDdlGovernanceTests
             ["src/Honua.Db/Postgres/Features/GeometryService/PostgresGeometryOperationService.cs"] =
                 new(RuntimeDdlCategory.SessionTemporaryFunction, 3, "PostgresGeometryOperationService owns three fixed-name pg_temp geodesic helpers on its leased connection; pool reset or session termination discards them. No persistent schema is modified."),
             ["src/Honua.Db/Postgres/Features/FileImport/StreamingFileImportService.FreshStaging.cs"] =
-                new(RuntimeDdlCategory.GeneratedImportTarget, 10, "Create-only import creates and drops only its uniquely named, verified-owned staging table. Promotion renames that staging table, key, indexes and sequence to a fresh target inside the transaction; it never changes core schema or customer tables (#7607)."),
+                new(RuntimeDdlCategory.GeneratedImportTarget, 11, "Create-only import creates and drops only its uniquely named, verified-owned staging table. Promotion renames that staging table, key, indexes and sequence to a fresh target inside the transaction; it never changes core schema or customer tables (#7607). A failed or empty import drops the target it created in that run, inside a transaction, only after the import-owned check and a relation-oid match (#10168)."),
             ["src/Honua.Db/Postgres/Features/FileImport/PostgresServerJobArtifactImportLedger.cs"] =
                 new(RuntimeDdlCategory.GeneratedImportTarget, 1, "PostgresServerJobArtifactImportLedger drops only a server-owned, unreferenced staged import table inside the discard transaction after checking layers, storage bindings, and the import-owned table comment (#7632)."),
             ["src/Honua.Db/Postgres/Features/FileImport/StreamingFileImportService.GeometryMetadata.cs"] =
                 new(RuntimeDdlCategory.GeneratedImportTarget, 2, "StreamingFileImportService changes only its fixed-name inferred geometry-type constraint on import-owned tables. Replace and staged append finalize it in their commit transaction; direct upsert reconciles it on completion or interruption. It never changes core schema or customer constraints (#6847)."),
+            ["src/Honua.Db/Postgres/Features/FileImport/ImportAppendColumnFit.cs"] =
+                new(RuntimeDdlCategory.GeneratedImportTarget, 1, "ImportAppendColumnFit widens whole-number columns of an import-owned table to double precision inside the staged append's transaction, only when every existing and appended value stays exact; its geometry-family views are dropped and recreated around the change. It never changes core schema or tables the importer does not own."),
             ["src/Honua.Db/Postgres/Features/Migration/OgcWfsImportService.cs"] =
                 new(RuntimeDdlCategory.GeneratedImportTarget, 7, "OgcWfsImportService owns atomic staging promotion and rollback/drop cleanup for its generated target table."),
             ["src/Honua.Db/Postgres/Features/Migration/GeoservicesImportService.cs"] =
@@ -42,7 +44,9 @@ public sealed partial class RuntimeDdlGovernanceTests
             ["src/Honua.Db/Postgres/Features/Migration/PostgresMigrationCatalogWriter.cs"] =
                 new(RuntimeDdlCategory.GeneratedImportTarget, 2, "PostgresMigrationCatalogWriter owns attempt-scoped target creation and catalog rollback."),
             ["src/Honua.Db/Postgres/Features/Geoprocessing/PostgresHonuaLayerSink.cs"] =
-                new(RuntimeDdlCategory.GeneratedImportTarget, 3, "PostgresHonuaLayerSink owns the generated job-output schema/table transaction, plus the commit-receipt table it creates inside that same self-provisioned destination schema so the receipt and the rows it describes share one atomic commit (#4626)."),
+                new(RuntimeDdlCategory.GeneratedImportTarget, 2, "PostgresHonuaLayerSink creates the commit-receipt table and its schema inside the load transaction, so the receipt and the rows it describes share one atomic commit."),
+            ["src/Honua.Db/Postgres/Features/Geoprocessing/LayerSinkTableCreation.cs"] =
+                new(RuntimeDdlCategory.GeneratedImportTarget, 2, "LayerSinkTableCreation creates a missing sink destination table and its schema inside the load transaction and marks it import-owned; rollback is the cleanup."),
             ["src/Honua.Db/Postgres/Features/Geoprocessing/PostgresFeatureLayerCopyService.cs"] =
                 new(RuntimeDdlCategory.GeneratedImportTarget, 2, "PostgresFeatureLayerCopyService owns transactional creation of its unique gp_copy output table and bounded catalog/table compensation when publication fails."),
             ["src/Honua.Geocoding/Features/Geocoding/ReferenceDataImport/GeocoderReferenceDataImportService.cs"] =

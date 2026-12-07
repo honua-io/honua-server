@@ -1,7 +1,9 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Security.Cryptography;
 using FluentAssertions;
+using Honua.ControlPlane.Security;
 using Honua.Core.Features.Identity.Domain;
 using Honua.Core.Features.RateLimiting.Domain;
 using Honua.Server.Features.Infrastructure.Configuration;
@@ -16,6 +18,29 @@ namespace Honua.Server.Tests.Features.Infrastructure.ControlPlane;
 public sealed class ConfigurationDocumentRevisionTests(DatabaseFixtureAdapter database) : IClassFixture<DatabaseFixtureAdapter>
 {
     private const string RateKind = PostgresRateLimitPolicyStore.DocumentKind;
+
+    [IntegrationTest]
+    public async Task UpdatePolicyAsync_WarmRingLosesCustody_PreservesRevisionUntilRecovery()
+    {
+        await using var harness = await CreateHarnessAsync();
+        var custody = new SwitchableWrappingKey();
+        using var ring = new ManagedKeyRingProtection(custody);
+        var documents = harness.CreateConfigurationDocuments(ring);
+        var store = new PostgresRateLimitPolicyStore(documents);
+        var policy = await store.CreatePolicyAsync(Policy(10));
+        var generation = await documents.GetGenerationAsync(default);
+
+        custody.Online = false;
+        await Assert.ThrowsAsync<CryptographicException>(() =>
+            store.UpdatePolicyAsync(policy.PolicyId, current => Policy(20, current.PolicyId)));
+        (await documents.GetGenerationAsync(default)).Should().Be(generation);
+        (await documents.ListRevisionsAsync(Document(policy), default)).Should().ContainSingle();
+
+        custody.Online = true;
+        await store.UpdatePolicyAsync(policy.PolicyId, current => Policy(20, current.PolicyId));
+        (await documents.GetGenerationAsync(default)).Should().BeGreaterThan(generation);
+        (await store.GetPolicyAsync(policy.PolicyId))!.RequestsPerWindow.Should().Be(20);
+    }
 
     [IntegrationTest]
     public async Task UndoAsync_AfterBadUpdate_RestoresPriorValueAsNewerRevision()

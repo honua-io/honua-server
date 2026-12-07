@@ -6,9 +6,12 @@ using System.Globalization;
 using System.Text.Json;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Metadata.Crosswalk;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Shared.Models;
+using Honua.Core.Features.Validation.Abstractions;
 using Honua.Infrastructure.Geometries;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Services;
@@ -106,7 +109,11 @@ internal sealed class StacMappingService
 
     private static GeoJsonWriter GetGeoJsonWriter() => _geoJsonWriter ??= new GeoJsonWriter();
     internal sealed record CollectionMappingContext(
-        IFeatureReader FeatureReader, string BaseUrl, ICoordinateTransformService? CoordinateTransformService);
+        IFeatureReader FeatureReader, string BaseUrl, ICoordinateTransformService? CoordinateTransformService)
+    {
+        // Resolves the reader bound to a source-backed layer, so its extent describes its table as it is now.
+        public HttpContext? Http { get; init; }
+    }
 
     public static async Task<StacCollection> MapResourceToCollectionAsync(
         StacV2Lookups.ResolvedStacPublication resolved,
@@ -119,7 +126,7 @@ internal sealed class StacMappingService
         var baseUrl = context.BaseUrl;
         var descriptive = DescriptiveMetadataResolver.ForDataset(
             resolved.Snapshot.Graph, new(resource, resolved.Service, publication));
-        var collectionId = layerIndex.ToString(CultureInfo.InvariantCulture);
+        var collectionId = resolved.CollectionNumber.ToString(CultureInfo.InvariantCulture);
         var stacBase = $"{baseUrl}/stac";
         var displayName = ResolveDisplayName(publication, resource, layerIndex);
         var governance = resource.WithStacServiceGovernanceFallbacks(
@@ -180,12 +187,7 @@ internal sealed class StacMappingService
             });
         }
 
-        var extent = await BuildStacExtentV2Async(
-            resource,
-            resolved.StorageLayerId,
-            context.FeatureReader,
-            context.CoordinateTransformService,
-            cancellationToken).ConfigureAwait(false);
+        var extent = await BuildCollectionExtentAsync(resolved, context, cancellationToken).ConfigureAwait(false);
 
         var collection = new StacCollection
         {
@@ -577,6 +579,55 @@ internal sealed class StacMappingService
         => attributeName.Equals("id", StringComparison.OrdinalIgnoreCase) ||
            attributeName.Equals("stac_id", StringComparison.OrdinalIgnoreCase) ||
            attributeName.Equals("item_id", StringComparison.OrdinalIgnoreCase);
+
+    private static async Task<StacExtent> BuildCollectionExtentAsync(
+        StacV2Lookups.ResolvedStacPublication resolved,
+        CollectionMappingContext context,
+        CancellationToken cancellationToken)
+    {
+        var sourceReader = context.Http is null
+            ? null
+            : await LayerFeatureReaders.ResolveSourceAsync(
+                context.Http.RequestServices,
+                new MetadataV2ServiceLayerTriple(resolved.Service, resolved.Publication, resolved.Resource).BoundTo(resolved.Snapshot),
+                cancellationToken).ConfigureAwait(false);
+        var extent = await BuildStacExtentV2Async(
+            resolved.Resource,
+            resolved.StorageLayerId,
+            sourceReader ?? context.FeatureReader,
+            context.CoordinateTransformService,
+            cancellationToken).ConfigureAwait(false);
+        if (sourceReader is null || resolved.StorageLayerId is not int sourceLayerId)
+        {
+            return extent;
+        }
+
+        // A live extent changes with the table and is filtered by the caller's row access, so no shared cache keeps it.
+        context.Http!.Response.Headers.CacheControl = "no-store";
+        return extent with
+        {
+            Spatial = await ReadSourceSpatialExtentAsync(resolved.Resource, (sourceReader, sourceLayerId), cancellationToken)
+                .ConfigureAwait(false)
+        };
+    }
+
+    // A source-backed layer's bounds come from its table as it is now; an empty table has the whole-world extent.
+    private static async Task<StacSpatialExtent> ReadSourceSpatialExtentAsync(
+        MetadataV2Object resource,
+        (IFeatureReader Reader, int StorageLayerId) source,
+        CancellationToken cancellationToken)
+    {
+        var query = new FeatureQuery
+        {
+            SpatialReferenceSrid = resource.ReadSrid() ?? SpatialReference.WGS84.Wkid,
+            OutputSrid = SpatialReference.WGS84.Wkid
+        };
+        var bounds = await source.Reader.GetExtentAsync(source.StorageLayerId, query, cancellationToken).ConfigureAwait(false)
+            is { } extent
+            ? ImmutableArray.Create(extent.MinX, extent.MinY, extent.MaxX, extent.MaxY)
+            : ImmutableArray.Create(-180.0, -90.0, 180.0, 90.0);
+        return new StacSpatialExtent { Bbox = ImmutableArray.Create(bounds) };
+    }
 
     private static async Task<StacExtent> BuildStacExtentV2Async(
         MetadataV2Object resource,

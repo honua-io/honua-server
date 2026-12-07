@@ -63,14 +63,55 @@ internal sealed class UpdateTimeInfoRequest
     public string? TrackIdField { get; init; }
 }
 
+internal sealed class LayerMetadataEditingPolicyResponse
+{
+    public bool AllowCreate { get; init; }
+
+    public bool AllowUpdate { get; init; }
+
+    public bool AllowDelete { get; init; }
+
+    public bool SupportsAttachments { get; init; }
+
+    public string? GlobalIdField { get; init; }
+
+    public bool CanModify { get; init; }
+}
+
+internal sealed class LayerMetadataDisplayResponse
+{
+    public double? MinScale { get; init; }
+
+    public double? MaxScale { get; init; }
+
+    public bool DefaultVisibility { get; init; } = true;
+
+    public string? DisplayField { get; init; }
+
+    public bool Queryable { get; init; } = true;
+
+    public bool HasZ { get; init; }
+
+    public bool HasM { get; init; }
+}
+
 internal sealed class LayerMetadataResponse
 {
     public MetadataV2ObjectEditing? Editing { get; init; }
+
+    public LayerMetadataEditingPolicyResponse? EditingPolicy { get; init; }
+
+    public LayerMetadataDisplayResponse? Display { get; init; }
 
     public required int ServiceLayerIndex { get; init; }
 
     // Deprecated wire alias of ServiceLayerIndex; published clients still read layerId.
     public int LayerId => ServiceLayerIndex;
+
+    public string? ServiceName { get; init; }
+
+    // The storage layer id names this layer where no service is given, as in tile operations.
+    public int? StorageLayerId { get; init; }
 
     public required string LayerName { get; init; }
 
@@ -96,6 +137,8 @@ internal sealed class LayerMetadataResponse
 internal sealed class UpdateLayerMetadataRequest
 {
     public MetadataV2EditingPatch? Editing { get; init; }
+
+    public LayerDisplayUpdateRequest? Display { get; init; }
 
     public string? License { get; init; }
 

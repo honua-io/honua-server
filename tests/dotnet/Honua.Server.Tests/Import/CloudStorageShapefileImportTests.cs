@@ -248,7 +248,7 @@ internal static class ShapefileImportTestHelpers
         content.Add(fileContent);
         content.Add(new StringContent(tableName), "TableName");
         content.Add(new StringContent("4326"), "SourceSrid");
-        content.Add(new StringContent("true"), "OverwriteExisting");
+        content.AddLoadMode("Replace");
         content.Add(new StringContent("true"), "ForceBackground");
 
         return content;
@@ -431,7 +431,7 @@ internal static class ShapefileImportTestHelpers
                 TableName = tableName,
                 SourceSrid = 4326,
                 TargetSrid = 4326,
-                OverwriteExisting = true
+                LoadMode = ImportLoadMode.Replace
             };
 
             return await importService.ImportFileAsync(importRequest);

@@ -74,9 +74,12 @@ internal sealed partial class StreamingFileImportService
                     throw new NotSupportedException("Shapefile preview requires a .zip containing .shp and .dbf files.");
                 }
 
-                shapefileScratch = await PrepareShapefileScratchAsync(fileStream, fileName, cancellationToken);
+                shapefileScratch = await PrepareShapefileScratchAsync(
+                    new ShapefileArchiveSource(fileStream, fileName) { SampleRecords = _limits.MaxPreviewFeatures },
+                    cancellationToken);
                 detectedSrid = await _crsDetectionService.DetectFromShapefilePrjAsync(shapefileScratch.ShpPath, cancellationToken);
                 coordinateSystem = GetShapefileCoordinateSystem(shapefileScratch.ShpPath, detectedSrid);
+                warnings = shapefileScratch.AddEncodingWarning(warnings);
             }
             else if (format.Value == SupportedFileFormat.Kml && IsKmzFileName(fileName))
             {
@@ -187,7 +190,7 @@ internal sealed partial class StreamingFileImportService
                 SupportedFileFormat.Gml => GmlFormatReader.ReadStreamingAsync(fileStream, cancellationToken),
                 SupportedFileFormat.Csv => CsvFormatReader.ReadStreamingAsync(fileStream, cancellationToken),
                 SupportedFileFormat.FlatGeobuf => FlatGeobufFormatReader.ReadStreamingAsync(fileStream, cancellationToken),
-                SupportedFileFormat.Shapefile => ReadShapefileStreamingAsync(shapefileScratch!.ShpPath, cancellationToken),
+                SupportedFileFormat.Shapefile => ReadShapefileStreamingAsync(shapefileScratch!, cancellationToken),
                 SupportedFileFormat.GeoPackage => ReadGeoPackageLayerAsync(
                     geoPackageScratch!.FilePath,
                     previewGeoPackageLayer ?? throw new InvalidOperationException("GeoPackage preview layer was not prepared."),
@@ -209,6 +212,11 @@ internal sealed partial class StreamingFileImportService
 
             await foreach (var feature in featureStream.WithCancellation(cancellationToken))
             {
+                if (feature is UnreadableSourceFeature)
+                {
+                    continue;
+                }
+
                 if (needsFullCount && totalStreamedCount >= _limits.MaxPreviewCountScan)
                 {
                     break;
@@ -225,7 +233,7 @@ internal sealed partial class StreamingFileImportService
                 }
             }
 
-            coordinateSystem ??= FromDetectedSrid(format.Value, detectedSrid);
+            var previewCrs = PreviewCoordinateSystem(format.Value, coordinateSystem ?? FromDetectedSrid(format.Value, detectedSrid), features);
 
             return new FilePreview
             {
@@ -234,10 +242,10 @@ internal sealed partial class StreamingFileImportService
                     ? (int)Math.Min(geoParquetTotalRows.Value, int.MaxValue)
                     : headerFeatureCount ?? (needsFullCount ? totalStreamedCount : features.Count),
                 DetectedSrid = detectedSrid,
-                CoordinateSystem = coordinateSystem,
+                CoordinateSystem = previewCrs.CoordinateSystem,
                 SampleProperties = GetPreviewSampleProperties(features.FirstOrDefault()),
                 AvailableLayers = availableLayers,
-                Warnings = warnings
+                Warnings = previewCrs.Warning is null ? warnings : [.. warnings, previewCrs.Warning]
             };
         }
         finally

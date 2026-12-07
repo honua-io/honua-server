@@ -135,7 +135,8 @@ public sealed partial class ImportTypedColumnTests(PostgresFixture fixture)
             ("population", "bigint"),
             ("active", "boolean"),
             ("founded", "date"),
-            ("observed", "timestamp with time zone")
+            ("observed", "timestamp with time zone"),
+            ("source_id", "text")
         ]);
 
         await using var connection = await fixture.DataSource.OpenConnectionAsync();
@@ -759,7 +760,17 @@ public sealed partial class ImportTypedColumnTests(PostgresFixture fixture)
         return await command.ExecuteScalarAsync() as string;
     }
 
-    private async Task<ImportedTable> ImportAsync(string logicalName, string fileName, byte[] bytes)
+    private Task<ImportedTable> ImportAsync(string logicalName, string fileName, byte[] bytes)
+        => ImportAsync(new ImportSource(logicalName, fileName, bytes), 4326);
+
+    private async Task<ImportedTable> ImportAsync(ImportSource source, int targetSrid)
+    {
+        var imported = await TryImportAsync(source with { TargetSrid = targetSrid });
+        imported.Result.Success.Should().BeTrue(imported.Result.ErrorMessage);
+        return imported;
+    }
+
+    private async Task<ImportedTable> TryImportAsync(ImportSource upload)
     {
         var schema = await fixture.CreateIsolatedSchemaAsync(nameof(ImportTypedColumnTests));
         await InstallImportFunctionsAsync();
@@ -772,18 +783,27 @@ public sealed partial class ImportTypedColumnTests(PostgresFixture fixture)
             NullLogger<StreamingFileImportService>.Instance,
             schemaConfiguration: ImportTestSchemaConfiguration.WithOperational(schema));
 
-        await using var stream = new MemoryStream(bytes);
+        await using var stream = new MemoryStream(upload.Bytes);
         var result = await service.ImportFileAsync(new ImportRequest
         {
             FileStream = stream,
-            FileName = fileName,
-            TableName = logicalName,
+            FileName = upload.FileName,
+            TableName = upload.LogicalName,
             TargetSchema = schema,
-            SourceSrid = 4326,
-            TargetSrid = 4326
+            SourceSrid = upload.SourceSrid,
+            TargetSrid = upload.TargetSrid ?? upload.SourceSrid,
+            CsvOptions = upload.CsvOptions
         });
-        result.Success.Should().BeTrue(result.ErrorMessage);
-        return new ImportedTable(schema, result.PhysicalTableName!, result);
+        return new ImportedTable(schema, result.PhysicalTableName ?? string.Empty, result);
+    }
+
+    private sealed record ImportSource(string LogicalName, string FileName, byte[] Bytes)
+    {
+        public int? SourceSrid { get; init; } = 4326;
+
+        public int? TargetSrid { get; init; }
+
+        public CsvImportOptions? CsvOptions { get; init; }
     }
 
     private static async Task<ImportResult> ImportIntoAsync(
@@ -805,7 +825,6 @@ public sealed partial class ImportTypedColumnTests(PostgresFixture fixture)
             SourceSrid = 4326,
             TargetSrid = 4326,
             LoadMode = mode,
-            OverwriteExisting = mode != ImportLoadMode.Append,
             KeyColumns = keyColumns
         });
         result.Success.Should().Be(expectedSuccess, result.ErrorMessage);
@@ -891,19 +910,20 @@ public sealed partial class ImportTypedColumnTests(PostgresFixture fixture)
     }
 
     private static byte[] CreateShapefileZip()
+        => CreateShapefileZip(
+        [
+            new Feature(
+                new GeometryFactory(new PrecisionModel(), 4326).CreatePoint(new Coordinate(-122.4, 37.8)),
+                new AttributesTable { { "name", "Alpha" }, { "population", 10 } })
+        ]);
+
+    private static byte[] CreateShapefileZip(IReadOnlyList<IFeature> features)
     {
         var tempDir = Path.Join(Path.GetTempPath(), $"honua-typed-shp-{Guid.NewGuid():N}");
         Directory.CreateDirectory(tempDir);
         try
         {
             var shpPath = Path.Join(tempDir, "sample.shp");
-            var geometryFactory = new GeometryFactory(new PrecisionModel(), 4326);
-            var features = new List<IFeature>
-            {
-                new Feature(
-                    geometryFactory.CreatePoint(new Coordinate(-122.4, 37.8)),
-                    new AttributesTable { { "name", "Alpha" }, { "population", 10 } })
-            };
             const string projection = "GEOGCS[\"WGS 84\",DATUM[\"WGS_1984\",SPHEROID[\"WGS 84\",6378137,298.257223563]],PRIMEM[\"Greenwich\",0],UNIT[\"degree\",0.0174532925199433]]";
             Shapefile.WriteAllFeatures(features, shpPath, projection, Encoding.UTF8);
 
@@ -931,6 +951,21 @@ public sealed partial class ImportTypedColumnTests(PostgresFixture fixture)
         {
             Directory.Delete(tempDir, recursive: true);
         }
+    }
+
+    private async Task<List<(double X, double Y)>> ReadPointsAsync(ImportedTable imported)
+    {
+        await using var connection = await fixture.DataSource.OpenConnectionAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = $"SELECT ST_X(geometry), ST_Y(geometry) FROM \"{imported.Schema}\".\"{imported.Table}\" ORDER BY id";
+        await using var reader = await command.ExecuteReaderAsync();
+        var points = new List<(double X, double Y)>();
+        while (await reader.ReadAsync())
+        {
+            points.Add((Math.Round(reader.GetDouble(0), 9), Math.Round(reader.GetDouble(1), 9)));
+        }
+
+        return points;
     }
 
     private sealed record ImportedTable(string Schema, string Table, ImportResult Result);

@@ -11,7 +11,7 @@ using Xunit;
 
 namespace Honua.TestKit;
 
-public sealed class PostgresFixture : IAsyncLifetime, IIsolatedSchemaFixture
+public sealed partial class PostgresFixture : IAsyncLifetime, IIsolatedSchemaFixture
 {
     // Fixtures share process-wide state by default; _sharedLock serializes lifecycle mutations.
     // The process-wide state outlives its last reference for IdleReleaseDelay so sequential
@@ -35,6 +35,7 @@ public sealed class PostgresFixture : IAsyncLifetime, IIsolatedSchemaFixture
         public bool SharedInitialized { get; set; }
         public bool BoundedResources { get; set; }
         public TimeSpan IdleReleaseDelay { get; set; }
+        public SemaphoreSlim SchemaMutationGate { get; } = new(1, 1);
         internal CancellationTokenSource? PendingRelease { get; set; }
 
         internal void CancelPendingRelease()
@@ -144,7 +145,11 @@ public sealed class PostgresFixture : IAsyncLifetime, IIsolatedSchemaFixture
 
                     var connectionString = SharedState.SharedConnectionString
                         ?? throw new InvalidOperationException("Postgres fixture has no connection string.");
-                    SharedState.SharedDataSource = NpgsqlDataSource.Create(connectionString);
+                    var dataSourceBuilder = new NpgsqlDataSourceBuilder(connectionString);
+                    dataSourceBuilder.ConnectionStringBuilder.MinPoolSize = 0;
+                    dataSourceBuilder.ConnectionStringBuilder.ConnectionIdleLifetime = 15;
+                    dataSourceBuilder.ConnectionStringBuilder.ConnectionPruningInterval = 5;
+                    SharedState.SharedDataSource = dataSourceBuilder.Build();
 
                     await ExecuteWithInitializationRetryAsync(
                         () => ApplySharedBootstrapSqlAsync(SharedState.SharedDataSource)).ConfigureAwait(false);
@@ -216,6 +221,7 @@ public sealed class PostgresFixture : IAsyncLifetime, IIsolatedSchemaFixture
 
     public async Task DisposeAsync()
     {
+        await ReleasePrivateDatabaseAsync().ConfigureAwait(false);
         await _sharedLock.WaitAsync();
         try
         {
@@ -529,6 +535,15 @@ public sealed class PostgresFixture : IAsyncLifetime, IIsolatedSchemaFixture
         await cmd.ExecuteNonQueryAsync();
     }
 
+    public Task InstallRasterBlocksAsync(string schemaName)
+        => RunUnderSchemaMutationLockAsync(() => ExecuteAsync(RasterBlockStorage.Ddl(schemaName), schemaName));
+
+    public async Task CreateRasterDataTableAsync(string schemaName)
+    {
+        await ExecuteAsync(RasterBlockStorage.RasterDataTableDdl, schemaName);
+        await InstallRasterBlocksAsync(schemaName);
+    }
+
     public async Task RunUnderSchemaMutationLockAsync(Func<Task> action, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(action);
@@ -536,22 +551,21 @@ public sealed class PostgresFixture : IAsyncLifetime, IIsolatedSchemaFixture
         const int maxAttempts = 4;
         for (var attempt = 1; ; attempt++)
         {
-            await using var lockConnection = await GetConnectionAsync().ConfigureAwait(false);
-            await ExecuteAdvisoryLockCommandAsync(lockConnection, "SELECT pg_advisory_lock(@key);", cancellationToken).ConfigureAwait(false);
             try
             {
-                await action().ConfigureAwait(false);
-                return;
+                await using (await AcquireSchemaMutationLockAsync(cancellationToken).ConfigureAwait(false))
+                {
+                    await action().ConfigureAwait(false);
+                    return;
+                }
             }
             catch (PostgresException ex) when (attempt < maxAttempts && IsTransientLockFailure(ex))
             {
                 // Deadlock / serialization victim: its transaction is fully rolled back, so retry
-                // is safe. The lock is released in the finally block before the next attempt.
+                // is safe. The lock lease is already disposed before backing off and retrying.
             }
-            finally
-            {
-                await ExecuteAdvisoryLockCommandAsync(lockConnection, "SELECT pg_advisory_unlock(@key);", cancellationToken).ConfigureAwait(false);
-            }
+
+            await Task.Delay(TimeSpan.FromMilliseconds(50 * attempt), cancellationToken).ConfigureAwait(false);
         }
     }
 
@@ -561,21 +575,31 @@ public sealed class PostgresFixture : IAsyncLifetime, IIsolatedSchemaFixture
     // RunUnderSchemaMutationLockAsync covers a single action instead.
     public async Task<IAsyncDisposable> AcquireSchemaMutationLockAsync(CancellationToken cancellationToken = default)
     {
-        var lockConnection = await GetConnectionAsync().ConfigureAwait(false);
+        // Serialize in-process waiters before checking out a physical connection so parallel test
+        // classes cannot exhaust SharedDataSource while queued behind pg_advisory_lock.
+        await SharedState.SchemaMutationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        NpgsqlConnection? lockConnection = null;
         try
         {
+            lockConnection = await GetConnectionAsync().ConfigureAwait(false);
             await ExecuteAdvisoryLockCommandAsync(lockConnection, "SELECT pg_advisory_lock(@key);", cancellationToken).ConfigureAwait(false);
+            return new SchemaMutationLockLease(lockConnection, SharedState.SchemaMutationGate);
         }
         catch
         {
-            await lockConnection.DisposeAsync().ConfigureAwait(false);
+            if (lockConnection is not null)
+            {
+                await lockConnection.DisposeAsync().ConfigureAwait(false);
+            }
+
+            SharedState.SchemaMutationGate.Release();
             throw;
         }
-
-        return new SchemaMutationLockLease(lockConnection);
     }
 
-    private sealed class SchemaMutationLockLease(NpgsqlConnection lockConnection) : IAsyncDisposable
+    private sealed class SchemaMutationLockLease(
+        NpgsqlConnection lockConnection,
+        SemaphoreSlim schemaMutationGate) : IAsyncDisposable
     {
         private NpgsqlConnection? _lockConnection = lockConnection;
 
@@ -593,7 +617,14 @@ public sealed class PostgresFixture : IAsyncLifetime, IIsolatedSchemaFixture
             }
             finally
             {
-                await connection.DisposeAsync().ConfigureAwait(false);
+                try
+                {
+                    await connection.DisposeAsync().ConfigureAwait(false);
+                }
+                finally
+                {
+                    schemaMutationGate.Release();
+                }
             }
         }
     }
@@ -630,29 +661,28 @@ public sealed class PostgresFixture : IAsyncLifetime, IIsolatedSchemaFixture
         ArgumentException.ThrowIfNullOrWhiteSpace(schemaName);
         ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
         ArgumentNullException.ThrowIfNull(migrationsAssembly);
+        RefuseSharedDatabaseMigration(connectionString);
 
         var connectionStringBuilder = new NpgsqlConnectionStringBuilder(connectionString)
         {
             SearchPath = $"{schemaName},public",
         };
 
-        DbUp.Engine.DatabaseUpgradeResult result = null!;
-        await RunUnderSchemaMutationLockAsync(
+        return await ExecuteUpgradeWithDeadlockRetryAsync(
+            RunUnderSchemaMutationLockAsync,
             () =>
             {
                 var upgrader = DbUp.DeployChanges.To
                     .PostgresqlDatabase(connectionStringBuilder.ToString(), schemaName)
                     .JournalToPostgresqlTable(schemaName, "schema_versions")
                     .WithScriptsEmbeddedInAssembly(migrationsAssembly)
+                    .WithScript(ReplayPreparationScriptName, ReplayPreparationSql)
                     .WithVariable("HonuaSchema", "\"honua\"")
                     .WithTransaction()
                     .Build();
-                result = upgrader.PerformUpgrade();
-                return Task.CompletedTask;
+                return upgrader.PerformUpgrade();
             },
             cancellationToken).ConfigureAwait(false);
-
-        return result;
     }
 
     public Task<string> ProvisionODataDatabaseAsync(string seedPath)
@@ -670,22 +700,24 @@ public sealed class PostgresFixture : IAsyncLifetime, IIsolatedSchemaFixture
         }.ToString();
         try
         {
-            await RunUnderSchemaMutationLockAsync(() =>
-            {
-                // Use the production numeric/root ordering and default-schema exclusion:
-                // provider migration 001 depends on server migration 001, while 109 is only
-                // meaningful for a non-default configured schema.
-                var upgrade = Honua.Db.Postgres.Features.Infrastructure.Migrations.PostgresDatabaseMigrationRunner
-                    .BuildUpgrader(connectionString, typeof(PostgresFixture).Assembly, "\"honua\"",
-                        includeRasterProviderMigrations: true, includeConfiguredSchemaAdoption: false,
-                        configuredSchemaAdoptionMigration: "Honua.Server.Migrations.109_AdoptConfiguredGuardedSchema.sql")
-                    .PerformUpgrade();
-                if (!upgrade.Successful)
+            var upgrade = await ExecuteUpgradeWithDeadlockRetryAsync(
+                RunUnderSchemaMutationLockAsync,
+                () =>
                 {
-                    throw new InvalidOperationException("OData pilot database provisioning failed.", upgrade.Error);
-                }
-                return Task.CompletedTask;
-            }).ConfigureAwait(false);
+                    // Use the production numeric/root ordering and default-schema exclusion:
+                    // provider migration 001 depends on server migration 001, while 109 is only
+                    // meaningful for a non-default configured schema.
+                    return Honua.Db.Postgres.Features.Infrastructure.Migrations.PostgresDatabaseMigrationRunner
+                        .BuildUpgrader(connectionString, typeof(PostgresFixture).Assembly, "\"honua\"",
+                            includeRasterProviderMigrations: true, includeConfiguredSchemaAdoption: false,
+                            configuredSchemaAdoptionMigration: "Honua.Server.Migrations.109_AdoptConfiguredGuardedSchema.sql")
+                        .PerformUpgrade();
+                },
+                CancellationToken.None).ConfigureAwait(false);
+            if (!upgrade.Successful)
+            {
+                throw new InvalidOperationException("OData pilot database provisioning failed.", upgrade.Error);
+            }
             await using var dataSource = NpgsqlDataSource.Create(connectionString);
             await SeedRunner.ApplyAsync(dataSource, seedPath, "public", profileName: null).ConfigureAwait(false);
             return connectionString;

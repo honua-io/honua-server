@@ -16,6 +16,7 @@ using Honua.Core.Features.Shared.Models;
 using Honua.Core.Features.Tiles;
 using Honua.Core.Queries.Filters;
 using Honua.Db.Postgres.Features.FeatureStore.Services;
+using Honua.Db.Postgres.Features.Infrastructure;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Formats;
@@ -73,7 +74,7 @@ public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsInte
             UPDATE {_schema}.cities SET reading = 0.99999999999999999999 WHERE objectid = 1;
             UPDATE {_schema}.cities SET reading = 2 WHERE objectid = 2;
             """);
-        var reader = CreateReader(includeDecimalField: true, smallintHint: smallintHint);
+        var reader = CreateReader(smallintHint: smallintHint, additionalFields: [new() { Name = "reading", Type = MetadataV2FieldType.Double }]);
         var result = await reader.QueryPageAsync(1, new FeatureQuery
         {
             SqlFilter = new SqlFragment("NULLIF(\"attributes\" ->> 'reading', '')::double precision = @p0", [1])
@@ -267,8 +268,9 @@ public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsInte
     }
 
     [Theory]
-    [InlineData(null, 3857)]
+    [InlineData(null, 4326)]
     [InlineData(4326, 4326)]
+    [InlineData(3857, 3857)]
     public async Task QueryFlatGeobufAsync_StorageCrsDiffersFromAdvertisedCrs_LabelsActualCoordinates(
         int? outputSrid, int expectedSrid)
     {
@@ -276,7 +278,7 @@ public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsInte
             ALTER TABLE {_schema}.cities ALTER COLUMN geom TYPE geometry(Point, 3857)
                 USING ST_Transform(geom, 3857);
             """);
-        // The advertised resource remains WGS84; storage coordinates are Web Mercator.
+        // The advertised resource remains WGS84 and is the default output; storage coordinates are Web Mercator.
         var reader = CreateReader(storageSrid: 3857);
         var payload = await reader.QueryFlatGeobufAsync(1,
             new FeatureQuery { OutputSrid = outputSrid }, CancellationToken.None);
@@ -585,7 +587,6 @@ public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsInte
     private PostgresStorageMappedFeatureReader CreateReader(
         string? attributesColumn = null,
         bool includeNamespacedField = false,
-        bool includeDecimalField = false,
         MetadataV2Field[]? additionalFields = null,
         bool smallintHint = false,
         string? connectionString = null,
@@ -594,7 +595,9 @@ public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsInte
         int storageSrid = 4326,
         string primaryKeyColumn = "objectid",
         bool legacyPrimaryIdLast = false,
-        bool semanticPrimaryId = false)
+        bool semanticPrimaryId = false,
+        IReadOnlyDictionary<string, string>? providerOptions = null,
+        MetadataV2ObjectDisplay? display = null)
     {
         var schemaFields = new List<MetadataV2Field>
         {
@@ -606,10 +609,6 @@ public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsInte
         if (includeNamespacedField)
         {
             schemaFields.Add(new MetadataV2Field { Name = "eo:cloud_cover", Type = MetadataV2FieldType.Double });
-        }
-        if (includeDecimalField)
-        {
-            schemaFields.Add(new MetadataV2Field { Name = "reading", Type = MetadataV2FieldType.Double });
         }
 
         if (additionalFields is not null)
@@ -623,6 +622,7 @@ public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsInte
         {
             Metadata = new MetadataV2ObjectMetadata { Id = "res-cities", Name = "Cities" },
             Type = MetadataV2ObjectType.FeatureDataset,
+            Display = display,
             Spatial = new MetadataV2ObjectSpatial
             {
                 SpatialReference = MetadataV2SpatialReference.Wgs84,
@@ -645,7 +645,7 @@ public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsInte
                     [FeatureStorageMapping.SourceBackedOption] = "true",
                     ["postgresSmallintColumn:population"] = "true"
                 }
-                : null);
+                : providerOptions);
 
         return new PostgresStorageMappedFeatureReader(
             connectionProvider ?? new FixtureConnectionProvider(connectionString ?? _fixture.ConnectionString),
@@ -673,7 +673,7 @@ public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsInte
 
     }
 
-    private sealed class FixtureConnectionProvider : IAdoNetDatabaseConnectionProvider
+    private sealed class FixtureConnectionProvider : IPrimaryDatabaseConnectionProvider
     {
         private readonly string _connectionString;
 

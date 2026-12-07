@@ -46,7 +46,6 @@ internal sealed class GeoprocessingExecutorOptions
     public string ImportStagingDirectory { get; set; } =
         Path.Join(Path.GetTempPath(), "honua-import-staging");
 
-    [Range(typeof(TimeSpan), "00:01:00", "30.00:00:00", ErrorMessage = "ResultRetention must be between 1 minute and 30 days")]
     public TimeSpan ResultRetention { get; set; } = TimeSpan.FromDays(7);
 
     // A spilled stream is read incrementally but still loaded in one transactional batch, so the feature count needs its own cap.

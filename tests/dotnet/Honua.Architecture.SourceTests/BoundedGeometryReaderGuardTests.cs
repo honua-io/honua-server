@@ -14,6 +14,7 @@ public sealed partial class BoundedGeometryReaderGuardTests
     {
         "src/Honua.Geometry/Queries/Filters/FilterParserGeometryGuard.cs",
         "src/Honua.Hosting/Features/Services/GeometryService.cs",
+        "src/Honua.Core/Core/Features/Geometry/Services/VertexDimensions.cs",
     };
 
     private static readonly HashSet<string> LegacyBaseline = new(StringComparer.Ordinal)
@@ -46,6 +47,7 @@ public sealed partial class BoundedGeometryReaderGuardTests
         "src/Honua.Hosting/Features/Services/GeoParquetFeatureWriter.cs",
         "src/Honua.Hosting/Features/Validation/FeatureMutationValidator.cs",
         "src/Honua.Hosting/Features/Validation/GeographicBoundsValidator.cs",
+        "src/Honua.Import/Features/FileImport/ImportRejectedRowsDownload.cs",
         "src/Honua.Protocols/GeoServices/GPServer/GPServerEsriInputTranslation.cs",
         "src/Honua.Protocols/GeoServices/Geometry/GeometryConverter.cs",
         "src/Honua.Protocols/GeoServices/GeometryService/Services/GeometryServiceHandler.cs",
@@ -58,7 +60,7 @@ public sealed partial class BoundedGeometryReaderGuardTests
         "src/Honua.Protocols/OgcClassic/Wfs20/Services/Wfs20Handler.Legacy.cs",
         "src/Honua.Server/Features/Admin/AlertAdminEndpoints.cs",
         "src/Honua.Server/Features/Admin/AlertZoneGeometryParser.cs",
-        "src/Honua.Server/Features/Admin/Exports/ExportFeatureCapture.cs",
+        "src/Honua.Server/Features/Admin/Exports/ExportCaptureTally.cs",
         "src/Honua.Server/Features/Alerts/DefaultAlertEvaluator.cs",
         "src/Honua.Server/Features/Protocols/Elevation/ElevationEndpoints.cs",
         "src/Honua.Server/Features/Protocols/Grpc/GrpcConversionHelpers.cs",

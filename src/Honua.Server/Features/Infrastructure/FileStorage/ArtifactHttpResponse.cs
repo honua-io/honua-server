@@ -46,8 +46,8 @@ internal static class ArtifactHttpResponse
             case ArtifactRangeOutcome.TooLarge:
                 return StandardErrorHelpers.CreatePayloadTooLarge(
                     context,
-                    $"The artifact is {rangeResult.TotalSize:N0} bytes, which exceeds the " +
-                    $"{ArtifactByteReader.MaxDirectFullStreamBytes:N0}-byte limit for one proxy response. " +
+                    $"The requested bytes of this {rangeResult.TotalSize:N0}-byte artifact exceed what this server " +
+                    "returns in one response. " +
                     "Request a smaller byte range (this endpoint advertises Accept-Ranges: bytes).");
 
             case ArtifactRangeOutcome.Partial:

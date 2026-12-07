@@ -14,4 +14,11 @@ internal sealed class PostgresRasterStorageAvailability(IAdoNetDatabaseConnectio
         await using var connection = await connectionProvider.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         return await PostgresRasterStorageProbe.IsInstalledAsync(connection, cancellationToken).ConfigureAwait(false);
     }
+
+    public async Task<IReadOnlyList<string>> FindDisabledGdalDriversAsync(CancellationToken cancellationToken)
+    {
+        await using var connection = await connectionProvider.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        return await PostgresRasterGdalDriverProbe.FindDisabledAsync(
+            connection, PostgresRasterGdalDriverProbe.ImportAndRenderDrivers, cancellationToken).ConfigureAwait(false);
+    }
 }

@@ -28,6 +28,13 @@ internal static partial class SinkFeatureEncoder
     [GeneratedRegex("^[A-Za-z_][A-Za-z0-9_]*\\z")]
     private static partial Regex IdentifierRegex();
 
+    // Sinks transform each geometry from the SRID it carries; without one its coordinates cannot be placed.
+    public static int RequireSourceSrid(NetTopologySuite.Geometries.Geometry geometry)
+        => geometry.SRID > 0
+            ? geometry.SRID
+            : throw new TransformInputException(
+                "'input' features carry no SRID, so they cannot be transformed into the destination's coordinate system.");
+
     public static string BuildAttributesJson(IFeature feature, string batchId)
     {
         using var stream = new MemoryStream();

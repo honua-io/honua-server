@@ -340,7 +340,7 @@ internal sealed class MapServerLayerResponse
     public bool HasAttachments { get; init; }
 
     [JsonPropertyName("relationships")]
-    public FeatureServer.Models.LayerRelationshipInfo[] Relationships { get; init; } = [];
+    public FeatureServer.Models.LayerRelationshipInfo[] Relationships { get; set; } = [];
 
     [JsonPropertyName("minScale")]
     public double? MinScale { get; init; }

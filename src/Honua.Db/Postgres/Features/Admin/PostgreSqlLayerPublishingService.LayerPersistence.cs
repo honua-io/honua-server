@@ -7,13 +7,14 @@
 // inserting honua.layer_fields, ensuring honua.services + honua.service_layers wiring,
 // resolving persisted data_connections, advancing the layer_id sequence, materializing
 // features into the canonical features table, and the small read paths that hydrate
-// PublishedLayerSummary (single-layer and by-id). Also hosts SetLayerEnabledCoreAsync and
-// the CloneWithEnabled DTO helper used by the enable/disable surface. Grouped here so the
+// PublishedLayerSummary (single-layer and by-id). Also hosts the CloneWithEnabled DTO
+// helper used by the enable/disable surface. Grouped here so the
 // catalog-mutating SQL stays together and is easy to review for transactional consistency.
 
 using System.Globalization;
 using Honua.Core.Queries.Filters;
 using Honua.Core.Features.Admin.Domain;
+using Honua.Db.Postgres.Features.Geometry;
 using Npgsql;
 using NpgsqlTypes;
 
@@ -217,22 +218,20 @@ internal sealed partial class PostgreSqlLayerPublishingService
         table = table.Trim();
         if (!CommittedSinkSchemaGate.Allows(_schemaConfiguration, _schemaContext?.CurrentSchema, schema))
         {
-            // The publish answers 404 for a schema outside this tenant; answer the same here.
-            throw new LayerPublishingException(LayerPublishingErrorKind.NotFound,
-                $"Table '{schema}.{table}' was not found.");
+            throw new LayerPublishingException(LayerPublishingErrorKind.Validation,
+                CommittedSinkSchemaGate.RefusalMessage(_schemaConfiguration, schema, table));
         }
 
-        var sourceTable = $"{SqlIdentifier.QuoteIdentifier(schema)}.{SqlIdentifier.QuoteIdentifier(table)}";
         try
         {
             await using var connection = new NpgsqlConnection(connectionString);
             await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
-            await using var command = new NpgsqlCommand(BuildSourceCountSql(sourceTable), connection)
-            {
-                CommandTimeout = 30
-            };
-            var result = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
-            return result is long count ? count : Convert.ToInt64(result, CultureInfo.InvariantCulture);
+            await RefuseServerFeatureTableAsync(connection, new PostGisTableLookup { Schema = schema, Table = table }, cancellationToken).ConfigureAwait(false);
+            return await CountRowsBelowThresholdOrEstimateAsync(
+                    connection,
+                    $"{SqlIdentifier.QuoteIdentifier(schema)}.{SqlIdentifier.QuoteIdentifier(table)}",
+                    cancellationToken)
+                .ConfigureAwait(false);
         }
         catch (PostgresException exception) when (exception.SqlState == PostgresErrorCodes.UndefinedTable)
         {
@@ -240,6 +239,63 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 LayerPublishingErrorKind.NotFound,
                 $"Source table '{schema}.{table}' was not found.");
         }
+    }
+
+    private readonly int _asyncPublishRowThreshold =
+        (publishingOptions ?? new LayerPublishingOptions()).GetValidatedAsyncPublishRowThreshold();
+
+    // Counting stops one row past the async threshold; a bigger or slower source reports the
+    // planner estimate instead, which is enough to route the publish to the background job.
+    private async Task<long> CountRowsBelowThresholdOrEstimateAsync(
+        NpgsqlConnection connection,
+        string sourceTable,
+        CancellationToken cancellationToken)
+    {
+        var aboveThreshold = (long)_asyncPublishRowThreshold + 1;
+        var counted = await RunBoundedSourceScanAsync(
+                connection,
+                transaction => CountRowsUpToAsync(
+                    new BoundedRowCount(transaction, sourceTable, aboveThreshold), cancellationToken),
+                cancellationToken)
+            .ConfigureAwait(false);
+        if (counted is { } rows && rows < aboveThreshold)
+        {
+            return rows;
+        }
+
+        var estimate = await EstimateRowsAsync(connection, sourceTable, cancellationToken).ConfigureAwait(false);
+        return Math.Max(aboveThreshold, estimate);
+    }
+
+    private readonly record struct BoundedRowCount(NpgsqlTransaction Transaction, string SourceTable, long Limit);
+
+    private async Task<long?> CountRowsUpToAsync(BoundedRowCount request, CancellationToken cancellationToken)
+    {
+        await using var command = BoundedScanCommand(
+            $"SELECT COUNT(*)::bigint FROM (SELECT 1 FROM {request.SourceTable} AS src LIMIT @limit) sampled;",
+            request.Transaction);
+        command.Parameters.AddWithValue("limit", request.Limit);
+        return (long)(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false))!;
+    }
+
+    // The planner estimate also covers views and never-analyzed tables, which pg_class.reltuples does not;
+    // a publication job sizes its budget from it.
+    private static async Task<long> EstimateRowsAsync(
+        NpgsqlConnection connection,
+        string sourceTable,
+        CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand($"EXPLAIN (FORMAT JSON) SELECT 1 FROM {sourceTable} AS src;", connection)
+        {
+            CommandTimeout = 30
+        };
+        if (await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is not string plan)
+        {
+            return 0;
+        }
+
+        using var document = System.Text.Json.JsonDocument.Parse(plan);
+        return (long)Math.Max(0, document.RootElement[0].GetProperty("Plan").GetProperty("Plan Rows").GetDouble());
     }
 
     private async Task<int> MaterializeLayerFeaturesAsync(
@@ -250,31 +306,30 @@ internal sealed partial class PostgreSqlLayerPublishingService
         string table,
         string? geometryColumn,
         int srid,
-        IReadOnlyList<ColumnInfo> attributeColumns,
+        IReadOnlyList<SnapshotAttribute> attributes,
         string? featuresSchema,
         CancellationToken cancellationToken)
     {
         // TODO: replace this snapshot copy with the settled
         // publish refresh/CDC path once source-of-truth policy is finalized.
-        // The copy stays inside the publication transaction. Tables, partitioned
-        // tables, and materialized views page by (tableoid, ctid) so a gateway
-        // timeout is not what bounds the statement. Views have
-        // no ctid and keep the single INSERT...SELECT.
+        // The copy stays inside the publication transaction. Tables and materialized views page
+        // by physical block range, which a TID range scan reads without scanning or sorting the
+        // rest of the source. Partitioned tables page by (tableoid, ctid). Views have no ctid and
+        // keep the single INSERT...SELECT.
         var sourceTable = $"{SqlIdentifier.QuoteIdentifier(schema)}.{SqlIdentifier.QuoteIdentifier(table)}";
+        // A managed or editable copy stores invalid rows repaired by the structure rule, as its publish check
+        // reports; a snapshot of a source-backed layer keeps them as stored.
         var canonicalGeometry = string.IsNullOrWhiteSpace(geometryColumn)
             ? "NULL::geometry"
             : BuildCanonicalGeometryExpression($"src.{SqlIdentifier.QuoteIdentifier(geometryColumn)}");
-        var attributesExpression = BuildAttributesExpression(attributeColumns);
+        canonicalGeometry = featuresSchema is null ? canonicalGeometry : GeometryRepairSql.RepairedWhenInvalid(canonicalGeometry);
+        var attributesExpression = BuildAttributesExpression(attributes);
 
-        // A managed-store publish names the exact features table its binding reads; the
-        // source snapshot resolves it as ResolveCanonicalFeaturesSchemaAsync describes.
-        var featuresTable = featuresSchema is null
-            ? await ResolveCanonicalFeaturesTableAsync(connection, transaction, cancellationToken)
-                .ConfigureAwait(false)
-            : $"{SqlIdentifier.QuoteIdentifier(featuresSchema)}.{SqlIdentifier.QuoteIdentifier(ManagedFeaturesTableName)}";
+        var featuresTable = await PrepareSnapshotTargetAsync(transaction, featuresSchema, cancellationToken).ConfigureAwait(false);
 
-        if (!await SourceSupportsKeysetAsync(connection, transaction, schema, table, cancellationToken)
-                .ConfigureAwait(false))
+        var layout = await ResolveSnapshotSourceLayoutAsync(transaction, (schema, table), cancellationToken)
+            .ConfigureAwait(false);
+        if (layout == SnapshotSourceLayout.View)
         {
             var unbounded = BuildUnboundedSnapshotSql(
                 featuresTable, sourceTable, canonicalGeometry, attributesExpression);
@@ -287,6 +342,18 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 : Convert.ToInt32(result, CultureInfo.InvariantCulture);
             await ReportSnapshotProgressAsync(inserted, inserted, layerId, cancellationToken).ConfigureAwait(false);
             return inserted;
+        }
+
+        if (layout == SnapshotSourceLayout.Heap)
+        {
+            var projection = new SnapshotProjection(featuresTable, sourceTable)
+            {
+                CanonicalGeometry = canonicalGeometry,
+                AttributesExpression = attributesExpression
+            };
+            return await CopyHeapSnapshotUnderBudgetAsync(
+                new SnapshotPageCommand(transaction, projection, layerId) { Srid = srid, CommandTimeout = 0 },
+                cancellationToken).ConfigureAwait(false);
         }
 
         var pageSql = BuildSnapshotPageSql(
@@ -314,14 +381,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
                     (done, rowsTotal, reportToken) => ReportSnapshotProgressAsync(done, rowsTotal, layerId, reportToken),
                     total,
                     budgetToken).ConfigureAwait(false);
-                if (materialized > int.MaxValue)
-                {
-                    throw new LayerPublishingException(
-                        LayerPublishingErrorKind.Unknown,
-                        "Layer snapshot exceeds the supported feature count.");
-                }
-
-                return (int)materialized;
+                return ToSnapshotFeatureCount(materialized);
             },
             cancellationToken).ConfigureAwait(false);
     }
@@ -464,31 +524,6 @@ internal sealed partial class PostgreSqlLayerPublishingService
         }
     }
 
-    private static async Task<bool> SourceSupportsKeysetAsync(
-        NpgsqlConnection connection,
-        NpgsqlTransaction transaction,
-        string schema,
-        string table,
-        CancellationToken cancellationToken)
-    {
-        const string sql = """
-            SELECT c.relkind::text
-            FROM pg_catalog.pg_class c
-            JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-            WHERE n.nspname = @schema AND c.relname = @table
-            LIMIT 1;
-            """;
-
-        await using var command = new NpgsqlCommand(sql, connection, transaction)
-        {
-            CommandTimeout = 30
-        };
-        command.Parameters.AddWithValue("schema", schema);
-        command.Parameters.AddWithValue("table", table);
-        var relkind = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) as string;
-        return relkind is "r" or "p" or "m";
-    }
-
     private static async Task<long> ExecuteSourceCountAsync(
         NpgsqlConnection connection,
         NpgsqlTransaction transaction,
@@ -562,9 +597,9 @@ internal sealed partial class PostgreSqlLayerPublishingService
         Func<CancellationToken, int, Task<T>> action,
         CancellationToken cancellationToken)
     {
-        var commandTimeout = _materializationTimeoutSeconds + SnapshotCommandTimeoutGraceSeconds;
+        var commandTimeout = MaterializationTimeoutSeconds + SnapshotCommandTimeoutGraceSeconds;
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        budget.CancelAfter(TimeSpan.FromSeconds(_materializationTimeoutSeconds));
+        budget.CancelAfter(TimeSpan.FromSeconds(MaterializationTimeoutSeconds));
         try
         {
             await using var serverTimeout = new NpgsqlCommand(
@@ -580,13 +615,15 @@ internal sealed partial class PostgreSqlLayerPublishingService
         catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested && budget.IsCancellationRequested)
         {
             throw new TimeoutException(
-                $"Layer snapshot materialization exceeded its {_materializationTimeoutSeconds}-second budget "
+                $"Layer snapshot materialization exceeded its {MaterializationTimeoutSeconds}-second budget "
                 + $"({LayerPublishingOptions.SectionName}:MaterializationTimeoutSeconds). The publication transaction "
                 + "rolls back; the source table is retained.", exception);
         }
     }
 
     internal const int SnapshotCommandTimeoutGraceSeconds = 30;
+
+    private int MaterializationTimeoutSeconds => LayerMaterializationBudget.CurrentSeconds ?? _materializationTimeoutSeconds;
 
     internal async Task<object?> ExecuteSnapshotCommandAsync(NpgsqlCommand command, CancellationToken cancellationToken)
     {
@@ -598,9 +635,9 @@ internal sealed partial class PostgreSqlLayerPublishingService
         // The wall-clock budget below is the bound. The driver's read timeout is only a backstop,
         // set past the budget so expiry surfaces as a cooperative cancellation (connection stays
         // usable for the rollback) rather than a driver timeout that may break the connection.
-        command.CommandTimeout = _materializationTimeoutSeconds + SnapshotCommandTimeoutGraceSeconds;
+        command.CommandTimeout = MaterializationTimeoutSeconds + SnapshotCommandTimeoutGraceSeconds;
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        budget.CancelAfter(TimeSpan.FromSeconds(_materializationTimeoutSeconds));
+        budget.CancelAfter(TimeSpan.FromSeconds(MaterializationTimeoutSeconds));
 
         try
         {
@@ -619,7 +656,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested && budget.IsCancellationRequested)
         {
             throw new TimeoutException(
-                $"Layer snapshot materialization exceeded its {_materializationTimeoutSeconds}-second budget "
+                $"Layer snapshot materialization exceeded its {MaterializationTimeoutSeconds}-second budget "
                 + $"({LayerPublishingOptions.SectionName}:MaterializationTimeoutSeconds). The publication transaction "
                 + "rolls back; the source table is retained.", exception);
         }
@@ -852,16 +889,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
     {
         var sql = $"""
             SELECT
-                l.layer_id,
-                l.layer_name,
-                l.description,
-                l.table_schema,
-                l.table_name,
-                l.primary_key_column,
-                l.geometry_type,
-                l.srid,
-                l.enabled,
-                COUNT(f.field_name)::int AS field_count
+                {PublishedLayerSelect}
             FROM {LayersTable} l
             INNER JOIN {ServiceLayersTable} sl
                 ON sl.layer_id = l.layer_id
@@ -870,15 +898,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
             WHERE sl.service_name = @serviceName
                 AND l.layer_id = @layerId
             GROUP BY
-                l.layer_id,
-                l.layer_name,
-                l.description,
-                l.table_schema,
-                l.table_name,
-                l.primary_key_column,
-                l.geometry_type,
-                l.srid,
-                l.enabled;
+                {PublishedLayerColumns};
             """;
 
         await using var command = new NpgsqlCommand(sql, connection, transaction);
@@ -902,30 +922,13 @@ internal sealed partial class PostgreSqlLayerPublishingService
     {
         var sql = $"""
             SELECT
-                l.layer_id,
-                l.layer_name,
-                l.description,
-                l.table_schema,
-                l.table_name,
-                l.primary_key_column,
-                l.geometry_type,
-                l.srid,
-                l.enabled,
-                COUNT(f.field_name)::int AS field_count
+                {PublishedLayerSelect}
             FROM {LayersTable} l
             LEFT JOIN {LayerFieldsTable} f
                 ON f.layer_id = l.layer_id
             WHERE l.layer_id = @layerId
             GROUP BY
-                l.layer_id,
-                l.layer_name,
-                l.description,
-                l.table_schema,
-                l.table_name,
-                l.primary_key_column,
-                l.geometry_type,
-                l.srid,
-                l.enabled;
+                {PublishedLayerColumns};
             """;
 
         await using var command = new NpgsqlCommand(sql, connection, transaction);
@@ -940,30 +943,12 @@ internal sealed partial class PostgreSqlLayerPublishingService
         return ReadPublishedLayer(reader, DefaultServiceName);
     }
 
-    private async Task SetLayerEnabledCoreAsync(
-        NpgsqlConnection connection,
-        NpgsqlTransaction transaction,
-        int layerId,
-        bool enabled,
-        CancellationToken cancellationToken)
-    {
-        var sql = $"""
-            UPDATE {LayersTable}
-            SET enabled = @enabled
-            WHERE layer_id = @layerId;
-            """;
-
-        await using var command = new NpgsqlCommand(sql, connection, transaction);
-        command.Parameters.AddWithValue("@enabled", enabled);
-        command.Parameters.AddWithValue("@layerId", layerId);
-        await command.ExecuteNonQueryAsync(cancellationToken);
-    }
-
     private static PublishedLayerSummary CloneWithEnabled(PublishedLayerSummary layer, bool enabled)
     {
         return new PublishedLayerSummary
         {
             StorageLayerId = layer.StorageLayerId,
+            ServiceLayerIndex = layer.ServiceLayerIndex,
             LayerName = layer.LayerName,
             Description = layer.Description,
             Schema = layer.Schema,
@@ -974,11 +959,17 @@ internal sealed partial class PostgreSqlLayerPublishingService
             FieldCount = layer.FieldCount,
             Enabled = enabled,
             ServiceName = layer.ServiceName,
+            Extent = layer.Extent,
             License = layer.License,
             Attribution = layer.Attribution,
             Publisher = layer.Publisher,
             LicenseUrl = layer.LicenseUrl,
-            SourceUrl = layer.SourceUrl
+            SourceUrl = layer.SourceUrl,
+            MetadataRevision = layer.MetadataRevision,
+            StorageMode = layer.StorageMode,
+            Capabilities = layer.Capabilities,
+            Warnings = layer.Warnings,
+            InvalidGeometryCheck = layer.InvalidGeometryCheck
         };
     }
 }

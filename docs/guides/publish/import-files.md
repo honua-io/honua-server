@@ -44,11 +44,14 @@ Run `POST /api/v1/admin/import/upload` with these form values:
 | `file` | `parcels.geojson` |
 | `tableName` | `parcels` |
 | `targetSrid` | `4326` |
-| `overwriteExisting` | `true` |
 
-Without `overwriteExisting`, an import whose `tableName` already names an imported table appends its rows to that table; set it to `true` to replace the table's contents.
+An import creates a new table. When `tableName` already names a table, the import answers `409 Conflict` with code `import.target_exists` and changes nothing, unless `loadMode` says what to do: `Append` adds the file's rows to the table and `Replace` replaces its contents (`CreateOnly` is the default). The result's `targetChange` gives the load mode used, whether the table existed, and its row count before and after the import, and the saved import report records the load mode. The MCP `honua_ingest_dataset` tool takes the same choice as `loadMode` (`createOnly`, `append` or `replace`) and returns `loadMode`, `targetExisted`, `rowsBefore` and `rowsAfter`. When layers are already published from the table, a replacement file must keep every published field with the same kind of value (whole number, decimal number, text, date and so on); otherwise the import fails, names the layers and fields, and leaves the table as it was. Layer extents follow the new data. A replacement renumbers object IDs in file order, so IDs that clients saved before the replacement can point at different features afterwards.
 
-Optional form fields: `sourceSrid` (when CRS auto-detection fails), `sourceLayer` (the feature layer to import from a multi-layer GeoPackage), `targetSchema`, `forceBackground`. `targetSchema` must be a configured operational schema: the default (`honua_data`, set by `Database__DefaultOperationalSchema`), `public`, or a schema listed in `Database__OperationalSchemas__0`, `Database__OperationalSchemas__1`, and so on. Any other schema, and always the server metadata schema (`honua`) and PostgreSQL system schemas, returns `400 Bad Request`. Files above the background-job threshold (see `GET /api/v1/admin/import/limits`) return `202 Accepted` with a `jobId` instead of a synchronous result.
+Optional form fields: `sourceSrid` (when CRS auto-detection fails), `sourceLayer` (the feature layer to import from a multi-layer GeoPackage, or the shapefile to import from a zip that holds several), `encoding` (CSV only: the text encoding, such as `windows-1252`, `shift_jis` or a code page number such as `1252`), `targetSchema`, `forceBackground`. `targetSchema` must be a configured operational schema: the default (`honua_data`, set by `Database__DefaultOperationalSchema`), `public`, or a schema listed in `Database__OperationalSchemas__0`, `Database__OperationalSchemas__1`, and so on. Any other schema, and always the server metadata schema (`honua`) and PostgreSQL system schemas, returns `400 Bad Request`. Files above the background-job threshold (see `GET /api/v1/admin/import/limits`) return `202 Accepted` with a `jobId` instead of a synchronous result.
+
+An append keeps the column types the table already has, and checks every appended value against them before anything is written. A value marking a missing entry (`NA`, `N/A`, `#N/A`, `NULL`, `NaN`, `-`, `--` or `.`) is stored as empty, and the result warns with the count. Decimal numbers appended to a whole-number column change that column, and the fields of layers published from it, to decimal numbers when every value stays exact (whole numbers up to 2^53, at most 15 significant digits): the type one import of all the rows would have chosen, so the order of the files does not change the result. Any other value that does not fit, such as text in a number column, fails the append and names the column, the number of values and the first features; nothing is appended.
+
+A Dataset keeps its geometry kind (points, lines or polygons) across appends and replacements, and a replacement keeps the coordinate system of the layers published from it. A file that would change either is refused before anything is written; the message names both kinds or both coordinate systems, and the layers. To change them, import the file as a new Dataset and publish it. A column that first appears in an appended file is added to the layers already published from the Dataset; columns left out when a layer was published stay out.
 
 ### 4. Poll the job (background imports only)
 
@@ -88,7 +91,7 @@ Run `POST /api/v1/admin/import/upload-url` with this JSON body:
   "sourceUrl": "https://s3.amazonaws.com/example-bucket/parcels.gdb.zip",
   "tableName": "parcels",
   "targetSrid": 4326,
-  "overwriteExisting": true
+  "loadMode": "Replace"
 }
 ```
 
@@ -145,9 +148,10 @@ than buffered; split the input or raise the limit.
 
 ## Source fields
 
-GeoJSON source attributes named `created_at` (case insensitive) are rejected
-before loading because that name is reserved for the ingestion audit timestamp.
-Rename the source field to `source_created_at` to preserve its business meaning.
+A source attribute named `created_at` (case insensitive) is kept in the stored
+properties document, but the published field of that name is the ingestion audit
+timestamp, so the import warns that the source values are hidden. Rename the source
+field (for example to `source_created_at`) and import again to publish its values.
 
 Source `objectid` attributes remain source attributes; the storage primary key
 and the published layer's primary identifier can be different fields.
@@ -156,16 +160,16 @@ and the published layer's primary identifier can be different fields.
 
 | Format | Extension | Notes |
 | --- | --- | --- |
-| GeoJSON | `.geojson`, `.json` | Assumed WGS 84 per the GeoJSON spec. |
+| GeoJSON | `.geojson`, `.json` | Assumed WGS 84 per the GeoJSON spec. A file holding a single Feature, a bare geometry or a top-level array of features is read as a collection, with a warning. A feature with unreadable geometry (an unclosed ring, empty coordinates, an unknown type, a missing `geometry` member, too many vertices) fails only its own row; create-only imports refuse the file instead. |
 | Esri JSON | `.esrijson` | An ArcGIS feature set (attributes and Esri geometry). CRS read from `spatialReference` (`latestWkid`, then `wkid`); without it, `sourceSrid` is required. |
-| Shapefile | `.zip` | Must be a zip containing `.shp`/`.dbf`/`.shx`/`.prj`; a raw `.shp` upload is rejected. CRS read from `.prj`, including ESRI-style projected definitions with no EPSG code (State Plane, national grids, Transverse Mercator, Lambert and Albers projections), which are matched to the EPSG CRS with the same projection parameters, unit and datum. A definition whose datum is not recognised is not matched; supply `sourceSrid`. |
-| GeoPackage | `.gpkg` | CRS read from the GeoPackage metadata. Metadata and feature layers must be ordinary SQLite tables. A GeoPackage with several feature layers needs `sourceLayer` set to one layer's table name; without it the import fails with a message listing the layers. |
+| Shapefile | `.zip` | Must be a zip containing `.shp`/`.dbf`/`.shx`/`.prj`; a raw `.shp` upload is rejected. CRS read from `.prj`, including ESRI-style projected definitions with no EPSG code (State Plane, national grids, Transverse Mercator, Lambert and Albers projections), which are matched to the EPSG CRS with the same projection parameters, unit and datum. A definition whose datum is not recognised is not matched; supply `sourceSrid`. Text is decoded in the encoding the `.cpg` file names, or else the one the `.dbf` language driver declares; an encoding the server cannot read fails the import. A shapefile that declares no encoding is read as UTF-8 when its text is valid UTF-8, and otherwise as Windows-1252 with a warning in the result. A zip with several shapefiles needs `sourceLayer` set to one of their names; without it the import fails with a message listing them. The `__MACOSX/` folder, `._` resource forks and `.DS_Store` files that macOS adds to zips are ignored. |
+| GeoPackage | `.gpkg` | CRS read from the GeoPackage metadata. Metadata and feature layers must be ordinary SQLite tables. A GeoPackage with several feature layers needs `sourceLayer` set to one layer's table name; without it the import fails with a message listing the layers. BOOLEAN cells may hold `0`/`1` or `true`/`false`; DATETIME cells may use a space or `T` and omit the zone (read as UTC); an empty DATE or DATETIME is a missing value. Any other unreadable cell, or an unreadable geometry blob, fails only its own row, with the column and the expected value. |
 | GPX | `.gpx` | WGS 84 by definition. |
-| KML / KMZ | `.kml`, `.kmz` | WGS 84 by definition. |
+| KML / KMZ | `.kml`, `.kmz` | WGS 84 by definition. A file that is not well-formed XML, for example with an unescaped `&`, fails the import with the line and position of the error. |
 | GML | `.gml` | Supply `sourceSrid` when the import reports `import.source_srid_required`. |
 | WKT | `.wkt` | Plain WKT carries no CRS, so `sourceSrid` is required; an EWKT `SRID=<n>;` prefix is read. |
 | WKB | `.wkb` | One or more concatenated Well-Known Binary geometries, without attributes. The import does not read a CRS from the file; `sourceSrid` is required. |
-| CSV | `.csv` | Needs lon/lat columns or a WKT geometry column. The delimiter (comma, semicolon, tab or pipe) is detected; in a semicolon-separated file, decimal-comma coordinates such as `11,575490` are read as decimals. |
+| CSV | `.csv` | Needs lon/lat columns or a WKT geometry column. The delimiter (comma, semicolon, tab or pipe) is detected; in a semicolon-separated file, decimal-comma coordinates such as `11,575490` are read as decimals. Text is read as UTF-8 (or as UTF-16 or UTF-32 with a byte order mark); a file that is not valid UTF-8 is read as Windows-1252, the encoding Excel on Windows saves CSV in, with a warning in the result. Set `encoding` for any other encoding. A column whose values have leading zeros (ZIP codes, FIPS codes) or more digits than a number type holds exactly stays text. |
 | FlatGeobuf | `.fgb` | Upload directly, no archive. CRS read from the header; if absent, `sourceSrid` is required or the import is rejected. |
 | FileGDB | `.gdb.zip` | Zip exactly one `.gdb` directory with its internal files intact (do not flatten). SRID detected from geodatabase metadata when present. One target table per request — per-layer selection is not exposed. Domains, relationship classes, subtypes, topology rules, and network datasets are detected but not imported; they surface in `warnings`. |
 | GeoParquet | `.parquet`, `.geoparquet` | GeoParquet 1.0.0/1.1.0 with one WKB geometry column and planar edges. Null-geometry rows retain their attributes. See the [input contract](#geoparquet-input-contract). |
@@ -261,8 +265,11 @@ to report the file metadata. Results report `sourceSrid`, `storedSrid` and `repr
 
 GeoJSON without a legacy CRS declaration, KML and GPX use their format-defined WGS 84
 coordinate system. GeoParquet without a CRS member uses its format-defined CRS84 default.
-Plain WKT and CSV without embedded CRS metadata require `sourceSrid`; a target does not
-substitute for an unknown source. Unsupported or heterogeneous source systems must be
+Plain WKT, GML and CSV without embedded CRS metadata are read as WGS 84 longitude/latitude, with a
+warning, when their coordinates fit; the preview reports the same assumption as `assumed`. When most
+coordinates cannot be degrees they require `sourceSrid`; a target does not substitute for an unknown source.
+In any geographic source system, a row with a longitude beyond ±180 or a latitude beyond ±90 is rejected
+and listed in the import report. Unsupported or heterogeneous source systems must be
 resolved or split before importing. Existing callers that explicitly send a target retain
 that choice.
 

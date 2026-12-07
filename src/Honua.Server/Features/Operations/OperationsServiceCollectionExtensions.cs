@@ -139,6 +139,8 @@ internal static class OperationsServiceCollectionExtensions
 
         services.TryAddDeferredOperationExecutor<StylePresetExecutor>(StylePresetOperation.OperationId);
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IOperationApprovalRequestMapper, StylePresetApprovalMapper>());
+        services.TryAddDeferredOperationExecutor<AgentToolCallExecutor>(Honua.Ai.Protocols.Mcp.Tools.McpApprovedToolCall.OperationId);
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IOperationApprovalRequestMapper, AgentToolCallApprovalMapper>());
         AddStagedImportOperations(services);
 
         // Enumerate operation identities without resolving unrelated actuator dependencies.
@@ -180,12 +182,16 @@ internal static class OperationsServiceCollectionExtensions
                 }
                 services.AddDeferredOperationExecutor(definition.OperationId, sp => new AdminConnectImportOperationExecutor(
                     definition,
-                    sp.GetRequiredService<IHttpClientFactory>(),
-                    sp.GetRequiredService<IHttpContextAccessor>(),
-                    sp.GetRequiredService<Honua.Infrastructure.Authentication.IAdminApiKeyStore>(),
-                    sp.GetRequiredService<TimeProvider>(),
-                    sp.GetRequiredService<OperationLineageAttestationStore>(),
-                    sp.GetService<Honua.Core.Features.FileImport.Abstractions.IImportJobService>()));
+                    new AdminConnectImportDependencies
+                    {
+                        HttpClientFactory = sp.GetRequiredService<IHttpClientFactory>(),
+                        HttpContextAccessor = sp.GetRequiredService<IHttpContextAccessor>(),
+                        AdminApiKeyStore = sp.GetRequiredService<Honua.Infrastructure.Authentication.IAdminApiKeyStore>(),
+                        Clock = sp.GetRequiredService<TimeProvider>(),
+                        LineageAttestationStore = sp.GetRequiredService<OperationLineageAttestationStore>(),
+                        SecretReferences = sp.GetRequiredService<Honua.Core.Features.Security.Abstractions.IRequestSecretReferenceResolver>(),
+                        ImportJobs = sp.GetService<Honua.Core.Features.FileImport.Abstractions.IImportJobService>(),
+                    }));
             }
             AdminOperationLoopbackTls.AddClient(services, AdminConnectImportOperationExecutor.HttpClientName);
             services.TryAddSingleton<IHttpContextAccessor, HttpContextAccessor>();
@@ -307,6 +313,11 @@ internal static class OperationsServiceCollectionExtensions
                         ? null
                         : sp.GetRequiredService<IOperationApprovalReplayVerifier>(),
                     AgentAuthorityStore = sp.GetService<IAgentAuthorityStore>(),
+                    ApprovalCoverageVerifier = sp.GetService<Honua.Core.Features.ControlPlane.Abstractions.IOperationProposalStore>() is { } proposalStore
+                        && Honua.Core.Features.ControlPlane.UnavailableOperationProposalStore.IsDurable(proposalStore)
+                            ? new AgentToolCallCoverageVerifier(
+                                proposalStore, sp.GetRequiredService<IOperationApprovalReplayVerifier>(), sp)
+                            : null,
                 }));
 
         return services;

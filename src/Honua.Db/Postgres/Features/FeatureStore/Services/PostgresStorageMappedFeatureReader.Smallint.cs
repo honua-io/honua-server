@@ -53,7 +53,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
 
     private string BuildSmallintTypeGuard(SmallintComparison comparison, bool lockRelation)
     {
-        var column = ValidateAndQuoteIdentifier(comparison.FieldName);
+        var column = QuoteFieldColumn(comparison.FieldName);
         var typedValue = lockRelation
             ? $"(SELECT {column} FROM {_qualifiedTableName} LIMIT 0)"
             : $"(NULL::{_qualifiedTableName}).{column}";
@@ -122,7 +122,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         var sql = BuildFeatureSelect(query, probeLimit);
         var ownership = options.BorrowedConnection is null ? ConnectionOwnership.Owned : ConnectionOwnership.Borrowed;
         var lease = options.BorrowedConnection ?? await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-        var session = new FeatureReadSession(lease, ownership);
+        var session = new FeatureReadSession(lease, ownership) { ReadsDistinctRows = query.Distinct };
         try
         {
             var connection = session.Connection;
@@ -197,6 +197,11 @@ internal sealed partial class PostgresStorageMappedFeatureReader
                     else
                     {
                         session.Command = CreateReadCommand(connection, sql);
+                        if (query.StatementBudget is { } budget)
+                        {
+                            session.Command.CommandTimeout = TransactionStatementBudget.CommandTimeoutSeconds(budget);
+                        }
+
                         session.Reader = await session.Command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
                     }
 
@@ -218,12 +223,30 @@ internal sealed partial class PostgresStorageMappedFeatureReader
                 }
             }
         }
-        catch
+        catch (Exception exception)
         {
             // Initialization owns every partial resource until it returns the session.
             // Failures, including cancellation before the verdict, release the full lease.
-            await session.DisposeAsync().ConfigureAwait(false);
+            await ReleaseFailedSessionAsync(session, exception, cancellationToken).ConfigureAwait(false);
             throw;
+        }
+    }
+
+    // The drift check reads the catalogs on the session's own connection before the lease is returned.
+    private async Task ReleaseFailedSessionAsync(FeatureReadSession session, Exception failure, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await session.DisposeQueryAsync().ConfigureAwait(false);
+            if (failure is PostgresException postgres)
+            {
+                var probe = new SchemaDriftProbe(session.Connection.Connection, session.Connection.Transaction);
+                await ThrowIfSchemaDriftAsync(postgres, probe, cancellationToken).ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            await session.DisposeAsync().ConfigureAwait(false);
         }
     }
 
@@ -281,6 +304,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         public NpgsqlBatch? Batch { get; set; }
         public NpgsqlDataReader? Reader { get; set; }
         public NativeAttributeDecoder? NativeAttributes { get; set; }
+        public bool ReadsDistinctRows { get; init; }
 
         public async ValueTask DisposeQueryAsync()
         {

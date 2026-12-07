@@ -41,9 +41,9 @@ public sealed class LayerPublishRequest
 
     public string? GeometryType { get; init; }
 
-    public bool HasZ { get; init; }
+    public bool HasZ { get; set; }
 
-    public bool HasM { get; init; }
+    public bool HasM { get; set; }
 
     public int? Srid { get; init; }
 
@@ -74,6 +74,11 @@ public sealed class LayerPublishRequest
     public IReadOnlyList<string> Fields { get; init; } = Array.Empty<string>();
 
     public string? ServiceName { get; init; }
+
+    public int? ServiceLayerIndex { get; init; }
+
+    // Kept when the Service has not given it to another layer; otherwise the next free index is used.
+    public int? PreferredServiceLayerIndex { get; init; }
 
     // A grouping namespace requires a trusted tenant context; null keeps the legacy unscoped publication, and an existing service cannot be retagged.
     public string? Namespace { get; init; }
@@ -129,6 +134,9 @@ public sealed class TablePublishValidationRequest
     public string? LayerName { get; init; }
 
     public string? ServiceName { get; init; }
+
+    // The public name a new service will be published under, when it differs from ServiceName.
+    public string? PublicName { get; init; }
 
     public int? TargetSrid { get; init; }
 
@@ -225,6 +233,8 @@ public sealed class PublishedLayerSummary
     // Deprecated wire alias of StorageLayerId; published clients still read layerId.
     public int LayerId => StorageLayerId;
 
+    public int? ServiceLayerIndex { get; init; }
+
     public required string LayerName { get; init; }
 
     public required string Schema { get; init; }
@@ -260,6 +270,27 @@ public sealed class PublishedLayerSummary
     public string? StorageMode { get; init; }
 
     public IReadOnlyList<string>? Capabilities { get; init; }
+
+    public IReadOnlyList<string>? Warnings { get; init; }
+
+    // What the publish found and did with invalid source geometry under the storage mode it used.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TablePublishValidationCheck? InvalidGeometryCheck { get; init; }
+
+    // Stored layer extent in EPSG:4326, or null when the layer has none.
+    public PublishedLayerExtent? Extent { get; init; }
+}
+
+// Axis-aligned bounding box in EPSG:4326 longitude/latitude.
+public sealed class PublishedLayerExtent
+{
+    public required double MinX { get; init; }
+
+    public required double MinY { get; init; }
+
+    public required double MaxX { get; init; }
+
+    public required double MaxY { get; init; }
 }
 
 public sealed class LayerExtentRefreshResult
@@ -305,6 +336,14 @@ public sealed class MaterializedFeatureRefreshResult
     public required string Table { get; init; }
 
     public int MaterializedFeatureCount { get; init; }
+
+    // Source table columns the layer does not publish; a refresh never publishes them unless asked to by name.
+    public IReadOnlyList<string> UnpublishedSourceColumns { get; init; } = [];
+}
+
+public sealed record SourceLayerRefreshRequest(string ConnectionString, int LayerId, Guid? ConnectionId)
+{
+    public IReadOnlyList<string> ColumnsToPublish { get; init; } = [];
 }
 
 public enum LayerPublishingErrorKind
@@ -330,4 +369,14 @@ public sealed class LayerPublishingException : Exception
         ErrorKind = errorKind;
         LayerId = layerId;
     }
+
+    // One source table backs one layer, so publishing it again points the caller at the layer that already reads it.
+    public static LayerPublishingException ForPublishedSourceTable(string qualifiedTable, int? existingLayerId)
+        => new(
+            LayerPublishingErrorKind.Conflict,
+            existingLayerId is { } layerId
+                ? $"Layer {layerId} already publishes '{qualifiedTable}'. Refresh it to pick up source changes "
+                    + $"(POST /api/v1/admin/connections/{{id}}/layers/{layerId}/features/refresh) or delete it to publish again."
+                : $"Layer already exists for table '{qualifiedTable}'.",
+            existingLayerId);
 }

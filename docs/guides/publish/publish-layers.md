@@ -43,6 +43,13 @@ schema, geometry column and SRID that `publish_layer` needs. Discovery includes 
 operational schema (`honua_data` unless `Database:DefaultOperationalSchema` is set), `public`,
 schemas listed in `Database:OperationalSchemas`, and the active request's schema context.
 Reserved metadata schemas are excluded. The connection user must be able to read the source tables.
+When other schemas in the database hold spatial tables, the discovery response lists them in
+`hiddenSchemas` with the reason; add a schema to `Database:OperationalSchemas` to list its tables.
+
+Discovery lists tables, views, materialized views, foreign tables and partitioned tables. A view has
+no primary key, so name a unique integer column as the publication's primary key. A materialized
+view with a single-column unique index uses that column as its key. Views and materialized views
+publish read-only; publish a managed copy to edit their data through Honua.
 
 Pre-publish validation
 (`POST /api/v1/admin/connections/{id}/tables/validate`) does not yet have a high-level SDK
@@ -148,8 +155,10 @@ a `Failed` job has no `storageLayerId`. Two concurrent publications of the same 
 can both be accepted; one completes and the other ends `Failed` with the conflict.
 Do not treat acceptance as publication completion.
 
-Accepted work uses its own publication budget and survives a disconnected
-request. Small tables retain the HTTP 201 layer response. Lambda needs a
+Accepted work uses its own publication budget, sized to the source row count at
+200 µs per row (never below `LayerPublishing__MaterializationTimeoutSeconds`, at
+most `LayerPublishing__AsyncMaterializationTimeoutCeilingSeconds`), and survives a
+disconnected request. Small tables retain the HTTP 201 layer response. Lambda needs a
 configured remote durable runner for large tables; without one it returns a
 typed 503 rather than accepting work that cannot finish. See
 [AWS Batch worker configuration](../deploy/geoprocessing-aws-batch.md#large-layer-publishes)
@@ -181,5 +190,6 @@ its actual source count and 330,000-row publish journey.
 - **Publish returns 409** — check whether the source table already has a published layer; changing only the requested layer name does not create another publication.
 - **Publish validation fails** — add a stable primary key and use a supported geometry/SRID before retrying.
 - **The layer publishes but queries fail** — confirm it is enabled and the service access policy permits the caller.
+- **Queries return 502 naming a column** — the source table changed after publishing (a column was dropped, renamed or retyped, or the table is gone). Restore the column or republish the layer.
 
 More help: [deployment troubleshooting](../deploy/troubleshooting.md).

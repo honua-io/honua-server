@@ -41,7 +41,6 @@ internal sealed partial class InMemoryImportJobService : IImportJobService, IDis
     // detach-from-caller idiom at the top of ProcessJobAsync below.
     private static readonly ActivitySource ActivitySource = new("Honua.Import.Jobs", "1.0.0");
 
-    private const string SafeImportFailureMessage = "Import failed.";
     private readonly IFileImportService _importService;
     private readonly IPerformanceMonitor _performanceMonitor;
     private readonly ILogger<InMemoryImportJobService> _logger;
@@ -199,7 +198,8 @@ internal sealed partial class InMemoryImportJobService : IImportJobService, IDis
                     "Object-store imports are opened by the universal import runner at execution time.");
             }
 
-            var result = await _importService.ImportFileAsync(request, progress, cancellationToken);
+            var result = await _importService.ImportFileAsync(request with { ReportId = jobId }, progress, cancellationToken);
+            using var closedToCancel = _cancellationTokens.TryRemove(jobId, out var finishingCts) ? finishingCts : null;
 
             if (_jobs.TryGetValue(jobId, out state))
             {
@@ -207,10 +207,7 @@ internal sealed partial class InMemoryImportJobService : IImportJobService, IDis
                 featureCount = result.FeatureCount;
                 failedFeatures = state.Progress.FailedFeatures;
                 errorMessage = result.ErrorMessage;
-                var clientErrorMessage = result.Success ? result.ErrorMessage
-                    : result.ErrorCode == ImportTableOwnershipException.Code
-                        ? ImportTableOwnershipException.CreateSafeMessage(result.TableName)
-                        : SafeImportFailureMessage;
+                var clientErrorMessage = result.Success ? result.ErrorMessage : BackgroundImportFailure.From(result).Message;
 
                 state.Progress = state.Progress with
                 {
@@ -261,17 +258,20 @@ internal sealed partial class InMemoryImportJobService : IImportJobService, IDis
         // an unobserved task exception.
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
+            using var closedToCancel = _cancellationTokens.TryRemove(jobId, out var failingCts) ? failingCts : null;
             activity?.SetTag("honua.import.outcome", "failed");
             activity?.SetStatus(ActivityStatusCode.Error, ex.Message);
             if (_jobs.TryGetValue(jobId, out var state))
             {
                 status = "failed";
                 failedFeatures = state.Progress.FailedFeatures;
+                var failure = BackgroundImportFailure.From(ex);
                 state.Progress = state.Progress with
                 {
                     Status = ImportStatus.Failed,
                     CompletedAt = DateTimeOffset.UtcNow,
-                    ErrorMessage = SafeImportFailureMessage
+                    ErrorCode = failure.Code,
+                    ErrorMessage = failure.Message
                 };
                 ImportJobLog.JobFailed(_logger, jobId, state.TableName, state.Format, state.FileSize,
                     ex.Message, stopwatch.Elapsed.TotalMilliseconds);

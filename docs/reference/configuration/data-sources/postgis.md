@@ -78,7 +78,10 @@ the process, so restart the server after you add the extensions. If the
 database cannot be reached, Honua asks again after 60 seconds, and until then
 the H3 endpoints answer `503` and the manifest omits `h3Available`. H3 aggregation is not available yet on source-backed PostGIS layers
 (layers read from a connected database rather than the Honua database); those
-answer `501` whether or not the extension is installed.
+answer `501` whether or not the extension is installed. The spatial analytics
+endpoints (clusters, spatial join, buffer aggregate, density) and synchronous
+data enrichment also answer `501` on these layers rather than read the copy
+taken when the layer was published.
 
 Honua never creates `postgis_raster` from application startup. When the
 extension is absent, the canonical migration runner leaves the optional raster
@@ -315,6 +318,12 @@ bbox reads. It does not set a PostgreSQL global or session default. Benchmark
 representative selectivities and concurrent workloads on your deployment;
 limiting returned rows does not limit the work required to find them. An explicit
 `false` provides a control for measuring this policy and opting out.
+
+Serial point reads inherit PostgreSQL's `plan_cache_mode` by default. Set
+`Database__ForceCustomPlanForPointViewports=true` to plan each eligible
+unfiltered first page of exactly 100 requested points using its actual bbox.
+Honua keeps these queries in a separate prepared statement. Replanning can
+help when viewport extents vary, and adds planning CPU on every execution.
 
 ## Source-backed spatial counts
 

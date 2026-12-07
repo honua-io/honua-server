@@ -5,11 +5,26 @@ using Honua.Core.Features.FileImport.Domain;
 
 namespace Honua.Core.Features.Import.Domain;
 
+// What a successful load did to its table, so a caller can tell a new table from rows added to or replacing an old one.
+public sealed record ImportTargetChange
+{
+    [System.Text.Json.Serialization.JsonConverter(typeof(System.Text.Json.Serialization.JsonStringEnumConverter<ImportLoadMode>))]
+    public required ImportLoadMode LoadMode { get; init; }
+
+    public required bool TargetExisted { get; init; }
+
+    public required long RowsBefore { get; init; }
+
+    public required long RowsAfter { get; init; }
+}
+
 public sealed record ImportResult
 {
     public required bool Success { get; init; }
 
     public int FeatureCount { get; init; }
+
+    public int FailedFeatureCount { get; init; }
 
     public required string TableName { get; init; }
 
@@ -52,6 +67,10 @@ public sealed record ImportResult
     public IReadOnlyList<string> Warnings { get; init; } = [];
 
     public IReadOnlyList<ImportTypedColumn> TypedColumns { get; init; } = [];
+
+    public string? ReportUrl { get; init; }
+
+    public ImportTargetChange? TargetChange { get; init; }
 
     public static ImportResult CreateSuccess(
         string tableName,
@@ -121,11 +140,7 @@ public static class ImportValidationErrorCodes
 
     public const string GeometryTooLarge = "import.geometry_too_large";
 
-    public const string ReservedAttributeName = "import.reserved_attribute_name";
-
     public const string InvalidGeoJson = "import.geojson_invalid";
-
-    public const string GeoJsonValidationTooLarge = "import.geojson_validation_too_large";
 
     public const string SourceSridRequired = "import.source_srid_required";
 
@@ -142,6 +157,12 @@ public static class ImportValidationErrorCodes
     public const string AddressGeocodeFailed = "import.address_geocode_failed";
 
     public const string AllRowsFailed = "import.all_rows_failed";
+
+    public const string SourceFeatureUnreadable = "import.source_feature_unreadable";
+
+    public const string DuplicateKey = "import.duplicate_key";
+
+    public const string TargetSchemaNotOperational = "import.target_schema_not_operational";
 }
 
 public enum ImportValidationSeverity

@@ -23,6 +23,9 @@ namespace Honua.Core.Features.Assets;
 [JsonSerializable(typeof(WorkTaskHistoryResult))]
 [JsonSerializable(typeof(Guid[]))]
 [JsonSerializable(typeof(WorkTaskAttachmentResponse))]
+[JsonSerializable(typeof(WorkTaskRequestPhoto))]
+[JsonSerializable(typeof(WorkTaskRequestPhotoListResult))]
+[JsonSerializable(typeof(IReadOnlyList<WorkTaskRequestPhoto>))]
 [JsonSerializable(typeof(WorkTaskCompletionRequest))]
 [JsonSerializable(typeof(WorkTaskCompletionConflict))]
 public sealed partial class AssetsJsonContext : JsonSerializerContext;

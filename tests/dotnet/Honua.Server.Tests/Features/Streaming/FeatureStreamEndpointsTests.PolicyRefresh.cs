@@ -14,6 +14,7 @@ using Honua.Infrastructure.Events;
 using Honua.Server.Features.Streaming;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
+using Honua.TestKit.Extensions;
 using Honua.TestKit.Helpers;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.Configuration;
@@ -42,12 +43,13 @@ public sealed partial class FeatureStreamEndpointsTests
         var masks = Substitute.For<IFieldMaskPolicyStore>();
         masks.GetEffectivePoliciesAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
             .Returns(Array.Empty<FieldMaskPolicy>());
-        var fixture = CreatePolicyRefreshFixture(masks);
+        var fixture = CreatePolicyRefreshFixture(masks).WithTestAuthorization();
         await fixture.InitializeAsync();
         try
         {
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-            using var client = fixture.CreateAdminClient();
+            fixture.UpdateV2ResourceMetadata(0, accessPolicy: new AccessPolicy { AllowAnonymous = true });
+            using var client = fixture.CreateClient();
             using var request = new HttpRequestMessage(HttpMethod.Get, "/api/v1/streaming/features?layers=0&clientLabel=policy-revoke");
             request.Headers.Accept.ParseAdd("text/event-stream");
             using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cts.Token);
@@ -56,7 +58,8 @@ public sealed partial class FeatureStreamEndpointsTests
             using var reader = new StreamReader(stream);
             _ = await ReadNextSseEventAsync(reader, cts.Token);
 
-            // The admin principal does not hold this role, so REST reads of layer 0 are now refused.
+            // The anonymous subscriber does not hold this role, so reads of layer 0 are now refused.
+            // An administrator would pass the role list, so the subscriber is not one.
             fixture.UpdateV2ResourceMetadata(0, accessPolicy: new AccessPolicy { AllowAnonymous = false, AllowedRoles = ["revoked-stream-reader"] });
 
             using var ended = CancellationTokenSource.CreateLinkedTokenSource(cts.Token);

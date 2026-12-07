@@ -14,6 +14,8 @@ restore that accounts for referenced file/object bytes as well.
 > procedures, not proof of complete platform recovery, and a same-container
 > restart test does not establish recovery after primary storage is destroyed.
 
+On an AWS Launch Stack install the stack takes the backups; follow [Launch Stack (AWS)](#launch-stack-aws) for what it covers and how to restore. The commands below are for self-managed installs.
+
 **Prerequisites:** `pg_dump`/`pg_restore` matching your server's PostgreSQL major version, and credentials for the Honua database.
 
 **Edition boundary:** Essential backup, restore and recoverability are baseline product obligations in every edition. Enterprise adds advanced scheduling, failover automation, governance and reporting; it does not make basic recovery paid-only. See [commercial boundaries](../../concepts/editions-and-licensing.md#commercial-boundaries-for-20261).
@@ -24,7 +26,18 @@ restore that accounts for referenced file/object bytes as well.
 |---|---|---|
 | PostGIS database | Features, layers, service metadata, connections, roles, database-backed audit data, migration journal, enabled transactional outbox rows, background jobs with their queue, logs and geoprocessing result packages, version reconcile/post job status, workflow definitions/runs/watermarks, proposals and operation state | Dump/PITR plus the matching restore point for every other enabled store; PostgreSQL is not the only durable substrate |
 | File storage (`FileStorage__Provider`) and other configured output stores | Uploaded files, attachments and job/workflow output bytes referenced by database records; local volumes or object storage | Preserve the actual referenced bytes and object versions, including outputs outside the default file-storage volume; replication alone is not a historical recovery point |
-| Deployment configuration and recovery keys | Store locations, namespaces, image/config versions and access to encryption/signing keys and secrets needed to read restored state | Retain versioned configuration and a tested secret-manager recovery/access procedure; do not put plaintext credentials in the backup manifest |
+| Deployment configuration and recovery keys | Store locations, namespaces, image/config versions and access to encryption/signing keys and secrets needed to read restored state | Retain the exact configuration revision and every key below, with each historical version used by live data or retained backups. Record provider key identifiers and the recovery procedure in the manifest. Store credentials separately. |
+
+Restore these keys with the database; without them the restored records cannot be read:
+
+| Setting | Protects |
+|---|---|
+| `Operations__SecretChannel__KeyRingProvider` | Selects `AwsKms` or `VaultTransit` for the two wrapping keys below |
+| `Operations__SecretChannel__AwsKmsKeyArn` or `Operations__SecretChannel__VaultTransitKey` | The operation key ring stored in the database: sign-in providers, rate-limit and agent-authority policies, sessions, job secrets and recorded approvals |
+| `Operations__SecretChannel__AwsKmsConnectionKeyArn` or `Operations__SecretChannel__VaultTransitConnectionKey` | Saved connection credentials |
+| `AuditLog__ChainVerification__Key` | Verification of the restored audit-log hash chain |
+
+Startup refuses when it cannot read the restored key ring or a saved connection, and names the check that failed. A server without managed wrapping keys (the repo Compose stack in Development) uses process-local keys that are new on every start and are never stored. Records it protected cannot be recovered by any key, so startup refuses a database that holds them. Configure managed wrapping keys before saving any state that must survive a restart or restore.
 
 Application replicas are replaceable only when their durable bytes live on the
 declared persistent stores. Inventory container-local uploads/outputs before
@@ -131,8 +144,32 @@ docker run --rm -v "$STORAGE_VOLUME":/data -v "$PWD":/backup:ro alpine \
 ```
 
 4. Restore output bytes held outside the file-storage snapshot too. Keep workers fenced if job records, queue membership or output references disagree; use the loss expectations below to reconcile instead of guessing values or blindly resubmitting work.
-5. Point the recorded application/worker configuration and recovery keys at the replacement stores. Start the matching Honua version only in the isolated recovery environment with external side effects fenced: startup can resume background work. Migrations run automatically at startup and roll the restored schema forward to match the running version; set `HONUA_SKIP_MIGRATIONS=true` only if you intend to run them out-of-band, and check state via `GET /api/v1/admin/observability/migrations`. Startup also compares the journaled core-schema floor with its required physical tables and storage policy. For a non-default `Database:Schema`, the numbered adoption migration moves complete legacy guarded families forward and rejects partial or duplicate source/target state. This move is contract-gated on an existing database: keep restored traffic fenced, drain older nodes, review `GET /api/v1/admin/deploy/preflight`, and supply the reported one-shot `HONUA_APPROVE_CONTRACT_MIGRATIONS` nonce before apply. A partial restore or hand-created core object fails readiness/startup; Honua never repairs that mismatch from an ordinary store read or write. Reconcile the restore through the numbered migrations before readmitting traffic.
-6. Complete the value and work-state verification below, record all losses and replay decisions, then separately authorize production cutover and re-enable submissions, workers and external delivery. Readiness alone does not authorize replay of uncertain work.
+5. Invalidate database-backed operation credentials, sessions, pending sign-ins, OAuth grants, job tokens and temporary download handles before starting Honua. Preserve principal revocation markers and the replay ledger. Set `HONUA_RESTORE_SCHEMA` to the recorded schema if it differs from `honua`. The deletion commits atomically. Read the count through a new connection.
+
+```bash
+set -e
+: "${HONUA_RESTORE_DSN:?Set the isolated restored database DSN}"
+psql "$HONUA_RESTORE_DSN" -X -v ON_ERROR_STOP=1 -v schema="${HONUA_RESTORE_SCHEMA:-honua}" <<'SQL'
+BEGIN;
+DELETE FROM :"schema".operation_secrets;
+DELETE FROM :"schema".security_tokens WHERE kind <> 'PortalPrincipalRevocation';
+COMMIT;
+SQL
+remaining="$(psql "$HONUA_RESTORE_DSN" -XAt -v ON_ERROR_STOP=1 -v schema="${HONUA_RESTORE_SCHEMA:-honua}" <<'SQL'
+SELECT (SELECT count(*) FROM :"schema".operation_secrets)
+     + (SELECT count(*) FROM :"schema".security_tokens WHERE kind <> 'PortalPrincipalRevocation');
+SQL
+)"
+test "$remaining" = 0
+```
+
+   Record the UTC time when the last replica capable of issuing gRPC attachment URLs stopped. Keep the anonymous attachment download route and access to the restored attachment objects fenced until at least five minutes have elapsed on synchronized clocks. Local links remain valid against the restored Data Protection keys until their embedded expiry. Cloud attachment URLs can reach object storage directly. Where other features issue longer-lived object URLs, keep those objects fenced until their own maximum expiry or revoke access at the storage provider.
+
+   Reapply principal and API-key revocations since the snapshot from an independent audit record. Reconcile queued/running jobs, pending deliveries and already-produced effects against their external records. If a decision or revocation cannot be reconstructed, keep the affected identity or execution path disabled. Require a fresh sign-in or authorization before issuing replacement credentials. For a Compose executor restore, the executor writes the backup ID into `restore-pending` in its configured backup directory before replacing the database. An operator clears that file only after verifying the zero count, schema, revocations and work state, then resumes the approved image operation. The executor also records the time it fenced attachment issuance in the modification time of `attachment-issuance-stopped` in the same directory. Leave that file in place. The executor checks it across restarts and permits image operations only after the attachment URL lifetime has elapsed.
+
+6. Apply the recorded application and worker configuration revision and grant the recovery identity access to both original wrapping keys and their retained versions. Point the configuration at the replacement stores. Start the matching Honua version only in the isolated recovery environment with external side effects fenced: startup can resume background work. Migrations run automatically at startup and roll the restored schema forward to match the running version; set `HONUA_SKIP_MIGRATIONS=true` only if you intend to run them out-of-band, and check state via `GET /api/v1/admin/observability/migrations`. Startup also compares the journaled core-schema floor with its required physical tables and storage policy. For a non-default `Database:Schema`, the numbered adoption migration moves complete legacy guarded families forward and rejects partial or duplicate source/target state. This move is contract-gated on an existing database: keep restored traffic fenced, drain older nodes, review `GET /api/v1/admin/deploy/preflight`, and supply the reported one-shot `HONUA_APPROVE_CONTRACT_MIGRATIONS` nonce before apply. A partial restore or hand-created core object fails readiness/startup; Honua never repairs that mismatch from an ordinary store read or write. Reconcile the restore through the numbered migrations before readmitting traffic.
+7. If a CDN is in front of the server, invalidate it in full before readmitting traffic. Purge-backed tiles are kept at the edge for up to a day (`SharedCache__PurgeBacked__Tile__SharedMaxAgeSeconds`, default 86400), and the edge still holds responses from after the backup point; restarting the same release does not purge it. Run the `admin.cache.invalidate` operation with scope `all` (MCP tool `honua_admin_cache_invalidate`, signed in with an administrator's Console API key). The server submits the purge to the CDN; keep traffic fenced until the invalidation shows as completed in the CDN ([Cache behind a CDN](cdn-caching.md)).
+8. Complete the value and work-state verification below, record all losses and replay decisions, then separately authorize production cutover and re-enable submissions, workers and external delivery. Readiness alone does not authorize replay of uncertain work.
 
 ## Verify
 
@@ -150,6 +187,30 @@ outputs, verify pixel values, nodata and metadata as well. Compare queued,
 running and terminal job IDs, logs, workflow state, result references and
 outbox status against the recovery-set inventory, including expired/missing
 records. Verify restored output references resolve to the intended bytes.
+
+### Isolated key rotation and recovery rehearsal
+
+Use only synthetic data and disposable infrastructure for this rehearsal. The
+production restore sequence above revokes every restored operation credential.
+
+1. Record the deployment revision, immutable wrapping key identifiers and the
+   identity performing backup. Register a saved connection, use it to query a
+   fixture layer, and exercise a protected operation credential whose expiry
+   outlasts the rehearsal. Back up PostgreSQL and all referenced bytes.
+2. Rotate the wrapping key material in place under the original provider key
+   identifiers. Keep the versions needed by the pre-rotation backup. Take a
+   second backup after confirming that new writes use the rotated provider.
+3. On a clean host, independently restore each backup into an empty replacement
+   database and apply its exact recorded configuration revision. Start Honua with
+   a separate recovery workload identity scoped to the two wrapping keys. Verify
+   the saved connection by querying its fixture layer and exercise the synthetic
+   credential before it expires. Capture the provider audit events for wrapping
+   key identifiers, versions where reported, and the recovery identity. Exclude
+   credentials and protected payloads from the evidence.
+4. Repeat startup against the isolated restore with a workload identity denied
+   decrypt access to either wrapping key. Confirm the service cannot become
+   ready in both denial cases. Destroy the disposable copies and credentials
+   after recording the result.
 
 ### Expectations after destructive state loss
 
@@ -201,6 +262,67 @@ recovered; restore the matching file-storage backup instead.
 - **Startup migration failure after restore** — the restored schema is newer than the deployed image (you restored a dump taken under a later release); deploy the matching or newer application version.
 - **Attachments 404 after restore** — file-storage snapshot not restored or `FileStorage__*` settings point at a different bucket/volume.
 
+## Launch Stack (AWS)
+
+An AWS Launch Stack install backs itself up. You restore with your own AWS credentials, using
+the names in your stack's outputs.
+
+**What the stack backs up**
+
+- RDS automated backups, retained for seven days, with point-in-time recovery. Check the
+  instance's **Latest restorable time** rather than assuming zero data loss. The RDS backup
+  window is 08:00-09:00 UTC and the maintenance window `sun:09:30-sun:10:30` UTC.
+- An AWS Backup plan that takes daily recovery points, scheduled for 08:30 UTC, of the database
+  and the versioned files bucket. They are kept for `BackupRetentionDays` days (default 35);
+  `BackupRetentionDays=0` turns the plan off, except with `Protection=Strict`, which keeps it at 35.
+  Reproducible job outputs are excluded. Bucket configuration, secrets, Console assets and the
+  stack itself are not backed up.
+- A backup job may start up to four hours after its scheduled time. Plan for up to about 31
+  hours between usable daily recovery points, plus any failed jobs; this is a planning bound, not
+  a service level. Alarm on failed or expired AWS Backup jobs, and test a restore before you
+  store production data.
+- With `Protection=Contain` or `Strict`, the backup vault refuses deletion of recovery points.
+  `EnableVaultLock=true` adds a compliance-mode lock that, after its grace period, nobody can
+  undo; enable it only after your retention requirements are approved.
+
+**Keep with the backups**
+
+- Record the `DatabaseInstanceIdentifier`, `FilesBucketName`, `JobOutputsBucketName` and
+  `BackupVaultName` outputs, the secret and key ARNs, and the database engine version.
+- For an installation that uses managed wrapping keys, retain both immutable
+  KMS key ARNs, their historical versions and the recorded deployment revision.
+  Give the recovery workload identity access to those same keys. The shipped
+  Marketplace template and release evidence determine which versions support
+  this path.
+- For an older Launch Stack release, retain the operation key-ring secret
+  (`OperationKeyRingSecretArn` or `OperationKeyRingCertificateArn`) and the
+  connection-encryption secret for recovery using that release.
+- A restore from before a database master password rotation keeps the old password.
+
+**Restore the database**
+
+1. Use a separately authorized role: the stack's backup role has no restore permission.
+2. Never overwrite the live database. For point-in-time recovery, choose **Restore to point in
+   time** in RDS, select a time within the restorable window, and create a **new** encrypted,
+   private instance with the intended subnet and security groups. For an AWS Backup recovery
+   point, choose **Restore** and create a new RDS instance with equivalent settings.
+3. Set `DataProtectionKmsKeyArn` and `SavedConnectionKmsKeyArn` to the original immutable key ARNs. Grant the replacement workload and restore identities the required access. Adopt the restored database through a reviewed CloudFormation import or template change.
+4. Perform the credential invalidation and independent readback in step 5 above. Reconcile revocations and pending work, verify PostGIS, the migration journal and representative data, then authorize the traffic switch.
+5. Invalidate the stack's CloudFront distribution in full before the traffic switch: it still
+   serves tiles from after the restore point for up to a day. Run the `admin.cache.invalidate`
+   operation with scope `all` (MCP tool `honua_admin_cache_invalidate`), or create a `/*`
+   invalidation on the distribution. Wait until CloudFront shows the invalidation as completed.
+
+**Restore files**
+
+Restore the chosen S3 recovery point into a new private, versioned bucket, or restore selected
+objects. Verify object counts, versions, metadata and representative downloads, then copy the
+verified data into the stack's files bucket. Bucket settings are not restored: reapply
+encryption, public access blocking and policies.
+
+Test database and file recovery together in an isolated environment, and record how long the
+recovery took. Restores and their temporary resources are billed.
+
 ## Disaster recovery ownership (IaC / managed database, by design)
 
 Honua Server is a replaceable application tier when all durable state is on
@@ -211,7 +333,7 @@ infrastructure/managed-database layer, not implemented inside this server**:
 
 | Capability key | What actually gates it today |
 |---|---|
-| `dr.backup-automation` | No server-side background job or route. Managed-database backups (for example RDS automated backups/snapshots and multi-AZ) are parameterized by `honua-iac`. |
+| `dr.backup-automation` | No server-side background job or route. On the AWS Launch Stack the stack creates the RDS automated backups and the AWS Backup plan ([Launch Stack (AWS)](#launch-stack-aws)); a self-managed Terraform install parameterizes them in `honua-iac`. |
 | `dr.failover` | No server-side evaluator or orchestrator. Failover (promoting a standby, cutover) is owned by the managed-database layer and documented as a drill procedure in `honua-iac`. |
 | `dr.cache-backup` | No cache-state backup/restore feature exists in this server. Its caches live in process memory and are rebuilt after a restart. |
 | `dr.rto-rpo-reporting` | No server-computed RTO/RPO posture. Recovery-point/recovery-time evidence comes from the infrastructure layer's backup/restore and failover drills, captured against `honua-iac`'s `dr-evidence-template.json` schema. |

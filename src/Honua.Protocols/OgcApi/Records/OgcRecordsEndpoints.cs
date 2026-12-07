@@ -4,6 +4,7 @@
 using System.Collections.Immutable;
 using System.Globalization;
 using System.Text.RegularExpressions;
+using Honua.Core.Configuration;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Metadata.Crosswalk;
@@ -18,6 +19,8 @@ using Honua.Infrastructure.Validation;
 using Honua.Protocols.Ogc.Api.Records.Models;
 using Honua.Protocols.Ogc.Common;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Microsoft.Net.Http.Headers;
 
 namespace Honua.Protocols.Ogc.Api.Records;
@@ -156,7 +159,8 @@ internal static partial class OgcRecordsEndpoints
             return StandardErrorHelpers.CreateBadRequest(context, $"Unsupported format '{f}'. Supported formats: json.");
         }
 
-        var document = OgcRecordsOpenApiDocument.Build(BaseUrlResolver.GetBaseUrl(context), DefaultLimit, MaxLimit);
+        var maxLimit = ResolveMaxLimit(context);
+        var document = OgcRecordsOpenApiDocument.Build(BaseUrlResolver.GetBaseUrl(context), Math.Min(DefaultLimit, maxLimit), maxLimit);
         return Results.Text(document, MediaTypes.OpenApi);
     }
 
@@ -266,9 +270,11 @@ internal static partial class OgcRecordsEndpoints
             return formatError;
         }
 
-        if (!TryParseLimitOffset(limit, offset, out var pageLimit, out var pageOffset, out var pageError))
+        var maxLimit = ResolveMaxLimit(context);
+        var (pageLimit, pageOffset, pageError) = ParseLimitOffset(limit, offset, maxLimit);
+        if (pageError is not null)
         {
-            return StandardErrorHelpers.CreateBadRequest(context, pageError!);
+            return StandardErrorHelpers.CreateBadRequest(context, pageError);
         }
 
         if (!TryParseBbox(bbox, out var bboxFilter, out var bboxError))
@@ -498,16 +504,6 @@ internal static partial class OgcRecordsEndpoints
                     .Distinct(StringComparer.OrdinalIgnoreCase)
                     .ToArray()
             };
-            // A public service name can collapse several protocol-specific service rows. Reading the
-            // temporal value from the first one alone would let a datetime query exclude the merged
-            // record even though a sibling was updated inside the interval, and the answer would
-            // vary with publication ordering — so take the latest across the group.
-            var mergedModified = visiblePublications
-                .Select(tuple => ResolveModified(tuple.Service.Metadata))
-                .Where(value => value.HasValue)
-                .DefaultIfEmpty(null)
-                .Max();
-
             // Transform each resource before combining extents from different CRSs.
             foreach (var publication in visiblePublications)
             {
@@ -521,7 +517,7 @@ internal static partial class OgcRecordsEndpoints
                     .Select(item => (recordPublications[item.Resource!.Metadata.Id], item.Resource)).ToArray()!,
                 snapshot,
                 baseUrl,
-                mergedModified,
+                OgcRecordTime.Union(visiblePublications.Select(publication => DescriptiveMetadataResolver.VisibleTemporalExtent(publication.Resource!))),
                 CombineBboxes(visiblePublications.Select(p => resourceBboxes[p.Resource!.Metadata.Id]))));
         }
 
@@ -535,7 +531,7 @@ internal static partial class OgcRecordsEndpoints
         (MetadataV2Layer Publication, MetadataV2Object? Resource)[] visiblePublications,
         MetadataV2GraphSnapshot snapshot,
         string baseUrl,
-        DateTimeOffset? modified,
+        MetadataV2TimeRange? time,
         ImmutableArray<double>? bbox)
     {
         var serviceMetadata = service.Metadata
@@ -545,15 +541,13 @@ internal static partial class OgcRecordsEndpoints
         var selfHref = $"{baseUrl}/ogc/records/collections/{CatalogCollectionId}/items/{Uri.EscapeDataString($"service:{serviceMetadata.Name}")}";
         links.Add(Link.Create(selfHref, RelationTypes.Self, MediaTypes.GeoJson, serviceMetadata.Title ?? service.EffectivePublicName));
         links.AddRange(OgcRecordMetadataFormats.AlternateLinks(selfHref, DescribedItemKind.Service));
-        if (IsProtocolEnabled(service, FeatureServerProtocolName))
+        var accessPoints = new List<OgcRecordAccessPoint>();
+        foreach (var protocol in new[] { FeatureServerProtocolName, MapServerProtocolName }.Where(name => IsProtocolEnabled(service, name)))
         {
-            links.Add(Link.Create($"{servicePath}/FeatureServer", RelationTypes.Alternate, MediaTypes.Json, "FeatureServer"));
+            accessPoints.Add(EsriRestAccessPoint($"{servicePath}/{protocol}", protocol));
         }
 
-        if (IsProtocolEnabled(service, MapServerProtocolName))
-        {
-            links.Add(Link.Create($"{servicePath}/MapServer", RelationTypes.Alternate, MediaTypes.Json, "MapServer"));
-        }
+        links.AddRange(accessPoints.Select(point => point.ToLink()));
 
         var layerIds = visiblePublications
             .Select(static item => item.Publication.Metadata.Id)
@@ -561,7 +555,7 @@ internal static partial class OgcRecordsEndpoints
             .Order(StringComparer.Ordinal)
             .ToImmutableArray();
 
-        var descriptive = DescriptiveMetadataResolver.ForService(snapshot.Graph, service);
+        var descriptive = OgcRecordAccessPoint.Describe(DescriptiveMetadataResolver.ForService(snapshot.Graph, service), accessPoints, bbox);
         links.AddRange(OgcRecordDescriptive.GovernanceLinks(descriptive));
         var properties = OgcRecordDescriptive.Apply(new OgcRecordProperties
         {
@@ -575,13 +569,14 @@ internal static partial class OgcRecordsEndpoints
             new OgcRecordFeature
             {
                 Id = $"service:{serviceMetadata.Name}",
+                Time = OgcRecordTime.ToRecordTime(time),
                 Geometry = CreateExtentGeometry(bbox),
                 Bbox = bbox,
                 Properties = properties,
                 Links = links.ToImmutable()
             },
             bbox,
-            Modified: modified,
+            Time: time,
             ExternalIds: [serviceMetadata.Name],
             SearchText: BuildSearchText(
                 [
@@ -589,12 +584,23 @@ internal static partial class OgcRecordsEndpoints
                     serviceMetadata.Name,
                     serviceMetadata.Title,
                     serviceMetadata.Description,
+                    .. descriptive.Keywords,
+                    .. descriptive.Themes,
                     .. OgcRecordCustomFields.SearchValues(descriptive.CustomFields)
                 ]))
         {
             Descriptive = descriptive,
         };
     }
+
+    private static OgcRecordAccessPoint EsriRestAccessPoint(string href, string title) => new()
+    {
+        Href = href,
+        Rel = RelationTypes.Alternate,
+        Protocol = OgcRecordAccessPoint.EsriRestProtocol,
+        MediaType = MediaTypes.Json,
+        Title = title,
+    };
 
     private static CatalogRecord CreateResourceRecord(
         MetadataV2Object resource,
@@ -606,32 +612,37 @@ internal static partial class OgcRecordsEndpoints
     {
         var publicationId = publication.Metadata.Id;
         var collectionId = Uri.EscapeDataString(
-            LayerValidationHelpers.AdvertisedCollectionId(publication, resource) ?? resource.Metadata.Id);
+            LayerValidationHelpers.AdvertisedCollectionId(snapshot, publication, resource) ?? resource.Metadata.Id);
 
         var links = ImmutableArray.CreateBuilder<Link>();
         var selfHref = $"{baseUrl}/ogc/records/collections/{CatalogCollectionId}/items/{Uri.EscapeDataString($"layer:{publicationId}")}";
         links.Add(Link.Create(selfHref, RelationTypes.Self, MediaTypes.GeoJson, resource.Metadata.Name));
         links.AddRange(OgcRecordMetadataFormats.AlternateLinks(selfHref, DescribedItemKind.Dataset));
 
+        var accessPoints = new List<OgcRecordAccessPoint>();
         if (IsProtocolEnabled(service, OgcFeaturesProtocolName))
         {
-            links.Add(Link.Create($"{baseUrl}/ogc/features/collections/{collectionId}", RelationTypes.Alternate, MediaTypes.Json, "OGC API Features collection"));
-            links.Add(Link.Create($"{baseUrl}/ogc/features/collections/{collectionId}/items", RelationTypes.Data, MediaTypes.GeoJson, "OGC API Features items"));
+            var collectionHref = $"{baseUrl}/ogc/features/collections/{collectionId}";
+            accessPoints.Add(new() { Href = collectionHref, Rel = RelationTypes.Alternate, Protocol = OgcRecordAccessPoint.OgcApiFeaturesProtocol, MediaType = MediaTypes.Json, Title = "OGC API Features collection" });
+            accessPoints.Add(new() { Href = $"{collectionHref}/items", Rel = RelationTypes.Data, Protocol = OgcRecordAccessPoint.OgcApiFeaturesProtocol, MediaType = MediaTypes.GeoJson, Title = "OGC API Features items" });
         }
 
         if (IsProtocolEnabled(service, StacProtocolName))
         {
-            links.Add(Link.Create($"{baseUrl}/stac/collections/{collectionId}", RelationTypes.Alternate, MediaTypes.Json, "STAC collection"));
+            accessPoints.Add(new() { Href = $"{baseUrl}/stac/collections/{collectionId}", Rel = RelationTypes.Alternate, Protocol = OgcRecordAccessPoint.StacProtocol, MediaType = MediaTypes.Json, Title = "STAC collection" });
         }
 
         if (service is { } featureServerService &&
             IsProtocolEnabled(featureServerService, FeatureServerProtocolName) &&
             publication.LayerIndex is int serviceLayerIndex)
         {
-            links.Add(Link.Create($"{baseUrl}{GeoServicesServiceUrls.CanonicalPath(snapshot.Graph, featureServerService)}/FeatureServer/{serviceLayerIndex}", RelationTypes.Alternate, MediaTypes.Json, "FeatureServer layer"));
+            accessPoints.Add(EsriRestAccessPoint(
+                $"{baseUrl}{GeoServicesServiceUrls.CanonicalPath(snapshot.Graph, featureServerService)}/FeatureServer/{serviceLayerIndex}", "FeatureServer layer"));
         }
 
-        var descriptive = DescriptiveMetadataResolver.ForDataset(snapshot.Graph, new(resource, service, publication));
+        links.AddRange(accessPoints.Select(point => point.ToLink()));
+        var descriptive = OgcRecordAccessPoint.Describe(
+            DescriptiveMetadataResolver.ForDataset(snapshot.Graph, new(resource, service, publication)), accessPoints, bbox);
         links.AddRange(OgcRecordDescriptive.GovernanceLinks(descriptive));
         var properties = OgcRecordDescriptive.Apply(new OgcRecordProperties
         {
@@ -645,13 +656,14 @@ internal static partial class OgcRecordsEndpoints
             new OgcRecordFeature
             {
                 Id = $"layer:{publicationId}",
+                Time = OgcRecordTime.ToRecordTime(descriptive.TemporalExtent),
                 Geometry = CreateExtentGeometry(bbox),
                 Bbox = bbox,
                 Properties = properties,
                 Links = links.ToImmutable()
             },
             bbox,
-            Modified: ResolveModified(resource.Metadata),
+            Time: descriptive.TemporalExtent,
             ExternalIds: [publicationId, resource.Metadata.Name],
             SearchText: BuildSearchText(
                 [
@@ -660,6 +672,8 @@ internal static partial class OgcRecordsEndpoints
                     resource.Metadata.Name,
                     properties.Title,
                     properties.Description,
+                    .. descriptive.Keywords,
+                    .. descriptive.Themes,
                     .. OgcRecordCustomFields.SearchValues(descriptive.CustomFields)
                 ]))
         {
@@ -695,9 +709,6 @@ internal static partial class OgcRecordsEndpoints
 
     private static string BuildSearchText(params string?[] segments)
         => string.Join(' ', segments.Where(segment => !string.IsNullOrWhiteSpace(segment)));
-
-    private static DateTimeOffset? ResolveModified(MetadataV2ObjectMetadata metadata)
-        => metadata.UpdatedAt ?? metadata.CreatedAt;
 
     private static IEnumerable<CatalogRecord> ApplyFilters(
         IEnumerable<CatalogRecord> records,
@@ -747,13 +758,8 @@ internal static partial class OgcRecordsEndpoints
                 continue;
             }
 
-            // A record with no temporal value carries no instant to test against the datetime
-            // filter. These catalog records currently always have a null Modified, so the old
-            // "drop when Modified is null" rule made every datetime query (even an open ../..)
-            // return zero results. Only exclude records whose known temporal value
-            // falls outside the requested interval; records without a temporal value are not
-            // constrained by datetime.
-            if (datetime is not null && record.Modified is not null && !datetime.Contains(record.Modified.Value))
+            // A record whose data has no known time span is not constrained by datetime.
+            if (datetime is not null && OgcRecordTime.IsKnown(record.Time) && !datetime.Intersects(record.Time!))
             {
                 continue;
             }
@@ -808,29 +814,31 @@ internal static partial class OgcRecordsEndpoints
             out outputFormat,
             out errorResult);
 
-    private static bool TryParseLimitOffset(int? limit, int? offset, out int pageLimit, out int pageOffset, out string? error)
+    internal static int ResolveMaxLimit(HttpContext? context)
+        => context?.RequestServices?.GetService<IOptions<LimitsOptions>>()?.Value.MaxPageSize is > 0 and var configured
+            ? configured
+            : MaxLimit;
+
+    internal static (int PageLimit, int PageOffset, string? Error) ParseLimitOffset(int? limit, int? offset, int maxLimit)
     {
-        pageLimit = limit ?? DefaultLimit;
-        pageOffset = offset ?? 0;
-        error = null;
+        var pageLimit = limit ?? Math.Min(DefaultLimit, maxLimit);
+        var pageOffset = offset ?? 0;
 
         if (pageLimit < 1)
         {
-            error = "limit must be greater than or equal to 1.";
-            return false;
+            return (pageLimit, pageOffset, "limit must be greater than or equal to 1.");
         }
 
         // OGC API - Features Part 1 §7.15.4: a limit above the maximum SHALL NOT result in an
         // error; the maximum is used instead, and the paging links carry the applied value.
-        pageLimit = Math.Min(pageLimit, MaxLimit);
+        pageLimit = Math.Min(pageLimit, maxLimit);
 
         if (pageOffset < 0)
         {
-            error = "offset must be greater than or equal to 0.";
-            return false;
+            return (pageLimit, pageOffset, "offset must be greater than or equal to 0.");
         }
 
-        return true;
+        return (pageLimit, pageOffset, null);
     }
 
     internal static bool TryParseBbox(string? value, out BboxFilter? bbox, out string? error)
@@ -1009,7 +1017,7 @@ internal static partial class OgcRecordsEndpoints
     private sealed record CatalogRecord(
         OgcRecordFeature Feature,
         ImmutableArray<double>? Bbox,
-        DateTimeOffset? Modified,
+        MetadataV2TimeRange? Time,
         string[] ExternalIds,
         string SearchText)
     {
@@ -1021,7 +1029,8 @@ internal static partial class OgcRecordsEndpoints
 
     internal sealed record DateTimeFilter(DateTimeOffset? Start, DateTimeOffset? End)
     {
-        public bool Contains(DateTimeOffset value)
-            => (Start is null || value >= Start.Value) && (End is null || value <= End.Value);
+        public bool Intersects(MetadataV2TimeRange span)
+            => (End is null || span.Start is null || span.Start.Value <= End.Value) &&
+               (Start is null || span.End is null || span.End.Value >= Start.Value);
     }
 }

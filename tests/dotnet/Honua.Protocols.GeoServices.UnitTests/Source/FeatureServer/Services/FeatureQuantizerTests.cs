@@ -139,6 +139,37 @@ public sealed class FeatureQuantizerTests
     }
 
     [UnitTest]
+    public void Quantize_HoleSmallerThanTolerance_ReturnsOnlyTheShellWithoutRepeatedVertices()
+    {
+        var transform = Parse("""{"tolerance":10,"extent":{"xmin":0,"ymin":0,"xmax":100,"ymax":100}}""");
+        var geometry = new GeoServicesGeometry
+        {
+            Rings =
+            [
+                [[0, 100], [3, 100], [100, 100], [100, 0], [0, 0], [0, 100]],
+                [[50, 50], [50, 51], [51, 51], [51, 50], [50, 50]],
+            ],
+        };
+
+        var quantized = FeatureQuantizer.Quantize(geometry, transform);
+
+        var shell = quantized.Rings.Should().ContainSingle().Subject;
+        shell.Should().HaveCount(5);
+        shell.Skip(1).Should().NotContain(delta => delta[0] == 0 && delta[1] == 0);
+    }
+
+    [UnitTest]
+    public void Quantize_PathWithRepeatedGridPoints_KeepsEveryVertex()
+    {
+        var transform = Parse("""{"tolerance":10,"extent":{"xmin":0,"ymin":0,"xmax":100,"ymax":100}}""");
+        var geometry = new GeoServicesGeometry { Paths = [[[0, 0], [1, 1], [50, 50]]] };
+
+        var quantized = FeatureQuantizer.Quantize(geometry, transform);
+
+        quantized.Paths![0].Should().HaveCount(3);
+    }
+
+    [UnitTest]
     public void Quantize_EnvelopeAndNull_PassThroughUnchanged()
     {
         var transform = Parse(UpperLeftJson);

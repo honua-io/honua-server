@@ -51,7 +51,10 @@ internal sealed class ConfigurationValidator : IConfigurationValidator, IConfigu
         ArgumentNullException.ThrowIfNull(options);
         ArgumentException.ThrowIfNullOrWhiteSpace(sectionName);
 
-        return ValidateOptionsInstance(options, sectionName, isDevelopment, ConfigurationOptionsMetadataFactory.CreatePropertyAccessors<TOptions>());
+        return ValidateOptionsInstance(
+            new ConfigurationOptionsRegistration<TOptions>(sectionName, isRequired: false),
+            options,
+            isDevelopment);
     }
 
     public Task<ConfigurationValidationSummary> ValidateAllAsync(bool isDevelopment = false, bool isTest = false)
@@ -142,10 +145,9 @@ internal sealed class ConfigurationValidator : IConfigurationValidator, IConfigu
             }
 
             var validationResult = ValidateOptionsInstance(
+                registration,
                 optionsInstance,
-                metadata.SectionName,
-                isDevelopment,
-                registration.PropertyAccessors);
+                isDevelopment);
 
             return new OptionsValidationResult(metadata.SectionName, optionsType.Name, validationResult, metadata.IsRequired);
         }
@@ -179,22 +181,22 @@ internal sealed class ConfigurationValidator : IConfigurationValidator, IConfigu
     }
 
     private static ConfigurationValidationResult ValidateOptionsInstance(
+        IConfigurationOptionsRegistration registration,
         object options,
-        string sectionName,
-        bool isDevelopment,
-        IReadOnlyList<ConfigurationPropertyAccessor> propertyAccessors)
+        bool isDevelopment)
     {
-        var context = new ValidationContext(options)
+        var sectionName = registration.Metadata.SectionName;
+        var items = new Dictionary<object, object?>
         {
-            DisplayName = options.GetType().Name
+            ["IsDevelopment"] = isDevelopment,
+            ["SectionName"] = sectionName
         };
-        context.Items["IsDevelopment"] = isDevelopment;
-        context.Items["SectionName"] = sectionName;
+        var context = new ValidationContext(options, options.GetType().Name, serviceProvider: null, items);
 
         var validationResults = new List<ValidationResult>();
-        Validator.TryValidateObject(options, context, validationResults, validateAllProperties: true);
+        registration.ValidateDataAnnotations(options, context, validationResults);
 
-        ValidateConfigurationAttributes(options, context, validationResults, sectionName, propertyAccessors);
+        ValidateConfigurationAttributes(options, context, validationResults, sectionName, registration.PropertyAccessors);
 
         return new ConfigurationValidationResult(validationResults, isDevelopment);
     }
@@ -212,10 +214,9 @@ internal sealed class ConfigurationValidator : IConfigurationValidator, IConfigu
             {
                 attribute.ConfigurationPath ??= sectionName;
 
-                var propertyContext = new ValidationContext(options, context, context.Items)
+                var propertyContext = new ValidationContext(options, property.Name, context, context.Items)
                 {
-                    MemberName = property.Name,
-                    DisplayName = property.Name
+                    MemberName = property.Name
                 };
 
                 var value = property.GetValue(options);

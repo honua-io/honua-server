@@ -43,11 +43,8 @@ internal static class StudioAiProxyEndpoints
         group.MapPost("/chat", HandleChat)
             .WithName("StudioAiChat")
             .WithSummary("Proxy a streaming chat turn to a configured AI provider (SSE)")
-            // Chat calls fan out to an upstream model provider and can be comparatively expensive;
-            // 30/min keeps a single session from exhausting a shared provider budget while staying
-            // well above realistic interactive usage. Mirrors the AdminAuthEndpoints precedent of an
-            // explicit per-endpoint RateLimitAttribute for a sensitive/expensive surface.
-            .WithMetadata(new RateLimitAttribute(30))
+            // Chat calls fan out to an upstream model provider, so a single session must not exhaust a shared provider budget.
+            .WithMetadata(new RateLimitAttribute(EndpointThrottle.AiChat))
             .Accepts<StudioAiChatHttpRequest>("application/json")
             .Produces(StatusCodes.Status200OK, contentType: "text/event-stream")
             .Produces(StatusCodes.Status400BadRequest)

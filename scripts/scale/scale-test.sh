@@ -10,9 +10,7 @@ PROJECT_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
 COMPOSE_FILE="$PROJECT_DIR/docker/scale-test/compose.yml"
 source "$SCRIPT_DIR/scale-test-readiness.sh"
 source "$SCRIPT_DIR/../ci/lib/isolate-test-compose.sh"
-# The scale stack boots with ASPNETCORE_ENVIRONMENT=ScaleTest, which is not a relaxed
-# environment: startup validation refuses shipped credential literals, so there is no
-# default to fall back to here either.
+# Use the explicit admin credential supplied to the scale fixture.
 ADMIN_API_KEY="${HONUA_ADMIN_PASSWORD:?Set HONUA_ADMIN_PASSWORD to the admin password the scale stack was started with}"
 POST_DEPLOYMENT_VERIFICATION_SCRIPT="${POST_DEPLOYMENT_VERIFICATION_SCRIPT:-$PROJECT_DIR/scripts/cloud/post-deployment-verification.sh}"
 CANARY_ROUTE_HEADER="${HONUA_SCALE_TEST_CANARY_ROUTE_HEADER:-X-Honua-Canary: always}"

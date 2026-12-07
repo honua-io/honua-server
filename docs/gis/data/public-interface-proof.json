@@ -339,14 +339,13 @@
         },
         {
           "proofClass": "contract-governance",
-          "proofMechanism": "Source-generated ConsoleJsonContext keeps the wire shapes AOT-safe and SDK-consumable; the docs/internal/admin-api/console-content-and-rbac.md contract describes the canonical item, action, provenance, Share, public-link, and embed shapes.",
+          "proofMechanism": "Source-generated ConsoleJsonContext keeps the wire shapes AOT-safe and SDK-consumable; the Console content and RBAC contract describes the canonical item, action, provenance, Share, public-link, and embed shapes.",
           "executionLane": "ci:test-all",
           "evidenceLocations": [
             "src/Honua.Server/Features/Console/Models/ConsoleJsonContext.cs",
             "src/Honua.Core/Abstractions/Features/Console/Domain/ConsoleContentItem.cs",
             "src/Honua.Core/Abstractions/Features/Console/Domain/ConsoleShareProjection.cs",
-            "src/Honua.Core/Abstractions/Features/Console/Domain/ConsoleShareTokens.cs",
-            "docs/internal/admin-api/console-content-and-rbac.md"
+            "src/Honua.Core/Abstractions/Features/Console/Domain/ConsoleShareTokens.cs"
           ],
           "ownerRepo": "honua-server",
           "status": "implemented",
@@ -652,8 +651,7 @@
           "executionLane": "ci:test-all",
           "evidenceLocations": [
             "src/Honua.Server/Features/WorkflowPackages/WorkflowPackagesJsonContext.cs",
-            "src/Honua.Core/Core/Features/WorkflowPackages/Domain/WorkflowPackageModels.cs",
-            "docs/internal/admin-api/console-workflow-packages.md"
+            "src/Honua.Core/Core/Features/WorkflowPackages/Domain/WorkflowPackageModels.cs"
           ],
           "ownerRepo": "honua-server",
           "status": "implemented",
@@ -822,8 +820,7 @@
           "executionLane": "ci:test-all",
           "evidenceLocations": [
             "src/Honua.Server/Features/Admin/Jobs/ConsoleJobJsonContext.cs",
-            "src/Honua.Server/Features/Admin/Jobs/ConsoleJobModels.cs",
-            "docs/internal/admin-api/console-job-observability.md"
+            "src/Honua.Server/Features/Admin/Jobs/ConsoleJobModels.cs"
           ],
           "ownerRepo": "honua-server",
           "status": "implemented",
@@ -878,8 +875,7 @@
           "evidenceLocations": [
             "src/Honua.Core/Core/Features/FieldWorkflows/Review/FieldReviewJsonContext.cs",
             "src/Honua.Core/Core/Features/FieldWorkflows/Export/FieldExportJsonContext.cs",
-            "src/Honua.Core/Core/Features/FieldWorkflows/Export/FieldExportContracts.cs",
-            "docs/internal/developer/back-office-field-workflows-api.md"
+            "src/Honua.Core/Core/Features/FieldWorkflows/Export/FieldExportContracts.cs"
           ],
           "ownerRepo": "honua-server",
           "status": "implemented",
@@ -922,9 +918,7 @@
           "proofMechanism": "Source-generated AssetsJsonContext keeps the profile, task, history and completion wire shapes AOT-safe; ADR-0084 and the rc.3 asset-management specification define the contract and its open decisions.",
           "executionLane": "ci:test-all",
           "evidenceLocations": [
-            "src/Honua.Core/Core/Features/Assets/AssetsJsonContext.cs",
-            "docs/internal/contributor/adr/0084-task-first-asset-management.md",
-            "docs/internal/contributor/specs/asset-management-rc3.md"
+            "src/Honua.Core/Core/Features/Assets/AssetsJsonContext.cs"
           ],
           "ownerRepo": "honua-server",
           "status": "implemented",
@@ -1067,8 +1061,7 @@
           "executionLane": "ci:test-all",
           "evidenceLocations": [
             "src/Honua.Server/Features/Studio/Models/StudioApiJsonContext.cs",
-            "src/Honua.Core/Core/Features/Studio/Domain/StudioJsonContext.cs",
-            "docs/internal/admin-api/studio-package-lifecycle.md"
+            "src/Honua.Core/Core/Features/Studio/Domain/StudioJsonContext.cs"
           ],
           "ownerRepo": "honua-server",
           "status": "implemented",
@@ -1121,8 +1114,7 @@
           "executionLane": "ci:test-all",
           "evidenceLocations": [
             "src/Honua.Server/Features/AgentWorkspace/LocalProcessWorkspaceGateway.cs",
-            "tests/dotnet/Honua.Server.Tests/Features/AgentWorkspace/LocalProcessWorkspaceGatewayTests.cs",
-            "docs/internal/features/native-local-processes.md"
+            "tests/dotnet/Honua.Server.Tests/Features/AgentWorkspace/LocalProcessWorkspaceGatewayTests.cs"
           ],
           "ownerRepo": "honua-server",
           "status": "implemented",
@@ -2290,8 +2282,7 @@
           "executionLane": "ci:js-integration-tests",
           "evidenceLocations": [
             "tests/js/openlayers/wms/wms-discovery.test.ts",
-            "docs/gis/CROSS_CLIENT_CERTIFICATION_MATRIX.md",
-            "docs/internal/contributor/public-interface-quality-model.md"
+            "docs/gis/CROSS_CLIENT_CERTIFICATION_MATRIX.md"
           ],
           "ownerRepo": "honua-server",
           "status": "implemented",
@@ -2352,7 +2343,7 @@
           "proofMechanism": "WMS 1.1.1 Basic CITE Team Engine run",
           "executionLane": "release:manual-follow-through",
           "evidenceLocations": [
-            "docs/internal/protocol-coverage/cite-legacy-ogc-conformance-testing.md"
+            "docs/reference/compatibility/ogc-conformance.md"
           ],
           "ownerRepo": "honua-server",
           "status": "planned",
@@ -2441,8 +2432,7 @@
           "executionLane": "ci:js-integration-tests",
           "evidenceLocations": [
             "tests/js/openlayers/wmts/wmts-discovery.test.ts",
-            "docs/gis/CROSS_CLIENT_CERTIFICATION_MATRIX.md",
-            "docs/internal/contributor/public-interface-quality-model.md"
+            "docs/gis/CROSS_CLIENT_CERTIFICATION_MATRIX.md"
           ],
           "ownerRepo": "honua-server",
           "status": "implemented",
@@ -2581,7 +2571,6 @@
           "proofMechanism": "WCS coverage docs and ImageServer parity matrix describe the supported KVP operations, formats, CRS handling and CRS-advertisement caveats, cache posture, error behavior, and deferred extensions.",
           "executionLane": "release:docs-review",
           "evidenceLocations": [
-            "docs/internal/protocol-coverage/wcs-2.0.1-coverage.md",
             "docs/reference/compatibility/geoservices-parity.md",
             "docs/gis/data/geoservices-rest-parity.json"
           ],
@@ -2808,8 +2797,7 @@
           "proofMechanism": "Dedicated CITE workflow for OGC API Features",
           "executionLane": "nightly:cite-conformance",
           "evidenceLocations": [
-            ".github/workflows/cite-conformance.yml",
-            "docs/internal/protocol-coverage/ogc-api-features-coverage.md"
+            ".github/workflows/cite-conformance.yml"
           ],
           "ownerRepo": "honua-server",
           "status": "implemented"
@@ -2839,7 +2827,6 @@
           ],
           "evidenceLocations": [
             ".github/workflows/pyqgis-client-compat-nightly.yml",
-            "tests/baselines/client-compat/pyqgis/desktop-qgis-ogc-features.cert.json",
             "docs/gis/CROSS_CLIENT_CERTIFICATION_EVIDENCE.md"
           ],
           "ownerRepo": "honua-server",
@@ -2962,7 +2949,6 @@
           "proofMechanism": "Supported OGC API Records subset is documented and validated by targeted endpoint coverage",
           "executionLane": "ci:test-all",
           "evidenceLocations": [
-            "docs/internal/protocol-coverage/ogc-api-records-coverage.md",
             "tests/dotnet/Honua.Protocols.OgcApi.Tests/Source/Records/OgcRecordsEndpointTests.cs"
           ],
           "ownerRepo": "honua-server",
@@ -3054,8 +3040,7 @@
           "proofMechanism": "Dedicated CITE workflow for OGC API Tiles",
           "executionLane": "nightly:cite-tiles-conformance",
           "evidenceLocations": [
-            ".github/workflows/cite-tiles-conformance.yml",
-            "docs/internal/protocol-coverage/ogc-api-tiles-coverage.md"
+            ".github/workflows/cite-tiles-conformance.yml"
           ],
           "ownerRepo": "honua-server",
           "status": "implemented"
@@ -3180,7 +3165,6 @@
           "proofMechanism": "OGC API Coverages route contract and implemented support matrix are documented with targeted endpoint coverage",
           "executionLane": "ci:test-all+architecture",
           "evidenceLocations": [
-            "docs/internal/protocol-coverage/ogc-api-coverages-coverage.md",
             "tests/dotnet/Honua.Protocols.OgcApi.Tests/Source/Coverages/OgcCoveragesEndpointsTests.cs"
           ],
           "ownerRepo": "honua-server",
@@ -3305,7 +3289,7 @@
       "proofs": [
         {
           "proofClass": "route-coverage",
-          "proofMechanism": "Preview lifecycle evidence: EndpointRegistry coverage plus endpoint integration tests for the OGC API - EDR surface. Functional query gaps are explicitly deferred to release/2026.2.",
+          "proofMechanism": "Preview lifecycle evidence: EndpointRegistry coverage plus endpoint integration tests for the OGC API - EDR surface. Functional query gaps are explicitly deferred to release/2027.1.",
           "executionLane": "ci:test-all+architecture",
           "evidenceLocations": [
             "src/Honua.Server/EndpointRegistry.cs",
@@ -3318,7 +3302,7 @@
         },
         {
           "proofClass": "scenario-depth",
-          "proofMechanism": "Preview lifecycle evidence: EDR position and cube integration coverage remains available for the Preview surface; CRS, coordinate, and temporal-selection corrections are explicitly deferred to release/2026.2.",
+          "proofMechanism": "Preview lifecycle evidence: EDR position and cube integration coverage remains available for the Preview surface; CRS, coordinate, and temporal-selection corrections are explicitly deferred to release/2027.1.",
           "executionLane": "ci:test-all",
           "evidenceLocations": [
             "tests/dotnet/Honua.Protocols.OgcApi.Tests/Source/Edr/EdrEndpointsTests.cs"
@@ -3668,7 +3652,6 @@
           ],
           "evidenceLocations": [
             ".github/workflows/pyqgis-client-compat-nightly.yml",
-            "tests/baselines/client-compat/pyqgis/desktop-qgis-wfs.cert.json",
             "docs/gis/CROSS_CLIENT_CERTIFICATION_EVIDENCE.md"
           ],
           "ownerRepo": "honua-server",
@@ -3812,7 +3795,7 @@
           "proofMechanism": "WFS 1.1.0 Basic CITE Team Engine run",
           "executionLane": "release:manual-follow-through",
           "evidenceLocations": [
-            "docs/internal/protocol-coverage/cite-legacy-ogc-conformance-testing.md"
+            "docs/reference/compatibility/ogc-conformance.md"
           ],
           "ownerRepo": "honua-server",
           "status": "planned",
@@ -3872,7 +3855,7 @@
           "proofMechanism": "WFS 1.0.0 Basic CITE Team Engine run",
           "executionLane": "release:manual-follow-through",
           "evidenceLocations": [
-            "docs/internal/protocol-coverage/cite-legacy-ogc-conformance-testing.md"
+            "docs/reference/compatibility/ogc-conformance.md"
           ],
           "ownerRepo": "honua-server",
           "status": "planned",
@@ -4234,8 +4217,7 @@
           "evidenceLocations": [
             "tests/dotnet/Honua.Server.Tests/Features/Admin/SceneDatasetEndpointsTests.cs",
             "tests/dotnet/Honua.Core.Tests/Features/Scene/SceneDatasetValidatorTests.cs",
-            "tests/dotnet/Honua.Core.Tests/Features/Scene/SceneSnippetGeneratorTests.cs",
-            "docs/internal/admin-api/scene-dataset-registry.md"
+            "tests/dotnet/Honua.Core.Tests/Features/Scene/SceneSnippetGeneratorTests.cs"
           ],
           "ownerRepo": "honua-server",
           "status": "implemented",
@@ -4318,7 +4300,7 @@
         },
         {
           "proofClass": "scenario-depth",
-          "proofMechanism": "Deterministic tileset.json/GLB byte-equality across runs, ECEF projection of WGS-84 vertices, EXT_structural_metadata attribute round-trip (Integer→INT32 with clamping warnings, BigInteger→INT64 with 8-byte bufferView alignment and coercion warnings, all-null STRING column emits a >=1-byte values bufferView), fan triangulation of polygon outer rings, polygon extrusion bounding-region uses BaseHeightField/extrusionHeight (not vertex Z), layer-not-found / unsupported-geometry / feature-cap / scene-id-conflict / options-invalid problem-detail mapping, staging-then-promote concurrency contract (loser's 409 leaves winner's final-path bytes byte-identical), Postgres feature-source cancellation throws between batches, and scene-registry registration after a successful generation are exercised by core and server tests",
+          "proofMechanism": "Deterministic tileset.json/GLB byte-equality across runs, ECEF projection of WGS-84 vertices, EXT_structural_metadata attribute round-trip (Integer\u2192INT32 with clamping warnings, BigInteger\u2192INT64 with 8-byte bufferView alignment and coercion warnings, all-null STRING column emits a >=1-byte values bufferView), fan triangulation of polygon outer rings, polygon extrusion bounding-region uses BaseHeightField/extrusionHeight (not vertex Z), layer-not-found / unsupported-geometry / feature-cap / scene-id-conflict / options-invalid problem-detail mapping, staging-then-promote concurrency contract (loser's 409 leaves winner's final-path bytes byte-identical), Postgres feature-source cancellation throws between batches, and scene-registry registration after a successful generation are exercised by core and server tests",
           "executionLane": "ci:test-all",
           "evidenceLocations": [
             "tests/dotnet/Honua.Core.Tests/Features/Scene/Generation/EcefCoordinateTransformTests.cs",
@@ -4531,7 +4513,7 @@
       "displayName": "MCP operator surface (server-owned)",
       "surfaceKind": "http-route-family",
       "protocol": "MCP",
-      "canonicalIdentifier": "POST /mcp — JSON-RPC 2.0 operator surface",
+      "canonicalIdentifier": "POST /mcp \u2014 JSON-RPC 2.0 operator surface",
       "parentSurfaceId": null,
       "endpointPrefixes": [],
       "endpointExactMatches": [
@@ -4660,7 +4642,6 @@
           "executionLane": "ci:mcp-certification",
           "evidenceLocations": [
             ".github/workflows/ci.yml",
-            "docs/internal/contributor/mcp-certification.md",
             "docs/guides/connect/ai-agents-mcp.md"
           ],
           "ownerRepo": "honua-sdk-js",
@@ -4673,8 +4654,7 @@
           "proofMechanism": "Agent-facing LLM smoke lane layered on top of MCP certification",
           "executionLane": "ci:mcp-llm-smoke",
           "evidenceLocations": [
-            ".github/workflows/ci.yml",
-            "docs/internal/contributor/mcp-certification.md"
+            ".github/workflows/ci.yml"
           ],
           "ownerRepo": "honua-sdk-js",
           "status": "bounded-child-ticket",

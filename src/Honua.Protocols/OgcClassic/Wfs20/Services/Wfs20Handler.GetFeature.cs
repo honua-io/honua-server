@@ -5,6 +5,7 @@ using System.Collections.Immutable;
 using System.Diagnostics;
 using System.Globalization;
 using Honua.Core.Configuration;
+using Honua.Core.Exceptions;
 using Honua.Core.Queries.Filters.Fes20;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Helpers;
@@ -50,7 +51,7 @@ internal sealed partial class Wfs20Handler
                 "resultType");
         }
 
-        if (!Wfs20Utilities.TryParseCount(count, out var maxFeatures))
+        if (!Wfs20Utilities.TryParseCount(count, Wfs20Utilities.ResolveLimits(context), out var maxFeatures))
         {
             return Wfs20ErrorResults.CreateBadRequest(
                 context,
@@ -336,12 +337,16 @@ internal sealed partial class Wfs20Handler
                 exceptionCode,
                 DescribeValidationFailure(ex));
         }
+        catch (ResourceAccessDeniedException)
+        {
+            return CreateRefusedTypeResult(context);
+        }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             // Intentional catch-all: outermost GetFeature request boundary. Already
             // logged (with exception) and mapped to a WFS ExceptionReport.
             Wfs20Log.DatabaseQueryFailed(_logger, ex, Wfs20Utilities.Operations.GetFeature, ex.Message);
-            return StandardErrorHelpers.CreateInternalServerError(context, "Failed to process GetFeature request.");
+            return StandardErrorHelpers.CreateReadFailure(context, ex, "Failed to process GetFeature request.");
         }
     }
 

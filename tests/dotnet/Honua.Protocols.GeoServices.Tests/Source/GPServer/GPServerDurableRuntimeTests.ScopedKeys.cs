@@ -7,10 +7,12 @@ using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
+using Honua.Infrastructure.Authentication;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Honua.Server.Tests.Features.Protocols.GeoServices.GPServer;
 
@@ -25,14 +27,13 @@ public sealed partial class GPServerDurableRuntimeTests
         await PostgresJobHost.StartAsync(fixture);
         try
         {
-            using var admin = fixture.CreateAdminClient();
-            using var owner = await CreateScopedGPKeyClientAsync(fixture, admin, $"execute:{ServiceId}/geometry.area");
-            using var other = await CreateScopedGPKeyClientAsync(fixture, admin, $"execute:{ServiceId}/geometry.area");
+            using var owner = await CreateScopedGPKeyClientAsync(fixture, $"execute:{ServiceId}/geometry.area");
+            using var other = await CreateScopedGPKeyClientAsync(fixture, $"execute:{ServiceId}/geometry.area");
             owner.Timeout = GPServerJobWait.RequestTimeout;
             const string areaTool = "Honua_67656F6D657472792E61726561";
             var arguments = $"<ToolName>{areaTool}</ToolName><Values xsi:type=\"tns:GPValues\">" +
                 $"<GPValue xsi:type=\"tns:GPString\"><Value>{PolygonWkb((0, 0), (3, 0), (3, 4), (0, 4), (0, 0))}</Value></GPValue>" +
-                "<GPValue xsi:type=\"tns:GPLong\"><Value>3857</Value></GPValue></Values>" +
+                "<GPValue xsi:type=\"tns:GPLong\"><Value>32610</Value></GPValue></Values>" +
                 GPServerSoapRequestFixtures.ArcPyDefaultControls;
             var jobId = (await SendSoapAsync(owner, "SubmitJob", arguments)).Value;
             var store = fixture.GetService<IExecutionJobStore>();
@@ -82,7 +83,6 @@ public sealed partial class GPServerDurableRuntimeTests
         await PostgresJobHost.StartAsync(fixture);
         try
         {
-            using var admin = fixture.CreateAdminClient();
             var permission = grantKind switch
             {
                 "read-only" => $"read:{ServiceId}",
@@ -91,7 +91,7 @@ public sealed partial class GPServerDurableRuntimeTests
                 "wrong-process" => $"execute:{ServiceId}/geometry.buffer",
                 _ => $"execute:{ServiceId}/Honua_67656F6D657472792E61726561",
             };
-            using var denied = await CreateScopedGPKeyClientAsync(fixture, admin, permission);
+            using var denied = await CreateScopedGPKeyClientAsync(fixture, permission);
             using var response = await PostSoapAsync(denied, "SubmitJob",
                 "<ToolName>Honua_67656F6D657472792E61726561</ToolName><Malformed/>");
             var text = await response.Content.ReadAsStringAsync();
@@ -111,18 +111,17 @@ public sealed partial class GPServerDurableRuntimeTests
             builder.UseSetting("HONUA_ADMIN_PASSWORD", WebAppFixture.SharedAdminPassword);
         });
 
+    // Minted in the store: the API refuses a grant naming a service that does not exist, and the
+    // wrong-service case needs exactly such a key to prove execution is still refused.
     private static async Task<HttpClient> CreateScopedGPKeyClientAsync(
-        WebAppFixture fixture, HttpClient admin, string executePermission)
+        WebAppFixture fixture, string executePermission)
     {
-        using var response = await admin.PostAsJsonAsync("/api/v1/admin/api-keys", new
-        {
-            name = "gp-scope-test-" + Guid.NewGuid().ToString("N"),
-            permissions = new[] { $"read:{ServiceId}", executePermission }
-        });
-        var text = await response.Content.ReadAsStringAsync();
-        response.StatusCode.Should().Be(HttpStatusCode.Created, text);
-        using var document = JsonDocument.Parse(text);
-        var key = document.RootElement.GetProperty("data").GetProperty("key").GetString()!;
-        return fixture.CreateClient(client => client.DefaultRequestHeaders.Add("X-API-Key", key));
+        var created = await fixture.Services.GetRequiredService<IAdminApiKeyStore>().CreateAsync(
+            "gp-scope-test-" + Guid.NewGuid().ToString("N"),
+            [$"read:{ServiceId}", executePermission],
+            null,
+            null,
+            CancellationToken.None);
+        return fixture.CreateClient(client => client.DefaultRequestHeaders.Add("X-API-Key", created.Key));
     }
 }

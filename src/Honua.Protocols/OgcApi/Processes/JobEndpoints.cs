@@ -252,6 +252,11 @@ internal static class JobEndpoints
             return ProcessEndpoints.FormatOgcAuthError(authDecision);
         }
 
+        if (job.ReadStore == "postgresql")
+        {
+            context.Response.Headers["Honua-Job-Store"] = "postgresql";
+        }
+
         var baseUrl = BaseUrlResolver.GetBaseUrl(context);
         var statusInfo = OgcProcessesConversionHelpers.ToOgcStatusInfo(
             job, ResolveOgcProcessId(job), baseUrl);
@@ -744,13 +749,7 @@ internal static class JobEndpoints
         ILogger logger)
     {
         var outputs = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
-        var selectedOutputNames = job.Spec.Parameters
-            .Where(entry => entry.Key.StartsWith(
-                GeoprocessingProtocolMetadataKeys.OutputNamePrefix,
-                StringComparison.Ordinal))
-            .Select(entry => entry.Value)
-            .Where(outputName => !string.IsNullOrWhiteSpace(outputName))
-            .ToHashSet(StringComparer.Ordinal);
+        var selectedOutputNames = GetSelectedOutputNames(job);
         for (var index = 0; index < resultPackage.Artifacts.Count; index++)
         {
             var artifact = resultPackage.Artifacts[index];
@@ -766,32 +765,10 @@ internal static class JobEndpoints
                 continue;
             }
 
-            // Staged output artifacts link through the canonical authenticated
-            // content route, so no provider location or expiring URL leaks into result
-            // links. A link is only
-            // advertised when this host's registered output store can actually serve
-            // it — a worker-enabled/server-disabled (or mismatched) staging topology
-            // must surface as an explicit unavailable state, not a guaranteed 503.
-            var href = artifact.Uri;
-            if (artifact.Metadata.TryGetValue(
-                    Honua.Core.Features.Geoprocessing.Raster.RasterOutputArtifactMetadata.Staged, out var isStaged)
-                && string.Equals(isStaged, "true", StringComparison.OrdinalIgnoreCase))
-            {
-                if (Honua.Core.Features.Geoprocessing.Raster.RasterOutputContentRoutes.CanServe(
-                        outputStore,
-                        artifact.Metadata.GetValueOrDefault(
-                            Honua.Core.Features.Geoprocessing.Raster.RasterOutputArtifactMetadata.StoreProvider),
-                        artifact.Metadata.GetValueOrDefault(
-                            Honua.Core.Features.Geoprocessing.Raster.RasterOutputArtifactMetadata.StoreReference)))
-                {
-                    href = Honua.Core.Features.Geoprocessing.Raster.RasterOutputContentRoutes.Build(baseUrl, jobId, index);
-                }
-                else
-                {
-                    href = null;
-                    OgcProcessesLog.ArtifactStoreUnavailable(logger, jobId, index);
-                }
-            }
+            var (href, contentType) = ResolveArtifactLink(
+                artifact,
+                index,
+                new ArtifactLinkContext { BaseUrl = baseUrl, JobId = jobId, OutputStore = outputStore, Logger = logger });
 
             var outputName = ResolveUniqueOutputName(resolvedOutputName, outputs);
             outputs[outputName] = JsonSerializer.SerializeToElement(
@@ -801,12 +778,64 @@ internal static class JobEndpoints
                     Kind = artifact.Kind.ToString(),
                     Title = artifact.Label,
                     Href = href,
-                    Type = artifact.ContentType
+                    Type = contentType
                 },
                 OgcProcessesJsonContext.Default.OgcArtifactResult);
         }
 
         return new OgcResultsDocument { Outputs = outputs };
+    }
+
+    private static (string? Href, string? ContentType) ResolveArtifactLink(
+        ArtifactRef artifact,
+        int index,
+        ArtifactLinkContext link)
+    {
+        // Staged artifacts link through the authenticated content route, so no provider
+        // location leaks. The link appears only when this host's store can serve it;
+        // a mismatched staging topology surfaces as unavailable, not a guaranteed 503.
+        var href = artifact.Uri;
+        if (artifact.Metadata.TryGetValue(RasterOutputArtifactMetadata.Staged, out var isStaged)
+            && string.Equals(isStaged, "true", StringComparison.OrdinalIgnoreCase))
+        {
+            if (RasterOutputContentRoutes.CanServe(
+                    link.OutputStore,
+                    artifact.Metadata.GetValueOrDefault(RasterOutputArtifactMetadata.StoreProvider),
+                    artifact.Metadata.GetValueOrDefault(RasterOutputArtifactMetadata.StoreReference)))
+            {
+                href = RasterOutputContentRoutes.Build(link.BaseUrl, link.JobId, index);
+            }
+            else
+            {
+                href = null;
+                OgcProcessesLog.ArtifactStoreUnavailable(link.Logger, link.JobId, index);
+            }
+        }
+
+        var contentType = artifact.ContentType;
+        if (GeoprocessingFeatureStreamResults.IsFeatureStream(artifact))
+        {
+            href = GeoprocessingFeatureStreamResults.ResolveContentRoute(
+                artifact, index, new FeatureStreamRouteContext(link.JobId, link.OutputStore, link.BaseUrl));
+            contentType = GeoprocessingFeatureStreamResults.MediaType;
+            if (href is null)
+            {
+                OgcProcessesLog.ArtifactStoreUnavailable(link.Logger, link.JobId, index);
+            }
+        }
+
+        return (href, contentType);
+    }
+
+    private sealed class ArtifactLinkContext
+    {
+        public required string BaseUrl { get; init; }
+
+        public required string JobId { get; init; }
+
+        public required IGeoprocessingOutputObjectStore? OutputStore { get; init; }
+
+        public required ILogger Logger { get; init; }
     }
 
     private static HashSet<string> GetSelectedOutputNames(ExecutionJobRecord job)

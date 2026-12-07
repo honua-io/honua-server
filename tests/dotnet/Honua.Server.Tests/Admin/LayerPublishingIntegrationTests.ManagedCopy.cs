@@ -40,11 +40,13 @@ public sealed partial class LayerPublishingIntegrationTests
         var payload = await response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(HttpStatusCode.Created, payload);
         using var created = JsonDocument.Parse(payload);
-        var layerId = created.RootElement.GetProperty("data").GetProperty("storageLayerId").GetInt32();
+        var data = created.RootElement.GetProperty("data");
+        var layerId = data.GetProperty("storageLayerId").GetInt32();
+        var layerIndex = data.GetProperty("serviceLayerIndex").GetInt32();
         _layerId = layerId;
 
         using var query = JsonDocument.Parse(await _client.GetStringAsync(
-            $"/rest/services/{_serviceName}/FeatureServer/{layerId}/query?f=json&where=1%3D1&outFields=*&returnGeometry=false"));
+            $"/rest/services/{_serviceName}/FeatureServer/{layerIndex}/query?f=json&where=1%3D1&outFields=*&returnGeometry=false"));
         query.RootElement.GetProperty("features").GetArrayLength().Should().Be(1);
     }
 
@@ -109,7 +111,7 @@ public sealed partial class LayerPublishingIntegrationTests
             PrimaryKey = "id",
             Fields = ["id", "properties"]
         }, _connectionName);
-        var sourceQuery = $"/rest/services/{_retainedSourceServiceName}/FeatureServer/{sourcePublication.StorageLayerId}/query?f=json&where=1%3D1&outFields=*&returnGeometry=true";
+        var sourceQuery = $"/rest/services/{_retainedSourceServiceName}/FeatureServer/{sourcePublication.ServiceLayerIndex!.Value}/query?f=json&where=1%3D1&outFields=*&returnGeometry=true";
         using var sourceBefore = JsonDocument.Parse(await _client.GetStringAsync(sourceQuery));
         var originalSourceFeatures = sourceBefore.RootElement.GetProperty("features").GetRawText();
         var published = await PublishLayerAsync(new PublishLayerRequest
@@ -125,8 +127,8 @@ public sealed partial class LayerPublishingIntegrationTests
             Fields = ["id", "properties"],
             CreateEditableCopy = true
         }, _connectionName);
-        _layerId = published.StorageLayerId;
-        var featureServer = $"/rest/services/{_serviceName}/FeatureServer/{_layerId}";
+        TrackPublishedLayer(published);
+        var featureServer = $"/rest/services/{_serviceName}/FeatureServer/{_layerIndex}";
         var collection = $"/ogc/features/collections/{_layerId}/items";
         using var initial = JsonDocument.Parse(await _client.GetStringAsync($"{featureServer}/query?f=json&where=1%3D1&outFields=*&returnGeometry=true"));
         var initialFeatures = initial.RootElement.GetProperty("features");

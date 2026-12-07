@@ -86,7 +86,7 @@ public sealed class NAServerTranslationUnitTests
 
     [UnitTest]
     [Operation(Operations.Directions)]
-    public void MapRoute_LineStringResult_ProducesEsriPathsAndAttributes()
+    public void MapRoute_LineStringResult_ProducesEsriPathsAndAttributesInAdvertisedKilometers()
     {
         var result = new RouteSolveResult(
             "{\"type\":\"LineString\",\"coordinates\":[[-157.85,21.30],[-157.86,21.31]]}",
@@ -94,13 +94,13 @@ public sealed class NAServerTranslationUnitTests
             TotalTimeMinutes: 6.7,
             Directions: [new RouteDirectionStep("Go", 1234.5, 6.7, "straight")]);
 
-        var response = NAServerResultMapping.MapRoute(result, outSrid: 4326, includeRoutes: true, includeDirections: true);
+        var response = NAServerResultMapping.MapRoute(result, new NAServerRouteOutput { OutSrid = 4326, IncludeDirections = true });
 
         var feature = response.Routes.Features.Should().ContainSingle().Subject;
         feature.Geometry!.Paths.Should().HaveCount(1);
         feature.Geometry.Paths[0].Should().HaveCount(2);
         feature.Geometry.Paths[0][0].Should().Equal(-157.85, 21.30);
-        feature.Attributes.TotalLength.Should().Be(1234.5);
+        feature.Attributes.TotalLength.Should().BeApproximately(1.2345, 1e-12);
         feature.Attributes.TotalTravelTime.Should().Be(6.7);
         feature.Geometry.SpatialReference!.Wkid.Should().Be(4326);
         response.Directions.Should().ContainSingle();
@@ -111,7 +111,7 @@ public sealed class NAServerTranslationUnitTests
     public void MapRoute_Directions_NameTheirRouteAndSummarizeIt()
     {
         // A three-vertex route whose extent is xmin -157.86, ymin 21.29, xmax -157.84,
-        // ymax 21.31 (read off the coordinates below), with totals 2500 m / 9.5 min.
+        // ymax 21.31 (read off the coordinates below), with totals 2500 m / 9.5 min, reported in kilometres.
         var result = new RouteSolveResult(
             "{\"type\":\"LineString\",\"coordinates\":[[-157.85,21.30],[-157.86,21.31],[-157.84,21.29]]}",
             TotalLengthMeters: 2500,
@@ -122,7 +122,7 @@ public sealed class NAServerTranslationUnitTests
                 new RouteDirectionStep("Travel", 2500, 9.5, "straight"),
             ]);
 
-        var response = NAServerResultMapping.MapRoute(result, outSrid: 4326, includeRoutes: true, includeDirections: true);
+        var response = NAServerResultMapping.MapRoute(result, new NAServerRouteOutput { OutSrid = 4326, IncludeDirections = true });
         using var document = JsonDocument.Parse(JsonSerializer.Serialize(
             response, NAServerJsonContext.Default.NAServerRouteSolveResponse));
         var root = document.RootElement;
@@ -131,7 +131,7 @@ public sealed class NAServerTranslationUnitTests
         direction.GetProperty("routeId").GetInt32().Should().Be(1);
         direction.GetProperty("routeName").GetString().Should().Be("Route 1");
         var summary = direction.GetProperty("summary");
-        summary.GetProperty("totalLength").GetDouble().Should().Be(2500);
+        summary.GetProperty("totalLength").GetDouble().Should().Be(2.5);
         summary.GetProperty("totalTime").GetDouble().Should().Be(9.5);
         summary.GetProperty("totalDriveTime").GetDouble().Should().Be(9.5);
         var envelope = summary.GetProperty("envelope");
@@ -170,7 +170,7 @@ public sealed class NAServerTranslationUnitTests
                 [new RouteDirectionStep("to facility 1 a", 150, 3, "straight"), new RouteDirectionStep("to facility 1 b", 150, 3, "arrive")]),
         ]);
 
-        var response = NAServerResultMapping.MapClosestFacility(result, outSrid: 4326, includeDirections: true);
+        var response = NAServerResultMapping.MapClosestFacility(result, new NAServerRouteOutput { OutSrid = 4326, IncludeDirections = true });
         using var document = JsonDocument.Parse(JsonSerializer.Serialize(
             response, NAServerJsonContext.Default.NAServerClosestFacilityResponse));
         var root = document.RootElement;
@@ -180,7 +180,7 @@ public sealed class NAServerTranslationUnitTests
 
         directions[0].GetProperty("routeId").GetInt32().Should().Be(1);
         directions[0].GetProperty("routeName").GetString().Should().Be("Incident 1 - Facility 2");
-        directions[0].GetProperty("summary").GetProperty("totalLength").GetDouble().Should().Be(100);
+        directions[0].GetProperty("summary").GetProperty("totalLength").GetDouble().Should().Be(0.1);
         directions[0].GetProperty("summary").GetProperty("totalTime").GetDouble().Should().Be(2);
         directions[0].GetProperty("summary").GetProperty("envelope").GetProperty("xmax").GetDouble().Should().Be(1);
         directions[0].GetProperty("summary").GetProperty("envelope").GetProperty("ymax").GetDouble().Should().Be(2);
@@ -188,7 +188,7 @@ public sealed class NAServerTranslationUnitTests
 
         directions[1].GetProperty("routeId").GetInt32().Should().Be(2);
         directions[1].GetProperty("routeName").GetString().Should().Be("Incident 1 - Facility 1");
-        directions[1].GetProperty("summary").GetProperty("totalLength").GetDouble().Should().Be(300);
+        directions[1].GetProperty("summary").GetProperty("totalLength").GetDouble().Should().Be(0.3);
         directions[1].GetProperty("summary").GetProperty("totalTime").GetDouble().Should().Be(6);
         directions[1].GetProperty("summary").GetProperty("envelope").GetProperty("xmin").GetDouble().Should().Be(-3);
         directions[1].GetProperty("summary").GetProperty("envelope").GetProperty("ymax").GetDouble().Should().Be(4);
@@ -237,7 +237,7 @@ public sealed class NAServerTranslationUnitTests
         var unsolved = new RouteSolveResult(string.Empty, 0, 0, []);
 
         var response = NAServerResultMapping.MapRoute(
-            unsolved, outSrid: 4326, includeRoutes: true, includeDirections: true);
+            unsolved, new NAServerRouteOutput { OutSrid = 4326, IncludeDirections = true });
 
         response.Routes.Features.Should().BeEmpty();
         response.Messages.Should().NotBeNull();
@@ -678,7 +678,7 @@ public sealed class NAServerTranslationUnitTests
                 Directions: [new RouteDirectionStep("go", 1500, 5, "straight")]),
         ]);
 
-        var response = NAServerResultMapping.MapClosestFacility(result, outSrid: 4326, includeDirections: true);
+        var response = NAServerResultMapping.MapClosestFacility(result, new NAServerRouteOutput { OutSrid = 4326, IncludeDirections = true });
 
         var feature = response.Routes!.Features.Should().ContainSingle().Subject;
         feature.Attributes.IncidentId.Should().Be(1);
@@ -794,6 +794,7 @@ public sealed class NAServerTranslationUnitTests
         path[0][1].Should().Be(0);
         path[1][0].Should().Be(1000);
         path[1][1].Should().Be(1000);
+        response.OdLines.Features[0].Attributes.TotalDistance.Should().Be(0.1, "Total_Distance is in kilometres");
     }
 
     [UnitTest]

@@ -398,7 +398,8 @@ public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsInte
         ApplicationName = _schema + "_native_prepare"
     };
 
-    private async Task AssertNativeAutoPreparedAsync(string connectionString, string? expectedRole = null)
+    private async Task AssertNativeAutoPreparedAsync(
+        string connectionString, string? expectedRole = null, string projectionMarker = "__honua_native_attribute_")
     {
         await using var connection = new NpgsqlConnection(connectionString);
         await connection.OpenAsync();
@@ -410,12 +411,13 @@ public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsInte
         }
         await using var command = new NpgsqlCommand("""
             SELECT count(*) FROM pg_prepared_statements
-            WHERE position('__honua_native_attribute_' in statement) > 0
+            WHERE position(@marker in statement) > 0
               AND position(@schema in statement) > 0
             """, connection);
+        command.Parameters.AddWithValue("marker", projectionMarker);
         command.Parameters.AddWithValue("schema", _schema);
         ((long)(await command.ExecuteScalarAsync())!).Should().BeGreaterThan(0,
-            "this regression requires a real auto-prepared native projection");
+            "this regression requires a real auto-prepared projection");
     }
 
     [Fact]
@@ -489,7 +491,7 @@ public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsInte
             .Invoke(null, [wire, decoder]);
         // Prepare the same page-scoped decoder and attribute cache as the production read loops.
         contextType.GetProperty("NativeAttributes")!.SetValue(context, decoder);
-        attributesReader.SetValue(context, Activator.CreateInstance(attributesReader.PropertyType));
+        attributesReader.SetValue(context, Activator.CreateInstance(attributesReader.PropertyType, [null]));
         contextType.GetProperty("DistanceOrdinal")!.SetValue(context, distanceOrdinal);
         object?[] arguments = [wire, context];
         features = new Feature[100];

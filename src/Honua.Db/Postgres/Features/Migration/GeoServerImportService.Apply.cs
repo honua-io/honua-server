@@ -238,9 +238,13 @@ internal sealed partial class GeoServerImportService
             }
 
             return await ApplyLayerGroupCatalogStepAsync(
-                    step,
-                    layerGroupsById,
-                    request,
+                    new LayerGroupCatalogStepContext
+                    {
+                        Step = step,
+                        LayerGroupsById = layerGroupsById,
+                        Layers = filteredResources.Layers,
+                        Request = request
+                    },
                     cancellationToken)
                 .ConfigureAwait(false);
         }
@@ -399,16 +403,14 @@ internal sealed partial class GeoServerImportService
         }
         catch (LayerPublishingException ex) when (ex.ErrorKind == LayerPublishingErrorKind.NotFound)
         {
-            return CreateExecutionStepResult(
+            return CreateUnpublishedLayerResult(
                 step,
-                "manual-review",
                 "The source table was not found in the target Honua database; data-copy apply is not implemented by this slice.");
         }
         catch (LayerPublishingException ex) when (ex.ErrorKind == LayerPublishingErrorKind.Validation)
         {
-            return CreateExecutionStepResult(
+            return CreateUnpublishedLayerResult(
                 step,
-                "manual-review",
                 "The target table failed catalog publication validation and requires operator review.");
         }
         catch (LayerPublishingException)
@@ -524,7 +526,7 @@ internal sealed partial class GeoServerImportService
                     targetServiceName: targetServiceName,
                     targetResourceName: workspace.Name,
                     description: BuildWorkspaceDescription(workspace, applyPlan),
-                    srid: request.TargetSrid ?? 4326,
+                    srid: GeoServerCatalogSridResolver.ResolveWorkspaceSrid(filteredResources.Layers, workspace.Name, request.TargetSrid),
                     applyMode: request.ApplyMode,
                     deferredMessage: "Workspace catalog persistence is deferred until applyMode=true and a catalog writer is configured.",
                     cancellationToken)
@@ -1062,12 +1064,22 @@ internal sealed partial class GeoServerImportService
             $"Catalog write for {kind} '{sourceId}' rejected: source workspace '{workspaceName}' is outside the requested workspace scope (issue #1098).");
     }
 
+    private sealed record LayerGroupCatalogStepContext
+    {
+        public required MigrationApplyPlanStep Step { get; init; }
+        public required Dictionary<string, GeoServerLayerGroupInfo> LayerGroupsById { get; init; }
+        public required GeoServerLayerInfo[] Layers { get; init; }
+        public required GeoServerImportRequest Request { get; init; }
+    }
+
     private async Task<MigrationApplyExecutionStepResult> ApplyLayerGroupCatalogStepAsync(
-        MigrationApplyPlanStep step,
-        Dictionary<string, GeoServerLayerGroupInfo> layerGroupsById,
-        GeoServerImportRequest request,
+        LayerGroupCatalogStepContext context,
         CancellationToken cancellationToken)
     {
+        var step = context.Step;
+        var layerGroupsById = context.LayerGroupsById;
+        var layers = context.Layers;
+        var request = context.Request;
         if (!layerGroupsById.TryGetValue(step.SourceId, out var layerGroup))
         {
             return CreateExecutionStepResult(
@@ -1090,7 +1102,7 @@ internal sealed partial class GeoServerImportService
                 step,
                 targetServiceName,
                 description,
-                srid: request.TargetSrid ?? 4326,
+                srid: GeoServerCatalogSridResolver.ResolveLayerGroupSrid(layerGroup, layers, request.TargetSrid),
                 applyMode: request.ApplyMode,
                 deferredMessage: "Layer-group catalog persistence is deferred until applyMode=true and a catalog writer is configured; layer membership and rendering remain manual review.",
                 cancellationToken)
@@ -1253,6 +1265,13 @@ internal sealed partial class GeoServerImportService
             ReviewCodes = step.ReviewCodes
         };
 
+    // A ready layer the publisher was asked to publish and refused: the run cannot report success.
+    private static MigrationApplyExecutionStepResult CreateUnpublishedLayerResult(MigrationApplyPlanStep step, string message)
+        => CreateExecutionStepResult(step, "manual-review", message) with
+        {
+            ReviewCodes = [.. step.ReviewCodes, LayerNotPublishedReviewCode]
+        };
+
     private static bool IsPostGisDataStore(GeoServerDataStoreInfo dataStore)
         => string.Equals(dataStore.Type, "PostGIS", StringComparison.OrdinalIgnoreCase) ||
            string.Equals(dataStore.Type, "PostgreSQL", StringComparison.OrdinalIgnoreCase) ||
@@ -1329,18 +1348,7 @@ internal sealed partial class GeoServerImportService
     }
 
     private static int? ResolveSrid(string? srs)
-    {
-        if (string.IsNullOrWhiteSpace(srs))
-        {
-            return null;
-        }
-
-        var separatorIndex = srs.LastIndexOf(':');
-        var candidate = separatorIndex >= 0 ? srs[(separatorIndex + 1)..] : srs;
-        return int.TryParse(candidate, NumberStyles.Integer, CultureInfo.InvariantCulture, out var srid) && srid > 0
-            ? srid
-            : null;
-    }
+        => GeoServerCatalogSridResolver.ResolveSrid(srs);
 
     private static List<string> BuildApplyPlanWarnings(
         MigrationApplyPlanArtifact applyPlan,
@@ -1374,8 +1382,21 @@ internal sealed partial class GeoServerImportService
         return warnings;
     }
 
-    private static string BuildApplyFailureMessage(MigrationApplyExecutionArtifact applyExecution)
-        => $"{applyExecution.Summary.FailedStepCount} GeoServer apply execution step(s) failed unexpectedly; inspect apply execution evidence before retrying.";
+    private static string BuildApplyFailureMessage(ApplyFlowOutcome outcome)
+    {
+        var problems = new List<string>(2);
+        if (outcome.ApplyExecution.Summary.FailedStepCount > 0)
+        {
+            problems.Add($"{outcome.ApplyExecution.Summary.FailedStepCount} GeoServer apply execution step(s) failed unexpectedly");
+        }
+
+        if (outcome.UnpublishedLayerCount > 0)
+        {
+            problems.Add($"{outcome.UnpublishedLayerCount} ready GeoServer layer(s) were not published");
+        }
+
+        return $"{string.Join("; ", problems)}; inspect apply execution evidence before retrying.";
+    }
 
     private static MigrationRunMetricsArtifact BuildRunMetricsArtifact(
         MigrationRunMetricsRecorder recorder,

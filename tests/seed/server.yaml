@@ -1534,7 +1534,7 @@ sql:
           entry_hash       CHAR(64),
           CONSTRAINT chk_audit_log_event_type CHECK (event_type IN (
               'Authentication','Authorization','AdminAction',
-              'ConfigChange','DataExport','DataDelete')),
+              'ConfigChange','DataExport','DataDelete','DataCreate','DataUpdate')),
           CONSTRAINT chk_audit_log_actor_type CHECK (actor_type IN (
               'Anonymous','UserId','ApiKey','System')),
           CONSTRAINT chk_audit_log_outcome CHECK (outcome IN (

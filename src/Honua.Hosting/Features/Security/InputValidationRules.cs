@@ -111,7 +111,19 @@ internal static partial class InputValidationRules
            || IsGenerateTokenPasswordParameter(parameter);
 
     internal static bool ShouldSkipCommandInspection(ParameterInspectionContext parameter)
-        => IsOAuth2CredentialParameter(parameter);
+        => IsOAuth2CredentialParameter(parameter) || IsParsedExpressionOrPayloadParameter(parameter);
+
+    // Filter expressions and feature payloads are parsed into expression trees or bound as SQL
+    // parameters. They never reach a shell, a file path or a directory query, so the command,
+    // path-traversal and LDAP heuristics only reject ordinary text in them.
+    internal static bool IsParsedExpressionOrPayloadParameter(ParameterInspectionContext parameter)
+        => IsGeoServicesProtocolPayloadField(parameter)
+           || IsSqlFilterExpressionParameter(parameter)
+           || IsCqlFilterParameter(parameter)
+           || Cql2JsonLiteralMask.AppliesTo(parameter.Request, parameter.ParamType, parameter.Name)
+           || IsODataSystemQueryOption(parameter)
+           || IsSensorThingsSystemQueryOption(parameter)
+           || IsPortalSearchQuery(parameter);
 
     internal static bool IsGeometryServiceGeometryField(ParameterInspectionContext parameter)
         => parameter.ParamType is "form" or "query"
@@ -157,15 +169,12 @@ internal static partial class InputValidationRules
     }
 
     internal static bool ShouldSkipLdapInspection(ParameterInspectionContext parameter, string value)
-        => IsODataSystemQueryOption(parameter) ||
-           IsSensorThingsSystemQueryOption(parameter) ||
-           IsProtocolFilterQueryOption(parameter) ||
-           IsPortalSearchQuery(parameter) ||
+        => IsParsedExpressionOrPayloadParameter(parameter) ||
            IsEdrWktCoordsQueryOption(parameter, value);
 
     internal static bool ShouldSkipPathTraversalInspection(ParameterInspectionContext parameter, string value)
-        => IsProtocolDatetimeQueryOption(parameter) &&
-           IsOpenStartDatetimeInterval(value);
+        => IsParsedExpressionOrPayloadParameter(parameter) ||
+           (IsProtocolDatetimeQueryOption(parameter) && IsOpenStartDatetimeInterval(value));
 
     internal static bool ContainsControlCharacters(string value)
         => value.AsSpan().ContainsAny(_disallowedControlChars);
@@ -213,6 +222,7 @@ internal static partial class InputValidationRules
     internal static bool IsHandlerOwnedMultipartUploadPath(string? path)
         => !string.IsNullOrEmpty(path)
            && (IsStreamingMultipartImportPath(path)
+               || path.Contains("/admin/import/preview", StringComparison.OrdinalIgnoreCase)
                || path.Contains("/admin/scenes/ingest", StringComparison.OrdinalIgnoreCase)
                || path.Contains("/admin/geocoding/reference-data/import", StringComparison.OrdinalIgnoreCase)
                || path.Contains("/admin/forms/import", StringComparison.OrdinalIgnoreCase)
@@ -254,6 +264,10 @@ internal static partial class InputValidationRules
                || parameter.Name.Equals("having", StringComparison.OrdinalIgnoreCase)
                || parameter.Name.Equals("$filter", StringComparison.OrdinalIgnoreCase)
                || parameter.Name.Equals("filter", StringComparison.OrdinalIgnoreCase));
+
+    private static bool IsCqlFilterParameter(ParameterInspectionContext parameter)
+        => parameter.ParamType is "form" or "query"
+           && parameter.Name.Equals("cql_filter", StringComparison.OrdinalIgnoreCase);
 
     private static bool IsPortalSearchQuery(ParameterInspectionContext parameter)
         => parameter.ParamType is "query" or "form"
@@ -304,26 +318,6 @@ internal static partial class InputValidationRules
         => parameter.ParamType.Equals("query", StringComparison.Ordinal)
            && parameter.Name.StartsWith('$')
            && parameter.Request.Path.Value?.StartsWith("/sta/", StringComparison.OrdinalIgnoreCase) == true;
-
-    private static bool IsProtocolFilterQueryOption(ParameterInspectionContext parameter)
-    {
-        if (parameter.ParamType is not ("query" or "form"))
-        {
-            return false;
-        }
-
-        var path = parameter.Request.Path.Value;
-        if (parameter.Name.Equals("filter", StringComparison.OrdinalIgnoreCase))
-        {
-            return path?.StartsWith("/stac", StringComparison.OrdinalIgnoreCase) == true ||
-                   path?.StartsWith("/ogc/features", StringComparison.OrdinalIgnoreCase) == true ||
-                   path?.Contains("/wfs", StringComparison.OrdinalIgnoreCase) == true ||
-                   path?.Contains("/wms", StringComparison.OrdinalIgnoreCase) == true;
-        }
-
-        return parameter.Name.Equals("where", StringComparison.OrdinalIgnoreCase) &&
-               path?.StartsWith("/rest/services", StringComparison.OrdinalIgnoreCase) == true;
-    }
 
     private static SearchValues<char> CreateDisallowedControlChars()
     {

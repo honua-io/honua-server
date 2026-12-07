@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.ComponentModel.DataAnnotations;
+using Honua.Server.Features.Infrastructure.Validation;
 using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.Authorization.Services;
@@ -150,7 +151,7 @@ internal static partial class RlsPolicyEndpoints
         try
         {
             var validationResults = new List<ValidationResult>();
-            if (!Validator.TryValidateObject(request, new ValidationContext(request), validationResults, true))
+            if (!TrimSafeDataAnnotationValidator.TryValidate(request, validationResults))
             {
                 var errors = string.Join(", ", validationResults.Select(r => r.ErrorMessage));
                 return TypedResults.BadRequest(ApiResponse<object>.Failure($"Validation failed: {errors}"));
@@ -172,11 +173,13 @@ internal static partial class RlsPolicyEndpoints
                     "Policy restrictions must contain a valid filter and a nonempty WGS84 polygon or multipolygon."));
             }
 
+            var target = new FieldMaskTarget(request.Service.Trim(), request.Layer.Trim(), request.Attribute.Trim());
+
             // Refuse a policy that a targeted layer's provider cannot enforce; accepting it would
             // only surface later as refused reads of that layer.
             var unenforceable = await enforceability.FindUnenforceableTargetAsync(
-                request.Service.Trim(),
-                request.Layer.Trim(),
+                target.Service,
+                target.Layer,
                 context.RequestAborted);
             if (unenforceable is not null)
             {
@@ -185,12 +188,17 @@ internal static partial class RlsPolicyEndpoints
                     "That provider cannot enforce row-level security policies. Scope the policy to layers served by a provider that enforces them."));
             }
 
+            if (await enforceability.FindUnknownTargetAsync(target, context.RequestAborted) is { } unknownTarget)
+            {
+                return TypedResults.BadRequest(ApiResponse<object>.Failure(unknownTarget));
+            }
+
             var policy = new RlsPolicy
             {
                 Role = request.Role.Trim(),
-                Service = request.Service.Trim(),
-                Layer = request.Layer.Trim(),
-                Attribute = request.Attribute.Trim(),
+                Service = target.Service,
+                Layer = target.Layer,
+                Attribute = target.Attribute,
                 ClaimType = request.ClaimType.Trim(),
                 Comparison = comparison,
                 FilterExpression = request.FilterExpression,

@@ -57,6 +57,11 @@ internal static partial class ExceptionMapper
             or Honua.Infrastructure.Progress.DistributedProgressStateUnavailableException
             || IsTransientDatabaseFailure(exception);
 
+    // A source-backed layer only an administrator can fix (its table changed or its data connection is inactive):
+    // request boundaries keep the mapped status and message instead of a generic 500.
+    internal static bool IsLayerSourceRefusal(Exception exception)
+        => exception is SourceSchemaDriftException or DataConnectionInactiveException;
+
     public static ServiceError ToServiceError(Exception exception, bool includeDebugDetails = false)
     {
         var result = Map(exception, includeDebugDetails);
@@ -107,6 +112,22 @@ internal static partial class ExceptionMapper
                 validationEx.Details
             ),
 
+            // A source-backed layer's table differs from its published schema; the message names the layer and
+            // columns for the client, and only an administrator can fix it.
+            SourceSchemaDriftException driftEx => (
+                StatusCodes.Status502BadGateway,
+                "Layer Source Changed",
+                driftEx.Message,
+                null
+            ),
+
+            Honua.Core.Features.Metadata.Domain.V2.MetadataV2GraphValidationException graphValidation => (
+                StatusCodes.Status400BadRequest,
+                "Metadata validation failed",
+                string.Join(" ", graphValidation.Errors),
+                graphValidation.Errors
+            ),
+
             ResourceNotFoundException => (
                 StatusCodes.Status404NotFound,
                 "Not Found",
@@ -118,6 +139,13 @@ internal static partial class ExceptionMapper
                 StatusCodes.Status409Conflict,
                 "Conflict",
                 "The request could not be completed due to a conflict with the current state.",
+                null
+            ),
+
+            DataConnectionInactiveException => (
+                StatusCodes.Status503ServiceUnavailable,
+                "Data connection inactive",
+                DataConnectionInactiveException.ClientMessage,
                 null
             ),
 
@@ -279,9 +307,12 @@ internal static partial class ExceptionMapper
     {
         return exception is InvalidPersistedExportProgressException
             || exception is ValidationException
+            || exception is Honua.Core.Features.Metadata.Domain.V2.MetadataV2GraphValidationException
             || exception is ResourceNotFoundException
             || exception is ResourceConflictException
-            || exception is ServiceUnavailableException;
+            || exception is ServiceUnavailableException
+            || exception is SourceSchemaDriftException
+            || exception is DataConnectionInactiveException;
     }
 
     private static bool IsAuthenticationInvalidOperation(InvalidOperationException ex)

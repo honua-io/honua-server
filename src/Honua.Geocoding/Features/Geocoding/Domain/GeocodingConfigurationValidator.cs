@@ -14,11 +14,6 @@ public sealed class GeocodingConfigurationValidator : ConfigurationValidator<Geo
         ArgumentNullException.ThrowIfNull(errors);
 
         // Validate general settings
-        if (string.IsNullOrWhiteSpace(options.DefaultProvider))
-        {
-            errors.Add("Geocoding:DefaultProvider is required.");
-        }
-
         if (string.IsNullOrWhiteSpace(options.LocatorName))
         {
             errors.Add("Geocoding:LocatorName is required.");

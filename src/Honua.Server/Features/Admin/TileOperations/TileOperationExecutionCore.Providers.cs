@@ -7,11 +7,18 @@ using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Tiles.Services;
 
+using Honua.Server.Features.Protocols.Tiles.PMTilesProxy;
+
 namespace Honua.Server.Features.Admin.TileOperations;
 
 internal sealed partial class TileOperationExecutionCore
 {
-    private sealed record TileSource(ITileProvider Provider, int StorageLayerId);
+    // Resource is the layer state the provider was resolved from, so the archive's hidden-field mask and
+    // recorded read scope describe the same layer the provider reads.
+    private sealed record TileSource(ITileProvider Provider, int StorageLayerId)
+    {
+        public MetadataV2Object? Resource { get; init; }
+    }
 
     private static async Task<IReadOnlyDictionary<int, TileSource>> ResolveTileSourcesAsync(
         TileOperationStartRequest request,
@@ -24,18 +31,17 @@ internal sealed partial class TileOperationExecutionCore
         var fallback = services.GetRequiredService<ITileProvider>();
         var resolver = new TileFeatureProviderResolver(services.GetService<FeatureProviderQueryRouter>());
         var service = string.IsNullOrWhiteSpace(request.ServiceId) ? null : snapshot.FindService(request.ServiceId);
-        IEnumerable<MetadataV2Layer> publications = service is null
-            ? snapshot.Index.PublicationsById.Values
-            : snapshot.PublicationsForService(service.Metadata.Id);
         var sources = new Dictionary<int, TileSource>();
         foreach (var layerId in layerIds)
         {
             // Job IDs are service-local cache targets, not physical storage handles. Resolve
             // each independently so service-wide seed/warm jobs may span several connections.
-            var candidates = publications
-                .Where(publication => (publication.LayerIndex ?? snapshot.ResolveStorageLayerId(publication)) == layerId ||
-                    (service is null && snapshot.ResolveStorageLayerId(publication) == layerId))
-                .ToArray();
+            var candidates = service is null
+                ? snapshot.Index.PublicationsById.Values
+                    .Where(publication => snapshot.ResolveStorageLayerId(publication) == layerId).ToArray()
+                : PMTilesProxySourceResolver.FindServiceLayer(snapshot, service.Metadata.Id, layerId) is { } addressed
+                    ? new[] { addressed }
+                    : Array.Empty<MetadataV2Layer>();
             if (candidates.Length == 0)
             {
                 if (service is not null ||
@@ -78,7 +84,7 @@ internal sealed partial class TileOperationExecutionCore
                 throw new NotSupportedException("The configured data provider does not support vector tile generation for this layer.");
             }
 
-            sources.Add(layerId, new TileSource(resolution.Provider, storageLayerId));
+            sources.Add(layerId, new TileSource(resolution.Provider, storageLayerId) { Resource = resource });
         }
 
         return sources;

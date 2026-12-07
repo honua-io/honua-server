@@ -120,10 +120,8 @@ internal sealed partial class ODataBatchOperationHandler(
             if (isMultipartRequest)
             {
                 var boundary = $"batchresponse_{Guid.NewGuid():N}";
-                var payload = CreateMultipartBatchResponsePayload(
-                    response,
-                    boundary,
-                    ODataProtocolHeaders.GetResponseVersion(context));
+                var payload = new ODataMultipartBatchResponseWriter(ODataProtocolHeaders.GetResponseVersion(context))
+                    .Write(response, boundary);
                 return Results.Text(payload, $"multipart/mixed;boundary={boundary}");
             }
 
@@ -141,8 +139,7 @@ internal sealed partial class ODataBatchOperationHandler(
         {
             HonuaTelemetry.RecordException(activity, ex);
             Log.BatchFailed(_logger, ex);
-            return ODataUtilityService.CreateODataError(context, "InternalServerError",
-                "An error occurred processing the batch request", 500);
+            return ODataUtilityService.CreateODataFailure(context, ex, "An error occurred processing the batch request");
         }
     }
 
@@ -512,71 +509,6 @@ internal sealed partial class ODataBatchOperationHandler(
     private static string NormalizeBatchUrl(string url)
     {
         return url.Trim().TrimStart('/');
-    }
-
-    private static string CreateMultipartBatchResponsePayload(
-        ODataBatchResponse response,
-        string boundary,
-        string odataVersion)
-    {
-        var builder = new StringBuilder();
-
-        foreach (var item in response.Responses)
-        {
-            builder.Append("--").Append(boundary).Append("\r\n");
-            builder.Append("Content-Type: application/http\r\n");
-            builder.Append("Content-Transfer-Encoding: binary\r\n");
-            if (!string.IsNullOrWhiteSpace(item.Id))
-            {
-                builder.Append("Content-ID: ").Append(item.Id).Append("\r\n");
-            }
-
-            builder.Append("\r\n");
-            builder.Append("HTTP/1.1 ")
-                .Append(item.Status.ToString(CultureInfo.InvariantCulture))
-                .Append(' ')
-                .Append(ReasonPhrases.GetReasonPhrase(item.Status))
-                .Append("\r\n");
-
-            builder.Append("OData-Version: ").Append(odataVersion).Append("\r\n");
-            if (item.Headers != null)
-            {
-                foreach (var header in item.Headers)
-                {
-                    builder.Append(header.Key).Append(": ").Append(header.Value).Append("\r\n");
-                }
-            }
-
-            string? bodyJson = null;
-            if (item.Body != null)
-            {
-                bodyJson = SerializeBatchResponseBody(item.Body);
-                builder.Append("Content-Type: application/json\r\n");
-                builder.Append("Content-Length: ")
-                    .Append(Encoding.UTF8.GetByteCount(bodyJson).ToString(CultureInfo.InvariantCulture))
-                    .Append("\r\n");
-            }
-
-            builder.Append("\r\n");
-            if (bodyJson != null)
-            {
-                builder.Append(bodyJson).Append("\r\n");
-            }
-        }
-
-        builder.Append("--").Append(boundary).Append("--\r\n");
-        return builder.ToString();
-    }
-
-    private static string SerializeBatchResponseBody(object body)
-    {
-        return body switch
-        {
-            ODataError error => JsonSerializer.Serialize(error, ODataJsonContext.Default.ODataError),
-            ODataResponse odataResponse => JsonSerializer.Serialize(odataResponse, ODataJsonContext.Default.ODataResponse),
-            Dictionary<string, object?> dictionary => JsonSerializer.Serialize(dictionary, ODataJsonContext.Default.DictionaryStringObject),
-            _ => JsonSerializer.Serialize(body, ODataJsonContext.Default.Object)
-        };
     }
 
     private async Task PublishBatchFeatureEventsAsync(

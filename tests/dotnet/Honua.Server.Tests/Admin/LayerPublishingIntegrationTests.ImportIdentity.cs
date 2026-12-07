@@ -6,6 +6,7 @@ using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.Import.Domain;
 using Honua.Server.Features.Admin.Models;
+using Honua.Server.Tests.Import;
 using Honua.TestKit.Attributes;
 using Npgsql;
 
@@ -122,7 +123,7 @@ public sealed partial class LayerPublishingIntegrationTests
             ServiceName = _serviceName,
             Enabled = true
         });
-        _layerId = published.StorageLayerId;
+        TrackPublishedLayer(published);
         using var rest = JsonDocument.Parse(await ReadFeatureServerAsync("id=1", "id ASC"));
         var attributes = rest.RootElement.GetProperty("features").EnumerateArray()
             .Should().ContainSingle().Subject.GetProperty("attributes");
@@ -153,7 +154,25 @@ public sealed partial class LayerPublishingIntegrationTests
             .Should().BeEquivalentTo("id", "properties", "created_at");
     }
 
-    private async Task ImportAndPublishAttributesAsync(string source, string[] fields, string fileName = "attributes.geojson")
+    private async Task<string> ImportAndPublishAttributesAsync(string source, string[] fields, string fileName = "attributes.geojson")
+    {
+        var imported = await ImportIntoSecureConnectionAsync(source, fileName);
+        imported.Result.FeatureCount.Should().Be(2);
+        var published = await PublishLayerAsync(new PublishLayerRequest
+        {
+            Schema = imported.Schema,
+            Table = imported.PhysicalTableName,
+            LayerName = "Imported attributes",
+            PrimaryKey = "id",
+            Fields = fields,
+            ServiceName = _serviceName,
+            Enabled = true
+        });
+        TrackPublishedLayer(published);
+        return imported.TableName;
+    }
+
+    private async Task<ImportedForPublishing> ImportIntoSecureConnectionAsync(string source, string fileName)
     {
         await InstallImportFunctionsAsync();
         await DeleteSecureConnectionAsync();
@@ -163,33 +182,53 @@ public sealed partial class LayerPublishingIntegrationTests
             SearchPath = $"{_fixture.CurrentSchema},public"
         };
         await CreateSecureConnectionAsync(connection.ConnectionString);
-        using var upload = new MultipartFormDataContent();
-        using var fileContent = new StringContent(source);
-        using var tableNameContent = new StringContent($"attributes_{Guid.NewGuid():N}");
-        using var targetSridContent = new StringContent("4326");
-        using var sourceSridContent = new StringContent("4326");
-        upload.Add(fileContent, "File", fileName);
-        upload.Add(tableNameContent, "TableName");
-        upload.Add(targetSridContent, "TargetSrid");
-        upload.Add(sourceSridContent, "SourceSrid");
+        var tableName = $"attributes_{Guid.NewGuid():N}";
+        var imported = await UploadImportAsync(tableName, source, fileName);
+        imported.Success.Should().BeTrue(imported.ErrorMessage);
+        _importedTableSchema = imported.Schema;
+        _importedTableName = imported.PhysicalTableName;
+        return new ImportedForPublishing(tableName, imported);
+    }
+
+    private sealed record ImportedForPublishing(string TableName, ImportResult Result)
+    {
+        public string Schema => Result.Schema!;
+
+        public string PhysicalTableName => Result.PhysicalTableName!;
+    }
+
+    private sealed record ImportUpload(string TableName, string Source, string FileName)
+    {
+        public string TargetSrid { get; init; } = "4326";
+
+        public bool Replace { get; init; }
+    }
+
+    private Task<ImportResult> UploadImportAsync(string tableName, string source, string fileName)
+        => UploadImportAsync(new ImportUpload(tableName, source, fileName));
+
+    private async Task<ImportResult> UploadImportAsync(ImportUpload request)
+    {
+        using var upload = ImportForm(request);
         using var response = await _client.PostAsync("/api/v1/admin/import/upload", upload);
         var payload = await response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(HttpStatusCode.OK, payload);
-        var imported = JsonSerializer.Deserialize<ImportResult>(payload, _jsonOptions)!;
-        imported.Success.Should().BeTrue(payload);
-        imported.FeatureCount.Should().Be(2);
-        _importedTableSchema = imported.Schema;
-        _importedTableName = imported.PhysicalTableName;
-        var published = await PublishLayerAsync(new PublishLayerRequest
-        {
-            Schema = imported.Schema!,
-            Table = imported.PhysicalTableName!,
-            LayerName = "Imported attributes",
-            PrimaryKey = "id",
-            Fields = fields,
-            ServiceName = _serviceName,
-            Enabled = true
-        });
-        _layerId = published.StorageLayerId;
+        return JsonSerializer.Deserialize<ImportResult>(payload, _jsonOptions)!;
     }
+
+    private async Task<ImportFailureBody> UploadRefusedImportAsync(ImportUpload request)
+    {
+        using var upload = ImportForm(request);
+        using var response = await _client.PostAsync("/api/v1/admin/import/upload", upload);
+        return await ImportFailureBody.ReadAsync(response, HttpStatusCode.UnprocessableEntity);
+    }
+
+    private static MultipartFormDataContent ImportForm(ImportUpload request)
+        => UploadRequestTestHost.Form(
+            request.FileName,
+            request.Source,
+            ("TableName", request.TableName),
+            ("TargetSrid", request.TargetSrid),
+            ("SourceSrid", "4326"),
+            ("LoadMode", request.Replace ? "Replace" : "Append"));
 }

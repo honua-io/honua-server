@@ -3,6 +3,7 @@
 
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 
 namespace Honua.Server.Features.Operations.Status;
 
@@ -15,8 +16,8 @@ internal static class OperateStatusServiceCollectionExtensions
 
         services.AddOptions<OperateSloOptions>()
             .Bind(configuration.GetSection(OperateSloOptions.SectionName))
-            .ValidateDataAnnotations()
             .ValidateOnStart();
+        services.AddSingleton<IValidateOptions<OperateSloOptions>, OperateSloOptionsValidator>();
 
         services.AddScoped<OperateStatusService>();
 

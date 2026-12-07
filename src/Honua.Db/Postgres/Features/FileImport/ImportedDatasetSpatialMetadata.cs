@@ -24,6 +24,47 @@ internal static class ImportedDatasetSpatialMetadata
         return new SessionLock(connection, key);
     }
 
+    // An importer waits for an earlier import of the same table under the import budget rather than the serving
+    // timeouts. The session lock outlives the short transaction that sets that budget.
+    internal static async Task<SessionLock> AcquireImportSessionLockAsync(
+        NpgsqlConnection connection, (string Schema, string Table) target, CancellationToken cancellationToken)
+    {
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        await ImportStatementBudget.ApplyToStatementsAndLockWaitsAsync(transaction, cancellationToken);
+        var key = TargetLockKey(target.Schema, target.Table);
+        await using (var command = new NpgsqlCommand(
+            "SELECT pg_advisory_lock(hashtextextended(@lock_key, 0))", connection, transaction))
+        {
+            command.CommandTimeout = 0;
+            command.Parameters.AddWithValue("lock_key", key);
+            await command.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        var sessionLock = new SessionLock(connection, key);
+        try
+        {
+            await transaction.CommitAsync(CancellationToken.None);
+        }
+        catch
+        {
+            await sessionLock.DisposeAsync();
+            throw;
+        }
+
+        return sessionLock;
+    }
+
+    // Null when a live import holds the target.
+    internal static async Task<SessionLock?> TryAcquireSessionLockAsync(
+        NpgsqlConnection connection, (string Schema, string Table) target, CancellationToken cancellationToken)
+    {
+        var key = TargetLockKey(target.Schema, target.Table);
+        await using var command = new NpgsqlCommand(
+            "SELECT pg_try_advisory_lock(hashtextextended(@lock_key, 0))", connection);
+        command.Parameters.AddWithValue("lock_key", key);
+        return await command.ExecuteScalarAsync(cancellationToken) is true ? new SessionLock(connection, key) : null;
+    }
+
     internal sealed class SessionLock(NpgsqlConnection connection, string key) : IAsyncDisposable
     {
         private int _released;
@@ -33,10 +74,7 @@ internal static class ImportedDatasetSpatialMetadata
             {
                 return;
             }
-            await using var command = new NpgsqlCommand(
-                "SELECT pg_advisory_unlock(hashtextextended(@lock_key, 0))", connection);
-            command.Parameters.AddWithValue("lock_key", key);
-            await command.ExecuteNonQueryAsync(CancellationToken.None);
+            await SessionAdvisoryLock.ReleaseAsync(connection, key);
         }
     }
 
@@ -46,7 +84,15 @@ internal static class ImportedDatasetSpatialMetadata
     {
         using var builder = new NpgsqlCommandBuilder();
         var target = $"{builder.QuoteIdentifier(schema)}.{builder.QuoteIdentifier(table)}";
-        await using var command = new NpgsqlCommand($"LOCK TABLE {target} IN ACCESS SHARE MODE", connection, transaction);
+        await using var kind = new NpgsqlCommand(
+            "SELECT relkind IN ('m', 'f') FROM pg_catalog.pg_class WHERE oid = to_regclass(@target)", connection, transaction);
+        kind.Parameters.AddWithValue("target", target);
+        var refusesLockTable = await kind.ExecuteScalarAsync(cancellationToken) is true;
+
+        // LOCK TABLE refuses materialized views and foreign tables; reading one takes the same ACCESS SHARE lock until commit.
+        await using var command = new NpgsqlCommand(
+            refusesLockTable ? $"SELECT FROM {target} LIMIT 0" : $"LOCK TABLE {target} IN ACCESS SHARE MODE",
+            connection, transaction);
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
@@ -129,6 +175,18 @@ internal static class ImportedDatasetSpatialMetadata
         AddIdentity(command, identity);
         command.Parameters.AddWithValue("srid", storageSrid);
         command.Parameters.AddWithValue("epoch", NpgsqlDbType.Double, (object?)coordinateEpoch ?? DBNull.Value);
+        await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    internal static async Task DeleteAsync(
+        NpgsqlTransaction transaction, (string MetadataSchema, string Schema, string Table) target,
+        CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand(
+            $"DELETE FROM {RegistryTable(target.MetadataSchema)} WHERE schema_name = @schema AND table_name = @table",
+            transaction.Connection, transaction);
+        command.Parameters.AddWithValue("schema", target.Schema);
+        command.Parameters.AddWithValue("table", target.Table);
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 

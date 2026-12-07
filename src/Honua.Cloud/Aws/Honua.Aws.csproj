@@ -15,7 +15,7 @@
       without a using-clause sweep. AWSSDK.LocationService lives in
       Honua.Geocoding (already extracted).
     -->
-    <NoWarn>$(NoWarn);CS1591;IL2104;IL2026;IL3002;IL3050;CA1041;CA1000;CA1862;IDE0051;IDE0052;IDE0005;CA1844;IL2075</NoWarn>
+    <NoWarn>$(NoWarn);CS1591;CA1041;CA1000;CA1862;IDE0051;IDE0052;IDE0005;CA1844</NoWarn>
     <RootNamespace>Honua.Cloud.Aws</RootNamespace>
   </PropertyGroup>
 
@@ -37,6 +37,7 @@
     <PackageReference Include="AWSSDK.CloudWatch" />
     <PackageReference Include="AWSSDK.ECS" />
     <PackageReference Include="AWSSDK.ElasticLoadBalancingV2" />
+    <PackageReference Include="AWSSDK.KeyManagementService" />
     <PackageReference Include="AWSSDK.Lambda" />
     <PackageReference Include="AWSSDK.RDS" />
     <PackageReference Include="AWSSDK.SecretsManager" />
@@ -50,6 +51,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Honua.Server" />
     <InternalsVisibleTo Include="Honua.Server.Tests" />
+    <InternalsVisibleTo Include="Honua.Worker.Gdal" />
     <InternalsVisibleTo Include="Honua.CloudIntegration.Tests" />
     <InternalsVisibleTo Include="Honua.Architecture.Tests" />
     <InternalsVisibleTo Include="DynamicProxyGenAssembly2" />

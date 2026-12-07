@@ -39,6 +39,7 @@ public sealed class ProductionHealthChecksRegistrationTests
             "production-metrics",
             "feature-change-outbox",
             "plugins",
+            RasterGdalDriversHealthCheck.CheckName,
         });
     }
 

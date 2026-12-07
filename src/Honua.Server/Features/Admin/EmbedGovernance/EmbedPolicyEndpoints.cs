@@ -38,7 +38,7 @@ internal static partial class EmbedPolicyEndpoints
             // authoritative gate enforced inside the handlers. Without this dedicated policy
             // the global ProductionCors rejects the preflight before the handler runs.
             .RequireCors(CorsConfiguration.EmbedPolicy)
-            // NoCache is required (SEC-20): the policy response is a function of the
+            // NoCache is required: the policy response is a function of the
             // embed key in X-Honua-Embed-Key (or ?key=) and of the request Origin, not
             // of the request URL, and every request must re-run the origin check, the
             // rate accounting and the key revocation check inside the handler. The
@@ -58,7 +58,7 @@ internal static partial class EmbedPolicyEndpoints
     private static async Task<Results<Ok<EmbedPolicyResponse>, UnauthorizedHttpResult, JsonHttpResult<ApiResponse<object>>>>
         HandlePolicy(
             [FromServices] IEmbedKeyStore store,
-            [FromServices] InMemoryEmbedAnalyticsStore analytics,
+            [FromServices] IEmbedAnalyticsStore analytics,
             [FromServices] IAuditLog auditLog,
             [FromServices] ILogger<EmbedPolicyEndpointsLog> logger,
             [FromQuery] string? serviceId,
@@ -93,7 +93,10 @@ internal static partial class EmbedPolicyEndpoints
             await EmitDenialAuditAsync(auditLog, context, key.Id, decision);
 
             var failure = ApiResponse<object>.Failure($"embed policy denied: {decision.Reason}");
-            return TypedResults.Json(failure, statusCode: StatusCodes.Status403Forbidden);
+            return TypedResults.Json(
+                failure,
+                EmbedGovernanceJsonContext.Default.ApiResponseObject,
+                statusCode: StatusCodes.Status403Forbidden);
         }
 
         // Authoritative server-side CORS echo for the approved origin.
@@ -111,7 +114,7 @@ internal static partial class EmbedPolicyEndpoints
         HandleAnalytics(
             IngestEmbedAnalyticsRequest request,
             [FromServices] IEmbedKeyStore store,
-            [FromServices] InMemoryEmbedAnalyticsStore analytics,
+            [FromServices] IEmbedAnalyticsStore analytics,
             [FromServices] IAuditLog auditLog,
             [FromServices] ILogger<EmbedPolicyEndpointsLog> logger,
             HttpContext context)
@@ -160,18 +163,15 @@ internal static partial class EmbedPolicyEndpoints
             return batchError;
         }
 
-        foreach (var analyticsEvent in mapped!)
-        {
-            await analytics.IngestAsync(analyticsEvent, context.RequestAborted);
-        }
+        await analytics.IngestBatchAsync(mapped!, context.RequestAborted);
 
-        var response = new EmbedAnalyticsIngestResponse { Accepted = mapped.Count };
+        var response = new EmbedAnalyticsIngestResponse { Accepted = mapped!.Count };
         return TypedResults.Ok(ApiResponse<EmbedAnalyticsIngestResponse>.CreateSuccess(response));
     }
 
     private sealed class AnalyticsRequestContext
     {
-        public required InMemoryEmbedAnalyticsStore Analytics { get; init; }
+        public required IEmbedAnalyticsStore Analytics { get; init; }
         public required IAuditLog AuditLog { get; init; }
         public required ILogger<EmbedPolicyEndpointsLog> Logger { get; init; }
         public required HttpContext HttpContext { get; init; }
@@ -243,7 +243,10 @@ internal static partial class EmbedPolicyEndpoints
         await EmitDenialAuditAsync(ctx.AuditLog, ctx.HttpContext, ctx.Key.Id, decision);
 
         var failure = ApiResponse<object>.Failure($"embed policy denied: {decision.Reason}");
-        return TypedResults.Json(failure, statusCode: StatusCodes.Status403Forbidden);
+        return TypedResults.Json(
+            failure,
+            EmbedGovernanceJsonContext.Default.ApiResponseObject,
+            statusCode: StatusCodes.Status403Forbidden);
     }
 
     private static async Task<EmbedKeyValidationResult?> ResolveKeyAsync(IEmbedKeyStore store, HttpContext context)
@@ -359,7 +362,7 @@ internal static partial class EmbedPolicyEndpoints
     }
 
     private static Task IngestDenialAsync(
-        InMemoryEmbedAnalyticsStore analytics,
+        IEmbedAnalyticsStore analytics,
         EmbedKeyRecord key,
         EmbedPolicyRequest request,
         EmbedPolicyDecision decision,

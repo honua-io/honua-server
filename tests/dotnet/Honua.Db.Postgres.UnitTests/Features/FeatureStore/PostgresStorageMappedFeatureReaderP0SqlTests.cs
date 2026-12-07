@@ -76,8 +76,8 @@ public sealed class PostgresStorageMappedFeatureReaderP0SqlTests
         var reader = CreateReader(resource, attributesColumn: "attributes");
 
         var sql = typeof(PostgresStorageMappedFeatureReader)
-            .GetMethod("BuildEncodedBinarySelect", BindingFlags.NonPublic | BindingFlags.Instance)!
-            .Invoke(reader, ["ST_AsGeobuf", false, new FeatureQuery()])!.ToString()!;
+            .GetMethod("BuildGeobufSelect", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .Invoke(reader, [new FeatureQuery()])!.ToString()!;
 
         sql.Should().Contain("to_timestamp(");
         sql.Should().Contain(")::date AS \"recorded_on\"");
@@ -85,6 +85,23 @@ public sealed class PostgresStorageMappedFeatureReaderP0SqlTests
 
     [UnitTest]
     public void BuildTileSql_FullPassBelowSimplifyZoom_AppliesSimplification()
+    {
+        var sql = BuildFullTileSql(new TileLimits { MaxFeaturesPerTile = 0 });
+
+        sql.Should().Contain("ST_SimplifyPreserveTopology(");
+    }
+
+    [UnitTest]
+    public void BuildTileSql_FeatureCap_DropsRowsWithNonFiniteOrdinatesBeforeTheLimit()
+    {
+        var sql = BuildFullTileSql(new TileLimits { MaxFeaturesPerTile = 100 });
+
+        var finiteFilter = sql.IndexOf(" AND " + FiniteGeometrySql.IsFinite("\"geom\"::geometry"), StringComparison.Ordinal);
+        finiteFilter.Should().BePositive("a row served without geometry must not take a slot under the tile cap");
+        finiteFilter.Should().BeLessThan(sql.IndexOf(" LIMIT ", StringComparison.Ordinal));
+    }
+
+    private static string BuildFullTileSql(TileLimits limits)
     {
         var reader = CreateReader(CreateResource([]), storageSrid: 3857);
         var query = new FeatureQuery { SpatialReferenceSrid = 3857 };
@@ -96,16 +113,14 @@ public sealed class PostgresStorageMappedFeatureReaderP0SqlTests
             Z = 5,
             Query = query,
             TileOptions = new TileOptions { SimplifyZoom = 10, TileBuffer = 64, TileExtent = 4096 },
-            TileLimits = new TileLimits { MaxFeaturesPerTile = 0 }
+            TileLimits = limits
         };
         var spec = typeof(PostgresStorageMappedFeatureReader)
             .GetMethod("ResolveTileBuildSpec", BindingFlags.NonPublic | BindingFlags.Instance)!
             .Invoke(reader, [tileRequest, query])!;
-        var sql = typeof(PostgresStorageMappedFeatureReader)
+        return typeof(PostgresStorageMappedFeatureReader)
             .GetMethod("BuildMvtTileSql", BindingFlags.NonPublic | BindingFlags.Instance)!
             .Invoke(reader, [spec, MvtTileBudgetStep.Full])!.ToString()!;
-
-        sql.Should().Contain("ST_SimplifyPreserveTopology(");
     }
 
     private static MetadataV2Object CreateResource(MetadataV2Field[] fields)

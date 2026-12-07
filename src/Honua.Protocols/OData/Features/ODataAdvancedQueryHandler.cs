@@ -92,6 +92,12 @@ internal sealed partial class ODataAdvancedQueryHandler(
         {
             throw;
         }
+        catch (Honua.Core.Exceptions.ResourceConflictException ex)
+        {
+            HonuaTelemetry.RecordException(activity, ex);
+            Log.InvalidApplyExpression(_logger, layerId, ex);
+            return ODataUtilityService.CreateODataError(context, "AmbiguousIdentifier", ex.Message, 409);
+        }
         catch (Honua.Core.Exceptions.ResourceNotFoundException ex)
         {
             HonuaTelemetry.RecordException(activity, ex);
@@ -112,8 +118,7 @@ internal sealed partial class ODataAdvancedQueryHandler(
         {
             HonuaTelemetry.RecordException(activity, ex);
             Log.ApplyFailed(_logger, layerId, ex);
-            return ODataUtilityService.CreateODataError(context, "InternalServerError",
-                "An error occurred processing the aggregation request", 500);
+            return ODataUtilityService.CreateODataFailure(context, ex, "An error occurred processing the aggregation request");
         }
     }
 
@@ -242,6 +247,12 @@ internal sealed partial class ODataAdvancedQueryHandler(
         {
             throw;
         }
+        catch (Honua.Core.Exceptions.ResourceConflictException ex)
+        {
+            HonuaTelemetry.RecordException(activity, ex);
+            Log.SearchFailed(_logger, layerId, ex);
+            return ODataUtilityService.CreateODataError(context, "AmbiguousIdentifier", ex.Message, 409);
+        }
         catch (Honua.Core.Exceptions.ResourceNotFoundException ex)
         {
             HonuaTelemetry.RecordException(activity, ex);
@@ -262,8 +273,7 @@ internal sealed partial class ODataAdvancedQueryHandler(
         {
             HonuaTelemetry.RecordException(activity, ex);
             Log.SearchFailed(_logger, layerId, ex);
-            return ODataUtilityService.CreateODataError(context, "InternalServerError",
-                "An error occurred processing the search request", 500);
+            return ODataUtilityService.CreateODataFailure(context, ex, "An error occurred processing the search request");
         }
     }
 

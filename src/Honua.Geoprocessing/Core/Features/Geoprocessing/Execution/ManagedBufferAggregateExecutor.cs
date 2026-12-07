@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Globalization;
+using Honua.Core.Features.ControlPlane.Abstractions;
 using Microsoft.Extensions.Options;
 using NetTopologySuite.Features;
 using NetTopologySuite.Geometries;
@@ -11,24 +12,47 @@ using NtsGeometry = NetTopologySuite.Geometries.Geometry;
 namespace Honua.Geoprocessing.Execution;
 
 internal sealed class ManagedBufferAggregateExecutor(
-    IOptionsMonitor<GeoprocessingExecutorOptions> options)
+    IOptionsMonitor<GeoprocessingExecutorOptions> options,
+    CrsMeasurementFrame? measurementFrame = null)
     : FeatureCollectionTransformExecutor(options)
 {
     internal const string HandledProcessId = "analytics.buffer-aggregate-managed";
     internal const string CountAttribute = "COUNT";
+    private const double MetersPerMeter = 1.0;
+
+    private readonly CrsMeasurementFrame _measurementFrame = measurementFrame ?? new CrsMeasurementFrame();
 
     protected override string ProcessId => HandledProcessId;
 
-    protected override List<IFeature> Apply(
+    protected override async Task<List<IFeature>> ApplyAsync(
         FeatureCollection source,
         StepInputReader inputs,
+        IJobExecutionContext context,
         CancellationToken cancellationToken)
     {
-        var distance = inputs.ReadDistance();
-        var unitFactor = inputs.ReadUnitFactor();
-        var effectiveDistance = distance * unitFactor;
+        var declaredSrid = ReadSourceSrid(inputs);
+        var sourceSrid = declaredSrid ?? ResolveInputSrid(source, inputs.ReadDistance(), inputs.ReadUnitFactor());
+        var sourceUnits = sourceSrid is { } srid
+            ? await _measurementFrame.ResolveUnitsAsync(srid, cancellationToken).ConfigureAwait(false)
+            : null;
+        return Buffer(source, new BufferFrame { Inputs = inputs, DeclaredSrid = declaredSrid, SourceSrid = sourceSrid, SourceUnits = sourceUnits }, cancellationToken);
+    }
 
-        var useGeodesicBuffer = ShouldUseGeodesicBuffer(inputs, distance);
+    private static List<IFeature> Buffer(
+        FeatureCollection source,
+        BufferFrame frame,
+        CancellationToken cancellationToken)
+    {
+        var inputs = frame.Inputs;
+        var declaredSrid = frame.DeclaredSrid;
+        var distance = inputs.ReadDistance();
+        var distanceMeters = distance * inputs.ReadUnitFactor();
+        var useGeodesicBuffer = ShouldUseGeodesicBuffer(frame, distance);
+        var effectiveDistance = useGeodesicBuffer || frame.SourceUnits is not { IsGeographic: false } projectedUnits
+            ? distanceMeters
+            : distanceMeters / projectedUnits.MetersPerUnit;
+        var mode = useGeodesicBuffer ? BufferMode.Geodesic : BufferMode.Planar;
+        var buffer = SelectBuffer(new BufferPlan(mode, frame.SourceSrid, effectiveDistance), cancellationToken);
         var dissolve = inputs.ReadBoolDefaultTrue("dissolve");
         var groupByFields = ReadGroupByFields(inputs);
 
@@ -42,12 +66,15 @@ internal sealed class ManagedBufferAggregateExecutor(
                 continue;
             }
 
-            var bufferedGeometry = useGeodesicBuffer
-                ? GeodesicGeometryOperations.BufferGeodesic(geometry, effectiveDistance, cancellationToken)
-                : geometry.Buffer(effectiveDistance);
+            var bufferedGeometry = buffer(geometry);
             if (bufferedGeometry is null || bufferedGeometry.IsEmpty)
             {
                 continue;
+            }
+
+            if (declaredSrid is { } declared)
+            {
+                bufferedGeometry.SRID = declared;
             }
 
             buffered.Add(new BufferedInput(feature, bufferedGeometry, BuildGroupKey(feature, groupByFields)));
@@ -132,30 +159,97 @@ internal sealed class ManagedBufferAggregateExecutor(
         return string.Join("\u001f", parts);
     }
 
-    private static bool ShouldUseGeodesicBuffer(StepInputReader inputs, double distance)
+    private static Func<NtsGeometry, NtsGeometry> SelectBuffer(BufferPlan plan, CancellationToken cancellationToken)
+    {
+        if (plan.Mode == BufferMode.Planar)
+        {
+            return geometry => geometry.Buffer(plan.Distance);
+        }
+
+        if (plan.Srid is { } srid && IsWebMercator(srid))
+        {
+            return geometry => ManagedGeometryReprojection.Reproject(
+                GeodesicGeometryOperations.BufferGeodesic(
+                    ManagedGeometryReprojection.Reproject(geometry, srid, GeometryReprojector.GeodeticSrid),
+                    plan.Distance,
+                    cancellationToken),
+                GeometryReprojector.GeodeticSrid,
+                srid);
+        }
+
+        return geometry => GeodesicGeometryOperations.BufferGeodesic(geometry, plan.Distance, cancellationToken);
+    }
+
+    private static bool IsWebMercator(int srid)
+        => Honua.Core.Features.Shared.Models.SpatialReferenceExtensions.IsWebMercatorSrid(srid);
+
+    private static bool ShouldUseGeodesicBuffer(BufferFrame frame, double distance)
     {
         if (distance <= 0d)
         {
             return false;
         }
 
-        if (inputs.ReadBoolDefaultFalse("geodesic"))
+        var isGroundFrameSource = frame.SourceUnits is { IsGeographic: true } or { IsWebMercator: true };
+        if (!frame.Inputs.ReadBoolDefaultFalse("geodesic"))
         {
-            return true;
+            return isGroundFrameSource;
         }
 
-        if (!inputs.TryGet("sourceCrs", out var rawCrs) || string.IsNullOrWhiteSpace(rawCrs))
-        {
-            return false;
-        }
-
-        if (!TryResolveSrid(rawCrs!, out var srid))
+        if (frame.SourceUnits is not null && !isGroundFrameSource)
         {
             throw new TransformInputException(
-                $"'sourceCrs' value '{rawCrs}' is not a recognized SRID or EPSG identifier");
+                $"'geodesic' buffering needs longitude/latitude or Web Mercator input, but the input CRS EPSG:{frame.SourceSrid} is projected; "
+                + "omit 'geodesic' to buffer in that CRS's linear unit");
         }
 
-        return Honua.Core.Features.Shared.Models.SpatialReference.Create(srid).IsGeographic;
+        return true;
+    }
+
+    // Without 'sourceCrs' the input's own frame decides the units; an unlabelled input is only
+    // buffered when the distance is already in metres, the one unit that needs no CRS to apply.
+    private static int? ResolveInputSrid(FeatureCollection source, double distance, double unitFactor)
+    {
+        var inputSrids = source
+            .Select(feature => feature.Geometry)
+            .Where(geometry => geometry is { IsEmpty: false })
+            .Select(geometry => geometry!.SRID)
+            .Distinct()
+            .ToList();
+
+        if (inputSrids.Count > 1)
+        {
+            throw new TransformInputException(
+                "the input mixes coordinate systems (SRIDs " + string.Join(", ", inputSrids.Order()) + "); "
+                + "reproject it to one CRS first");
+        }
+
+        if (inputSrids is [> 0 and var inputSrid])
+        {
+            return inputSrid;
+        }
+
+        if (inputSrids.Count == 1 && distance > 0d && Math.Abs(unitFactor - MetersPerMeter) > double.Epsilon)
+        {
+            throw new TransformInputException(
+                "the input has no known coordinate system, so a distance in feet, kilometers or miles cannot be applied; "
+                + "set 'sourceCrs' to the input's EPSG code or give the distance in meters");
+        }
+
+        return null;
+    }
+
+    private static int? ReadSourceSrid(StepInputReader inputs)
+    {
+        if (!inputs.TryGet("sourceCrs", out var rawCrs) || string.IsNullOrWhiteSpace(rawCrs))
+        {
+            return null;
+        }
+
+        return TryResolveSrid(rawCrs!, out var srid)
+            ? srid
+            : throw new TransformInputException(
+                $"'sourceCrs' value '{rawCrs}' is not a recognized SRID or EPSG identifier");
     }
 
     // Accepts a bare EPSG code ("4326"), an "EPSG:<code>" identifier, or the OGC CRS84 URIs;
@@ -196,6 +290,25 @@ internal sealed class ManagedBufferAggregateExecutor(
 
         return fields;
     }
+
+    private sealed record BufferFrame
+    {
+        public required StepInputReader Inputs { get; init; }
+
+        public required int? DeclaredSrid { get; init; }
+
+        public required int? SourceSrid { get; init; }
+
+        public required CrsUnits? SourceUnits { get; init; }
+    }
+
+    private enum BufferMode
+    {
+        Planar,
+        Geodesic,
+    }
+
+    private readonly record struct BufferPlan(BufferMode Mode, int? Srid, double Distance);
 
     private readonly record struct BufferedInput(IFeature SourceFeature, NtsGeometry Geometry, string GroupKey);
 

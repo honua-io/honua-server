@@ -1,13 +1,14 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Features.FileImport.Domain;
 using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.Import.ObjectStore;
 using Honua.Core.Features.Security;
 
 namespace Honua.Import.FileImport;
 
-internal static class ImportObjectStoreCoordinator
+internal static partial class ImportObjectStoreCoordinator
 {
     internal const string ReaderUnavailableDetail = "Object store import is not available on this host.";
 
@@ -31,7 +32,7 @@ internal static class ImportObjectStoreCoordinator
 
         public int? TargetSrid { get; init; }
 
-        public bool OverwriteExisting { get; init; }
+        public ImportLoadMode LoadMode { get; init; } = ImportLoadMode.CreateOnly;
 
         public string? OperationInstanceId { get; init; }
 
@@ -60,8 +61,6 @@ internal static class ImportObjectStoreCoordinator
 
         public required string Outcome { get; init; }
 
-        public bool DisposeStream { get; init; }
-
         public bool DeleteLocalFile { get; init; }
 
         public ImportObjectStoreAudit.Entry ToAudit(string outcome, string? jobId = null) => new()
@@ -83,7 +82,9 @@ internal static class ImportObjectStoreCoordinator
 
         public bool CanAcceptBackground { get; init; }
 
-        public required Func<string, bool> FormatSupported { get; init; }
+        public required Func<string, SupportedFileFormat?> DetectFormat { get; init; }
+
+        public long? MaxScanBytes { get; init; }
     }
 
     public static async Task<Admission> EvaluateAsync(
@@ -128,7 +129,12 @@ internal static class ImportObjectStoreCoordinator
         }
 
         var fileName = ImportObjectStoreFormats.FileNameFor(admitted.Key, head.ContentType);
-        if (!host.FormatSupported(fileName))
+        if (NameRefusal(fileName) is { } nameRefusal)
+        {
+            return Denied(admitted, nameRefusal, ImportObjectStoreAudit.Failed, head);
+        }
+
+        if (host.DetectFormat(fileName) is not { } format)
         {
             return Denied(
                 admitted,
@@ -140,6 +146,11 @@ internal static class ImportObjectStoreCoordinator
                 },
                 ImportObjectStoreAudit.Failed,
                 head);
+        }
+
+        if (MemoryRefusal(format, head.SizeBytes, limits) is { } refusal)
+        {
+            return Denied(admitted, refusal, ImportObjectStoreAudit.Failed, head);
         }
 
         var background = ImportObjectStoreFormats.IsArchive(fileName)
@@ -177,20 +188,6 @@ internal static class ImportObjectStoreCoordinator
             return Denied(admitted, ProblemFor(ex), OutcomeFor(ex), head);
         }
 
-        if (!ImportObjectStoreFormats.NeedsRandomAccess(fileName))
-        {
-            return new Admission
-            {
-                Request = ClearObjectStore(BaseRequest(command, fileName, admitted, head)) with { FileStream = stream },
-                SizeBytes = head.SizeBytes,
-                ETag = head.ETag,
-                AuditSourceUri = admitted.SourceUri,
-                AuditConnectionId = admitted.Connection.Id.ToString(),
-                Outcome = ImportObjectStoreAudit.Succeeded,
-                DisposeStream = true,
-            };
-        }
-
         var tempPath = PrivateTempFile.NewPath("honua-import-object-", Path.GetExtension(fileName));
         try
         {
@@ -205,6 +202,12 @@ internal static class ImportObjectStoreCoordinator
         finally
         {
             await stream.DisposeAsync().ConfigureAwait(false);
+        }
+
+        if (await ContentRefusalAsync(new StagedObject(tempPath, fileName, head), host.MaxScanBytes, cancellationToken)
+            .ConfigureAwait(false) is { } contentRefusal)
+        {
+            return Denied(admitted, contentRefusal, ImportObjectStoreAudit.Failed, head);
         }
 
         return new Admission
@@ -255,7 +258,7 @@ internal static class ImportObjectStoreCoordinator
             DatumTransformationName = command.DatumTransformationName,
             CoordinateEpoch = command.CoordinateEpoch,
             TargetSrid = command.TargetSrid,
-            OverwriteExisting = command.OverwriteExisting,
+            LoadMode = command.LoadMode,
             ObjectStoreUri = location.SourceUri,
             ObjectStoreETag = head.ETag,
             ObjectStoreConnectionId = location.Connection.Id.ToString(),

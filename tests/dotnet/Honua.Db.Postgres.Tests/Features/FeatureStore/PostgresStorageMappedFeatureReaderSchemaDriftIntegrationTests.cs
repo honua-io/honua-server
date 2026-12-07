@@ -1,0 +1,145 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using System.Collections.Immutable;
+using System.Data.Common;
+using FluentAssertions;
+using Honua.Core.Exceptions;
+using Honua.Core.Features.Admin.Abstractions;
+using Honua.Core.Features.Authorization.Abstractions;
+using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.Infrastructure.Abstractions;
+using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Shared.Models;
+using Honua.Core.Queries.Filters;
+using Honua.Db.Postgres.Features.Admin;
+using Honua.Db.Postgres.Features.FeatureStore.Services;
+using Honua.Db.Postgres.Features.Infrastructure;
+using Honua.TestKit;
+using Honua.TestKit.Attributes;
+using Microsoft.Extensions.ObjectPool;
+using Npgsql;
+using NSubstitute;
+
+namespace Honua.Db.Postgres.Tests.Features.FeatureStore;
+
+[Collection("Database")]
+public sealed class PostgresStorageMappedFeatureReaderSchemaDriftIntegrationTests(PostgresFixture fixture) : IAsyncLifetime, IDisposable
+{
+    private readonly SemaphoreSlim _onlySlot = new(1, 1);
+    private readonly IAdoNetDatabaseConnectionProvider _provider = Substitute.For<IAdoNetDatabaseConnectionProvider>();
+    private readonly IRowLevelSecurityFilterSource _rows = Substitute.For<IRowLevelSecurityFilterSource>();
+    private readonly IFieldMaskSource _masks = Substitute.For<IFieldMaskSource>();
+    private string _schema = null!;
+
+    public async Task InitializeAsync()
+    {
+        _schema = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresStorageMappedFeatureReaderSchemaDriftIntegrationTests));
+        await fixture.ExecuteAsync($$"""
+            CREATE TABLE {{_schema}}.points (id bigint PRIMARY KEY, geom geometry(Point,4326), tenant text, secret text);
+            INSERT INTO {{_schema}}.points VALUES (1, ST_SetSRID(ST_MakePoint(0,0),4326), 'a', 'one');
+            ALTER TABLE {{_schema}}.points DROP COLUMN tenant, DROP COLUMN secret;
+            """);
+        _provider.OpenConnectionAsync(Arg.Any<CancellationToken>()).Returns(call => OpenOnlySlotAsync(call.Arg<CancellationToken>()));
+        _rows.ResolveAsync(Arg.Any<MetadataV2Object>(), Arg.Any<CancellationToken>()).Returns((SqlFragment?)null);
+        _masks.ResolveAsync(Arg.Any<MetadataV2Object>(), Arg.Any<CancellationToken>()).Returns(ImmutableArray.Create("secret"));
+    }
+
+    public Task DisposeAsync() => fixture.DropSchemaAsync(_schema);
+
+    public void Dispose() => _onlySlot.Dispose();
+
+    [IntegrationTest]
+    public async Task QueryObjectIds_WithOneConnectionSlot_NamesTheVisibleDroppedColumnOnly()
+    {
+        var read = () => CreateReader().QueryObjectIdsAsync(1, new FeatureQuery { Limit = 10, Where = "tenant = 'a'" });
+
+        var drift = (await read.Should().ThrowAsync<SourceSchemaDriftException>()).Which;
+        drift.Message.Should().Contain("Drift points").And.Contain("tenant").And.NotContain("secret");
+    }
+
+    [IntegrationTest]
+    public async Task Query_WithOneConnectionSlot_NamesTheVisibleDroppedColumnOnly()
+    {
+        var read = () => CreateReader().QueryAsync(1, new FeatureQuery { Limit = 10 });
+
+        var drift = (await read.Should().ThrowAsync<SourceSchemaDriftException>()).Which;
+        drift.Message.Should().Contain("tenant").And.NotContain("secret");
+    }
+
+    [IntegrationTest]
+    public async Task Query_ChangedSource_RecordsMaskedColumnsForAdministratorsOnly()
+    {
+        var changes = Substitute.For<ILayerSourceChangeLog>();
+        var read = () => CreateReader(changes).QueryAsync(1, new FeatureQuery { Limit = 10 });
+
+        var drift = (await read.Should().ThrowAsync<SourceSchemaDriftException>()).Which;
+        drift.Message.Should().NotContain("secret");
+        await changes.Received(1).RecordAsync(
+            Arg.Is<LayerSourceChange>(change => change.StorageLayerId == 7
+                && change.Columns.Contains("tenant") && change.Columns.Contains("secret")),
+            Arg.Any<CancellationToken>());
+    }
+
+    [IntegrationTest]
+    public async Task Query_ChangedSourceWithOneConnectionSlot_RecordsTheChangeWithoutWaitingForASecondSlot()
+    {
+        _provider.GetConnectionString().Returns(fixture.ConnectionString);
+        var changes = new PostgresLayerSourceChangeLog(_provider, "honua");
+        var layerId = Random.Shared.Next(1_000_000, int.MaxValue);
+        var read = () => CreateReader(changes, layerId).QueryAsync(1, new FeatureQuery { Limit = 10 });
+
+        await read.Should().ThrowAsync<SourceSchemaDriftException>();
+        (await changes.FindAsync(layerId, CancellationToken.None))!.Columns.Should().Contain("tenant");
+        await changes.ClearAsync(layerId, CancellationToken.None);
+    }
+
+    [IntegrationTest]
+    public async Task Query_MasksReadThroughTheSameConnectionSlots_NamesTheDriftWithoutWaitingForASecondSlot()
+    {
+        _masks.ResolveAsync(Arg.Any<MetadataV2Object>(), Arg.Any<CancellationToken>())
+            .Returns(call => ReadMasksThroughProviderAsync(call.Arg<CancellationToken>()));
+        var read = () => CreateReader().QueryAsync(1, new FeatureQuery { Limit = 10 });
+
+        var drift = (await read.Should().ThrowAsync<SourceSchemaDriftException>()).Which;
+        drift.Message.Should().Contain("tenant").And.NotContain("secret");
+    }
+
+    // A stored field-mask policy is read on a connection from the same gated provider the read leases from.
+    private async Task<ImmutableArray<string>> ReadMasksThroughProviderAsync(CancellationToken cancellationToken)
+    {
+        await using var connection = await _provider.OpenConnectionAsync(cancellationToken);
+        return ["secret"];
+    }
+
+    private async Task<DbConnection> OpenOnlySlotAsync(CancellationToken cancellationToken)
+    {
+        if (!await _onlySlot.WaitAsync(TimeSpan.FromSeconds(2), cancellationToken).ConfigureAwait(false))
+        {
+            throw new ServiceUnavailableException("The only connection slot is held.");
+        }
+
+        var connection = await fixture.DataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        return new SemaphoreReleasingConnection(connection, () => _onlySlot.Release());
+    }
+
+    private PostgresStorageMappedFeatureReader CreateReader(ILayerSourceChangeLog? changes = null, int storageLayerId = 7) => new(
+        _provider,
+        new DefaultObjectPoolProvider().Create(new DefaultPooledObjectPolicy<Dictionary<string, object?>>()),
+        new MetadataV2Object
+        {
+            Metadata = new MetadataV2ObjectMetadata { Id = "drift-points", Name = "points", Title = "Drift points" },
+            Spatial = new MetadataV2ObjectSpatial { GeometryType = MetadataV2GeometryType.Point },
+            SchemaFields =
+            [
+                new() { Name = "id", Type = MetadataV2FieldType.BigInteger },
+                new() { Name = "tenant", Type = MetadataV2FieldType.String },
+                new() { Name = "secret", Type = MetadataV2FieldType.String }
+            ]
+        },
+        new FeatureStorageMapping("points", SchemaName: _schema, PrimaryKeyColumn: "id", GeometryColumn: "geom", StorageSrid: 4326),
+        connection: null, connectionEncryptionService: null, rlsFilterSource: _rows, fieldMaskSource: _masks)
+    {
+        SourceChanges = changes is null ? null : new(changes, storageLayerId),
+    };
+}

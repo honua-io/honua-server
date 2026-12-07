@@ -109,6 +109,9 @@ public sealed record ObjectStorageBrowseRequest
 
     // Already checked to lie under the connection prefix.
     public required string Prefix { get; init; }
+
+    // The NextContinuationToken of the previous page of the same prefix.
+    public string? ContinuationToken { get; init; }
 }
 
 public sealed record ObjectStorageBrowseEntry
@@ -133,6 +136,8 @@ public sealed record ObjectStorageBrowseResult
     public IReadOnlyList<ObjectStorageBrowseEntry> Objects { get; init; } = [];
 
     public bool Truncated { get; init; }
+
+    public string? NextContinuationToken { get; init; }
 }
 
 public interface IObjectStoreConnector
@@ -146,11 +151,16 @@ public sealed class ObjectStorageConnectionOptions
 {
     public const string SectionName = "Connections:ObjectStorage";
 
-    // CloudFormation template that creates the honua-connection-* role; quick-create links are omitted when unset.
+    // CloudFormation template that creates the honua-connection-* role (the Launch Stack's connection-role.yaml).
+    // Quick-create links are offered only when this, TrustedPrincipalArn and InstallationId are all set.
     public string? QuickCreateTemplateUrl { get; set; }
 
-    // Principal the template trusts; passed to the template as a parameter when set.
+    // The server's own AWS identity (the ECS task role on a Launch Stack install): the only principal a
+    // honua-connection-* role trusts.
     public string? TrustedPrincipalArn { get; set; }
+
+    // The installation's GUID; a honua-connection-* role must carry it as its honua-installation tag.
+    public string? InstallationId { get; set; }
 
     public TimeSpan SetupLifetime { get; set; } = TimeSpan.FromHours(24);
 

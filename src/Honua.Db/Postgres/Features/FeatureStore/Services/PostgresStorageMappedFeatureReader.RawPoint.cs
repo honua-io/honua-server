@@ -5,6 +5,7 @@ using System.Collections.Immutable;
 using System.Globalization;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Queries.Filters;
 using Npgsql;
 
 namespace Honua.Db.Postgres.Features.FeatureStore.Services;
@@ -51,7 +52,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IPagedRawGeoS
         // transaction would retain SET LOCAL beyond this page, so it keeps one command.
         if (connection.Transaction is null && ShouldUseSerialSpatialPlan(query))
         {
-            await using var batch = CreateSerialSpatialReadBatch(connection, sql);
+            await using var batch = CreateRawPointSpatialReadBatch(connection, sql, query);
             await using var scoped = await batch.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
             if (!await scoped.NextResultAsync(cancellationToken).ConfigureAwait(false))
             {
@@ -68,7 +69,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IPagedRawGeoS
         return features;
     }
 
-    private static async Task AddRawPointsAsync(
+    private async Task AddRawPointsAsync(
         NpgsqlDataReader reader, List<RawGeoServicesFeature> features, CancellationToken cancellationToken)
     {
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
@@ -82,7 +83,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IPagedRawGeoS
         var sql = new SqlBuilder();
         var attributesSelect = query.ExcludeAttributes
             ? "NULL::text"
-            : $"({BuildAttributesJsonbExpression(query, sql)})::text";
+            : $"({BuildRawPointAttributesExpression(query, sql)})::text";
         var publicIdSelect = BuildRawPointPublicIdSelect(query, sql);
         var geometryExpression = BuildGeometryExpression(query);
         var xSelect = _geometryColumn == null
@@ -115,6 +116,27 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IPagedRawGeoS
         return sql;
     }
 
+    private string BuildRawPointAttributesExpression(FeatureQuery query, SqlBuilder sql)
+    {
+        if (!query.PreferRecordPointAttributes || !string.IsNullOrWhiteSpace(_mapping.AttributesColumn))
+        {
+            return BuildAttributesJsonbExpression(query, sql);
+        }
+
+        var fields = ResolveAttributeFields(query);
+        // A record cannot preserve an overlong alias or more than 1600 attributes.
+        // The key/value builder can also handle duplicate field names without ambiguity.
+        if (fields.Length is 0 or > 1600 || fields.Any(field => !SqlIdentifier.IsQuotableIdentifier(field.Name)) ||
+            fields.Select(field => field.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count() != fields.Length)
+        {
+            return BuildAttributesJsonbExpression(query, sql);
+        }
+
+        var columns = string.Join(", ", fields.Select(field =>
+            $"{ColumnValueExpression(field)} AS {SqlIdentifier.QuoteIdentifier(field.Name)}"));
+        return $"(SELECT pg_catalog.to_jsonb(__honua_properties.*) FROM (SELECT {columns}) AS __honua_properties)";
+    }
+
     // The GeoServices writer emits a null public id as the numeric object id. A public id that
     // is the storage primary key takes that path. Any other field is projected as a JSON scalar
     // so a string object id keeps its stored type.
@@ -140,9 +162,9 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IPagedRawGeoS
         return $"to_jsonb({ResolveColumnExpression(name, sql)})::text";
     }
 
-    private static RawGeoServicesFeature ReadRawPoint(NpgsqlDataReader reader)
+    private RawGeoServicesFeature ReadRawPoint(NpgsqlDataReader reader)
     {
-        var id = reader.GetInt64(0);
+        var id = ReadKey(reader);
         var publicIdJson = reader.IsDBNull(1) ? null : reader.GetString(1);
         var attributesJson = reader.IsDBNull(2) ? null : reader.GetString(2);
         double? x = reader.IsDBNull(3) ? null : reader.GetDouble(3);

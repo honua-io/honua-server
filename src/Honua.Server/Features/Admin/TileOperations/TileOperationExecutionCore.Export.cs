@@ -11,6 +11,7 @@ using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Exports;
 using Honua.Core.Features.Styling.Abstractions;
+using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Progress;
 using Honua.Infrastructure.Services;
 using Honua.Server.Features.Admin.Exports;
@@ -33,6 +34,8 @@ internal sealed partial class TileOperationExecutionCore
 
         public required ExportStore Store { get; init; }
 
+        public string? ReadScope { get; init; }
+
         public string? PointerETag { get; init; }
 
         public string? UnpublishedETag { get; init; }
@@ -53,7 +56,7 @@ internal sealed partial class TileOperationExecutionCore
         public string? UnpublishedETag { get; init; }
     }
 
-    private sealed record ExportArtifactFiles(Stream Archive, string ArchiveSha256, byte[] Parquet, string ParquetSha256);
+    private sealed record ExportArtifactFiles(Stream Archive, string ArchiveSha256, Stream Parquet, string ParquetSha256);
 
     private async Task<TileOperationProgress> ExecuteExportAsync(
         TileOperationProgress progress,
@@ -89,9 +92,11 @@ internal sealed partial class TileOperationExecutionCore
     {
         var graphProvider = services.GetRequiredService<IMetadataV2GraphProvider>();
         var context = await OpenExportAsync(request, graphProvider, services, cancellationToken).ConfigureAwait(false);
-        if (tileSources[request.LayerId!.Value].StorageLayerId != context.Source.StorageLayerId)
+        var tileSource = tileSources[request.LayerId!.Value];
+        if (tileSource.StorageLayerId != context.Source.StorageLayerId || context.ReadScope != (await ImmutableArchiveReadPolicy
+                .CaptureBuildScopeAsync(services, tileSource.Resource, cancellationToken).ConfigureAwait(false)).ReadScope)
         {
-            throw new ExportException("The layer was rebound while the publish started; retry the publish.");
+            throw new ExportException("The layer was rebound or changed while the publish started; retry the publish.");
         }
 
         var previous = await context.Store.BeginOperationAsync(progress.JobId, context.Run, cancellationToken).ConfigureAwait(false);
@@ -101,14 +106,22 @@ internal sealed partial class TileOperationExecutionCore
         }
 
         var reader = await context.Source.ResolveReaderAsync(graphProvider, services, cancellationToken).ConfigureAwait(false);
-        var capture = await ExportFeatureCapture.ReadAsync(
-            reader, context.Source.StorageLayerId, context.Fields, cancellationToken).ConfigureAwait(false);
-        var limits = services.GetRequiredService<IOptions<LimitsOptions>>().Value;
         var extensions = ExportMetadata(context.Run);
-        var parquet = capture.EncodeGeoParquet(context.Source.Resource, context.Fields, limits, extensions);
-        var inputs = new PMTilesBuildInputs(extensions, [.. context.Fields.Hidden, .. capture.UndeclaredAttributes], UnbudgetedTileLimits());
+        await using var capture = await ExportFeatureCapture.ReadAsync(new ExportCaptureSource
+        {
+            Reader = reader,
+            StorageLayerId = context.Source.StorageLayerId,
+            Resource = context.Source.Resource,
+            Fields = context.Fields,
+            Limits = services.GetRequiredService<IOptions<LimitsOptions>>().Value,
+            FileMetadata = extensions
+        }, cancellationToken).ConfigureAwait(false);
+        var inputs = new PMTilesBuildInputs(extensions, [.. context.Fields.Hidden, .. capture.UndeclaredAttributes], UnbudgetedTileLimits())
+        {
+            OverviewLimits = _tileLimits
+        };
         var build = await BuildPMTilesArchiveAsync(
-            TileCacheExecutionSpecBuilder.ExportOperation, progress, request with { Bbox = capture.Bounds },
+            TileCacheExecutionSpecBuilder.ExportOperation, progress, CapturedTileRequest(request, capture.Bounds),
             request.LayerId.Value, tileSources, graphProvider, inputs, cancellationToken).ConfigureAwait(false);
         if (!build.HasArchive)
         {
@@ -121,7 +134,7 @@ internal sealed partial class TileOperationExecutionCore
         await WriteProgressAsync(current, cancellationToken).ConfigureAwait(false);
         var artifacts = new ExportArtifactFiles(
             archive, await Sha256Async(archive, cancellationToken).ConfigureAwait(false),
-            parquet, Convert.ToHexStringLower(SHA256.HashData(parquet)));
+            capture.GeoParquet, capture.GeoParquetSha256);
         try
         {
             // Describe before storing: S3 storage closes the archive stream once it has uploaded it.
@@ -169,6 +182,8 @@ internal sealed partial class TileOperationExecutionCore
             Source = source,
             Fields = ExportFields.Resolve(source.Resource, request.IdentityField!),
             Store = store,
+            ReadScope = (await ImmutableArchiveReadPolicy.CaptureBuildScopeAsync(
+                services, source.Resource, cancellationToken).ConfigureAwait(false)).ReadScope,
             PointerETag = pointerETag,
             UnpublishedETag = unpublishedETag,
             PublicPromoter = services.GetService<PublicExportPromoter>(),
@@ -228,14 +243,26 @@ internal sealed partial class TileOperationExecutionCore
         }
     }
 
+    private TileOperationStartRequest CapturedTileRequest(TileOperationStartRequest request, double[] bounds)
+    {
+        var (minZoom, maxZoom) = ExportZoomDefaults.Complete(request.MinZoom, request.MaxZoom, new ExportZoomInputs
+        {
+            Bounds = bounds,
+            MaxTiles = EffectiveMaxTiles(request),
+            Zooms = new ExportZoomBounds(_tileLimits.MinTileZoom, _tileLimits.MaxTileZoom)
+        });
+        return request with { Bbox = bounds, MinZoom = minZoom, MaxZoom = maxZoom };
+    }
+
     private static ImmutableDictionary<string, string> ExportMetadata(ExportVersionRun run)
         => ImmutableDictionary<string, string>.Empty
             .Add(ExportFeatureCapture.CaptureIdMetadataKey, run.CaptureId)
             .Add(ExportFeatureCapture.PublicationIdMetadataKey, run.ExportId)
             .Add(ExportFeatureCapture.VersionMetadataKey, run.Version);
 
-    // The per-tile budget may drop attributes or features to fit a size; a paired archive must hold
-    // every captured feature with its attributes, so only maxTiles bounds this build.
+    // The per-tile budget may drop attributes or features to fit a size; a paired archive must hold every
+    // captured feature with its attributes at its deepest zoom, so only maxTiles bounds that level. The
+    // overview zooms above it keep the standard budget, so one tile never encodes the whole layer.
     private TileLimits UnbudgetedTileLimits() => new()
     {
         MaxTilesPerRequest = _tileLimits.MaxTilesPerRequest,
@@ -269,9 +296,9 @@ internal sealed partial class TileOperationExecutionCore
         var run = context.Run;
         var pmtilesKey = context.Store.VersionKey(run.Version, ExportVersionFactory.PmtilesFileName(run));
         var parquetKey = context.Store.VersionKey(run.Version, ExportVersionFactory.GeoparquetFileName(run));
-        var tags = ImmutableDictionary<string, string>.Empty
+        var tags = ImmutableArchiveReadPolicy.StampReadScope(ImmutableDictionary<string, string>.Empty
             .Add("jobId", jobId)
-            .Add("layerId", context.Source.StorageLayerId.ToString(CultureInfo.InvariantCulture));
+            .Add("layerId", context.Source.StorageLayerId.ToString(CultureInfo.InvariantCulture)), context.ReadScope);
 
         // The paired operation tag keeps these archives out of the generic PMTiles range proxy, which
         // serves only "publish" objects and cannot apply the publication read policy.
@@ -279,11 +306,8 @@ internal sealed partial class TileOperationExecutionCore
             PMTilesProxySourceResolver.StampPublishMetadata(
                 tags.Add("operation", TileCacheExecutionSpecBuilder.ExportOperation), context.Source.Published),
             cancellationToken).ConfigureAwait(false);
-        using (var parquet = new MemoryStream(artifacts.Parquet, writable: false))
-        {
-            await context.Store.PutOnceAsync(parquetKey, parquet, GeoparquetExportArtifact.MediaTypeValue,
-                tags.Add("operation", TileCacheExecutionSpecBuilder.ExportOperation), cancellationToken).ConfigureAwait(false);
-        }
+        await context.Store.PutOnceAsync(parquetKey, artifacts.Parquet, GeoparquetExportArtifact.MediaTypeValue,
+            tags.Add("operation", TileCacheExecutionSpecBuilder.ExportOperation), cancellationToken).ConfigureAwait(false);
 
         var unchanged = await context.Source.IsUnchangedAsync(graphProvider, cancellationToken).ConfigureAwait(false);
         return
@@ -386,7 +410,7 @@ internal sealed partial class TileOperationExecutionCore
             var style = ExportStyleAsset.PublicStoredStyle(
                 companions.StoredMapLibreStyle, [.. companions.PublicFields.Select(field => field.Name)]);
             return ExportThumbnail.Render(
-                new ExportThumbnailSource(capture.Features.Items, capture.Bounds, context.Source.Resource.ReadGeometryType()), style);
+                new ExportThumbnailSource(capture.ThumbnailFeatures, capture.Bounds, context.Source.Resource.ReadGeometryType()), style);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {

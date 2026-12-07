@@ -70,6 +70,11 @@ internal sealed class PdfComplianceReportRenderer : IComplianceReportRenderer
         lines.Add($"Algorithms: {string.Join(", ", snapshot.Encryption.Algorithms)}");
         lines.Add($"Active key version: {snapshot.Encryption.ActiveKeyVersion}");
         lines.Add($"Retained key versions: {snapshot.Encryption.RetainedKeyVersions}");
+        if (snapshot.Encryption.PostQuantum is { } pqc)
+        {
+            lines.Add($"Post-quantum signing: {string.Join(", ", pqc.SigningAlgorithms)} ({string.Join(", ", pqc.SigningSurfaces)})");
+            lines.Add($"Hybrid TLS posture: {pqc.HybridTlsPosture} (native ML-KEM: {pqc.NativeMlKemSupported}, native ML-DSA: {pqc.NativeMlDsaSupported})");
+        }
         lines.Add(string.Empty);
 
         lines.Add("Data residency");

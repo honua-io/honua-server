@@ -35,6 +35,16 @@ internal sealed partial class PostgresStorageMappedFeatureReader
 
     private const int MaxAutomaticSerialCountLimit = 100;
 
+    private const string DisableCountJitSettings = "SELECT pg_catalog.set_config('jit', 'off', true)";
+
+    // Each policy needs its own prepared plan on a shared pooled backend.
+    private static readonly ScopedPlannerStatement CountPlanWithoutJit = new(DisableCountJitSettings, "SELECT ALL");
+    private static readonly ScopedPlannerStatement SerialCountPlan = new(
+        SerialSpatialPlanSettings, "SELECT ALL /* honua:serial-source-count */");
+    private static readonly ScopedPlannerStatement SerialCountPlanWithoutJit = new(
+        DisableCountJitSettings + ", pg_catalog.set_config('max_parallel_workers_per_gather', '0', true)",
+        "SELECT ALL /* honua:serial-jit-off-source-count */");
+
     private bool CanUseScopedSourceSpatialCount(FeatureQuery query) =>
         _mapping.IsSourceBacked &&
         _geometryColumn != null &&
@@ -63,18 +73,14 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         var disableJit = ShouldDisableJitForSpatialCount(query);
         if (connection.Transaction is null && (useSerialPlan || disableJit))
         {
-            await using var batch = useSerialPlan
-                ? CreateSerialSourceSpatialCountBatch(connection, sql, disableJit)
-                : CreateScopedPlannerReadBatch(connection, sql,
-                    "SELECT pg_catalog.set_config('jit', 'off', true)");
-            await using var reader = await batch.ExecuteReaderAsync(options.CancellationToken).ConfigureAwait(false);
-            if (!await reader.NextResultAsync(options.CancellationToken).ConfigureAwait(false) ||
-                !await reader.ReadAsync(options.CancellationToken).ConfigureAwait(false))
+            var plan = (useSerialPlan, disableJit) switch
             {
-                throw new InvalidOperationException("The scoped planner batch did not return a count.");
-            }
-
-            return reader.GetInt64(0);
+                (true, true) => SerialCountPlanWithoutJit,
+                (true, false) => SerialCountPlan,
+                _ => CountPlanWithoutJit
+            };
+            await using var batch = CreateScopedPlannerReadBatch(connection, sql, plan);
+            return await ReadBatchCountAsync(batch, options.CancellationToken).ConfigureAwait(false);
         }
 
         var readRequest = CreateCachedPlanReadRequest(connection, sql, "storage_mapped_count");
@@ -82,23 +88,25 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         return Convert.ToInt64(result, CultureInfo.InvariantCulture);
     }
 
-    private static NpgsqlBatch CreateSerialSourceSpatialCountBatch(
-        NpgsqlConnection connection, SqlBuilder sql, bool disableJit)
+    // The count is the batch's second statement, so its error can surface while advancing to its result.
+    private async Task<long> ReadBatchCountAsync(NpgsqlBatch batch, CancellationToken cancellationToken)
     {
-        // Both settings must execute before the count is bound/planned, within
-        // the same implicit transaction. A single setting SELECT keeps the count
-        // at the second result regardless of which independent options are on.
-        var settingSql = disableJit
-            ? "SELECT pg_catalog.set_config('jit', 'off', true), " +
-              "pg_catalog.set_config('max_parallel_workers_per_gather', '0', true)"
-            : "SELECT pg_catalog.set_config('max_parallel_workers_per_gather', '0', true)";
-        var batch = CreateScopedPlannerReadBatch(connection, sql, settingSql);
-        var queryCommand = batch.BatchCommands[^1];
-        // Each policy needs its own generic plan, even on a shared pooled backend.
-        // Fixed trusted markers preserve the validated SELECT and its parameters.
-        var policyTag = disableJit ? "serial-jit-off-source-count" : "serial-source-count";
-        queryCommand.CommandText = $"SELECT ALL /* honua:{policyTag} */" +
-            queryCommand.CommandText["SELECT ALL".Length..];
-        return batch;
+        try
+        {
+            await using var reader = await batch.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            if (!await reader.NextResultAsync(cancellationToken).ConfigureAwait(false) ||
+                !await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                throw new InvalidOperationException("The scoped planner batch did not return a count.");
+            }
+
+            return reader.GetInt64(0);
+        }
+        catch (PostgresException exception) when (IsPossibleSchemaDrift(exception))
+        {
+            await ThrowIfSchemaDriftAsync(exception, new SchemaDriftProbe(batch.Connection!, batch.Transaction), cancellationToken)
+                .ConfigureAwait(false);
+            throw;
+        }
     }
 }

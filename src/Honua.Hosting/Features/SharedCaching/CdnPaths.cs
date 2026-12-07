@@ -25,4 +25,11 @@ internal static class CdnPaths
             .Distinct(StringComparer.Ordinal)
             .Select(serviceId => $"/rest/services/{Uri.EscapeDataString(serviceId)}/*"),
     ];
+
+    // A service path is already escaped and may carry a folder segment, e.g. /rest/services/{folder}/{publicName}.
+    internal static IEnumerable<string> ForServicePaths(IEnumerable<string> servicePaths) =>
+        servicePaths
+            .SelectMany(servicePath => new[] { servicePath, servicePath.ToLowerInvariant() })
+            .Distinct(StringComparer.Ordinal)
+            .Select(servicePath => $"{servicePath}/*");
 }

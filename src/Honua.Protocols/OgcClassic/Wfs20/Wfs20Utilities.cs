@@ -3,9 +3,12 @@
 
 using System.Collections.Immutable;
 using System.Globalization;
+using Honua.Core.Configuration;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Validation;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Honua.Protocols.Ogc.Common;
 
 namespace Honua.Protocols.Ogc.Classic.Wfs20;
@@ -349,8 +352,22 @@ internal static class Wfs20Utilities
         return typeNames.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
     }
 
-    public static bool TryParseCount(string? count, out int value, int defaultValue = DefaultMaxFeatures)
+    public static LimitsOptions? ResolveLimits(HttpContext? context)
+        => context?.RequestServices?.GetService<IOptions<LimitsOptions>>()?.Value;
+
+    public static int ResolveMaxFeatures(LimitsOptions? limits)
+        => limits?.Query.MaxRecordCount is > 0 ? limits.Query.MaxRecordCount : MaxFeaturesPerRequest;
+
+    public static int ResolveDefaultFeatures(LimitsOptions? limits)
     {
+        var max = ResolveMaxFeatures(limits);
+        var defaultCount = limits?.Query.DefaultRecordCount is > 0 ? limits.Query.DefaultRecordCount : DefaultMaxFeatures;
+        return Math.Min(defaultCount, max);
+    }
+
+    public static bool TryParseCount(string? count, LimitsOptions? limits, out int value)
+    {
+        var defaultValue = ResolveDefaultFeatures(limits);
         if (string.IsNullOrWhiteSpace(count))
         {
             value = defaultValue;
@@ -363,7 +380,7 @@ internal static class Wfs20Utilities
             return false;
         }
 
-        value = Math.Min(parsedValue, MaxFeaturesPerRequest);
+        value = Math.Min(parsedValue, ResolveMaxFeatures(limits));
         return true;
     }
 

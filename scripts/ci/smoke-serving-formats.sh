@@ -192,7 +192,7 @@ for format in gpkg shapefile; do
   code="$(curl -sS --max-time 120 -o "$OUT/import-$format.json" -w '%{http_code}' \
     -H "X-API-Key: $admin_key" \
     -F "File=@$REPO_ROOT/tests/fixtures/external-format-corpus/v1/$fixture" \
-    -F "TableName=smoke_reader_$format" -F OverwriteExisting=true \
+    -F "TableName=smoke_reader_$format" -F LoadMode=Replace \
     "http://127.0.0.1:${PORT}/api/v1/admin/import/upload")" || fail "$format import request failed"
   [[ "$code" == 200 ]] || fail "$format import answered HTTP ${code}"
   "$format_python" "$format_assertions" import "$OUT/import-$format.json" --feature-count 3

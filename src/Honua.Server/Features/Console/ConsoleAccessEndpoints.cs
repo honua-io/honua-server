@@ -28,6 +28,11 @@ internal static class ConsoleAccessEndpoints
     private const int MaxRoleDescriptionLength = 500;
     private const int UserPageSize = 1_000;
 
+    // A stored custom role reaches no authorization decision and no principal can be assigned one, so
+    // authoring is not offered: access is administrator-only, and per-service read and write roles come
+    // from identity-provider groups named in service access policies.
+    private const bool OffersRoleAuthoring = false;
+
     private static readonly ConsoleAccessScope[] Scopes =
     [
         new() { Level = "environment", Label = "Environment", Description = "Environment-wide role assignment." },
@@ -105,7 +110,7 @@ internal static class ConsoleAccessEndpoints
             BuiltInRoleCount = roles.Count(static role => role.IsBuiltIn),
             CustomRoleCount = roles.Count(static role => !role.IsBuiltIn),
             MembersAffected = users.Count(user => user.IsActive && user.Roles.Any(environmentRoleNames.Contains)),
-            CanManageRoles = true,
+            CanManageRoles = OffersRoleAuthoring,
         };
 
         return Results.Ok(ApiResponse<ConsoleRbacOverview>.CreateSuccess(overview));
@@ -403,6 +408,7 @@ internal static class ConsoleAccessEndpoints
         string environmentId,
         string permissionKey)
     {
+        var canonical = ToCanonicalOperation(permissionKey);
         foreach (var grant in grants)
         {
             if (!IsApplicable(grant, environmentId))
@@ -411,7 +417,7 @@ internal static class ConsoleAccessEndpoints
             }
 
             var operation = grant.Operation.Trim();
-            if (operation is "*" || string.Equals(operation, ToCanonicalOperation(permissionKey), StringComparison.OrdinalIgnoreCase))
+            if (operation is "*" || string.Equals(operation, canonical, StringComparison.OrdinalIgnoreCase))
             {
                 return true;
             }
@@ -432,11 +438,12 @@ internal static class ConsoleAccessEndpoints
             && string.Equals(grant.Layer, environmentId, StringComparison.Ordinal)
             && string.Equals(grant.Operation, EnvironmentMembershipOperation, StringComparison.Ordinal));
 
+    // Built-in roles hold in every environment, so a user holding only admin is a member of each.
     private static HashSet<string> GetEnvironmentRoleNames(
         IReadOnlyList<RoleDefinition> roles,
         string environmentId) =>
         roles
-            .Where(role => !role.IsBuiltIn && IsOwnedByEnvironment(role, environmentId))
+            .Where(role => role.IsBuiltIn || IsOwnedByEnvironment(role, environmentId))
             .Select(static role => role.Name)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
@@ -598,14 +605,19 @@ internal static class ConsoleAccessEndpoints
         return $"console_access_role:{hash[..32]}";
     }
 
-    private static string ToCanonicalOperation(string permissionKey) => permissionKey switch
+    // Console permission keys become the operation names authorization checks (AuthorizationOperationExtensions.ToWireName).
+    internal static string ToCanonicalOperation(string permissionKey) => permissionKey?.Trim().ToLowerInvariant() switch
     {
-        "view-public" => "query",
-        "comment" => "write",
-        "draft" => "edit",
-        "publish" => "publish",
-        "manage-roles" => "administer",
-        _ => permissionKey,
+        "view-public" or "query" or "read" => "query",
+        "comment" or "insert" => "insert",
+        "draft" or "update" => "update",
+        "delete" => "delete",
+        "export" => "export",
+        "metadata" => "metadata",
+        "publish" or "approve" => "approve",
+        "manage-roles" or "admin" => "admin",
+        "*" => "*",
+        _ => permissionKey ?? string.Empty,
     };
 
     private static string? NormalizeDescription(string? description) =>

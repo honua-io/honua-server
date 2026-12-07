@@ -15,9 +15,20 @@ namespace Honua.Server.Tests.Features.Geocoding;
 public sealed class GeocodingNominatimRegistrationTests
 {
     [UnitTest]
-    public void AddGeocoding_NominatimEnabledAbsent_RegistersNominatim()
+    public void AddGeocoding_NominatimEnabledAbsent_DoesNotRegisterNominatim()
     {
         var services = CreateServices(new Dictionary<string, string?>());
+
+        Assert.DoesNotContain(services, static descriptor => descriptor.ServiceType == typeof(LibraryGeocodeProvider));
+    }
+
+    [UnitTest]
+    public void AddGeocoding_NominatimExplicitlyEnabled_RegistersNominatim()
+    {
+        var services = CreateServices(new Dictionary<string, string?>
+        {
+            ["Geocoding:Providers:Nominatim:Enabled"] = "true"
+        });
 
         Assert.Contains(services, static descriptor => descriptor.ServiceType == typeof(LibraryGeocodeProvider));
     }
@@ -54,6 +65,7 @@ public sealed class GeocodingNominatimRegistrationTests
     {
         var services = CreateServices(new Dictionary<string, string?>
         {
+            ["Geocoding:Providers:Nominatim:Enabled"] = "true",
             ["Geocoding:Providers:Nominatim:BaseUrl"] = "https://93.184.216.34"
         });
         var probe = new HandlerProbe();

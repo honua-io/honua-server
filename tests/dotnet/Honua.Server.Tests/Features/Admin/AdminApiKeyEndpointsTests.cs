@@ -143,17 +143,14 @@ public sealed class AdminApiKeyEndpointsTests(AdminApiKeyEndpointsTests.ApiKeyHo
     [Endpoint("GET /api/v1/admin/api-keys/{id}/effective-permissions")]
     public async Task ExpiredApiKey_CannotAuthenticateAndReportsExpiredPermissions()
     {
-        var created = await CreateApiKeyAsync(
-            "expired-contract-key",
-            DateTimeOffset.UtcNow.AddMinutes(-5),
-            ["admin:read"]);
+        var created = await CreateExpiredApiKeyAsync("expired-contract-key", ["admin:read"]);
 
         using var expiredClient = CreateApiKeyClient(created.Key);
         var authResponse = await expiredClient.GetAsync("/api/v1/admin/api-keys");
         Assert.Equal(HttpStatusCode.Unauthorized, authResponse.StatusCode);
 
         var permissionsResponse = await _client.GetAsync(
-            $"/api/v1/admin/api-keys/{created.ApiKey.Id}/effective-permissions");
+            $"/api/v1/admin/api-keys/{created.Record.Id}/effective-permissions");
 
         Assert.Equal(HttpStatusCode.OK, permissionsResponse.StatusCode);
         var permissions = JsonSerializer.Deserialize<ApiResponse<AdminApiKeyEffectivePermissionsResponse>>(
@@ -378,7 +375,7 @@ public sealed class AdminApiKeyEndpointsTests(AdminApiKeyEndpointsTests.ApiKeyHo
         // (admin / * / admin:*) nor a layer-scoped write: grant — must NOT be
         // silently elevated to full admin. It authenticates but is
         // forbidden from the admin surface guarded by RequireAdminAuthorization.
-        var scoped = await CreateApiKeyAsync("scoped-read-key", permissions: ["read:layers"]);
+        var scoped = await CreateApiKeyAsync("scoped-read-key", permissions: [$"read:{WebAppFixture.TestServiceId}"]);
         using var scopedClient = CreateApiKeyClient(scoped.Key);
 
         var response = await scopedClient.GetAsync("/api/v1/admin/api-keys");
@@ -431,21 +428,86 @@ public sealed class AdminApiKeyEndpointsTests(AdminApiKeyEndpointsTests.ApiKeyHo
     [Endpoint("GET /api/v1/admin/api-keys")]
     public async Task FullAdminApiKey_PassesAdminEndpoint()
     {
-        // Backward compatibility: a key carrying a full-admin grant (and the
-        // default unscoped key, normalized to admin:*) still passes every admin
-        // endpoint.
-        var explicitAdmin = await CreateApiKeyAsync("explicit-admin-key", permissions: ["admin:*"]);
-        var defaultAdmin = await CreateApiKeyAsync("default-admin-key");
-        Assert.Equal("admin:*", Assert.Single(defaultAdmin.ApiKey.Permissions));
+        var fullAdmin = await CreateApiKeyAsync("explicit-admin-key", permissions: ["admin:*"]);
+        using var fullAdminClient = CreateApiKeyClient(fullAdmin.Key);
 
-        using var explicitAdminClient = CreateApiKeyClient(explicitAdmin.Key);
-        using var defaultAdminClient = CreateApiKeyClient(defaultAdmin.Key);
+        var response = await fullAdminClient.GetAsync("/api/v1/admin/api-keys");
 
-        var explicitResponse = await explicitAdminClient.GetAsync("/api/v1/admin/api-keys");
-        var defaultResponse = await defaultAdminClient.GetAsync("/api/v1/admin/api-keys");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    }
 
-        Assert.Equal(HttpStatusCode.OK, explicitResponse.StatusCode);
-        Assert.Equal(HttpStatusCode.OK, defaultResponse.StatusCode);
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/api-keys")]
+    public async Task CreateApiKey_WithoutAnyPermission_ReturnsBadRequest()
+    {
+        var response = await _client.PostAsJsonAsync(
+            "/api/v1/admin/api-keys",
+            new CreateAdminApiKeyRequest { Name = "no-permission-key", Permissions = [] },
+            _jsonOptions);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Contains("at least one permission", await response.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+    }
+
+    [IntegrationTheory]
+    [InlineData("admin:wirte", "admin:read")]
+    [InlineData("ops:deploy", "admin:read")]
+    [InlineData("read:nosuch", "does not exist")]
+    [InlineData("write:nosuch/parcels", "does not exist")]
+    [InlineData("execute:nosuch/geometry.area", "does not exist")]
+    [InlineData("read:svc-test", "does not exist")]
+    [InlineData("read:test/nope", "does not publish")]
+    [InlineData("write:test/Test Layers", "does not publish")]
+    [Endpoint("POST /api/v1/admin/api-keys")]
+    public async Task CreateApiKey_WithUnknownGrantOrService_ReturnsBadRequestNamingTheGrant(string grant, string guidance)
+    {
+        var response = await _client.PostAsJsonAsync(
+            "/api/v1/admin/api-keys",
+            new CreateAdminApiKeyRequest { Name = "unknown-grant-key", Permissions = ["admin:read", grant] },
+            _jsonOptions);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var body = await response.Content.ReadAsStringAsync();
+        Assert.Contains($"'{grant}'", body, StringComparison.Ordinal);
+        Assert.Contains(guidance, body, StringComparison.Ordinal);
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/api-keys")]
+    public async Task CreateApiKey_GrantNamingAnExistingService_IsCreated()
+    {
+        var created = await CreateApiKeyAsync(
+            "existing-service-key",
+            permissions: [$"read:{WebAppFixture.TestServiceId}", $"write:{WebAppFixture.TestServiceId.ToUpperInvariant()}"]);
+
+        Assert.Equal(2, created.ApiKey.Permissions.Count);
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/api-keys")]
+    public async Task CreateApiKey_GrantNamingAPublishedLayer_IsCreated()
+    {
+        var created = await CreateApiKeyAsync(
+            "existing-layer-key",
+            permissions: [$"read:{WebAppFixture.TestServiceId}/test layer", $"write:{WebAppFixture.TestServiceId}/Test Layer"]);
+
+        Assert.Equal(2, created.ApiKey.Permissions.Count);
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/api-keys")]
+    public async Task CreateApiKey_WithPastExpiry_ReturnsBadRequestAndStoresNoKey()
+    {
+        const string name = "past-expiry-key";
+        var response = await _client.PostAsJsonAsync(
+            "/api/v1/admin/api-keys",
+            new CreateAdminApiKeyRequest { Name = name, Permissions = ["admin:read"], ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(-1) },
+            _jsonOptions);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Contains("expiresAt must be in the future", await response.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+        var stored = await _fixture.Services.GetRequiredService<IAdminApiKeyStore>().ListAsync(CancellationToken.None);
+        Assert.DoesNotContain(stored, record => record.Name == name);
     }
 
     [IntegrationTest]
@@ -456,14 +518,13 @@ public sealed class AdminApiKeyEndpointsTests(AdminApiKeyEndpointsTests.ApiKeyHo
     {
         // Rotation preserves ExpiresAt, so a "successful" rotation of an expired key would
         // hand back a credential authentication rejects on the very next request.
-        var created = await CreateApiKeyAsync("expired-rotate-key", expiresAt: DateTimeOffset.UtcNow.AddMinutes(-5));
-        Assert.Equal("expired", created.ApiKey.Status);
+        var created = await CreateExpiredApiKeyAsync("expired-rotate-key", ["admin:*"]);
 
-        var rotate = await _client.PostAsync($"/api/v1/admin/api-keys/{created.ApiKey.Id}/rotate", content: null);
+        var rotate = await _client.PostAsync($"/api/v1/admin/api-keys/{created.Record.Id}/rotate", content: null);
 
         Assert.Equal(HttpStatusCode.NotFound, rotate.StatusCode);
         var effective = await _client.GetFromJsonAsync<ApiResponse<AdminApiKeyEffectivePermissionsResponse>>(
-            $"/api/v1/admin/api-keys/{created.ApiKey.Id}/effective-permissions", _jsonOptions);
+            $"/api/v1/admin/api-keys/{created.Record.Id}/effective-permissions", _jsonOptions);
         Assert.NotNull(effective);
         Assert.NotNull(effective.Data);
         Assert.Equal("expired", effective.Data.Status);
@@ -479,7 +540,7 @@ public sealed class AdminApiKeyEndpointsTests(AdminApiKeyEndpointsTests.ApiKeyHo
     [Endpoint("GET /api/v1/admin/api-keys/{id}/effective-permissions")]
     public async Task CreateApiKey_WithReadWildcardGrants_RoundTripsThroughEffectivePermissions()
     {
-        string[] grants = ["admin:read", "admin:write", "read:*", "read:catalog/*"];
+        string[] grants = ["admin:read", "admin:write", "read:*", $"read:{WebAppFixture.TestServiceId}/*"];
         var created = await CreateApiKeyAsync("agent-read-wildcard-key", permissions: grants);
         Assert.Equal(grants, created.ApiKey.Permissions);
 
@@ -612,12 +673,12 @@ public sealed class AdminApiKeyEndpointsTests(AdminApiKeyEndpointsTests.ApiKeyHo
     {
         var invalid = new[]
         {
-            new CreateAdminApiKeyRequest { Name = "bad-referrer", AllowedReferrers = ["https://app.example.com/path"] },
-            new CreateAdminApiKeyRequest { Name = "bad-referrer", AllowedReferrers = ["app.example.com"] },
-            new CreateAdminApiKeyRequest { Name = "bad-referrer", AllowedReferrers = ["https://*.com"] },
-            new CreateAdminApiKeyRequest { Name = "bad-range", AllowedIpRanges = ["203.0.113.7/24"] },
-            new CreateAdminApiKeyRequest { Name = "bad-range", AllowedIpRanges = ["not-an-ip"] },
-            new CreateAdminApiKeyRequest { Name = "too-many", AllowedIpRanges = Enumerable.Range(0, 51).Select(i => $"10.0.{i}.0/24").ToArray() },
+            new CreateAdminApiKeyRequest { Name = "bad-referrer", Permissions = ["admin:read"], AllowedReferrers = ["https://app.example.com/path"] },
+            new CreateAdminApiKeyRequest { Name = "bad-referrer", Permissions = ["admin:read"], AllowedReferrers = ["app.example.com"] },
+            new CreateAdminApiKeyRequest { Name = "bad-referrer", Permissions = ["admin:read"], AllowedReferrers = ["https://*.com"] },
+            new CreateAdminApiKeyRequest { Name = "bad-range", Permissions = ["admin:read"], AllowedIpRanges = ["203.0.113.7/24"] },
+            new CreateAdminApiKeyRequest { Name = "bad-range", Permissions = ["admin:read"], AllowedIpRanges = ["not-an-ip"] },
+            new CreateAdminApiKeyRequest { Name = "too-many", Permissions = ["admin:read"], AllowedIpRanges = Enumerable.Range(0, 51).Select(i => $"10.0.{i}.0/24").ToArray() },
         };
 
         foreach (var request in invalid)
@@ -641,6 +702,11 @@ public sealed class AdminApiKeyEndpointsTests(AdminApiKeyEndpointsTests.ApiKeyHo
         return response.StatusCode;
     }
 
+    // The create endpoint refuses a past expiry, so an expired key is written through the store.
+    private Task<AdminApiKeyCreateResult> CreateExpiredApiKeyAsync(string name, IReadOnlyList<string> permissions)
+        => _fixture.Services.GetRequiredService<IAdminApiKeyStore>().CreateAsync(
+            name, permissions, DateTimeOffset.UtcNow.AddMinutes(-5), "test-requester", CancellationToken.None);
+
     private async Task<AdminApiKeySecretResponse> CreateApiKeyAsync(
         string name,
         DateTimeOffset? expiresAt = null,
@@ -651,7 +717,7 @@ public sealed class AdminApiKeyEndpointsTests(AdminApiKeyEndpointsTests.ApiKeyHo
         {
             Name = name,
             ExpiresAt = expiresAt,
-            Permissions = permissions ?? [],
+            Permissions = permissions ?? ["admin:*"],
             AllowedIpRanges = allowedIpRanges,
         };
 

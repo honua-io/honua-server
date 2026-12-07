@@ -8,7 +8,7 @@ using SkiaSharp;
 
 namespace Honua.Infrastructure.Rendering;
 
-internal static class StyleTranslator
+internal static partial class StyleTranslator
 {
     public static MapLibreStyleLayer[] ParseStyleLayers(string? mapLibreStyleJson)
     {

@@ -130,6 +130,7 @@ internal sealed partial class OpsFindingsService : IOpsFindingsEvidenceSource
         EvaluateAnonymousAdmissionPressure(now, findings);
         await EvaluatePendingContractMigrationsAsync(now, findings, cancellationToken).ConfigureAwait(false);
         await EvaluateGpQueueDepthAsync(now, options, findings, cancellationToken).ConfigureAwait(false);
+        await EvaluateFailedJobsAsync(now, findings, cancellationToken).ConfigureAwait(false);
         await EvaluateDeployManualInterventionAsync(now, findings, workflowCollection, cancellationToken).ConfigureAwait(false);
         var rollupDegraded = await EvaluateServingLatencySloAsync(now, options, findings, cancellationToken).ConfigureAwait(false);
         await EvaluatePlatformReleaseRuntimeDivergenceAsync(now, findings, workflowCollection, managedTargets, cancellationToken).ConfigureAwait(false);
@@ -340,7 +341,7 @@ internal sealed partial class OpsFindingsService : IOpsFindingsEvidenceSource
             SignalValidity,
             new EvidenceSourceCoverage
             {
-                RequestedFrom = now.AddMinutes(-options.ServingLatencyLookbackMinutes),
+                RequestedFrom = now - ServingLatencyBreachDetector.ReadWindow(options),
                 RequestedTo = now,
             });
     }
@@ -1029,10 +1030,8 @@ internal sealed partial class OpsFindingsService : IOpsFindingsEvidenceSource
             && candidate.CreatedAt > stuck.CreatedAt;
 
     // Rule (g): per-protocol serving-latency/error-rate SLO breach, evidenced from the persisted
-    // ops-health rollup history rather than the live in-process window, so a short blip does not
-    // flap the finding. Informational — a generic protocol-level latency/error-rate breach has no single
-    // safe automatic remediation (unlike the post-promotion case, there is no specific deploy to roll
-    // back). Fails open when the rollup store is unavailable or errors (graceful degradation).
+    // ops-health rollup history rather than the live in-process window. Informational: a protocol-wide
+    // breach has no single safe automatic remediation. Fails open when the rollup store is unavailable.
     private async Task<bool> EvaluateServingLatencySloAsync(DateTimeOffset now, OpsFindingsOptions options, List<OpsFinding> findings, CancellationToken cancellationToken)
     {
         if (_rollupStore is null)
@@ -1043,7 +1042,7 @@ internal sealed partial class OpsFindingsService : IOpsFindingsEvidenceSource
         IReadOnlyList<OpsHealthLatencyRow> rows;
         try
         {
-            var from = now.AddMinutes(-options.ServingLatencyLookbackMinutes);
+            var from = now - ServingLatencyBreachDetector.ReadWindow(options);
             rows = await _rollupStore.ReadLatencyAsync(OpsHealthRollupTier.OneMinute, from, now, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -1051,55 +1050,8 @@ internal sealed partial class OpsFindingsService : IOpsFindingsEvidenceSource
             return true;
         }
 
-        if (rows.Count == 0)
-        {
-            return false;
-        }
-
-        var latestPerProtocol = rows
-            .GroupBy(row => row.Point.Protocol, StringComparer.Ordinal)
-            .Select(group => group.OrderByDescending(row => row.BucketStart).First().Point);
-
-        foreach (var point in latestPerProtocol)
-        {
-            // Min-sample guard: a protocol with too few in-window requests has statistically
-            // meaningless percentiles (at n=1, p95 == that single request), so a lone slow or failed request
-            // would flap a finding. Require a configurable minimum sample count before evaluating.
-            if (point.RequestCount < options.ServingLatencyMinSampleCount)
-            {
-                continue;
-            }
-
-            var p95Breach = point.P95Ms >= options.ServingLatencyP95ThresholdMs;
-            var p99Breach = point.P99Ms >= options.ServingLatencyP99ThresholdMs;
-            var errorRateBreach = point.ErrorRate >= options.ServingErrorRateThreshold;
-            // Error-budget burn rate: the windowed error rate relative to the SLO error budget. A
-            // fast burn (multiple above the threshold) catches an error spike sharper than the raw-rate check.
-            var burnRate = options.ServingErrorRateThreshold > 0
-                ? point.ErrorRate / options.ServingErrorRateThreshold
-                : 0d;
-            var burnRateBreach = burnRate >= options.ServingErrorBudgetBurnRateThreshold;
-            if (!p95Breach && !p99Breach && !errorRateBreach && !burnRateBreach)
-            {
-                continue;
-            }
-
-            var subject = new OpsFindingSubject { Protocol = point.Protocol };
-
-            findings.Add(new OpsFinding
-            {
-                Id = OpsFindingId.Create(RuleServingLatencySlo, subject),
-                Rule = RuleServingLatencySlo,
-                Severity = OpsFindingSeverity.Warning,
-                Title = $"{point.Protocol} serving-latency/error-rate SLO breach",
-                Explanation = $"Protocol '{point.Protocol}' p95 latency is {point.P95Ms:F0}ms (threshold {options.ServingLatencyP95ThresholdMs:F0}ms), p99 latency is {point.P99Ms:F0}ms (threshold {options.ServingLatencyP99ThresholdMs:F0}ms), and/or error rate is {point.ErrorRate:P2} (threshold {options.ServingErrorRateThreshold:P2}, burn rate {burnRate:F1}x vs. threshold {options.ServingErrorBudgetBurnRateThreshold:F1}x) over the last {options.ServingLatencyLookbackMinutes:F0} minute(s) of persisted history ({point.RequestCount} in-window request(s)). No automatic action is offered: a generic protocol-level latency/error-rate breach has no single safe remediation.",
-                DetectedAt = now,
-                Subject = subject,
-                EvidenceRefs = ["GET /api/v1/admin/observability/ops-health/history", $"protocol:{point.Protocol}"],
-                RecommendedAction = null,
-            });
-        }
-
+        findings.AddRange(ServingLatencyBreachDetector.SustainedBreaches(rows, options)
+            .Select(point => ServingLatencyBreachDetector.ToFinding(point, options, now)));
         return false;
     }
 

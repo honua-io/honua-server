@@ -11,8 +11,7 @@ See the [Honua vocabulary](../concepts/domain/README.md) for the meanings of Con
 Run these blocks in order in **Windows PowerShell 5.1 or PowerShell 7**, from a
 directory where you can create a private installation folder. You need Docker
 Desktop running Linux containers, Docker Compose **2.23.1+**, and Python **3.11+**
-on `PATH`. This local, single-node installation uses Production startup
-validation, loopback HTTP, and isolated persistent storage. For a public hostname
+on `PATH`. This local, single-node installation uses the Development environment, loopback HTTP, and isolated persistent storage. For a public hostname
 and TLS, use [production deployment](../guides/deploy/docker-compose.md).
 
 No repository checkout, compiler, Bash, Git, developer helper, or GitHub Packages
@@ -47,12 +46,10 @@ session open through verification. Each new installation gets its own Compose
 project, network, two volumes, and directory. Do not regenerate credentials
 for an existing database.
 
-Production stores operation secrets in PostgreSQL and will not start until an RSA PKCS#12
-encrypts that key ring. The block writes `secrets\keyring.pfx` and mounts it read-only.
-The container runs as a different user, so the file grants read to Everyone; the password
-still encrypts it.
-[honua-server#5439](https://github.com/honua-io/honua-server/issues/5439) tracks whether a
-root-owned `0640` mount can replace that mode.
+This local exercise uses process-local encryption. Saved connection credentials
+and queued operation credentials from an earlier process cannot be decrypted
+after a restart. Use the [managed wrapping keys](../guides/deploy/configuration.md#managed-wrapping-keys)
+configuration for a durable deployment.
 
 ```powershell
 $ErrorActionPreference = 'Stop'
@@ -74,15 +71,12 @@ function New-InstallSecret {
 }
 $Image = 'ghcr.io/honua-io/honua-server:2026.1-rc'
 $Port = 18080
-$KeyringPassword = New-InstallSecret
 @"
 COMPOSE_PROJECT_NAME=$Project
 HONUA_IMAGE=ghcr.io/honua-io/honua-server:2026.1-rc
 HONUA_HTTP_PORT=$Port
 POSTGRES_PASSWORD=$(New-InstallSecret)
 HONUA_ADMIN_PASSWORD=Aa1!$(New-InstallSecret)
-HONUA_MASTER_KEY=$(New-InstallSecret)
-HONUA_KEYRING_PASSWORD=$KeyringPassword
 "@ | Set-Content -LiteralPath .env -Encoding Ascii
 function dc {
     & docker compose --env-file .env -f compose.yaml @args
@@ -104,15 +98,12 @@ services:
       - "127.0.0.1:${HONUA_HTTP_PORT:?Set an unused port}:8080"
       - "127.0.0.1:${HONUA_GRPC_PORT:-18081}:8081"
     environment:
-      ASPNETCORE_ENVIRONMENT: Production
+      ASPNETCORE_ENVIRONMENT: Development
       Licensing__Mode: Disabled
       AllowedHosts: "localhost;127.0.0.1"
       PUBLIC_BASE_URL: "http://localhost:${HONUA_HTTP_PORT}"
       ConnectionStrings__DefaultConnection: "Host=postgres;Database=honua;Username=honua;Password=${POSTGRES_PASSWORD:?Required}"
       HONUA_ADMIN_PASSWORD: ${HONUA_ADMIN_PASSWORD:?Required}
-      Security__ConnectionEncryption__MasterKey: ${HONUA_MASTER_KEY:?Required}
-      Operations__SecretChannel__KeyRingCertificatePath: /var/lib/honua/keyring.pfx
-      Operations__SecretChannel__KeyRingCertificatePassword: ${HONUA_KEYRING_PASSWORD:?Required}
       Cors__AllowedOrigins__0: "http://localhost:${HONUA_HTTP_PORT}"
       Database__MigrationSafety__ContractApplyPolicy: Gate
       FileStorage__Provider: Local
@@ -128,9 +119,8 @@ services:
       - /tmp:noexec,nosuid,size=512m
     volumes:
       - storage:/var/lib/honua/storage
-      - ./secrets/keyring.pfx:/var/lib/honua/keyring.pfx:ro
   postgres:
-    image: ghcr.io/honua-io/honua-server@sha256:1b5a7fbe802f8e0342370ace747b074fa7e0e02c2fd14c8e94ff44df06e1b7ee
+    image: ghcr.io/honua-io/honua-server@sha256:6989a2ba2490c78f067018ba2f807da40e410f7a242bd75651d86b077a941818
     environment:
       POSTGRES_DB: honua
       POSTGRES_USER: honua
@@ -159,13 +149,6 @@ configs:
       CREATE EXTENSION IF NOT EXISTS fuzzystrmatch;
       CREATE EXTENSION IF NOT EXISTS postgis_tiger_geocoder;
 '@ | Set-Content -LiteralPath compose.yaml -Encoding Ascii
-New-Item -ItemType Directory -Path (Join-Path $Install 'secrets') | Out-Null
-$cert = New-SelfSignedCertificate -Subject 'CN=honua-windows' -KeyAlgorithm RSA -KeyLength 2048 -KeyExportPolicy Exportable -CertStoreLocation 'Cert:\CurrentUser\My' -NotAfter (Get-Date).AddYears(10)
-$secure = ConvertTo-SecureString -String $KeyringPassword -AsPlainText -Force
-Export-PfxCertificate -Cert $cert -FilePath (Join-Path $Install 'secrets\keyring.pfx') -Password $secure | Out-Null
-Remove-Item -LiteralPath ('Cert:\CurrentUser\My\' + $cert.Thumbprint) -DeleteKey
-Remove-Variable KeyringPassword
-icacls (Join-Path $Install 'secrets\keyring.pfx') /grant '*S-1-1-0:R' | Out-Null
 dc config --quiet
 dc pull
 dc up -d --wait --wait-timeout 180
@@ -283,7 +266,7 @@ async def ingest_fixture():
 
 if '--verify-only' not in sys.argv:
     if state_path.exists():
-        raise RuntimeError('Already published; use --verify-only after restart')
+        raise RuntimeError('Already published; use --verify-only while the original server is running')
     fixture = {'type': 'FeatureCollection', 'features': [
         {'type': 'Feature', 'properties': {'name': name, 'value': value},
          'geometry': {'type': 'Point', 'coordinates': [lon, lat]}}
@@ -330,30 +313,19 @@ print('Verified 2 published features: names, values, XY ordinates, EPSG:4326')
 if ($LASTEXITCODE -ne 0) { throw 'Import/publish/query failed; retain diagnostics' }
 ```
 
-## 4. Restart and recover
+## 4. Verify the published layer
 
-Restart only this installation's server, wait for readiness, then
-read back the same persisted layer without importing or publishing it again:
+While the original server process is still running, read the published layer
+again without importing it again.
 
 ```powershell
-dc restart honua
-Wait-HonuaReady
 & $Python journey.py --verify-only
-if ($LASTEXITCODE -ne 0) { throw 'Persisted data verification failed' }
+if ($LASTEXITCODE -ne 0) { throw 'Published layer verification failed' }
 ```
 
-To resume from a new PowerShell session, change to the saved installation
-directory, set `$Install = (Get-Location).Path`, and define `dc` from step 1.
-**First run `dc up -d --wait --wait-timeout 180`** to recreate containers using
-the retained volumes and original credentials. Only then run step 2's
-variable-loading and readiness blocks. Run
-`journey.py --verify-only` afterward. A restart or container recreation is not a
-backup restore; follow [backup and recovery](../guides/deploy/backup-and-restore.md)
-before storing irreplaceable data. Retain the private `.env`, `secrets\keyring.pfx`,
-database, file-storage backup, and exact image identity together. The
-certificate password is `HONUA_KEYRING_PASSWORD` in `.env`. A new certificate cannot
-decrypt operation secrets already stored in the database. Never delete volumes, the
-certificate, or regenerate `.env` to bypass a migration or credential failure.
+For a restart or backup rehearsal that preserves saved connections, configure
+[managed wrapping keys](../guides/deploy/configuration.md#managed-wrapping-keys)
+before registering the connection in a fresh [production installation](../guides/deploy/docker-compose.md).
 
 ## Diagnostics and scoped teardown
 
@@ -373,7 +345,7 @@ do not send `.env`, full Compose rendering, credentials, or customer records.
   `dc up -d`, and reload the variables in step 2.
 - **Startup exits or readiness times out:** inspect `dc logs`. A published-image
   defect is a failed rehearsal, even if PostgreSQL is healthy. Keep the digest
-  and error; do not switch to Development or disable preflight.
+  and error; check the image and the reported startup error.
 - **Registry access fails:** these pins require no package-read credential.
   Check network/proxy policy and retry. The optional NuGet client uses a different
   registry; see [registry clients](registry-clients.md) only if you need .NET.

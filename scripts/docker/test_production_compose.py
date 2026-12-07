@@ -24,8 +24,7 @@ class ProductionComposeTests(unittest.TestCase):
             "HONUA_NETWORK_NAME": "production-render-only",
             "HONUA_ADMIN_PASSWORD": secrets.token_hex(32),
             "POSTGRES_PASSWORD": secrets.token_hex(32),
-            "HONUA_MASTER_KEY": secrets.token_hex(32),
-            "HONUA_KEYRING_PASSWORD": secrets.token_hex(16),
+            "Operations__SecretChannel__KeyRingProvider": "AwsKms",
             "HONUA_CORS_ORIGIN": "https://app.example.com",
             "HONUA_STORAGE_VOLUME_NAME": "production-render-only",
         }
@@ -71,12 +70,12 @@ class ProductionComposeTests(unittest.TestCase):
         self.assertLessEqual(int(example["Limits__Connections__MaxConcurrentQueries"]),
                              int(example["Limits__Connections__MaxConnectionPoolSize"]))
 
-    def test_operation_key_ring_certificate_is_mounted(self):
+    def test_managed_provider_and_rotating_workload_identity_are_available(self):
         honua = self.model()["services"]["honua"]
-        path = honua["environment"]["Operations__SecretChannel__KeyRingCertificatePath"]
-        self.assertTrue(any(volume.get("target") == path and volume.get("read_only")
+        self.assertEqual(honua["environment"]["Operations__SecretChannel__KeyRingProvider"], "AwsKms")
+        self.assertTrue(any(volume.get("target") == "/run/honua/identity" and volume.get("read_only")
                             for volume in honua["volumes"]))
-        self.assertEqual(honua["depends_on"]["keyring-init"]["condition"], "service_completed_successfully")
+        self.assertFalse(any(".pfx" in str(volume) for volume in honua["volumes"]))
 
     def test_proxy_hostname_is_trusted_and_public_base_url_is_explicit(self):
         environment = self.model()["services"]["honua"]["environment"]
@@ -101,7 +100,6 @@ class ProductionComposeTests(unittest.TestCase):
     def test_runtime_secret_overrides_are_honored_in_production(self):
         values = {
             "ConnectionStrings__DefaultConnection": "Host=private-db;Password=" + secrets.token_hex(32),
-            "Security__ConnectionEncryption__MasterKey": secrets.token_hex(32),
         }
         environment = self.model(**values)["services"]["honua"]["environment"]
         self.assertEqual(environment["ASPNETCORE_ENVIRONMENT"], "Production")
@@ -112,16 +110,13 @@ class ProductionComposeTests(unittest.TestCase):
     def test_documented_env_file_command_uses_private_runtime_values(self):
         values = self.values | {
             "ConnectionStrings__DefaultConnection": "Host=private-db;Password=" + secrets.token_hex(32),
-            "Security__ConnectionEncryption__MasterKey": secrets.token_hex(32),
-            "HONUA_KEYRING_PASSWORD": secrets.token_hex(16),
+            "Operations__SecretChannel__AwsKmsKeyArn": "arn:aws:kms:us-west-2:123456789012:key/12345678-1234-1234-1234-123456789012",
             "Cors__AllowedOrigins__1": "https://second.example.com",
             "Cache__DefaultTtlSeconds": "321",
             "SecurityHeaders__HstsMaxAge": "654321",
             "Limits__Query__MaxRecordCount": "4321",
-            "HONUA_OBSERVABILITY": "false",
             "Database__MigrationSafety__ContractApplyPolicy": "Auto",
         }
-        values.pop("HONUA_MASTER_KEY")
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "docker/compose").mkdir(parents=True)
@@ -135,16 +130,16 @@ class ProductionComposeTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, "Documented production env-file command must render")
             environment = json.loads(result.stdout)["services"]["honua"]["environment"]
             self.assertEqual(environment["ASPNETCORE_ENVIRONMENT"], "Production")
-            for key in ("ConnectionStrings__DefaultConnection", "Security__ConnectionEncryption__MasterKey",
+            for key in ("ConnectionStrings__DefaultConnection", "Operations__SecretChannel__AwsKmsKeyArn",
                         "HONUA_ADMIN_PASSWORD"):
                 self.assertTrue(hmac.compare_digest(environment[key], values[key]), key)
             for key in ("Cors__AllowedOrigins__1", "Cache__DefaultTtlSeconds", "SecurityHeaders__HstsMaxAge",
-                        "Limits__Query__MaxRecordCount", "HONUA_OBSERVABILITY", "Database__MigrationSafety__ContractApplyPolicy"):
+                        "Limits__Query__MaxRecordCount", "Database__MigrationSafety__ContractApplyPolicy"):
                 self.assertEqual(environment[key], values[key])
 
     def test_missing_required_inputs_fail_before_container_creation(self):
-        for key in ("HONUA_IMAGE", "HONUA_HOST", "HONUA_PROXY_IP", "POSTGRES_PASSWORD", "HONUA_ADMIN_PASSWORD", "HONUA_MASTER_KEY",
-                    "HONUA_KEYRING_PASSWORD"):
+        for key in ("HONUA_IMAGE", "HONUA_HOST", "HONUA_PROXY_IP", "POSTGRES_PASSWORD", "HONUA_ADMIN_PASSWORD",
+                    "Operations__SecretChannel__KeyRingProvider"):
             self.assertNotEqual(self.render(**{key: ""}).returncode, 0, key)
 
     def test_datastores_are_unpublished_and_api_is_loopback_only(self):

@@ -1,4 +1,6 @@
-# Cross-Client Certification Evidence Specification
+# Cross-Client Compatibility Evidence Specification
+
+> These pages record tested compatibility with third-party clients. Honua makes no certification claim for any client; "certification" in identifiers and file names names the test program, not a claim.
 
 Maintained-client protocol-version and advertised-profile witnesses are tracked
 in [Maintained-client OGC version coverage](MAINTAINED_CLIENT_OGC_VERSION_COVERAGE.md).
@@ -340,7 +342,7 @@ The reporter seeds the full 24-ID common-core matrix into every envelope it emit
 - All remaining common-core IDs (DISC, SCHM, QFLT, PAGE, GEOM, ERRH-02, RNDR-02) are recorded as `not-applicable` because they do not list MVT in their protocol column.
 - `JS-EXT-01` (PBF/MVT decode fidelity) and `JS-EXT-02` (tile load pipeline) are recorded in the `extensions` array from `tile-rendering.spec.ts`.
 
-Envelopes are written to `tests/js-browser/test-results/<run-id>-js-mvt.cert.json`. Runbook and prerequisite details live in [`docs/internal/contributor/testing-maplibre-browser.md`](../internal/contributor/testing-maplibre-browser.md).
+Envelopes are written to `tests/js-browser/test-results/<run-id>-js-mvt.cert.json`. Runbook and prerequisite details live in `tests/js-browser/README.md`.
 
 ### MapLibre MVT Manual Workflow
 
@@ -500,3 +502,11 @@ generic HTTP probe as an application client.
 | 1.0.27 | 2026-09-07 | Document the release-tier receipt contract for the bounded 2026.1 external-client roster: the candidate/producer/auth bindings, the governed client identity and per-result request provenance the `client-interop-cert-v1` consumer requires, the underscored `not_applicable` status vocabulary, and the omit-rather-than-invent rule. The nightly envelope is unchanged (#3434). |
 | 1.0.28 | 2026-10-16 | The public `geoservices-rest-stub` render skip note is `evidence id desktop-arcgis`. It no longer restates a desktop runner. Status values are unchanged (#5408). |
 | 1.0.29 | 2026-11-23 | GDAL converter emits `featureserver` and `mapserver` envelopes for `client_lane: "cli"` with per-protocol CERT-* applicability; the `gdal` lane reads the `browser_compat` seed for the GeoServices cases (honua-server#9469, #9470) |
+
+## Related protocol and contract references
+
+- [Client Certification Roster](CLIENT_CERTIFICATION_ROSTER.md)
+- [ImageServer Identify Reference](IMAGESERVER_IDENTIFY_REFERENCE.md)
+- [Portal Facade Seed Contract](PORTAL_FACADE_SEED_CONTRACT.md)
+- [Temporal Animation API](temporal-animation-api.md)
+- [VectorTileServer Reference](vector-tile-server.md)

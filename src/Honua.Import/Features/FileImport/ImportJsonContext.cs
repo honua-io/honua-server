@@ -24,6 +24,10 @@ namespace Honua.Import.FileImport;
     PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
     DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
 [JsonSerializable(typeof(FileFormatsResponse))]
+[JsonSerializable(typeof(ImportReport))]
+[JsonSerializable(typeof(ImportReportList))]
+[JsonSerializable(typeof(ImportReportRowPage))]
+[JsonSerializable(typeof(ImportAttentionList))]
 [JsonSerializable(typeof(MigrationInventoryScanRequest))]
 [JsonSerializable(typeof(MigrationScanArtifactSet))]
 [JsonSerializable(typeof(OgcApiFeaturesImportApiRequest))]

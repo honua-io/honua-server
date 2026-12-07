@@ -23,17 +23,46 @@ public sealed class ExactTypesExportTests
     [UnitTest]
     public void GeoPackage_DecimalTextInDoubleColumn_StoresInvariantDouble()
     {
-        Invoke(typeof(GeoPackageExportWriter), "NormalizeSqliteValue", "-12.50", ExportFieldType.Double)
+        NormalizeSqliteValue("-12.50", ExportFieldType.Double)
             .Should().Be(-12.5d);
-        Invoke(typeof(GeoPackageExportWriter), "NormalizeSqliteValue", 3.25d, ExportFieldType.Double)
+        NormalizeSqliteValue(3.25d, ExportFieldType.Double)
             .Should().Be(3.25d);
     }
 
     [UnitTest]
     public void Shapefile_DecimalTextInDoubleColumn_StoresInvariantDouble()
     {
-        Invoke(typeof(ShapefileExportWriter), "NormalizeDbfValue", "1234.5", ExportFieldType.Double)
-            .Should().Be(1234.5d);
+        var amount = new ExportField("amount", ExportFieldType.Double, true);
+        var row = new ShapefileDbfRowWriter([amount], new Dictionary<string, string> { ["amount"] = "amount" });
+
+        row.ToDbfValue(amount, "1234.5").Should().Be(1234.5d);
+    }
+
+    [UnitTheory]
+    [InlineData('\u0000')]
+    [InlineData('\uD800')]
+    public void Shapefile_TextWithNulOrUnpairedSurrogate_StoresTheReplacementCharacter(char unencodable)
+    {
+        var name = new ExportField("name", ExportFieldType.String, true);
+        var row = new ShapefileDbfRowWriter([name], new Dictionary<string, string> { ["name"] = "name" });
+
+        row.ToDbfValue(name, $"a{unencodable}b").Should().Be("a\uFFFDb");
+    }
+
+    [UnitTheory]
+    [InlineData('\u0000')]
+    [InlineData('\uD800')]
+    public void GeoPackage_TextWithNulOrUnpairedSurrogate_StoresTheReplacementCharacter(char unencodable)
+    {
+        NormalizeSqliteValue($"a{unencodable}b", ExportFieldType.String)
+            .Should().Be("a\uFFFDb");
+    }
+
+    private static object? NormalizeSqliteValue(object value, ExportFieldType type)
+    {
+        var method = typeof(GeoPackageExportWriter).GetMethod("NormalizeSqliteValue", BindingFlags.NonPublic | BindingFlags.Static)!;
+        var outOfRange = Activator.CreateInstance(method.GetParameters()[2].ParameterType, nonPublic: true);
+        return method.Invoke(null, [value, new ExportField("value", type, true), outOfRange]);
     }
 
     private static object? Invoke(Type type, string method, params object?[] arguments)

@@ -23,8 +23,6 @@ services:
       Licensing__DevGrantEdition: Pro
       Licensing__Mode: Disabled
       SSL_CERT_FILE: /test-ca.pem
-      Security__ConnectionEncryption__MasterKey: gp-proof-local-master-key-0123456789
-      Security__ConnectionEncryption__Salt: aG9udWEtZ3AtcmVsaWFiaWxpdHktc2FsdA==
       Kestrel__Endpoints__Http__Url: http://+:8080
       Kestrel__Endpoints__Http__Protocols: Http1
     volumes:

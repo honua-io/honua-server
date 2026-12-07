@@ -13,9 +13,9 @@
       },
       "Geospatial.Grpc": {
         "type": "Direct",
-        "requested": "[1.6.0, )",
-        "resolved": "1.6.0",
-        "contentHash": "4QweEKJ8G5nKYvlItSnC8TYHs1ziPvSFFAAOdxFFJDoK4+QXBhmjXMQhstDTzbfIs9GaFDJSBWZ5n5Wtey/T+w==",
+        "requested": "[1.7.0, )",
+        "resolved": "1.7.0",
+        "contentHash": "t8OLcPjyOi94+548b2yDTgPwmK2DK5MP5DQorll5bzxv8ZMpPp9LBuUsi2s3H1pUw8i41bYyZWIuWuPA68wPQQ==",
         "dependencies": {
           "Google.Protobuf": "3.36.2",
           "Grpc.Core.Api": "2.85.0"
@@ -209,8 +209,8 @@
       },
       "AWSSDK.Core": {
         "type": "Transitive",
-        "resolved": "4.0.102.17",
-        "contentHash": "GgPhSG8GB0ZkQptRifKaHxEDq7quS4frFW4G9y5fMWv1IwNhWIgLeKeekz6s0+KS9Hpm/niwU60Dwuya9PeeTg=="
+        "resolved": "4.0.103",
+        "contentHash": "DCOotOZU/uuGTJHyhdzDaISArck4hYC6Y9OzZM8/PI+G4AhtNaD1hszFG1Giwdpod0Sn7gxxlx6xUfcPKNeQ8Q=="
       },
       "AWSSDK.Extensions.CborProtocol": {
         "type": "Transitive",
@@ -783,6 +783,7 @@
         "type": "Project",
         "dependencies": {
           "AWSSDK.BedrockRuntime": "[4.0.21.1, )",
+          "AWSSDK.KeyManagementService": "[4.0.101.5, )",
           "Asp.Versioning.Http": "[8.1.1, )",
           "BouncyCastle.Cryptography": "[2.7.0, )",
           "Honua.Core": "[2026.1.1, )",
@@ -805,6 +806,7 @@
           "AWSSDK.CloudWatch": "[4.0.11.2, )",
           "AWSSDK.ECS": "[4.0.9, )",
           "AWSSDK.ElasticLoadBalancingV2": "[4.0.5, )",
+          "AWSSDK.KeyManagementService": "[4.0.101.5, )",
           "AWSSDK.Lambda": "[4.0.14.1, )",
           "AWSSDK.RDS": "[4.0.9, )",
           "AWSSDK.S3": "[4.0.21.2, )",
@@ -875,7 +877,7 @@
       "honua.geoprocessing": {
         "type": "Project",
         "dependencies": {
-          "Geospatial.Grpc": "[1.6.0, )",
+          "Geospatial.Grpc": "[1.7.0, )",
           "Honua.Core": "[2026.1.1, )",
           "Honua.Core.Abstractions": "[2026.1.1, )",
           "Honua.Geometry": "[2026.1.1, )",
@@ -1072,7 +1074,7 @@
       "honua.scene": {
         "type": "Project",
         "dependencies": {
-          "Geospatial.Grpc": "[1.6.0, )",
+          "Geospatial.Grpc": "[1.7.0, )",
           "Google.Protobuf": "[3.36.2, )",
           "Grpc.AspNetCore": "[2.80.0, )",
           "Grpc.Core.Api": "[2.85.0, )",
@@ -1157,6 +1159,15 @@
         "contentHash": "wWybK9rdxJhX19LFtuivwCT4zJYOaTffs/M5v/5T3op+4TJZMDGuUbqOaKEuShIa0t8LJLrUEPEDJDE68J57zA==",
         "dependencies": {
           "AWSSDK.Core": "[4.0.3.1, 5.0.0)"
+        }
+      },
+      "AWSSDK.KeyManagementService": {
+        "type": "CentralTransitive",
+        "requested": "[4.0.101.5, )",
+        "resolved": "4.0.101.5",
+        "contentHash": "hHReVwW/3MN3pw4ELXooWAyaKZ0abOnra2iscgMiy3LTZ2gfqke6LF9+zRJfHSgEjYw4k7lg1u3s8d7ULIr4zQ==",
+        "dependencies": {
+          "AWSSDK.Core": "[4.0.103, 5.0.0)"
         }
       },
       "AWSSDK.Lambda": {

@@ -52,7 +52,7 @@ option when appropriate to the failure and schema compatibility.
 The loop starts with a server-computed posture instead of a dashboard-specific
 guess:
 
-> Open Honua Console's **Operate → Health** view. It reads `/api/v1/operate/status`; Console/Operate routes are not exposed by the OpenAPI explorer.
+> Call `GET /api/v1/operate/status`; Console/Operate routes are not exposed by the OpenAPI explorer. Honua Console's **Operate → Health** view shows the operational snapshot from `GET /api/v1/admin/observability/ops-health`.
 
 `GET /api/v1/operate/status` returns one `healthy`, `degraded`, or `unhealthy`
 verdict plus rollups for deploys, jobs, alerts, migrations, findings, telemetry
@@ -145,7 +145,7 @@ Current rung by concern:
 | Platform release runtime divergence | L2 | The finding proposes a Deploy operation to the declared artifact. Compose uses live readback, including targets pinned to that declared artifact; other backends use the recorded revision for unpinned targets. |
 | Managed Compose service down or unready | L2 | `managed-compose-service-unhealthy` proposes a bounded `compose.restart_service` for the configured service after separate-principal approval and verifies readiness. |
 | Platform release config skew | L1 | Explicit config pins cannot be cleared by runtime action; change configuration and redeploy. |
-| Key-ring certificate expiry | L1 | `key-ring-certificate-expiry` warns at 60 days and becomes critical at 30 days. Renewal requires an administrator. |
+| Key-ring access | L1 | `key-ring-unavailable` reports a failed wrap and unwrap probe against the configured key service. |
 | Sign-in provider discovery | L1 | `idp-unreachable` reports an enabled provider whose public HTTPS discovery document cannot be read or has a mismatched issuer. |
 | Available Honua release | L1 | `honua-release-available` links to public release notes. Upgrades require human approval. |
 | Pending contract migrations | L1 | Contracting is operator-sequenced. It must not be auto-applied. |
@@ -153,7 +153,7 @@ Current rung by concern:
 | Local backend on incompatible substrate | L1 | The finding explains the topology problem; remediation is a deployment decision. |
 | Generic serving latency or error-rate SLO breach | L1 | No single safe generic action exists outside a specific deploy operation. |
 
-### Scheduled certificate, sign-in and release checks
+### Scheduled key-ring, sign-in and release checks
 
 Read `honua_ops_findings` or the MCP resource `honua://ops/findings` to see
 these findings. Long-running hosts sample once a minute, with sign-in discovery
@@ -166,13 +166,10 @@ refreshes persisted provider configuration even when it serves no admin requests
 Provider configuration changes therefore appear in these sampled health findings
 within the five-minute interval; request authentication refreshes independently.
 
-The certificate check reads the expiry of the certificate actually loaded to
-protect the encryption key ring. A host without a configured certificate emits
-no certificate-expiry finding. Findings change identity at the 60-, 30- and
-7-day windows and at expiry so notification consumers can distinguish escalation.
-Rotate the certificate through the deployment's secret-management procedure and
-retain the previous key to decrypt existing secrets; restart with the renewed
-certificate. The check never rotates keys itself.
+Once a minute, each running host with a configured key ring tests whether its wrapping key
+can protect and recover a fresh challenge. If `key-ring-unavailable` appears, check the
+key service, the retained key and the host identity's permissions. After access returns,
+the next successful probe clears the finding.
 
 Sign-in checks send no credentials and accept only public HTTPS destinations,
 without redirects, cookies or proxies. Private-address discovery endpoints are

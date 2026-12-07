@@ -114,6 +114,28 @@ public sealed class EnrichmentAccessTests : IAsyncLifetime
         (await response.Content.ReadAsStringAsync()).Should().NotContain("FeatureCollection");
     }
 
+    [IntegrationTest]
+    [Operation(Operations.Enrich)]
+    [Endpoint("POST /api/enrich")]
+    public async Task Enrich_PublicLayerAnonymous_ReturnsUnauthorized()
+    {
+        var open = new AccessPolicy { AllowAnonymous = true };
+        _fixture.UpdateV2ResourceMetadata(WebAppFixture.TestLayerId, accessPolicy: open);
+        using var anonymous = _fixture.CreateClient();
+        var payload = JsonSerializer.Serialize(new
+        {
+            datasetKey = ConfiguredDatasetKey,
+            sourceLayerId = WebAppFixture.TestLayerId,
+            predicate = "intersects",
+        });
+
+        using var content = new StringContent(payload, Encoding.UTF8, "application/json");
+        using var response = await anonymous.PostAsync("/api/enrich", content);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        (await response.Content.ReadAsStringAsync()).Should().NotContain("FeatureCollection");
+    }
+
     private async Task<string> RegisterManagedDatasetAsync()
     {
         var id = $"access-managed-{Guid.NewGuid():N}";

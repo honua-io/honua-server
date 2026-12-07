@@ -3,6 +3,7 @@
 
 using System.Collections.Immutable;
 using System.Globalization;
+using System.Text.Json;
 using Grpc.Core;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
@@ -23,6 +24,10 @@ internal static class GrpcTypedValues
         => PreserveRangeFailure(() => ExactAttributeValues.ParseTimestampOffset(value));
     public static decimal ParseDecimal(string value)
         => PreserveRangeFailure(() => ExactAttributeValues.ParseDecimal(value));
+
+    public static string EpochRangeMessage(string subject)
+        => string.Create(CultureInfo.InvariantCulture,
+            $"{subject} must be epoch milliseconds between {ExactAttributeValues.MinEpochMilliseconds} and {ExactAttributeValues.MaxUtcEpochMilliseconds}.");
 
     private static T PreserveRangeFailure<T>(Func<T> parse)
     {
@@ -63,6 +68,10 @@ internal static class GrpcTypedValues
         return new(MetadataV2FieldType.TimestampOffset, value);
     }
 
+    // Field types whose values travel in their own wire case rather than as plain scalars.
+    public static bool IsExactWireType(MetadataV2FieldType type)
+        => type is MetadataV2FieldType.Decimal or MetadataV2FieldType.TimestampOffset or MetadataV2FieldType.Json;
+
     public static IReadOnlyDictionary<string, MetadataV2FieldType>? BuildExactFieldTypeMap(
         IReadOnlyList<MetadataV2Field>? fields)
     {
@@ -75,7 +84,7 @@ internal static class GrpcTypedValues
         for (var i = 0; i < fields.Count; i++)
         {
             var field = fields[i];
-            if (field.Type is MetadataV2FieldType.Decimal or MetadataV2FieldType.TimestampOffset)
+            if (IsExactWireType(field.Type))
             {
                 map ??= new Dictionary<string, MetadataV2FieldType>(StringComparer.OrdinalIgnoreCase);
                 map.TryAdd(field.Name, field.Type);
@@ -123,20 +132,33 @@ internal static class GrpcTypedValues
                     throw CannotPreserve(name);
                 }
                 attributes ??= feature.Attributes.ToBuilder();
-                attributes[name] = exact.Text;
+                attributes[name] = exact.Type == MetadataV2FieldType.Json ? ParseJson(exact.Text) : exact.Text;
             }
             else if (value is decimal or DateTimeOffset)
             {
                 throw CannotPreserve(name);
             }
-            else if (value is not null && exactType.HasValue)
+            else if (value is not null && exactType is { } type && type != MetadataV2FieldType.Json)
             {
                 // Plain strings, numbers and legacy datetime values cannot substitute for an exact wire case.
+                // A JSON field still accepts a legacy string_value as a JSON string.
                 throw CannotPreserve(name);
             }
         }
 
         return attributes is null ? feature : feature with { Attributes = attributes.ToImmutable() };
+    }
+
+    private static object ParseJson(string text)
+    {
+        try
+        {
+            return JsonElement.Parse(text);
+        }
+        catch (JsonException)
+        {
+            return new InvalidJsonText();
+        }
     }
 
     private static RpcException CannotPreserve(string name)
@@ -147,3 +169,6 @@ internal static class GrpcTypedValues
 internal sealed class UnstorableValueException(string message) : Exception(message);
 
 internal readonly record struct GrpcExactValue(MetadataV2FieldType Type, string Text);
+
+// json_value text that is not exactly one JSON value, carried to row validation so only its row fails.
+internal sealed record InvalidJsonText;

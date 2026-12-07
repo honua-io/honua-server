@@ -4,9 +4,6 @@ namespace Honua.Core.Configuration;
 
 public class ImportSizeLimits
 {
-    [Range(1_048_576, 52_428_800)]
-    public long MaxPreviewSize { get; set; } = FileSizeConstants.TenMB;
-
     [Range(10_485_760, 524_288_000)]
     public long MaxSyncImportSize { get; set; } = FileSizeConstants.FiftyMB;
 
@@ -15,15 +12,6 @@ public class ImportSizeLimits
 
     [Range(52_428_800, 5_368_709_120L)]
     public long MaxTilePackageSize { get; set; } = 2L * FileSizeConstants.OneGB;
-
-    [Range(10, 1000)]
-    public int MaxPreviewFeatures { get; set; } = 100;
-
-    [Range(10, 1_000_000)]
-    public int MaxPreviewCountScan { get; set; } = 100_000;
-
-    [Range(100, 10_000)]
-    public int BatchSize { get; set; } = 1_000;
 }
 
 public class AnalyticsLimits

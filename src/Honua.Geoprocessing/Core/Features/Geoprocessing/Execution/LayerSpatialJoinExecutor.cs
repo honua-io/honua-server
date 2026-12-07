@@ -11,6 +11,7 @@ using Honua.Core.Features.SpatialAnalytics.Domain;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using NetTopologySuite.Features;
+using NetTopologySuite.Geometries;
 
 namespace Honua.Geoprocessing.Execution;
 
@@ -49,14 +50,18 @@ internal sealed class LayerSpatialJoinExecutor : LayerSourcedFeatureExecutor
         var stats = StatisticsSupport.ParseOutStatistics(inputs.GetOrDefault("outStatistics", string.Empty));
         StatisticsSupport.EnsureNoOutputCollisions(stats, [.. carryFields, JoinCountAttribute]);
 
-        // Request the join layer in the target layer's SRID so cross-SRID joins evaluate in a common CRS.
+        // Both layers are matched in one CRS: the target's own, or WGS 84 longitude/latitude for
+        // dwithin, whose distance is metres measured on the ellipsoid for every layer CRS.
         var targetSrid = await ResolveTargetSridAsync(context, cancellationToken).ConfigureAwait(false);
+        var matchSrid = predicate == SpatialJoinPredicate.DWithin && targetSrid is not null
+            ? GeometryReprojector.GeodeticSrid
+            : targetSrid;
         var joinLayerId = RequireLayerId(inputs, "joinLayerId");
         var joinRequest = new DagSourceRequest
         {
             LayerId = joinLayerId,
             Where = ReadNonBlank(inputs, "joinWhere"),
-            OutputSrid = targetSrid,
+            OutputSrid = matchSrid,
         };
         var joinFeatures = await ReadJoinLayerAsync(context.LayerSource, joinRequest, cancellationToken)
             .ConfigureAwait(false);
@@ -74,18 +79,52 @@ internal sealed class LayerSpatialJoinExecutor : LayerSourcedFeatureExecutor
         // was the one two-layer op still passing budget: null.
         var budget = new SpatialJoinSupport.MatchBudget(SpatialJoinSupport.DefaultMaxCarriedMatchValues);
 
+        var matchTargets = matchSrid == targetSrid
+            ? context.Features
+            : await ReprojectTargetsToGeodeticAsync(context, targetSrid!.Value, cancellationToken).ConfigureAwait(false);
         var output = new List<IFeature>(context.Features.Count);
-        foreach (var target in context.Features)
+        for (var i = 0; i < matchTargets.Count; i++)
         {
             cancellationToken.ThrowIfCancellationRequested();
             // The token also goes INTO the join: a single target against a broadly
             // overlapping dataset can spend a long time in the candidate loop, so checking
             // only between targets left a dismissed job running.
-            output.Add(SpatialJoinSupport.Join(
-                target, index, predicate, distance, carryFields, stats, budget, targetSrid, cancellationToken));
+            var joined = SpatialJoinSupport.Join(
+                matchTargets[i], index, predicate, distance, carryFields, stats, budget, matchSrid, cancellationToken);
+            joined.Geometry = context.Features[i].Geometry;
+            output.Add(joined);
         }
 
         return output;
+    }
+
+    private static async Task<IReadOnlyList<IFeature>> ReprojectTargetsToGeodeticAsync(
+        LayerOpContext context,
+        int targetSrid,
+        CancellationToken cancellationToken)
+    {
+        var located = context.Features
+            .Select(static feature => feature.Geometry)
+            .OfType<Geometry>()
+            .Where(static geometry => !geometry.IsEmpty);
+        var collection = GeometryFactory.Default.CreateGeometryCollection([.. located]);
+        collection.SRID = targetSrid;
+        var reprojected = await GeometryReprojector.From(context.Services)
+            .ReprojectAsync(collection, GeometryReprojector.GeodeticSrid, cancellationToken)
+            .ConfigureAwait(false)
+            ?? throw new TransformInputException(
+                $"layer CRS EPSG:{targetSrid} cannot be transformed to longitude/latitude to measure 'distance' in meters");
+
+        var geodetic = new List<IFeature>(context.Features.Count);
+        var next = 0;
+        foreach (var feature in context.Features)
+        {
+            geodetic.Add(feature.Geometry is { IsEmpty: false }
+                ? new Feature(reprojected.GetGeometryN(next++), feature.Attributes)
+                : feature);
+        }
+
+        return geodetic;
     }
 
     // joinWhere narrows the join layer before the per-layer vertex budget and the topology

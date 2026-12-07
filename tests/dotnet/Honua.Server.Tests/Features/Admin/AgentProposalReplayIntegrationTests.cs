@@ -64,7 +64,7 @@ public sealed class AgentProposalReplayIntegrationTests : IAsyncLifetime
     private const string Tenant = "public";
     private const string ServiceName = "test";
 
-    private readonly WebAppFixture _fixture = new WebAppFixture().WithProductionJobSubstrate();
+    private readonly WebAppFixture _fixture = new WebAppFixture().WithProductionJobSubstrate().UsePrivateDatabase();
     private readonly AdminAuthEndpointsTests.StubHttpClientFactory _identity = AdminAuthEndpointsTests.CreateStubFactory();
     private HumanApprovalHttpClient _approver = null!;
     private IOperationProposalStore _proposals = null!;
@@ -413,18 +413,20 @@ public sealed class AgentProposalReplayIntegrationTests : IAsyncLifetime
         {
             SearchPath = $"{_fixture.CurrentSchema},public",
         };
+        var connectionId = Guid.NewGuid();
         var connection = DataConnection.CreateWithEncryptedCredentials(
             name: name,
             host: builder.Host!,
             port: builder.Port,
             databaseName: builder.Database!,
             username: builder.Username!,
-            encryptedConnectionString: await encryption.EncryptConnectionStringAsync(builder.ConnectionString),
+            encryptedConnectionString: await encryption.EncryptConnectionStringAsync(connectionId, builder.ConnectionString),
             encryptionKeyVersion: await encryption.GetCurrentKeyVersionAsync(),
             createdBy: nameof(AgentProposalReplayIntegrationTests),
             description: "Agent proposal replay test connection",
             sslRequired: false,
             sslMode: CoreSslMode.Disable);
+        connection.ConnectionId = connectionId;
         return (await registry.CreateConnectionAsync(connection)).ConnectionId;
     }
 

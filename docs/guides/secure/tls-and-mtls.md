@@ -1,12 +1,12 @@
 ---
 type: guide
 title: "Terminate TLS and require client certificates"
-description: "Encrypt every hop — browser to edge, edge to Honua, Honua to PostgreSQL — and optionally require mTLS client certificates on admin and native surfaces."
+description: "Configure browser-to-edge and PostgreSQL TLS, verify each deployment hop independently, and optionally require client certificates on admin and native surfaces."
 resource: "honua://capability/identity.mtls-client-certificate"
 ---
 # Terminate TLS and require client certificates
 
-Encrypt every hop — browser to edge, edge to Honua, Honua to PostgreSQL — and optionally require mTLS client certificates on admin and native surfaces.
+Configure browser-to-edge and PostgreSQL TLS, verify each deployment hop independently, and optionally require client certificates on admin and native surfaces.
 
 > **Experimental.** Native mTLS / client-certificate authentication (`security.mtls`) is off
 > by default. `Authentication__ClientCertificates__Mode` alone has no effect — also set
@@ -32,7 +32,24 @@ SecurityHeaders__HstsMaxAge=31536000
 
 `KnownProxies` must list only trusted hops; when the proxy's address changes (a cloud load balancer), list its subnet in `ForwardedHeaders__KnownNetworks__0` (CIDR) instead. If TLS ends at an edge in front of an HTTP load balancer that rewrites `X-Forwarded-Proto`, set `ForwardedHeaders__ProtoHeaderName` to the header the edge sends (for CloudFront, `CloudFront-Forwarded-Proto`; see [AWS ECS/Fargate](../deploy/cloud-deployments.md#aws-ecsfargate)). `PUBLIC_BASE_URL` drives absolute links and `Location` headers (the request `Host` header is never reflected). Direct Kestrel HTTPS is supported, but the proxy-first pattern keeps certificate rotation out of the app.
 
-### 2. Encrypt the database connection
+### 2. Verify each transport hop
+
+TLS termination creates a new connection on each side of the proxy. Record the
+negotiated TLS version and key exchange group for each hop and use a separate
+capture or platform log for a proxy-initiated connection. A successful
+TLS 1.3 handshake that selects `X25519MLKEM768` demonstrates hybrid key
+exchange for that connection. The certificate authentication algorithm and the
+TLS 1.3 cipher suite do not identify the key exchange group.
+
+The production AWS ALB listener supports hybrid key exchange through the IaC
+policy. Helm delegates client TLS to the installed ingress controller, and its
+default backend to Honua uses HTTP. Direct container and Compose installations
+use their configured proxy or Kestrel listener. Check PostgreSQL and the
+managed key service separately from the client-facing connection. The
+[deployment TLS qualification guide](https://github.com/honua-io/honua-iac/blob/trunk/docs/tls-qualification.md)
+lists the checks and platform boundaries.
+
+### 3. Encrypt the database connection
 
 Honua connects to PostgreSQL via Npgsql. In production use full verification:
 
@@ -48,7 +65,7 @@ ConnectionStrings__DefaultConnection="Host=db.example.com;Port=5432;Database=hon
 
 For AWS RDS/Aurora download the bundle from `https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem`; for Azure Flexible Server use DigiCert Global Root G2 (`https://cacerts.digicert.com/DigiCertGlobalRootG2.crt.pem`). Mount the file into the container and reference it via `Root Certificate`.
 
-### 3. Choose an mTLS enforcement mode
+### 4. Choose an mTLS enforcement mode
 
 Client-certificate authentication is server-side validation of the *caller's* certificate, aimed at native operator clients and the admin surface:
 
@@ -64,7 +81,7 @@ Authentication__ClientCertificates__Mode=RequiredForAdmin
 | `RequiredForNative` | Certificate required for the native gRPC services |
 | `RequiredForEnvironment` | Admin paths and the protected gRPC services on every transport, including gRPC-Web |
 
-### 4. Define a trust profile and principal mapping
+### 5. Define a trust profile and principal mapping
 
 A trust profile says which issuers to trust; principal mappings turn a certificate SAN into a Honua principal with roles:
 
@@ -84,7 +101,7 @@ Authentication__ClientCertificates__TrustProfiles__0__PrincipalMappings__0__Role
 
 `AcceptedIssuerSubjects` alone is forgeable, so the server requires `RequireChainTrust=true` with it; for a private CA not in the OS trust store, add `CustomTrustAnchorCertificates`. Prefer SAN URI/email mappings over subject fallback. The mapped principal must still satisfy admin RBAC.
 
-### 5. Forward certificates from a trusted proxy (optional)
+### 6. Forward certificates from a trusted proxy (optional)
 
 If TLS (including the client handshake) terminates at the proxy, enable forwarded certificates only when the proxy strips inbound spoofed headers:
 
@@ -96,7 +113,7 @@ Authentication__ClientCertificates__ForwardedCertificate__TrustedProxyNetworks__
 
 Headers arriving from outside `TrustedProxyNetworks` are rejected with `client_certificate_forwarding_untrusted`.
 
-### 6. Manage trust at runtime
+### 7. Manage trust at runtime
 
 Profiles, mappings, and revocations are also manageable without restarts under `/api/v1/admin/security/client-certificates/*` (list/create/update/delete profiles, `.../mappings`, `.../revocations` by SHA-256 fingerprint or issuer+serial). Mirror admin mutations back into your configuration source so they survive restarts and multi-node rollout.
 
@@ -127,6 +144,7 @@ More general failures: [Troubleshooting](../deploy/troubleshooting.md).
 
 ## Next steps
 
+- [Post-quantum cryptography and CNSA 2.0 readiness](post-quantum-cryptography.md)
 - [Production security checklist](production-checklist.md)
 - [Authenticate clients](authentication.md)
 

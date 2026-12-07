@@ -78,7 +78,7 @@ public partial class StreamingImportTests : IAsyncLifetime
         };
         content.Add(fileContent);
         content.Add(new StringContent("streaming_test_table"), "TableName");
-        content.Add(new StringContent("true"), "OverwriteExisting");
+        content.AddLoadMode("Replace");
 
         // Act
         using var response = await _client.PostAsync("/api/v1/admin/import/upload", content);
@@ -140,7 +140,7 @@ public partial class StreamingImportTests : IAsyncLifetime
         };
         content.Add(fileContent);
         content.Add(new StringContent("mixed_geometry_table"), "TableName");
-        content.Add(new StringContent("true"), "OverwriteExisting");
+        content.AddLoadMode("Replace");
 
         // Act
         using var response = await _client.PostAsync("/api/v1/admin/import/upload", content);
@@ -172,15 +172,18 @@ public partial class StreamingImportTests : IAsyncLifetime
 
     [IntegrationTest]
     [Endpoint("GET /api/v1/admin/import/jobs")]
-    public async Task GetActiveJobs_WithNoJobs_ReturnsEmptyList()
+    public async Task GetActiveJobs_OnTheSharedHost_ReturnsAJobListWithIdentities()
     {
-        // Act
         using var response = await _client.GetAsync("/api/v1/admin/import/jobs");
 
-        // Assert
         response.BeSuccessful();
         var content = await response.Content.ReadAsStringAsync();
-        content.Should().Contain("\"jobs\":[]");
+        using var document = JsonDocument.Parse(content);
+        var jobs = document.RootElement.GetProperty("jobs");
+        jobs.ValueKind.Should().Be(JsonValueKind.Array, content);
+        // Other classes on the shared host may have imports in flight, so the list need not be empty.
+        jobs.EnumerateArray().Where(job => string.IsNullOrEmpty(job.GetProperty("jobId").GetString()))
+            .Should().BeEmpty(content);
     }
 
     [IntegrationTest]
@@ -215,7 +218,7 @@ public partial class StreamingImportTests : IAsyncLifetime
         content.Add(fileContent);
         content.Add(new StringContent("wkt_import_table"), "TableName");
         content.Add(new StringContent("4326"), "SourceSrid");
-        content.Add(new StringContent("true"), "OverwriteExisting");
+        content.AddLoadMode("Replace");
 
         // Act
         using var response = await _client.PostAsync("/api/v1/admin/import/upload", content);
@@ -248,7 +251,7 @@ public partial class StreamingImportTests : IAsyncLifetime
         };
         content.Add(fileContent);
         content.Add(new StringContent("esrijson_import_table"), "TableName");
-        content.Add(new StringContent("true"), "OverwriteExisting");
+        content.AddLoadMode("Replace");
 
         using var response = await _client.PostAsync("/api/v1/admin/import/upload", content);
 
@@ -279,7 +282,7 @@ public partial class StreamingImportTests : IAsyncLifetime
         content.Add(fileContent);
         content.Add(new StringContent("wkb_import_table"), "TableName");
         content.Add(new StringContent("4326"), "SourceSrid");
-        content.Add(new StringContent("true"), "OverwriteExisting");
+        content.AddLoadMode("Replace");
 
         using var response = await _client.PostAsync("/api/v1/admin/import/upload", content);
 
@@ -312,7 +315,7 @@ public partial class StreamingImportTests : IAsyncLifetime
         };
         content.Add(fileContent);
         content.Add(new StringContent("gpx_import_table"), "TableName");
-        content.Add(new StringContent("true"), "OverwriteExisting");
+        content.AddLoadMode("Replace");
 
         using var response = await _client.PostAsync("/api/v1/admin/import/upload", content);
 
@@ -353,7 +356,7 @@ public partial class StreamingImportTests : IAsyncLifetime
         content.Add(new StringContent("csv_import_table"), "TableName");
         using var sourceSrid = new StringContent("4326");
         content.Add(sourceSrid, "SourceSrid");
-        content.Add(new StringContent("true"), "OverwriteExisting");
+        content.AddLoadMode("Replace");
 
         using var response = await _client.PostAsync("/api/v1/admin/import/upload", content);
 
@@ -493,7 +496,7 @@ public partial class StreamingImportTests : IAsyncLifetime
         };
         content.Add(fileContent);
         content.Add(new StringContent("kml_import_table"), "TableName");
-        content.Add(new StringContent("true"), "OverwriteExisting");
+        content.AddLoadMode("Replace");
 
         // Act
         using var response = await _client.PostAsync("/api/v1/admin/import/upload", content);
@@ -552,7 +555,7 @@ public partial class StreamingImportTests : IAsyncLifetime
         };
         content.Add(fileContent);
         content.Add(new StringContent("kmz_import_table"), "TableName");
-        content.Add(new StringContent("true"), "OverwriteExisting");
+        content.AddLoadMode("Replace");
 
         using var response = await _client.PostAsync("/api/v1/admin/import/upload", content);
 
@@ -651,14 +654,10 @@ public partial class StreamingImportTests : IAsyncLifetime
     [Endpoint("POST /api/v1/admin/import/upload")]
     public async Task Import_GpxFile_StreamsTracks()
     {
-        // Arrange - GPX file with waypoints and tracks
         var gpxContent = """
         <?xml version="1.0" encoding="UTF-8"?>
         <gpx version="1.1" creator="test">
-            <wpt lat="37.7749" lon="-122.4194">
-                <name>San Francisco</name>
-                <ele>10</ele>
-            </wpt>
+            <wpt lat="37.7749" lon="-122.4194"><name>Start</name></wpt>
             <trk>
                 <name>Bay Trail</name>
                 <trkseg>
@@ -678,16 +677,18 @@ public partial class StreamingImportTests : IAsyncLifetime
             FileName = "test.gpx"
         };
         content.Add(fileContent);
-        content.Add(new StringContent("gpx_import_table"), "TableName");
-        content.Add(new StringContent("true"), "OverwriteExisting");
+        using var tableName = new StringContent("gpx_track_table");
+        content.Add(tableName, "TableName");
+        content.AddLoadMode("Replace");
 
         // Act
         using var response = await _client.PostAsync("/api/v1/admin/import/upload", content);
 
         // Assert
-        response.BeSuccessful();
         var responseContent = await response.Content.ReadAsStringAsync();
-        responseContent.Should().Contain("gpx_import_table");
+        response.StatusCode.Should().Be(HttpStatusCode.OK, responseContent);
+        responseContent.Should().Contain("gpx_track_table");
+        responseContent.Should().Contain("\"featureCount\":2");
         responseContent.Should().Contain("Gpx");
     }
 
@@ -811,7 +812,7 @@ public partial class StreamingImportTests : IAsyncLifetime
         };
         content.Add(fileContent);
         content.Add(new StringContent("background_table"), "TableName");
-        content.Add(new StringContent("true"), "OverwriteExisting");
+        content.AddLoadMode("Replace");
         content.Add(new StringContent("true"), "ForceBackground");
 
         // Act
@@ -855,21 +856,18 @@ public partial class StreamingImportTests : IAsyncLifetime
         };
         content.Add(fileContent);
         content.Add(new StringContent("invalid_test_table"), "TableName");
-        content.Add(new StringContent("true"), "OverwriteExisting");
+        content.AddLoadMode("Replace");
 
         // Act
         using var response = await _client.PostAsync("/api/v1/admin/import/upload", content);
 
         // Assert
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
-        var responseContent = await response.Content.ReadAsStringAsync();
-        var result = DeserializeImportResult(responseContent);
-        result.Success.Should().BeFalse();
-        result.ErrorCode.Should().Be(ImportValidationErrorCodes.GeometryUnknownType);
-        result.ValidationErrors.Should().ContainSingle(issue =>
-            issue.Code == ImportValidationErrorCodes.GeometryUnknownType &&
-            issue.FeatureIndex == 1 &&
-            issue.Field == "geometry.type");
+        var failure = await ImportFailureBody.ReadAsync(response, HttpStatusCode.UnprocessableEntity);
+        failure.Code.Should().Be(ImportValidationErrorCodes.AllRowsFailed);
+        failure.Errors.Should().ContainSingle(issue =>
+            issue.Code == ImportValidationErrorCodes.SourceFeatureUnreadable &&
+            issue.Path == "/features/0" &&
+            issue.Message.Contains("\"InvalidType\" is not supported", StringComparison.Ordinal));
         (await ImportTableExistsAsync("invalid_test_table")).Should().BeFalse();
     }
 
@@ -898,18 +896,16 @@ public partial class StreamingImportTests : IAsyncLifetime
         };
         content.Add(fileContent);
         content.Add(new StringContent("missing_geometry_table"), "TableName");
-        content.Add(new StringContent("true"), "OverwriteExisting");
+        content.AddLoadMode("Replace");
 
         using var response = await _client.PostAsync("/api/v1/admin/import/upload", content);
 
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
-        var result = DeserializeImportResult(await response.Content.ReadAsStringAsync());
-        result.Success.Should().BeFalse();
-        result.ErrorCode.Should().Be(ImportValidationErrorCodes.GeometryMissing);
-        result.ValidationErrors.Should().ContainSingle(issue =>
-            issue.Code == ImportValidationErrorCodes.GeometryMissing &&
-            issue.FeatureIndex == 1 &&
-            issue.Field == "geometry");
+        var failure = await ImportFailureBody.ReadAsync(response, HttpStatusCode.UnprocessableEntity);
+        failure.Code.Should().Be(ImportValidationErrorCodes.AllRowsFailed);
+        failure.Errors.Should().ContainSingle(issue =>
+            issue.Code == ImportValidationErrorCodes.SourceFeatureUnreadable &&
+            issue.Path == "/features/0" &&
+            issue.Message == "GeoJSON feature is missing geometry.");
         (await ImportTableExistsAsync("missing_geometry_table")).Should().BeFalse();
     }
 
@@ -943,17 +939,15 @@ public partial class StreamingImportTests : IAsyncLifetime
         content.Add(fileContent);
         content.Add(new StringContent("bad_target_srid_table"), "TableName");
         content.Add(new StringContent("999999"), "TargetSrid");
-        content.Add(new StringContent("true"), "OverwriteExisting");
+        content.AddLoadMode("Replace");
 
         using var response = await _client.PostAsync("/api/v1/admin/import/upload", content);
 
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
-        var result = DeserializeImportResult(await response.Content.ReadAsStringAsync());
-        result.Success.Should().BeFalse();
-        result.ErrorCode.Should().Be(ImportValidationErrorCodes.TargetSridUnsupported);
-        result.ValidationErrors.Should().ContainSingle(issue =>
+        var failure = await ImportFailureBody.ReadAsync(response, HttpStatusCode.UnprocessableEntity);
+        failure.Code.Should().Be(ImportValidationErrorCodes.TargetSridUnsupported);
+        failure.Errors.Should().ContainSingle(issue =>
             issue.Code == ImportValidationErrorCodes.TargetSridUnsupported &&
-            issue.Field == nameof(ImportRequest.TargetSrid));
+            issue.FieldId == nameof(ImportRequest.TargetSrid));
         (await ImportTableExistsAsync("bad_target_srid_table")).Should().BeFalse();
     }
 
@@ -988,7 +982,7 @@ public partial class StreamingImportTests : IAsyncLifetime
         content.Add(new StringContent("reprojected_geojson_table"), "TableName");
         content.Add(new StringContent("3857"), "SourceSrid");
         content.Add(new StringContent("4326"), "TargetSrid");
-        content.Add(new StringContent("true"), "OverwriteExisting");
+        content.AddLoadMode("Replace");
 
         using var response = await _client.PostAsync("/api/v1/admin/import/upload", content);
 
@@ -1046,7 +1040,7 @@ public partial class StreamingImportTests : IAsyncLifetime
         content.Add(fileContent);
         content.Add(new StringContent("flatgeobuf_import_test"), "TableName");
         content.Add(new StringContent("4326"), "SourceSrid");
-        content.Add(new StringContent("true"), "OverwriteExisting");
+        content.AddLoadMode("Replace");
 
         // Act
         using var response = await _client.PostAsync("/api/v1/admin/import/upload", content);
@@ -1089,19 +1083,17 @@ public partial class StreamingImportTests : IAsyncLifetime
         };
         content.Add(fileContent);
         content.Add(new StringContent("empty_table"), "TableName");
-        content.Add(new StringContent("true"), "OverwriteExisting");
+        content.AddLoadMode("Replace");
 
         // Act
         using var response = await _client.PostAsync("/api/v1/admin/import/upload", content);
 
         // Assert
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
-        var result = DeserializeImportResult(await response.Content.ReadAsStringAsync());
-        result.Success.Should().BeFalse();
-        result.ErrorCode.Should().Be(ImportValidationErrorCodes.EmptyDataset);
-        result.ValidationErrors.Should().ContainSingle(issue =>
+        var failure = await ImportFailureBody.ReadAsync(response, HttpStatusCode.UnprocessableEntity);
+        failure.Code.Should().Be(ImportValidationErrorCodes.EmptyDataset);
+        failure.Errors.Should().ContainSingle(issue =>
             issue.Code == ImportValidationErrorCodes.EmptyDataset &&
-            issue.Field == "features");
+            issue.FieldId == "features");
         (await ImportTableExistsAsync("empty_table")).Should().BeFalse();
     }
 
@@ -1132,7 +1124,7 @@ public partial class StreamingImportTests : IAsyncLifetime
         content.Add(new StringContent(tableName), "TableName");
         using var sourceSrid = new StringContent("4326");
         content.Add(sourceSrid, "SourceSrid");
-        content.Add(new StringContent("true"), "OverwriteExisting");
+        content.AddLoadMode("Replace");
 
         using var response = await _client.PostAsync("/api/v1/admin/import/upload", content);
 
@@ -1154,7 +1146,7 @@ public partial class StreamingImportTests : IAsyncLifetime
             """;
         const string update = """
             {"type":"FeatureCollection","features":[
-              {"type":"Feature","geometry":{"type":"Point","coordinates":[-157.5,21.25]},"properties":{"key":"A","name":"updated","value":12.5}},
+              {"type":"Feature","geometry":{"type":"Point","coordinates":[-157.5,21.25]},"properties":{"key":"A","name":"updated","value":12}},
               {"type":"Feature","geometry":{"type":"Point","coordinates":[5,6]},"properties":{"key":"C","name":"inserted","value":3}}]}
             """;
         try
@@ -1171,7 +1163,7 @@ public partial class StreamingImportTests : IAsyncLifetime
                     content.Add(file, "file", "keyed.geojson");
                     content.Add(new StringContent(logicalName), "TableName");
                     content.Add(new StringContent("honua_data"), "TargetSchema");
-                    content.Add(new StringContent("true"), "OverwriteExisting");
+                    content.AddLoadMode("Replace");
                     using var response = await _client.PostAsync("/api/v1/admin/import/upload", content);
                     response.BeSuccessful();
                     var created = DeserializeImportResult(await response.Content.ReadAsStringAsync());
@@ -1189,7 +1181,6 @@ public partial class StreamingImportTests : IAsyncLifetime
                     SourceSrid = 4326,
                     TargetSrid = 4326,
                     LoadMode = mode,
-                    OverwriteExisting = true,
                     KeyColumns = mode == ImportLoadMode.Upsert ? ["key"] : []
                 });
                 result.Success.Should().BeTrue(result.ErrorMessage);
@@ -1206,7 +1197,7 @@ public partial class StreamingImportTests : IAsyncLifetime
                     rows.Add((reader.GetString(0), reader.GetString(1), reader.IsDBNull(2) ? null : reader.GetString(2), reader.GetDouble(3), reader.GetDouble(4), reader.GetInt32(5)));
                 }
             }
-            rows.Should().Equal(("A", "updated", "12.5", -157.5, 21.25, 4326),
+            rows.Should().Equal(("A", "updated", "12", -157.5, 21.25, 4326),
                 ("B", "retained", null, 3, 4, 4326), ("C", "inserted", "3", 5, 6, 4326));
             command.CommandText = "SELECT column_name, udt_name FROM information_schema.columns WHERE table_schema='honua_data' AND table_name=@table ORDER BY ordinal_position";
             command.Parameters.AddWithValue("table", table);

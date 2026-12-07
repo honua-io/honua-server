@@ -28,7 +28,21 @@ internal sealed class JsonMetadataCacheRequest<T>
 
     internal string ContentType { get; init; } = "application/json; charset=utf-8";
 
+    // Indented documents are cached apart from the compact ones.
+    internal bool Indented { get; init; }
+
     internal required Func<Task<T>> BuildAsync { get; init; }
+
+    internal byte[] Serialize(T payload)
+        => Indented ? IndentedJson.Serialize(payload, TypeInfo) : JsonSerializer.SerializeToUtf8Bytes(payload, TypeInfo);
+
+    internal JsonMetadataCacheRequest<T> IndentedWhenRequested(HttpContext context)
+        => !IndentedJson.IsRequested(context.Request.Query)
+            ? this
+            : new() { CacheKey = CacheKey, TypeInfo = TypeInfo, ContentType = ContentType, BuildAsync = BuildAsync, Indented = true };
+
+    internal IResult Respond(T payload)
+        => Indented ? Results.Bytes(IndentedJson.Serialize(payload, TypeInfo), ContentType) : Results.Json(payload, TypeInfo, contentType: ContentType);
 }
 
 internal sealed class CachedMetadataDocument(byte[] bytes, string contentType, string? contentETag)
@@ -146,11 +160,11 @@ internal sealed class MetadataDocumentByteCache
             HasQueryToken(context.Request) ||
             context.RequestServices.GetService<MetadataDocumentByteCache>() is not { } docCache)
         {
-            var uncached = await request.BuildAsync().ConfigureAwait(false);
-            return Results.Json(uncached, request.TypeInfo, contentType: request.ContentType);
+            return request.Respond(await request.BuildAsync().ConfigureAwait(false));
         }
 
-        var scopedKey = ScopeKeyForRequest(context, cacheKey);
+        var effectiveKey = request.Indented ? $"{cacheKey}|pjson" : cacheKey;
+        var scopedKey = ScopeKeyForRequest(context, effectiveKey);
         var configGeneration = await ResolveConfigGenerationAsync(context, context.RequestAborted)
             .ConfigureAwait(false);
         var stamp = docCache.CaptureStamp(configGeneration);
@@ -162,10 +176,10 @@ internal sealed class MetadataDocumentByteCache
         var payload = await request.BuildAsync().ConfigureAwait(false);
         if (context.Response.GetTypedHeaders().CacheControl?.NoStore == true)
         {
-            return Results.Json(payload, request.TypeInfo, contentType: request.ContentType);
+            return request.Respond(payload);
         }
 
-        var bytes = JsonSerializer.SerializeToUtf8Bytes(payload, request.TypeInfo);
+        var bytes = request.Serialize(payload);
         var etag = context.RequestServices.GetService<IETagService>()?.ComputeETag(bytes);
         var document = new CachedMetadataDocument(bytes, request.ContentType, etag);
         return docCache.Set(stamp, scopedKey, document).ToResult();
@@ -210,7 +224,8 @@ internal sealed class MetadataDocumentByteCache
 
     private static string ResolveTestSchemaHeader(HttpContext context)
     {
-        if (context.RequestServices?.GetService<IConfiguration>()?.GetValue<bool>("HONUA_TEST_SCHEMA_HEADERS") == true
+        if (context.RequestServices?.GetService<IConfiguration>() is { } configuration
+            && configuration.GetValue<bool>("HONUA_TEST_SCHEMA_HEADERS")
             && context.Request.Headers.TryGetValue("X-Honua-Test-Schema", out var headerSchema))
         {
             return headerSchema.ToString().Trim();

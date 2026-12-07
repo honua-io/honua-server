@@ -30,6 +30,15 @@ public interface ILayerPublishingService
         LayerPublishRequest request,
         CancellationToken cancellationToken = default);
 
+    // Removes a layer, or a service with its layers, from the catalog and the served store. The
+    // source table and the connection stay. Null when the target does not exist; LayerInUseException
+    // when a map, app or relationship still references it.
+    Task<LayerDeletionResult?> DeleteAsync(
+        string connectionString,
+        LayerDeletionRequest request,
+        CancellationToken cancellationToken = default)
+        => throw new NotSupportedException();
+
     Task<long> CountSourceRowsAsync(
         string connectionString,
         string schema,
@@ -108,6 +117,14 @@ public interface ILayerPublishingService
         CancellationToken cancellationToken = default)
         => RefreshLayerExtentsAsync(connectionString, serviceName, cancellationToken);
 
+    // Folds feature edits committed since the environment's last pass into stored extents; one result per
+    // service changed.
+    Task<IReadOnlyList<LayerExtentRefreshResult>> RefreshEditedLayerExtentsAsync(
+        string connectionString,
+        string metadataEnvironment,
+        CancellationToken cancellationToken = default)
+        => Task.FromResult<IReadOnlyList<LayerExtentRefreshResult>>([]);
+
     Task<MaterializedFeatureRefreshResult?> RefreshMaterializedFeaturesAsync(
         string connectionString,
         int layerId,
@@ -119,6 +136,11 @@ public interface ILayerPublishingService
         Guid? connectionId,
         CancellationToken cancellationToken = default)
         => RefreshMaterializedFeaturesAsync(connectionString, layerId, cancellationToken);
+
+    Task<MaterializedFeatureRefreshResult?> RefreshMaterializedFeaturesAsync(
+        SourceLayerRefreshRequest request,
+        CancellationToken cancellationToken = default)
+        => RefreshMaterializedFeaturesAsync(request.ConnectionString, request.LayerId, request.ConnectionId, cancellationToken);
 
     Task<IReadOnlyList<MaterializedFeatureRefreshResult>> RefreshMaterializedFeaturesForSourceTableAsync(
         string connectionString,

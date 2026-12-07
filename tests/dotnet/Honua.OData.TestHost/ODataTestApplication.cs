@@ -35,10 +35,6 @@ public static class ODataTestApplication
             ?? builder.Configuration["HONUA_ODATA_TEST_CONNECTION_STRING"]
             ?? throw new InvalidOperationException("A provisioned OData test database is required.");
         builder.Configuration["ConnectionStrings:DefaultConnection"] = connection;
-        if (string.IsNullOrWhiteSpace(builder.Configuration["Security:ConnectionEncryption:MasterKey"]))
-        {
-            throw new InvalidOperationException("Security:ConnectionEncryption:MasterKey is required for the production Postgres provider.");
-        }
         builder.Services.AddMemoryCache();
         builder.Services.AddOptions<LimitsOptions>()
             .Bind(builder.Configuration.GetSection(LimitsOptions.SectionName));

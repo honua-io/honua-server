@@ -31,6 +31,12 @@ internal readonly record struct MvtGeometryEncoding(string Envelope, string Exte
 // rule so a tile that already fits retains its geometry and attributes.
 internal static class MvtTileBudget
 {
+    // A tile denser than the feature cap keeps a sample spread evenly over its features. Object ids follow
+    // import order, not space, so the lowest ids would fill one part of the tile and leave the rest blank.
+    // The id's hash orders the sample independently of import order and is the same on every request.
+    internal static string ThinningOrder(string objectIdExpression)
+        => $"hashint8(({objectIdExpression})::bigint), {objectIdExpression}";
+
     // Map-unit simplification distance for a pass. Full fidelity, and a pass with no
     // simplify scale, return 0 and the caller keeps the geometry it already had.
     // useWebMercatorZoomFloor is true only for the built-in Web Mercator
@@ -113,7 +119,16 @@ internal static class MvtTileBudget
 internal readonly record struct MvtTileBudgetRead<TQuery>(
     long MaxTileSize,
     Func<MvtTileBudgetStep, TQuery> Build,
-    Func<TQuery, long, CancellationToken, Task<PooledTileData?>> Execute);
+    Func<TQuery, long, CancellationToken, Task<PooledTileData?>> Execute)
+{
+    internal Func<CancellationToken, Task<bool>>? HasPointTypmod { get; init; }
+
+    // Simplification cannot shrink a point tile once its optional attributes have been removed.
+    internal Task<bool> IsUnsimplifiablePointTileAsync(MvtTileBudgetStep step, CancellationToken cancellationToken)
+        => step.Index == 1 && HasPointTypmod is { } hasPointTypmod
+            ? hasPointTypmod(cancellationToken)
+            : Task.FromResult(false);
+}
 
 internal static class MvtTileBudgetFitter
 {
@@ -155,6 +170,11 @@ internal static class MvtTileBudgetFitter
             }
             catch (TileSizeLimitExceededException ex) when (step.Next() is { } next)
             {
+                if (await read.IsUnsimplifiablePointTileAsync(step, cancellationToken).ConfigureAwait(false))
+                {
+                    throw;
+                }
+
                 refusal = ex;
                 step = next;
                 continue;
@@ -166,13 +186,7 @@ internal static class MvtTileBudgetFitter
             }
 
             tile?.Dispose();
-            if (step.Next() is { } nextStep)
-            {
-                step = nextStep;
-                continue;
-            }
-
-            throw refusal ?? new TileSizeLimitExceededException(-1, read.MaxTileSize);
+            step = step.Next() ?? throw (refusal ?? new TileSizeLimitExceededException(-1, read.MaxTileSize));
         }
     }
 }

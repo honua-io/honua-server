@@ -24,6 +24,7 @@ using Honua.Core.Features.FileImport.Domain;
 using Honua.Core.Features.FileImport.Services;
 using Honua.Db.Postgres.Features.Migration;
 using Honua.Db.Postgres.Features.FileImport;
+using Honua.Db.Postgres.Features.Geometry;
 
 namespace Honua.Db.Postgres.Features.Migration;
 
@@ -208,7 +209,14 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
                 perFeatureType.Add(outcome);
                 featuresCopied += outcome.FeaturesCopied;
                 featuresFailed += outcome.FeaturesFailed;
-                imported++;
+                if (string.Equals(outcome.Classification, MigrationFidelityAutomationStatuses.Automated, StringComparison.Ordinal))
+                {
+                    imported++;
+                }
+                else
+                {
+                    skipped++;
+                }
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -250,10 +258,12 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
         stopwatch.Stop();
         Log.ImportCompleted(_logger, safeSourceUrl, imported, skipped, featuresCopied, featuresFailed, stopwatch.Elapsed.TotalSeconds);
 
+        var everySelectedTypeImported = targetFailure is null && skipped == 0;
         return new OgcWfsImportResult
         {
-            Success = targetFailure is null,
-            ErrorMessage = targetFailure,
+            Success = everySelectedTypeImported,
+            PartiallySucceeded = imported > 0 && skipped > 0,
+            ErrorMessage = targetFailure ?? DescribeIncompleteImport(imported, skipped),
             ErrorCode = targetFailureCode,
             WasDryRun = request.DryRun,
             SourceServiceUrl = safeSourceUrl,
@@ -508,6 +518,7 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
             if (classification == MigrationFidelityAutomationStatuses.ManualReview)
             {
                 await RemovePartialTableAsync().ConfigureAwait(false);
+                inserted = 0;
             }
             else
             {
@@ -829,10 +840,7 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
         string schemaName,
         string tableName)
     {
-        await using var command = connection.CreateCommand();
-        command.CommandText = "SELECT pg_advisory_unlock(hashtextextended(@target, 0))";
-        command.Parameters.AddWithValue("target", $"wfs-overwrite:{schemaName}.{tableName}");
-        await command.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
+        await SessionAdvisoryLock.ReleaseAsync(connection, $"wfs-overwrite:{schemaName}.{tableName}").ConfigureAwait(false);
     }
 
     private static async Task PromoteStagingTableAsync(
@@ -1126,8 +1134,8 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
         var declared = MapGeometryType(geometryType);
         return declared switch
         {
-            "MULTIPOLYGON" => $"ST_Multi(ST_CollectionExtract(ST_MakeValid({setSrid}), 3))",
-            "MULTILINESTRING" => $"ST_Multi(ST_CollectionExtract(ST_MakeValid({setSrid}), 2))",
+            "MULTIPOLYGON" => $"ST_Multi(ST_CollectionExtract({GeometryRepairSql.RepairedWhenInvalid(setSrid)}, 3))",
+            "MULTILINESTRING" => $"ST_Multi(ST_CollectionExtract({GeometryRepairSql.RepairedWhenInvalid(setSrid)}, 2))",
             "MULTIPOINT" => $"ST_Multi({setSrid})",
             _ => setSrid
         };
@@ -1145,6 +1153,18 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
             FormatException => ex.Message,
             _ => "WFS feature type import failed."
         };
+
+    private static string? DescribeIncompleteImport(int imported, int skipped)
+    {
+        if (skipped == 0)
+        {
+            return null;
+        }
+
+        return imported == 0
+            ? "No selected feature type was imported; see the per-feature-type warnings."
+            : $"{skipped} selected feature type(s) were not imported; see the per-feature-type warnings.";
+    }
 
     private static OgcWfsImportResult CreateFailureResult(
         OgcWfsImportRequest request,

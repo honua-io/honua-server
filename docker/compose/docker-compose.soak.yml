@@ -36,6 +36,11 @@ services:
     image: ${SOAK_SERVER_IMAGE:?Set SOAK_SERVER_IMAGE to the candidate image built from candidate_sha}
     ports:
       - "127.0.0.1:${SOAK_SERVER_PORT:-5000}:8080"
+    env_file:
+      - ${SOAK_KMS_ENV_FILE:?Set SOAK_KMS_ENV_FILE to the disposable managed key references}
+    networks:
+      - default
+      - kms
     environment:
       ASPNETCORE_ENVIRONMENT: Production
       ASPNETCORE_URLS: "http://+:8080"
@@ -49,12 +54,11 @@ services:
       ConnectionStrings__DefaultConnection: >-
         Host=postgres;Port=5432;Database=${SOAK_DB_NAME:-honua_soak};Username=${SOAK_DB_USER:-honua};Password=${SOAK_DB_PASSWORD};Maximum Pool Size=100
       Security__DisableHttpsRedirection: "true"
-      Security__ConnectionEncryption__MasterKey: ${SOAK_MASTER_KEY:?Set SOAK_MASTER_KEY}
       # The soak floods the server from a single host, so the opt-in app-level limiter
       # (GlobalRequestsPerMinute=1000 per tenant/identity/IP partition) would reject most of
       # the offered load as 429s and measure the throttle instead of the server. Production
       # posture is edge rate limiting (ADR-0004); the same reasoning as load-soak-nightly.
-      RateLimiting__Enabled: "false"
+      RateLimiting__General__Enabled: "false"
       # Production startup requires the canonical operation policy active and failing closed.
       # The soak topology has no approval operator, so deny is the honest default.
       Operations__Policy__Enabled: "true"
@@ -79,7 +83,7 @@ services:
       # submission rate gate is not part of the declared envelope, so it is not the thing under
       # test here.
       ExecutionAdmission__MaxSubmissionsPerWindow: "0"
-      # A real signed Pro license, minted for this run only (scripts/soak/mint_license.sh).
+      # Honua.LoadTests mints a signed Pro license for each capacity candidate.
       # Licensing:DevGrantEdition is refused in Production by design. The soak retains the
       # same licensing verification path a customer uses.
       Licensing__LicenseContent: ${SOAK_LICENSE_CONTENT:?Set SOAK_LICENSE_CONTENT}
@@ -91,17 +95,11 @@ services:
       # Alerting stays Preview/off; single-tenant context resolution keeps its default.
       FileStorage__Provider: Local
       FileStorage__LocalStorage__BasePath: /var/lib/honua/storage
-      # Production composes the durable operation secret channel and will not boot
-      # unless an operator certificate encrypts its data-protection key ring (#4722, #4885). The
-      # workflow mints a throwaway PKCS#12 per run; no key material lives in this repository.
-      Operations__SecretChannel__KeyRingCertificatePath: /keyring/operation-keyring.pfx
-      Operations__SecretChannel__KeyRingCertificatePassword: ${SOAK_KEYRING_PASSWORD:?Set SOAK_KEYRING_PASSWORD}
     depends_on:
       postgres:
         condition: service_healthy
     volumes:
       - honua_storage:/var/lib/honua/storage
-      - ${SOAK_KEYRING_CERTIFICATE:?Set SOAK_KEYRING_CERTIFICATE to the per-run key-ring PKCS#12}:/keyring/operation-keyring.pfx:ro
     restart: "no"
     # Bounded, rotated logs. At the declared 1,000 active subscriptions this server writes about a
     # megabyte of Information records per second (honua-server#4711: one "Replaying 0 events" line
@@ -116,3 +114,8 @@ services:
 
 volumes:
   honua_storage:
+
+networks:
+  kms:
+    external: true
+    name: ${SOAK_KMS_NETWORK:?Set SOAK_KMS_NETWORK to the per-run KMS network}

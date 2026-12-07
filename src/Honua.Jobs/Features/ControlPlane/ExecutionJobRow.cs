@@ -122,6 +122,7 @@ internal sealed record ExecutionJobRow(
         record = ExecutionJobSubmitterSeal.Verify(ExecutionJobSecretParameters.Unprotect(record, secrets), secrets);
         return record with
         {
+            ReadStore = "postgresql",
             Version = reader.GetInt64(0),
             Status = Enum.Parse<ExecutionJobStatus>(reader.GetString(1)),
             AttemptCount = reader.GetInt32(2),

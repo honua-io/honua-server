@@ -347,6 +347,16 @@ public class LimitsOptionsValidatorTests
     }
 
     [UnitTest]
+    public void Validate_ZeroBboxArea_TurnsTheCheckOffAndSucceeds()
+    {
+        var options = new LimitsOptions { Query = new QueryLimits { MaxBboxAreaSqKm = 0 } };
+
+        var result = _validator.Validate(null, options);
+
+        Assert.True(result.Succeeded, string.Join("; ", result.Failures ?? []));
+    }
+
+    [UnitTest]
     public void Validate_NegativeBboxArea_ReturnsFail()
     {
         // Arrange
@@ -364,6 +374,23 @@ public class LimitsOptionsValidatorTests
         // Assert
         Assert.False(result.Succeeded);
         Assert.Contains(result.Failures ?? Array.Empty<string>(), f => f.Contains("MaxBboxAreaSqKm", StringComparison.Ordinal) && f.Contains("between", StringComparison.Ordinal));
+    }
+
+    [UnitTheory]
+    [InlineData(0)]
+    [InlineData(500)]
+    [InlineData(30L * 24 * 60 * 60 * 1000)]
+    public void Validate_IdleInTransactionTimeoutOutsideOneSecondToOneHour_ReturnsFail(long milliseconds)
+    {
+        var options = new LimitsOptions
+        {
+            Connections = new ConnectionLimits { IdleInTransactionTimeout = TimeSpan.FromMilliseconds(milliseconds) }
+        };
+
+        var result = _validator.Validate(null, options);
+
+        Assert.False(result.Succeeded);
+        Assert.Contains(result.Failures ?? Array.Empty<string>(), f => f.Contains("Connections.IdleInTransactionTimeout"));
     }
 
     [UnitTest]

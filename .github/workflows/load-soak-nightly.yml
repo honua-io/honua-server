@@ -65,13 +65,14 @@ jobs:
       # ~94% of requests as 429s and mask real latency/throughput signal. Production
       # posture is edge rate limiting (ADR-0004); disable the app-level limiter here
       # so the load/soak run measures the server, not the throttle.
-      RateLimiting__Enabled: "false"
+      RateLimiting__General__Enabled: "false"
       # For the same reason, queue anonymous reads rather than shedding them: under the nightly
       # profile's single-host flood the pool saturates and anonymous pressure admission refuses
       # OGC, OData and FeatureServer queries with 503, which measures the shedder, not the server.
       Limits__Connections__AnonymousPressureAdmissionEnabled: "false"
       Security__DisableHttpsRedirection: "true"
-      Security__ConnectionEncryption__MasterKey: "load-soak-master-key-${{ github.run_id }}-${{ github.run_attempt }}-padding0000"
+      # Production startup refuses local file storage under a temporary directory.
+      FileStorage__LocalStorage__BasePath: ${{ github.workspace }}/artifacts/load-soak/storage
       # Production startup requires the canonical operation policy to be active
       # and fail closed for unmatched operations. The load topology has no
       # approval operator, so deny is the honest safe default.
@@ -130,32 +131,12 @@ jobs:
           print("Seed dependencies ready.")
           PY
 
-      - name: Mint a throwaway key-ring certificate for this run
+      - name: Start managed wrapping keys for the candidate
         run: |
           set -euo pipefail
-          # Production requires an operator certificate to encrypt the durable operation
-          # secret channel's data-protection key ring. Generate a disposable certificate
-          # for this run; no key material leaves the runner or enters the repository.
-          keyring="$RUNNER_TEMP/keyring"
-          install -d -m 0755 "$keyring"
-          SOAK_KEYRING_PASSWORD="$(openssl rand -hex 24)"
-          export SOAK_KEYRING_PASSWORD
-          echo "::add-mask::$SOAK_KEYRING_PASSWORD"
-          (
-            umask 077
-            openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=honua-load-soak-keyring" \
-              -keyout "$keyring/keyring.key" -out "$keyring/keyring.crt" 2>/dev/null
-            openssl pkcs12 -export -in "$keyring/keyring.crt" -inkey "$keyring/keyring.key" \
-              -out "$keyring/operation-keyring.pfx" -passout env:SOAK_KEYRING_PASSWORD
-          )
-          # The PKCS#12 carries the private key the server needs; the loose PEM copy is not kept.
-          rm -f "$keyring/keyring.key" "$keyring/keyring.crt"
-          chmod 0600 "$keyring/operation-keyring.pfx"
-          # The server runs directly on this runner, not in a container, so later steps (the
-          # initial start and the post-seed restart) read these as ordinary job env rather than
-          # through a bind mount.
-          echo "Operations__SecretChannel__KeyRingCertificatePath=$keyring/operation-keyring.pfx" >> "$GITHUB_ENV"
-          echo "Operations__SecretChannel__KeyRingCertificatePassword=$SOAK_KEYRING_PASSWORD" >> "$GITHUB_ENV"
+          kms_name="honua-load-kms-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          scripts/ci/start-test-kms.sh "$kms_name" >> "$GITHUB_ENV"
+          echo "SOAK_KMS_CONTAINER=$(docker inspect --format '{{.Id}}' "$kms_name")" >> "$GITHUB_ENV"
 
       - name: Build server
         run: dotnet build src/Honua.Server/Honua.Server.csproj -c Release
@@ -278,6 +259,11 @@ jobs:
           if [[ -f artifacts/load-soak/server.pid ]]; then
             kill "$(cat artifacts/load-soak/server.pid)" >/dev/null 2>&1 || true
           fi
+
+      - name: Remove the disposable KMS
+        if: always()
+        run: |
+          if [[ -n "${SOAK_KMS_CONTAINER:-}" ]]; then docker rm -f "$SOAK_KMS_CONTAINER"; fi
 
       - name: Upload load test reports
         if: always()

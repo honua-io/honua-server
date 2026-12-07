@@ -54,11 +54,11 @@ public sealed record PublicDataStorageOptions
 
 public sealed record PMTilesPublishOptions
 {
-    public PMTilesUrlStrategy UrlStrategy { get; set; } = PMTilesUrlStrategy.SignedUrl;
+    public PMTilesUrlStrategy UrlStrategy { get; set; } = PMTilesUrlStrategy.RangeProxy;
 
     public string KeyPrefix { get; set; } = "pmtiles";
 
-    // Seven days is the upper bound for AWS SigV4 IAM presigning.
+    // Each status read signs a SignedUrl archive link for this long; seven days is the upper bound for AWS SigV4 IAM presigning.
     public TimeSpan SignedUrlLifetime { get; set; } = TimeSpan.FromDays(7);
 
     public string? PublicBucketBaseUrl { get; set; }

@@ -380,6 +380,12 @@ internal sealed class McpPublishServiceOutput
     [JsonPropertyName("proposalId")]
     public string? ProposalId { get; set; }
 
+    [JsonPropertyName("proposalUri")]
+    public string? ProposalUri { get; set; }
+
+    [JsonPropertyName("nextStep")]
+    public string? NextStep { get; set; }
+
     [JsonPropertyName("correlationId")]
     public string CorrelationId { get; set; } = string.Empty;
 
@@ -537,6 +543,9 @@ internal sealed class McpPublishResultArgument
 
     [JsonPropertyName("routePrefix")]
     public string? RoutePrefix { get; set; }
+
+    [JsonPropertyName("connectionId")]
+    public string? ConnectionId { get; set; }
 }
 
 internal sealed class McpPublishResultOutput
@@ -647,6 +656,9 @@ internal sealed class McpIngestDatasetArgument
 
     [JsonPropertyName("addressColumn")]
     public string? AddressColumn { get; set; }
+
+    [JsonPropertyName("loadMode")]
+    public string? LoadMode { get; set; }
 }
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
@@ -761,6 +773,9 @@ internal sealed class McpIngestDatasetOutput
     [JsonPropertyName("rowCount")]
     public int RowCount { get; set; }
 
+    [JsonPropertyName("failedRowCount")]
+    public int FailedRowCount { get; set; }
+
     [JsonPropertyName("connectionId")]
     public string? ConnectionId { get; set; }
 
@@ -787,6 +802,18 @@ internal sealed class McpIngestDatasetOutput
 
     [JsonPropertyName("primaryKey")]
     public string? PrimaryKey { get; set; }
+
+    [JsonPropertyName("loadMode")]
+    public string? LoadMode { get; set; }
+
+    [JsonPropertyName("targetExisted")]
+    public bool? TargetExisted { get; set; }
+
+    [JsonPropertyName("rowsBefore")]
+    public long? RowsBefore { get; set; }
+
+    [JsonPropertyName("rowsAfter")]
+    public long? RowsAfter { get; set; }
 
     [JsonPropertyName("warnings")]
     public IReadOnlyList<string> Warnings { get; set; } = [];

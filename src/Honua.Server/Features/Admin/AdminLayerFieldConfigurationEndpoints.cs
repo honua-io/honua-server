@@ -1,7 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Text.Json;
 using Honua.Core.Features.Admin.Abstractions;
 using Honua.Core.Features.Admin.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
@@ -18,12 +17,9 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace Honua.Server.Features.Admin;
 
-internal static class AdminLayerFieldConfigurationEndpoints
+internal static partial class AdminLayerFieldConfigurationEndpoints
 {
     private const int MaxFieldAliasLength = 256;
-    private const int MaxDomainNameLength = 128;
-    private const int MaxDomainLabelLength = 256;
-    private const int MaxCodedValues = 512;
 
     public static void MapAdminLayerFieldConfigurationEndpoints(this IEndpointRouteBuilder endpoints)
     {
@@ -42,7 +38,12 @@ internal static class AdminLayerFieldConfigurationEndpoints
         _ = group.MapMethods(setFields.RoutePattern, setFields.Methods, HandleUpdateLayerFields)
             .WithAdminOperation(setFields.Definition)
             .AddAgentApprovalFilter(AgentApprovalFilter.AccessGrants)
-            .WithSummary("Update persisted layer field aliases, coded-value domains, and visibility");
+            .WithSummary("Update persisted layer field aliases, domains, and visibility");
+
+        _ = group.MapPost("/{storageLayerId:int}/sync-schema", HandleSyncLayerSchema)
+            .WithName("SyncAdminLayerSchema")
+            .AddAgentApprovalFilter(AgentApprovalFilter.LayerState)
+            .WithSummary("Bring a source-backed layer's fields back in line with its source table");
     }
 
     private static async Task<IResult> HandleGetLayerFields(
@@ -99,12 +100,9 @@ internal static class AdminLayerFieldConfigurationEndpoints
             return ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status400BadRequest, validationError);
         }
 
+        var layerFields = SchemaFieldsByName(layerResult.Resource);
         var updates = request.Fields
-            .Select(field => new LayerFieldConfigurationUpdate(
-                field.Name.Trim(),
-                NormalizeAlias(field.Alias),
-                field.Domain,
-                field.Hidden))
+            .Select(field => ToFieldUpdate(field, layerFields[field.Name.Trim()]))
             .ToArray();
 
         var applied = await ApplyUpdatedFieldConfigurationsAsync(
@@ -131,6 +129,22 @@ internal static class AdminLayerFieldConfigurationEndpoints
             LayerFieldConfigurationJsonContext.Default.ApiResponseLayerFieldConfigurationResponse);
     }
 
+    private static LayerFieldConfigurationUpdate ToFieldUpdate(
+        LayerFieldConfigurationUpdateItem field,
+        MetadataV2Field layerField)
+        => new(
+            field.Name.Trim(),
+            field.AliasSpecified ? NormalizeAlias(field.Alias) : null,
+            field.DomainSpecified ? LayerFieldDomainRules.Normalize(layerField, field.Domain) : null,
+            field.Hidden)
+        {
+            KeepsAlias = !field.AliasSpecified,
+            KeepsDomain = !field.DomainSpecified,
+        };
+
+    private static Dictionary<string, MetadataV2Field> SchemaFieldsByName(MetadataV2Object resource)
+        => resource.SchemaFields.ToDictionary(field => field.Name, StringComparer.OrdinalIgnoreCase);
+
     private static string? ValidateRequest(
         int storageLayerId,
         MetadataV2Object resource,
@@ -141,7 +155,7 @@ internal static class AdminLayerFieldConfigurationEndpoints
             return "At least one field configuration update is required.";
         }
 
-        var knownFields = resource.SchemaFields.ToDictionary(field => field.Name, StringComparer.OrdinalIgnoreCase);
+        var knownFields = SchemaFieldsByName(resource);
         var primaryIdFieldName = resource.FindPrimaryIdField()?.Name;
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
@@ -173,7 +187,7 @@ internal static class AdminLayerFieldConfigurationEndpoints
                 return $"Field '{fieldName}' cannot be hidden because it is required by public protocol contracts.";
             }
 
-            var domainError = ValidateDomain(fieldName, field.Domain);
+            var domainError = LayerFieldDomainRules.Validate(layerField, field.Domain);
             if (domainError != null)
             {
                 return domainError;
@@ -188,55 +202,6 @@ internal static class AdminLayerFieldConfigurationEndpoints
            || (primaryIdFieldName is not null
                && field.Name.Equals(primaryIdFieldName, StringComparison.OrdinalIgnoreCase))
            || field.Name.Equals(FieldNames.ObjectId, StringComparison.OrdinalIgnoreCase);
-
-    private static string? ValidateDomain(string fieldName, MetadataV2FieldDomain? domain)
-    {
-        if (domain == null)
-        {
-            return null;
-        }
-
-        if (string.IsNullOrWhiteSpace(domain.Name) || domain.Name.Length > MaxDomainNameLength)
-        {
-            return $"Domain name for field '{fieldName}' must be 1 to {MaxDomainNameLength} characters.";
-        }
-
-        if (!string.Equals(domain.Type, "codedValue", StringComparison.OrdinalIgnoreCase))
-        {
-            return $"Domain for field '{fieldName}' must use type 'codedValue'.";
-        }
-
-        if (domain.CodedValues.Count == 0)
-        {
-            return $"Domain for field '{fieldName}' must include at least one coded value.";
-        }
-
-        if (domain.CodedValues.Count > MaxCodedValues)
-        {
-            return $"Domain for field '{fieldName}' must include {MaxCodedValues} coded values or fewer.";
-        }
-
-        var seenCodes = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var codedValue in domain.CodedValues)
-        {
-            if (codedValue.Code.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null)
-            {
-                return $"Domain code for field '{fieldName}' is required.";
-            }
-
-            if (string.IsNullOrWhiteSpace(codedValue.Name) || codedValue.Name.Length > MaxDomainLabelLength)
-            {
-                return $"Domain label for field '{fieldName}' must be 1 to {MaxDomainLabelLength} characters.";
-            }
-
-            if (!seenCodes.Add(codedValue.Code.GetRawText()))
-            {
-                return $"Domain code '{codedValue.Code.GetRawText()}' for field '{fieldName}' is duplicated.";
-            }
-        }
-
-        return null;
-    }
 
     private static LayerFieldConfigurationResponse BuildResponse(
         int storageLayerId,
@@ -285,13 +250,12 @@ internal static class AdminLayerFieldConfigurationEndpoints
             return AdminLayerFieldApplyResult.Ambiguous(preview.ConflictDetail!);
         }
 
-        var existing = await fieldConfigurationStore.GetFieldConfigurationsAsync(storageLayerId, cancellationToken)
+        var legacyConfigurations = await fieldConfigurationStore.GetFieldConfigurationsAsync(storageLayerId, cancellationToken)
             .ConfigureAwait(false);
-        var configurations = MergeFieldConfigurations(existing, updates);
         var written = await AdminLayerConfigurationTargets.WriteAsync(
             graphStore,
             storageLayerId,
-            resource => ApplyFieldConfigurations(resource, configurations),
+            resource => ApplyFieldConfigurationUpdates(CarryLegacyConfigurations(resource, legacyConfigurations), updates),
             cancellationToken).ConfigureAwait(false);
         if (written.IsAmbiguous)
         {
@@ -306,8 +270,31 @@ internal static class AdminLayerFieldConfigurationEndpoints
         return new AdminLayerFieldApplyResult(false, null, stored);
     }
 
-    private static List<LayerFieldConfiguration> MergeFieldConfigurations(
-        IReadOnlyList<LayerFieldConfiguration> existing,
+    // A graph projected from the V1 catalog carries no alias, domain or visibility settings, so a save copies the
+    // field store's settings into the fields the graph has not configured. Configured graph fields are never overwritten.
+    private static MetadataV2Object CarryLegacyConfigurations(
+        MetadataV2Object resource,
+        IReadOnlyList<LayerFieldConfiguration> legacyConfigurations)
+    {
+        if (legacyConfigurations.Count == 0)
+        {
+            return resource;
+        }
+
+        var legacyMap = legacyConfigurations.ToDictionary(field => field.Name, StringComparer.OrdinalIgnoreCase);
+        var fields = resource.SchemaFields
+            .Select(field => IsUnconfigured(field) && legacyMap.TryGetValue(field.Name, out var legacy)
+                ? field with { Alias = legacy.Alias, Domain = legacy.Domain, Hidden = legacy.Hidden }
+                : field)
+            .ToArray();
+        return resource with { SchemaFields = fields };
+    }
+
+    private static bool IsUnconfigured(MetadataV2Field field)
+        => field.Alias is null && field.Domain is null && !field.Hidden;
+
+    private static MetadataV2Object ApplyFieldConfigurationUpdates(
+        MetadataV2Object resource,
         IReadOnlyList<LayerFieldConfigurationUpdate> updates)
     {
         var updateMap = new Dictionary<string, LayerFieldConfigurationUpdate>(StringComparer.OrdinalIgnoreCase);
@@ -316,38 +303,13 @@ internal static class AdminLayerFieldConfigurationEndpoints
             updateMap[update.Name] = update;
         }
 
-        var merged = new List<LayerFieldConfiguration>(existing.Count);
-        foreach (var field in existing)
-        {
-            if (!updateMap.TryGetValue(field.Name, out var update))
-            {
-                merged.Add(field);
-                continue;
-            }
-
-            merged.Add(field with
-            {
-                Alias = update.Alias,
-                Domain = update.Domain,
-                Hidden = update.Hidden ?? field.Hidden,
-            });
-        }
-
-        return merged;
-    }
-
-    private static MetadataV2Object ApplyFieldConfigurations(
-        MetadataV2Object resource,
-        IReadOnlyList<LayerFieldConfiguration> configurations)
-    {
-        var configurationMap = configurations.ToDictionary(field => field.Name, StringComparer.OrdinalIgnoreCase);
         var fields = resource.SchemaFields
-            .Select(field => configurationMap.TryGetValue(field.Name, out var configuration)
+            .Select(field => updateMap.TryGetValue(field.Name, out var update)
                 ? field with
                 {
-                    Alias = configuration.Alias,
-                    Domain = configuration.Domain,
-                    Hidden = configuration.Hidden
+                    Alias = update.KeepsAlias ? field.Alias : update.Alias,
+                    Domain = update.KeepsDomain ? field.Domain : update.Domain,
+                    Hidden = update.Hidden ?? field.Hidden
                 }
                 : field)
             .ToArray();

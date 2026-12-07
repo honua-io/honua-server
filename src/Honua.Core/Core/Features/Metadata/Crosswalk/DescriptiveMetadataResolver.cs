@@ -19,8 +19,9 @@ public static class DescriptiveMetadataResolver
     public sealed record DatasetContext(
         MetadataV2Object Resource, MetadataV2Service? Service, MetadataV2Layer? Layer = null);
 
+    // GovernanceChain runs from the item to the environment; its first entry wins each governance field.
     private sealed record DescriptionSource(
-        DescribedItemKind Kind, MetadataV2ObjectMetadata[] Own, MetadataV2ObjectMetadata Governance);
+        DescribedItemKind Kind, MetadataV2ObjectMetadata[] Own, MetadataV2ObjectMetadata[] GovernanceChain);
 
     public static DescriptiveMetadata ForDataset(MetadataV2Graph graph, DatasetContext context)
     {
@@ -29,13 +30,13 @@ public static class DescriptiveMetadataResolver
         var (resource, service, layer) = context;
         ArgumentNullException.ThrowIfNull(resource);
         MetadataV2ObjectMetadata[] own = layer is null ? [resource.Metadata] : [layer.Metadata, resource.Metadata];
-        var governance = GovernanceFor(graph, resource, service);
-        return Describe(graph, new DescriptionSource(DescribedItemKind.Dataset, own, governance)) with
+        var governanceChain = GovernanceChain(graph, resource, service);
+        return Describe(graph, new DescriptionSource(DescribedItemKind.Dataset, own, governanceChain)) with
         {
             Title = DatasetTitle(resource, layer) ?? string.Empty,
             Publisher = Text(resource.Metadata.Publisher),
             Extent = resource.ReadSrid() is null or Wgs84Srid ? resource.ReadBbox() : null,
-            TemporalExtent = resource.Temporal?.Extent,
+            TemporalExtent = VisibleTemporalExtent(resource),
             Crs = SupportedCrs(resource),
         };
     }
@@ -63,7 +64,7 @@ public static class DescriptiveMetadataResolver
         ArgumentNullException.ThrowIfNull(graph);
         ArgumentNullException.ThrowIfNull(service);
         MetadataV2ObjectMetadata[] chain = [service.Metadata, .. FolderChain(graph, service)];
-        return Describe(graph, new DescriptionSource(DescribedItemKind.Service, [service.Metadata], Fold(chain))) with
+        return Describe(graph, new DescriptionSource(DescribedItemKind.Service, [service.Metadata], chain)) with
         {
             Title = Text(service.Metadata.Title) ?? service.EffectivePublicName,
             Publisher = First(chain, metadata => metadata.Publisher),
@@ -89,7 +90,7 @@ public static class DescriptiveMetadataResolver
     public static DescriptiveMetadata ForCatalog(MetadataV2Graph graph)
     {
         ArgumentNullException.ThrowIfNull(graph);
-        return Describe(graph, new DescriptionSource(DescribedItemKind.Catalog, [graph.Metadata], graph.Metadata)) with
+        return Describe(graph, new DescriptionSource(DescribedItemKind.Catalog, [graph.Metadata], [graph.Metadata])) with
         {
             Title = Text(graph.Metadata.Title) ?? Text(graph.Environment) ?? "Honua",
             Publisher = Text(graph.Metadata.Publisher),
@@ -102,8 +103,13 @@ public static class DescriptiveMetadataResolver
     {
         ArgumentNullException.ThrowIfNull(graph);
         ArgumentNullException.ThrowIfNull(resource);
+        return Fold(GovernanceChain(graph, resource, service));
+    }
+
+    private static MetadataV2ObjectMetadata[] GovernanceChain(MetadataV2Graph graph, MetadataV2Object resource, MetadataV2Service? service)
+    {
         MetadataV2ObjectMetadata[] parents = service is null ? [graph.Metadata] : [service.Metadata, .. FolderChain(graph, service)];
-        return Fold([resource.Metadata, .. parents]);
+        return [resource.Metadata, .. parents];
     }
 
     public static string AccessStatementFor(string? license)
@@ -119,7 +125,8 @@ public static class DescriptiveMetadataResolver
 
     private static DescriptiveMetadata Describe(MetadataV2Graph graph, DescriptionSource source)
     {
-        var (kind, own, governance) = source;
+        var (kind, own, governanceChain) = source;
+        var governance = Fold(governanceChain);
         var item = own[0];
         var license = Text(governance.License);
         return new DescriptiveMetadata
@@ -146,9 +153,20 @@ public static class DescriptiveMetadataResolver
             TemporalResolution = First(own, metadata => metadata.TemporalResolution),
             Links = governance.Links,
             CustomFields = MergeCustomFields(own),
-            MetadataDate = item.UpdatedAt ?? item.CreatedAt ?? graph.GeneratedAt,
+            MetadataDate = LatestChange([.. own, .. governanceChain]) ?? graph.GeneratedAt,
         };
     }
+
+    // A span read from a time field callers cannot see is not described.
+    public static MetadataV2TimeRange? VisibleTemporalExtent(MetadataV2Object resource)
+        => resource.Temporal is { } temporal &&
+           !resource.IsHiddenSchemaField(temporal.StartTimeField) && !resource.IsHiddenSchemaField(temporal.EndTimeField)
+            ? temporal.Extent
+            : null;
+
+    // A record changes when the item, or any parent it takes governance from, does, so harvesters see every edit.
+    private static DateTimeOffset? LatestChange(MetadataV2ObjectMetadata[] contributors)
+        => contributors.Select(metadata => metadata.UpdatedAt ?? metadata.CreatedAt).Max();
 
     private static IReadOnlyDictionary<string, JsonElement> MergeCustomFields(MetadataV2ObjectMetadata[] own)
     {

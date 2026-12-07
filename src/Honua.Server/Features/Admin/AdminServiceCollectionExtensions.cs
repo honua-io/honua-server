@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Configuration;
+using Honua.Core.Features.Infrastructure.Validation;
 using Honua.Infrastructure.Configuration;
 using Honua.Server.Features.Admin.Services;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -26,8 +27,9 @@ public static class AdminServiceCollectionExtensions
             client.MaxResponseContentBufferSize = ExternalServiceDiscoveryService.MaxJsonResponseBytes;
         })
         // SSRF hardening: never follow redirects and pin connections to guard-validated resolved
-        // addresses (DNS-rebinding defense). See ExternalServiceDiscoveryService.CreatePinnedDnsHttpMessageHandler.
-        .ConfigurePrimaryHttpMessageHandler(ExternalServiceDiscoveryService.CreatePinnedDnsHttpMessageHandler);
+        // addresses (DNS-rebinding defense).
+        .ConfigurePrimaryHttpMessageHandler(static () => PinnedDnsConnector.CreatePinnedDnsHttpMessageHandler(
+            ExternalServiceDiscoveryService.PinnedDnsOptions));
 
         // Register configuration documentation service (existing)
         services.TryAddScoped<ConfigurationDocumentationService>();
@@ -36,6 +38,7 @@ public static class AdminServiceCollectionExtensions
         services.TryAddScoped<ConfigurationDiscoveryService>();
 
         services.TryAddScoped<LayerValidationService>();
+        services.TryAddScoped<Honua.Core.Features.Admin.Abstractions.IImportedDataConnection, ImportedDataConnection>();
 
         // Secure-connection governance: host allowlist enforcement + connection
         // audit trail. Scoped because it consumes the scoped IAuditLog sink.

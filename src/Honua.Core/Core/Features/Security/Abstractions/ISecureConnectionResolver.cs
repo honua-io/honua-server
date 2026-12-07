@@ -16,5 +16,10 @@ public interface ISecureConnectionResolver
 
     Task<bool> TestConnectionHealthAsync(string connectionName, CancellationToken cancellationToken = default);
 
+    async Task<ConnectionTestOutcome> DiagnoseConnectionAsync(string connectionName, CancellationToken cancellationToken = default)
+        => await TestConnectionHealthAsync(connectionName, cancellationToken).ConfigureAwait(false)
+            ? ConnectionTestOutcome.Healthy
+            : ConnectionTestOutcome.Failed(ConnectionFailureReason.Unknown);
+
     Task<IReadOnlyList<string>> GetAvailableConnectionsAsync(CancellationToken cancellationToken = default);
 }

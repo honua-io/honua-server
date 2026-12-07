@@ -7,7 +7,8 @@ description: "Review an exact proposal in a human Console session and follow it 
 
 The rc.2 approval model requires **one human decision** for an agent-initiated
 change in every edition. The requesting person may make that decision; a
-second person is not required by this model. The agent cannot approve on your
+second person is not required unless the operator sets
+`Operations__Approval__AllowSelfApproval=false`. The agent cannot approve on your
 behalf, and typing “yes” in a conversation is not a recorded server approval.
 
 **Version note:** human-session enforcement and requester approval are live in
@@ -105,6 +106,13 @@ revision rather than transferring the old decision.
   fresh request only after reviewing the current resource and intended action.
 - **Approved but not completed:** inspect the operation's failure or pending
   state before retrying. Do not report success from the decision alone.
+- **Approved agent tool call refused when it runs:** an approved MCP tool call
+  is checked again against the proposing agent when it runs: its scopes, its
+  authority limits and the deployment's policy. A call that reads a job also
+  needs the agent to have submitted that job with a managed API key that still
+  has an administrative grant. An agent signed in through OIDC, or one given job
+  access through roles, is refused for now, because that access cannot be
+  checked again when the call runs (issue #10244). Use a managed agent API key.
 
 Related: [authentication](authentication.md), [access control](access-control.md),
 and [AI agents over MCP](../connect/ai-agents-mcp.md).

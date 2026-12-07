@@ -38,7 +38,7 @@ internal sealed partial class EnrichmentJobExecutor : IProcessExecutor
 
     private const string HonuaLayerSourceId = "source.honua-layer";
 
-    // Both layers are pinned to EPSG:4326 because GeoJSON is WGS 84, so distances are in degrees with no geodesic conversion.
+    // Both layers are pinned to EPSG:4326 because GeoJSON is WGS 84; distances are geodesic metres on the WGS 84 ellipsoid.
     private const int JoinSrid = 4326;
 
     private const int DefaultMaxInputFeatures = 250_000;
@@ -203,6 +203,7 @@ internal sealed partial class EnrichmentJobExecutor : IProcessExecutor
         await context.ReportProgressAsync(20, "Reading source features", cancellationToken).ConfigureAwait(false);
 
         List<IFeature> targets;
+        List<IFeature> joinTargets;
         List<IFeature> joinFeatures;
         try
         {
@@ -211,6 +212,9 @@ internal sealed partial class EnrichmentJobExecutor : IProcessExecutor
                 : await ReadSourceLayerAsync(
                         source, inputs, plan, _maxVerticesPerGeometry, _maxGeometryBytes, _maxInputBytes, _options.CurrentValue.MaxLayerVertices, cancellationToken)
                     .ConfigureAwait(false);
+            joinTargets = hasInline
+                ? await AlignToJoinSridAsync(targets, services, cancellationToken).ConfigureAwait(false)
+                : targets;
 
             cancellationToken.ThrowIfCancellationRequested();
             await context.ReportProgressAsync(45, "Reading enrichment dataset layer", cancellationToken).ConfigureAwait(false);
@@ -263,7 +267,8 @@ internal sealed partial class EnrichmentJobExecutor : IProcessExecutor
                 LayerComputationBudget.CountVertices(targets),
                 LayerComputationBudget.CountVertices(joinFeatures),
                 _options.CurrentValue.MaxTopologyWork);
-            output = Enrich(targets, joinFeatures, plan, cancellationToken);
+            output = Enrich(joinTargets, joinFeatures, plan, cancellationToken);
+            RestoreSourceGeometries(output, targets);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -402,6 +407,53 @@ internal sealed partial class EnrichmentJobExecutor : IProcessExecutor
         return [.. collection];
     }
 
+    // A staged collection keeps its own CRS; the join runs in JoinSrid like the dataset layer, and the output keeps the caller's geometry.
+    private static async Task<List<IFeature>> AlignToJoinSridAsync(
+        List<IFeature> features,
+        IServiceProvider services,
+        CancellationToken cancellationToken)
+    {
+        var reprojector = GeometryReprojector.From(services);
+        var aligned = new List<IFeature>(features.Count);
+        foreach (var feature in features)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var geometry = await AlignGeometryAsync(feature.Geometry, reprojector, cancellationToken).ConfigureAwait(false);
+            aligned.Add(new Feature(geometry, feature.Attributes));
+        }
+
+        return aligned;
+    }
+
+    private static async ValueTask<NetTopologySuite.Geometries.Geometry?> AlignGeometryAsync(
+        NetTopologySuite.Geometries.Geometry? geometry,
+        GeometryReprojector reprojector,
+        CancellationToken cancellationToken)
+    {
+        if (geometry is not { SRID: > 0 } || geometry.IsEmpty || geometry.SRID == JoinSrid)
+        {
+            return geometry;
+        }
+
+        if (ManagedReprojectFastPath.IsManagedFastPath(geometry.SRID, JoinSrid))
+        {
+            return ManagedGeometryReprojection.Reproject(geometry, geometry.SRID, JoinSrid);
+        }
+
+        return await reprojector.ReprojectAsync(geometry, JoinSrid, cancellationToken).ConfigureAwait(false)
+            ?? throw new TransformInputException(
+                $"staged 'input' is in SRID {geometry.SRID}, which cannot be transformed to EPSG:{JoinSrid} for the join; "
+                + "reproject the staged collection first.");
+    }
+
+    private static void RestoreSourceGeometries(List<IFeature> output, List<IFeature> targets)
+    {
+        for (var i = 0; i < output.Count; i++)
+        {
+            output[i].Geometry = targets[i].Geometry;
+        }
+    }
+
     private static Task<List<IFeature>> ReadSourceLayerAsync(
         IDagFeatureSource source,
         StepInputReader inputs,
@@ -494,10 +546,8 @@ internal sealed partial class EnrichmentJobExecutor : IProcessExecutor
         }
 
         var distance = 0d;
-        // The within-distance threshold is evaluated in the CRS units of the layer
-        // geometries (no geodesic conversion on this managed path), so the sync
-        // endpoint's meters-based dataset default is deliberately NOT inherited —
-        // callers must state the threshold explicitly.
+        // The within-distance threshold is geodesic metres. The dataset's default distance is
+        // not inherited: callers state the threshold explicitly.
         if (!nearest
             && predicate == SpatialJoinPredicate.DWithin
             && (!inputs.TryGet("distance", out var distanceRaw)
@@ -506,7 +556,7 @@ internal sealed partial class EnrichmentJobExecutor : IProcessExecutor
                 || distance <= 0))
         {
             throw new TransformInputException(
-                "the within-distance method requires a finite positive 'distance' threshold in CRS units");
+                "the within-distance method requires a finite positive 'distance' threshold in metres");
         }
 
 
@@ -626,9 +676,9 @@ internal sealed partial class EnrichmentJobExecutor : IProcessExecutor
     }
 
     // nearest-neighbor: annotate the target with the single closest dataset
-    // feature's carried attributes plus NEAR_DIST (planar CRS-unit distance,
-    // matching the proximity tool pack). JOIN_COUNT is 1 when a neighbour exists
-    // and 0 otherwise so the output stays shape-compatible with the join methods.
+    // feature's carried attributes plus NEAR_DIST in geodesic metres, the unit of the
+    // within-distance threshold. JOIN_COUNT is 1 when a neighbour exists and 0 otherwise
+    // so the output stays shape-compatible with the join methods.
     private static Feature AnnotateNearest(
         IFeature target,
         STRtree<IFeature> nearestIndex,
@@ -642,16 +692,10 @@ internal sealed partial class EnrichmentJobExecutor : IProcessExecutor
         var geometry = target.Geometry;
         if (geometry is not null && !geometry.IsEmpty && nearestIndex.Count > 0)
         {
-            nearestFeature = nearestIndex.NearestNeighbour(
-                geometry.EnvelopeInternal, target, SpatialJoinSupport.FeatureDistance.Instance);
-            var nearestGeometry = nearestFeature?.Geometry;
-            if (nearestGeometry is null || nearestGeometry.IsEmpty)
+            nearestFeature = SpatialJoinSupport.NearestOnGround(nearestIndex, geometry);
+            if (nearestFeature is not null)
             {
-                nearestFeature = null;
-            }
-            else
-            {
-                bestDistance = geometry.Distance(nearestGeometry);
+                bestDistance = SpatialJoinSupport.GeodesicDistanceMeters(geometry, nearestFeature.Geometry);
             }
         }
 

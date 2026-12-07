@@ -85,40 +85,20 @@ internal sealed partial class OgcFeaturesQueryHandler(
 
             collectionId = collectionValidation.Value!;
 
-            var layerValidation = await LayerValidationHelpers.ValidateCollectionWithAccessV2Async(
-                context,
-                collectionId,
-                requiredProtocol: OgcFeaturesProtocolName,
-                preferExactPublicationId: true,
-                preferAdvertisedCollectionId: true,
-                cancellationToken: cancellationToken);
-            if (!layerValidation.IsValid)
+            var (validated, collectionError) = await ResolveValidatedCollectionAsync(
+                context, collectionId, cancellationToken).ConfigureAwait(false);
+            if (collectionError is not null)
             {
-                return layerValidation.ErrorResult!;
+                return collectionError;
             }
 
+            var (layerValidation, ogcCacheCollectionId, layerId) = validated;
             var resource = layerValidation.Resource!;
             var publication = layerValidation.Publication!;
-            var ogcCacheCollectionId = ResponseCacheUtilities.CanonicalOgcCollectionId(
-                publication.Metadata.Id,
-                LayerValidationHelpers.AdvertisedCollectionId(publication, resource));
             var service = layerValidation.Service;
-
             var snapshot = layerValidation.Snapshot!;
-            // Storage handle resolution mirrors the FeatureServer V2 ports: when the V2
-            // graph carries no explicit storage binding for the publication, fall back to
-            // the service-local layer index. This is what test fixtures and the Postgres
-            // seed currently produce.
-            var storageLayerId = snapshot.ResolveStorageLayerId(publication, resource);
-            if (storageLayerId is not { } layerId)
-            {
-                return StandardErrorHelpers.CreateNotFound(context, $"Collection '{collectionId}' has no storage binding.");
-            }
 
-            var activity = Activity.Current;
-            activity?.SetTag(HonuaTelemetry.Tags.Protocol, HonuaTelemetry.Protocols.OgcFeatures);
-            activity?.SetTag(HonuaTelemetry.Tags.CollectionId, collectionId);
-            activity?.SetTag(HonuaTelemetry.Tags.LayerId, layerId.ToString(CultureInfo.InvariantCulture));
+            TagOgcFeaturesActivity(collectionId, layerId);
 
             featureActivity = HonuaTelemetry.StartFeatureActivity(
                 "query",
@@ -179,7 +159,7 @@ internal sealed partial class OgcFeaturesQueryHandler(
                 service,
                 resource,
                 publication,
-                storageLayerId.Value,
+                layerId,
                 FeatureProviderReadOperation.Query,
                 cancellationToken).ConfigureAwait(false);
             var resolvedStreamingFeatureStore = featureReader as IStreamingFeatureStore;
@@ -361,7 +341,8 @@ internal sealed partial class OgcFeaturesQueryHandler(
             if (canUseRawPointGeoJsonFastPath &&
                 featureReader is IPagedRawGeoServicesFeatureStore rawPointFeatureStore)
             {
-                pagedRawPointResult = await rawPointFeatureStore.QueryGeoServicesRawPointPageAsync(layerId, query, cancellationToken);
+                pagedRawPointResult = await rawPointFeatureStore.QueryGeoServicesRawPointPageAsync(
+                    layerId, query with { PreferRecordPointAttributes = true }, cancellationToken);
             }
             else if (canUseRawGeoJsonFastPath &&
                 featureReader is IPagedRawGeoJsonFeatureStore rawGeoJsonFeatureStore)
@@ -395,21 +376,6 @@ internal sealed partial class OgcFeaturesQueryHandler(
             else if (omitExactNumberMatched && featureReader is IPagedFeatureReader pagedFeatureReader)
             {
                 pagedFeatureResult = await pagedFeatureReader.QueryPageAsync(layerId, query, cancellationToken);
-                features = pagedFeatureResult.Value.Items
-                    .Select(feature =>
-                    {
-                        ImmutableArray<Link>? links = linkTemplate?.Build(
-                            OgcFeatureIdentifierResolver.FormatPublicId(feature, resource));
-                        return ToOgcFeature(
-                            feature,
-                            resource,
-                            outputAxisOrder,
-                            _geometryServices,
-                            projectedProperties,
-                            links,
-                            featureSchema ??= new GeoJsonFeatureBaseBuilder.PreparedSchema(resource, false));
-                    })
-                    .ToArray();
             }
             else if (useNativeGeoJson && featureReader is IGeoJsonFeatureStore geoJsonFeatureStore)
             {
@@ -433,19 +399,23 @@ internal sealed partial class OgcFeaturesQueryHandler(
             else
             {
                 featureResult = await featureReader.QueryAsync(layerId, query, cancellationToken);
-                if (!CanUseDirectFeatureWrite(outputFormat, linkTemplate))
+            }
+
+            var featureItems = pagedFeatureResult?.Items ?? featureResult?.Items;
+            var directFeatureWrite = featureItems.HasValue &&
+                (featureResult.HasValue || resource.ReadGeometryType() == MetadataV2GeometryType.Point) &&
+                CanUseDirectFeatureWrite(outputFormat, linkTemplate);
+            if (featureItems.HasValue && !directFeatureWrite)
+            {
+                features = MaterializeDirectFallbackFeatures(featureItems.Value, new DirectFeaturePayloadContext
                 {
-                    var fallbackCtx = new DirectFeaturePayloadContext
-                    {
-                        Resource = resource,
-                        AxisOrder = outputAxisOrder,
-                        GeometryServices = _geometryServices,
-                        ProjectedProperties = projectedProperties,
-                        LinkTemplate = linkTemplate,
-                        Schema = new GeoJsonFeatureBaseBuilder.PreparedSchema(resource, false)
-                    };
-                    features = MaterializeDirectFallbackFeatures(featureResult.Value.Items, fallbackCtx);
-                }
+                    Resource = resource,
+                    AxisOrder = outputAxisOrder,
+                    GeometryServices = _geometryServices,
+                    ProjectedProperties = projectedProperties,
+                    LinkTemplate = linkTemplate,
+                    Schema = new GeoJsonFeatureBaseBuilder.PreparedSchema(resource, false)
+                });
             }
             stopwatch.Stop();
             var queryTotalCount = pagedRawPointResult?.TotalCount
@@ -461,8 +431,7 @@ internal sealed partial class OgcFeaturesQueryHandler(
                                       ?? encodedResult?.HasMoreResults
                                       ?? featureResult?.HasMoreResults
                                       ?? false;
-            var directFeatureWrite = featureResult.HasValue && CanUseDirectFeatureWrite(outputFormat, linkTemplate);
-            var numberReturned = pagedRawPointResult?.Items.Length ?? pagedRawResult?.Items.Length ?? gmlResult?.Items.Length ?? (directFeatureWrite ? featureResult!.Value.Items.Length : features.Length);
+            var numberReturned = pagedRawPointResult?.Items.Length ?? pagedRawResult?.Items.Length ?? gmlResult?.Items.Length ?? featureItems?.Length ?? features.Length;
             if (gmlResult.HasValue)
             {
                 queryTotalCount = gmlResult.Value.TotalCount;
@@ -516,9 +485,18 @@ internal sealed partial class OgcFeaturesQueryHandler(
                 return await CreateRawCollectionResultAsync(context, payload, cacheTarget);
             }
 
-            if (featureResult.HasValue && CanUseDirectFeatureWrite(outputFormat, linkTemplate))
+            if (directFeatureWrite)
             {
-                var payload = CreateDirectFeatureCollectionPayload(featureResult.Value.Items, new() { Resource = resource, AxisOrder = outputAxisOrder, GeometryServices = _geometryServices, ProjectedProperties = projectedProperties, Links = links, NumberMatched = queryTotalCount });
+                var payload = CreateDirectFeatureCollectionPayload(featureItems!.Value, new()
+                {
+                    Resource = resource,
+                    AxisOrder = outputAxisOrder,
+                    GeometryServices = _geometryServices,
+                    ProjectedProperties = projectedProperties,
+                    Links = links,
+                    NumberMatched = queryTotalCount,
+                    IdFormat = pagedFeatureResult.HasValue ? FeatureIdFormat.StringOrInteger : FeatureIdFormat.AsProvided
+                });
                 return await CreateRawCollectionResultAsync(context, payload, cacheTarget);
             }
 
@@ -600,40 +578,20 @@ internal sealed partial class OgcFeaturesQueryHandler(
             collectionId = collectionValidation.Value!;
             featureId = featureValidation.Value!;
 
-            var layerValidation = await LayerValidationHelpers.ValidateCollectionWithAccessV2Async(
-                context,
-                collectionId,
-                requiredProtocol: OgcFeaturesProtocolName,
-                preferExactPublicationId: true,
-                preferAdvertisedCollectionId: true,
-                cancellationToken: cancellationToken);
-            if (!layerValidation.IsValid)
+            var (validated, collectionError) = await ResolveValidatedCollectionAsync(
+                context, collectionId, cancellationToken).ConfigureAwait(false);
+            if (collectionError is not null)
             {
-                return layerValidation.ErrorResult!;
+                return collectionError;
             }
 
+            var (layerValidation, ogcCacheCollectionId, layerId) = validated;
             var resource = layerValidation.Resource!;
             var publication = layerValidation.Publication!;
-            var ogcCacheCollectionId = ResponseCacheUtilities.CanonicalOgcCollectionId(
-                publication.Metadata.Id,
-                LayerValidationHelpers.AdvertisedCollectionId(publication, resource));
             var service = layerValidation.Service;
-
             var snapshot = layerValidation.Snapshot!;
-            // Storage handle resolution mirrors the FeatureServer V2 ports: when the V2
-            // graph carries no explicit storage binding for the publication, fall back to
-            // the service-local layer index. This is what test fixtures and the Postgres
-            // seed currently produce.
-            var storageLayerId = snapshot.ResolveStorageLayerId(publication, resource);
-            if (storageLayerId is not { } layerId)
-            {
-                return StandardErrorHelpers.CreateNotFound(context, $"Collection '{collectionId}' has no storage binding.");
-            }
 
-            var activity = Activity.Current;
-            activity?.SetTag(HonuaTelemetry.Tags.Protocol, HonuaTelemetry.Protocols.OgcFeatures);
-            activity?.SetTag(HonuaTelemetry.Tags.CollectionId, collectionId);
-            activity?.SetTag(HonuaTelemetry.Tags.LayerId, layerId.ToString(CultureInfo.InvariantCulture));
+            TagOgcFeaturesActivity(collectionId, layerId);
 
             featureActivity = HonuaTelemetry.StartFeatureActivity(
                 "feature",
@@ -691,7 +649,7 @@ internal sealed partial class OgcFeaturesQueryHandler(
                 service,
                 resource,
                 publication,
-                storageLayerId.Value,
+                layerId,
                 FeatureProviderReadOperation.Query,
                 cancellationToken).ConfigureAwait(false);
 
@@ -1697,4 +1655,47 @@ internal sealed partial class OgcFeaturesQueryHandler(
         }
     }
 
+    private static void TagOgcFeaturesActivity(string collectionId, int layerId)
+    {
+        var activity = Activity.Current;
+        activity?.SetTag(HonuaTelemetry.Tags.Protocol, HonuaTelemetry.Protocols.OgcFeatures);
+        activity?.SetTag(HonuaTelemetry.Tags.CollectionId, collectionId);
+        activity?.SetTag(HonuaTelemetry.Tags.LayerId, layerId.ToString(CultureInfo.InvariantCulture));
+    }
+
+    private readonly record struct ValidatedCollectionTarget(
+        LayerValidationHelpers.MetadataV2ValidationResult Validation,
+        string OgcCacheCollectionId,
+        int StorageLayerId);
+
+    private static async Task<(ValidatedCollectionTarget Target, IResult? Error)> ResolveValidatedCollectionAsync(
+        HttpContext context,
+        string collectionId,
+        CancellationToken cancellationToken)
+    {
+        var layerValidation = await LayerValidationHelpers.ValidateCollectionWithAccessV2Async(
+            context,
+            collectionId,
+            requiredProtocol: OgcFeaturesProtocolName,
+            preferExactPublicationId: true,
+            preferAdvertisedCollectionId: true,
+            cancellationToken: cancellationToken).ConfigureAwait(false);
+        if (!layerValidation.IsValid)
+        {
+            return (default, layerValidation.ErrorResult!);
+        }
+
+        var resource = layerValidation.Resource!;
+        var publication = layerValidation.Publication!;
+        var snapshot = layerValidation.Snapshot!;
+        if (snapshot.ResolveStorageLayerId(publication, resource) is not { } layerId)
+        {
+            return (default, StandardErrorHelpers.CreateNotFound(context, $"Collection '{collectionId}' has no storage binding."));
+        }
+
+        var ogcCacheCollectionId = ResponseCacheUtilities.CanonicalOgcCollectionId(
+            publication.Metadata.Id,
+            LayerValidationHelpers.AdvertisedCollectionId(snapshot, publication, resource));
+        return (new ValidatedCollectionTarget(layerValidation, ogcCacheCollectionId, layerId), null);
+    }
 }

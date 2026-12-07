@@ -24,7 +24,7 @@ using NSubstitute;
 namespace Honua.Server.Tests.Features.Export;
 
 [Protocol(TestProtocols.TestQuality)]
-public sealed class ExportJobServiceTests
+public sealed partial class ExportJobServiceTests
 {
     [UnitTheory]
     [InlineData(ExecutionJobStatus.Queued, OperationStatus.Queued)]
@@ -235,7 +235,8 @@ public sealed class ExportJobServiceTests
         wire.TryGetProperty("storageLayerId", out _).Should().BeFalse();
         store.Received(1).StreamFeaturesAsync(job.StorageLayerId, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>());
         progress.ProcessedFeatures.Should().Be(2, "the receipt counts rows actually exported, not the estimated 99");
-        progress.DownloadUrl.Should().Be("https://example.test/proof.csv");
+        progress.ArtifactFileId.Should().Be("csv-proof");
+        progress.DownloadUrl.Should().BeNull("a presigned link is issued per status read, never stored");
         progress.Warnings.Should().BeEmpty();
         scratchDirectory.Should().NotBeNull();
         Directory.Exists(scratchDirectory).Should().BeFalse();
@@ -250,6 +251,29 @@ public sealed class ExportJobServiceTests
                 ImmutableDictionary<string, object?>.Empty.Add("name", "Unlocated").Add("depth", null));
             await Task.CompletedTask;
         }
+    }
+
+    [UnitTest]
+    [Operation(Operations.Export)]
+    public async Task Execute_CompletedExport_StoresNoPresignedLink()
+    {
+        var storage = Substitute.For<ICloudFileStorage>();
+        storage.UploadAsync(Arg.Any<FileUploadRequest>(), Arg.Any<CancellationToken>())
+            .Returns(ExportJobTestData.Uploaded("csv-link", "text/csv"));
+        storage.GetPresignedUrlAsync(Arg.Any<string>(), Arg.Any<TimeSpan?>(), Arg.Any<CancellationToken>())
+            .Returns("https://signed.example/expires-with-the-signing-credentials");
+        var store = Substitute.For<IStreamingFeatureStore>();
+        store.StreamFeaturesAsync(Arg.Any<int>(), Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
+            .Returns(ExportJobTestData.CreateFeatures());
+        var progressStore = new ComparingInMemoryProgressStore();
+        var job = ExportJobTestData.CreateJob(Guid.NewGuid().ToString("N"));
+
+        var result = await ExecuteAsync(progressStore, (store, storage), job);
+
+        result.Status.Should().Be(ExecutionJobStatus.Succeeded);
+        (await progressStore.GetProgressAsync<ExportProgress>(job.JobId))!.DownloadUrl
+            .Should().BeNull("a stored presigned link stops working when the credentials that signed it rotate");
+        await storage.DidNotReceiveWithAnyArgs().GetPresignedUrlAsync(default!, default, default);
     }
 
     [UnitTest]
@@ -282,7 +306,7 @@ public sealed class ExportJobServiceTests
         result.Status.Should().Be(ExecutionJobStatus.Succeeded);
         var progress = await progressStore.GetProgressAsync<ExportProgress>(job.JobId);
         progress!.Status.Should().Be(OperationStatus.Completed);
-        progress.DownloadUrl.Should().Be("https://example.test/export.zip");
+        progress.ArtifactFileId.Should().Be("file-1");
         progress.ProcessedFeatures.Should().Be(1);
         progress.Warnings.Should().Contain(warning => warning.Contains("descriptive_name", StringComparison.Ordinal));
         uploaded.Position = 0;
@@ -417,8 +441,8 @@ public sealed class ExportJobServiceTests
 
         result.Status.Should().Be(ExecutionJobStatus.Succeeded);
         await storage.Received(1).UploadAsync(Arg.Any<FileUploadRequest>(), Arg.Any<CancellationToken>());
-        (await progressStore.GetProgressAsync<ExportProgress>(job.JobId))!.DownloadUrl
-            .Should().Be("https://example.test/rebuilt.csv");
+        (await progressStore.GetProgressAsync<ExportProgress>(job.JobId))!.ArtifactFileId
+            .Should().Be("rebuilt");
     }
 
     [UnitTheory]
@@ -454,7 +478,7 @@ public sealed class ExportJobServiceTests
         var progress = (await progressStore.GetProgressAsync<ExportProgress>(job.JobId))!;
         progress.Status.Should().Be(OperationStatus.Completed);
         progress.ErrorMessage.Should().BeNull();
-        progress.DownloadUrl.Should().Be("https://example.test/retried.csv");
+        progress.ArtifactFileId.Should().Be("retried");
     }
 
     [UnitTheory]

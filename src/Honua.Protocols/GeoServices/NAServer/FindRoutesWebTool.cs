@@ -62,21 +62,20 @@ internal static class FindRoutesWebTool
             }
 
             var result = await routing.SolveRouteAsync(request, ct).ConfigureAwait(false);
-            var solved = NAServerResultMapping.MapRoute(
-                result, request.OutSrid, includeRoutes: true, includeDirections: false);
+            var solved = NAServerResultMapping.MapRoute(result, new NAServerRouteOutput { OutSrid = request.OutSrid });
             var routes = JsonSerializer.SerializeToNode(solved.Routes, NAServerJsonContext.Default.NAServerRouteFeatureSet)!.AsObject();
             routes["fields"] = NAServerMetadata.BuildRouteFields();
             var document = new JsonObject
             {
                 ["results"] = new JsonArray
                 {
-                    new JsonObject
+                    (JsonNode)new JsonObject
                     {
                         ["paramName"] = "Output_Routes",
                         ["dataType"] = "GPFeatureRecordSetLayer",
                         ["value"] = routes,
                     },
-                    new JsonObject
+                    (JsonNode)new JsonObject
                     {
                         ["paramName"] = "Solve_Succeeded",
                         ["dataType"] = "GPBoolean",

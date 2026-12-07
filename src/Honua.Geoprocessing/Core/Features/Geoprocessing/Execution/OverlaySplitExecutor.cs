@@ -31,6 +31,7 @@ internal sealed class OverlaySplitExecutor(
         {
             var splitLayer = await OverlayExecutorSupport.ReadLayerAsync(
                 inputs, "split", opts.MaxArtifactBytes, opts.OutputRootDirectory, context, cancellationToken).ConfigureAwait(false);
+            OverlayExecutorSupport.AlignToInputSrid(splitLayer, source);
             return SplitByFeatures(source, splitLayer, splitField, cancellationToken);
         }
 
@@ -69,8 +70,8 @@ internal sealed class OverlaySplitExecutor(
                     continue;
                 }
 
-                var clipped = geometry.Intersection(zoneGeometry);
-                if (clipped is null || clipped.IsEmpty)
+                var clipped = OverlayExecutorSupport.OverlayIntersection(geometry, zoneGeometry);
+                if (clipped is null)
                 {
                     continue;
                 }

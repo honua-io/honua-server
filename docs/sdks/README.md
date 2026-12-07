@@ -29,27 +29,18 @@ Every SDK authenticates the same way the server does — see [Authenticate clien
 - **Bearer token** — `Authorization: Bearer <token>` for OIDC sign-in. Each SDK takes a static token or a refreshable token provider.
 - **GeoServices REST portal tokens** — for GeoServices REST clients; not needed when you use an SDK directly.
 
-Mint a scoped key once and reuse it across SDKs:
+Create a scoped key once and reuse it across SDKs. An administrator creates it in Console under
+**Settings** > **API keys**:
 
-The key-management operation does not yet have a high-level SDK wrapper, so call the endpoint with
-`httpx` (already installed as a `honua-admin` dependency):
+- **Permissions**: `read:<service>/*` for each service the app reads (or `read:<service>/<layer>` for
+  one layer). A key needs at least one permission; an empty list is refused.
+- **Allowed referrers**: the origins of the pages that use the key, such as `https://maps.example.com`,
+  when the key ships in a browser app.
 
-```python
-import os
-import httpx
-
-response = httpx.post(
-    f"{os.environ['HONUA_BASE_URL']}/api/v1/admin/api-keys",
-    headers={"X-API-Key": os.environ["HONUA_ADMIN_PASSWORD"]},
-    json={"name": "sdk-quickstart", "permissions": [], "expiresAt": None},
-)
-response.raise_for_status()
-print(response.json()["data"]["key"])
-```
-
-The response's `data.key` is shown once — store it as the API key your SDK client uses.
-`permissions` scopes the key to named admin operations; an empty list grants none, which is
-right for a key that only reads published data.
+The key is shown once; store it as the API key your SDK client uses. Keys used from browsers or in
+URLs are covered in [Restrict keys used from browsers or in URLs](../guides/secure/authentication.md#restrict-keys-used-from-browsers-or-in-urls).
+Never put the admin password in an app or send it over the network: on the AWS Launch Stack it is
+sealed and accepted only from the host itself.
 
 ## What the SDKs share
 

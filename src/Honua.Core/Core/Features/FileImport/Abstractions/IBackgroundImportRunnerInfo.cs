@@ -10,4 +10,7 @@ public interface IBackgroundImportRunnerInfo
     bool AcceptsBackgroundImports { get; }
 
     string? UnavailableReason { get; }
+
+    // A durable runner keeps jobs in the execution job store, whose heartbeats already recover them after a restart.
+    bool IsDurable { get; }
 }

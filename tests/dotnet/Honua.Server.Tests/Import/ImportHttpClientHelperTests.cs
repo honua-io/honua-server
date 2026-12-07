@@ -16,7 +16,8 @@ public sealed class ImportHttpClientHelperTests
     [Fact]
     public void CreatePinnedDnsHttpMessageHandler_UsesSocketsHandlerWithPinnedConnectCallback()
     {
-        var handler = ImportHttpClientHelper.CreatePinnedDnsHttpMessageHandler();
+        using var handler = Honua.Core.Features.Infrastructure.Validation.PinnedDnsConnector.CreatePinnedDnsHttpMessageHandler(
+            ImportHttpClientHelper.PinnedDnsOptions);
 
         var socketsHandler = handler.Should().BeOfType<SocketsHttpHandler>().Subject;
         socketsHandler.AllowAutoRedirect.Should().BeFalse();

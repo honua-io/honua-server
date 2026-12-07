@@ -135,7 +135,7 @@ internal static partial class FeatureServerEndpoints
 
             var result = await MetadataDocumentByteCache.GetOrBuildJsonAsync(
                 context,
-                CreateServiceMetadataCacheRequest(cacheInput)).ConfigureAwait(false);
+                CreateServiceMetadataCacheRequest(cacheInput).IndentedWhenRequested(context)).ConfigureAwait(false);
 
             FeatureServerLog.ServiceMetadataReturned(logger, service.Metadata.Name, cacheInput.Publications.Count);
             return result;
@@ -295,12 +295,11 @@ internal static partial class FeatureServerEndpoints
             }
 
             var schemaResource = await HideMaskedFieldsAsync(context, resource, cancellationToken).ConfigureAwait(false);
-            var (metadataResource, accessibleRelatedIds) = await ResolveAuthorizedRelationshipsResourceAsync(
+            var metadataResource = await ResolveAuthorizedRelationshipsResourceAsync(
                 context,
                 new RelationshipAccessContext
                 {
                     Service = service,
-                    Resource = resource,
                     SchemaResource = schemaResource,
                     Snapshot = snapshot
                 },
@@ -322,7 +321,7 @@ internal static partial class FeatureServerEndpoints
                 OfflineSyncEnabled = CapabilityFlagOptions.IsExperimentalEnabled(
                     context.RequestServices.GetRequiredService<IConfiguration>(),
                     "sync.offline"),
-                AccessibleRelatedResourceIds = accessibleRelatedIds
+                VisibleRelationships = metadataResource.Relationships
             };
 
             var result = await MetadataDocumentByteCache.GetOrBuildJsonAsync(
@@ -334,9 +333,9 @@ internal static partial class FeatureServerEndpoints
                         Resource = resource,
                         MetadataResource = metadataResource,
                         ExtrusionInfo = extrusionInfo,
-                        FeatureReader = featureReader,
+                        Services = context.RequestServices,
                         CancellationToken = cancellationToken
-                    })).ConfigureAwait(false);
+                    }).IndentedWhenRequested(context)).ConfigureAwait(false);
 
             FeatureServerLog.LayerMetadataReturned(logger, serviceId, resolvedLayerId, resource.Metadata.Name);
             return result;
@@ -370,14 +369,13 @@ internal static partial class FeatureServerEndpoints
         internal required MetadataV2Object Resource { get; init; }
         internal required MetadataV2Object MetadataResource { get; init; }
         internal required FeatureServerExtrusionInfo? ExtrusionInfo { get; init; }
-        internal required IFeatureReader FeatureReader { get; init; }
+        internal required IServiceProvider Services { get; init; }
         internal required CancellationToken CancellationToken { get; init; }
     }
 
     private sealed class RelationshipAccessContext
     {
         internal required MetadataV2Service Service { get; init; }
-        internal required MetadataV2Object Resource { get; init; }
         internal required MetadataV2Object SchemaResource { get; init; }
         internal required MetadataV2GraphSnapshot Snapshot { get; init; }
     }
@@ -442,7 +440,9 @@ internal static partial class FeatureServerEndpoints
                 var timeInfo = GeoServicesWithheldFields.WithoutWithheldTimeFields(
                     input.SchemaResource,
                     await BuildTimeInfoV2Async(
-                        args.Resource, input.Publication, input.Snapshot, args.FeatureReader, args.CancellationToken).ConfigureAwait(false));
+                        new MetadataV2ServiceLayerTriple(input.Service, input.Publication, args.Resource) { Snapshot = input.Snapshot },
+                        args.Services,
+                        args.CancellationToken).ConfigureAwait(false));
                 var drawingInfo = GeoServicesWithheldFields.WithoutWithheldReferences(
                     ResolveDrawingInfoV2(args.Resource, input.Snapshot), input.SchemaResource)
                     ?? BuildDefaultDrawingInfoV2(args.Resource);
@@ -469,15 +469,14 @@ internal static partial class FeatureServerEndpoints
             }
         };
 
-    private static async Task<(MetadataV2Object MetadataResource, IReadOnlyList<string> AccessibleRelatedIds)>
-        ResolveAuthorizedRelationshipsResourceAsync(
-            HttpContext context,
-            RelationshipAccessContext input,
-            CancellationToken cancellationToken)
+    private static async Task<MetadataV2Object> ResolveAuthorizedRelationshipsResourceAsync(
+        HttpContext context,
+        RelationshipAccessContext input,
+        CancellationToken cancellationToken)
     {
-        if (input.Resource.Relationships.Count == 0)
+        if (input.SchemaResource.Relationships.Count == 0)
         {
-            return (input.SchemaResource, Array.Empty<string>());
+            return input.SchemaResource;
         }
 
         var allPairs = GetRoutableFeaturePublicationsV2(input.Service, input.Snapshot, context);
@@ -488,19 +487,11 @@ internal static partial class FeatureServerEndpoints
             .Select(pair => pair.Resource.Metadata.Id)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-        var filtered = new List<MetadataV2Relationship>(input.Resource.Relationships.Count);
-        var relatedIds = new List<string>(input.Resource.Relationships.Count);
-        foreach (var relationship in input.Resource.Relationships)
+        return input.SchemaResource with
         {
-            if (accessibleResources.Contains(relationship.RelatedResourceId))
-            {
-                filtered.Add(relationship);
-                relatedIds.Add(relationship.RelatedResourceId);
-            }
-        }
-
-        relatedIds.Sort(StringComparer.OrdinalIgnoreCase);
-        return (input.SchemaResource with { Relationships = filtered }, relatedIds);
+            Relationships = [.. input.SchemaResource.Relationships
+                .Where(relationship => accessibleResources.Contains(relationship.RelatedResourceId))]
+        };
     }
 
     // Field names the caller's masks withhold are left out of schema listings, as hidden fields are.
@@ -508,6 +499,7 @@ internal static partial class FeatureServerEndpoints
         HttpContext context, MetadataV2Object resource, CancellationToken cancellationToken)
         => GeoServicesWithheldFields.HideMaskedFieldsAsync(context, resource, cancellationToken);
 
+    // A layer refused to the caller is left out of the listing; requesting it directly still answers 403.
     private static async Task<IReadOnlyList<(MetadataV2Layer Publication, MetadataV2Object Resource)>> HideMaskedFieldsAsync(
         HttpContext context,
         IReadOnlyList<(MetadataV2Layer Publication, MetadataV2Object Resource)> publications,
@@ -516,7 +508,11 @@ internal static partial class FeatureServerEndpoints
         var visible = new List<(MetadataV2Layer Publication, MetadataV2Object Resource)>(publications.Count);
         foreach (var (publication, resource) in publications)
         {
-            visible.Add((publication, await HideMaskedFieldsAsync(context, resource, cancellationToken).ConfigureAwait(false)));
+            if (await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync(context, resource, cancellationToken).ConfigureAwait(false)
+                is { } callerResource)
+            {
+                visible.Add((publication, callerResource));
+            }
         }
 
         return visible;

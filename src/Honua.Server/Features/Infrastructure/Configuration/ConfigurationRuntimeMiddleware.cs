@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Features.Infrastructure.Resilience;
+using Honua.Core.Features.Metadata.Caching;
 using Honua.Infrastructure.Models;
 using Npgsql;
 
@@ -31,9 +32,8 @@ internal static partial class ConfigurationRuntimeMiddleware
 
             try
             {
-                var refresh = context.RequestServices.GetRequiredService<ConfigurationRuntimeRefresh>();
                 context.Items[RequestConfigurationGeneration.ContextKey] =
-                    await refresh.RefreshAsync(context.RequestAborted).ConfigureAwait(false);
+                    await CaptureGenerationAsync(context).ConfigureAwait(false);
             }
             catch (Exception exception) when (exception is not OperationCanceledException and not OutOfMemoryException)
             {
@@ -43,6 +43,17 @@ internal static partial class ConfigurationRuntimeMiddleware
 
             await next(context).ConfigureAwait(false);
         });
+    }
+
+    // A read uses the generation this task's poller observed. A write, an admin request or a tool call
+    // reads it from Postgres, so it acts on the configuration committed before it started on any task.
+    private static Task<long> CaptureGenerationAsync(HttpContext context)
+    {
+        var refresh = context.RequestServices.GetRequiredService<ConfigurationRuntimeRefresh>();
+        var requireCurrent = context.RequestServices.GetService<IMetadataGraphFreshnessRequirement>()?.RequireCurrentRevision ?? true;
+        return requireCurrent
+            ? refresh.RefreshAsync(context.RequestAborted)
+            : refresh.GetCurrentGenerationAsync(context.RequestAborted);
     }
 
     private static bool IsExemptHealthPath(PathString path)

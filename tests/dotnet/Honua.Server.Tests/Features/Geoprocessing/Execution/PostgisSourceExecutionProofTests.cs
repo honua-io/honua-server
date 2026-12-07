@@ -11,7 +11,6 @@ using Honua.TestKit;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using NSubstitute;
-using Testcontainers.PostgreSql;
 using Xunit.Sdk;
 
 namespace Honua.Server.Tests.Features.Geoprocessing.Execution;
@@ -23,73 +22,83 @@ public sealed partial class PostgisSourceExecutionProofTests(WebAppFixture fixtu
     [Fact]
     public async Task Postgis_RegisteredExternalDatabase_PublishesOnlyPredicateWatermarkAndBboxMatches()
     {
-        const string password = "proof-secret-3950";
-        await using var external = new PostgreSqlBuilder().WithImage("postgis/postgis:17-3.5")
-            .WithDatabase("external_survey").WithUsername("postgres").WithPassword(password).Build();
-        await external.StartAsync();
-        var connectionString = external.GetConnectionString();
-        var builder = new NpgsqlConnectionStringBuilder(connectionString);
-        await using (var connection = new NpgsqlConnection(connectionString))
-        {
-            await connection.OpenAsync();
-            await using var command = new NpgsqlCommand("""
-                CREATE EXTENSION IF NOT EXISTS postgis;
-                CREATE TABLE survey (key integer PRIMARY KEY, name text, active boolean, updated_at timestamptz,
-                    reading numeric, geom geometry(PointZ,4326));
-                INSERT INTO survey VALUES
-                  (11,'Kīlauea 日本',true,'2026-01-02T00:00:00Z',12.5,ST_GeomFromEWKT('SRID=4326;POINT Z (1 2 3.25)')),
-                  (12,NULL,true,'2026-01-03T00:00:00Z',NULL,ST_GeomFromEWKT('SRID=4326;POINT Z (3 4 -1.5)')),
-                  (13,'last',true,'2026-01-04T00:00:00Z',0,ST_GeomFromEWKT('SRID=4326;POINT Z (5 6 9.75)')),
-                  (21,'inactive',false,'2026-01-03T00:00:00Z',99,ST_GeomFromEWKT('SRID=4326;POINT Z (1 2 3)')),
-                  (22,'too old',true,'2026-01-01T23:59:59Z',99,ST_GeomFromEWKT('SRID=4326;POINT Z (1 2 3)')),
-                  (23,'outside',true,'2026-01-03T00:00:00Z',99,ST_GeomFromEWKT('SRID=4326;POINT Z (50 60 3)')),
-                  (24,'null geometry',true,'2026-01-03T00:00:00Z',99,NULL);
-                """, connection);
-            await command.ExecuteNonQueryAsync();
-        }
-
-        // Register encrypted credentials in the actual Honua catalog (the first DB).
-        // The source table exists only in the second DB; catalog fallback cannot pass.
-        var encryption = fixture.GetService<IConnectionEncryptionService>();
-        var registry = fixture.GetService<ISecureConnectionRegistry>();
-        var registered = await registry.CreateConnectionAsync(DataConnection.CreateWithEncryptedCredentials(
-            "external-proof-" + Guid.NewGuid().ToString("N"), builder.Host!, builder.Port, builder.Database!, builder.Username!,
-            await encryption.EncryptConnectionStringAsync(connectionString), await encryption.GetCurrentKeyVersionAsync(),
-            "proof", sslRequired: false, sslMode: Honua.Core.Features.Security.Domain.SslMode.Disable));
+        // The source table lives in a second database on the same server; catalog fallback cannot pass.
+        var connectionString = await fixture.Postgres.CreateIsolatedDatabaseAsync(nameof(PostgisSourceExecutionProofTests));
         try
         {
-            var persisted = await registry.GetConnectionByNameAsync(registered.Name);
-            persisted.Should().NotBeNull();
-            persisted!.EncryptedConnectionString.Should().NotBeNullOrEmpty();
-            var realResolver = fixture.GetService<ISecureConnectionResolver>();
-            // Observe resolution while delegating to the real registry/decryption path.
-            var observed = Substitute.For<ISecureConnectionResolver>();
-            observed.ResolveConnectionStringAsync(registered.Name, Arg.Any<CancellationToken>())
-                .Returns(call => realResolver.ResolveConnectionStringAsync(registered.Name, call.ArgAt<CancellationToken>(1)));
-            var services = new ServiceCollection();
-            services.AddSingleton(observed);
-            services.AddSingleton(new RemoteSourceProof.Secrets([password, connectionString]));
-            services.AddSingleton<IDagFeatureSource>(new ExternalPostgisDagSource());
-            using var provider = services.BuildServiceProvider();
-            using var output = await RemoteSourceProof.Execute(provider, "source.postgis",
-                ("connectionName", registered.Name), ("table", "survey"), ("where", "active = true"),
-                ("since", "2026-01-02T00:00:00Z"), ("watermarkField", "updated_at"), ("bbox", "0,0,10,10"), ("outSrid", "4326"));
-            await observed.Received(1).ResolveConnectionStringAsync(registered.Name, Arg.Any<CancellationToken>());
-            output.RootElement.GetRawText().Should().NotContain(password).And.NotContain(connectionString);
-            AssertSelectedRows(output.RootElement);
-            using var wrong = await RemoteSourceProof.Execute(provider, "source.postgis",
-                ("connectionName", registered.Name), ("table", "survey"), ("where", "true"),
-                ("since", "2026-01-02T00:00:00Z"), ("watermarkField", "updated_at"), ("bbox", "0,0,10,10"));
-            // A real, valid artifact with an ignored predicate must fail the same oracle.
-            Action assert = () => AssertSelectedRows(wrong.RootElement);
-            assert.Should().Throw<XunitException>();
+            var builder = new NpgsqlConnectionStringBuilder(connectionString);
+            string[] secrets = string.IsNullOrEmpty(builder.Password) ? [connectionString] : [builder.Password, connectionString];
+            await using (var connection = new NpgsqlConnection(connectionString))
+            {
+                await connection.OpenAsync();
+                await using var command = new NpgsqlCommand("""
+                    CREATE EXTENSION IF NOT EXISTS postgis;
+                    CREATE TABLE survey (key integer PRIMARY KEY, name text, active boolean, updated_at timestamptz,
+                        reading numeric, geom geometry(PointZ,4326));
+                    INSERT INTO survey VALUES
+                      (11,'Kīlauea 日本',true,'2026-01-02T00:00:00Z',12.5,ST_GeomFromEWKT('SRID=4326;POINT Z (1 2 3.25)')),
+                      (12,NULL,true,'2026-01-03T00:00:00Z',NULL,ST_GeomFromEWKT('SRID=4326;POINT Z (3 4 -1.5)')),
+                      (13,'last',true,'2026-01-04T00:00:00Z',0,ST_GeomFromEWKT('SRID=4326;POINT Z (5 6 9.75)')),
+                      (21,'inactive',false,'2026-01-03T00:00:00Z',99,ST_GeomFromEWKT('SRID=4326;POINT Z (1 2 3)')),
+                      (22,'too old',true,'2026-01-01T23:59:59Z',99,ST_GeomFromEWKT('SRID=4326;POINT Z (1 2 3)')),
+                      (23,'outside',true,'2026-01-03T00:00:00Z',99,ST_GeomFromEWKT('SRID=4326;POINT Z (50 60 3)')),
+                      (24,'null geometry',true,'2026-01-03T00:00:00Z',99,NULL);
+                    """, connection);
+                await command.ExecuteNonQueryAsync();
+            }
 
-            await AssertPredicateCannotAdvanceSequenceAsync(connectionString);
-            await AssertQuotedFilterLiteralAsync(connectionString);
+            // Register encrypted credentials in the actual Honua catalog (the first DB).
+            var encryption = fixture.GetService<IConnectionEncryptionService>();
+            var registry = fixture.GetService<ISecureConnectionRegistry>();
+            var connectionId = Guid.NewGuid();
+            var connectionRecord = DataConnection.CreateWithEncryptedCredentials(
+                "external-proof-" + Guid.NewGuid().ToString("N"), builder.Host!, builder.Port, builder.Database!, builder.Username!,
+                await encryption.EncryptConnectionStringAsync(connectionId, connectionString), await encryption.GetCurrentKeyVersionAsync(),
+                "proof", sslRequired: false, sslMode: Honua.Core.Features.Security.Domain.SslMode.Disable);
+            connectionRecord.ConnectionId = connectionId;
+            var registered = await registry.CreateConnectionAsync(connectionRecord);
+            try
+            {
+                var persisted = await registry.GetConnectionByNameAsync(registered.Name);
+                persisted.Should().NotBeNull();
+                persisted!.EncryptedConnectionString.Should().NotBeNullOrEmpty();
+                var realResolver = fixture.GetService<ISecureConnectionResolver>();
+                // Observe resolution while delegating to the real registry/decryption path.
+                var observed = Substitute.For<ISecureConnectionResolver>();
+                observed.ResolveConnectionStringAsync(registered.Name, Arg.Any<CancellationToken>())
+                    .Returns(call => realResolver.ResolveConnectionStringAsync(registered.Name, call.ArgAt<CancellationToken>(1)));
+                var services = new ServiceCollection();
+                services.AddSingleton(observed);
+                services.AddSingleton(new RemoteSourceProof.Secrets(secrets));
+                services.AddSingleton<IDagFeatureSource>(new ExternalPostgisDagSource());
+                using var provider = services.BuildServiceProvider();
+                using var output = await RemoteSourceProof.Execute(provider, "source.postgis",
+                    ("connectionName", registered.Name), ("table", "survey"), ("where", "active = true"),
+                    ("since", "2026-01-02T00:00:00Z"), ("watermarkField", "updated_at"), ("bbox", "0,0,10,10"), ("outSrid", "4326"));
+                await observed.Received(1).ResolveConnectionStringAsync(registered.Name, Arg.Any<CancellationToken>());
+                var artifact = output.RootElement.GetRawText();
+                // The fixture password is not chosen here, so also look for its JSON-escaped form.
+                secrets.Concat(secrets.Select(secret => JsonSerializer.Serialize(secret)[1..^1]))
+                    .Should().AllSatisfy(secret => artifact.Should().NotContain(secret));
+                AssertSelectedRows(output.RootElement);
+                using var wrong = await RemoteSourceProof.Execute(provider, "source.postgis",
+                    ("connectionName", registered.Name), ("table", "survey"), ("where", "true"),
+                    ("since", "2026-01-02T00:00:00Z"), ("watermarkField", "updated_at"), ("bbox", "0,0,10,10"));
+                // A real, valid artifact with an ignored predicate must fail the same oracle.
+                Action assert = () => AssertSelectedRows(wrong.RootElement);
+                assert.Should().Throw<XunitException>();
+
+                await AssertPredicateCannotAdvanceSequenceAsync(connectionString);
+                await AssertQuotedFilterLiteralAsync(connectionString);
+            }
+            finally
+            {
+                await registry.DeleteConnectionAsync(registered.ConnectionId);
+            }
         }
         finally
         {
-            await registry.DeleteConnectionAsync(registered.ConnectionId);
+            await fixture.Postgres.DropDatabaseAsync(new NpgsqlConnectionStringBuilder(connectionString).Database!);
         }
     }
 

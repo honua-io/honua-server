@@ -5,6 +5,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using Honua.Core.Configuration;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
@@ -407,7 +408,7 @@ internal static partial class WmtsRequestHandlers
                 "WMTS request includes an option the configured feature provider does not support.",
                 StatusCodes.Status400BadRequest);
         }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
+        catch (Exception ex) when (ex is not OutOfMemoryException && !ExceptionMapper.IsLayerSourceRefusal(ex))
         {
             // Intentional catch-all: outermost WMTS request-dispatch boundary. Already
             // logged (with exception) and mapped to a WMTS ServiceExceptionReport.
@@ -729,7 +730,14 @@ internal static partial class WmtsRequestHandlers
         var verticalSelection = ResolveWmtsLayerVerticalSelection(layer, query);
         var renderDescriptors = new RenderLayerDescriptor[]
         {
-            BuildRenderDescriptor(layer, verticalSelection)
+            BuildRenderDescriptor(layer, verticalSelection) with
+            {
+                Source = new MetadataV2ServiceLayerTriple(service, layer.Publication, layer.Resource)
+                {
+                    StorageLayerId = layer.StorageLayerId,
+                    Snapshot = layer.Snapshot
+                }
+            }
         };
 
         var renderResult = isBuiltInGrid
@@ -1123,7 +1131,6 @@ internal static partial class WmtsRequestHandlers
         var request = new OgcClassicRasterSupport.RasterTileRequest
         {
             StorageLayerId = tile.Layer.StorageLayerId,
-            PublicationLayerIndex = tile.Layer.Publication.LayerIndex,
             PublicationId = tile.Layer.Publication.Metadata.Id,
             Snapshot = tile.Layer.Snapshot,
             TileMatrix = tile.TileMatrix,
@@ -1455,8 +1462,11 @@ internal static partial class WmtsRequestHandlers
 
             // Pre-fetch temporal extent ranges for all time-aware layers concurrently so
             // the capabilities layer loop does not issue a sequential DB round-trip per layer.
+            WmtsLayerReaderTarget[] temporalTargets = featureReader is null
+                ? []
+                : [.. visibleLayers.Select(layer => new WmtsLayerReaderTarget(service, layer, featureReader))];
             var wmtsTemporalRanges = await PrefetchWmtsTemporalRangesAsync(
-                visibleLayers, featureReader, logger, cancellationToken).ConfigureAwait(false);
+                request.HttpContext, temporalTargets, logger, cancellationToken).ConfigureAwait(false);
 
             var legendLayers = new HashSet<int>();
             var styleCatalog = request.HttpContext.RequestServices.GetService<ILayerStyleCatalog>();
@@ -1695,23 +1705,18 @@ internal static partial class WmtsRequestHandlers
     }
 
     private static async Task<Dictionary<int, MetadataV2TemporalRange>> PrefetchWmtsTemporalRangesAsync(
-        IReadOnlyList<WmtsLayer> layers,
-        IFeatureReader? featureReader,
+        HttpContext context,
+        IReadOnlyList<WmtsLayerReaderTarget> targets,
         ILogger logger,
         CancellationToken cancellationToken)
     {
-        if (featureReader is null)
-        {
-            return [];
-        }
-
-        var temporalLayers = layers
-            .Where(layer =>
-                !OgcClassicRasterSupport.IsRasterResource(layer.Resource) &&
-                TemporalExtentHelpers.HasOptInTemporalFields(layer.Resource))
+        var temporalTargets = targets
+            .Where(target =>
+                !OgcClassicRasterSupport.IsRasterResource(target.Layer.Resource) &&
+                TemporalExtentHelpers.HasOptInTemporalFields(target.Layer.Resource))
             .ToArray();
 
-        if (temporalLayers.Length == 0)
+        if (temporalTargets.Length == 0)
         {
             return [];
         }
@@ -1719,10 +1724,11 @@ internal static partial class WmtsRequestHandlers
         // A single layer whose temporal column cannot be aggregated must not 500 the
         // whole GetCapabilities document — skip its TIME dimension and keep the rest.
         var results = await RequestFanOut.SelectAsync(
-            temporalLayers,
-            (layer, layerCancellation) => ResolveWmtsTemporalRangeSafeAsync(layer, featureReader, logger, layerCancellation),
+            temporalTargets,
+            (target, layerCancellation) => ResolveWmtsTemporalRangeSafeAsync(context, target, logger, layerCancellation),
             cancellationToken).ConfigureAwait(false);
 
+        var temporalLayers = temporalTargets.Select(static target => target.Layer).ToArray();
         var dict = new Dictionary<int, MetadataV2TemporalRange>(temporalLayers.Length);
         for (var i = 0; i < temporalLayers.Length; i++)
         {
@@ -1736,17 +1742,19 @@ internal static partial class WmtsRequestHandlers
     }
 
     private static async Task<MetadataV2TemporalRange?> ResolveWmtsTemporalRangeSafeAsync(
-        WmtsLayer layer,
-        IFeatureReader featureReader,
+        HttpContext context,
+        WmtsLayerReaderTarget target,
         ILogger logger,
         CancellationToken cancellationToken)
     {
+        var layer = target.Layer;
         try
         {
+            var layerReader = await ResolveLayerReaderAsync(context, target, cancellationToken).ConfigureAwait(false);
             return await TemporalExtentHelpers.TryResolveTemporalRangeV2Async(
                 layer.Resource,
                 layer.StorageLayerId,
-                featureReader,
+                layerReader,
                 cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException)

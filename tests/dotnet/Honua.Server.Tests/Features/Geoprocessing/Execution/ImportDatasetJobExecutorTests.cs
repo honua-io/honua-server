@@ -119,6 +119,10 @@ public sealed class ImportDatasetJobExecutorTests : IAsyncLifetime
                 "all three imported features must be materialized in the configured operational schema");
         }
 
+        // Published fields are the key and the typed attributes; the properties document would
+        // carry attributes the layer hides, and created_at is bookkeeping.
+        (await PublishedFieldNamesAsync(layerId)).Should().Contain("name").And.NotContain(["properties", "created_at"]);
+
         // The extent-refresh step populated a non-null layer extent.
         var hasExtent = await LayerHasExtentAsync(layerId);
         hasExtent.Should().BeTrue("the extent refresh step must compute the layer extent");
@@ -330,6 +334,15 @@ public sealed class ImportDatasetJobExecutorTests : IAsyncLifetime
         return scalar is null or DBNull ? 0 : Convert.ToInt32(scalar, CultureInfo.InvariantCulture);
     }
 
+    private async Task<string[]> PublishedFieldNamesAsync(int layerId)
+    {
+        await using var connection = await _fixture.Postgres.GetConnectionAsync();
+        await using var command = new NpgsqlCommand(
+            "SELECT array_agg(field_name::text) FROM honua.layer_fields WHERE layer_id = @layerId", connection);
+        command.Parameters.AddWithValue("layerId", layerId);
+        return (string[])(await command.ExecuteScalarAsync())!;
+    }
+
     private async Task<bool> LayerHasExtentAsync(int layerId)
     {
         await using var connection = new NpgsqlConnection(_fixture.Postgres.ConnectionString);
@@ -355,7 +368,8 @@ public sealed class ImportDatasetJobExecutorTests : IAsyncLifetime
         builder.SearchPath = $"{_operationalSchema},public";
 
         connectionString = builder.ConnectionString;
-        var encrypted = await encryptionService.EncryptConnectionStringAsync(connectionString);
+        var connectionId = Guid.NewGuid();
+        var encrypted = await encryptionService.EncryptConnectionStringAsync(connectionId, connectionString);
         var keyVersion = await encryptionService.GetCurrentKeyVersionAsync();
         var sslRequired = builder.SslMode is Npgsql.SslMode.Require or Npgsql.SslMode.VerifyCA or Npgsql.SslMode.VerifyFull;
         var sslMode = Enum.Parse<CoreSslMode>(builder.SslMode.ToString(), true);
@@ -372,6 +386,7 @@ public sealed class ImportDatasetJobExecutorTests : IAsyncLifetime
             description: "Import dataset job integration test connection",
             sslRequired: sslRequired,
             sslMode: sslMode);
+        connection.ConnectionId = connectionId;
 
         var created = await registry.CreateConnectionAsync(connection);
         _connectionId = created.ConnectionId;

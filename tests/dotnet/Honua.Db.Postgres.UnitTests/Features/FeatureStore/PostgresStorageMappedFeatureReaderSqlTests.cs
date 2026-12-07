@@ -410,14 +410,16 @@ public sealed class PostgresStorageMappedFeatureReaderSqlTests
 
     [global::Xunit.Trait("Tier", "Fast")]
     [Fact]
-    public void BuildStatisticsAggregateExpression_WithNumericAggregate_CastsMappedSourceColumn()
+    public void BuildStatisticsAggregateExpression_WithNumericAggregate_LeavesOutNonFiniteValues()
     {
         var expression = PostgresStorageMappedFeatureReader.BuildStatisticsAggregateExpression(
             StatisticType.Avg,
             "\"longitude\"",
             Honua.Core.Features.Metadata.Domain.V2.MetadataV2FieldType.Double);
 
-        expression.Should().Be("AVG(NULLIF((\"longitude\")::text, '')::numeric)");
+        expression.Should().Be(
+            "(AVG(CASE WHEN (NULLIF((\"longitude\")::text, ''))::numeric IN ('NaN', 'Infinity', '-Infinity') " +
+            "THEN NULL ELSE (NULLIF((\"longitude\")::text, ''))::numeric END))::double precision");
     }
 
     [global::Xunit.Trait("Tier", "Fast")]
@@ -652,7 +654,7 @@ public sealed class PostgresStorageMappedFeatureReaderSqlTests
 
     [global::Xunit.Trait("Tier", "Fast")]
     [Fact]
-    public void BuildEncodedBinarySelect_WithPrefixedSchemaFieldAndJsonbColumn_AliasesInsteadOfThrowing()
+    public void BuildGeobufSelect_WithPrefixedSchemaFieldAndJsonbColumn_AliasesInsteadOfThrowing()
     {
         // A STAC extension queryable such as `eo:cloud_cover` is a declared, filterable field
         // whose name is not a bare SQL identifier. It is admitted to the projection (so it is
@@ -662,12 +664,12 @@ public sealed class PostgresStorageMappedFeatureReaderSqlTests
         var resource = CreatePrefixedFieldResource();
         var reader = CreateReader(resource, attributesColumn: "attributes");
         var method = typeof(PostgresStorageMappedFeatureReader).GetMethod(
-            "BuildEncodedBinarySelect",
+            "BuildGeobufSelect",
             BindingFlags.NonPublic | BindingFlags.Instance);
 
         method.Should().NotBeNull();
 
-        var build = () => method!.Invoke(reader, ["ST_AsFlatGeobuf", true, new FeatureQuery()]);
+        var build = () => method!.Invoke(reader, [new FeatureQuery()]);
 
         var sql = build.Should().NotThrow(
             "the default all-fields projection must not 500 on a field the schema declares")
@@ -683,38 +685,38 @@ public sealed class PostgresStorageMappedFeatureReaderSqlTests
 
     [global::Xunit.Trait("Tier", "Fast")]
     [Fact]
-    public void BuildEncodedBinarySelect_WithPrefixedSchemaFieldAndNoJsonbColumn_OmitsTheField()
+    public void BuildGeobufSelect_WithPrefixedSchemaFieldAndNoJsonbColumn_QuotesTheColumn()
     {
-        // Without an attributes column each field must be a real column, so a name that cannot
-        // be a column stays out of the projection rather than emitting unresolvable SQL.
+        // Without an attributes column each field is a real column; any name PostgreSQL stores
+        // is read through a quoted identifier.
         var resource = CreatePrefixedFieldResource();
         var reader = CreateReader(resource);
         var method = typeof(PostgresStorageMappedFeatureReader).GetMethod(
-            "BuildEncodedBinarySelect",
+            "BuildGeobufSelect",
             BindingFlags.NonPublic | BindingFlags.Instance);
 
         method.Should().NotBeNull();
 
-        var sql = method!.Invoke(reader, ["ST_AsFlatGeobuf", true, new FeatureQuery()])!.ToString();
+        var sql = method!.Invoke(reader, [new FeatureQuery()])!.ToString();
 
-        sql.Should().NotContain("eo:cloud_cover");
+        sql.Should().Contain("\"eo:cloud_cover\"");
         sql.Should().Contain("\"plain_field\"");
     }
 
     [global::Xunit.Trait("Tier", "Fast")]
     [Fact]
-    public void BuildEncodedBinarySelect_WithOverlongJsonbAlias_RejectsInsteadOfTruncating()
+    public void BuildGeobufSelect_WithOverlongJsonbAlias_RejectsInsteadOfTruncating()
     {
         var resource = CreatePrefixedFieldResource(
             new MetadataV2Field { Name = new string('a', 64), Type = MetadataV2FieldType.String });
         var reader = CreateReader(resource, attributesColumn: "attributes");
         var method = typeof(PostgresStorageMappedFeatureReader).GetMethod(
-            "BuildEncodedBinarySelect",
+            "BuildGeobufSelect",
             BindingFlags.NonPublic | BindingFlags.Instance);
 
         method.Should().NotBeNull();
 
-        var build = () => method!.Invoke(reader, ["ST_AsFlatGeobuf", true, new FeatureQuery()]);
+        var build = () => method!.Invoke(reader, [new FeatureQuery()]);
 
         build.Should().Throw<TargetInvocationException>()
             .Which.InnerException.Should().BeOfType<ArgumentException>()
@@ -751,10 +753,11 @@ public sealed class PostgresStorageMappedFeatureReaderSqlTests
     public void BuildFeatureSelect_GeographicStorageToWebMercator_ClampsBeforeTransform()
     {
         var sql = BuildFeatureSelect(new FeatureQuery { OutputSrid = 102100 }, storageSrid: 4326);
+        var geometry = FiniteGeometrySql.NullIfNonFinite("\"geom\"::geometry");
 
         sql.Should().Contain("WHEN 'ST_Point' THEN");
-        sql.Should().Contain("LEAST(GREATEST(ST_Y(\"geom\"::geometry), -85.0511287798066), 85.0511287798066)");
-        sql.Should().Contain("ELSE ST_ClipByBox2D(\"geom\"::geometry, ST_MakeEnvelope(-180, -85.0511287798066, 180, 85.0511287798066, 4326))");
+        sql.Should().Contain($"LEAST(GREATEST(ST_Y({geometry}), -85.0511287798066), 85.0511287798066)");
+        sql.Should().Contain($"ELSE ST_ClipByBox2D({geometry}, ST_MakeEnvelope(-180, -85.0511287798066, 180, 85.0511287798066, 4326))");
         sql.Should().Contain(", 102100)");
     }
 
@@ -763,7 +766,7 @@ public sealed class PostgresStorageMappedFeatureReaderSqlTests
     {
         var sql = BuildFeatureSelect(new FeatureQuery { OutputSrid = 4269 }, storageSrid: 4326);
 
-        sql.Should().Contain("ST_Transform(\"geom\"::geometry, 4269)");
+        sql.Should().Contain($"ST_Transform({FiniteGeometrySql.NullIfNonFinite("\"geom\"::geometry")}, 4269)");
         sql.Should().NotContain("ST_ClipByBox2D");
     }
 

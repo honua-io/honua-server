@@ -35,6 +35,8 @@ internal sealed class CreateAppTool : IMcpTool
 
     public string WorkflowFamily => McpTelemetry.WorkflowFamily.Execution;
 
+    public McpToolSideEffectClass SideEffectClass => McpToolSideEffectClass.DraftAuthoring;
+
     public McpToolDescriptor Describe() => new()
     {
         Name = ToolName,

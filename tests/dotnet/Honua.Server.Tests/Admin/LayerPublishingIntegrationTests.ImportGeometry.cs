@@ -81,11 +81,6 @@ public sealed partial class LayerPublishingIntegrationTests
         upload.Add(new StringContent(source), "File", scenario == "PointCsv" ? "points.csv" : "features.geojson");
         upload.Add(new StringContent($"geometry_{Guid.NewGuid():N}"), "TableName");
         upload.Add(new StringContent(targetSrid.ToString(System.Globalization.CultureInfo.InvariantCulture)), "TargetSrid");
-        using var sourceSrid = new StringContent("4326");
-        if (scenario == "PointCsv")
-        {
-            upload.Add(sourceSrid, "SourceSrid");
-        }
         using var response = await _client.PostAsync("/api/v1/admin/import/upload", upload);
         var payload = await response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(HttpStatusCode.OK, payload);
@@ -136,10 +131,10 @@ public sealed partial class LayerPublishingIntegrationTests
             return;
         }
         var published = await PublishLayerAsync(publishRequest);
-        _layerId = published.StorageLayerId;
+        TrackPublishedLayer(published);
         published.GeometryType.Should().Be(canonicalType);
 
-        using var featureMetadata = await GetGeometryJsonAsync($"/rest/services/{_serviceName}/FeatureServer/{_layerId}?f=json");
+        using var featureMetadata = await GetGeometryJsonAsync($"/rest/services/{_serviceName}/FeatureServer/{_layerIndex}?f=json");
         featureMetadata.RootElement.GetProperty("geometryType").GetString().Should().Be(esriType);
         featureMetadata.RootElement.GetProperty("extent").GetProperty("spatialReference")
             .GetProperty("wkid").GetInt32().Should().Be(targetSrid);

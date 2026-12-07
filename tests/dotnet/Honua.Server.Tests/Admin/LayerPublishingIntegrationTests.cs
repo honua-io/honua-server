@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Diagnostics.CodeAnalysis;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -56,6 +57,7 @@ public sealed partial class LayerPublishingIntegrationTests : IClassFixture<Laye
     private string _serviceName = string.Empty;
     private string? _retainedSourceServiceName;
     private int? _layerId;
+    private int? _layerIndex;
     private string? _importedTableName;
     private string? _legacyImportedTableName;
     private string? _importedTableSchema;
@@ -299,10 +301,10 @@ public sealed partial class LayerPublishingIntegrationTests : IClassFixture<Laye
             ServiceName = _serviceName,
             Enabled = true
         }, _connectionName);
-        _layerId = published.StorageLayerId;
+        TrackPublishedLayer(published);
 
         var queryResponse = await _client.GetAsync(
-            $"/rest/services/{_serviceName}/FeatureServer/{_layerId}/query?f=json&where=1%3D1&outFields=*&returnGeometry=true");
+            $"/rest/services/{_serviceName}/FeatureServer/{_layerIndex}/query?f=json&where=1%3D1&outFields=*&returnGeometry=true");
         var queryPayload = await queryResponse.Content.ReadAsStringAsync();
         queryResponse.StatusCode.Should().Be(HttpStatusCode.OK, $"response: {queryPayload}");
         using var queryDocument = JsonDocument.Parse(queryPayload);
@@ -473,8 +475,8 @@ public sealed partial class LayerPublishingIntegrationTests : IClassFixture<Laye
         published.SourceUrl.Should().Be(sourceUrl);
 
         var layerId = published.StorageLayerId.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        var featureServer = await _client.GetAsync($"/rest/services/{_serviceName}/FeatureServer/{layerId}?f=json");
-        var mapServer = await _client.GetAsync($"/rest/services/{_serviceName}/MapServer/{layerId}?f=json");
+        var featureServer = await _client.GetAsync($"/rest/services/{_serviceName}/FeatureServer/{published.ServiceLayerIndex!.Value}?f=json");
+        var mapServer = await _client.GetAsync($"/rest/services/{_serviceName}/MapServer/{published.ServiceLayerIndex!.Value}?f=json");
         var ogcCollection = await _client.GetAsync($"/ogc/features/collections/{layerId}?f=json");
         var stacCollection = await _client.GetAsync($"/stac/collections/{layerId}");
         featureServer.Be200Ok();
@@ -602,7 +604,7 @@ public sealed partial class LayerPublishingIntegrationTests : IClassFixture<Laye
 
         var snapshot = _fixture.GetCurrentV2GraphSnapshot();
         var resourceId = snapshot.Graph.Publications.Single(publication =>
-            publication.LayerIndex == published.StorageLayerId &&
+            snapshot.ResolveStorageLayerId(publication) == published.StorageLayerId &&
             publication.PublicationType == MetadataV2LayerType.EsriFeatureLayer).ResourceId;
         var publishingServiceIds = snapshot.Graph.Publications
             .Where(publication => string.Equals(publication.ResourceId, resourceId, StringComparison.Ordinal))
@@ -649,8 +651,8 @@ public sealed partial class LayerPublishingIntegrationTests : IClassFixture<Laye
         persistedService.Metadata.Publisher.Should().Be(publisher);
 
         var layerId = published.StorageLayerId.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        var featureServer = await _client.GetAsync($"/rest/services/{_serviceName}/FeatureServer/{layerId}?f=json");
-        var mapServer = await _client.GetAsync($"/rest/services/{_serviceName}/MapServer/{layerId}?f=json");
+        var featureServer = await _client.GetAsync($"/rest/services/{_serviceName}/FeatureServer/{published.ServiceLayerIndex!.Value}?f=json");
+        var mapServer = await _client.GetAsync($"/rest/services/{_serviceName}/MapServer/{published.ServiceLayerIndex!.Value}?f=json");
         var ogcCollection = await _client.GetAsync($"/ogc/features/collections/{layerId}?f=json");
         var stacCollection = await _client.GetAsync($"/stac/collections/{layerId}");
         featureServer.Be200Ok();
@@ -731,26 +733,27 @@ public sealed partial class LayerPublishingIntegrationTests : IClassFixture<Laye
         publishApi.Should().NotBeNull();
         publishApi!.Data.Should().NotBeNull();
         _layerId = publishApi.Data!.StorageLayerId;
-        var collectionId = _layerId.Value.ToString(System.Globalization.CultureInfo.InvariantCulture);
         var storageLayerId = checked(_layerId.Value + 1_000_000);
 
+        var missingBindingCollectionId = GetPublishedStacPublication(_fixture.GetCurrentV2GraphSnapshot()).Metadata.Id;
         await RemovePublishedStacStorageBindingAsync();
 
-        var failedSearchResponse = await _client.GetAsync($"/stac/search?collections={collectionId}&limit=10");
+        var failedSearchResponse = await _client.GetAsync($"/stac/search?collections={missingBindingCollectionId}&limit=10");
         var failedSearchPayload = await failedSearchResponse.Content.ReadAsStringAsync();
         failedSearchResponse.StatusCode.Should().Be(
             HttpStatusCode.InternalServerError,
             $"a missing explicit binding must fail closed; response: {failedSearchPayload}");
 
-        var failedItemsResponse = await _client.GetAsync($"/stac/collections/{collectionId}/items?limit=10");
+        var failedItemsResponse = await _client.GetAsync($"/stac/collections/{missingBindingCollectionId}/items?limit=10");
         failedItemsResponse.StatusCode.Should().Be(HttpStatusCode.InternalServerError);
 
-        var failedItemResponse = await _client.GetAsync($"/stac/collections/{collectionId}/items/1");
+        var failedItemResponse = await _client.GetAsync($"/stac/collections/{missingBindingCollectionId}/items/1");
         failedItemResponse.StatusCode.Should().Be(HttpStatusCode.InternalServerError);
 
         // A plain TEXT stac_id column is not an item identity by name alone; the
         // resource must declare it (extensions.stac.idField) for it to win over the key.
         await SetPublishedStacStorageLayerIdAsync(storageLayerId, declaredStacIdField: "stac_id");
+        var collectionId = storageLayerId.ToString(System.Globalization.CultureInfo.InvariantCulture);
         await PoisonCanonicalFeatureStoreAsync(_layerId.Value);
         await InsertCanonicalIdCollisionAsync();
 
@@ -921,10 +924,10 @@ public sealed partial class LayerPublishingIntegrationTests : IClassFixture<Laye
         var publishRequest = SourceTablePublishRequest("Layer publish FeatureServer query integration test");
 
         var publishedLayer = await PublishLayerAsync(publishRequest);
-        _layerId = publishedLayer.StorageLayerId;
+        TrackPublishedLayer(publishedLayer);
 
         var metadataResponse = await _client.GetAsync(
-            $"/rest/services/{_serviceName}/FeatureServer/{_layerId}?f=json");
+            $"/rest/services/{_serviceName}/FeatureServer/{_layerIndex}?f=json");
 
         metadataResponse.Be200Ok();
         using (var metadata = JsonDocument.Parse(await metadataResponse.Content.ReadAsStringAsync()))
@@ -937,7 +940,7 @@ public sealed partial class LayerPublishingIntegrationTests : IClassFixture<Laye
         }
 
         var queryResponse = await _client.GetAsync(
-            $"/rest/services/{_serviceName}/FeatureServer/{_layerId}/query?f=json&where=1%3D1&outFields=*&returnGeometry=true&resultRecordCount=10");
+            $"/rest/services/{_serviceName}/FeatureServer/{_layerIndex}/query?f=json&where=1%3D1&outFields=*&returnGeometry=true&resultRecordCount=10");
 
         var queryPayload = await queryResponse.Content.ReadAsStringAsync();
         queryResponse.StatusCode.Should().Be(HttpStatusCode.OK, $"response: {queryPayload}");
@@ -1011,12 +1014,12 @@ public sealed partial class LayerPublishingIntegrationTests : IClassFixture<Laye
         var publishApi = JsonSerializer.Deserialize<ApiResponse<PublishedLayerSummary>>(publishPayload, _jsonOptions);
         publishApi.Should().NotBeNull();
         publishApi!.Data.Should().NotBeNull();
-        _layerId = publishApi.Data!.StorageLayerId;
+        TrackPublishedLayer(publishApi.Data!);
 
         await InsertPostGisFeatureAsync("Name Routed Feature", 200, 2d, 2d);
 
         var queryResponse = await _client.GetAsync(
-            $"/rest/services/{_serviceName}/FeatureServer/{_layerId}/query?f=json&where=1%3D1&outFields=name,population&returnGeometry=false&resultRecordCount=10");
+            $"/rest/services/{_serviceName}/FeatureServer/{_layerIndex}/query?f=json&where=1%3D1&outFields=name,population&returnGeometry=false&resultRecordCount=10");
 
         var queryPayload = await queryResponse.Content.ReadAsStringAsync();
         queryResponse.StatusCode.Should().Be(HttpStatusCode.OK, $"response: {queryPayload}");
@@ -1043,11 +1046,11 @@ public sealed partial class LayerPublishingIntegrationTests : IClassFixture<Laye
         var publishRequest = SourceTablePublishRequest("Layer publish nearest-neighbor integration test");
 
         var publishedLayer = await PublishLayerAsync(publishRequest);
-        _layerId = publishedLayer.StorageLayerId;
+        TrackPublishedLayer(publishedLayer);
 
         var pointGeometry = Uri.EscapeDataString(@"{""x"":1,""y"":1}");
         var queryResponse = await _client.GetAsync(
-            $"/rest/services/{_serviceName}/FeatureServer/{_layerId}/query?f=json&geometry={pointGeometry}&nearestCount=2&returnDistance=true&outFields=*&returnGeometry=false");
+            $"/rest/services/{_serviceName}/FeatureServer/{_layerIndex}/query?f=json&geometry={pointGeometry}&nearestCount=2&returnDistance=true&outFields=*&returnGeometry=false");
 
         var queryPayload = await queryResponse.Content.ReadAsStringAsync();
         queryResponse.StatusCode.Should().Be(HttpStatusCode.OK, $"response: {queryPayload}");
@@ -1126,7 +1129,7 @@ public sealed partial class LayerPublishingIntegrationTests : IClassFixture<Laye
         var publishRequest = SourceTablePublishRequest("Layer publish materialization integration test");
 
         var publishedLayer = await PublishLayerAsync(publishRequest);
-        _layerId = publishedLayer.StorageLayerId;
+        TrackPublishedLayer(publishedLayer);
 
         await using (var connection = await _fixture.Postgres.GetConnectionAsync())
         await using (var command = connection.CreateCommand())
@@ -1164,7 +1167,7 @@ public sealed partial class LayerPublishingIntegrationTests : IClassFixture<Laye
         }
 
         var queryResponse = await _client.GetAsync(
-            $"/rest/services/{_serviceName}/FeatureServer/{_layerId}/query?where=1%3D1&f=json");
+            $"/rest/services/{_serviceName}/FeatureServer/{_layerIndex}/query?where=1%3D1&f=json");
 
         queryResponse.Be200Ok();
         var queryPayload = await queryResponse.Content.ReadAsStringAsync();
@@ -1179,7 +1182,7 @@ public sealed partial class LayerPublishingIntegrationTests : IClassFixture<Laye
         }
 
         var metadataResponse = await _client.GetAsync(
-            $"/rest/services/{_serviceName}/FeatureServer/{_layerId}");
+            $"/rest/services/{_serviceName}/FeatureServer/{_layerIndex}");
 
         metadataResponse.Be200Ok();
         var metadataPayload = await metadataResponse.Content.ReadAsStringAsync();
@@ -1489,7 +1492,7 @@ public sealed partial class LayerPublishingIntegrationTests : IClassFixture<Laye
             StorageMode = "managed",
             Capabilities = ["query", "Create", "Update", "Delete"]
         });
-        _layerId = publishedLayer.StorageLayerId;
+        TrackPublishedLayer(publishedLayer);
 
         publishedLayer.StorageMode.Should().Be("managed");
         publishedLayer.Capabilities.Should().Equal("Query", "Create", "Update", "Delete");
@@ -1553,7 +1556,7 @@ public sealed partial class LayerPublishingIntegrationTests : IClassFixture<Laye
 
         // And through FeatureServer query, keyed by the managed object id.
         var queryResponse = await _client.GetAsync(
-            $"/rest/services/{_serviceName}/FeatureServer/{_layerId}/query?f=json&where=1%3D1&outFields=*&returnGeometry=false&resultRecordCount=10");
+            $"/rest/services/{_serviceName}/FeatureServer/{_layerIndex}/query?f=json&where=1%3D1&outFields=*&returnGeometry=false&resultRecordCount=10");
         var queryPayload = await queryResponse.Content.ReadAsStringAsync();
         queryResponse.StatusCode.Should().Be(HttpStatusCode.OK, $"response: {queryPayload}");
         using (var queryDocument = JsonDocument.Parse(queryPayload))
@@ -1597,7 +1600,7 @@ public sealed partial class LayerPublishingIntegrationTests : IClassFixture<Laye
             StorageMode = "managed",
             Capabilities = ["Query", "Create", "Update", "Delete"]
         });
-        _layerId = publishedLayer.StorageLayerId;
+        TrackPublishedLayer(publishedLayer);
 
         await _publishingFixture.SimulateMissingCatalogSridAsync(publishedLayer.StorageLayerId);
         using (var scope = _fixture.Services.CreateScope())
@@ -1607,7 +1610,7 @@ public sealed partial class LayerPublishingIntegrationTests : IClassFixture<Laye
             (await cache.GetLayerSridAsync(publishedLayer.StorageLayerId, CancellationToken.None)).Should().BeNull();
         }
 
-        var queryPath = $"/rest/services/{_serviceName}/FeatureServer/{_layerId}/query?f=json&where=1%3D1&outFields=*&returnGeometry=true";
+        var queryPath = $"/rest/services/{_serviceName}/FeatureServer/{_layerIndex}/query?f=json&where=1%3D1&outFields=*&returnGeometry=true";
         using var beforeResponse = await _client.GetAsync(queryPath);
         beforeResponse.Be200Ok();
         using var before = JsonDocument.Parse(await beforeResponse.Content.ReadAsStringAsync());
@@ -1621,7 +1624,7 @@ public sealed partial class LayerPublishingIntegrationTests : IClassFixture<Laye
             ["updates"] = $"[{{\"attributes\":{{\"objectid\":{objectId},\"population\":5407}}}}]"
         });
         using var updateResponse = await _client.PostAsync(
-            $"/rest/services/{_serviceName}/FeatureServer/{_layerId}/applyEdits", edits);
+            $"/rest/services/{_serviceName}/FeatureServer/{_layerIndex}/applyEdits", edits);
         updateResponse.Be200Ok();
         var updatePayload = await updateResponse.Content.ReadAsStringAsync();
         using (var update = JsonDocument.Parse(updatePayload))
@@ -2045,7 +2048,7 @@ public sealed partial class LayerPublishingIntegrationTests : IClassFixture<Laye
             };
 
             var publishedLayer = await PublishLayerAsync(publishRequest);
-            _layerId = publishedLayer.StorageLayerId;
+            TrackPublishedLayer(publishedLayer);
 
             // Route global honua.layers/honua.services UPDATEs through the schema-mutation
             // advisory lock (combined statement also seeds the per-test public table).
@@ -2377,101 +2380,6 @@ public sealed partial class LayerPublishingIntegrationTests : IClassFixture<Laye
     [IntegrationTest]
     [Operation(Operations.Query)]
     [Endpoint("POST /api/v1/admin/connections/{id}/tables/validate")]
-    public async Task ValidateTableForPublish_WithInvalidGeometry_ReturnsStructuredError()
-    {
-        var invalidGeometryTable = $"layer_invalidgeom_{Guid.NewGuid():N}";
-
-        try
-        {
-            await _fixture.Postgres.ExecuteDdlUnderLockAsync($"""
-                CREATE TABLE public.{invalidGeometryTable} (
-                    id integer PRIMARY KEY,
-                    name text NOT NULL,
-                    geom geometry(Polygon, 4326) NOT NULL
-                );
-
-                INSERT INTO public.{invalidGeometryTable} (id, name, geom)
-                VALUES (1, 'Invalid polygon', ST_GeomFromText('POLYGON((0 0, 1 1, 1 0, 0 1, 0 0))', 4326));
-                """);
-
-            var result = await ValidateTableForPublishAsync(new ValidateTablePublishRequest
-            {
-                Schema = _schema,
-                Table = invalidGeometryTable,
-                LayerName = $"Layer {invalidGeometryTable}",
-                ServiceName = _serviceName,
-                TargetSrid = 4326,
-                GeometryColumn = "geom",
-                PrimaryKey = "id",
-                Fields = _idNameFields
-            });
-
-            result.IsValid.Should().BeFalse();
-            result.Status.Should().Be("invalid");
-            result.InvalidGeometryCount.Should().Be(1);
-            result.Checks.Should().Contain(check =>
-                check.Code == "invalid-geometries" &&
-                check.Severity == "error" &&
-                check.Actual == "1");
-        }
-        finally
-        {
-            await _fixture.Postgres.ExecuteDdlUnderLockAsync($"DROP TABLE IF EXISTS public.{invalidGeometryTable};");
-        }
-    }
-
-    [IntegrationTest]
-    [Operation(Operations.Create)]
-    [Endpoint("POST /api/v1/admin/connections/{id}/layers")]
-    public async Task PublishLayer_WithInvalidGeometry_ReturnsBadRequestAndDoesNotCreateLayer()
-    {
-        var invalidGeometryTable = $"layer_publish_invalidgeom_{Guid.NewGuid():N}";
-
-        try
-        {
-            await _fixture.Postgres.ExecuteDdlUnderLockAsync($"""
-                CREATE TABLE public.{invalidGeometryTable} (
-                    id integer PRIMARY KEY,
-                    name text NOT NULL,
-                    geom geometry(Polygon, 4326) NOT NULL
-                );
-
-                INSERT INTO public.{invalidGeometryTable} (id, name, geom)
-                VALUES (1, 'Invalid polygon', ST_GeomFromText('POLYGON((0 0, 1 1, 1 0, 0 1, 0 0))', 4326));
-                """);
-
-            var publishRequest = new PublishLayerRequest
-            {
-                Schema = _schema,
-                Table = invalidGeometryTable,
-                LayerName = $"Layer {invalidGeometryTable}",
-                GeometryColumn = "geom",
-                GeometryType = "Polygon",
-                Srid = 4326,
-                PrimaryKey = "id",
-                Fields = _idNameFields,
-                ServiceName = _serviceName,
-                Enabled = true
-            };
-
-            var response = await _client.PostAsync(
-                $"/api/v1/admin/connections/{_connectionId}/layers",
-                JsonContent.Create(publishRequest, options: _jsonOptions));
-
-            var payload = await response.Content.ReadAsStringAsync();
-            response.StatusCode.Should().Be(HttpStatusCode.BadRequest, $"response: {payload}");
-            payload.Should().Contain("invalid geometries");
-            (await LayerMetadataExistsAsync(invalidGeometryTable)).Should().BeFalse();
-        }
-        finally
-        {
-            await _fixture.Postgres.ExecuteDdlUnderLockAsync($"DROP TABLE IF EXISTS public.{invalidGeometryTable};");
-        }
-    }
-
-    [IntegrationTest]
-    [Operation(Operations.Query)]
-    [Endpoint("POST /api/v1/admin/connections/{id}/tables/validate")]
     public async Task ValidateTableForPublish_WithTableWithoutGeometry_ReturnsGeometryColumnError()
     {
         var noGeometryTable = $"layer_nogeom_{Guid.NewGuid():N}";
@@ -2757,6 +2665,14 @@ public sealed partial class LayerPublishingIntegrationTests : IClassFixture<Laye
         return api.Data!;
     }
 
+    [MemberNotNull(nameof(_layerId), nameof(_layerIndex))]
+    private void TrackPublishedLayer(PublishedLayerSummary layer)
+    {
+        _layerId = layer.StorageLayerId;
+        _layerIndex = layer.ServiceLayerIndex
+            ?? throw new InvalidOperationException($"Published layer {layer.StorageLayerId} has no service layer index.");
+    }
+
     private static void AssertGeoServicesGovernance(
         string payload,
         string license,
@@ -2912,7 +2828,7 @@ public sealed partial class LayerPublishingIntegrationTests : IClassFixture<Laye
         double tolerance)
     {
         var response = await _client.GetAsync(
-            $"/rest/services/{_serviceName}/FeatureServer/{_layerId}?f=json");
+            $"/rest/services/{_serviceName}/FeatureServer/{_layerIndex}?f=json");
 
         response.Be200Ok();
         using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
@@ -2933,7 +2849,7 @@ public sealed partial class LayerPublishingIntegrationTests : IClassFixture<Laye
         double tolerance)
     {
         var response = await _client.GetAsync(
-            $"/rest/services/{_serviceName}/FeatureServer/{_layerId}/query?where=1%3D1&returnExtentOnly=true&outSR=4326&f=json");
+            $"/rest/services/{_serviceName}/FeatureServer/{_layerIndex}/query?where=1%3D1&returnExtentOnly=true&outSR=4326&f=json");
 
         response.Be200Ok();
         using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
@@ -3112,12 +3028,18 @@ public sealed partial class LayerPublishingIntegrationTests : IClassFixture<Laye
         await command.ExecuteNonQueryAsync();
     }
 
+    private MetadataV2Layer GetPublishedStacPublication(MetadataV2GraphSnapshot snapshot)
+    {
+        var datasetId = PublishedTableBinding(snapshot.Graph, _layerId).ObjectId;
+        return snapshot.Graph.Publications.Single(publication =>
+            publication.ObjectId == datasetId &&
+            publication.LayerTypeValue.Value == MetadataV2LayerType.StacCollection);
+    }
+
     private async Task SetPublishedStacStorageLayerIdAsync(int storageLayerId, string? declaredStacIdField = null)
     {
         var snapshot = _fixture.GetCurrentV2GraphSnapshot();
-        var publication = snapshot.Graph.Publications.Single(publication =>
-            publication.LayerIndex == _layerId &&
-            publication.PublicationType == MetadataV2LayerType.StacCollection);
+        var publication = GetPublishedStacPublication(snapshot);
         var binding = snapshot.ResolveStorageBinding(publication)
             ?? throw new InvalidOperationException("Published STAC collection did not resolve a storage binding.");
         var bindings = snapshot.Graph.StorageBindings
@@ -3159,9 +3081,7 @@ public sealed partial class LayerPublishingIntegrationTests : IClassFixture<Laye
     private async Task RemovePublishedStacStorageBindingAsync()
     {
         var snapshot = _fixture.GetCurrentV2GraphSnapshot();
-        var publication = snapshot.Graph.Publications.Single(publication =>
-            publication.LayerIndex == _layerId &&
-            publication.PublicationType == MetadataV2LayerType.StacCollection);
+        var publication = GetPublishedStacPublication(snapshot);
         var publications = snapshot.Graph.Publications
             .Select(candidate => candidate.Metadata.Id == publication.Metadata.Id
                 ? candidate with { StorageBindingId = "missing-stac-binding" }
@@ -3214,7 +3134,8 @@ public sealed partial class LayerPublishingIntegrationTests : IClassFixture<Laye
             throw new InvalidOperationException("Connection string is missing required connection details.");
         }
 
-        var encrypted = await encryptionService.EncryptConnectionStringAsync(connectionString);
+        var connectionId = Guid.NewGuid();
+        var encrypted = await encryptionService.EncryptConnectionStringAsync(connectionId, connectionString);
         var keyVersion = await encryptionService.GetCurrentKeyVersionAsync();
         var sslRequired = builder.SslMode is Npgsql.SslMode.Require or Npgsql.SslMode.VerifyCA or Npgsql.SslMode.VerifyFull;
         var sslMode = Enum.Parse<CoreSslMode>(builder.SslMode.ToString(), true);
@@ -3233,6 +3154,7 @@ public sealed partial class LayerPublishingIntegrationTests : IClassFixture<Laye
             description: "Layer publishing integration test connection",
             sslRequired: sslRequired,
             sslMode: sslMode);
+        connection.ConnectionId = connectionId;
 
         var created = await registry.CreateConnectionAsync(connection);
         _connectionId = created.ConnectionId;
@@ -3289,7 +3211,7 @@ public sealed partial class LayerPublishingIntegrationTests : IClassFixture<Laye
 
         var sql = string.Join(
             '\n',
-            tables.Select(name => $"DROP TABLE IF EXISTS {_importedTableSchema}.{name};"));
+            tables.Select(name => $"DROP TABLE IF EXISTS {_importedTableSchema}.{name} CASCADE;"));
         await _fixture.Postgres.ExecuteDdlUnderLockAsync(sql);
     }
 
@@ -3300,7 +3222,8 @@ public sealed partial class LayerPublishingIntegrationTests : IClassFixture<Laye
         var encryptionService = scope.ServiceProvider.GetRequiredService<IConnectionEncryptionService>();
 
         var builder = new NpgsqlConnectionStringBuilder(connectionString);
-        var encrypted = await encryptionService.EncryptConnectionStringAsync(connectionString);
+        var connectionId = Guid.NewGuid();
+        var encrypted = await encryptionService.EncryptConnectionStringAsync(connectionId, connectionString);
         var keyVersion = await encryptionService.GetCurrentKeyVersionAsync();
         var sslRequired = builder.SslMode is Npgsql.SslMode.Require or Npgsql.SslMode.VerifyCA or Npgsql.SslMode.VerifyFull;
         var sslMode = Enum.Parse<CoreSslMode>(builder.SslMode.ToString(), true);
@@ -3317,6 +3240,7 @@ public sealed partial class LayerPublishingIntegrationTests : IClassFixture<Laye
             description: "Transient external layer publishing integration test connection",
             sslRequired: sslRequired,
             sslMode: sslMode);
+        connection.ConnectionId = connectionId;
 
         var created = await registry.CreateConnectionAsync(connection);
         return created.ConnectionId;

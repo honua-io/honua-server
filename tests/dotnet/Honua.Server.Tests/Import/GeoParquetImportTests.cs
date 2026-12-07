@@ -29,7 +29,7 @@ namespace Honua.Server.Tests.Import;
 [Operation(Operations.Import)]
 public sealed class GeoParquetImportTests : IAsyncLifetime
 {
-    private readonly WebAppFixture _fixture = new();
+    private readonly WebAppFixture _fixture = new WebAppFixture().UsePrivateDatabase();
     private HttpClient _client = null!;
     private string? _publishedServiceName;
 
@@ -161,7 +161,6 @@ public sealed class GeoParquetImportTests : IAsyncLifetime
         TargetSchema = "honua_data",
         TargetSrid = 7912,
         LoadMode = mode,
-        OverwriteExisting = true,
         KeyColumns = ["key"]
     };
 
@@ -542,11 +541,9 @@ public sealed class GeoParquetImportTests : IAsyncLifetime
         var response = await _client.PostAsync("/api/v1/admin/import/upload", content);
 
         // Assert
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        response.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
 
         var responseContent = await response.Content.ReadAsStringAsync();
-        responseContent.Should().Contain("geoparquet_reject_test");
-        responseContent.Should().Contain("\"success\":false");
         responseContent.Should().Contain("native geometry encodings");
         responseContent.Should().Contain("WKB");
     }
@@ -688,11 +685,9 @@ public sealed class GeoParquetImportTests : IAsyncLifetime
         var response = await _client.PostAsync("/api/v1/admin/import/upload", content);
 
         // Assert
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        response.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
 
         var responseContent = await response.Content.ReadAsStringAsync();
-        responseContent.Should().Contain("geoparquet_no_geo_test");
-        responseContent.Should().Contain("\"success\":false");
         // Must surface the specific validation reason, not "Import failed."
         responseContent.Should().Contain("geo");
     }
@@ -877,7 +872,7 @@ public sealed class GeoParquetImportTests : IAsyncLifetime
         content.Add(fileContent);
         content.Add(new StringContent(tableName), "TableName");
         content.Add(new StringContent(targetSrid.ToString(System.Globalization.CultureInfo.InvariantCulture)), "TargetSrid");
-        content.Add(new StringContent("true"), "OverwriteExisting");
+        content.AddLoadMode("Replace");
         return content;
     }
 }

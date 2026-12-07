@@ -37,6 +37,12 @@ public interface IConnectionDriver
     Task<ConnectionHealthStatus> TestConnectionAsync(string connectionString, CancellationToken cancellationToken = default);
 }
 
+// A connection driver that can say why a connection test failed.
+public interface IConnectionDiagnosingDriver : IConnectionDriver
+{
+    Task<ConnectionTestOutcome> DiagnoseConnectionAsync(string connectionString, CancellationToken cancellationToken = default);
+}
+
 public sealed record ConnectionTarget(
     string Host,
     int Port,

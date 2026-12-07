@@ -5,6 +5,7 @@ using System.Collections.Immutable;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Db.Postgres.Features.Infrastructure;
 using Npgsql;
 using CoreParameterizedQuery = Honua.Core.Features.FeatureStore.Domain.ParameterizedQuery;
 
@@ -126,7 +127,7 @@ internal sealed partial class FeatureDataAccess
         var ordinals = FeatureRowOrdinals.Resolve(reader);
         var rowContext = new FeatureRowReadContext
         {
-            AttributesReader = new FeatureAttributeReadContext(),
+            AttributesReader = new FeatureAttributeReadContext(plan.Request.FeatureQuery.JsonFields),
             Ordinals = ordinals,
             TotalCountMode = plan.TotalCountMode
         };
@@ -151,25 +152,61 @@ internal sealed partial class FeatureDataAccess
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using var budgetTransaction = await BeginBudgetTransactionAsync(connection, request.FeatureQuery, cancellationToken)
+            .ConfigureAwait(false);
         var readRequest = CreateReadRequest(
             connection,
             request.Query.Sql,
             cmd => AddQueryParameters(cmd, request.FeatureQuery, request.LayerId, request.Query.WhereParameters)) with
         {
-            Operation = "stream_select"
+            Operation = "stream_select",
+            Transaction = budgetTransaction ?? connection.Transaction,
+            CommandTimeoutSeconds = budgetTransaction is null
+                ? _queryTimeoutSeconds
+                : TransactionStatementBudget.CommandTimeoutSeconds(request.FeatureQuery.StatementBudget!.Value)
         };
 
-        await using var ownedReader = await ExecuteReaderWithPlanHealAsync(readRequest, cancellationToken).ConfigureAwait(false);
-        var reader = ownedReader.Reader;
+        await using (var ownedReader = await ExecuteReaderWithPlanHealAsync(readRequest, cancellationToken).ConfigureAwait(false))
+        {
+            var reader = ownedReader.Reader;
+            var rowContext = new FeatureRowReadContext
+            {
+                AttributesReader = new FeatureAttributeReadContext(request.FeatureQuery.JsonFields),
+                Ordinals = FeatureRowOrdinals.Resolve(reader)
+            };
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                yield return readRow(reader, rowContext);
+            }
+        }
 
-        var rowContext = new FeatureRowReadContext
+        if (budgetTransaction is not null)
         {
-            AttributesReader = new FeatureAttributeReadContext(),
-            Ordinals = FeatureRowOrdinals.Resolve(reader)
-        };
-        while (await reader.ReadAsync(cancellationToken))
+            await budgetTransaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    // A caller-owned transaction keeps its own settings; only an owned connection opens the budget transaction.
+    private static async Task<NpgsqlTransaction?> BeginBudgetTransactionAsync(
+        NpgsqlConnectionLease connection,
+        FeatureQuery featureQuery,
+        CancellationToken cancellationToken)
+    {
+        if (featureQuery.StatementBudget is not { } budget || connection.Transaction is not null)
         {
-            yield return readRow(reader, rowContext);
+            return null;
+        }
+
+        var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await TransactionStatementBudget.ApplyAsync(transaction, budget, cancellationToken).ConfigureAwait(false);
+            return transaction;
+        }
+        catch
+        {
+            await transaction.DisposeAsync().ConfigureAwait(false);
+            throw;
         }
     }
 }

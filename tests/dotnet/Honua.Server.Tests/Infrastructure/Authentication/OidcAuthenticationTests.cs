@@ -38,18 +38,18 @@ namespace Honua.Server.Tests.Infrastructure.Authentication;
 [Collection("Database.OidcAuthentication")]
 [Protocol(TestProtocols.Admin, TestProtocols.Health, TestProtocols.FeatureServer)]
 [Operation(Operations.Security)]
-public partial class OidcAuthenticationTests : IClassFixture<OidcAuthenticationTests.BearerHost>
+public partial class OidcAuthenticationTests
+    : IClassFixture<OidcAuthenticationTests.BearerHost>, IClassFixture<PrivateDatabaseFixtureAdapter>
 {
-    private const string TestConnectionEncryptionMasterKey = "AuthTestsConnectionMasterKey-123456";
     private const string TestAdminPassword = "TestAdminPassword123!";
     private readonly ITestOutputHelper _output;
-    private readonly DatabaseFixtureAdapter _database;
+    private readonly PrivateDatabaseFixtureAdapter _database;
     private readonly BearerHost _bearerHost;
     private const string TestSigningKey = "ThisIsATestSigningKeyThatIsLongEnoughForHS256Algorithm!";
     private const string TestIssuer = "https://test-issuer.example.com";
     private const string TestAudience = "test-client-id";
 
-    public OidcAuthenticationTests(DatabaseFixtureAdapter database, BearerHost bearerHost, ITestOutputHelper output)
+    public OidcAuthenticationTests(PrivateDatabaseFixtureAdapter database, BearerHost bearerHost, ITestOutputHelper output)
     {
         _database = database;
         _bearerHost = bearerHost;
@@ -75,94 +75,88 @@ public partial class OidcAuthenticationTests : IClassFixture<OidcAuthenticationT
         Dictionary<string, string?>? oidcSettings = null,
         string environmentName = "Test")
     {
-        return TestWebApplicationFactory.CreateForEnvironment(environmentName)
-            .WithWebHostBuilder(builder =>
+        return environmentName == "Production"
+            ? TestWebApplicationFactory.CreateWithInProcessTestKeyCustody(TestPostgresConnectionString, ConfigureHost)
+            : TestWebApplicationFactory.CreateForEnvironment(environmentName, ConfigureHost);
+
+        void ConfigureHost(IWebHostBuilder builder)
+        {
+            configure?.Invoke(builder);
+
+            if (oidcSettings != null)
             {
-                configure?.Invoke(builder);
-
-                if (oidcSettings != null)
+                foreach (var setting in oidcSettings)
                 {
-                    foreach (var setting in oidcSettings)
-                    {
-                        builder.UseSetting(setting.Key, setting.Value);
-                    }
+                    builder.UseSetting(setting.Key, setting.Value);
                 }
+            }
 
-                if (string.IsNullOrWhiteSpace(builder.GetSetting(WebHostDefaults.EnvironmentKey)))
-                {
-                    builder.UseEnvironment("Test");
-                }
+            if (string.IsNullOrWhiteSpace(builder.GetSetting(WebHostDefaults.EnvironmentKey)))
+            {
+                builder.UseEnvironment("Test");
+            }
 
-                builder.ConfigureAppConfiguration((context, configBuilder) =>
-                {
-                    var settings = new Dictionary<string, string?>
-                    {
-                        ["ConnectionStrings:DefaultConnection"] = TestPostgresConnectionString,
-                        ["ConnectionStrings:honua"] = TestPostgresConnectionString,
-                        ["Security:ConnectionEncryption:MasterKey"] = TestConnectionEncryptionMasterKey,
-                        ["HONUA_DEV_AUTH"] = "false"
-                    };
+            builder.ConfigureAppConfiguration((_, configBuilder) =>
+                configBuilder.AddInMemoryCollection(GetOidcAppSettings(builder, oidcSettings)));
+            builder.ConfigureTestServices(ConfigureOidcTestServices);
+        }
+    }
 
-                    if (oidcSettings != null)
-                    {
-                        foreach (var setting in oidcSettings)
-                        {
-                            settings[setting.Key] = setting.Value;
-                        }
-                    }
+    private Dictionary<string, string?> GetOidcAppSettings(
+        IWebHostBuilder builder,
+        Dictionary<string, string?>? oidcSettings)
+    {
+        var settings = new Dictionary<string, string?>
+        {
+            ["ConnectionStrings:DefaultConnection"] = TestPostgresConnectionString,
+            ["ConnectionStrings:honua"] = TestPostgresConnectionString,
+            ["HONUA_DEV_AUTH"] = "false"
+        };
 
-                    var configuredAdminPassword = builder.GetSetting("HONUA_ADMIN_PASSWORD");
-                    if (!string.IsNullOrWhiteSpace(configuredAdminPassword))
-                    {
-                        settings["HONUA_ADMIN_PASSWORD"] = configuredAdminPassword;
-                    }
+        if (oidcSettings is not null)
+        {
+            foreach (var setting in oidcSettings)
+            {
+                settings[setting.Key] = setting.Value;
+            }
+        }
 
-                    var devAuth = builder.GetSetting("HONUA_DEV_AUTH");
-                    if (!string.IsNullOrWhiteSpace(devAuth))
-                    {
-                        settings["HONUA_DEV_AUTH"] = devAuth;
-                    }
+        string[] hostSettings =
+            ["HONUA_ADMIN_PASSWORD", "HONUA_DEV_AUTH", "HONUA_ENABLE_BASIC_AUTH_COMPAT", "HONUA_REQUIRE_HTTPS_FOR_BASIC_AUTH"];
+        foreach (var key in hostSettings)
+        {
+            if (builder.GetSetting(key) is { } value && !string.IsNullOrWhiteSpace(value))
+            {
+                settings[key] = value;
+            }
+        }
 
-                    var basicCompat = builder.GetSetting("HONUA_ENABLE_BASIC_AUTH_COMPAT");
-                    if (!string.IsNullOrWhiteSpace(basicCompat))
-                    {
-                        settings["HONUA_ENABLE_BASIC_AUTH_COMPAT"] = basicCompat;
-                    }
+        return settings;
+    }
 
-                    var requireHttps = builder.GetSetting("HONUA_REQUIRE_HTTPS_FOR_BASIC_AUTH");
-                    if (!string.IsNullOrWhiteSpace(requireHttps))
-                    {
-                        settings["HONUA_REQUIRE_HTTPS_FOR_BASIC_AUTH"] = requireHttps;
-                    }
+    private void ConfigureOidcTestServices(IServiceCollection services)
+    {
+        services.RemoveAll<IDatabaseCompatibilityChecker>();
+        services.AddSingleton<IDatabaseCompatibilityChecker, AlwaysCompatibleDatabaseCompatibilityChecker>();
 
-                    configBuilder.AddInMemoryCollection(settings);
-                });
+        // Remove the real PostgreSQL services. IAdoNetDatabaseConnectionProvider is
+        // registered (ADR-0046) as a cast-factory that forwards to whatever
+        // IDatabaseConnectionProvider resolves to, so it must be removed alongside it —
+        // otherwise it dangles, pointing at a removed dependency, and any boot-time
+        // resolution (e.g. the Postgres replica/version/session services) throws.
+        services.RemoveAll<Npgsql.NpgsqlDataSource>();
+        services.RemoveAll<IDatabaseConnectionProvider>();
+        services.RemoveAll<IAdoNetDatabaseConnectionProvider>();
+        services.AddSingleton(_ => NpgsqlDataSource.Create(TestPostgresConnectionString));
 
-                builder.ConfigureTestServices(services =>
-                {
-                    services.RemoveAll<IDatabaseCompatibilityChecker>();
-                    services.AddSingleton<IDatabaseCompatibilityChecker, AlwaysCompatibleDatabaseCompatibilityChecker>();
-
-                    // Remove the real PostgreSQL services. IAdoNetDatabaseConnectionProvider is
-                    // registered (ADR-0046) as a cast-factory that forwards to whatever
-                    // IDatabaseConnectionProvider resolves to, so it must be removed alongside it —
-                    // otherwise it dangles, pointing at a removed dependency, and any boot-time
-                    // resolution (e.g. the Postgres replica/version/session services) throws.
-                    services.RemoveAll<Npgsql.NpgsqlDataSource>();
-                    services.RemoveAll<IDatabaseConnectionProvider>();
-                    services.RemoveAll<IAdoNetDatabaseConnectionProvider>();
-                    services.AddSingleton(_ => NpgsqlDataSource.Create(TestPostgresConnectionString));
-
-                    // Add mock implementations
-                    services.AddScoped<TestFeatureStore>();
-                    services.AddScoped<IFeatureReader>(provider => provider.GetRequiredService<TestFeatureStore>());
-                    services.AddScoped<IFeatureWriter>(provider => provider.GetRequiredService<TestFeatureStore>());
-                    services.AddScoped<ITileProvider>(provider => provider.GetRequiredService<TestFeatureStore>());
-                    services.AddScoped<IRelationshipStore>(provider => provider.GetRequiredService<TestFeatureStore>());
-                    services.AddScoped<IStreamingFeatureStore>(provider => provider.GetRequiredService<TestFeatureStore>());
-                    AddFeatureServerMetadataV2Graph(services);
-                });
-            });
+        // Add mock implementations
+        services.AddScoped<TestFeatureStore>();
+        services.AddScoped<IFeatureReader>(provider => provider.GetRequiredService<TestFeatureStore>());
+        services.AddScoped<IFeatureWriter>(provider => provider.GetRequiredService<TestFeatureStore>());
+        services.AddScoped<ITileProvider>(provider => provider.GetRequiredService<TestFeatureStore>());
+        services.AddScoped<IRelationshipStore>(provider => provider.GetRequiredService<TestFeatureStore>());
+        services.AddScoped<IStreamingFeatureStore>(provider => provider.GetRequiredService<TestFeatureStore>());
+        AddFeatureServerMetadataV2Graph(services);
     }
 
     private string TestPostgresConnectionString => _database.ConnectionString;
@@ -1733,6 +1727,24 @@ public partial class OidcAuthenticationTests : IClassFixture<OidcAuthenticationT
 
         // Assert - name should be extracted from preferred_username
         Assert.Equal("jdoe", result.FindFirst(ClaimTypes.Name)?.Value);
+    }
+
+    [UnitTheory]
+    [InlineData("email", "editor@example.com", "editor@example.com")]
+    [InlineData("cognito:username", "jdoe", "jdoe")]
+    public async Task ClaimsTransformation_EmailOnlyOrCognitoUser_NamesTheLoginNotTheSubject(
+        string claimType, string value, string expectedName)
+    {
+        var transformation = new OidcClaimsTransformation(
+            Options.Create(new OidcAuthenticationOptions { DefaultRole = "user" }),
+            new TestLogger<OidcClaimsTransformation>(),
+            EnterpriseEntitledServices());
+        var principal = new ClaimsPrincipal(new ClaimsIdentity(
+            [new Claim("sub", "6f1c2a9e-0000-4000-8000-000000000001"), new Claim(claimType, value)], "Bearer"));
+
+        var result = await transformation.TransformAsync(principal);
+
+        Assert.Equal(expectedName, result.FindFirst(ClaimTypes.Name)?.Value);
     }
 
     [UnitTest]

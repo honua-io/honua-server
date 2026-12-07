@@ -122,7 +122,7 @@ internal static partial class ManagedImportConnection
 
     private static async Task RefreshAsync(EnsureWork work, DataConnection existing)
     {
-        var encrypted = await work.Encryption.EncryptConnectionStringAsync(work.ConnectionString).ConfigureAwait(false);
+        var encrypted = await work.Encryption.EncryptConnectionStringAsync(existing.ConnectionId, work.ConnectionString).ConfigureAwait(false);
         var target = work.Target;
         existing.Host = target.Host;
         existing.Port = target.Address.Port;
@@ -148,7 +148,7 @@ internal static partial class ManagedImportConnection
             target.Address.Port,
             target.Address.DatabaseName,
             target.Address.Username,
-            await work.Encryption.EncryptConnectionStringAsync(work.ConnectionString).ConfigureAwait(false),
+            await work.Encryption.EncryptConnectionStringAsync(Id, work.ConnectionString).ConfigureAwait(false),
             await work.Encryption.GetCurrentKeyVersionAsync().ConfigureAwait(false),
             CreatedBy,
             Description,
@@ -165,6 +165,7 @@ internal static partial class ManagedImportConnection
         try
         {
             var stored = await work.Encryption.DecryptConnectionStringAsync(
+                existing.ConnectionId,
                 existing.EncryptedConnectionString,
                 existing.EncryptionKeyVersion).ConfigureAwait(false);
             return string.Equals(stored, work.ConnectionString, StringComparison.Ordinal);
@@ -285,9 +286,12 @@ internal static partial class ManagedImportConnection
         var builder = new NpgsqlConnectionStringBuilder(connectionString);
         // Runtime pool/startup settings are owned by the server data source. Secure
         // connections use the resolver's own pool and explicit schema-qualified queries.
+        // Without a Search Path keyword the login's role default applies, as for a
+        // connection a person registers to the same database.
         var changed = builder.Remove("Persist Security Info");
         changed |= builder.Remove("Multiplexing");
         changed |= builder.Remove("Options");
+        changed |= builder.Remove("Search Path");
         return changed ? builder.ConnectionString : connectionString;
     }
 

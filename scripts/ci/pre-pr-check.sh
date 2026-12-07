@@ -1286,9 +1286,12 @@ elif [[ "${AFFECTED}" == "ALL" ]] || affected_contains "Honua.Server.csproj"; th
             --runtime linux-x64 \
             --self-contained \
             -p:PublishAot=true \
-            -p:HonuaSkipAdminClientForAotVerification=true \
-            -p:HonuaSkipOracleForAotVerification=true \
-            -p:HonuaSkipSnowflakeForAotVerification=true \
+            -p:HonuaStoreProfile=postgis \
+            -p:HonuaUbuntuRuntimePublish=true \
+            -p:HonuaBuildProfile=full \
+            -p:HonuaUseSkiaNoDependencies=true \
+            -p:HonuaProtocolProfile=all \
+            -p:InvariantGlobalization=true \
             -p:StripSymbols=true \
             -o ./publish
     )

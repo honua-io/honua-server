@@ -504,8 +504,16 @@ internal static partial class SpatialAnalyticsRequestHandlers
     }
 
     // A reader fault that is not a validation error is a 500, so callers are not told the request was invalid.
-    private static IResult CreateReaderFailureResult(HttpContext context, string operation, Exception exception)
+    internal static IResult CreateReaderFailureResult(HttpContext context, string operation, Exception exception)
     {
+        if (exception is NotSupportedException)
+        {
+            return StandardErrorHelpers.CreateNotImplemented(
+                context,
+                $"Spatial analytics {operation} is not supported for this layer",
+                [LogValueRedactor.SanitizeForLog(exception.Message)]);
+        }
+
         if (exception is ArgumentException)
         {
             return StandardErrorHelpers.CreateBadRequest(

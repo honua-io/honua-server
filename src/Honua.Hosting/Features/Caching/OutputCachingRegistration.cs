@@ -43,7 +43,7 @@ internal static class OutputCachingRegistration
         {
             // Add dynamic tags and restrict caching to anonymous requests only.
             //
-            // excludeDefaultPolicy (SEC-20): the base policy applies to EVERY matched
+            // excludeDefaultPolicy: the base policy applies to EVERY matched
             // endpoint, so composing the framework default into it turns the whole
             // anonymous GET surface into a 60 s URL-keyed cache whether or not the
             // route asked for one. That contradicts the repository's caching rule

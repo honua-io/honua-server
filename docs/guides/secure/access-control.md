@@ -26,7 +26,7 @@ In the [API explorer](../../reference/openapi-and-explorer.md), run `PUT /api/v1
 }
 ```
 
-Reads stay public; writes now require the `editors` role. Omit `allowedRoles`/`allowedWriteRoles` fields you don't want to change — only supplied fields are patched. Per-layer metadata (including layer-level policy) is managed via `PUT /api/v1/admin/services/{serviceName}/layers/{serviceLayerIndex}/metadata`.
+Reads stay public; writes now require the `editors` role. Administrators always pass `allowedRoles` and `allowedWriteRoles`, so a list naming a role no group carries cannot lock you out of your own service. Omit `allowedRoles`/`allowedWriteRoles` fields you don't want to change — only supplied fields are patched. Per-layer metadata (including layer-level policy) is managed via `PUT /api/v1/admin/services/{serviceName}/layers/{serviceLayerIndex}/metadata`.
 
 ### 2. Create a role
 
@@ -54,11 +54,15 @@ Run `PUT /api/v1/admin/roles/{roleId}/permissions`, substituting the role id ret
 }
 ```
 
-Operations: `query` (read), `insert`, `update`, `delete`, `export`, `metadata`, `admin`, or `*`. Check the spelling: an operation name outside this list is stored without an error. `service` and `layer` accept `*`; a service-level grant (`layer:"*"`) implies all its layers. Grants never hard-deny — when none matches, the resource's access policy decides.
+Operations: `query` (read), `insert`, `update`, `delete`, `export`, `metadata`, `admin`, or `*`. A `query` grant also lets the role read that layer's metadata and draw it on a map, on every protocol: layer and service documents, collections and queryables, capabilities, legends, map images and tiles. What it describes and draws keeps the role's row filters and field masks. It allows nothing else: not edits, not `export` downloads, not `admin`, and nothing on other layers. A `metadata` grant alone lists and describes a layer without querying it. Check the spelling: an operation name outside this list is stored without an error. `service` and `layer` accept `*`; a service-level grant (`layer:"*"`) implies all its layers. Grants never hard-deny — when none matches, the resource's access policy decides.
 
-### 4. Assign roles to users
+### 4. Add a user
 
-Run `PUT /api/v1/admin/users/{userId}/roles`, substituting the user's OIDC id, with this body:
+People are created in your identity provider and sign in through it; the admin API has no endpoint that creates users. An identity provider configured for SCIM can also provision users through `/scim/v2/Users` ([identity provider compatibility](../../reference/compatibility/idp-conformance-matrix.md)). Add the person there, with the role or group claim your installation maps (`Rbac__RoleClaimType`, default `roles`; `Oidc__AdminRoles` for administrators, default `admin` and `administrator`). On the AWS Launch Stack with its default Amazon Cognito sign-in, create the user in the stack's user pool (the `CognitoUserPoolId` output) and add them to the `admin` group; that pool holds administrators. `GET /api/v1/admin/users` lists the users Honua manages, which are the ones provisioned through SCIM; a person who only signs in through the identity provider gets roles from the token's role claim and is not listed. The Console's Users page lists managed users who hold a role; people who only sign in through the identity provider are managed there.
+
+### 5. Assign roles to users
+
+Run `PUT /api/v1/admin/users/{userId}/roles`, substituting the user's id, with this body:
 
 ```json
 {
@@ -66,9 +70,9 @@ Run `PUT /api/v1/admin/users/{userId}/roles`, substituting the user's OIDC id, w
 }
 ```
 
-The list replaces the user's role set. `GET /api/v1/admin/users` lists known users (OIDC sign-ins appear after first login). Roles also flow from your IdP's token claims (`Rbac__RoleClaimType`, default `roles`). An API key is not a member of a role you create: giving a key a role's name as a permission does not let it pass `allowedWriteRoles` or use that role's grants.
+The list replaces the user's role set. `{userId}` is a user listed by `GET /api/v1/admin/users`. Roles also flow from your IdP's token claims (`Rbac__RoleClaimType`, default `roles`). An API key is not a member of a role you create: giving a key a role's name as a permission does not let it pass `allowedWriteRoles` or use that role's grants.
 
-### 5. Restrict which rows a role can see (row-level security)
+### 6. Restrict which rows a role can see (row-level security)
 
 RBAC grants control whether a role can query a layer; **row-level security (RLS)** narrows *which features* the query returns. An RLS policy attaches a row-visibility predicate — a layer attribute compared against the caller's claim — to a `(role, service, layer)` scope. Matching policies are AND-ed into the query `WHERE` clause server-side, pushed to PostgreSQL, and applied identically across every query protocol (GeoServices REST, OGC API Features, OData).
 
@@ -96,6 +100,11 @@ RLS is **fail-secure**: if a matching policy exists but the caller carries no va
 RLS controls which *rows* a role sees. Field-mask policies control which attribute
 fields a role can read. Matching field masks remove the named fields, with
 case-insensitive matching, even when the client explicitly requests them.
+
+Creating either kind of policy checks its scope against the catalog. A concrete `service`
+or `layer` that does not exist, or an `attribute` that no targeted layer has, is rejected
+with `400` naming what was not found, so a typo is never saved as a policy that applies
+to nothing.
 
 Row-level security and field-mask policies are enforced by the PostgreSQL provider.
 Layers served by another provider (DuckDB, MySQL/MariaDB, SQL Server, Oracle,

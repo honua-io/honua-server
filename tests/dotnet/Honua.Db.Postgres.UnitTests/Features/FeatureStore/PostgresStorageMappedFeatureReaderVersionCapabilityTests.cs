@@ -99,7 +99,7 @@ public sealed partial class PostgresStorageMappedFeatureReaderVersionCapabilityT
             _ => new DataConnection { Id = "encrypted", IsEncrypted = true, EncryptedConnectionString = [1], EncryptionKeyVersion = 2 }
         };
         var encryption = Substitute.For<IConnectionEncryptionService>();
-        encryption.DecryptConnectionStringAsync(Arg.Any<byte[]>(), Arg.Any<int>()).Returns(
+        encryption.DecryptConnectionStringAsync(Arg.Any<Guid>(), Arg.Any<byte[]>(), Arg.Any<int>()).Returns(
             binding switch
             {
                 "equivalent-encrypted" => Task.FromResult(ManagedConnection),

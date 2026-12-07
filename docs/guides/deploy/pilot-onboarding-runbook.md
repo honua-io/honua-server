@@ -19,13 +19,7 @@ The repository Docker Compose stack supplies PostGIS and migrations. `docker-com
 python3 scripts/docker/quickstart.py --init-only
 ```
 
-`docker-compose.yml` maps `HONUA_CONNECTION_ENCRYPTION_MASTER_KEY` from `.env` into the container's `Security__ConnectionEncryption__MasterKey` with a development fallback. Set a 32+ character `HONUA_CONNECTION_ENCRYPTION_MASTER_KEY` in `.env` before storing encrypted connection credentials. If you populate `.env` manually instead of running the initializer, set all three variables:
-
-```bash
-POSTGRES_PASSWORD=replace-with-postgres-password
-HONUA_ADMIN_PASSWORD=replace-with-admin-password
-HONUA_CONNECTION_ENCRYPTION_MASTER_KEY=replace-with-32-plus-character-secret
-```
+The local Compose stack uses ephemeral protection keys. Keep it disposable. Protected credentials that must survive a restart belong in a deployment configured with [managed wrapping keys](configuration.md#managed-wrapping-keys).
 
 Start the stack normally. PostgreSQL holds shared durable job, queue, workflow, and coordination state:
 
@@ -54,8 +48,8 @@ Production pilots need these prerequisites before traffic is routed:
 |---|---|
 | PostGIS | PostgreSQL with PostGIS enabled, reachable from every Honua replica. |
 | `ConnectionStrings__DefaultConnection` | Primary PostGIS connection string. Migrations run at startup unless `HONUA_SKIP_MIGRATIONS=true`; do not skip them for a new pilot. |
-| `HONUA_ADMIN_PASSWORD` | Strong admin secret delivered through the platform secret store. Admin endpoints refuse to operate without it in production. |
-| `Security__ConnectionEncryption__MasterKey` | 32+ character secret when storing encrypted connection credentials. |
+| `HONUA_ADMIN_PASSWORD` | Admin secret delivered through the platform secret store. Startup is refused without it unless OIDC sign-in is configured. See [Production startup requirements](../../reference/configuration/environment-variables.md#production-startup-requirements). |
+| Managed wrapping keys | [Configure AWS KMS or Vault Transit](configuration.md#managed-wrapping-keys) with separate keys and a workload identity. |
 | `Metadata__Environment` | Stable environment id for this deployment, for example `dev`, `staging`, or `prod`. Defaults to `default` if unset. |
 | Durable job prerequisites | All participating replicas and compatible workers must reach the shared system PostgreSQL database. Retain output artifacts in storage accessible to the workers and clients that need them. |
 
@@ -81,7 +75,7 @@ Use the environment id from `Metadata__Environment` for `METADATA_ENV`; if neith
 | Compose PostGIS | `docker compose exec postgres pg_isready -U honua_user -d honua_dev` | `accepting connections` |
 | Honua per-replica cache | Run `GET /api/v1/admin/cache/status` in the authorized [API explorer](../../reference/openapi-and-explorer.md) | `isHealthy: true`; `isUsingFallback: false` |
 | Runtime config | Run `GET /api/v1/admin/config` in the authorized API explorer | Effective env-derived config is visible |
-| Performance and license health | Open Honua Console's **Operate → Health** view (backed by `/healthz/metrics`) | JSON status is `healthy` |
+| Operational health | Open Honua Console's **Operate → Health** view (backed by `GET /api/v1/admin/observability/ops-health`) | `overallStatus` is `Healthy` |
 
 If `/healthz/ready` returns `503` and the body is `Not Ready`, use `/api/v1/admin/cache/status`, database logs, and server logs to identify whether the failing check is migrations, PostGIS, the local cache, or feature-change storage.
 
@@ -128,7 +122,7 @@ No rows means no active snapshot for that environment. A row in another environm
 | `503 Distributed import coordination is unavailable` | Queued GeoServices REST/GeoServer import coordination is unavailable. | Inspect import logs, shared PostgreSQL connectivity, and migrations. | Restore the named dependency and inspect the import status before retrying. |
 | `/healthz/ready` returns `503` with body `Not Ready` | Migrations, PostGIS, configured cache, or feature-change storage failed readiness. | Check server logs, database health, and `/api/v1/admin/cache/status`. | Fix the named dependency and restart only if configuration changed. |
 | Admin calls return `401` in a fresh pilot | `HONUA_ADMIN_PASSWORD` was not set in the running container or the request omitted `X-API-Key`. | Check effective deployment env and request headers. | Set the admin password through the deployment secret store and send `X-API-Key: <password>`. |
-| Creating a saved connection fails with `Master key not configured` | `Security__ConnectionEncryption__MasterKey` is absent or shorter than 32 characters. | Check env configuration. | Set a 32+ character master key and restart before storing encrypted connection credentials. |
+| The server refuses to start or cannot read a saved connection | Verify the configured [managed wrapping keys](configuration.md#managed-wrapping-keys), the workload identity and any historical key versions. For a disposable instance using ephemeral protection, reinitialize its state. |
 
 ## Before handoff
 

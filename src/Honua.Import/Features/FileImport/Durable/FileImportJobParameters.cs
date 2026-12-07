@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Globalization;
+using Honua.Core.Features.AuditLog.Abstractions;
 using Honua.Core.Features.Import.Domain;
 
 namespace Honua.Import.FileImport.Durable;
@@ -16,10 +17,10 @@ internal static class FileImportJobParameters
     public const string SourceSrid = "import.source_srid";
     public const string DatumTransformationName = "import.datum_transformation_name";
     public const string SourceLayer = "import.source_layer";
+    public const string CsvEncoding = "import.csv_encoding";
     public const string DatumTransformationWkid = "import.datum_transformation_wkid";
     public const string CoordinateEpoch = "import.coordinate_epoch";
     public const string TargetSrid = "import.target_srid";
-    public const string OverwriteExisting = "import.overwrite_existing";
     public const string LoadMode = "import.load_mode";
     public const string KeyColumns = "import.key_columns";
     public const string SourceKind = "import.source_kind";
@@ -29,6 +30,10 @@ internal static class FileImportJobParameters
     public const string CorrelationId = "import.correlation_id";
     public const string AuditId = "import.audit_id";
     public const string ProposalId = "import.proposal_id";
+    public const string RequestedBy = "import.requested_by";
+    public const string RequestedByType = "import.requested_by_type";
+    public const string RequestedByName = "import.requested_by_name";
+    public const string RequestedBySubject = "import.requested_by_subject";
 
     public const string ObjectStoreUri = "import.object_store_uri";
 
@@ -39,6 +44,8 @@ internal static class FileImportJobParameters
     public const string ObjectStoreContentType = "import.object_store_content_type";
 
     public const string Runner = "import.runner";
+
+    private const string EarlierOverwriteExisting = "import.overwrite_existing";
 
     public static Dictionary<string, string> Build(ImportRequest request, long fileSizeBytes)
     {
@@ -54,9 +61,9 @@ internal static class FileImportJobParameters
             throw new InvalidOperationException("An object-store import job requires the preflight ETag.");
         }
 
-        if (request.CsvOptions is not null)
+        if (request.CsvOptions is not null && request.CsvOptions != new CsvImportOptions { Encoding = request.CsvOptions.Encoding })
         {
-            throw new NotSupportedException("CSV import options are not carried by durable file-import jobs.");
+            throw new NotSupportedException("CSV import options other than the encoding are not carried by durable file-import jobs.");
         }
 
         var parameters = new Dictionary<string, string>(StringComparer.Ordinal)
@@ -64,7 +71,6 @@ internal static class FileImportJobParameters
             [FileName] = request.FileName,
             [FileSizeBytes] = fileSizeBytes.ToString(CultureInfo.InvariantCulture),
             [TableName] = request.TableName,
-            [OverwriteExisting] = request.OverwriteExisting ? "true" : "false",
             [LoadMode] = request.LoadMode.ToString(),
             [SourceKind] = request.SourceKind,
         };
@@ -86,6 +92,7 @@ internal static class FileImportJobParameters
         AddIfPresent(parameters, SourceSrid, request.SourceSrid?.ToString(CultureInfo.InvariantCulture));
         AddIfPresent(parameters, DatumTransformationName, request.DatumTransformationName);
         AddIfPresent(parameters, SourceLayer, request.SourceLayer);
+        AddIfPresent(parameters, CsvEncoding, request.CsvOptions?.Encoding);
         AddIfPresent(parameters, DatumTransformationWkid, request.DatumTransformationWkid?.ToString(CultureInfo.InvariantCulture));
         AddIfPresent(parameters, CoordinateEpoch, request.CoordinateEpoch?.ToString("R", CultureInfo.InvariantCulture));
         AddIfPresent(parameters, KeyColumns, request.KeyColumns.Count == 0 ? null : string.Join(',', request.KeyColumns));
@@ -95,6 +102,10 @@ internal static class FileImportJobParameters
         AddIfPresent(parameters, CorrelationId, request.CorrelationId);
         AddIfPresent(parameters, AuditId, request.AuditId);
         AddIfPresent(parameters, ProposalId, request.ProposalId);
+        AddIfPresent(parameters, RequestedBy, request.RequestedBy);
+        AddIfPresent(parameters, RequestedByType, request.RequestedByType?.ToString());
+        AddIfPresent(parameters, RequestedByName, request.RequestedByName);
+        AddIfPresent(parameters, RequestedBySubject, request.RequestedBySubject);
         return parameters;
     }
 
@@ -140,11 +151,10 @@ internal static class FileImportJobParameters
             return false;
         }
 
-        var loadMode = ImportLoadMode.Replace;
-        if (Get(parameters, LoadMode) is { } loadModeText
-            && !Enum.TryParse(loadModeText, ignoreCase: false, out loadMode))
+        var (loadMode, loadModeError) = ParseLoadMode(parameters);
+        if (loadModeError is not null)
         {
-            error = $"'{LoadMode}' value '{loadModeText}' is not a known load mode.";
+            error = loadModeError;
             return false;
         }
 
@@ -164,9 +174,9 @@ internal static class FileImportJobParameters
             DatumTransformationWkid = datum.Wkid,
             DatumTransformationName = Get(parameters, DatumTransformationName),
             SourceLayer = Get(parameters, SourceLayer),
+            CsvOptions = Get(parameters, CsvEncoding) is { } csvEncoding ? new CsvImportOptions { Encoding = csvEncoding } : null,
             CoordinateEpoch = datum.Epoch,
             TargetSrid = spatialReferences.Target,
-            OverwriteExisting = string.Equals(Get(parameters, OverwriteExisting), "true", StringComparison.Ordinal),
             LoadMode = loadMode,
             KeyColumns = Get(parameters, KeyColumns) is { } keys
                 ? keys.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
@@ -178,6 +188,12 @@ internal static class FileImportJobParameters
             CorrelationId = Get(parameters, CorrelationId),
             AuditId = Get(parameters, AuditId),
             ProposalId = Get(parameters, ProposalId),
+            RequestedBy = Get(parameters, RequestedBy),
+            RequestedByType = Enum.TryParse<AuditActorType>(Get(parameters, RequestedByType), out var requestedByType)
+                ? requestedByType
+                : null,
+            RequestedByName = Get(parameters, RequestedByName),
+            RequestedBySubject = Get(parameters, RequestedBySubject),
         };
         return true;
     }
@@ -238,6 +254,25 @@ internal static class FileImportJobParameters
         }
 
         return (datumTransformationWkid, coordinateEpoch, null);
+    }
+
+    // A job queued with the earlier overwrite flag off stored Replace for an import that never asked to replace a table.
+    private static (ImportLoadMode Mode, string? Error) ParseLoadMode(IReadOnlyDictionary<string, string> parameters)
+    {
+        if (Get(parameters, LoadMode) is not { } loadModeText)
+        {
+            return (ImportLoadMode.CreateOnly, null);
+        }
+
+        if (!Enum.TryParse(loadModeText, ignoreCase: false, out ImportLoadMode loadMode))
+        {
+            return (ImportLoadMode.CreateOnly, $"'{LoadMode}' value '{loadModeText}' is not a known load mode.");
+        }
+
+        var replaceWasNotAsked = loadMode == ImportLoadMode.Replace
+            && Get(parameters, EarlierOverwriteExisting) is { } overwrite
+            && !string.Equals(overwrite, "true", StringComparison.OrdinalIgnoreCase);
+        return (replaceWasNotAsked ? ImportLoadMode.CreateOnly : loadMode, null);
     }
 
     private static string? Get(IReadOnlyDictionary<string, string> parameters, string key)

@@ -37,7 +37,7 @@ internal sealed class LayerMetadataCacheKeyInput
     internal required bool SupportsAttachmentUploads { get; init; }
     internal required bool BranchVersioningEnabled { get; init; }
     internal required bool OfflineSyncEnabled { get; init; }
-    internal required IReadOnlyList<string> AccessibleRelatedResourceIds { get; init; }
+    internal required IReadOnlyList<MetadataV2Relationship> VisibleRelationships { get; init; }
 }
 
 internal static class FeatureServerMetadataCacheHelper
@@ -102,9 +102,12 @@ internal static class FeatureServerMetadataCacheHelper
                 .Append('|').Append(flags.ToString(CultureInfo.InvariantCulture));
 
             AppendHiddenFields(sb, input.SchemaResource);
-            foreach (var relatedId in input.AccessibleRelatedResourceIds)
+            foreach (var relationship in input.VisibleRelationships)
             {
-                sb.Append("|rel:").Append(relatedId);
+                sb.Append("|rel:").Append(relationship.Id)
+                    .Append(':').Append(relationship.RelatedResourceId)
+                    .Append(':').Append(relationship.OriginField)
+                    .Append(':').Append(relationship.DestinationField);
             }
 
             return MetadataDocumentByteCache.HashKey(sb);

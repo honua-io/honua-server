@@ -29,11 +29,11 @@ internal sealed partial class StreamingFileImportService
         => string.Equals(Path.GetExtension(fileName), ".kmz", StringComparison.OrdinalIgnoreCase);
 
     private async Task<ShapefileScratch> PrepareShapefileScratchAsync(
-        Stream stream,
-        string fileName,
+        ShapefileArchiveSource source,
         CancellationToken cancellationToken)
     {
-        if (!IsZipFileName(fileName))
+        var stream = source.Stream;
+        if (!IsZipFileName(source.FileName))
         {
             throw new NotSupportedException("Shapefile imports require a .zip containing .shp and .dbf files.");
         }
@@ -68,35 +68,42 @@ internal sealed partial class StreamingFileImportService
                 zipStream = File.OpenRead(zipPath);
             }
 
-            using var archive = new ZipArchive(zipStream, ZipArchiveMode.Read, leaveOpen);
+            using var archive = OpenUploadedZip(zipStream);
             EnsureArchiveEntryCount(archive, _limits.MaxArchiveEntries);
-            var entries = SelectShapefileEntries(archive)
-                ?? throw new InvalidDataException("Zip does not contain required .shp and .dbf files.");
+            var entries = ShapefileArchiveDatasets.Select(archive, source.SourceLayer);
             var extractionBudget = CreateArchiveExtractionBudget();
 
             var shpPath = CombineScratchComponentPath(scratchDir, entries.BaseName + ".shp");
             var dbfPath = CombineScratchComponentPath(scratchDir, entries.BaseName + ".dbf");
 
-            await ExtractEntryAsync(entries.ShpEntry, shpPath, extractionBudget, cancellationToken);
-            await ExtractEntryAsync(entries.DbfEntry, dbfPath, extractionBudget, cancellationToken);
-
-            if (entries.ShxEntry != null)
+            var sampled = source.SampleRecords is { } sampleRecords
+                && await TryExtractShapefileSampleAsync(
+                    new ShapefileSampleTarget { Entries = entries, ScratchDirectory = scratchDir, Budget = extractionBudget, Records = sampleRecords }, cancellationToken);
+            if (!sampled)
             {
-                await ExtractEntryAsync(entries.ShxEntry, CombineScratchComponentPath(scratchDir, entries.BaseName + ".shx"), extractionBudget, cancellationToken);
+                await ExtractEntryAsync(new ArchiveEntryExtraction(entries.ShpEntry, shpPath), extractionBudget, cancellationToken);
+                await ExtractEntryAsync(new ArchiveEntryExtraction(entries.DbfEntry, dbfPath), extractionBudget, cancellationToken);
+                if (entries.ShxEntry != null)
+                {
+                    await ExtractEntryAsync(new ArchiveEntryExtraction(entries.ShxEntry, CombineScratchComponentPath(scratchDir, entries.BaseName + ".shx")), extractionBudget, cancellationToken);
+                }
             }
 
             if (entries.PrjEntry != null)
             {
-                await ExtractEntryAsync(entries.PrjEntry, CombineScratchComponentPath(scratchDir, entries.BaseName + ".prj"), extractionBudget, cancellationToken);
+                await ExtractEntryAsync(new ArchiveEntryExtraction(entries.PrjEntry, CombineScratchComponentPath(scratchDir, entries.BaseName + ".prj")), extractionBudget, cancellationToken);
             }
 
             if (entries.CpgEntry != null)
             {
-                await ExtractEntryAsync(entries.CpgEntry, CombineScratchComponentPath(scratchDir, entries.BaseName + ".cpg"), extractionBudget, cancellationToken);
+                await ExtractEntryAsync(new ArchiveEntryExtraction(entries.CpgEntry, CombineScratchComponentPath(scratchDir, entries.BaseName + ".cpg")), extractionBudget, cancellationToken);
             }
 
             succeeded = true;
-            return new ShapefileScratch(scratchDir, shpPath);
+            return new ShapefileScratch(scratchDir, shpPath)
+            {
+                TextEncoding = await ShapefileTextEncoding.ResolveAsync(shpPath, cancellationToken)
+            };
         }
         finally
         {
@@ -150,6 +157,10 @@ internal sealed partial class StreamingFileImportService
                 Options = FileOptions.Asynchronous | FileOptions.SequentialScan
             });
             await stream.CopyToAsync(outputStream, cancellationToken);
+            if (outputStream.Length == 0)
+            {
+                throw new InvalidDataException(EmptyUploadMessage);
+            }
 
             return new GeoPackageScratch(scratchDir, filePath);
         }
@@ -194,14 +205,14 @@ internal sealed partial class StreamingFileImportService
                 zipStream = File.OpenRead(zipPath);
             }
 
-            using var archive = new ZipArchive(zipStream, ZipArchiveMode.Read, leaveOpen);
+            using var archive = OpenUploadedZip(zipStream);
             EnsureArchiveEntryCount(archive, _limits.MaxArchiveEntries);
             var kmlEntry = SelectKmzKmlEntry(archive)
                 ?? throw new InvalidDataException("KMZ does not contain a .kml file.");
             var extractionBudget = CreateArchiveExtractionBudget();
 
             var kmlPath = Path.Join(scratchDir, "doc.kml");
-            await ExtractEntryAsync(kmlEntry, kmlPath, extractionBudget, cancellationToken);
+            await ExtractEntryAsync(new ArchiveEntryExtraction(kmlEntry, kmlPath), extractionBudget, cancellationToken);
 
             succeeded = true;
             return new KmzScratch(scratchDir, kmlPath);
@@ -318,7 +329,7 @@ internal sealed partial class StreamingFileImportService
                 zipStream = File.OpenRead(zipPath);
             }
 
-            using var archive = new ZipArchive(zipStream, ZipArchiveMode.Read, leaveOpen);
+            using var archive = OpenUploadedZip(zipStream);
             EnsureArchiveEntryCount(archive, _limits.MaxArchiveEntries);
             var extractionBudget = CreateArchiveExtractionBudget();
 
@@ -327,9 +338,9 @@ internal sealed partial class StreamingFileImportService
             {
                 cancellationToken.ThrowIfCancellationRequested();
 
-                if (string.IsNullOrEmpty(entry.Name))
+                if (string.IsNullOrEmpty(entry.Name) || OperatingSystemArchiveEntries.IsOperatingSystemMetadata(entry))
                 {
-                    continue; // directory entry
+                    continue;
                 }
 
                 // Security: prevent path traversal with multiple layers of protection
@@ -342,7 +353,7 @@ internal sealed partial class StreamingFileImportService
                 var entryPath = CombineScratchComponentPath(scratchDir, entry.FullName);
 
                 Directory.CreateDirectory(Path.GetDirectoryName(entryPath)!);
-                await ExtractEntryAsync(entry, entryPath, extractionBudget, cancellationToken);
+                await ExtractEntryAsync(new ArchiveEntryExtraction(entry, entryPath), extractionBudget, cancellationToken);
             }
 
             // Find the .gdb directory
@@ -390,69 +401,31 @@ internal sealed partial class StreamingFileImportService
         }
     }
 
-    private static ShapefileEntries? SelectShapefileEntries(ZipArchive archive)
+    // Callers own the stream and dispose it themselves, so the archive never closes it.
+    private static ZipArchive OpenUploadedZip(Stream zipStream)
     {
-        var groups = new Dictionary<string, ShapefileEntryGroup>(StringComparer.OrdinalIgnoreCase);
-
-        foreach (var entry in archive.Entries)
+        if (zipStream.Length == 0)
         {
-            if (string.IsNullOrWhiteSpace(entry.Name))
-            {
-                continue;
-            }
-
-            var extension = Path.GetExtension(entry.Name);
-            if (string.IsNullOrWhiteSpace(extension) || !_shapefileComponentExtensions.Contains(extension))
-            {
-                continue;
-            }
-
-            var baseName = Path.GetFileNameWithoutExtension(entry.Name);
-            if (string.IsNullOrWhiteSpace(baseName))
-            {
-                continue;
-            }
-
-            var groupKey = GetShapefileComponentGroupKey(entry, baseName);
-            if (!groups.TryGetValue(groupKey, out var group))
-            {
-                group = new ShapefileEntryGroup(baseName);
-                groups.Add(groupKey, group);
-            }
-
-            switch (extension.ToLowerInvariant())
-            {
-                case ".shp":
-                    group.Shp = entry;
-                    break;
-                case ".dbf":
-                    group.Dbf = entry;
-                    break;
-                case ".shx":
-                    group.Shx = entry;
-                    break;
-                case ".prj":
-                    group.Prj = entry;
-                    break;
-                case ".cpg":
-                    group.Cpg = entry;
-                    break;
-            }
+            throw new InvalidDataException(EmptyUploadMessage);
         }
 
-        var match = groups.Values.FirstOrDefault(g => g.Shp != null && g.Dbf != null);
-        return match != null
-            ? new ShapefileEntries(match.BaseName, match.Shp!, match.Dbf!, match.Shx, match.Prj, match.Cpg)
-            : null;
+        ZipArchive? archive = null;
+        try
+        {
+            archive = new ZipArchive(zipStream, ZipArchiveMode.Read, leaveOpen: true);
+            // The central directory is only fully read when the entries are first listed.
+            _ = archive.Entries.Count;
+            return archive;
+        }
+        catch (InvalidDataException ex)
+        {
+            archive?.Dispose();
+            throw new InvalidDataException(
+                "The file is not a valid zip archive, or it is incomplete. Create the zip again and upload it again.", ex);
+        }
     }
 
-    private static string GetShapefileComponentGroupKey(ZipArchiveEntry entry, string baseName)
-    {
-        var normalizedName = entry.FullName.Replace('\\', '/');
-        var slashIndex = normalizedName.LastIndexOf('/');
-        var directory = slashIndex >= 0 ? normalizedName[..slashIndex] : string.Empty;
-        return string.Concat(directory, "/", baseName);
-    }
+    private const string EmptyUploadMessage = "The uploaded file is empty.";
 
     private static ZipArchiveEntry? SelectKmzKmlEntry(ZipArchive archive)
     {
@@ -460,7 +433,7 @@ internal sealed partial class StreamingFileImportService
 
         foreach (var entry in archive.Entries)
         {
-            if (string.IsNullOrWhiteSpace(entry.Name))
+            if (string.IsNullOrWhiteSpace(entry.Name) || OperatingSystemArchiveEntries.IsOperatingSystemMetadata(entry))
             {
                 continue;
             }
@@ -510,7 +483,10 @@ internal sealed partial class StreamingFileImportService
             maxTotalBytes = maxEntryBytes;
         }
 
-        return new ArchiveExtractionBudget(maxTotalBytes, maxEntryBytes, maxCompressionRatio);
+        return new ArchiveExtractionBudget(maxTotalBytes, maxEntryBytes, maxCompressionRatio)
+        {
+            RatioCheckedEntryBytes = Math.Max(0, _limits.MinArchiveRatioCheckedBytes)
+        };
     }
 
     internal static string CombineScratchComponentPath(string scratchDir, string componentName)
@@ -543,11 +519,30 @@ internal sealed partial class StreamingFileImportService
         return fullPath;
     }
 
+    private sealed record ArchiveEntryExtraction(ZipArchiveEntry Entry, string DestinationPath);
+
     private static async Task ExtractEntryAsync(
-        ZipArchiveEntry entry,
-        string destinationPath,
+        ArchiveEntryExtraction extraction,
         ArchiveExtractionBudget extractionBudget,
         CancellationToken cancellationToken)
+    {
+        var entry = extraction.Entry;
+        EnsureEntryFitsBudget(entry, extractionBudget, extractionBudget.TotalExtractedBytes);
+        await using var entryStream = entry.Open();
+        var request = new ScratchEntryCopyRequest
+        {
+            EntryStream = entryStream,
+            EntryName = entry.FullName,
+            CompressedLength = entry.CompressedLength,
+            DestinationPath = extraction.DestinationPath,
+            Budget = extractionBudget
+        };
+        await CopyEntryBoundedAsync(request, cancellationToken);
+    }
+
+    // Refuses an entry from its declared sizes before any of it is inflated. committedBytes counts the
+    // extraction already charged to the archive, so the total ceiling applies to the whole set of entries.
+    private static void EnsureEntryFitsBudget(ZipArchiveEntry entry, ArchiveExtractionBudget extractionBudget, long committedBytes)
     {
         if (entry.Length < 0 || entry.CompressedLength < 0)
         {
@@ -560,7 +555,7 @@ internal sealed partial class StreamingFileImportService
                 $"Archive entry '{entry.FullName}' exceeds maximum uncompressed size ({extractionBudget.MaxEntryBytes:N0} bytes).");
         }
 
-        if (entry.Length > extractionBudget.MaxTotalBytes - extractionBudget.TotalExtractedBytes)
+        if (entry.Length > extractionBudget.MaxTotalBytes - committedBytes)
         {
             throw new InvalidDataException(
                 $"Archive extraction exceeds maximum total uncompressed size ({extractionBudget.MaxTotalBytes:N0} bytes).");
@@ -573,24 +568,12 @@ internal sealed partial class StreamingFileImportService
                 throw new InvalidDataException($"Archive entry '{entry.FullName}' has invalid compressed size.");
             }
 
-            var compressionRatio = (double)entry.Length / entry.CompressedLength;
-            if (compressionRatio > extractionBudget.MaxCompressionRatio)
+            if (extractionBudget.ExceedsCompressionRatio(entry.Length, entry.CompressedLength))
             {
                 throw new InvalidDataException(
                     $"Archive entry '{entry.FullName}' exceeds maximum compression ratio ({extractionBudget.MaxCompressionRatio:N0}).");
             }
         }
-
-        await using var entryStream = entry.Open();
-        var request = new ScratchEntryCopyRequest
-        {
-            EntryStream = entryStream,
-            EntryName = entry.FullName,
-            CompressedLength = entry.CompressedLength,
-            DestinationPath = destinationPath,
-            Budget = extractionBudget
-        };
-        await CopyEntryBoundedAsync(request, cancellationToken);
     }
 
     internal sealed class ScratchEntryCopyRequest
@@ -639,7 +622,7 @@ internal sealed partial class StreamingFileImportService
             throw new InvalidDataException($"Archive entry '{request.EntryName}' has invalid compressed size.");
         }
 
-        if (entryExtractedBytes > budget.MaxCompressionRatio * request.CompressedLength)
+        if (budget.ExceedsCompressionRatio(entryExtractedBytes, request.CompressedLength))
         {
             throw new InvalidDataException(
                 $"Archive entry '{request.EntryName}' exceeds maximum compression ratio ({budget.MaxCompressionRatio:N0}).");

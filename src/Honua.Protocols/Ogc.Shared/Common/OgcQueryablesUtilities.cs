@@ -37,7 +37,9 @@ internal static class OgcQueryablesUtilities
         ArgumentNullException.ThrowIfNull(resource);
         ArgumentNullException.ThrowIfNull(featureReader);
 
-        if (!TryResolveTemporalFieldsV2(resource, out var startName, out var startType, out var endName, out var endType))
+        // The range of a field the caller may not see is that field's values, so it is not reported.
+        if (!TryResolveTemporalFieldsV2(resource, out var startName, out var startType, out var endName, out var endType)
+            || resource.IsHiddenSchemaField(startName) || resource.IsHiddenSchemaField(endName))
         {
             return null;
         }
@@ -75,9 +77,7 @@ internal static class OgcQueryablesUtilities
         }
 
         var min = startExtent?.Start;
-        DateTimeOffset? max = string.IsNullOrWhiteSpace(endName)
-            ? startExtent?.End
-            : endExtent?.End ?? endExtent?.Start ?? startExtent?.End;
+        var max = TemporalExtentResult.LatestOf(startExtent, endExtent);
 
         return new TemporalExtent
         {

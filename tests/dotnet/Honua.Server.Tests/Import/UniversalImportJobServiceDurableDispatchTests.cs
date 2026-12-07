@@ -53,7 +53,7 @@ public sealed class UniversalImportJobServiceDurableDispatchTests
         SourceSrid = 4326,
         SourceLayer = "layer_b",
         TargetSrid = 3857,
-        OverwriteExisting = true,
+        LoadMode = ImportLoadMode.Replace,
         CorrelationId = "corr-1",
         OperationInstanceId = "opinst-1",
     };
@@ -171,7 +171,7 @@ public sealed class UniversalImportJobServiceDurableDispatchTests
             [FileImportJobParameters.TargetSchema] = "honua_data",
             [FileImportJobParameters.SourceSrid] = "4326",
             [FileImportJobParameters.TargetSrid] = "3857",
-            [FileImportJobParameters.OverwriteExisting] = "true",
+            [FileImportJobParameters.LoadMode] = "Replace",
             [FileImportJobParameters.SourceUrl] = "https://example.test/large.geojson",
             [FileImportJobParameters.FileSizeBytes] = "85688964",
             [FileImportJobParameters.Runner] = ImportJobRunners.Batch,
@@ -315,6 +315,23 @@ public sealed class UniversalImportJobServiceDurableDispatchTests
         (await jobStore.GetAsync(jobId))!.Status.Should().Be(ExecutionJobStatus.Cancelled);
         (await service.GetProgressAsync(jobId))!.Status.Should().Be(ImportStatus.Cancelled);
         (await service.CancelJobAsync(jobId)).Should().BeFalse("a terminal job cannot be cancelled again");
+    }
+
+    [UnitTest]
+    public async Task CancelJobAsync_AfterTheImportReceiptCompleted_IsRefused()
+    {
+        var jobStore = new InMemoryExecutionJobStore();
+        var progressStore = new AcceptingInMemoryProgressStore();
+        using var service = CreateService(
+            BackgroundImportRunnerDecision.Decide(true, null, frozenBetweenRequests: false),
+            new ProgressReadingImportJobService(progressStore), jobStore, progressStore, [], Substitute.For<IJobQueue>());
+        var jobId = await service.QueueImportAsync(StagedRequest(), 2048);
+        var queued = await progressStore.GetProgressAsync<ImportProgress>(jobId);
+        await progressStore.SetProgressAsync(jobId, queued! with { Status = ImportStatus.Completed, CompletedAt = DateTimeOffset.UtcNow });
+
+        (await service.CancelJobAsync(jobId)).Should().BeFalse("the import already committed");
+
+        (await jobStore.GetAsync(jobId))!.CancellationRequestedAt.Should().BeNull();
     }
 
     [UnitTest]

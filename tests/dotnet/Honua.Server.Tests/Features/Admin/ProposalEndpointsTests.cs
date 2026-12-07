@@ -426,19 +426,20 @@ public sealed partial class ProposalEndpointsTests : IClassFixture<ProposalEndpo
 
     [IntegrationTest]
     [Endpoint("POST /api/v1/admin/proposals/{id}/approve")]
-    public async Task ApproveProposal_RequesterInteractiveSession_RefusesSelfApprovalByDefault()
+    public async Task ApproveProposal_RequesterInteractiveSession_ApprovesAndRecordsRequesterApproval()
     {
         using var human = await SignInAsync("requester");
         var proposal = await SeedProposalAsync(requestedBy: human.ActorId);
 
         using var response = await human.ApproveAsync(proposal.ProposalId);
 
-        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
-        _executor.ExecutionCount.Should().Be(0);
+        response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+        _executor.ExecutionCount.Should().Be(1);
         var stored = await _proposalStore.GetAsync(proposal.ProposalId);
-        stored!.Status.Should().Be(OperationProposalStatus.AwaitingApproval);
-        stored.HumanApproval.Should().BeNull();
-        stored.ResolvedBy.Should().BeNull();
+        stored!.ResolvedBy.Should().Be(human.ActorId);
+        stored.RequestedBy.Should().Be(human.ActorId);
+        stored.HumanApproval!.ActorId.Should().Be(human.ActorId);
+        stored.HumanApproval.ApproverIsRequester.Should().BeTrue();
     }
 
     [IntegrationTest]

@@ -1356,8 +1356,19 @@
           "Connections"
         ],
         "summary": "List Secure Connections",
-        "description": "Get all configured database connections (credential values are never exposed)",
+        "description": "Get every configured database connection, active and inactive, with its isActive state (credential values are never exposed)",
         "operationId": "getConnections",
+        "parameters": [
+          {
+            "name": "isActive",
+            "in": "query",
+            "required": false,
+            "description": "Return only active (true) or only inactive (false) connections. Omit to list both.",
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "List of secure connections",
@@ -1617,6 +1628,26 @@
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
+          },
+          "422": {
+            "description": "The connection cannot be used: PostGIS is not installed in the database, or the resolved connection does not meet the connection's security settings",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The database could not be reached, the connection is inactive, or its stored credentials or secret reference could not be read",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
           }
         }
       }
@@ -1916,6 +1947,141 @@
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        }
+      }
+    },
+    "/connections/{id}/layers/{storageLayerId}": {
+      "delete": {
+        "tags": [
+          "Layers"
+        ],
+        "summary": "Delete Layer",
+        "description": "Deletes a published layer from every service that publishes it: its catalog entries, its served feature rows, replicas and scheduled exports tied to it, and its cached responses. The source table and the connection are never changed. Refused with 409 while a map, app or relationship still references the layer.",
+        "operationId": "deleteLayer",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Connection identifier or name",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "storageLayerId",
+            "in": "path",
+            "required": true,
+            "description": "Internal storage layer identifier.",
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Deleted. data lists what was removed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponseLayerDeletionResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "A map, app or relationship still references what would be deleted. data.references names each one; remove those references first. Also returned when the catalog changed concurrently.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponseLayerDeletionConflict"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        }
+      }
+    },
+    "/connections/{id}/services/{serviceName}": {
+      "delete": {
+        "tags": [
+          "Layers"
+        ],
+        "summary": "Delete Service",
+        "description": "Deletes a service and the layers only it publishes, as Delete Layer does; a layer the service shares with another service is unlinked and keeps serving there. The service name is released. Refused with 409 while a map, app or relationship still references one of its layers.",
+        "operationId": "deleteService",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Connection identifier or name",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "serviceName",
+            "in": "path",
+            "required": true,
+            "description": "Service name.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Deleted. data lists what was removed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponseLayerDeletionResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "A map, app or relationship still references what would be deleted. data.references names each one; remove those references first. Also returned when the catalog changed concurrently.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponseLayerDeletionConflict"
+                }
+              }
+            }
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
@@ -3336,6 +3502,11 @@
                       "type": "string",
                       "nullable": true,
                       "description": "Stable failure code. IMPORT_TARGET_NOT_OWNED means an unmarked target or staging table was refused without modifying that table."
+                    },
+                    "reportUrl": {
+                      "type": "string",
+                      "nullable": true,
+                      "description": "The job's saved import report, once the import has started."
                     }
                   }
                 }
@@ -3486,9 +3657,11 @@
                     "default": 4326,
                     "description": "Destination EPSG code."
                   },
-                  "OverwriteExisting": {
-                    "type": "boolean",
-                    "default": false
+                  "LoadMode": {
+                    "type": "string",
+                    "enum": ["CreateOnly", "Append", "Replace"],
+                    "default": "CreateOnly",
+                    "description": "Without a load mode the upload creates a new table and answers 409 import.target_exists when the table already exists. Append adds the rows to it; Replace replaces its rows."
                   },
                   "ForceBackground": {
                     "type": "boolean",
@@ -8243,8 +8416,18 @@
           "403": {
             "$ref": "#/components/responses/Forbidden"
           },
+          "422": {
+            "description": "Nothing was imported and at least one coverage failed on its downloaded data.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportProblemDetails"
+                }
+              }
+            }
+          },
           "502": {
-            "description": "Failed to connect to the WCS source service.",
+            "description": "The source service could not be reached or answered an error status, and nothing was imported.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -8254,7 +8437,7 @@
             }
           },
           "504": {
-            "description": "The WCS coverage import timed out.",
+            "description": "The source service timed out, and nothing was imported.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -8381,8 +8564,18 @@
           "403": {
             "$ref": "#/components/responses/Forbidden"
           },
+          "422": {
+            "description": "Nothing was imported and at least one coverage failed on its downloaded data.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportProblemDetails"
+                }
+              }
+            }
+          },
           "502": {
-            "description": "Failed to connect to the coverage source service.",
+            "description": "The source service could not be reached or answered an error status, and nothing was imported.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -8392,7 +8585,7 @@
             }
           },
           "504": {
-            "description": "The coverage import timed out.",
+            "description": "The source service timed out, and nothing was imported.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -9352,7 +9545,7 @@
             "name": "eventType",
             "in": "query",
             "required": false,
-            "description": "Comma-separated event types (Authentication, Authorization, AdminAction, ConfigChange, DataExport, DataDelete).",
+            "description": "Comma-separated event types (Authentication, Authorization, AdminAction, ConfigChange, DataExport, DataDelete, DataCreate, DataUpdate).",
             "schema": {
               "type": "string"
             }
@@ -10074,6 +10267,61 @@
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        }
+      }
+    },
+    "/observability/findings/{findingId}/acknowledge": {
+      "post": {
+        "tags": [
+          "Observability"
+        ],
+        "summary": "Acknowledge Ops Finding",
+        "description": "Stop the reminders for an open Warning or Critical finding's current episode on every node. A new episode or a higher severity reminds again. The acknowledgement is recorded in the admin audit trail. Requires admin write access.",
+        "operationId": "acknowledgeOpsFinding",
+        "parameters": [
+          {
+            "name": "findingId",
+            "in": "path",
+            "required": true,
+            "description": "Deterministic finding identifier taken from the findings list.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The finding's current episode is acknowledged.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ObservabilityOpsFindingAcknowledge"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "description": "The server is not using the PostgreSQL control-plane store that keeps acknowledgements.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ObservabilityProblemDetails"
+                }
+              }
+            }
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
@@ -12155,6 +12403,14 @@
         "responses": {
           "202": {
             "description": "The rebuild was accepted and a durable execution job was created.",
+            "headers": {
+              "Location": {
+                "description": "Relative URL for polling the rebuild attempt.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -19432,7 +19688,7 @@
             "name": "layerId",
             "in": "query",
             "required": true,
-            "description": "Layer whose COG registrations should be returned.",
+            "description": "Storage layer id whose COG registrations should be returned.",
             "schema": {
               "type": "integer",
               "format": "int32"
@@ -19472,7 +19728,7 @@
           "Cloud Rasters"
         ],
         "summary": "Register Cloud Raster",
-        "description": "Registers a cloud-hosted Cloud Optimized GeoTIFF for direct serving. The layer must already be published (otherwise 404), `Local` storage is rejected, and a duplicate layer/provider/bucket/object-key tuple returns 409. Image metadata is populated by a later refresh, not at registration time.",
+        "description": "Registers a cloud-hosted Cloud Optimized GeoTIFF for direct serving. The layer must already be published (otherwise 404), `Local` storage is rejected, and a duplicate layer/provider/bucket/object-key tuple returns 409. Image metadata is populated by a later refresh, not at registration time. When an object store reader is configured, the COG header is read and a source no tile could serve (non-EPSG:3857 CRS, off the WebMercatorQuad grid, untiled, unsupported codec or JPEG layout, unreadable header) returns 422 with a support-matrix code.",
         "operationId": "registerCloudRaster",
         "requestBody": {
           "required": true,
@@ -19509,6 +19765,16 @@
           },
           "409": {
             "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "description": "The COG cannot be served directly; the problem's code and detail name the reason and the fix.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
@@ -21463,7 +21729,7 @@
           "Security"
         ],
         "summary": "Sign In Browser Administrator Session",
-        "description": "Signs a browser administrator in with the built-in administrator password and sets a 30-minute HttpOnly, Secure admin session cookie. HTTPS only. The request must be same-origin and carry the antiforgery request token from `GET /auth/csrf` in the `X-Honua-CSRF` header together with its antiforgery cookie. Any existing session for the caller is replaced. Rate limited to 5 requests per minute. Responses from the handler are `no-store`.",
+        "description": "Signs a browser administrator in with the built-in administrator password and sets a 30-minute HttpOnly, Secure admin session cookie. HTTPS only. The request must be same-origin and carry the antiforgery request token from `GET /auth/csrf` in the `X-Honua-CSRF` header together with its antiforgery cookie. Any existing session for the caller is replaced. Throttled per source address by `RateLimiting:Throttles:PasswordSignInPerMinute` (default 30). Responses from the handler are `no-store`.",
         "operationId": "createAdminPasswordSession",
         "security": [],
         "parameters": [
@@ -21560,7 +21826,7 @@
           "Security"
         ],
         "summary": "Sign In Browser Administrator Bearer",
-        "description": "Exchanges the built-in administrator password for a short-lived (30 minute) operator bearer, for browser clients served from an explicitly allowed CORS origin that cannot use the session cookie. HTTPS only; the `Origin` header must be an explicitly configured CORS origin and the request must not carry an admin session cookie. Rate limited to 5 requests per minute. The response is `no-store` and is not wrapped in the standard admin envelope.",
+        "description": "Exchanges the built-in administrator password for a short-lived (30 minute) operator bearer, for browser clients served from an explicitly allowed CORS origin that cannot use the session cookie. HTTPS only; the `Origin` header must be an explicitly configured CORS origin and the request must not carry an admin session cookie. Throttled per source address by `RateLimiting:Throttles:PasswordSignInPerMinute` (default 30). The response is `no-store` and is not wrapped in the standard admin envelope.",
         "operationId": "createAdminPasswordBearer",
         "security": [],
         "requestBody": {
@@ -21703,7 +21969,7 @@
           "Security"
         ],
         "summary": "Create Admin Auth Authorize Url",
-        "description": "Starts the backend-assisted admin OIDC login. The server reads the provider's discovery document, generates the `state` and a PKCE (S256) verifier/challenge pair, stores them in a pending session (15 minute lifetime) referenced by an HttpOnly cookie, drops any existing authenticated session, and returns the fully-built provider authorization URL. Client secrets and connection details stay server-side. Rate limited to 5 requests per minute. The request body is a placeholder object; send `{}`.",
+        "description": "Starts the backend-assisted admin OIDC login. The server reads the provider's discovery document, generates the `state` and a PKCE (S256) verifier/challenge pair, stores them in a pending session (15 minute lifetime) referenced by an HttpOnly cookie, drops any existing authenticated session, and returns the fully-built provider authorization URL. Client secrets and connection details stay server-side. Throttled per source address by `RateLimiting:Throttles:SingleSignOnPerMinute` (default 300). The request body is a placeholder object; send `{}`.",
         "operationId": "createAdminAuthAuthorizeUrl",
         "security": [],
         "parameters": [
@@ -21767,7 +22033,7 @@
           "Security"
         ],
         "summary": "Request Admin Auth Token",
-        "description": "Completes the backend-assisted admin OIDC login. Only the `authorization_code` grant is accepted. The server matches the supplied `state` against the pending-session cookie, exchanges the code with the provider using the stored PKCE verifier, validates the returned ID token (signature against the provider JWKS, issuer, audience, and lifetime), projects the claims into a server-side session, and sets the authenticated-session cookie. Tokens are never returned to the client: on success the response is 204 with no body. The session lifetime is clamped to the earlier of the provider's `expires_in` and the ID token `exp`. Rate limited to 5 requests per minute.",
+        "description": "Completes the backend-assisted admin OIDC login. Only the `authorization_code` grant is accepted. The server matches the supplied `state` against the pending-session cookie, exchanges the code with the provider using the stored PKCE verifier, validates the returned ID token (signature against the provider JWKS, issuer, audience, and lifetime), projects the claims into a server-side session, and sets the authenticated-session cookie. Tokens are never returned to the client: on success the response is 204 with no body. The session lifetime is clamped to the earlier of the provider's `expires_in` and the ID token `exp`. Throttled per source address by `RateLimiting:Throttles:SingleSignOnPerMinute` (default 300).",
         "operationId": "requestAdminAuthToken",
         "security": [],
         "parameters": [
@@ -22089,7 +22355,7 @@
           "Rate Limits"
         ],
         "summary": "List Rate Limit Policies",
-        "description": "Lists every configured rate limit policy. The app-level rate limiter is opt-in (`RateLimiting:Enabled`, off by default); policies can be managed regardless of whether enforcement is currently active.",
+        "description": "Lists every configured rate limit policy. Policies apply when general request limiting is on (`RateLimiting:General:Enabled`, off by default); they can be managed regardless of whether enforcement is currently active.",
         "operationId": "listRateLimitPolicies",
         "responses": {
           "200": {
@@ -25989,6 +26255,565 @@
           }
         }
       }
+    },
+    "/import/reports": {
+      "get": {
+        "tags": [
+          "Import"
+        ],
+        "summary": "List Import Reports for a Dataset",
+        "description": "Returns the newest saved import reports for one Dataset (at most 20), newest first. `table` matches the table name given at import or the stored table name.",
+        "operationId": "listImportReports",
+        "parameters": [
+          {
+            "name": "table",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "schema",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Saved import reports.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportReportList"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "description": "Import reports need the system database.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        }
+      }
+    },
+    "/import/reports/{reportId}": {
+      "get": {
+        "tags": [
+          "Import"
+        ],
+        "summary": "Get an Import Report",
+        "description": "Returns one saved import report. A background import's report id is its job id.",
+        "operationId": "getImportReport",
+        "parameters": [
+          {
+            "name": "reportId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The import report.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportReport"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "description": "Import reports need the system database.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        }
+      }
+    },
+    "/import/reports/{reportId}/rows": {
+      "get": {
+        "tags": [
+          "Import"
+        ],
+        "summary": "List Import Report Rows",
+        "description": "Pages through the source rows an import rejected or repaired, in source order.",
+        "operationId": "listImportReportRows",
+        "parameters": [
+          {
+            "name": "reportId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000,
+              "default": 100
+            }
+          },
+          {
+            "name": "action",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "rejected",
+                "repaired"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of report rows.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportReportRowPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "description": "Import reports need the system database.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        }
+      }
+    },
+    "/import/reports/{reportId}/rejected-rows": {
+      "get": {
+        "tags": [
+          "Import"
+        ],
+        "summary": "Download Rejected Rows",
+        "description": "Streams the rejected source rows with `_honua_row`, `_honua_reason` and `_honua_field` added: CSV for CSV sources, GeoJSON otherwise. In CSV, a value a spreadsheet would run as a formula starts with an apostrophe, which a CSV import removes again. The `X-Honua-Rejected-Rows-Truncated: true` header marks an incomplete download: rows beyond the listing limits, or rows whose source data could not be kept.",
+        "operationId": "downloadImportRejectedRows",
+        "parameters": [
+          {
+            "name": "reportId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The rejected rows as a file attachment.",
+            "content": {
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "application/geo+json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "description": "Import reports need the system database.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        }
+      }
+    },
+    "/import/reports/{reportId}/acknowledge": {
+      "post": {
+        "tags": [
+          "Import"
+        ],
+        "summary": "Acknowledge an Import Report",
+        "description": "Marks the report as seen so it leaves the needs-attention list. Repeating it changes nothing.",
+        "operationId": "acknowledgeImportReport",
+        "parameters": [
+          {
+            "name": "reportId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The report was acknowledged."
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "description": "Import reports need the system database.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        }
+      }
+    },
+    "/import/attention": {
+      "get": {
+        "tags": [
+          "Import"
+        ],
+        "summary": "List Imports Needing Attention",
+        "description": "Lists imports that failed or left rejected or repaired rows, that nobody acknowledged and that no later clean import to the same Dataset superseded (at most 200, newest first).",
+        "operationId": "listImportsNeedingAttention",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Imports needing attention.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportAttentionList"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "description": "Import reports need the system database.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        }
+      }
+    },
+    "/metadata/layers/{storageLayerId}/sync-schema": {
+      "post": {
+        "tags": [
+          "Metadata"
+        ],
+        "summary": "Sync Layer Schema With Its Source Table",
+        "description": "Refreshes a layer read from a table on a registered connection: published fields the table no longer has are removed, retyped and import-added columns are followed, and the feature snapshot is rebuilt, in the same refresh as the connection's feature refresh. Any other new or renamed column is never published on its own: the response lists it in unpublishedSourceColumns, and naming it in addFields publishes it as a field. Returns the added, removed and updated field names, the unpublished source columns and the resulting field configuration.",
+        "operationId": "syncAdminLayerSchema",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AdminAuthoringLayerId"
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "addFields": {
+                    "type": "array",
+                    "description": "Source columns the layer does not publish yet, to publish as fields. A name that is not an unpublished column of the source table is refused with 400 and nothing changes.",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Schema sync summary and refreshed field configuration.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        }
+      }
+    },
+    "/metadata/layers/{storageLayerId}/foreign-keys": {
+      "get": {
+        "tags": [
+          "Metadata"
+        ],
+        "summary": "List Layer Foreign Key Candidates",
+        "description": "Lists the single-column foreign keys declared on the layer's PostgreSQL table, in both directions, with the visible published layer for each related table and a suggested relationship. Read-only.",
+        "operationId": "getAdminLayerForeignKeys",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AdminAuthoringLayerId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Foreign key relationship candidates for the layer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "description": "The layer's database could not be read."
+          }
+        }
+      }
+    },
+    "/security/cors": {
+      "get": {
+        "tags": [
+          "Security"
+        ],
+        "summary": "Get Cross-Origin Settings",
+        "description": "Returns the cross-origin settings in force: the origins saved at runtime, or the configured ones until an administrator saves origins. Platform administrators only.",
+        "operationId": "getRuntimeCorsSettings",
+        "responses": {
+          "200": {
+            "description": "Effective runtime CORS settings.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Security"
+        ],
+        "summary": "Update Cross-Origin Settings",
+        "description": "Replaces the configured production cross-origin settings on every server task without a restart. Origins follow the configured rules: explicit origins, and subdomain wildcards only when credentials are not allowed; any other origin is refused. Platform administrators only; every change is audited.",
+        "operationId": "updateRuntimeCorsSettings",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "allowedOrigins"
+                ],
+                "properties": {
+                  "allowedOrigins": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "allowCredentials": {
+                    "type": "boolean",
+                    "default": false
+                  },
+                  "preflightMaxAgeMinutes": {
+                    "type": "integer",
+                    "format": "int32",
+                    "minimum": 0,
+                    "maximum": 1440,
+                    "default": 10
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated runtime CORS settings.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -26806,9 +27631,11 @@
             "format": "int32",
             "default": 4326
           },
-          "overwriteExisting": {
-            "type": "boolean",
-            "default": false
+          "loadMode": {
+            "type": "string",
+            "enum": ["CreateOnly", "Append", "Replace"],
+            "default": "CreateOnly",
+            "description": "Without a load mode the upload creates a new table and answers 409 import.target_exists when the table already exists. Append adds the rows to it; Replace replaces its rows."
           },
           "forceBackground": {
             "type": "boolean",
@@ -26865,9 +27692,11 @@
             "format": "int32",
             "default": 4326
           },
-          "overwriteExisting": {
-            "type": "boolean",
-            "default": false
+          "loadMode": {
+            "type": "string",
+            "enum": ["CreateOnly", "Append", "Replace"],
+            "default": "CreateOnly",
+            "description": "Without a load mode the upload creates a new table and answers 409 import.target_exists when the table already exists. Append adds the rows to it; Replace replaces its rows."
           }
         }
       },
@@ -28668,7 +29497,27 @@
           },
           "message": {
             "type": "string",
-            "description": "Human-readable result message"
+            "description": "Human-readable result; for a failed test, a client-safe reason the operator can act on"
+          },
+          "failureCode": {
+            "type": "string",
+            "nullable": true,
+            "description": "Stable reason code for a failed test",
+            "enum": [
+              "host-not-found",
+              "connection-refused",
+              "timeout",
+              "authentication-failed",
+              "tls-required",
+              "tls-failed",
+              "database-not-found",
+              "postgis-missing",
+              "insufficient-privilege",
+              "inactive",
+              "credentials-unreadable",
+              "security-policy",
+              "unknown"
+            ]
           }
         }
       },
@@ -28807,6 +29656,52 @@
             },
             "nullable": true,
             "description": "Capability tokens declared on the layer's feature publication. Set on publish responses; null on listings."
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "nullable": true,
+            "description": "Changes the publication made that the caller should know about, such as a source column published under another name. Set on publish responses; null on listings."
+          },
+          "invalidGeometryCheck": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/LayerTablePublishValidationCheck"
+              }
+            ],
+            "nullable": true,
+            "description": "The invalid-geometry check for the storage mode the publish used, naming invalid rows and whether they are served as stored or stored repaired. When validation sampled the source, the message names the rows checked. Set on publish responses; omitted on listings."
+          },
+          "extent": {
+            "type": "object",
+            "nullable": true,
+            "required": [
+              "minX",
+              "minY",
+              "maxX",
+              "maxY"
+            ],
+            "properties": {
+              "minX": {
+                "type": "number",
+                "format": "double"
+              },
+              "minY": {
+                "type": "number",
+                "format": "double"
+              },
+              "maxX": {
+                "type": "number",
+                "format": "double"
+              },
+              "maxY": {
+                "type": "number",
+                "format": "double"
+              }
+            },
+            "description": "Stored layer extent in EPSG:4326 longitude/latitude; null when the layer has no geometry extent."
           }
         }
       },
@@ -30470,6 +31365,142 @@
           }
         }
       },
+      "LayerDeletionResult": {
+        "type": "object",
+        "required": [
+          "deletedStorageLayerIds",
+          "unlinkedStorageLayerIds",
+          "serviceNames",
+          "deletedFeatureRows",
+          "deletedReplicaIds",
+          "deletedExportIds"
+        ],
+        "properties": {
+          "deletedStorageLayerIds": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32"
+            },
+            "description": "Layers removed from the catalog and the served store."
+          },
+          "unlinkedStorageLayerIds": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32"
+            },
+            "description": "Layers a deleted service shared with another service; they keep serving there."
+          },
+          "serviceNames": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Services the deleted layers were published in."
+          },
+          "deletedServiceName": {
+            "type": "string",
+            "description": "The deleted service, for a service delete."
+          },
+          "deletedFeatureRows": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Served feature rows removed."
+          },
+          "deletedReplicaIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Replicas removed with the layers."
+          },
+          "deletedExportIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Scheduled export definitions removed with the layers."
+          },
+          "unpublishedExportIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Exports of the deleted layers that are no longer served. Their Versions are kept."
+          }
+        }
+      },
+      "ApiResponseLayerDeletionResult": {
+        "type": "object",
+        "properties": {
+          "success": {
+            "type": "boolean"
+          },
+          "data": {
+            "$ref": "#/components/schemas/LayerDeletionResult"
+          },
+          "message": {
+            "type": "string"
+          },
+          "timestamp": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "LayerReference": {
+        "type": "object",
+        "required": [
+          "kind",
+          "id",
+          "name"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "relationship, or the Studio item family (map, app, dashboard, ...)."
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "LayerDeletionConflict": {
+        "type": "object",
+        "required": [
+          "references"
+        ],
+        "properties": {
+          "references": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LayerReference"
+            }
+          }
+        }
+      },
+      "ApiResponseLayerDeletionConflict": {
+        "type": "object",
+        "properties": {
+          "success": {
+            "type": "boolean"
+          },
+          "data": {
+            "$ref": "#/components/schemas/LayerDeletionConflict"
+          },
+          "message": {
+            "type": "string"
+          },
+          "timestamp": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
       "ApiResponsePublishedLayerSummary": {
         "type": "object",
         "properties": {
@@ -31311,6 +32342,15 @@
             "description": "Deprecated alias of serviceLayerIndex. Published clients still read this name.",
             "deprecated": true
           },
+          "serviceName": {
+            "type": "string",
+            "description": "Name of the service the layer index belongs to"
+          },
+          "storageLayerId": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Storage layer id: the layer id tile operations use when no service is given"
+          },
           "layerName": {
             "type": "string"
           },
@@ -31639,6 +32679,15 @@
           },
           "clientCertificates": {
             "$ref": "#/components/schemas/AdminAuthClientCertificateInfo"
+          },
+          "builtinCredentialUsable": {
+            "type": "boolean",
+            "description": "Whether a built-in administrator password sign-in from this caller can succeed. Nothing else about the credential is returned."
+          },
+          "builtinCredentialUnavailableReason": {
+            "type": "string",
+            "nullable": true,
+            "description": "Why the built-in credential is not usable: loopbackOnly when this server accepts it only from the host itself, notConfigured when no built-in password is set. Null when usable."
           }
         }
       },
@@ -34874,6 +35923,44 @@
             "type": "string",
             "format": "date-time",
             "nullable": true
+          },
+          "postQuantum": {
+            "$ref": "#/components/schemas/CompliancePostQuantumView",
+            "nullable": true
+          }
+        }
+      },
+      "CompliancePostQuantumView": {
+        "type": "object",
+        "required": [
+          "signingAlgorithms",
+          "signingSurfaces",
+          "nativeMlDsaSupported",
+          "nativeMlKemSupported",
+          "hybridTlsPosture"
+        ],
+        "properties": {
+          "signingAlgorithms": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "signingSurfaces": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "nativeMlDsaSupported": {
+            "type": "boolean"
+          },
+          "nativeMlKemSupported": {
+            "type": "boolean"
+          },
+          "hybridTlsPosture": {
+            "type": "string",
+            "description": "operator-attested | runtime-capable | unverified"
           }
         }
       },
@@ -38347,6 +39434,21 @@
             "items": {
               "type": "string"
             }
+          },
+          "errorMessage": {
+            "type": "string",
+            "nullable": true,
+            "description": "Why the coverage failed, naming the source HTTP status when there is one."
+          },
+          "failureKind": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              "source_unavailable",
+              "source_timeout",
+              "data"
+            ],
+            "description": "For a failed coverage: the source service was unreachable or answered an error status, timed out, or the downloaded data could not be imported."
           }
         }
       },
@@ -38692,7 +39794,12 @@
         ],
         "properties": {
           "success": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "True only when every selected feature type was imported."
+          },
+          "partiallySucceeded": {
+            "type": "boolean",
+            "description": "True when some selected feature types were imported and others were skipped or need review."
           },
           "wasDryRun": {
             "type": "boolean"
@@ -39435,7 +40542,9 @@
               "AdminAction",
               "ConfigChange",
               "DataExport",
-              "DataDelete"
+              "DataDelete",
+              "DataCreate",
+              "DataUpdate"
             ],
             "description": "Event type category."
           },
@@ -40675,7 +41784,18 @@
           "detectedAt": {
             "type": "string",
             "format": "date-time",
-            "description": "Detection (evaluation) time."
+            "description": "When the problem was first seen in its current episode (UTC); the evaluation time for Info findings."
+          },
+          "acknowledgedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true,
+            "description": "When an administrator acknowledged the current episode; reminders stop until a new episode or a higher severity."
+          },
+          "acknowledgedBy": {
+            "type": "string",
+            "nullable": true,
+            "description": "Administrator who acknowledged the current episode."
           },
           "subject": {
             "$ref": "#/components/schemas/ObservabilityOpsFindingSubject"
@@ -40711,6 +41831,30 @@
             "items": {
               "$ref": "#/components/schemas/ObservabilityOpsFinding"
             }
+          }
+        }
+      },
+      "ObservabilityOpsFindingAcknowledge": {
+        "type": "object",
+        "description": "Outcome of acknowledging a finding.",
+        "required": [
+          "findingId",
+          "acknowledgedAt",
+          "acknowledgedBy"
+        ],
+        "properties": {
+          "findingId": {
+            "type": "string",
+            "description": "Finding identifier that was acknowledged."
+          },
+          "acknowledgedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "UTC time of the acknowledgement."
+          },
+          "acknowledgedBy": {
+            "type": "string",
+            "description": "Administrator who acknowledged the finding."
           }
         }
       },
@@ -43530,6 +44674,10 @@
             "type": "integer",
             "format": "int64",
             "description": "Newly created rebuild attempt number."
+          },
+          "statusUrl": {
+            "type": "string",
+            "description": "Relative URL for polling the rebuild attempt; also sent as the Location header."
           }
         }
       },
@@ -45785,6 +46933,10 @@
           "lastError": {
             "type": "string",
             "nullable": true
+          },
+          "statusUrl": {
+            "type": "string",
+            "description": "Status resource for this run; it reaches a terminal status with lastError when the run fails."
           }
         }
       },
@@ -49474,6 +50626,11 @@
             "type": "string",
             "description": "Optional edition gate slug forwarded to the registration.",
             "nullable": true
+          },
+          "verticalUnit": {
+            "type": "string",
+            "description": "Unit of the source geometry Z values: meters (default), feet or usSurveyFeet. Z values are converted to metres and treated as ellipsoidal heights. Other values are rejected by the generation executor.",
+            "nullable": true
           }
         }
       },
@@ -50175,7 +51332,7 @@
           "layerId": {
             "type": "integer",
             "format": "int32",
-            "description": "Published layer to associate the COG with. Must be positive."
+            "description": "Storage layer id of the published raster to associate the COG with. Must be positive. A service layer index is rejected with 400."
           },
           "name": {
             "type": "string",
@@ -52860,6 +54017,16 @@
             "type": "boolean",
             "default": false,
             "description": "Preview the exact decimal and offset-timestamp field types."
+          },
+          "storageMode": {
+            "type": "string",
+            "enum": [
+              "source",
+              "managed"
+            ],
+            "default": "source",
+            "maxLength": 16,
+            "description": "Storage the layer will be published with. The checks describe the outcome for that storage, for example whether invalid geometry is served as stored or stored repaired."
           }
         }
       },
@@ -55682,6 +56849,31 @@
           }
         }
       },
+      "DiscoveryContactPoint": {
+        "type": "object",
+        "nullable": true,
+        "properties": {
+          "name": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 256
+          },
+          "email": {
+            "type": "string",
+            "nullable": true
+          },
+          "url": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 2048
+          },
+          "phone": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 64
+          }
+        }
+      },
       "DiscoveryMetadataUpdateRequest": {
         "type": "object",
         "required": [
@@ -55711,6 +56903,40 @@
               "minLength": 1,
               "maxLength": 256
             }
+          },
+          "license": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 256,
+            "description": "Canonical SPDX license expression or 'proprietary'. Omit to preserve the stored value; send an empty string to clear."
+          },
+          "attribution": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 512,
+            "description": "Attribution text. Omit to preserve the stored value; send an empty string to clear."
+          },
+          "publisher": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 256,
+            "description": "Publisher organization or steward name. Omit to preserve the stored value; send an empty string to clear."
+          },
+          "contactPoint": {
+            "$ref": "#/components/schemas/DiscoveryContactPoint",
+            "description": "Contact point published in capabilities documents. Omit to preserve the stored value; send an empty object {} to clear."
+          },
+          "fees": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 4096,
+            "description": "Fees statement published in OGC capabilities documents. Omit to preserve the stored value; send an empty string to clear."
+          },
+          "accessConstraints": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 4096,
+            "description": "Access constraints statement published in OGC capabilities documents. Omit to preserve the stored value; send an empty string to clear."
           }
         }
       },
@@ -55750,6 +56976,29 @@
             "items": {
               "type": "string"
             }
+          },
+          "license": {
+            "type": "string",
+            "nullable": true
+          },
+          "attribution": {
+            "type": "string",
+            "nullable": true
+          },
+          "publisher": {
+            "type": "string",
+            "nullable": true
+          },
+          "contactPoint": {
+            "$ref": "#/components/schemas/DiscoveryContactPoint"
+          },
+          "fees": {
+            "type": "string",
+            "nullable": true
+          },
+          "accessConstraints": {
+            "type": "string",
+            "nullable": true
           },
           "affectedPublications": {
             "type": "array",
@@ -56522,12 +57771,29 @@
           "quickCreateUrl": {
             "type": "string",
             "nullable": true,
-            "description": "CloudFormation quick-create link for the read-only role, when a template URL is configured."
+            "description": "CloudFormation quick-create link for the read-only role, offered when the template URL, trusted principal and installation id are all configured."
           },
           "roleNamePrefix": {
             "type": "string",
             "description": "Required name prefix of the customer role.",
             "example": "honua-connection-"
+          },
+          "trustedPrincipalArn": {
+            "type": "string",
+            "nullable": true,
+            "description": "The only principal the customer role may trust: the AWS identity this server runs as. Null when the server does not know it."
+          },
+          "installationId": {
+            "type": "string",
+            "nullable": true,
+            "description": "Value of the honua-installation tag the customer role must carry. Null when the server does not know it."
+          },
+          "unknownValueNotes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "One note for each of trustedPrincipalArn and installationId that the server does not know, saying where to find it."
           }
         }
       },
@@ -57119,6 +58385,327 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/MetadataCustomFieldSchema"
+            }
+          }
+        }
+      },
+      "ImportReportDataset": {
+        "type": "object",
+        "required": [
+          "table"
+        ],
+        "properties": {
+          "schema": {
+            "type": "string",
+            "nullable": true
+          },
+          "table": {
+            "type": "string"
+          },
+          "physicalTable": {
+            "type": "string",
+            "nullable": true,
+            "description": "Stored table name once the import created or found it."
+          }
+        }
+      },
+      "ImportReport": {
+        "type": "object",
+        "required": [
+          "reportId",
+          "dataset",
+          "sourceName",
+          "sourceKind",
+          "loadMode",
+          "outcome",
+          "startedAt",
+          "rowsStored",
+          "rowsRejected",
+          "rowsRepaired",
+          "categories",
+          "warnings",
+          "url",
+          "rowsUrl",
+          "acknowledgeUrl"
+        ],
+        "properties": {
+          "reportId": {
+            "type": "string"
+          },
+          "dataset": {
+            "$ref": "#/components/schemas/ImportReportDataset"
+          },
+          "runBy": {
+            "type": "string",
+            "nullable": true
+          },
+          "sourceName": {
+            "type": "string"
+          },
+          "sourceKind": {
+            "type": "string"
+          },
+          "sourceFormat": {
+            "type": "string",
+            "nullable": true
+          },
+          "loadMode": {
+            "type": "string"
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "running",
+              "succeeded",
+              "succeeded-with-issues",
+              "failed",
+              "cancelled"
+            ]
+          },
+          "startedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "finishedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "rowsRead": {
+            "type": "integer",
+            "nullable": true
+          },
+          "rowsStored": {
+            "type": "integer"
+          },
+          "rowsRejected": {
+            "type": "integer"
+          },
+          "rowsRepaired": {
+            "type": "integer"
+          },
+          "categories": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "Exact row count per category, kept even when the row list is capped."
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "errorCode": {
+            "type": "string",
+            "nullable": true
+          },
+          "errorMessage": {
+            "type": "string",
+            "nullable": true
+          },
+          "rowsListed": {
+            "type": "integer"
+          },
+          "rowListTruncated": {
+            "type": "boolean"
+          },
+          "rejectedRowsTruncated": {
+            "type": "boolean"
+          },
+          "acknowledgedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "acknowledgedBy": {
+            "type": "string",
+            "nullable": true
+          },
+          "url": {
+            "type": "string"
+          },
+          "rowsUrl": {
+            "type": "string"
+          },
+          "rejectedRowsUrl": {
+            "type": "string",
+            "nullable": true,
+            "description": "Present only when rows were rejected."
+          },
+          "acknowledgeUrl": {
+            "type": "string"
+          }
+        }
+      },
+      "ImportReportList": {
+        "type": "object",
+        "required": [
+          "reports"
+        ],
+        "properties": {
+          "reports": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ImportReport"
+            }
+          }
+        }
+      },
+      "ImportReportRow": {
+        "type": "object",
+        "required": [
+          "entry",
+          "category",
+          "action",
+          "reason"
+        ],
+        "properties": {
+          "entry": {
+            "type": "integer"
+          },
+          "sourceRow": {
+            "type": "integer",
+            "nullable": true
+          },
+          "featureId": {
+            "type": "string",
+            "nullable": true
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "invalid-geometry",
+              "repaired-geometry",
+              "geometry-too-large",
+              "coordinate-out-of-range",
+              "type-mismatch",
+              "missing-required",
+              "duplicate-key",
+              "unreadable-row",
+              "write-failed"
+            ]
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "rejected",
+              "repaired"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          },
+          "field": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "ImportReportRowPage": {
+        "type": "object",
+        "required": [
+          "rows",
+          "offset",
+          "limit",
+          "total"
+        ],
+        "properties": {
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ImportReportRow"
+            }
+          },
+          "offset": {
+            "type": "integer"
+          },
+          "limit": {
+            "type": "integer"
+          },
+          "total": {
+            "type": "integer"
+          }
+        }
+      },
+      "ImportAttentionItem": {
+        "type": "object",
+        "required": [
+          "reportId",
+          "dataset",
+          "outcome",
+          "title",
+          "summary",
+          "runByCaller",
+          "rowsRejected",
+          "rowsRepaired",
+          "reportUrl",
+          "acknowledgeUrl"
+        ],
+        "properties": {
+          "reportId": {
+            "type": "string"
+          },
+          "dataset": {
+            "$ref": "#/components/schemas/ImportReportDataset"
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "running",
+              "succeeded",
+              "succeeded-with-issues",
+              "failed",
+              "cancelled"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "runBy": {
+            "type": "string",
+            "nullable": true
+          },
+          "runByCaller": {
+            "type": "boolean"
+          },
+          "finishedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "rowsRejected": {
+            "type": "integer"
+          },
+          "rowsRepaired": {
+            "type": "integer"
+          },
+          "reportUrl": {
+            "type": "string"
+          },
+          "rejectedRowsUrl": {
+            "type": "string",
+            "nullable": true
+          },
+          "acknowledgeUrl": {
+            "type": "string"
+          }
+        }
+      },
+      "ImportAttentionList": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ImportAttentionItem"
             }
           }
         }

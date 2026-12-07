@@ -23,7 +23,7 @@ public sealed partial class LayerPublishingIntegrationTests
     public async Task SnapshotPages_ConcurrentSourceMutation_PreservesOneSnapshot(bool refresh)
     {
         await UseServerFeatureStoreConnectionAsync();
-        await InsertPostGisFeatureAsync("Second feature", 200, 2, 2);
+        await InsertOnLaterPageAsync("Second feature", 200);
         using var scope = _fixture.Services.CreateScope();
         var services = scope.ServiceProvider;
         var options = services.GetRequiredService<IOptions<LayerPublishingOptions>>().Value;
@@ -101,6 +101,22 @@ public sealed partial class LayerPublishingIntegrationTests
         {
             options.MaterializationBatchSize = originalBatchSize;
         }
+    }
+
+    // A heap snapshot pages by block range, so the second row starts a later page than the first.
+    private async Task InsertOnLaterPageAsync(string name, int population)
+    {
+        await using var connection = await _fixture.Postgres.GetConnectionAsync();
+        await using var fill = connection.CreateCommand();
+        fill.CommandText = $"""
+            INSERT INTO public.{_tableName} (name, population, geom)
+            SELECT 'page filler', 0, ST_SetSRID(ST_Point(0, 0), 4326) FROM generate_series(1, 400);
+            """;
+        await fill.ExecuteNonQueryAsync();
+        await InsertPostGisFeatureAsync(name, population, 2, 2);
+        await using var clear = connection.CreateCommand();
+        clear.CommandText = $"DELETE FROM public.{_tableName} WHERE name = 'page filler'";
+        await clear.ExecuteNonQueryAsync();
     }
 
     private sealed class ConcurrentSourceMutation(Func<Task> mutate) : ILayerSnapshotProgress

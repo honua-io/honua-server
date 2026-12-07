@@ -336,7 +336,7 @@ The scoped `GP Alias Contract` check runs the real GeoServices alias tests and O
 | Workflow file | Name | Triggers | Notes |
 |---|---|---|---|
 | `telemetry-selector.yml` | Telemetry selector | path-scoped `pull_request` (ready heads only), `push` to `trunk` | Runs the six canonical platform-fault selector cases with checksum-pinned Prometheus promtool 3.5.0 on a GitHub-hosted runner. Missing tools and selector regressions fail the job; draft conversion cancels admission. |
-| `compose-release-lifecycle.yml` | Compose Release Lifecycle | `pull_request` (base `trunk`, relevant executor, control-plane, and test paths) | Builds the Native AOT candidate (reads registry cache `buildcache:honua-aot-amd64` on same-repo PRs) and exercises the published rc.1 to approved MCP convergence and verified PostGIS restore journey, including negative controls. Manual candidate upgrade and return run migrate-only with Gate and an exact reviewed contract-script hash allowlist before startup; approval retry must finish with a verified schema. Manual readiness failures record bounded, secret-redacted service state and server errors before cleanup; diagnostic redaction is unit-tested before image builds when its test module exists in the checked-out PR. Older heads skip only the diagnostic and contract-approval unit steps whose test modules they lack. |
+| `compose-release-lifecycle.yml` | Compose Release Lifecycle | `pull_request` (base `trunk`, relevant packaging, custody, control-plane, and test paths) | Builds the Native AOT candidate using the nightly registry cache. Exercises a fresh production Compose install with PostgreSQL and disposable AWS KMS, PostgreSQL backup and same-image cold recovery, refusal with a different wrapping key, and restore over a partitioned schema. The pinned RC1 and schema-140 fixtures retain historical scope. Cross-version application rollback is outside this qualification. |
 | `close-external-prs.yml` | Close external pull requests | `pull_request_target` (`opened`, `reopened`) | Closes pull requests whose author association is not `OWNER`, `MEMBER` or `COLLABORATOR` (bots exempt) with a comment pointing to issues and `SECURITY.md`; this repository does not accept external contributions. Never checks out PR code; `pull-requests: write` only. Durable complement to the six-month repository interaction limits set 2026-10-23. |
 | `clean-code.yml` | Clean code | `pull_request` (`opened`, `synchronize`, `reopened`, `edited`) | Calls the shared honua-io/.github clean-code check, pinned by SHA: the Clean Code rules judged only on what the PR makes worse (comment, size, function, parameter and duplication ratchets), each finding titled with its smell code. `edited` re-runs it when a `quality-exception:` line is added to the PR body. Only `synchronize` cancels a running run; other events queue behind it (#9615). Read-only `contents` permission. |
 | `runner-label-lint.yml` | Runner label lint | `push` (`trunk`), `pull_request_target` (`opened`, `synchronize`, `reopened`) | Runs only when `.github/workflows/**` changes. Calls the shared SHA-pinned honua-io/.github runner-label lint with read-only permissions. Fails when a job reachable from a pull request or `workflow_run` event could resolve `runs-on` to a self-hosted runner without the fork guard; it detects such changes, while runner-group settings and fork-workflow approval are what block fork jobs. Runs from the base branch's caller; checks out only the PR's `.github/workflows` (merge ref, else head) without credentials and parses it as YAML, never executing it. Advisory until made required. |
@@ -963,6 +963,23 @@ Affected runs keep the heavy pool. Paired full runs on 18 Nov 2026 took a
 78-minute server phase on
 hosted runners (run 44271438677, all 225 shards, no larger runner size) against
 193-327 minutes on the six `honua-heavy` runners. The matrix stays on one pool.
+
+A full run of the default branch also sends a share of its shards to idle
+`honua-light` runners in a second matrix, `server-tests-light`, with the same
+steps and check names. `shard-runner-split` runs hosted beside Build, reads the
+light host's heartbeat (`scripts/ci/select-full-run-light-runners.sh`, read-only,
+bounded) and splits the selection with `scripts/ci/split-full-run-shards.py`
+under `.github/ci-shards.json` `full_run_light_placement`: `reserve_idle` runners
+stay free for the review, hygiene and docs workflows on that pool, at most
+`max_runners` take shards, and the shortest shards go light while
+`dispatch_rank * slowdown` over those runners drains no later than the hosted
+remainder over `hosted_parallel`. The longest shard stays hosted. A missing
+credential, a stale or replaced host, any read failure or a failed split leaves
+the whole selection in `server-tests`; one plan holding both shares publishes only from a
+successful split step. Forks, affected runs, dispatches with `selective_base`
+and other refs never plan a light share. `Test Suite Summary` fails when a
+planned light share did not succeed. Setting `max_runners` to 0 turns the share
+off. A light job waits for its pool once queued, as heavy shards do.
 
 ### Covered trunk runs
 
@@ -2284,6 +2301,28 @@ jobs occupied 203 runner-seconds (3.38 minutes), including 19 seconds in test
 steps. Combined-job runner-minute savings remain unmeasured until a live run;
 these figures do not claim a PR critical-path improvement. The old 132-to-123
 proposal requires fresh qualification for its other groups.
+
+### Measured same-project shard packing (remaining 8 pairs)
+
+Eight additional measured same-project sibling pairs now share runners across four
+exact partitions: `WFS 3`+`4` and `WFS 5`+`6` (`Honua.Protocols.OgcClassic.Tests`),
+`Server Features Spec Printing and Static Maps 1`+`2` and `3`+`4`,
+`Admin & Infrastructure 1`+`2` and `3`+`4`, and `Security and Authorization 3`+`4`
+and `5`+`6` (`Honua.Server.Tests`). Every packed pair preserves the exact filter
+union, identical affected-path list (zero path widening), project, tier selection,
+CPU setting, report flags and unchanged test/job budgets. A frozen packing contract
+(`scripts/ci/fixtures/same-project-packing-contract.json`) verifies all eight pairs.
+
+Ordinary full runs [46903337468](https://github.com/honua-io/honua-server/actions/runs/46903337468),
+[46855278128](https://github.com/honua-io/honua-server/actions/runs/46855278128)
+and [46840005713](https://github.com/honua-io/honua-server/actions/runs/46840005713)
+passed all 16 member shards 3/3. Across every pair, the sum of observed job-wall
+maxima is 240-302 seconds (6.0%-15.7% of each unchanged test timeout budget), and
+conservative combined dispatch ranks (3.4-4.1 minutes, sum of former ranks) stay
+well below the 10-minute per-shard PR budget pending combined-filter measurement.
+Together with the SOAP packing (#9489), this removes nine runner setups from the
+full matrix (203 to 195 jobs here). Combined-job runner-minute savings remain
+unmeasured until a live run; these figures do not claim a PR critical-path change.
 
 ### OData client integration host lifetime
 

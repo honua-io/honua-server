@@ -1,14 +1,14 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Diagnostics;
 using System.Globalization;
 using System.Net;
-using System.Text;
 using System.Text.Json;
 using FluentAssertions;
+using Honua.TestKit;
 using Xunit;
 using Xunit.Abstractions;
+using ImageIdentity = Honua.CloudIntegration.Tests.CandidateImageIdentity;
 
 namespace Honua.CloudIntegration.Tests;
 
@@ -88,10 +88,12 @@ public sealed class CandidateImageServerPixelSizeCertificationTests
         var port = LoopbackTcpPort.GetFree();
         var baseUrl = $"http://127.0.0.1:{port.ToString(CultureInfo.InvariantCulture)}";
         var passed = false;
+        TestAwsKmsContainer? kms = null;
 
         try
         {
             await Docker.RunCheckedAsync(["network", "create", network]);
+            kms = await TestAwsKmsContainer.StartAsync(network);
             await Docker.RunCheckedAsync(
             [
                 "run", "-d", "--name", postgres, "--network", network,
@@ -108,14 +110,9 @@ public sealed class CandidateImageServerPixelSizeCertificationTests
             [
                 "run", "-d", "--name", server, "--network", network,
                 "-p", $"127.0.0.1:{port.ToString(CultureInfo.InvariantCulture)}:{ReplicaContainerPort.ToString(CultureInfo.InvariantCulture)}",
-                "-e", "ASPNETCORE_ENVIRONMENT=Production",
                 "-e", $"PUBLIC_BASE_URL={baseUrl}",
-                "-e", $"ConnectionStrings__DefaultConnection=Host={postgres};Database=honua;Username=postgres;Password={DatabasePassword}",
-                "-e", $"HONUA_ADMIN_PASSWORD={AdminPassword}",
-                "-e", "HostValidation__AllowedHosts__0=127.0.0.1",
-                "-e", "HostValidation__AllowedHosts__1=localhost",
-                "-e", "Security__ConnectionEncryption__MasterKey=pixelsize-4562-candidate-master-key-0123456789abcdef",
-                "-e", "Security__ConnectionEncryption__Salt=cGl4ZWxzaXplLTQ1NjItY2FuZGlkYXRlLXNhbHQ=",
+                .. CandidateServer.ProductionSettings(
+                    $"Host={postgres};Database=honua;Username=postgres;Password={DatabasePassword}", AdminPassword, kms),
                 image.Reference
             ]);
 
@@ -163,6 +160,11 @@ public sealed class CandidateImageServerPixelSizeCertificationTests
             foreach (var container in new[] { server, postgres })
             {
                 await Docker.RunAsync(["rm", "-f", container]);
+            }
+
+            if (kms is not null)
+            {
+                await kms.DisposeAsync();
             }
 
             await Docker.RunAsync(["network", "rm", network]);
@@ -374,77 +376,4 @@ public sealed class CandidateImageServerPixelSizeCertificationTests
         string? PixelType,
         int Wkid,
         double[] Extent);
-
-    private sealed record ImageIdentity(string Reference, string Id, IReadOnlyList<string> RepoDigests, string Revision);
-
-    private static class Docker
-    {
-        public static async Task<ImageIdentity> ResolveImageAsync(string reference)
-        {
-            const string Format = "{{.Id}}|{{join .RepoDigests \",\"}}|{{index .Config.Labels \"org.opencontainers.image.revision\"}}";
-            var (exitCode, stdout, _) = await RunAsync(["image", "inspect", "-f", Format, reference]);
-            if (exitCode != 0)
-            {
-                await RunCheckedAsync(["pull", "-q", reference]);
-                (exitCode, stdout, _) = await RunAsync(["image", "inspect", "-f", Format, reference]);
-            }
-
-            exitCode.Should().Be(0, $"image '{reference}' must be resolvable to an immutable id");
-            var parts = stdout.Trim().Split('|');
-            return new ImageIdentity(
-                reference,
-                parts[0],
-                parts.Length > 1 ? parts[1].Split(',', StringSplitOptions.RemoveEmptyEntries) : [],
-                parts.Length > 2 ? parts[2] : string.Empty);
-        }
-
-        public static async Task RunCheckedAsync(IReadOnlyList<string> arguments)
-        {
-            var (exitCode, _, stderr) = await RunAsync(arguments);
-            if (exitCode != 0)
-            {
-                throw new InvalidOperationException($"docker {arguments[0]} failed (exit {exitCode.ToString(CultureInfo.InvariantCulture)}): {stderr.Trim()}");
-            }
-        }
-
-        public static async Task<(int ExitCode, string StandardOutput, string StandardError)> RunAsync(IReadOnlyList<string> arguments)
-        {
-            var startInfo = new ProcessStartInfo
-            {
-                FileName = "docker",
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                UseShellExecute = false,
-                CreateNoWindow = true
-            };
-            foreach (var argument in arguments)
-            {
-                startInfo.ArgumentList.Add(argument);
-            }
-
-            using var process = new Process { StartInfo = startInfo };
-            var stdout = new StringBuilder();
-            var stderr = new StringBuilder();
-            process.OutputDataReceived += (_, e) =>
-            {
-                if (e.Data is not null)
-                {
-                    stdout.AppendLine(e.Data);
-                }
-            };
-            process.ErrorDataReceived += (_, e) =>
-            {
-                if (e.Data is not null)
-                {
-                    stderr.AppendLine(e.Data);
-                }
-            };
-
-            process.Start();
-            process.BeginOutputReadLine();
-            process.BeginErrorReadLine();
-            await process.WaitForExitAsync();
-            return (process.ExitCode, stdout.ToString(), stderr.ToString());
-        }
-    }
 }

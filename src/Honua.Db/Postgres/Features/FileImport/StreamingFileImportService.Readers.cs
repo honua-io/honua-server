@@ -5,10 +5,6 @@ using System.Runtime.CompilerServices;
 using System.Globalization;
 using Microsoft.Data.Sqlite;
 using NetTopologySuite.Features;
-using NetTopologySuite.IO;
-using NetTopologySuite.IO.Esri;
-using NetTopologySuite.IO.Esri.Shapefiles.Readers;
-using NtsGeometry = NetTopologySuite.Geometries.Geometry;
 using Honua.Core.Features.Import.Abstractions;
 using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.Migration.Abstractions;
@@ -25,38 +21,10 @@ namespace Honua.Db.Postgres.Features.FileImport;
 
 internal sealed partial class StreamingFileImportService
 {
-    private static readonly string[] GeoPackageTimestampFormats =
-        ["yyyy-MM-dd'T'HH:mm:ss.FFFFFFFK", "yyyy-MM-dd'T'HH:mm:ssK"];
-
-    private static async IAsyncEnumerable<IFeature> ReadShapefileStreamingAsync(
-        string shapefilePath,
-        [EnumeratorCancellation] CancellationToken cancellationToken)
-    {
-        var options = new ShapefileReaderOptions
-        {
-            GeometryBuilderMode = GeometryBuilderMode.QuickFixInvalidShapes
-        };
-
-        using var reader = Shapefile.OpenRead(shapefilePath, options);
-        var recordIndex = 0;
-
-        while (reader.Read(out var deleted, out var feature))
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-
-            if (deleted || feature == null)
-            {
-                continue;
-            }
-
-            yield return feature;
-
-            if (++recordIndex % 256 == 0)
-            {
-                await Task.Yield();
-            }
-        }
-    }
+    private static IAsyncEnumerable<IFeature> ReadShapefileStreamingAsync(
+        ShapefileScratch shapefile,
+        CancellationToken cancellationToken)
+        => ShapefileFeatureReader.ReadAsync(shapefile.ShpPath, shapefile.TextEncoding.Encoding, cancellationToken);
 
     private async IAsyncEnumerable<IFeature> ReadGeoPackageStreamingAsync(
         Stream stream,
@@ -114,9 +82,9 @@ internal sealed partial class StreamingFileImportService
     {
         if (layers.Count == 0)
             throw new InvalidDataException("GeoPackage does not contain any feature layers.");
-        // Names come from the uploaded file; list only the ones this importer can read, which are also bounded.
+        // Names come from the uploaded file; list only bounded, printable ones.
         var layerNames = string.Join(", ", layers.Take(MaxListedGeoPackageLayers).Select(layer =>
-                GeoPackageTableNameRegex().IsMatch(layer.TableName) ? layer.TableName : "[unsupported layer name]"))
+                IsListableGeoPackageLayerName(layer.TableName) ? layer.TableName : "[unlisted layer name]"))
             + (layers.Count > MaxListedGeoPackageLayers ? $" and {layers.Count - MaxListedGeoPackageLayers} more" : string.Empty);
         if (sourceLayer is { Length: > MaxGeoPackageLayerNameLength })
             throw new InvalidDataException($"sourceLayer must be at most {MaxGeoPackageLayerNameLength} characters. The GeoPackage's layers are: {layerNames}.");
@@ -138,11 +106,6 @@ internal sealed partial class StreamingFileImportService
         GeoPackageLayerInfo layer,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        if (!GeoPackageTableNameRegex().IsMatch(layer.TableName))
-        {
-            throw new InvalidOperationException("GeoPackage contains table name with unsupported characters.");
-        }
-
         await using var connection = await OpenGeoPackageReadOnlyAsync(filePath, cancellationToken);
 
         var ordinaryColumns = await RequireGeoPackageTableAsync(connection, layer.TableName, cancellationToken);
@@ -156,78 +119,13 @@ internal sealed partial class StreamingFileImportService
         command.CommandText = $"SELECT {columnProjection} FROM {SqlIdentifier.QuoteIdentifier(layer.TableName)}";
 
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        var geometryOrdinal = reader.GetOrdinal(layer.GeometryColumn);
-        var geoReader = new GeoPackageGeoReader
-        {
-            HandleSRID = true,
-            RepairRings = true
-        };
-
+        var rows = new GeoPackageRows(reader.GetOrdinal(layer.GeometryColumn), layer.Srid);
+        var rowIndex = 0;
         while (await reader.ReadAsync(cancellationToken))
         {
             cancellationToken.ThrowIfCancellationRequested();
-
-            NtsGeometry? geometry = null;
-            if (!reader.IsDBNull(geometryOrdinal))
-            {
-                var blob = reader.GetFieldValue<byte[]>(geometryOrdinal);
-                geometry = geoReader.Read(blob);
-                if (geometry != null)
-                {
-                    // The blob header carries the file-local srs_id, which the spec does not
-                    // require to be an EPSG code (a file may declare srs_id=1 mapping to
-                    // EPSG:27700 in gpkg_spatial_ref_sys). Always stamp the resolved layer SRID
-                    // over the header value so downstream per-feature SRID consumers never see
-                    // the local numbering; when resolution failed (non-EPSG authority, reserved
-                    // 0/-1) clear it so the caller's explicit source SRID applies instead.
-                    geometry.SRID = layer.Srid ?? 0;
-                }
-            }
-
-            var attributes = new AttributesTable();
-            for (var i = 0; i < reader.FieldCount; i++)
-            {
-                if (i == geometryOrdinal)
-                {
-                    continue;
-                }
-
-                var name = reader.GetName(i);
-                var value = ReadGeoPackageAttribute(reader, i);
-                attributes.Add(name, value);
-            }
-
-            yield return new Feature(geometry, attributes);
+            yield return rows.Read(reader, rowIndex++);
         }
-    }
-
-    private static object? ReadGeoPackageAttribute(SqliteDataReader reader, int ordinal)
-    {
-        if (reader.IsDBNull(ordinal))
-        {
-            return null;
-        }
-
-        // SQLite storage classes erase logical BOOLEAN/DATE/DATETIME distinctions.
-        // Restore those values from the declared GeoPackage column type.
-        return reader.GetDataTypeName(ordinal).ToUpperInvariant() switch
-        {
-            "BOOLEAN" => reader.GetValue(ordinal) switch
-            {
-                0L => false,
-                1L => true,
-                _ => throw new InvalidDataException($"GeoPackage BOOLEAN field '{reader.GetName(ordinal)}' must contain 0 or 1.")
-            },
-            "DATE" => DateOnly.TryParseExact(reader.GetString(ordinal), "yyyy-MM-dd", CultureInfo.InvariantCulture,
-                DateTimeStyles.None, out var date)
-                ? date
-                : throw new InvalidDataException($"GeoPackage DATE field '{reader.GetName(ordinal)}' must contain a valid ISO date."),
-            "DATETIME" => DateTimeOffset.TryParseExact(reader.GetString(ordinal), GeoPackageTimestampFormats, CultureInfo.InvariantCulture,
-                DateTimeStyles.AssumeUniversal, out var timestamp)
-                ? timestamp
-                : throw new InvalidDataException($"GeoPackage DATETIME field '{reader.GetName(ordinal)}' must contain a valid timestamp."),
-            _ => reader.GetValue(ordinal)
-        };
     }
 
     private readonly record struct GeoPackageTableRowLimit(string TableName, int MaxRows);

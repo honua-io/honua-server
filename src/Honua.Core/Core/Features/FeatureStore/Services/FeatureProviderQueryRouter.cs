@@ -2,11 +2,13 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Diagnostics;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Security.Abstractions;
 using Honua.Core.Features.Security.Domain;
+using Honua.Core.Features.Validation.Abstractions;
 
 namespace Honua.Core.Features.FeatureStore.Services;
 
@@ -51,6 +53,63 @@ public sealed class FeatureProviderQueryRouter
             : providerBinding.Provider.Reader;
     }
 
+    // Null when the layer lives in the server's own features table, which the default provider's store reads directly.
+    public async Task<IFeatureReader?> ResolveSourceReaderAsync(
+        MetadataV2ServiceLayerTriple layer,
+        FeatureProviderReadOperation operation,
+        CancellationToken cancellationToken = default)
+    {
+        var snapshot = layer.Snapshot
+            ?? throw new ArgumentException("The layer must carry the snapshot it was resolved from.", nameof(layer));
+        if (snapshot.ResolveStorageBinding(layer.Publication) is not { } binding
+            || FeatureStorageMapping.IsServerManagedTable(layer.Resource, binding))
+        {
+            return null;
+        }
+
+        var storageLayerId = layer.StorageLayerId
+            ?? throw new ArgumentException("The layer has no storage layer id.", nameof(layer));
+        return await ResolveReaderAsync(
+            snapshot, layer.Service, layer.Resource, layer.Publication, storageLayerId, operation, cancellationToken).ConfigureAwait(false);
+    }
+
+    // For reads that carry only a storage layer id: the reader of the layer published over it, or null when that
+    // layer lives in the server's own features table or is not published.
+    public Task<IFeatureReader?> ResolveSourceReaderAsync(
+        MetadataV2GraphSnapshot snapshot,
+        int storageLayerId,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        return FindPublishedLayer(snapshot, storageLayerId) is { } layer
+            ? ResolveSourceReaderAsync(layer, FeatureProviderReadOperation.Query, cancellationToken)
+            : Task.FromResult<IFeatureReader?>(null);
+    }
+
+    private static MetadataV2ServiceLayerTriple? FindPublishedLayer(MetadataV2GraphSnapshot snapshot, int storageLayerId)
+    {
+        if (!snapshot.Index.StorageBindingsByStorageLayerId.TryGetValue(storageLayerId, out var binding)
+            || !snapshot.Index.ResourcesById.TryGetValue(binding.ResourceId, out var resource))
+        {
+            return null;
+        }
+
+        foreach (var publication in snapshot.Index.PublicationsByResource[resource.Metadata.Id])
+        {
+            if (snapshot.ResolveStorageBinding(publication)?.Metadata.Id == binding.Metadata.Id
+                && snapshot.Index.ServicesById.TryGetValue(publication.ServiceId, out var service))
+            {
+                return new MetadataV2ServiceLayerTriple(service, publication, resource)
+                {
+                    StorageLayerId = storageLayerId,
+                    Snapshot = snapshot
+                };
+            }
+        }
+
+        return null;
+    }
+
     public async Task<FeatureProviderBinding> ResolveBindingAsync(
         MetadataV2GraphSnapshot snapshot,
         MetadataV2Service service,
@@ -84,6 +143,13 @@ public sealed class FeatureProviderQueryRouter
             {
                 throw new InvalidOperationException(
                     $"Connection '{missingConnectionId}' for publication '{publication.Metadata.Id}' on service '{service.Metadata.Id}' was not found.");
+            }
+
+            if (connection is { IsActive: false })
+            {
+                activity?.SetStatus(ActivityStatusCode.Error, "Data connection inactive");
+                throw new DataConnectionInactiveException(
+                    $"Connection '{connection.Name}' for publication '{publication.Metadata.Id}' is inactive.");
             }
 
             if (!_providerRegistry.TryGetProvider(providerName, out var provider))

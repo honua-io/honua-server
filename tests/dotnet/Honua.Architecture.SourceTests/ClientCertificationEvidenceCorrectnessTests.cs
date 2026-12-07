@@ -8,11 +8,6 @@ namespace Honua.Architecture.Tests;
 
 public sealed class ClientCertificationEvidenceCorrectnessTests
 {
-    private static readonly HashSet<string> AnalystLanes =
-    [
-        "duckdb", "py-geopandas", "py-owslib", "py-pystac", "r-sf",
-    ];
-
     private static readonly HashSet<string> FrozenGapIds =
     [
         "multipart-geometry-absent",
@@ -38,63 +33,16 @@ public sealed class ClientCertificationEvidenceCorrectnessTests
     ];
 
     [ArchitectureTest]
-    public void AnalystBaselines_BindAnExactProducingServerCommit()
+    public void ClientCompatBaselines_HoldNoCommittedRunEvidence()
     {
-        foreach (var (_, document) in ReadAnalystBaselines())
-        {
-            using (document)
-            {
-                var commit = document.RootElement.GetProperty("server_commit").GetString();
-                commit.Should().MatchRegex("^[0-9a-f]{40}$");
-                commit.Should().NotBe("unknown");
-            }
-        }
-    }
+        var root = ArchitectureTestHelpers.ResolveRepositoryRoot();
+        var evidenceRoot = ArchitectureTestHelpers.CombinePath(root, "tests", "baselines", "client-compat");
+        var committedEnvelopes = Directory.Exists(evidenceRoot)
+            ? Directory.EnumerateFiles(evidenceRoot, "*.cert.json", SearchOption.AllDirectories).ToArray()
+            : [];
 
-    [ArchitectureTest]
-    public void AnalystControlPlaneObservations_NameTheClientThatPerformedEachCall()
-    {
-        foreach (var (path, document) in ReadAnalystBaselines())
-        {
-            using (document)
-            {
-                var lane = document.RootElement.GetProperty("client_lane").GetString();
-                foreach (var result in ResultsAndExtensions(document.RootElement))
-                {
-                    var testCaseId = result.GetProperty("test_case_id").GetString();
-                    var expectedIdentity = (lane, testCaseId) switch
-                    {
-                        ("duckdb", "CERT-AUTH-01" or "CERT-AUTH-02" or "NB-DDB-AUTH-03") => "httpx",
-                        ("py-geopandas", "CERT-AUTH-01" or "CERT-AUTH-02" or "NB-GPD-AUTH-01") => "httpx",
-                        ("py-pystac", "CERT-AUTH-01" or "CERT-AUTH-02" or "NB-STAC-ERR-05") => "httpx",
-                        ("r-sf", "CERT-AUTH-01" or "CERT-AUTH-02") => "httr",
-                        _ => null,
-                    };
-                    if (expectedIdentity is not null)
-                    {
-                        result.TryGetProperty("client_identity", out var identity).Should().BeTrue(
-                            $"helper-client auth observations must be attributed in {path} ({testCaseId})");
-                        identity.GetString().Should().Be(expectedIdentity);
-                    }
-                }
-            }
-        }
-    }
-
-    [ArchitectureTest]
-    public void AnalystHttpBaselines_RecordTlsAsNotApplicable()
-    {
-        foreach (var (_, document) in ReadAnalystBaselines())
-        {
-            using (document)
-            {
-                var tls = document.RootElement.GetProperty("results").EnumerateArray()
-                    .Single(result => result.GetProperty("test_case_id").GetString() == "CERT-CONN-02");
-                tls.GetProperty("status").GetString().Should().Be("not-applicable");
-                // OWSLib's transport probe (tests/python/owslib_client/transport.py) words it "Configured HTTP has no TLS handshake".
-                tls.GetProperty("notes").GetString().Should().MatchRegex("(?i)plain HTTP|HTTP-only|configured HTTP has no TLS handshake");
-            }
-        }
+        committedEnvelopes.Should().BeEmpty(
+            "run evidence belongs in CI workflow artifacts, not committed under tests/baselines/client-compat/");
     }
 
     [ArchitectureTest]
@@ -111,26 +59,4 @@ public sealed class ClientCertificationEvidenceCorrectnessTests
         actual.Should().BeEquivalentTo(FrozenGapIds,
             "evidence corrections must not fabricate coverage for any frozen fixture gap");
     }
-
-    private static IEnumerable<(string Path, JsonDocument Document)> ReadAnalystBaselines()
-    {
-        var root = ArchitectureTestHelpers.ResolveRepositoryRoot();
-        var evidenceRoot = ArchitectureTestHelpers.CombinePath(root, "tests", "baselines", "client-compat");
-        foreach (var path in Directory.EnumerateFiles(evidenceRoot, "*.cert.json", SearchOption.AllDirectories))
-        {
-            var document = JsonDocument.Parse(File.ReadAllText(path));
-            if (AnalystLanes.Contains(document.RootElement.GetProperty("client_lane").GetString()!))
-            {
-                yield return (path, document);
-            }
-            else
-            {
-                document.Dispose();
-            }
-        }
-    }
-
-    private static IEnumerable<JsonElement> ResultsAndExtensions(JsonElement root)
-        => root.GetProperty("results").EnumerateArray()
-            .Concat(root.GetProperty("extensions").EnumerateArray());
 }

@@ -48,7 +48,7 @@ RUN_40542363841_ENV = {
     "ExecutionAdmission__MaxConcurrentJobsGlobal": "1",
     "ExecutionAdmission__MaxConcurrentJobsPerPartition": "1",
     "ExecutionAdmission__MaxSubmissionsPerWindow": "0",
-    "RateLimiting__Enabled": "false",
+    "RateLimiting__General__Enabled": "false",
 }
 
 
@@ -85,12 +85,12 @@ def test_effective_config_check_accepts_the_envelope_server():
 
 
 def test_effective_config_check_refuses_drift_in_every_dimension():
-    environment = dict(envelope_config.expected_settings(ENVELOPE), RateLimiting__Enabled="true")
+    environment = dict(envelope_config.expected_settings(ENVELOPE), RateLimiting__General__Enabled="true")
     del environment["ExecutionAdmission__MaxSubmissionsPerWindow"]
     catalog = dict(services=CATALOG["services"] + [dict(name="other", type="FeatureServer")])
     failures = envelope_config.check(ENVELOPE, environment, catalog, layers=3, replicas=2)
     assert len(failures) == 5
-    assert any(f.startswith("RateLimiting__Enabled") for f in failures)
+    assert any(f.startswith("RateLimiting__General__Enabled") for f in failures)
     assert any(f.startswith("ExecutionAdmission__MaxSubmissionsPerWindow is None") for f in failures)
     assert any(f.startswith("gpWorkers: 2 replica(s)") for f in failures)
     assert any(f.startswith("services: catalogue publishes ['other', 'test']") for f in failures)
@@ -111,7 +111,7 @@ def test_compose_admission_comes_from_the_lock_and_has_no_silent_default():
 
 def test_compose_static_settings_match_the_effective_config_check():
     honua = yaml.safe_load(COMPOSE.read_text(encoding="utf-8"))["services"]["honua"]["environment"]
-    for key in ("ExecutionAdmission__Enabled", "ExecutionAdmission__MaxSubmissionsPerWindow", "RateLimiting__Enabled"):
+    for key in ("ExecutionAdmission__Enabled", "ExecutionAdmission__MaxSubmissionsPerWindow", "RateLimiting__General__Enabled"):
         assert str(honua[key]) == envelope_config.expected_settings(ENVELOPE)[key]
 
 

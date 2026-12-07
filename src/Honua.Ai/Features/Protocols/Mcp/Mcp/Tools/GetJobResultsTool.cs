@@ -86,6 +86,8 @@ internal sealed class GetJobResultsTool : IMcpTool
 
     public string WorkflowFamily => McpTelemetry.WorkflowFamily.Results;
 
+    public McpToolSideEffectClass SideEffectClass => McpToolSideEffectClass.ReadOnly;
+
     public McpToolDescriptor Describe() => new()
     {
         Name = ToolName,
@@ -116,7 +118,7 @@ internal sealed class GetJobResultsTool : IMcpTool
             .GetJobResultsAsync(argument.JobId, principal, cancellationToken)
             .ConfigureAwait(false);
 
-        var output = JobResultsResource.ToResource(argument.JobId, package);
+        var output = JobResultsResource.ToResource(JobResultsResource.ClientRoutes(httpContext, argument.JobId), package);
         var artifactCount = Math.Max(1, output.Artifacts.Count);
         var previewBytes = JobResultFeatureSummary.ResponsePreviewBytes / artifactCount;
         var encodedLengthLimit = JobResultFeatureSummary.MaxEncodedPreviewLength / artifactCount;

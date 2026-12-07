@@ -4,6 +4,7 @@
 using System.Text;
 using System.Text.Json;
 using Honua.Core.Features.Import.Domain;
+using Honua.TestKit.Attributes;
 using Honua.Core.Features.Migration.Services;
 using Honua.Core.Features.FileImport.Services;
 using Honua.Db.Postgres.Features.Migration;
@@ -20,7 +21,7 @@ public sealed class StreamingGeoJsonReaderTests
     [InlineData("CREATED_AT")]
     [Trait("Category", "Unit")]
     [Trait("Tier", "Fast")]
-    public async Task ValidateAsync_SourceCreatedAt_RejectsReservedCollisionAndRewinds(string field)
+    public async Task ValidateAsync_SourceCreatedAt_IsAcceptedAndRewinds(string field)
     {
         var json = $$$"""
             {"type":"FeatureCollection","features":[
@@ -31,12 +32,8 @@ public sealed class StreamingGeoJsonReaderTests
 
         var result = await new StreamingGeoJsonReader().ValidateAsync(stream);
 
-        result.IsValid.Should().BeFalse();
-        result.Issues.Should().ContainSingle(issue =>
-            issue.Code == ImportValidationErrorCodes.ReservedAttributeName &&
-            issue.Field == "properties." + field &&
-            issue.Message.Contains("reserved", StringComparison.OrdinalIgnoreCase) &&
-            issue.Message.Contains("rename", StringComparison.OrdinalIgnoreCase));
+        result.IsValid.Should().BeTrue();
+        result.Issues.Should().BeEmpty();
         stream.Position.Should().Be(0);
     }
 
@@ -178,6 +175,22 @@ public sealed class StreamingGeoJsonReaderTests
         stream.Position.Should().Be(0);
     }
 
+    [UnitTest]
+    public async Task ValidateAsync_SeekableFileLargerThanMemoryLimit_ValidatesByStreaming()
+    {
+        var features = string.Join(",", Enumerable.Range(1, 200).Select(index =>
+            $$$"""{"type":"Feature","geometry":{"type":"Point","coordinates":[{{{index}}},1]},"properties":{"n":{{{index}}}}}"""));
+        var bytes = Encoding.UTF8.GetBytes($$"""{"type":"FeatureCollection","features":[{{features}}]}""");
+        var limits = new ImportLimits { MaxMemoryBytes = bytes.Length / 4, StreamBufferSize = 1024 };
+        await using var stream = new MemoryStream(bytes);
+
+        var result = await new StreamingGeoJsonReader(limits).ValidateAsync(stream);
+
+        result.IsValid.Should().BeTrue();
+        result.FeatureCount.Should().Be(200);
+        stream.Position.Should().Be(0);
+    }
+
     [Theory]
     [InlineData("{\"type\":\"FeatureCollecti", 1)]
     [InlineData("{\"type\":\"FeatureCollecti", 7)]
@@ -239,6 +252,108 @@ public sealed class StreamingGeoJsonReaderTests
         }
 
         stream.BytesRead.Should().Be(FirstFeaturePrefix.Length);
+    }
+
+    [Theory]
+    [InlineData("""{"type":"Polygon","coordinates":[[[0,0],[1,0],[1,1],[0,1]]]}""")]
+    [InlineData("""{"type":"LineString","coordinates":[]}""")]
+    [InlineData("""{"type":"Circle","coordinates":[1,2]}""")]
+    [Trait("Category", "Unit")]
+    [Trait("Tier", "Fast")]
+    public async Task ReadFeaturesAsync_OneBadFeatureAmongGood_FailsOnlyThatFeatureAtItsIndex(string badGeometry)
+    {
+        var json = $$$"""
+            {"type":"FeatureCollection","features":[
+              {"type":"Feature","geometry":{"type":"Point","coordinates":[1,2]},"properties":{"n":0}},
+              {"type":"Feature","geometry":{{{badGeometry}}},"properties":{"n":1}},
+              {"type":"Feature","properties":{"n":2}},
+              {"type":"Feature","geometry":{"type":"Point","coordinates":[3,4]},"properties":{"n":3}}]}
+            """;
+        await using var stream = new FragmentedStream(Encoding.UTF8.GetBytes(json), 7);
+
+        var features = new List<NetTopologySuite.Features.IFeature>();
+        await foreach (var feature in new StreamingGeoJsonReader().ReadFeaturesAsync(stream)) features.Add(feature);
+
+        features.Should().HaveCount(4);
+        features.OfType<UnreadableSourceFeature>().Select(feature => feature.FeatureIndex).Should().Equal(1, 2);
+        features[2].As<UnreadableSourceFeature>().Reason.Should().Be("GeoJSON feature is missing geometry.");
+        features[3].Attributes["n"].Should().Be(3L);
+    }
+
+    [Theory]
+    [InlineData("""[null,{"type":"Feature","geometry":{"type":"Point","coordinates":[1,2]},"properties":{}}]""")]
+    [InlineData("""{"type":"FeatureCollection","features":[7,{"type":"Feature","geometry":{"type":"Point","coordinates":[1,2]},"properties":{}}]}""")]
+    [InlineData("""{"features":[{"type":"Feature","geometry":{"type":"Point","coordinates":[1,2]},"properties":{}}],"type":"Feature","geometry":{"type":"Point","coordinates":[3,4]}}""")]
+    [InlineData("""{"features":[{"type":"Feature","geometry":{"type":"Point","coordinates":[1,2]},"properties":{}}],"features":null,"type":"Feature","geometry":{"type":"Point","coordinates":[3,4]}}""")]
+    [Trait("Category", "Unit")]
+    [Trait("Tier", "Fast")]
+    public async Task ValidateAsync_EntryTheReaderCannotPlaceAsARow_RefusesTheWholeFile(string json)
+    {
+        await using var stream = new MemoryStream(Encoding.UTF8.GetBytes(json));
+
+        var result = await new StreamingGeoJsonReader().ValidateAsync(stream);
+
+        result.IsValid.Should().BeFalse();
+        result.Issues.Should().Contain(issue =>
+            issue.Severity == ImportValidationSeverity.Error && issue.FeatureIndex == null);
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    [Trait("Tier", "Fast")]
+    public async Task ValidateAsync_NonObjectEntryAfterTheErrorCap_StillRefusesTheWholeFile()
+    {
+        var badFeatures = string.Join(',', Enumerable.Repeat("""{"type":"Feature","properties":{}}""", 150));
+        var json = """{"type":"FeatureCollection","features":[""" + badFeatures + ",null]}";
+        await using var stream = new MemoryStream(Encoding.UTF8.GetBytes(json));
+
+        var result = await new StreamingGeoJsonReader().ValidateAsync(stream);
+
+        result.Issues.Should().Contain(issue =>
+            issue.Severity == ImportValidationSeverity.Error && issue.FeatureIndex == null);
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    [Trait("Tier", "Fast")]
+    public async Task ReadFeaturesAsync_VertexCountOverLimit_FailsOnlyThatFeature()
+    {
+        const string json = """
+            {"type":"FeatureCollection","features":[
+              {"type":"Feature","geometry":{"type":"LineString","coordinates":[[0,0],[1,1],[2,2]]},"properties":{}},
+              {"type":"Feature","geometry":{"type":"Point","coordinates":[3,4]},"properties":{}}]}
+            """;
+        await using var stream = new MemoryStream(Encoding.UTF8.GetBytes(json));
+
+        var features = new List<NetTopologySuite.Features.IFeature>();
+        await foreach (var feature in new StreamingGeoJsonReader(new ImportLimits { MaxVertices = 2 }).ReadFeaturesAsync(stream)) features.Add(feature);
+
+        features[0].Should().BeOfType<UnreadableSourceFeature>().Which.Reason.Should().Contain("vertex count");
+        features[1].Should().NotBeOfType<UnreadableSourceFeature>();
+    }
+
+    [Theory]
+    [InlineData("""{"type":"Feature","properties":{"name":"a"},"geometry":{"type":"Point","coordinates":[1,2]}}""", "single GeoJSON Feature", "a")]
+    [InlineData("""{"type":"Point","coordinates":[1,2]}""", "bare GeoJSON geometry", null)]
+    [InlineData("""[{"type":"Feature","geometry":{"type":"Point","coordinates":[1,2]},"properties":{"name":"a"}}]""", "top-level array", "a")]
+    [Trait("Category", "Unit")]
+    [Trait("Tier", "Fast")]
+    public async Task ReadAndValidate_RootThatIsNotACollection_ReadsItAsOneWithAWarning(string json, string warning, string? name)
+    {
+        await using var stream = new FragmentedStream(Encoding.UTF8.GetBytes("﻿" + json), 5);
+        var reader = new StreamingGeoJsonReader();
+
+        var validation = await reader.ValidateAsync(stream);
+        var features = new List<NetTopologySuite.Features.IFeature>();
+        await foreach (var feature in reader.ReadFeaturesAsync(stream)) features.Add(feature);
+
+        validation.IsValid.Should().BeTrue(string.Join("; ", validation.Issues.Select(issue => issue.Message)));
+        validation.FeatureCount.Should().Be(1);
+        validation.RootShapeWarning.Should().Contain(warning);
+        var only = features.Should().ContainSingle().Subject;
+        only.Should().NotBeOfType<UnreadableSourceFeature>();
+        only.Geometry.Coordinate.X.Should().Be(1);
+        (only.Attributes.Exists("name") ? only.Attributes["name"] : null).Should().Be(name);
     }
 
     private sealed class EofGuardedStream(byte[] bytes, int chunkSize) : MemoryStream(bytes)

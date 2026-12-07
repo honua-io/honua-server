@@ -36,17 +36,9 @@ docker compose ps
 
 Open <http://localhost:8080/healthz/ready> in a browser and wait for `Ready`.
 
-The bootstrap generates per-install datastore passwords in a private `.env` file; retain it with your volumes. All published ports default to loopback. The default `docker-compose.yml` builds the server image from source on first run, so expect the first `up` to take a few minutes; for an instant start use the pre-built image below. PostGIS and Honua Server start automatically; migrations run on first boot. HTTP/1 REST and gRPC-Web are at `http://localhost:8080`, native h2c gRPC at `http://localhost:8081`. Use the [package quickstart](docs/get-started/quickstart.md) for an isolated install, import, publish, and verified SDK query; continue this source installation with the [source quickstart](docs/internal/developer/source-quickstart.md) to see a browser map. To add Console and its embedded Studio editor, run `docker compose --profile console up -d` and open <http://localhost:5174>. Compose defaults to the release-manifest Console image pinned by digest; `HONUA_CONSOLE_IMAGE` can select another compatible image. See the [source quickstart](docs/internal/developer/source-quickstart.md) for operator sign-in and callback configuration.
+The bootstrap generates per-install datastore passwords in a private `.env` file; retain it with your volumes. All published ports default to loopback. The default `docker-compose.yml` builds the server image from source on first run, so expect the first `up` to take a few minutes; for a pre-built image use the packaged installation below. PostGIS and Honua Server start automatically; migrations run on first boot. HTTP/1 REST and gRPC-Web are at `http://localhost:8080`, native h2c gRPC at `http://localhost:8081`. Use the [package quickstart](docs/get-started/quickstart.md) for an isolated install, import, publish, and verified SDK query. To add Console and its embedded Studio editor, run `docker compose --profile console up -d` and open <http://localhost:5174>. Compose defaults to the release-manifest Console image pinned by digest; `HONUA_CONSOLE_IMAGE` can select another compatible image. See [local development](docs/guides/deploy/local-development.md) for operator sign-in and callback configuration.
 
-**Pre-built image** (bring your own PostGIS):
-
-```bash
-docker run -p 8080:8080 -p 8081:8081 \
-  -e ConnectionStrings__DefaultConnection="Host=host.docker.internal;Database=honua;Username=postgres;Password=postgres" \
-  -e HONUA_ADMIN_PASSWORD="change-me" \
-  -e Security__ConnectionEncryption__MasterKey="change-me-random-string-32-plus-characters" \
-  honuaio/honua-server:nightly
-```
+**Pre-built image.** The packaged Compose installation uses the published image digest and provides the matching PostgreSQL, migration and readiness configuration. Before starting, configure two retained AWS KMS or Vault Transit keys and grant the workload access. PostgreSQL stores the wrapped Data Protection ring. A separate key protects saved connection credentials. Record both key identifiers with the backups so a replacement host can regain access. [Packaged quickstart](docs/get-started/quickstart.md) · [Backup and restore](docs/guides/deploy/backup-and-restore.md)
 
 `:nightly` and `:trunk` are moving evaluation tags. Pin the registry image digest for a repeatable installation and record its source revision; a dated tag or a successful historical test run does not establish release qualification. Consult the published release manifest and notes for a supported combination when one becomes available.
 
@@ -103,7 +95,7 @@ Every published layer is reachable through every protocol its service enables. T
 
 Surfaces marked **experimental opt-in** are off by default and answer 404 until you set `Capabilities:Experimental:{capability}:Enabled=true` (`serve.ogc-api-edr`, `serve.sensorthings`, `serve.3d-tiles-scene`); check `available` and `reasonCode` in `/api/v1/capabilities/manifest` to see what a deployment serves.
 
-Path shapes differ on purpose: each protocol carries exactly the scope its own specification makes the addressable unit. WMS, WMTS and WCS render a composition, so a service is in the path; WFS returns features that `TYPENAMES` already identifies, so it is served unscoped at `/wfs` with no service-scoped form and no GeoServices alias. The rule, and why adding one for symmetry would be a regression, is [ADR-0079](docs/internal/contributor/adr/0079-protocol-route-scoping.md).
+Path shapes differ on purpose: each protocol carries exactly the scope its own specification makes the addressable unit. WMS, WMTS and WCS render a composition, so a service is in the path; WFS returns features that `TYPENAMES` already identifies, so it is served unscoped at `/wfs` with no service-scoped form and no GeoServices alias.
 
 With licensing **Enabled**, surfaces marked **(Pro)** / **(Enterprise)** require the corresponding signed entitlements; everything unmarked is Community. The 2026.1 **Disabled** deployment posture grants these entitlements while preserving maturity and runtime requirements. The machine-readable capability vocabulary behind this table is [`docs/gis/data/capability-keys.v1.json`](docs/gis/data/capability-keys.v1.json) (generated from `CapabilityKeyCatalog.cs`) — keep the table in sync with it.
 
@@ -111,7 +103,7 @@ Plus operational surfaces: health probes (`/healthz/live`, `/healthz/ready`), Op
 
 ## Compliance
 
-- **OGC CITE historical evidence:** the 2026-09-18 run at source `80e23bedfe8ff7b43362c8d8ea22bfae1756df7d` passed 1138 / 1138 assertions across 14 suites, including WFS 2.0 `basic` at 167/167. This result covers that source and those profiles; newer images need their own evidence. See the [authoritative snapshot and run receipt](docs/cite-status.md) and [OGC conformance evidence](docs/reference/compatibility/ogc-conformance.md).
+- **OGC CITE test suites:** Honua passes official OGC CITE test suites (1138 / 1138 assertions across 14 suites, including WFS 2.0 `basic` at 167/167, in self-run CI on 2026-11-20 at source `207c709fc988f269e2ef7c2dea462f32b96c4b0a`; Honua is not yet listed in the official OGC compliance database). This result covers that source and those profiles; scheduled weekly and release-tag CITE runs verify newer images. See the [authoritative snapshot and run receipt](docs/cite-status.md) and [OGC conformance evidence](docs/reference/compatibility/ogc-conformance.md).
 - **Client compatibility:** the supported client x protocol matrix — including known limitations — is the [compatibility contract](docs/reference/compatibility/clients.md); GeoServices REST parity is tracked in [GeoServices parity](docs/reference/compatibility/geoservices-parity.md).
 - **gRPC stability:** gRPC remains supported for 2026.1. `Geospatial.Grpc` is on nuget.org (`dotnet add package Geospatial.Grpc`). See the [gRPC reference](docs/reference/protocols/grpc.md#net-package-installation) for versioning and stability guarantees.
 - **Control plane stability:** admin/control-plane API versioning is governed by [versioning and support](docs/reference/versioning-and-support.md).
@@ -137,7 +129,7 @@ Plus operational surfaces: health probes (`/healthz/live`, `/healthz/ready`), Op
 - **Static maps** — server-rendered map images (Community) for reports, tiles-free embeds and notifications; high-DPI output, large dimensions and rich overlays are **(Pro)**.
 - **Raster configuration** — temporal mosaics **(Pro)** on top of the COG serving above. Cloud-storage provider selection (S3 / Azure Blob) is startup configuration (`HONUA_STORAGE_PROVIDER`), not a licensed gate — paid enforcement for cloud-served rasters happens at request time through COG serving.
 - **Print and export** — server-rendered PDF output **(Pro)** from configurable layout templates **(Pro)**.
-- **3D (not on the 2026.1 path)** — owner decision D0.2 moved 3D wholesale to 2026.2. The scene catalog is **deferred**, OGC 3D Tiles serving to CesiumJS is **experimental**, I3S scene serving is **(Enterprise)** and **experimental**, and BIM and point-cloud ingest are **(Enterprise)** and **experimental**. Treat all of it as preview. See [Publish 3D scenes](docs/guides/publish/publish-3d-scenes.md).
+- **3D (not on the 2026.1 path)** — owner decision D0.2 moved 3D wholesale to 2027.1. The scene catalog is **deferred**, OGC 3D Tiles serving to CesiumJS is **experimental**, I3S scene serving is **(Enterprise)** and **experimental**, and BIM and point-cloud ingest are **(Enterprise)** and **experimental**. Treat all of it as preview. See [Publish 3D scenes](docs/guides/publish/publish-3d-scenes.md).
 
 The admin API (`/api/v1/admin`) manages connections, services, layers, styles, and import jobs; the web admin UI lives in [honua-console](https://github.com/honua-io/honua-console). The admin API is also the substrate for self-managed control-plane workflows: change management and instance lifecycle automation build on it rather than on a third-party GitOps controller.
 
@@ -165,19 +157,21 @@ All settings are environment variables. Copy [`.env.example`](.env.example) for 
 **Required (PostgreSQL provider — default):**
 
 ```bash
-ConnectionStrings__DefaultConnection="Host=postgres;Database=honua;Username=postgres;Password=postgres"
-HONUA_ADMIN_PASSWORD="change-me"
-# Encrypts stored data-connection credentials (>=32 chars). Required outside
-# Development — startup fails without it; in dev, registering a data
-# connection fails until it is set.
-Security__ConnectionEncryption__MasterKey="change-me-random-string-32-plus-characters"
+ConnectionStrings__DefaultConnection="Host=postgres;Database=honua;Username=postgres;Password=$(openssl rand -hex 24)"
+# 16+ characters with upper case, lower case, a digit and a symbol outside Development.
+HONUA_ADMIN_PASSWORD='Admin1!'"$(openssl rand -hex 12)"
+# Production example with two distinct, retained symmetric AWS KMS keys.
+Operations__SecretChannel__KeyRingProvider=AwsKms
+Operations__SecretChannel__AwsKmsKeyArn="${HONUA_RING_KEY_ARN:?Set the Data Protection KMS key ARN}"
+Operations__SecretChannel__AwsKmsConnectionKeyArn="${HONUA_CONNECTION_KEY_ARN:?Set the saved-connection KMS key ARN}"
 ```
+
+The database password must match the PostgreSQL installation. Keep passwords in your secret manager and grant the workload identity access to both keys. The packaged quickstart also documents the Vault Transit configuration. [Set the managed keys](docs/get-started/quickstart.md#set-the-managed-keys)
 
 **Common options:**
 
 ```bash
-HONUA_OBSERVABILITY=true                    # metrics endpoints (health probes are always on)
-HONUA_OPENTELEMETRY=true                    # distributed tracing
+Tracing__Enabled=true                       # distributed tracing (default); exports once OTEL_EXPORTER_OTLP_ENDPOINT is set
 Cors__AllowedOrigins__0="https://app.example.com"
 ```
 
@@ -202,7 +196,7 @@ Frequent destinations:
 | I want to… | Go to |
 |---|---|
 | Install published packages, import, publish, and query a dataset | [Quickstart](docs/get-started/quickstart.md) |
-| Build from source and see a browser map | [Source quickstart](docs/internal/developer/source-quickstart.md) |
+| Run locally from source | [Local development](docs/guides/deploy/local-development.md) |
 | Deploy to production | [Docker Compose](docs/guides/deploy/docker-compose.md) · [Kubernetes](docs/guides/deploy/kubernetes.md) · [Cloud deployments](docs/guides/deploy/cloud-deployments.md) |
 | Operate, monitor, back up, scale | [Operating Honua](docs/guides/operate/README.md) · [Monitoring](docs/guides/deploy/monitoring.md) |
 | Connect a client | [Desktop GeoServices REST clients](docs/guides/connect/geoservices-desktop-clients.md) · [QGIS](docs/guides/connect/qgis.md) · [Excel/Power BI](docs/guides/connect/excel-power-bi.md) · [MapLibre](docs/guides/connect/maplibre-web-maps.md) · [AI agents (MCP)](docs/guides/connect/ai-agents-mcp.md) |
