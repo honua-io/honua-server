@@ -13,6 +13,7 @@ internal readonly record struct RasterOutputSize(int Columns, int Rows);
 internal sealed class RasterBlockSql
 {
     internal const string MigrationResourceName = "Honua.Postgres.Migrations.009_CreateRasterBlocks.sql";
+    internal const string DropPayloadMigrationResourceName = "Honua.Postgres.Migrations.260_DropRasterDataPayload.sql";
 
     // Neighbourhood resamplers (bilinear, cubic) and edge-pixel clips read past the window edge.
     private const int WindowMarginCells = 2;
@@ -22,12 +23,16 @@ internal sealed class RasterBlockSql
 
     private readonly string _blocksTable;
     private readonly string _restoreNoDataFunction;
+    private readonly string _insertRasterFunction;
 
     public RasterBlockSql(string? schemaName)
     {
         _blocksTable = SchemaSearchPath.QualifyTable("raster_blocks", schemaName);
         _restoreNoDataFunction = SchemaSearchPath.QualifyTable("restore_block_nodata", schemaName);
+        _insertRasterFunction = SchemaSearchPath.QualifyTable("insert_raster_data", schemaName);
     }
+
+    public string InsertRasterFunction => _insertRasterFunction;
 
     public string All(string row)
         => $"""
@@ -70,7 +75,7 @@ internal sealed class RasterBlockSql
 
     private string Window(string row, string geometry, string factor)
     {
-        var rasterSrid = $"ST_SRID({row}.raster)";
+        var rasterSrid = $"{row}.srid";
         var margin = WindowMarginCells.ToString(CultureInfo.InvariantCulture);
         var segments = WindowEdgeSegments.ToString(CultureInfo.InvariantCulture);
         return $"""
@@ -86,8 +91,8 @@ internal sealed class RasterBlockSql
                  SELECT ST_Envelope(CASE WHEN ST_SRID(d.geom) IN (0, {rasterSrid}) OR {rasterSrid} = 0
                                          THEN ST_SetSRID(d.geom, {rasterSrid})
                                          ELSE ST_Transform(d.geom, {rasterSrid}) END) AS geom,
-                        GREATEST(abs(ST_ScaleX({row}.raster)) + abs(ST_SkewX({row}.raster)),
-                                 abs(ST_ScaleY({row}.raster)) + abs(ST_SkewY({row}.raster))) AS cell
+                        GREATEST(abs({row}.scale_x) + abs({row}.skew_x),
+                                 abs({row}.scale_y) + abs({row}.skew_y)) AS cell
                  FROM window_densified d
              ),
              window_level AS (

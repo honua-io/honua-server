@@ -274,7 +274,7 @@ internal sealed partial class PostgresElevationService : IElevationService
                 SELECT unnest(@rasterIds) AS raster_id
             ),
             sample_extent AS MATERIALIZED (
-                SELECT ST_Envelope(ST_Collect(ST_Transform(ST_SetSRID(pts.geom_4326, {Wgs84Srid}), ST_SRID(rd.raster)))) AS geom
+                SELECT ST_Envelope(ST_Collect(ST_Transform(ST_SetSRID(pts.geom_4326, {Wgs84Srid}), rd.srid))) AS geom
                 FROM {_rasterDataTable} rd
                 CROSS JOIN pts
                 WHERE rd.layer_id = @layerId

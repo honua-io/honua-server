@@ -1638,7 +1638,11 @@ internal sealed class PostgresCoreSchemaGuard : IDatabaseSchemaGuard
         public List<string> MissingExternalStorageEffects()
         {
             var missing = new List<string>();
-            AddMissing("raster_data", "raster", missing);
+            if (!IsApplied(RasterBlockSql.DropPayloadMigrationResourceName) && Columns.Contains(("raster_data", "raster")))
+            {
+                AddMissing("raster_data", "raster", missing);
+            }
+
             AddMissing("raster_tiles", "tile_data", missing);
             return missing;
         }

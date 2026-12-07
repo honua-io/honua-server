@@ -366,12 +366,12 @@ public sealed class PostgresRasterStoreStatisticsTests(PostgresFixture fixture)
             await using (var connection = await fixture.GetConnectionAsync(schemaName))
             await using (var command = connection.CreateCommand())
             {
-                command.CommandText = """
-                    UPDATE raster_data SET raster = ST_SetBandNoDataValue(raster, 1, -9999);
-                    UPDATE raster_data SET raster = ST_SetValue(raster, 1, 2, 1, 0),
-                           acquisition_date = '2024-01-01' WHERE id = @west;
-                    UPDATE raster_data SET raster = ST_SetValue(raster, 1, 1, 1, -9999),
-                           acquisition_date = '2024-01-02' WHERE id = @east;
+                command.CommandText = $"""
+                    {RasterBlockStorage.ReplaceRasterSql("ST_SetBandNoDataValue(rd.raster, 1, -9999)")};
+                    {RasterBlockStorage.ReplaceRasterSql("ST_SetValue(rd.raster, 1, 2, 1, 0)", "rd.id = @west")};
+                    UPDATE raster_data SET acquisition_date = '2024-01-01' WHERE id = @west;
+                    {RasterBlockStorage.ReplaceRasterSql("ST_SetValue(rd.raster, 1, 1, 1, -9999)", "rd.id = @east")};
+                    UPDATE raster_data SET acquisition_date = '2024-01-02' WHERE id = @east;
                     """;
                 command.Parameters.AddWithValue("west", west);
                 command.Parameters.AddWithValue("east", east);
@@ -443,12 +443,9 @@ public sealed class PostgresRasterStoreStatisticsTests(PostgresFixture fixture)
             await using (var connection = await fixture.GetConnectionAsync(schemaName))
             await using (var command = connection.CreateCommand())
             {
-                command.CommandText = """
-                    UPDATE raster_data
-                    SET raster = ST_SetUpperLeft(ST_SetScale(raster, @sx::double precision, @sy::double precision),
-                                                 @x::double precision, 2)
-                    WHERE id = @id
-                    """;
+                command.CommandText = RasterBlockStorage.ReplaceRasterSql(
+                    "ST_SetUpperLeft(ST_SetScale(rd.raster, @sx::double precision, @sy::double precision), @x::double precision, 2)",
+                    "rd.id = @id");
                 command.Parameters.AddWithValue("sx", scaleX);
                 command.Parameters.AddWithValue("sy", scaleY);
                 command.Parameters.AddWithValue("x", upperLeftX);
@@ -485,12 +482,9 @@ public sealed class PostgresRasterStoreStatisticsTests(PostgresFixture fixture)
                 (await unsafeCalculation.Should().ThrowAsync<PostgresException>())
                     .Which.SqlState.Should().Be(PostgresErrorCodes.NumericValueOutOfRange);
 
-                command.CommandText = """
-                    UPDATE raster_data SET raster = ST_SetUpperLeft(
-                        ST_SetSkew(ST_SetScale(raster, @sx::double precision, @sy::double precision),
-                                   @skew::double precision, 0), 0, 0)
-                    WHERE id = @id
-                    """;
+                command.CommandText = RasterBlockStorage.ReplaceRasterSql(
+                    "ST_SetUpperLeft(ST_SetSkew(ST_SetScale(rd.raster, @sx::double precision, @sy::double precision), @skew::double precision, 0), 0, 0)",
+                    "rd.id = @id");
                 command.Parameters.AddWithValue("sx", scaleX);
                 command.Parameters.AddWithValue("sy", scaleY);
                 command.Parameters.AddWithValue("skew", skewX);
@@ -536,12 +530,9 @@ public sealed class PostgresRasterStoreStatisticsTests(PostgresFixture fixture)
             await using (var connection = await fixture.GetConnectionAsync(schemaName))
             await using (var command = connection.CreateCommand())
             {
-                command.CommandText = """
-                    UPDATE raster_data SET raster = ST_SetUpperLeft(
-                        ST_SetSkew(ST_SetScale(raster, @sx::double precision, @sy::double precision),
-                                   @skew::double precision, 0), 0, 0)
-                    WHERE id = @id
-                    """;
+                command.CommandText = RasterBlockStorage.ReplaceRasterSql(
+                    "ST_SetUpperLeft(ST_SetSkew(ST_SetScale(rd.raster, @sx::double precision, @sy::double precision), @skew::double precision, 0), 0, 0)",
+                    "rd.id = @id");
                 command.Parameters.AddWithValue("sx", scaleX);
                 command.Parameters.AddWithValue("sy", scaleY);
                 command.Parameters.AddWithValue("skew", skewX);
@@ -577,11 +568,11 @@ public sealed class PostgresRasterStoreStatisticsTests(PostgresFixture fixture)
             var east = await InsertConstantRasterAsync(schemaName, "east", 30, 2);
             var change = gridCase switch
             {
-                "negative-x" => "UPDATE raster_data SET raster = ST_SetScale(raster, -1, -1)",
-                "positive-y" => "UPDATE raster_data SET raster = ST_SetScale(raster, 1, 1)",
-                "skew" => "UPDATE raster_data SET raster = ST_SetUpperLeft(ST_SetSkew(raster, 0.25, 0.125), ST_UpperLeftX(raster), CASE WHEN name = 'east' THEN 2.25 ELSE 2 END)",
-                "mixed-resolution" => "UPDATE raster_data SET raster = ST_SetScale(raster, 0.5, -0.5) WHERE name = 'east'",
-                "fractional-origin" => "UPDATE raster_data SET raster = ST_SetUpperLeft(raster, 2.25, 2) WHERE name = 'east'",
+                "negative-x" => RasterBlockStorage.ReplaceRasterSql("ST_SetScale(rd.raster, -1, -1)"),
+                "positive-y" => RasterBlockStorage.ReplaceRasterSql("ST_SetScale(rd.raster, 1, 1)"),
+                "skew" => RasterBlockStorage.ReplaceRasterSql("ST_SetUpperLeft(ST_SetSkew(rd.raster, 0.25, 0.125), ST_UpperLeftX(rd.raster), CASE WHEN rd.name = 'east' THEN 2.25 ELSE 2 END)"),
+                "mixed-resolution" => RasterBlockStorage.ReplaceRasterSql("ST_SetScale(rd.raster, 0.5, -0.5)", "rd.name = 'east'"),
+                "fractional-origin" => RasterBlockStorage.ReplaceRasterSql("ST_SetUpperLeft(rd.raster, 2.25, 2)", "rd.name = 'east'"),
                 _ => throw new ArgumentOutOfRangeException(nameof(gridCase))
             };
             await ExecuteAsync(schemaName, change);
@@ -589,9 +580,9 @@ public sealed class PostgresRasterStoreStatisticsTests(PostgresFixture fixture)
             await using var command = connection.CreateCommand();
             command.CommandText = $"""
                 WITH source AS MATERIALIZED (
-                    SELECT raster AS rast, id, created_at,
-                           COALESCE(acquisition_date, created_at) AS effective_acquisition
-                    FROM raster_data WHERE id = ANY(@ids)
+                    SELECT {RasterBlockStorage.AssembleRasterSql("rd")} AS rast, rd.id, rd.created_at,
+                           COALESCE(rd.acquisition_date, rd.created_at) AS effective_acquisition
+                    FROM raster_data rd WHERE rd.id = ANY(@ids)
                 ),
                 {RasterStatisticsAllocationSql.CreateCtes()},
                 merged AS (
@@ -662,24 +653,22 @@ public sealed class PostgresRasterStoreStatisticsTests(PostgresFixture fixture)
         await using var connection = await fixture.GetConnectionAsync(schemaName);
         await using var command = connection.CreateCommand();
         command.CommandText = """
-            INSERT INTO raster_data (layer_id, name, raster, acquisition_date, created_at)
-            SELECT @layerId,
-                   'gradient',
-                   ST_SetValues(
-                       ST_AddBand(
-                           ST_MakeEmptyRaster(2, 2, 0, 2, 1, -1, 0, 0, 4326),
-                           '32BF'::text,
-                           0,
-                           NULL
-                       ),
-                       1,
-                       1, 1,
-                       ARRAY[ARRAY[0::double precision, 100::double precision],
-                             ARRAY[200::double precision, 300::double precision]]
-                   ),
-                   NOW(),
-                   NOW()
-            RETURNING id;
+            SELECT insert_raster_data(
+                @layerId,
+                'gradient',
+                ST_SetValues(
+                    ST_AddBand(
+                        ST_MakeEmptyRaster(2, 2, 0, 2, 1, -1, 0, 0, 4326),
+                        '32BF'::text,
+                        0,
+                        NULL
+                    ),
+                    1,
+                    1, 1,
+                    ARRAY[ARRAY[0::double precision, 100::double precision],
+                          ARRAY[200::double precision, 300::double precision]]
+                ),
+                NULL, NOW(), FALSE, NOW());
             """;
         command.Parameters.AddWithValue("layerId", LayerId);
         return (long)(await command.ExecuteScalarAsync())!;
@@ -689,21 +678,8 @@ public sealed class PostgresRasterStoreStatisticsTests(PostgresFixture fixture)
     {
         await using var connection = await fixture.GetConnectionAsync(schemaName);
         await using var command = connection.CreateCommand();
-        command.CommandText = """
-            CREATE TABLE IF NOT EXISTS raster_data (
-                id BIGSERIAL PRIMARY KEY,
-                layer_id INTEGER NOT NULL,
-                name VARCHAR(255) NOT NULL,
-                raster raster NOT NULL,
-                acquisition_date TIMESTAMPTZ,
-                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-                updated_at TIMESTAMPTZ,
-                width INTEGER GENERATED ALWAYS AS (ST_Width(raster)) STORED,
-                height INTEGER GENERATED ALWAYS AS (ST_Height(raster)) STORED,
-                band_count INTEGER GENERATED ALWAYS AS (ST_NumBands(raster)) STORED,
-                pixel_type VARCHAR(10) GENERATED ALWAYS AS (ST_BandPixelType(raster, 1)) STORED,
-                srid INTEGER GENERATED ALWAYS AS (ST_SRID(raster)) STORED
-            );
+        command.CommandText = $"""
+            {RasterBlockStorage.RasterDataTableDdl}
 
             CREATE TABLE IF NOT EXISTS raster_statistics (
                 id BIGSERIAL PRIMARY KEY,
@@ -728,18 +704,16 @@ public sealed class PostgresRasterStoreStatisticsTests(PostgresFixture fixture)
         await using var connection = await fixture.GetConnectionAsync(schemaName);
         await using var command = connection.CreateCommand();
         command.CommandText = """
-            INSERT INTO raster_data (layer_id, name, raster, acquisition_date, created_at)
-            SELECT @layerId,
-                   @name,
-                   ST_AddBand(
-                       ST_MakeEmptyRaster(2, 2, @upperLeftX, 2, 1, -1, 0, 0, 4326),
-                       '32BF'::text,
-                       @value,
-                       NULL
-                   ),
-                   NOW(),
-                   NOW()
-            RETURNING id;
+            SELECT insert_raster_data(
+                @layerId,
+                @name,
+                ST_AddBand(
+                    ST_MakeEmptyRaster(2, 2, @upperLeftX, 2, 1, -1, 0, 0, 4326),
+                    '32BF'::text,
+                    @value,
+                    NULL
+                ),
+                NULL, NOW(), FALSE, NOW());
             """;
         command.Parameters.AddWithValue("layerId", LayerId);
         command.Parameters.AddWithValue("name", name);
@@ -753,23 +727,21 @@ public sealed class PostgresRasterStoreStatisticsTests(PostgresFixture fixture)
         await using var connection = await fixture.GetConnectionAsync(schemaName);
         await using var command = connection.CreateCommand();
         command.CommandText = """
-            INSERT INTO raster_data (layer_id, name, raster, acquisition_date, created_at)
-            SELECT @layerId,
-                   'two-band',
-                   ST_AddBand(
-                       ST_AddBand(
-                           ST_MakeEmptyRaster(2, 2, 0, 2, 1, -1, 0, 0, 4326),
-                           '32BF'::text,
-                           10,
-                           NULL
-                       ),
-                       '32BF'::text,
-                       20,
-                       NULL
-                   ),
-                   NOW(),
-                   NOW()
-            RETURNING id;
+            SELECT insert_raster_data(
+                @layerId,
+                'two-band',
+                ST_AddBand(
+                    ST_AddBand(
+                        ST_MakeEmptyRaster(2, 2, 0, 2, 1, -1, 0, 0, 4326),
+                        '32BF'::text,
+                        10,
+                        NULL
+                    ),
+                    '32BF'::text,
+                    20,
+                    NULL
+                ),
+                NULL, NOW(), FALSE, NOW());
             """;
         command.Parameters.AddWithValue("layerId", LayerId);
         return (long)(await command.ExecuteScalarAsync())!;
@@ -786,28 +758,26 @@ public sealed class PostgresRasterStoreStatisticsTests(PostgresFixture fixture)
         await using var connection = await fixture.GetConnectionAsync(schemaName);
         await using var command = connection.CreateCommand();
         command.CommandText = """
-            INSERT INTO raster_data (layer_id, name, raster, acquisition_date, created_at)
-            SELECT @layerId,
-                   @name,
-                   ST_AddBand(
-                       ST_AddBand(
-                           ST_AddBand(
-                               ST_MakeEmptyRaster(2, 2, @upperLeftX, 2, 1, -1, 0, 0, 4326),
-                               '32BF'::text,
-                               @band1,
-                               NULL
-                           ),
-                           '32BF'::text,
-                           @band2,
-                           NULL
-                       ),
-                       '32BF'::text,
-                       @band3,
-                       NULL
-                   ),
-                   NOW(),
-                   NOW()
-            RETURNING id;
+            SELECT insert_raster_data(
+                @layerId,
+                @name,
+                ST_AddBand(
+                    ST_AddBand(
+                        ST_AddBand(
+                            ST_MakeEmptyRaster(2, 2, @upperLeftX, 2, 1, -1, 0, 0, 4326),
+                            '32BF'::text,
+                            @band1,
+                            NULL
+                        ),
+                        '32BF'::text,
+                        @band2,
+                        NULL
+                    ),
+                    '32BF'::text,
+                    @band3,
+                    NULL
+                ),
+                NULL, NOW(), FALSE, NOW());
             """;
         command.Parameters.AddWithValue("layerId", LayerId);
         command.Parameters.AddWithValue("name", name);

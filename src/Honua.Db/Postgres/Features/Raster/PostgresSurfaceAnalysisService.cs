@@ -142,14 +142,18 @@ internal sealed class PostgresSurfaceAnalysisService : ISurfaceAnalysisService
                 SELECT {_blocks.All("rd")} AS raster
                 FROM {_rasterDataTable} rd
                 WHERE rd.layer_id = @sourceLayerId AND rd.id = @sourceRasterId
+            ),
+            inserted AS MATERIALIZED (
+                SELECT {_blocks.InsertRasterFunction}(
+                    @outputLayerId,
+                    @outputName,
+                    {rasterExpression},
+                    @description) AS id
+                FROM src
             )
-            INSERT INTO {_rasterDataTable} (layer_id, name, description, raster)
-            SELECT @outputLayerId,
-                   @outputName,
-                   @description,
-                   {rasterExpression}
-            FROM src
-            RETURNING id, layer_id, width, height, srid
+            SELECT rd.id, rd.layer_id, rd.width, rd.height, rd.srid
+            FROM {_rasterDataTable} rd
+            JOIN inserted ON inserted.id = rd.id
             """;
         AddParameter(command, "@sourceLayerId", request.SourceLayerId);
         AddParameter(command, "@sourceRasterId", request.SourceRasterId);

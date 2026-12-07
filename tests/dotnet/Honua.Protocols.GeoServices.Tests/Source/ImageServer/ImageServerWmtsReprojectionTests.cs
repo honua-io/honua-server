@@ -207,12 +207,12 @@ public sealed class ImageServerWmtsReprojectionTests
         await using var command = connection.CreateCommand();
         command.CommandText = """
             DELETE FROM honua.raster_data WHERE layer_id = @layerId;
-            INSERT INTO honua.raster_data (layer_id, name, raster, acquisition_date, created_at)
-            SELECT @layerId, 'wmts-asymmetric-' || n,
-                   ST_SetValues(ST_AddBand(ST_MakeEmptyRaster(4, 3, @x, @y, @scalex, @scaley, 0, 0, @srid),
-                                          '8BUI'::text, 0, 255),
-                                1, 1, 1, ARRAY[[17,0,33,8],[101,2,255,9],[10,11,12,13]]::double precision[][]),
-                   now(), now()
+            SELECT honua.insert_raster_data(
+                @layerId, 'wmts-asymmetric-' || n,
+                ST_SetValues(ST_AddBand(ST_MakeEmptyRaster(4, 3, @x, @y, @scalex, @scaley, 0, 0, @srid),
+                                       '8BUI'::text, 0, 255),
+                             1, 1, 1, ARRAY[[17,0,33,8],[101,2,255,9],[10,11,12,13]]::double precision[][]),
+                NULL, now(), FALSE, now())
             FROM generate_series(1, @count) n;
             """;
         command.Parameters.AddWithValue("layerId", WebAppFixture.TestLayerId);
@@ -227,7 +227,7 @@ public sealed class ImageServerWmtsReprojectionTests
 
         // Read the persisted seed independently before asserting the HTTP response.
         command.Parameters.Clear();
-        command.CommandText = "SELECT count(*), bool_and(ST_DumpValues(raster, 1, false) = ARRAY[[17,0,33,8],[101,2,255,9],[10,11,12,13]]::double precision[][]) FROM honua.raster_data WHERE layer_id = @layerId;";
+        command.CommandText = $"SELECT count(*), bool_and(ST_DumpValues({RasterBlockStorage.AssembleRasterSql("rd", "honua")}, 1, false) = ARRAY[[17,0,33,8],[101,2,255,9],[10,11,12,13]]::double precision[][]) FROM honua.raster_data rd WHERE rd.layer_id = @layerId;";
         command.Parameters.AddWithValue("layerId", WebAppFixture.TestLayerId);
         await using var reader = await command.ExecuteReaderAsync();
         (await reader.ReadAsync()).Should().BeTrue();

@@ -74,14 +74,13 @@ public sealed partial class PostgresRasterStoreGridTileIntegrationTests(Postgres
                     raster_data_id bigint, zoom_level integer, tile_x integer, tile_y integer,
                     tile_data bytea, content_type text, renderer_version integer DEFAULT 0,
                     renderer_payload_sha256 bytea);
-                INSERT INTO raster_data (layer_id, name, raster)
-                SELECT @layerId, 'native-two-band',
+                SELECT insert_raster_data(
+                    @layerId, 'native-two-band',
                     ST_SetValues(ST_SetValues(ST_AddBand(ST_AddBand(
                         ST_MakeEmptyRaster(4, 3, -124, 40, 0.25, -0.5, 0, 0, 4326),
                         '32BF'::text, -9999, -9999), '32BF'::text, -9999, -9999),
                         1, 1, 1, ARRAY[[-17.25, 0, 33.5, 8], [101, 2, -9999, -9], [10, 11, 12, 13]]::double precision[][]),
-                        2, 1, 1, ARRAY[[200, 210, 220, -9999], [-4.5, 500, 600, 700], [800, 900, 1000, 1100]]::double precision[][])
-                RETURNING id;
+                        2, 1, 1, ARRAY[[200, 210, 220, -9999], [-4.5, 500, 600, 700], [800, 900, 1000, 1100]]::double precision[][]));
                 """;
             command.Parameters.AddWithValue("layerId", LayerId);
             var rasterId = (long)(await command.ExecuteScalarAsync())!;
@@ -313,11 +312,10 @@ public sealed partial class PostgresRasterStoreGridTileIntegrationTests(Postgres
             await using var connection = await fixture.GetConnectionAsync(schemaName);
             await using var seed = connection.CreateCommand();
             seed.CommandText = """
-                INSERT INTO raster_data (layer_id, name, raster)
-                VALUES (@layerId, 'valid-zero', ST_SetValue(
-                    ST_AddBand(ST_MakeEmptyRaster(2, 1, 1, 1, 1, -1, 0, 0, 4326),
-                        '8BUI'::text, 0, @noData), 1, 2, 1, 200))
-                RETURNING id;
+                SELECT insert_raster_data(
+                    @layerId, 'valid-zero', ST_SetValue(
+                        ST_AddBand(ST_MakeEmptyRaster(2, 1, 1, 1, 1, -1, 0, 0, 4326),
+                            '8BUI'::text, 0, @noData), 1, 2, 1, 200));
                 """;
             seed.Parameters.AddWithValue("layerId", LayerId);
             seed.Parameters.AddWithValue("noData", NpgsqlTypes.NpgsqlDbType.Double,
@@ -503,13 +501,14 @@ public sealed partial class PostgresRasterStoreGridTileIntegrationTests(Postgres
             await using var connection = await fixture.GetConnectionAsync(schemaName);
             await using var seed = connection.CreateCommand();
             seed.CommandText = """
-                INSERT INTO raster_data (layer_id, name, raster, created_at)
-                VALUES (@layer, 'west', ST_SetValue(ST_AddBand(
-                    ST_MakeEmptyRaster(2, 1, 0, 1, 1, -1, 0, 0, 4326),
-                    '8BUI'::text, 0, @nodata), 1, 2, 1, 100), '2024-01-01'),
-                    (@layer, 'east', ST_AddBand(ST_MakeEmptyRaster(1, 1, 2, 1, 1, -1, 0, 0, 4326),
-                    '8BUI'::text, 200, @nodata), '2024-01-02')
-                RETURNING id;
+                SELECT insert_raster_data(
+                    @layer, 'west', ST_SetValue(ST_AddBand(
+                        ST_MakeEmptyRaster(2, 1, 0, 1, 1, -1, 0, 0, 4326),
+                        '8BUI'::text, 0, @nodata), 1, 2, 1, 100), NULL, NULL, FALSE, '2024-01-01'::timestamptz)
+                UNION ALL
+                SELECT insert_raster_data(
+                    @layer, 'east', ST_AddBand(ST_MakeEmptyRaster(1, 1, 2, 1, 1, -1, 0, 0, 4326),
+                        '8BUI'::text, 200, @nodata), NULL, NULL, FALSE, '2024-01-02'::timestamptz);
                 """;
             seed.Parameters.AddWithValue("layer", LayerId);
             seed.Parameters.AddWithValue("nodata", NpgsqlTypes.NpgsqlDbType.Double,
@@ -587,14 +586,19 @@ public sealed partial class PostgresRasterStoreGridTileIntegrationTests(Postgres
                         ST_AddBand(ST_AddBand(ST_MakeEmptyRaster(1, 1, 0, 1, 1, -1, 0, 0, 4326),
                         '8BUI'::text, 20, 255), '16BUI'::text, 40, 65535) AS integer
                 )
-                INSERT INTO raster_data (id, layer_id, name, raster, acquisition_date, created_at)
-                SELECT 1, @layer, 'first-id', CASE WHEN @floatFirst THEN floating ELSE integer END,
+                SELECT insert_raster_data(
+                    @layer, 'first-id', CASE WHEN @floatFirst THEN floating ELSE integer END,
+                    NULL,
                     CASE WHEN @floatFirst THEN '2024-01-01'::timestamptz ELSE '2024-01-02'::timestamptz END,
-                    '2024-01-01'::timestamptz FROM inputs
+                    FALSE,
+                    '2024-01-01'::timestamptz) FROM inputs
                 UNION ALL
-                SELECT 2, @layer, 'second-id', CASE WHEN @floatFirst THEN integer ELSE floating END,
+                SELECT insert_raster_data(
+                    @layer, 'second-id', CASE WHEN @floatFirst THEN integer ELSE floating END,
+                    NULL,
                     CASE WHEN @floatFirst THEN '2024-01-02'::timestamptz ELSE '2024-01-01'::timestamptz END,
-                    '2024-01-02'::timestamptz FROM inputs;
+                    FALSE,
+                    '2024-01-02'::timestamptz) FROM inputs;
                 """;
             command.Parameters.AddWithValue("layer", LayerId);
             command.Parameters.AddWithValue("floatFirst", floatFirst);
@@ -692,8 +696,8 @@ public sealed partial class PostgresRasterStoreGridTileIntegrationTests(Postgres
             await using var connection = await fixture.GetConnectionAsync(schemaName);
             await using var command = connection.CreateCommand();
             command.CommandText = """
-                INSERT INTO raster_data (layer_id, name, raster, second_band_is_alpha)
-                SELECT @layerId, 'gray-alpha',
+                SELECT insert_raster_data(
+                    @layerId, 'gray-alpha',
                     ST_SetValues(
                         ST_AddBand(
                             ST_SetValues(
@@ -703,8 +707,7 @@ public sealed partial class PostgresRasterStoreGridTileIntegrationTests(Postgres
                                 1, 1, 1, ARRAY[[10, 200], [40, 0]]::double precision[][]),
                             '8BUI'::text, 1, NULL),
                         2, 1, 1, ARRAY[[0, 128], [255, 255]]::double precision[][]),
-                    TRUE
-                RETURNING id;
+                    NULL, NULL, TRUE);
                 """;
             command.Parameters.AddWithValue("layerId", LayerId);
             var rasterId = (long)(await command.ExecuteScalarAsync())!;
@@ -759,8 +762,8 @@ public sealed partial class PostgresRasterStoreGridTileIntegrationTests(Postgres
             await using var connection = await fixture.GetConnectionAsync(schemaName);
             await using var command = connection.CreateCommand();
             command.CommandText = """
-                INSERT INTO raster_data (layer_id, name, raster)
-                SELECT @layerId, 'scientific-two-band',
+                SELECT insert_raster_data(
+                    @layerId, 'scientific-two-band',
                     ST_SetValues(
                         ST_AddBand(
                             ST_SetValues(
@@ -769,8 +772,7 @@ public sealed partial class PostgresRasterStoreGridTileIntegrationTests(Postgres
                                     '8BUI'::text, 1, NULL),
                                 1, 1, 1, ARRAY[[10, 200], [40, 0]]::double precision[][]),
                             '8BUI'::text, 1, NULL),
-                        2, 1, 1, ARRAY[[0, 128], [255, 255]]::double precision[][])
-                RETURNING id;
+                        2, 1, 1, ARRAY[[0, 128], [255, 255]]::double precision[][]));
                 """;
             command.Parameters.AddWithValue("layerId", LayerId);
             var rasterId = (long)(await command.ExecuteScalarAsync())!;
@@ -831,13 +833,13 @@ public sealed partial class PostgresRasterStoreGridTileIntegrationTests(Postgres
                         '32BF'::text, -9999, -9999), 1, 1, 1,
                         ARRAY[[-17.25, 101], [-9999, 0]]::double precision[][]) AS rast
                 )
-                INSERT INTO raster_data (layer_id, name, raster)
-                SELECT @layerId, 'numeric-opacity',
+                SELECT insert_raster_data(
+                    @layerId, 'numeric-opacity',
                     CASE WHEN @bands = 1 THEN rast ELSE
                         ST_SetValues(ST_AddBand(rast, '32BF'::text, -9999, -9999), 2, 1, 1,
                             ARRAY[[-9999, -4.5], [600, 1100]]::double precision[][])
-                    END
-                FROM first_band RETURNING id;
+                    END)
+                FROM first_band;
                 """;
             command.Parameters.AddWithValue("layerId", LayerId);
             command.Parameters.AddWithValue("bands", bands);
@@ -848,11 +850,11 @@ public sealed partial class PostgresRasterStoreGridTileIntegrationTests(Postgres
             if (fillNoData)
             {
                 command.CommandText = """
-                    INSERT INTO raster_data (layer_id, name, raster, created_at)
-                    SELECT @layerId, 'numeric-opacity-overlay',
+                    SELECT insert_raster_data(
+                        @layerId, 'numeric-opacity-overlay',
                         ST_AddBand(ST_AddBand(ST_MakeEmptyRaster(1, 1, 1000, 2000, 1000, -1000, 0, 0, 3857),
-                            '32BF'::text, 101, -9999), '32BF'::text, -9999, -9999), NOW() + INTERVAL '1 second'
-                    RETURNING id;
+                            '32BF'::text, 101, -9999), '32BF'::text, -9999, -9999),
+                        NULL, NULL, FALSE, NOW() + INTERVAL '1 second');
                     """;
                 command.Parameters.AddWithValue("layerId", LayerId);
                 rasterIds = [rasterId, (long)(await command.ExecuteScalarAsync())!];
@@ -955,11 +957,11 @@ public sealed partial class PostgresRasterStoreGridTileIntegrationTests(Postgres
             await using var connection = await fixture.GetConnectionAsync(schemaName);
             await using var command = connection.CreateCommand();
             command.CommandText = """
-                INSERT INTO raster_data (layer_id, name, raster)
-                SELECT @layer, 'presentation', ST_AddBand(
-                    ST_MakeEmptyRaster(1, 1, 0, 1, 1, -1, 0, 0, 3857), ARRAY(
-                        SELECT ROW(NULL, '8BUI', CASE WHEN n = 4 THEN 64 ELSE n * 10 END, NULL)::addbandarg
-                        FROM generate_series(1, @bands) n ORDER BY n)) RETURNING id;
+                SELECT insert_raster_data(
+                    @layer, 'presentation', ST_AddBand(
+                        ST_MakeEmptyRaster(1, 1, 0, 1, 1, -1, 0, 0, 3857), ARRAY(
+                            SELECT ROW(NULL, '8BUI', CASE WHEN n = 4 THEN 64 ELSE n * 10 END, NULL)::addbandarg
+                            FROM generate_series(1, @bands) n ORDER BY n)));
                 """;
             command.Parameters.AddWithValue("layer", LayerId);
             command.Parameters.AddWithValue("bands", bands);
@@ -1078,21 +1080,19 @@ public sealed partial class PostgresRasterStoreGridTileIntegrationTests(Postgres
         await using var connection = await fixture.GetConnectionAsync(schemaName);
         await using var command = connection.CreateCommand();
         command.CommandText = $"""
-            INSERT INTO raster_data (layer_id, name, raster, acquisition_date, created_at)
-            SELECT @layerId,
-                   @name,
-                   ST_AddBand(
-                       ST_MakeEmptyRaster(
-                           {dimension.ToString(CultureInfo.InvariantCulture)},
-                           {dimension.ToString(CultureInfo.InvariantCulture)},
-                           {Inv(upperLeftX)}, {Inv(upperLeftY)},
-                           {Inv(scaleX)}, {Inv(scaleY)}, 0, 0, 3857),
-                       '8BUI'::text,
-                       @value,
-                       NULL),
-                   NOW(),
-                   NOW()
-            RETURNING id;
+            SELECT insert_raster_data(
+                @layerId,
+                @name,
+                ST_AddBand(
+                    ST_MakeEmptyRaster(
+                        {dimension.ToString(CultureInfo.InvariantCulture)},
+                        {dimension.ToString(CultureInfo.InvariantCulture)},
+                        {Inv(upperLeftX)}, {Inv(upperLeftY)},
+                        {Inv(scaleX)}, {Inv(scaleY)}, 0, 0, 3857),
+                    '8BUI'::text,
+                    @value,
+                    NULL),
+                NULL, NOW(), FALSE, NOW());
             """;
         command.Parameters.AddWithValue("layerId", LayerId);
         command.Parameters.AddWithValue("name", name);

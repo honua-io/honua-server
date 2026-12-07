@@ -143,17 +143,20 @@ public sealed class PostgresRasterImportServiceTests(PostgresFixture fixture)
             await CreateRasterImportSchemaAsync(schemaName);
             await InsertLayerAsync(schemaName);
 
-            (await GetRasterColumnStorageAsync(schemaName)).Should().Be(
+            (await GetRasterTileColumnStorageAsync(schemaName)).Should().Be(
                 'e',
                 "the test fixture applies canonical migration 055 before ordinary writes");
+            (await HasRasterPayloadColumnAsync(schemaName)).Should().BeFalse(
+                "migration 260 drops the monolithic raster_data.raster payload column");
 
             var service = CreateService(schemaName);
             var result = await service.ImportAsync(CreateRequest(filePath, srid: 4326));
 
             result.Success.Should().BeTrue();
-            (await GetRasterColumnStorageAsync(schemaName)).Should().Be(
+            (await GetRasterTileColumnStorageAsync(schemaName)).Should().Be(
                 'e',
                 "an ordinary import must not replace the migration-owned storage policy");
+            (await HasRasterPayloadColumnAsync(schemaName)).Should().BeFalse();
         }
         finally
         {
@@ -283,10 +286,14 @@ public sealed class PostgresRasterImportServiceTests(PostgresFixture fixture)
                 }
                 count.Should().Be(4);
             }
-            command.CommandText = """
-                SELECT ST_NumBands(raster), ST_Value(raster, 1, 1, 1),
-                       CASE WHEN ST_NumBands(raster) = 2 THEN ST_Value(raster, 2, 1, 2) ELSE NULL END
-                FROM raster_data WHERE id = @id;
+            command.CommandText = $"""
+                WITH src AS (
+                    SELECT {RasterBlockStorage.AssembleRasterSql("rd")} AS raster, rd.band_count
+                    FROM raster_data rd WHERE rd.id = @id
+                )
+                SELECT band_count, ST_Value(raster, 1, 1, 1),
+                       CASE WHEN band_count = 2 THEN ST_Value(raster, 2, 1, 2) ELSE NULL END
+                FROM src;
                 """;
             await using var source = await command.ExecuteReaderAsync();
             (await source.ReadAsync()).Should().BeTrue();
@@ -463,8 +470,8 @@ public sealed class PostgresRasterImportServiceTests(PostgresFixture fixture)
             );
             """;
         await command.ExecuteNonQueryAsync();
-        await fixture.InstallRasterBlocksAsync(schemaName);
         await CoreMigrationTestFixture.ApplyRasterExternalStorageAsync(fixture, schemaName);
+        await fixture.InstallRasterBlocksAsync(schemaName);
     }
 
     private async Task InsertLayerAsync(string schemaName)
@@ -489,8 +496,7 @@ public sealed class PostgresRasterImportServiceTests(PostgresFixture fixture)
         await using var connection = await fixture.GetConnectionAsync(schemaName);
         await using var command = connection.CreateCommand();
         command.CommandText = $"""
-            INSERT INTO raster_data (layer_id, name, raster)
-            SELECT @layerId, @name, {BuildConstantRasterSql(bandCount)};
+            SELECT insert_raster_data(@layerId, @name, {BuildConstantRasterSql(bandCount)});
             """;
         command.Parameters.AddWithValue("layerId", LayerId);
         command.Parameters.AddWithValue("name", name);
@@ -537,20 +543,34 @@ public sealed class PostgresRasterImportServiceTests(PostgresFixture fixture)
         return (long)(await command.ExecuteScalarAsync())!;
     }
 
-    private async Task<char> GetRasterColumnStorageAsync(string schemaName)
+    private async Task<char> GetRasterTileColumnStorageAsync(string schemaName)
     {
         await using var connection = await fixture.GetConnectionAsync(schemaName);
         await using var command = connection.CreateCommand();
-        // pg_attribute.attstorage exposes the TOAST strategy: 'p' plain, 'm' main,
-        // 'e' external, 'x' extended. Resolve raster_data within the test's search_path.
         command.CommandText = """
             SELECT a.attstorage
             FROM pg_attribute a
-            WHERE a.attrelid = 'raster_data'::regclass
-              AND a.attname = 'raster';
+            WHERE a.attrelid = 'raster_tiles'::regclass
+              AND a.attname = 'tile_data';
             """;
 
         return (char)(await command.ExecuteScalarAsync())!;
+    }
+
+    private async Task<bool> HasRasterPayloadColumnAsync(string schemaName)
+    {
+        await using var connection = await fixture.GetConnectionAsync(schemaName);
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT EXISTS (
+                SELECT 1
+                FROM pg_attribute a
+                WHERE a.attrelid = 'raster_data'::regclass
+                  AND a.attname = 'raster'
+                  AND NOT a.attisdropped);
+            """;
+
+        return (bool)(await command.ExecuteScalarAsync())!;
     }
 
     private async Task<long> CountTilesAsync(string schemaName, long rasterId)

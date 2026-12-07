@@ -52,12 +52,14 @@ public sealed class CandidateImageServerPixelSizeCertificationTests
         INSERT INTO honua.service_layers (service_name, layer_id, layer_order)
         VALUES ('native_raster_trigger', 2400, 0), ('native_raster_anisotropic', 2402, 0);
 
-        INSERT INTO honua.raster_data (layer_id, name, description, acquisition_date, raster)
-        SELECT layer_id, name, 'two-band 4x4 Float32 fixture', acquisition_date::timestamptz,
-               ST_AddBand(
-                   ST_AddBand(ST_MakeEmptyRaster(4, 4, upper_left_x, upper_left_y, scale_x, scale_y, 0, 0, 4326),
-                              1, '32BF', band1, -9999),
-                   2, '32BF', band2, -9999)
+        SELECT honua.insert_raster_data(
+            layer_id, name,
+            ST_AddBand(
+                ST_AddBand(ST_MakeEmptyRaster(4, 4, upper_left_x, upper_left_y, scale_x, scale_y, 0, 0, 4326),
+                           1, '32BF', band1, -9999),
+                2, '32BF', band2, -9999),
+            'two-band 4x4 Float32 fixture',
+            acquisition_date::timestamptz)
         FROM (VALUES
                 (2400, 'trigger-2026-01-01', '2026-01-01T00:00:00Z', -122.44, 37.78, 0.01, -0.01, 1022, 1122),
                 (2400, 'trigger-2026-02-01', '2026-02-01T00:00:00Z', -122.44, 37.78, 0.01, -0.01, 2022, 2122),
@@ -178,9 +180,9 @@ public sealed class CandidateImageServerPixelSizeCertificationTests
         // Independent oracle: the stored rasters' own geotransforms, read by PostGIS rather than the server.
         var stored = (await PsqlScalarAsync(
                 postgres,
-                "SELECT count(*) || '|' || count(DISTINCT acquisition_date) || '|' || min(ST_Width(raster)) || '|' || max(ST_Width(raster)) || '|' || " +
-                "min(ST_Height(raster)) || '|' || max(ST_Height(raster)) || '|' || " +
-                "to_char(min(ST_ScaleX(raster)), 'FM0.999999999999') || '|' || to_char(min(abs(ST_ScaleY(raster))), 'FM0.999999999999') " +
+                "SELECT count(*) || '|' || count(DISTINCT acquisition_date) || '|' || min(width) || '|' || max(width) || '|' || " +
+                "min(height) || '|' || max(height) || '|' || " +
+                "to_char(min(scale_x), 'FM0.999999999999') || '|' || to_char(min(abs(scale_y)), 'FM0.999999999999') " +
                 $"FROM honua.raster_data WHERE layer_id = {id}"))
             .Split('|');
 

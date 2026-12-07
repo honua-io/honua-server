@@ -416,17 +416,20 @@ public sealed partial class CoreSchemaDivergenceGuardTests(LocalSubstratePostgre
             SELECT
                 (SELECT etag FROM honua.metadata_v2_current WHERE environment = 'seed-4900'),
                 (SELECT a.attstorage::text FROM pg_catalog.pg_attribute a
-                 WHERE a.attrelid = 'honua.raster_data'::regclass AND a.attname = 'raster'),
+                 WHERE a.attrelid = 'honua.raster_tiles'::regclass AND a.attname = 'tile_data'),
                 (SELECT count(*) FROM pg_catalog.pg_constraint
                  WHERE conrelid IN ('honua.raster_data'::regclass, 'honua.raster_overviews'::regclass)
                    AND conname IN ('raster_data_layer_id_fk', 'raster_overviews_factor_positive')
-                   AND convalidated)
+                   AND convalidated),
+                (SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a
+                 WHERE a.attrelid = 'honua.raster_data'::regclass AND a.attname = 'raster' AND NOT a.attisdropped))
             """;
         await using var reader = await command.ExecuteReaderAsync();
         (await reader.ReadAsync()).Should().BeTrue();
         reader.GetString(0).Should().Be("seed-etag", "adoption keeps the seeded rows");
         reader.GetString(1).Should().Be("e", "migration 055 applies its storage policy to the adopted table");
         reader.GetInt64(2).Should().Be(2, "both reviewed integrity constraints must survive adoption");
+        reader.GetBoolean(3).Should().BeFalse("migration 260 drops the monolithic raster_data.raster column");
     }
 
     [SkippableFact]
@@ -1283,7 +1286,9 @@ public sealed partial class CoreSchemaDivergenceGuardTests(LocalSubstratePostgre
         plan.Successful.Should().BeTrue(
             $"the provider root must be plannable over journaled server no-ops. Error: {plan.ErrorMessage}");
         plan.PendingScripts.Should().Contain(PostgresCoreSchemaGuard.RasterLateProvisioningMigration);
-        plan.ContractScriptNames.Should().Equal(PostgresCoreSchemaGuard.RasterTablesMigration);
+        plan.ContractScriptNames.Should().Equal(
+            PostgresCoreSchemaGuard.RasterTablesMigration,
+            "Honua.Postgres.Migrations.260_DropRasterDataPayload.sql");
         AssertLegacyAttachmentPlanBindings(plan, "honua");
         var beforeApproval = await CaptureAttachmentAuthorityStateAsync(connectionString);
         var refused = await runner.RunMigrationsAsync(connectionString, typeof(Program).Assembly);
@@ -1884,7 +1889,9 @@ public sealed partial class CoreSchemaDivergenceGuardTests(LocalSubstratePostgre
             PostgresCoreSchemaGuard.RasterLayerStatisticsMigration,
             PostgresCoreSchemaGuard.RasterLateProvisioningMigration,
         });
-        plan.ContractScriptNames.Should().Equal(PostgresCoreSchemaGuard.RasterTablesMigration);
+        plan.ContractScriptNames.Should().Equal(
+            PostgresCoreSchemaGuard.RasterTablesMigration,
+            "Honua.Postgres.Migrations.260_DropRasterDataPayload.sql");
         AssertLegacyAttachmentPlanBindings(plan, "honua");
         var beforeApproval = await CaptureAttachmentAuthorityStateAsync(connectionString);
         var refused = await runner.RunMigrationsAsync(connectionString, typeof(Program).Assembly);

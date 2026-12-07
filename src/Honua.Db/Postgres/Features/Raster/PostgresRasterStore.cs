@@ -99,28 +99,24 @@ internal sealed partial class PostgresRasterStore : IRasterStore
         _blocks = new RasterBlockSql(schemaName);
     }
 
+    private const string RasterHeaderSelectColumns = """
+            id, layer_id, name, width, height, band_count, pixel_type, srid,
+            band_nodata[1] AS nodata_value,
+            (SELECT bool_and(val IS NOT DISTINCT FROM band_nodata[1])
+             FROM unnest(band_nodata) AS val) AS uniform_nodata,
+            upper_left_x, scale_x, skew_x, upper_left_y, skew_y, scale_y,
+            ST_XMin(envelope) AS xmin, ST_YMin(envelope) AS ymin,
+            ST_XMax(envelope) AS xmax, ST_YMax(envelope) AS ymax,
+            acquisition_date, created_at, updated_at
+            """;
+
     public async Task<RasterInfo?> GetRasterInfoAsync(int layerId, long rasterId, CancellationToken cancellationToken = default)
     {
         await using var connection = await _connectionProvider.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
 
         await using var command = connection.CreateCommand();
         command.CommandText = $"""
-            SELECT id, layer_id, name, width, height, band_count, pixel_type, srid,
-                   ST_BandNoDataValue(raster, 1) AS nodata_value,
-                   (SELECT bool_and(ST_BandNoDataValue(raster, band) IS NOT DISTINCT FROM ST_BandNoDataValue(raster, 1))
-                    FROM generate_series(1, ST_NumBands(raster)) band) AS uniform_nodata,
-                   ST_UpperLeftX(raster) AS upper_left_x,
-                   ST_ScaleX(raster) AS scale_x,
-                   ST_SkewX(raster) AS skew_x,
-                   ST_UpperLeftY(raster) AS upper_left_y,
-                   ST_SkewY(raster) AS skew_y,
-                   ST_ScaleY(raster) AS scale_y,
-                   ST_XMin(ST_Envelope(raster)) AS xmin,
-                   ST_YMin(ST_Envelope(raster)) AS ymin,
-                   ST_XMax(ST_Envelope(raster)) AS xmax,
-                   ST_YMax(ST_Envelope(raster)) AS ymax,
-                   acquisition_date,
-                   created_at, updated_at
+            SELECT {RasterHeaderSelectColumns}
             FROM {_rasterDataTable}
             WHERE layer_id = @layerId AND id = @rasterId
             """;
@@ -153,10 +149,10 @@ internal sealed partial class PostgresRasterStore : IRasterStore
         if (query.Geometry is { Length: > 0 })
         {
             var geometryExpr = query.GeometrySrid.HasValue
-                ? "ST_Transform(ST_GeomFromWKB(@selectionGeom, @selectionGeomSrid), ST_SRID(raster))"
-                : "ST_GeomFromWKB(@selectionGeom, ST_SRID(raster))";
+                ? "ST_Transform(ST_GeomFromWKB(@selectionGeom, @selectionGeomSrid), srid)"
+                : "ST_GeomFromWKB(@selectionGeom, srid)";
 
-            candidateWhereClauses.Add($"ST_Intersects(ST_ConvexHull(raster), {geometryExpr})");
+            candidateWhereClauses.Add($"ST_Intersects(convex_hull, {geometryExpr})");
             parameters.Add(("@selectionGeom", query.Geometry));
             if (query.GeometrySrid.HasValue)
             {
@@ -181,23 +177,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore
         await using var command = connection.CreateCommand();
         command.CommandText = $"""
             WITH candidate AS (
-                SELECT id, layer_id, name, width, height, band_count, pixel_type, srid,
-                       ST_BandNoDataValue(raster, 1) AS nodata_value,
-                   (SELECT bool_and(ST_BandNoDataValue(raster, band) IS NOT DISTINCT FROM ST_BandNoDataValue(raster, 1))
-                    FROM generate_series(1, ST_NumBands(raster)) band) AS uniform_nodata,
-                       ST_UpperLeftX(raster) AS upper_left_x,
-                       ST_ScaleX(raster) AS scale_x,
-                       ST_SkewX(raster) AS skew_x,
-                       ST_UpperLeftY(raster) AS upper_left_y,
-                       ST_SkewY(raster) AS skew_y,
-                       ST_ScaleY(raster) AS scale_y,
-                       ST_XMin(ST_Envelope(raster)) AS xmin,
-                       ST_YMin(ST_Envelope(raster)) AS ymin,
-                       ST_XMax(ST_Envelope(raster)) AS xmax,
-                       ST_YMax(ST_Envelope(raster)) AS ymax,
-                       acquisition_date,
-                       created_at,
-                       updated_at,
+                SELECT {RasterHeaderSelectColumns},
                        COALESCE(acquisition_date, created_at) AS effective_acquisition
                 FROM {_rasterDataTable}
                 WHERE {string.Join("\n  AND ", candidateWhereClauses)}
@@ -347,7 +327,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore
 
             cteParts.Add($"filter_env AS MATERIALIZED (SELECT {filterGeom} AS geom)");
             fromClause += " CROSS JOIN filter_env fe";
-            whereClauses.Add("ST_Envelope(rd.raster) && fe.geom");
+            whereClauses.Add("rd.envelope && fe.geom");
 
             // Exact predicate: an explicit (non-envelope) relationship on a real geometry refines the
             // index-eligible envelope pre-filter with the corresponding PostGIS relate against the
@@ -388,23 +368,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore
 
         var filteredCte = $"""
             filtered AS (
-                SELECT id, layer_id, name, width, height, band_count, pixel_type, srid,
-                       ST_BandNoDataValue(raster, 1) AS nodata_value,
-                   (SELECT bool_and(ST_BandNoDataValue(raster, band) IS NOT DISTINCT FROM ST_BandNoDataValue(raster, 1))
-                    FROM generate_series(1, ST_NumBands(raster)) band) AS uniform_nodata,
-                       ST_UpperLeftX(raster) AS upper_left_x,
-                       ST_ScaleX(raster) AS scale_x,
-                       ST_SkewX(raster) AS skew_x,
-                       ST_UpperLeftY(raster) AS upper_left_y,
-                       ST_SkewY(raster) AS skew_y,
-                       ST_ScaleY(raster) AS scale_y,
-                       ST_XMin(ST_Envelope(raster)) AS xmin,
-                       ST_YMin(ST_Envelope(raster)) AS ymin,
-                       ST_XMax(ST_Envelope(raster)) AS xmax,
-                       ST_YMax(ST_Envelope(raster)) AS ymax,
-                       acquisition_date,
-                       created_at,
-                       updated_at,
+                SELECT {RasterHeaderSelectColumns},
                        COALESCE(acquisition_date, created_at) AS effective_acquisition
                 FROM {fromClause}
                 WHERE {string.Join("\n                  AND ", whereClauses)}
@@ -418,10 +382,10 @@ internal sealed partial class PostgresRasterStore : IRasterStore
 
     private static string ExactSpatialPredicateSql(RasterCatalogSpatialRelation relation) => relation switch
     {
-        RasterCatalogSpatialRelation.Contains => "ST_Contains(ST_Envelope(rd.raster), fs.geom)",
-        RasterCatalogSpatialRelation.Within => "ST_Within(ST_Envelope(rd.raster), fs.geom)",
-        RasterCatalogSpatialRelation.Overlaps => "ST_Overlaps(ST_Envelope(rd.raster), fs.geom)",
-        _ => "ST_Intersects(ST_Envelope(rd.raster), fs.geom)",
+        RasterCatalogSpatialRelation.Contains => "ST_Contains(rd.envelope, fs.geom)",
+        RasterCatalogSpatialRelation.Within => "ST_Within(rd.envelope, fs.geom)",
+        RasterCatalogSpatialRelation.Overlaps => "ST_Overlaps(rd.envelope, fs.geom)",
+        _ => "ST_Intersects(rd.envelope, fs.geom)",
     };
 
     // Newest-batch time bounds: an instant (or an Esri extent end) caps the effective acquisition
@@ -550,7 +514,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore
         referenceCommand.CommandText = $"""
             SELECT id
             FROM {_rasterDataTable}
-            WHERE layer_id = @layerId AND raster IS NOT NULL
+            WHERE layer_id = @layerId AND band_count > 0
             LIMIT 1
             """;
         AddParameter(referenceCommand, "@layerId", layerId);
@@ -1539,7 +1503,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore
 
         var renderExtraParams = new List<(string Name, object Value)>();
         var rasterExpr = await BuildRenderedStatsExpressionAsync(
-            rendering, "stats_source.pixels", "rd.raster",
+            rendering, "stats_source.pixels", "stats_source.pixels",
             stretch => ResolveStretchBoundsAsync(stretch, layerId, rasterId, null, cancellationToken),
             renderExtraParams, cancellationToken).ConfigureAwait(false);
 
@@ -1579,7 +1543,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore
 
         var renderExtraParams = new List<(string Name, object Value)>();
         var rasterExpr = await BuildRenderedStatsExpressionAsync(
-            rendering, "stats_source.pixels", "rd.raster",
+            rendering, "stats_source.pixels", "stats_source.pixels",
             stretch => ResolveStretchBoundsAsync(stretch, layerId, rasterId, null, cancellationToken),
             renderExtraParams, cancellationToken).ConfigureAwait(false);
 
@@ -2152,14 +2116,14 @@ internal sealed partial class PostgresRasterStore : IRasterStore
         await using var command = connection.CreateCommand();
         command.CommandText = $"""
             WITH rendered AS (
-                SELECT {rasterExpr} AS rast, rd.raster AS src
+                SELECT {rasterExpr} AS rast, rd.band_count AS src_bands
                 FROM {_rasterDataTable} rd,
                      LATERAL (SELECT {_blocks.NativeWindow("rd", samplePoint)} AS pixels) AS identify_source
                 WHERE rd.layer_id = @layerId AND rd.id = @rasterId
             )
             SELECT band, val
             FROM rendered,
-                 LATERAL generate_series(1, COALESCE(ST_NumBands(rast), ST_NumBands(src))) AS band,
+                 LATERAL generate_series(1, COALESCE(ST_NumBands(rast), src_bands)) AS band,
                  LATERAL ST_Value(rast, band,
                     {samplePoint}
                  ) AS val
@@ -2724,7 +2688,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore
             FROM {_rasterDataTable} rd, tile_bounds tb, tile_ref,
                  LATERAL (SELECT {pixels} AS pixels) AS tile_source
             WHERE rd.layer_id = @layerId AND rd.id = @rasterId
-              AND ST_Intersects(ST_ConvexHull(rd.raster), ST_Transform(tb.geom, ST_SRID(rd.raster)))
+              AND ST_Intersects(rd.convex_hull, ST_Transform(tb.geom, rd.srid))
             """;
     }
 
@@ -2741,7 +2705,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore
                  LATERAL (SELECT {pixels} AS pixels) AS tile_source
             WHERE rd.layer_id = @layerId
               AND rd.id IN (SELECT raster_id FROM requested)
-              AND ST_Intersects(ST_ConvexHull(rd.raster), ST_Transform(tb.geom, ST_SRID(rd.raster)))
+              AND ST_Intersects(rd.convex_hull, ST_Transform(tb.geom, rd.srid))
             """;
     }
 
@@ -3280,11 +3244,11 @@ internal sealed partial class PostgresRasterStore : IRasterStore
 
         await using var command = connection.CreateCommand();
         command.CommandText = $"""
-            SELECT ST_XMin(ST_Envelope(raster)) AS xmin,
-                   ST_YMin(ST_Envelope(raster)) AS ymin,
-                   ST_XMax(ST_Envelope(raster)) AS xmax,
-                   ST_YMax(ST_Envelope(raster)) AS ymax,
-                   ST_SRID(raster) AS srid
+            SELECT ST_XMin(envelope) AS xmin,
+                   ST_YMin(envelope) AS ymin,
+                   ST_XMax(envelope) AS xmax,
+                   ST_YMax(envelope) AS ymax,
+                   srid
             FROM {_rasterDataTable}
             WHERE layer_id = @layerId AND id = @rasterId
             """;
@@ -3313,22 +3277,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore
 
         await using var command = connection.CreateCommand();
         command.CommandText = $"""
-            SELECT id, layer_id, name, width, height, band_count, pixel_type, srid,
-                   ST_BandNoDataValue(raster, 1) AS nodata_value,
-                   (SELECT bool_and(ST_BandNoDataValue(raster, band) IS NOT DISTINCT FROM ST_BandNoDataValue(raster, 1))
-                    FROM generate_series(1, ST_NumBands(raster)) band) AS uniform_nodata,
-                   ST_UpperLeftX(raster) AS upper_left_x,
-                   ST_ScaleX(raster) AS scale_x,
-                   ST_SkewX(raster) AS skew_x,
-                   ST_UpperLeftY(raster) AS upper_left_y,
-                   ST_SkewY(raster) AS skew_y,
-                   ST_ScaleY(raster) AS scale_y,
-                   ST_XMin(ST_Envelope(raster)) AS xmin,
-                   ST_YMin(ST_Envelope(raster)) AS ymin,
-                   ST_XMax(ST_Envelope(raster)) AS xmax,
-                   ST_YMax(ST_Envelope(raster)) AS ymax,
-                   acquisition_date,
-                   created_at, updated_at
+            SELECT {RasterHeaderSelectColumns}
             FROM {_rasterDataTable}
             WHERE layer_id = @layerId
             ORDER BY COALESCE(acquisition_date, created_at) DESC, created_at DESC, id DESC
@@ -3409,7 +3358,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore
         {
             await using var bandsCommand = connection.CreateCommand();
             bandsCommand.CommandText = $"""
-                SELECT ST_NumBands(raster) AS band_count
+                SELECT band_count
                 FROM {_rasterDataTable}
                 WHERE layer_id = @layerId AND id = @rasterId
                 """;
@@ -3768,7 +3717,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore
         var baseExpr = BuildAoiClipExpression(AoiSourcePixels, request.ClipSrid);
         var rasterExpr = request.Rendering is { HasRendering: true } rule
             ? await BuildRenderedStatsExpressionAsync(
-                rule, baseExpr, "rd.raster",
+                rule, baseExpr, AoiSourcePixels,
                 stretch => ResolveStretchBoundsAsync(stretch, request.LayerId, request.RasterId, null, cancellationToken),
                 renderExtraParams, cancellationToken).ConfigureAwait(false)
             : baseExpr;
@@ -4089,8 +4038,8 @@ internal sealed partial class PostgresRasterStore : IRasterStore
     // The AOI in the CRS of the rd row's raster.
     private static string AoiGeometry(int? clipSrid)
         => clipSrid is > 0
-            ? "ST_Transform(ST_GeomFromWKB(@clipGeom, @clipSrid), ST_SRID(rd.raster))"
-            : "ST_GeomFromWKB(@clipGeom, ST_SRID(rd.raster))";
+            ? "ST_Transform(ST_GeomFromWKB(@clipGeom, @clipSrid), rd.srid)"
+            : "ST_GeomFromWKB(@clipGeom, rd.srid)";
 
     // The native blocks of the rd row that meet the AOI.
     private string AoiPixels(int? clipSrid)
@@ -4422,7 +4371,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore
         await using (var sridCommand = connection.CreateCommand())
         {
             sridCommand.CommandText = $"""
-                SELECT ST_SRID(raster)
+                SELECT srid
                 FROM {_rasterDataTable}
                 WHERE layer_id = @layerId AND id = @rasterId
                 """;
@@ -4455,7 +4404,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore
         // source raster existence check above.
         command.CommandText = $"""
             WITH src AS (
-                SELECT id, raster
+                SELECT id, srid, scale_x, scale_y, skew_x, skew_y, convex_hull
                 FROM {_rasterDataTable}
                 WHERE layer_id = @layerId AND id = @rasterId
             ),
@@ -4472,7 +4421,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore
             ),
             zone_stats AS MATERIALIZED (
                 SELECT z.objectid AS zone_id,
-                       CASE WHEN NOT ST_Intersects(r.raster, z.geometry)
+                       CASE WHEN NOT ST_Intersects(r.convex_hull, z.geometry)
                             THEN NULL
                             ELSE ST_SummaryStats(ST_Clip({_blocks.NativeWindow("r", "z.geometry")}, z.geometry, TRUE), @band)
                        END AS stats
@@ -4542,22 +4491,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore
 
         await using var command = connection.CreateCommand();
         command.CommandText = $"""
-            SELECT id, layer_id, name, width, height, band_count, pixel_type, srid,
-                   ST_BandNoDataValue(raster, 1) AS nodata_value,
-                   (SELECT bool_and(ST_BandNoDataValue(raster, band) IS NOT DISTINCT FROM ST_BandNoDataValue(raster, 1))
-                    FROM generate_series(1, ST_NumBands(raster)) band) AS uniform_nodata,
-                   ST_UpperLeftX(raster) AS upper_left_x,
-                   ST_ScaleX(raster) AS scale_x,
-                   ST_SkewX(raster) AS skew_x,
-                   ST_UpperLeftY(raster) AS upper_left_y,
-                   ST_SkewY(raster) AS skew_y,
-                   ST_ScaleY(raster) AS scale_y,
-                   ST_XMin(ST_Envelope(raster)) AS xmin,
-                   ST_YMin(ST_Envelope(raster)) AS ymin,
-                   ST_XMax(ST_Envelope(raster)) AS xmax,
-                   ST_YMax(ST_Envelope(raster)) AS ymax,
-                   acquisition_date,
-                   created_at, updated_at
+            SELECT {RasterHeaderSelectColumns}
             FROM {_rasterDataTable}
             WHERE layer_id = @layerId
             ORDER BY COALESCE(acquisition_date, created_at) DESC, created_at DESC, id DESC
@@ -4776,7 +4710,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore
                // The seamline geometry carries its own SRID; transform it into the raster SRID so
                // the clip aligns. The seamline column name is a compile-time constant.
                $"CASE WHEN fp.seamline IS NOT NULL " +
-               $"THEN ST_Clip({sourceRasterExpr}, ST_Transform(ST_SetSRID(fp.seamline, fp.srid), ST_SRID(rd.raster))) " +
+               $"THEN ST_Clip({sourceRasterExpr}, ST_Transform(ST_SetSRID(fp.seamline, fp.srid), rd.srid)) " +
                $"ELSE {sourceRasterExpr} END")
             : (string.Empty, sourceRasterExpr);
 
@@ -4915,7 +4849,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore
     {
         await using var command = connection.CreateCommand();
         command.CommandText = $"""
-            SELECT ST_SRID(raster)
+            SELECT srid
             FROM {_rasterDataTable}
             WHERE layer_id = @layerId AND id = @rasterId
             """;
@@ -4933,7 +4867,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore
     {
         await using var command = connection.CreateCommand();
         command.CommandText = $"""
-            SELECT MIN(ST_SRID(raster)), COUNT(DISTINCT ST_SRID(raster))
+            SELECT MIN(srid), COUNT(DISTINCT srid)
             FROM {_rasterDataTable}
             WHERE layer_id = @layerId AND id = ANY(@rasterIds)
             """;

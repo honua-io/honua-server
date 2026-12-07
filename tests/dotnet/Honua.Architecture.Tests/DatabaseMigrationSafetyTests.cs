@@ -233,7 +233,6 @@ public sealed class DatabaseMigrationSafetyTests
     // core schema guard verifies on every boot (migrations 055 and 063).
     private static readonly (string Table, string Column)[] ExternalStorageRasterColumns =
     [
-        ("raster_data", "raster"),
         ("raster_tiles", "tile_data"),
         ("raster_overviews", "raster"),
     ];

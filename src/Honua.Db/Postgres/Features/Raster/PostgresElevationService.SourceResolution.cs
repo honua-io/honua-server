@@ -105,8 +105,8 @@ internal sealed partial class PostgresElevationService
                        MIN(srid) FILTER (WHERE srid > 0) AS single_srid,
                        COUNT(DISTINCT LOWER(NULLIF(BTRIM(pixel_type), ''))) AS distinct_pixel_type_count,
                        MIN(NULLIF(BTRIM(pixel_type), '')) AS single_pixel_type,
-                       COUNT(DISTINCT ST_BandNoDataValue(raster, 1)) FILTER (WHERE ST_BandNoDataValue(raster, 1) IS NOT NULL) AS distinct_nodata_count,
-                       MIN(ST_BandNoDataValue(raster, 1)) AS single_nodata
+                       COUNT(DISTINCT band_nodata[1]) FILTER (WHERE band_nodata[1] IS NOT NULL) AS distinct_nodata_count,
+                       MIN(band_nodata[1]) AS single_nodata
                 FROM {_rasterDataTable}
                 WHERE layer_id = @layerId
                 """;
@@ -183,7 +183,7 @@ internal sealed partial class PostgresElevationService
             FROM {_rasterDataTable}
             WHERE layer_id = @layerId
               AND ST_Intersects(
-                  ST_ConvexHull(raster),
+                  convex_hull,
                   CASE
                       WHEN srid = @selectionGeomSrid THEN ST_GeomFromWKB(@selectionGeom, @selectionGeomSrid)
                       ELSE ST_Transform(ST_GeomFromWKB(@selectionGeom, @selectionGeomSrid), srid)

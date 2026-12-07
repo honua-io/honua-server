@@ -64,8 +64,13 @@ internal static class PostgresRasterMapSqlBuilder
                 GROUP BY layer_id
             ),
             source AS (
-                SELECT r.raster,
-                       r.id,
+                SELECT r.id,
+                       r.srid,
+                       r.scale_x,
+                       r.scale_y,
+                       r.skew_x,
+                       r.skew_y,
+                       r.convex_hull,
                        r.created_at,
                        COALESCE(r.acquisition_date, r.created_at) AS effective_acquisition,
                        rl.layer_order
@@ -96,9 +101,9 @@ internal static class PostgresRasterMapSqlBuilder
 
         if (hasBbox)
         {
-            var expandedBboxExpr = ExpandedByOneCell(BboxGeometry(spatial.BboxSrid, "filtered.raster"), "filtered.raster");
+            var expandedBboxExpr = ExpandedByOneCell(BboxGeometry(spatial.BboxSrid, "filtered.srid"), "filtered");
             rasterExpr = $"ST_Clip({spatial.Blocks.NativeWindow("filtered", expandedBboxExpr)}, {expandedBboxExpr})";
-            selectionPredicate = $" AND ST_Intersects(ST_ConvexHull(raster), {BboxGeometry(spatial.BboxSrid, "raster")})";
+            selectionPredicate = $" AND ST_Intersects(convex_hull, {BboxGeometry(spatial.BboxSrid, "srid")})";
             AppendBboxParameters(request.BoundingBox, spatial.BboxSrid, parameters);
         }
 
@@ -115,14 +120,14 @@ internal static class PostgresRasterMapSqlBuilder
         return (selectionPredicate, rasterExpr);
     }
 
-    private static string BboxGeometry(int? bboxSrid, string raster)
+    private static string BboxGeometry(int? bboxSrid, string sridExpr)
         => bboxSrid is > 0
-            ? $"ST_Transform(ST_MakeEnvelope(@bboxMinX, @bboxMinY, @bboxMaxX, @bboxMaxY, @bboxSrid), ST_SRID({raster}))"
-            : $"ST_MakeEnvelope(@bboxMinX, @bboxMinY, @bboxMaxX, @bboxMaxY, ST_SRID({raster}))";
+            ? $"ST_Transform(ST_MakeEnvelope(@bboxMinX, @bboxMinY, @bboxMaxX, @bboxMaxY, @bboxSrid), {sridExpr})"
+            : $"ST_MakeEnvelope(@bboxMinX, @bboxMinY, @bboxMaxX, @bboxMaxY, {sridExpr})";
 
     // Edge cells only partly inside the bbox still reach the frame.
-    private static string ExpandedByOneCell(string geometry, string raster)
-        => $"ST_Expand({geometry}, abs(ST_ScaleX({raster})) + abs(ST_SkewX({raster})), abs(ST_ScaleY({raster})) + abs(ST_SkewY({raster})))";
+    private static string ExpandedByOneCell(string geometry, string alias)
+        => $"ST_Expand({geometry}, abs({alias}.scale_x) + abs({alias}.skew_x), abs({alias}.scale_y) + abs({alias}.skew_y))";
 
     private static void AppendBboxParameters(
         double[] bbox,
@@ -151,7 +156,7 @@ internal static class PostgresRasterMapSqlBuilder
     private static string BuildUnfilteredWindowCtes((string SelectionPredicate, string RasterExpr) filter)
         => $$"""
             filtered AS MATERIALIZED (
-                SELECT raster, effective_acquisition, created_at, id, layer_order
+                SELECT id, srid, scale_x, scale_y, skew_x, skew_y, effective_acquisition, created_at, layer_order
                 FROM source
                 WHERE TRUE{{filter.SelectionPredicate}}
             ),
@@ -191,7 +196,7 @@ internal static class PostgresRasterMapSqlBuilder
                 WHERE {{rangePredicate}}
             ),
             filtered AS MATERIALIZED (
-                SELECT raster, effective_acquisition, created_at, id, layer_order
+                SELECT id, srid, scale_x, scale_y, skew_x, skew_y, effective_acquisition, created_at, layer_order
                 FROM source
                 WHERE effective_acquisition = (SELECT target_acquisition FROM selected_time){{filter.SelectionPredicate}}
             ),

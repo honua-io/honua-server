@@ -120,17 +120,17 @@ public sealed class ImageServerRawPixelExportTests : IClassFixture<WebAppFixture
             await using var insert = connection.CreateCommand();
             // The catalog can retain an older single-band source while the service describes RGB.
             // Exercise both an unused catalog source and the native fixture's overlapping sources.
-            insert.CommandText = """
-                INSERT INTO honua.raster_data (layer_id, name, raster, acquisition_date, created_at)
-                SELECT layer_id, 'older-single-band',
-                       ST_SetUpperLeft(ST_Band(raster, 1), @ulx, @uly),
-                       acquisition_date - interval '1 day', created_at - interval '1 day'
-                FROM honua.raster_data WHERE layer_id = @layerId
+            insert.CommandText = $"""
+                SELECT COUNT(honua.insert_raster_data(
+                    rd.layer_id, 'older-single-band',
+                    ST_SetUpperLeft(ST_Band({RasterBlockStorage.AssembleRasterSql("rd", "honua")}, 1), @ulx, @uly),
+                    NULL, rd.acquisition_date - interval '1 day', FALSE, rd.created_at - interval '1 day'))
+                FROM honua.raster_data rd WHERE rd.layer_id = @layerId
                 """;
             insert.Parameters.AddWithValue("layerId", WebAppFixture.TestLayerId);
             insert.Parameters.AddWithValue("ulx", overlaps ? XMin : XMax + CellX);
             insert.Parameters.AddWithValue("uly", YMax);
-            (await insert.ExecuteNonQueryAsync()).Should().Be(1);
+            Convert.ToInt64(await insert.ExecuteScalarAsync()).Should().Be(1);
 
             // Metadata computes whole-catalog statistics: keep the unused source disjoint
             // without making a tiny band-layout fixture allocate a world-sized mosaic.
@@ -139,7 +139,7 @@ public sealed class ImageServerRawPixelExportTests : IClassFixture<WebAppFixture
                 bounds.CommandText = """
                     SELECT (ST_XMax(extent) - ST_XMin(extent)) / @cellX,
                            (ST_YMax(extent) - ST_YMin(extent)) / @cellY
-                    FROM (SELECT ST_Extent(ST_Envelope(raster)) AS extent
+                    FROM (SELECT ST_Extent(envelope) AS extent
                           FROM honua.raster_data WHERE layer_id = @layerId) AS footprint
                     """;
                 bounds.Parameters.AddWithValue("layerId", WebAppFixture.TestLayerId);
@@ -159,11 +159,11 @@ public sealed class ImageServerRawPixelExportTests : IClassFixture<WebAppFixture
             }
 
             await using var readback = connection.CreateCommand();
-            readback.CommandText = """
-                SELECT jsonb_agg(jsonb_build_object('bands', ST_NumBands(raster),
-                    'nodata', ST_BandNoDataValue(raster, 1),
-                    'samples', ST_DumpValues(raster, 1, false)) ORDER BY ST_NumBands(raster))::text
-                FROM honua.raster_data WHERE layer_id = @layerId
+            readback.CommandText = $"""
+                SELECT jsonb_agg(jsonb_build_object('bands', rd.band_count,
+                    'nodata', rd.band_nodata[1],
+                    'samples', ST_DumpValues({RasterBlockStorage.AssembleRasterSql("rd", "honua")}, 1, false)) ORDER BY rd.band_count)::text
+                FROM honua.raster_data rd WHERE rd.layer_id = @layerId
                 """;
             readback.Parameters.AddWithValue("layerId", WebAppFixture.TestLayerId);
             using var sql = JsonDocument.Parse((string)(await readback.ExecuteScalarAsync())!);
@@ -212,23 +212,23 @@ public sealed class ImageServerRawPixelExportTests : IClassFixture<WebAppFixture
             {
                 await using var connection = await fixture.Postgres.GetConnectionAsync(fixture.CurrentSchema!);
                 await using var insert = connection.CreateCommand();
-                insert.CommandText = """
-                    INSERT INTO honua.raster_data (layer_id, name, raster, acquisition_date, created_at)
-                    SELECT layer_id, 'older-valid-zero',
-                           ST_SetBandNoDataValue(ST_SetValue(ST_Band(raster, 1), 1, 1, 1, 0), 1, @nodata),
-                           acquisition_date - interval '1 day', created_at - interval '1 day'
-                    FROM honua.raster_data WHERE layer_id = @layerId
+                insert.CommandText = $"""
+                    SELECT COUNT(honua.insert_raster_data(
+                        rd.layer_id, 'older-valid-zero',
+                        ST_SetBandNoDataValue(ST_SetValue(ST_Band({RasterBlockStorage.AssembleRasterSql("rd", "honua")}, 1), 1, 1, 1, 0), 1, @nodata),
+                        NULL, rd.acquisition_date - interval '1 day', FALSE, rd.created_at - interval '1 day'))
+                    FROM honua.raster_data rd WHERE rd.layer_id = @layerId
                     """;
                 insert.Parameters.AddWithValue("layerId", WebAppFixture.TestLayerId);
                 insert.Parameters.Add(new Npgsql.NpgsqlParameter("nodata", NpgsqlTypes.NpgsqlDbType.Double)
                 {
                     Value = sourceScenario == "missing-nodata" ? DBNull.Value : 255d
                 });
-                (await insert.ExecuteNonQueryAsync()).Should().Be(1);
+                Convert.ToInt64(await insert.ExecuteScalarAsync()).Should().Be(1);
                 await using var readback = connection.CreateCommand();
-                readback.CommandText = """
-                    SELECT ST_Value(raster, 1, 1, 1, true)
-                    FROM honua.raster_data WHERE layer_id = @layerId AND name = 'older-valid-zero'
+                readback.CommandText = $"""
+                    SELECT ST_Value({RasterBlockStorage.AssembleRasterSql("rd", "honua")}, 1, 1, 1, true)
+                    FROM honua.raster_data rd WHERE rd.layer_id = @layerId AND rd.name = 'older-valid-zero'
                     """;
                 readback.Parameters.AddWithValue("layerId", WebAppFixture.TestLayerId);
                 ((double)(await readback.ExecuteScalarAsync())!).Should().Be(0, "SQL declares this zero sample valid");
@@ -260,21 +260,7 @@ public sealed class ImageServerRawPixelExportTests : IClassFixture<WebAppFixture
         await RunWithFixtureRasterAsync(async fixture =>
         {
             await using var connection = await fixture.Postgres.GetConnectionAsync(fixture.CurrentSchema!);
-            await using var update = connection.CreateCommand();
-            update.CommandText = "UPDATE honua.raster_data SET raster = ST_SetValue(raster, 2, @x, @y, 7) WHERE layer_id = @layerId";
-            update.Parameters.AddWithValue("layerId", WebAppFixture.TestLayerId);
-            update.Parameters.AddWithValue("x", NoDataColumn + 1);
-            update.Parameters.AddWithValue("y", NoDataRow + 1);
-            (await update.ExecuteNonQueryAsync()).Should().Be(1);
-            await using var readback = connection.CreateCommand();
-            readback.CommandText = """
-                SELECT jsonb_agg(jsonb_build_object('samples', ST_DumpValues(raster, band, false),
-                    'valid', ST_DumpValues(raster, band, true)) ORDER BY band)::text
-                FROM honua.raster_data CROSS JOIN generate_series(1, ST_NumBands(raster)) band
-                WHERE layer_id = @layerId
-                """;
-            readback.Parameters.AddWithValue("layerId", WebAppFixture.TestLayerId);
-            using var sql = JsonDocument.Parse((string)(await readback.ExecuteScalarAsync())!);
+            using var sql = await SetPartialNoDataAndReadSamplesAsync(connection);
             var operation = XElement.Parse(BuildSoapExportImage(XMin, YMin, XMax, YMax, Size, Size,
                 "RSP_NearestNeighbor", "esriImageReturnMimeData", interpretation));
             var description = operation.Elements().Single(element => element.Name.LocalName == "ImageDescription");
@@ -355,15 +341,15 @@ public sealed class ImageServerRawPixelExportTests : IClassFixture<WebAppFixture
             await using var command = connection.CreateCommand();
             command.CommandText = scenario switch
             {
-                "partial" => "UPDATE honua.raster_data SET raster = ST_SetValue(raster, 2, @x, @y, 7) WHERE layer_id = @layerId",
-                "different-band" => "UPDATE honua.raster_data SET raster = ST_SetBandNoDataValue(raster, 2, 255) WHERE layer_id = @layerId",
-                "missing-band" => "UPDATE honua.raster_data SET raster = ST_SetBandNoDataValue(raster, 2, NULL) WHERE layer_id = @layerId",
-                _ => "INSERT INTO honua.raster_data (layer_id, name, raster, acquisition_date, created_at) SELECT layer_id, 'different-nodata', ST_SetBandNoDataValue(ST_SetBandNoDataValue(ST_SetBandNoDataValue(raster, 1, 255), 2, 255), 3, 255), acquisition_date - interval '1 day', created_at FROM honua.raster_data WHERE layer_id = @layerId"
+                "partial" => RasterBlockStorage.ReplaceRasterSql("ST_SetValue(rd.raster, 2, @x, @y, 7)", "rd.layer_id = @layerId", "honua"),
+                "different-band" => RasterBlockStorage.ReplaceRasterSql("ST_SetBandNoDataValue(rd.raster, 2, 255)", "rd.layer_id = @layerId", "honua"),
+                "missing-band" => RasterBlockStorage.ReplaceRasterSql("ST_SetBandNoDataValue(rd.raster, 2, NULL)", "rd.layer_id = @layerId", "honua"),
+                _ => $"SELECT COUNT(honua.insert_raster_data(rd.layer_id, 'different-nodata', ST_SetBandNoDataValue(ST_SetBandNoDataValue(ST_SetBandNoDataValue({RasterBlockStorage.AssembleRasterSql("rd", "honua")}, 1, 255), 2, 255), 3, 255), NULL, rd.acquisition_date - interval '1 day', FALSE, rd.created_at)) FROM honua.raster_data rd WHERE rd.layer_id = @layerId"
             };
             command.Parameters.AddWithValue("layerId", WebAppFixture.TestLayerId);
             command.Parameters.AddWithValue("x", NoDataColumn + 1);
             command.Parameters.AddWithValue("y", NoDataRow + 1);
-            (await command.ExecuteNonQueryAsync()).Should().Be(1);
+            Convert.ToInt64(await command.ExecuteScalarAsync()).Should().Be(1);
             using var response = await PostSoapAsync(fixture, BuildSoapExportImage(
                 XMin, YMin, XMax, YMax, Size, Size, "RSP_NearestNeighbor", "esriImageReturnMimeData", interpretation));
             var body = await response.Content.ReadAsStringAsync();
@@ -385,22 +371,7 @@ public sealed class ImageServerRawPixelExportTests : IClassFixture<WebAppFixture
         await RunWithFixtureRasterAsync(async fixture =>
         {
             await using var connection = await fixture.Postgres.GetConnectionAsync(fixture.CurrentSchema!);
-            await using var update = connection.CreateCommand();
-            update.CommandText = "UPDATE honua.raster_data SET raster = ST_SetValue(raster, 2, @x, @y, 7) WHERE layer_id = @layerId";
-            update.Parameters.AddWithValue("layerId", WebAppFixture.TestLayerId);
-            update.Parameters.AddWithValue("x", NoDataColumn + 1);
-            update.Parameters.AddWithValue("y", NoDataRow + 1);
-            (await update.ExecuteNonQueryAsync()).Should().Be(1);
-
-            await using var readback = connection.CreateCommand();
-            readback.CommandText = """
-                SELECT jsonb_agg(jsonb_build_object('samples', ST_DumpValues(raster, band, false),
-                    'valid', ST_DumpValues(raster, band, true)) ORDER BY band)::text
-                FROM honua.raster_data CROSS JOIN generate_series(1, ST_NumBands(raster)) band
-                WHERE layer_id = @layerId
-                """;
-            readback.Parameters.AddWithValue("layerId", WebAppFixture.TestLayerId);
-            using var sql = JsonDocument.Parse((string)(await readback.ExecuteScalarAsync())!);
+            using var sql = await SetPartialNoDataAndReadSamplesAsync(connection);
             using var response = await PostSoapAsync(fixture, BuildSoapExportImage(
                 XMin, YMin, XMax, YMax, Size, Size, "RSP_NearestNeighbor", returnType, interpretation));
             var body = await response.Content.ReadAsStringAsync();
@@ -724,12 +695,14 @@ public sealed class ImageServerRawPixelExportTests : IClassFixture<WebAppFixture
                     ST_MapAlgebra(rast, 1, '8BUI', '1 + (([rast.x] + [rast.y] * 11) % 250)', 0)) AS rast
                 FROM base
             )
-            INSERT INTO honua.raster_data (layer_id, name, raster, acquisition_date, created_at)
-            SELECT @layerId,
-                   'issue-5437-u8',
-                   ST_SetValue(ST_SetValue(ST_SetValue(rast, 1, @nodataX, @nodataY, 0), 2, @nodataX, @nodataY, 0), 3, @nodataX, @nodataY, 0),
-                   now(),
-                   now()
+            SELECT COUNT(honua.insert_raster_data(
+                @layerId,
+                'issue-5437-u8',
+                ST_SetValue(ST_SetValue(ST_SetValue(rast, 1, @nodataX, @nodataY, 0), 2, @nodataX, @nodataY, 0), 3, @nodataX, @nodataY, 0),
+                NULL,
+                now(),
+                FALSE,
+                now()))
             FROM banded;
             """;
         insert.Parameters.AddWithValue("layerId", WebAppFixture.TestLayerId);
@@ -740,6 +713,30 @@ public sealed class ImageServerRawPixelExportTests : IClassFixture<WebAppFixture
         insert.Parameters.AddWithValue("celly", CellY);
         insert.Parameters.AddWithValue("nodataX", NoDataColumn + 1);
         insert.Parameters.AddWithValue("nodataY", NoDataRow + 1);
-        (await insert.ExecuteNonQueryAsync()).Should().Be(1);
+        Convert.ToInt64(await insert.ExecuteScalarAsync()).Should().Be(1);
+    }
+
+    private static async Task<JsonDocument> SetPartialNoDataAndReadSamplesAsync(Npgsql.NpgsqlConnection connection)
+    {
+        await using var update = connection.CreateCommand();
+        update.CommandText = RasterBlockStorage.ReplaceRasterSql("ST_SetValue(rd.raster, 2, @x, @y, 7)", "rd.layer_id = @layerId", "honua");
+        update.Parameters.AddWithValue("layerId", WebAppFixture.TestLayerId);
+        update.Parameters.AddWithValue("x", NoDataColumn + 1);
+        update.Parameters.AddWithValue("y", NoDataRow + 1);
+        Convert.ToInt64(await update.ExecuteScalarAsync()).Should().Be(1);
+
+        await using var readback = connection.CreateCommand();
+        readback.CommandText = $"""
+            WITH src AS (
+                SELECT {RasterBlockStorage.AssembleRasterSql("rd", "honua")} AS raster, rd.band_count
+                FROM honua.raster_data rd
+                WHERE rd.layer_id = @layerId
+            )
+            SELECT jsonb_agg(jsonb_build_object('samples', ST_DumpValues(src.raster, band, false),
+                'valid', ST_DumpValues(src.raster, band, true)) ORDER BY band)::text
+            FROM src CROSS JOIN generate_series(1, src.band_count) band
+            """;
+        readback.Parameters.AddWithValue("layerId", WebAppFixture.TestLayerId);
+        return JsonDocument.Parse((string)(await readback.ExecuteScalarAsync())!);
     }
 }

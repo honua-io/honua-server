@@ -285,7 +285,7 @@ public sealed class ImageServerHistogramBinEdgesTests
                 'xmax', ST_XMax(footprint), 'ymax', ST_YMax(footprint),
                 'spatialReference', jsonb_build_object('wkid', 4326))::text
             FROM (
-                SELECT ST_Extent(ST_Envelope(raster)) footprint
+                SELECT ST_Extent(envelope) footprint
                 FROM honua.raster_data WHERE layer_id = @layerId
             ) source
             """;
@@ -297,10 +297,11 @@ public sealed class ImageServerHistogramBinEdgesTests
     {
         await using var connection = await fixture.Postgres.GetConnectionAsync(fixture.CurrentSchema!);
         await using var command = connection.CreateCommand();
-        command.CommandText = """
+        command.CommandText = $"""
             WITH merged AS (
-                SELECT ST_Union(raster ORDER BY created_at, id) rast FROM honua.raster_data
-                WHERE layer_id = @layerId AND (@rasterId = 0 OR id = @rasterId)
+                SELECT ST_Union({RasterBlockStorage.AssembleRasterSql("rd", "honua")} ORDER BY rd.created_at, rd.id) rast
+                FROM honua.raster_data rd
+                WHERE rd.layer_id = @layerId AND (@rasterId = 0 OR rd.id = @rasterId)
             )
             SELECT band, (s).count, (s).sum, (s).min, (s).max
             FROM merged CROSS JOIN generate_series(1,3) band
@@ -336,17 +337,17 @@ public sealed class ImageServerHistogramBinEdgesTests
                     '8BUI'::text, CASE WHEN @noData = 4096 THEN 255 ELSE 60 END, 255) rast
                 FROM generate_series(0, @parts - 1) piece
             )
-            INSERT INTO honua.raster_data (layer_id, name, raster, acquisition_date, created_at)
-            SELECT @layerId, 'constant-bin-edges-' || piece,
+            SELECT COUNT(honua.insert_raster_data(
+                @layerId, 'constant-bin-edges-' || piece,
                 CASE WHEN @noData = 1 AND piece = 0
                     THEN ST_SetValue(ST_SetValue(ST_SetValue(rast, 1, 1, 1, 255), 2, 1, 1, 255), 3, 1, 1, 255)
-                    ELSE rast END, now(), now()
+                    ELSE rast END, NULL, now(), FALSE, now()))
             FROM banded
             """;
         command.Parameters.AddWithValue("layerId", WebAppFixture.TestLayerId);
         command.Parameters.AddWithValue("parts", mosaic ? 2 : 1);
         command.Parameters.AddWithValue("noData", noDataPixels);
-        (await command.ExecuteNonQueryAsync()).Should().BeGreaterThan(0);
+        Convert.ToInt64(await command.ExecuteScalarAsync()).Should().BeGreaterThan(0);
     }
 
     private sealed record SqlBand(long Count, double Sum, double Center);
