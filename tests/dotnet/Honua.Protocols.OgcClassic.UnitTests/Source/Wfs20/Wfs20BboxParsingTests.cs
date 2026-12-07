@@ -1,7 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Reflection;
 using FluentAssertions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
@@ -67,19 +66,61 @@ public sealed class Wfs20BboxParsingTests
         Wfs20Handler.IsCrs84Request(srsName).Should().Be(expected);
     }
 
+    [UnitTest]
+    public void ParseBboxFilter_WithGeographicBoxPastWorldBounds_ClampsToWorldExtent()
+    {
+        var resource = CreateResource();
+
+        var spatialFilter = InvokeParseBboxFilter("-200,-100,200,100,urn:ogc:def:crs:OGC:1.3:CRS84", resource);
+
+        spatialFilter.EnvelopeMinX.Should().Be(-180);
+        spatialFilter.EnvelopeMinY.Should().Be(-90);
+        spatialFilter.EnvelopeMaxX.Should().Be(180);
+        spatialFilter.EnvelopeMaxY.Should().Be(90);
+    }
+
+    [UnitTest]
+    public void ParseBboxFilter_WithLatitudeFirstBoxPastWorldBounds_ClampsEachAxisToItsRange()
+    {
+        var resource = CreateResource();
+
+        var spatialFilter = InvokeParseBboxFilter("-100,-200,100,200,urn:ogc:def:crs:EPSG::4326", resource);
+
+        spatialFilter.EnvelopeMinX.Should().Be(-180);
+        spatialFilter.EnvelopeMinY.Should().Be(-90);
+        spatialFilter.EnvelopeMaxX.Should().Be(180);
+        spatialFilter.EnvelopeMaxY.Should().Be(90);
+    }
+
+    [UnitTest]
+    public void ParseBboxFilter_WithNonFiniteGeographicOrdinate_StillRejects()
+    {
+        var act = () => InvokeParseBboxFilter("-Infinity,-10,10,10,CRS84", CreateResource());
+
+        act.Should().Throw<Exception>();
+    }
+
+    [UnitTest]
+    public void ParseBboxFilter_WithNorthingFirstProjectedCrs_ReadsNorthingThenEasting()
+    {
+        var parts = Wfs20Handler.SplitBbox("3200000,4300000,3220000,4340000,urn:ogc:def:crs:EPSG::3035");
+        var northingFirst = Wfs20Handler.ResolveBboxCrs(parts, 4326) with { AxisOrder = AxisOrder.NorthEast };
+
+        var spatialFilter = Wfs20Handler.CreateBboxFilter(parts, northingFirst, wfsVersion: null);
+
+        spatialFilter.EnvelopeMinX.Should().Be(4300000);
+        spatialFilter.EnvelopeMinY.Should().Be(3200000);
+        spatialFilter.EnvelopeMaxX.Should().Be(4340000);
+        spatialFilter.EnvelopeMaxY.Should().Be(3220000);
+    }
+
     private static SpatialFilter InvokeParseBboxFilter(string bbox, MetadataV2Object resource)
     {
-        var method = typeof(Wfs20Handler).GetMethod(
-            "ParseBboxFilterForResource",
-            BindingFlags.NonPublic | BindingFlags.Static);
-        method.Should().NotBeNull();
-
-        // Third argument is the optional wfsVersion; null exercises the WFS 2.0 path
-        // (CRS-derived axis order), matching these tests' expectations.
-        var result = method!.Invoke(null, [bbox, resource, null]);
-        result.Should().NotBeNull();
-
-        return (SpatialFilter)result!;
+        var parts = Wfs20Handler.SplitBbox(bbox);
+        return Wfs20Handler.CreateBboxFilter(
+            parts,
+            Wfs20Handler.ResolveBboxCrs(parts, resource.ReadSrid() ?? 4326),
+            wfsVersion: null);
     }
 
     private static MetadataV2Object CreateResource()

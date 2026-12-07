@@ -24,7 +24,7 @@ internal static partial class GeoServicesGeometryConverter
     // A curve-expansion budget above the inclusive maximum is clamped so a caller cannot reintroduce unbounded densification.
     internal const int AbsoluteMaxCurveVertices = 100_000;
 
-    private readonly record struct FastPointGeometry(
+    internal readonly record struct FastPointGeometry(
         double X,
         double Y,
         double? Z,
@@ -661,7 +661,7 @@ internal static partial class GeoServicesGeometryConverter
         return true;
     }
 
-    private static bool TryReadFastPointGeometry(
+    internal static bool TryReadFastPointGeometry(
         byte[]? wkbGeometry,
         Honua.Core.Configuration.GeometryLimits? geometryLimits,
         bool includeZ,

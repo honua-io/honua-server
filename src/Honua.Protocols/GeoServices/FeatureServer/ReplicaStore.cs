@@ -44,4 +44,6 @@ internal sealed record ReplicaState(
     public long UploadBaseGeneration { get; init; }
 
     public string? ScopeDefinition { get; init; }
+
+    public int[]? StorageLayerIds { get; init; }
 }

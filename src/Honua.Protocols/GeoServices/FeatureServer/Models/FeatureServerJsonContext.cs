@@ -128,6 +128,7 @@ namespace Honua.Protocols.GeoServices.FeatureServer.Models;
 [JsonSerializable(typeof(SynchronizeReplicaResponse))]
 [JsonSerializable(typeof(SynchronizeReplicaConflict))]
 [JsonSerializable(typeof(SynchronizeReplicaConflict[]))]
+[JsonSerializable(typeof(ReplicaConflictReceiptResponse))]
 [JsonSerializable(typeof(Services.ReplicaUploadRecord))]
 [JsonSerializable(typeof(SynchronizeReplicaLayerEdits))]
 [JsonSerializable(typeof(SynchronizeReplicaLayerEdits[]), TypeInfoPropertyName = "SynchronizeReplicaLayerEditsArray")]

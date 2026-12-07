@@ -11,7 +11,7 @@ using ParquetDataColumn = Parquet.Data.DataColumn;
 
 namespace Honua.TestKit;
 
-public static class GeoParquetTestFactory
+public static partial class GeoParquetTestFactory
 {
     private static readonly string[] PointGeometryTypes = ["Point"];
     private static readonly long?[] SingleObjectId = [1L];

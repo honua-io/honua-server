@@ -98,6 +98,47 @@ public sealed partial class PostgreSqlLayerPublishingServiceSqlTests
         second.Publications.Single(p => p.ObjectId == "res-11").LayerIndex.Should().Be(1);
     }
 
+    [UnitTest]
+    public void ResolveServiceLayerIndexForPublish_TopLayerRemoved_NeverReusesItsIndex()
+    {
+        var graph = new MetadataV2Graph
+        {
+            Services = [CreateDeletionService("svc-a", "svc-a", "pub-svc-a-0", "pub-svc-a-1") with { LayerIndexHighWater = 2 }],
+            Publications =
+            [
+                NumericFeaturePublication("svc-a", "res-1", 0),
+                NumericFeaturePublication("svc-a", "res-2", 1),
+            ],
+        };
+
+        PostgreSqlLayerPublishingService.ResolveServiceLayerIndexForPublish(
+            graph, Allocation("svc-a", null, "res-4")).Should().Be(3);
+    }
+
+    [UnitTest]
+    public void LayerDeletion_TopLayerOfService_RecordsItsIndexAsHighWater()
+    {
+        var graph = CreateTwoServiceDeletionGraph();
+        var scope = new PostgreSqlLayerPublishingService.LayerDeletionScope(new HashSet<int> { 8 }, _sourceScope);
+
+        var plan = PostgreSqlLayerPublishingService.PlanLayerDeletionGraph(graph, scope);
+        var updated = PostgreSqlLayerPublishingService.BuildLayerDeletionMetadataV2Graph(graph, plan, DateTimeOffset.UnixEpoch);
+
+        updated.Services.Single(service => service.Metadata.Id == "service-b").LayerIndexHighWater.Should().Be(1);
+        updated.Services.Single(service => service.Metadata.Id == "service-a").LayerIndexHighWater.Should().BeNull();
+        PostgreSqlLayerPublishingService.ResolveServiceLayerIndexForPublish(
+            updated, Allocation("service-b", null, "resource-9")).Should().Be(2);
+    }
+
+    [UnitTest]
+    public void BuildLinkedLayerMetadataV2Graph_NewPublication_RaisesServiceHighWater()
+    {
+        var updated = PostgreSqlLayerPublishingService.BuildLinkedLayerMetadataV2Graph(
+            CreateTwoStorageLayerGraph(), "beta", 10, "parcels", 4326, _layerIndexTime);
+
+        updated.Services.Single(service => service.Metadata.Name == "beta").LayerIndexHighWater.Should().Be(0);
+    }
+
     private static PostgreSqlLayerPublishingService.ServiceLayerIndexAllocationRequest Allocation(
         string serviceId, int? requestedIndex, string datasetId)
         => new()

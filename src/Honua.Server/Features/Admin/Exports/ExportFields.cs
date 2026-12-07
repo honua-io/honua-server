@@ -95,6 +95,8 @@ internal sealed record ExportFields
             && string.Equals(identityField, objectIdField, StringComparison.OrdinalIgnoreCase)
             && field.Type is not MetadataV2FieldType.String;
 
+    public bool IdentityIsObjectId => string.Equals(IdentityField, ObjectIdField, StringComparison.OrdinalIgnoreCase);
+
     public bool IsPublic(string name)
         => Declared.Any(field => field.Public && string.Equals(field.Name, name, StringComparison.OrdinalIgnoreCase));
 

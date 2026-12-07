@@ -7,10 +7,65 @@ using System.Text;
 
 namespace Honua.Protocols.OData.Services;
 
+internal sealed record ODataSkipTokenScope(string? Filter, string RequestDiscriminator, string? Bbox);
+
 internal static class ODataSkipTokenService
 {
     private const char Separator = '|';
+    private const char KeysetPrefix = 'k';
     private const int FingerprintLength = 8;
+
+    // A keyset token resumes the default ObjectId order after the last row returned, so a walk
+    // never depends on a deep offset and never skips or repeats rows when earlier rows change.
+    public static string EncodeKeyset(long afterObjectId, ODataSkipTokenScope scope)
+    {
+        ArgumentNullException.ThrowIfNull(scope);
+        var fingerprint = ComputeFingerprint(scope.Filter, orderby: null, scope.RequestDiscriminator, scope.Bbox);
+        var payload = string.Create(
+            CultureInfo.InvariantCulture,
+            $"{KeysetPrefix}{afterObjectId}{Separator}{fingerprint}");
+        return Base64UrlEncode(payload);
+    }
+
+    public static bool IsKeysetToken(string token)
+    {
+        if (string.IsNullOrWhiteSpace(token) || int.TryParse(token, NumberStyles.Integer, CultureInfo.InvariantCulture, out _))
+        {
+            return false;
+        }
+
+        try
+        {
+            return Base64UrlDecode(token).StartsWith(KeysetPrefix);
+        }
+        catch (FormatException)
+        {
+            return false;
+        }
+    }
+
+    // The ObjectId the token resumes after, or null when it is not a keyset token for this scope.
+    public static long? DecodeKeyset(string token, ODataSkipTokenScope scope)
+    {
+        ArgumentNullException.ThrowIfNull(scope);
+        if (!IsKeysetToken(token))
+        {
+            return null;
+        }
+
+        var payload = Base64UrlDecode(token);
+        var separatorIndex = payload.IndexOf(Separator);
+        if (separatorIndex < 0 ||
+            !long.TryParse(payload[1..separatorIndex], NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed))
+        {
+            return null;
+        }
+
+        var expectedFingerprint = ComputeFingerprint(scope.Filter, orderby: null, scope.RequestDiscriminator, scope.Bbox);
+        return string.Equals(payload[(separatorIndex + 1)..], expectedFingerprint, StringComparison.Ordinal)
+            ? parsed
+            : null;
+    }
 
     public static string Encode(int offset, string? filter, string? orderby, string requestDiscriminator, string? bbox = null)
     {

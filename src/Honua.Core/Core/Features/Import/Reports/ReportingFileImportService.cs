@@ -38,6 +38,9 @@ internal sealed partial class ReportingFileImportService(
     public Task<FilePreview> PreviewFileAsync(Stream fileStream, string fileName, CancellationToken cancellationToken = default)
         => inner.PreviewFileAsync(fileStream, fileName, cancellationToken);
 
+    public Task<FilePreview> PreviewFileAsync(FilePreviewRequest request, CancellationToken cancellationToken = default)
+        => inner.PreviewFileAsync(request, cancellationToken);
+
     public Task<ImportResult> ImportFileAsync(ImportRequest request, CancellationToken cancellationToken = default)
         => ImportFileAsync(request, null, cancellationToken);
 
@@ -99,7 +102,7 @@ internal sealed partial class ReportingFileImportService(
     private static ImportReport Completed(ImportReport report, ImportResult result) => report with
     {
         Outcome = result.Success ? ImportReportOutcomes.Succeeded : ImportReportOutcomes.Failed,
-        Dataset = report.Dataset with { PhysicalTable = result.PhysicalTableName },
+        Dataset = report.Dataset with { PhysicalTable = result.PhysicalTableName, KeyField = result.KeyField },
         RowsStored = result.Success ? result.FeatureCount : 0,
         Warnings = result.Warnings,
         ErrorCode = result.ErrorCode,

@@ -263,6 +263,35 @@ public sealed partial class PbfQueryFormatterTests
 
     // ── Geometry encoding ──────────────────────────────────────
 
+    [Theory]
+    [InlineData("")]
+    [InlineData("Z")]
+    [InlineData("M")]
+    [InlineData("ZM")]
+    public void FormatAsPbf_XyPointMatchesGeneralEncoderAfterPrecisionAndQuantization(string optionalOrdinates)
+    {
+        var returnZ = optionalOrdinates.Contains('Z', StringComparison.Ordinal);
+        var returnM = optionalOrdinates.Contains('M', StringComparison.Ordinal);
+        var layer = CreatePointLayer();
+        var point = new Point(-1.125, 2.375);
+        var transform = new QuantizationTransform(QuantizationTransform.UpperLeft, 0.01, 0.01, -2, 4);
+        // The response advertises optional ordinates only when at least one geometry contains them.
+        var dimensionalFeature = Feature.Create(2, CreatePointWkbWithZm(1, 2, 3, 4), ImmutableDictionary<string, object?>.Empty);
+        byte[] Encode(ByteOrder order)
+        {
+            var feature = Feature.Create(1, new WKBWriter(order).Write(point), ImmutableDictionary<string, object?>.Empty);
+            return _sut.FormatAsPbf(QueryResult<Feature>.Create(2, [feature, dimensionalFeature]), layer, true, null,
+                returnZ, returnM, geometryPrecision: 2, maxAllowableOffset: null, outFields: null,
+                quantizationTransform: transform).response;
+        }
+
+        var payload = Encode(ByteOrder.LittleEndian);
+        Assert.Equal(Encode(ByteOrder.BigEndian), payload);
+        var ordinates = ExtractGeometryCoords(payload);
+        Assert.Equal(2 + (returnZ ? 1 : 0) + (returnM ? 1 : 0), ordinates.Count);
+        Assert.All(ordinates.Skip(2), ordinate => Assert.Equal(0L, ordinate));
+    }
+
     [Fact]
     public void FormatAsPbf_WithPointGeometry_ProducesLargerOutputThanWithout()
     {

@@ -5,6 +5,7 @@ using Honua.Core.Features.Edit.Receipts;
 using System.Diagnostics.CodeAnalysis;
 using Honua.Core.Features.Collaboration.FeatureLocks;
 using Honua.Server.Features.Collaboration.FeatureLocks;
+using Honua.Server.Features.ControlPlane;
 using Honua.Ai.Protocols.Mcp;
 using Honua.ControlPlane;
 using Honua.Infrastructure.Authentication;
@@ -206,6 +207,8 @@ internal static class PostgresSharedStateRegistration
         services.AddRetentionSweep<PostgresFeatureLockService>();
         services.TryAddSingleton<PostgresWorkflowRunStore>();
         services.AddRetentionSweep<PostgresWorkflowRunStore>();
+        services.TryAddSingleton<PostgresFeatureChangeCompactor>();
+        services.AddRetentionSweep<PostgresFeatureChangeCompactor>();
     }
 
     // The lease store needs the system database; a host without one has no shared leases.

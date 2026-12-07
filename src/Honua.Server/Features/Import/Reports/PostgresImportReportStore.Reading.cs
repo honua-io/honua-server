@@ -104,6 +104,7 @@ internal sealed partial class PostgresImportReportStore
             Schema = NullableText(reader, 2),
             Table = reader.GetString(3),
             PhysicalTable = NullableText(reader, 4),
+            KeyField = NullableText(reader, 26),
         },
         RunBy = NullableText(reader, 5),
         SourceName = reader.GetString(6),

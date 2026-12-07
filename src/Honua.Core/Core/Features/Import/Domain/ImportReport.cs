@@ -32,6 +32,9 @@ public sealed record ImportReportDataset
     public required string Table { get; init; }
 
     public string? PhysicalTable { get; init; }
+
+    // The attribute that identifies each feature across imports, once the Dataset has one.
+    public string? KeyField { get; init; }
 }
 
 // The saved account of one import into a Dataset: who ran it, what was read and stored, and which

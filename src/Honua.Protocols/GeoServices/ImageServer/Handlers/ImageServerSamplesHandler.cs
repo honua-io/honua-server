@@ -142,29 +142,35 @@ internal sealed class ImageServerSamplesHandler
             var isLockRaster = mosaicRule.Method == MosaicMethod.LockRaster;
 
             var cogSampler = new ImageServerCogSampler(context, new(snapshot, resolved.Publication, []));
-            var samples = new List<SampleEntry>(Math.Min(samplePoints.Count, maxSampleCount));
-            var processedPoints = 0;
-            foreach (var point in samplePoints)
+            var count = Math.Min(samplePoints.Count, maxSampleCount);
+            var samples = new List<SampleEntry>(count);
+            RasterPointSamples? batch = null;
+            if (count > 1 && timestamp is null && timeStart is null && !isLockRaster &&
+                _rasterStore is ISingleRasterPointSampler sampler)
             {
-                // Cap the INPUT points processed (Esri sampleCount semantics), not just
-                // successful hits — otherwise a huge geometry whose vertices fall outside
-                // raster coverage drives one raster-store query per vertex.
-                if (processedPoints++ >= maxSampleCount)
+                var coordinates = GetSampleCoordinates(samplePoints, count, requestSrid);
+                batch = await sampler.TrySampleSingleRasterAsync(layerId, coordinates, cancellationToken).ConfigureAwait(false);
+            }
+
+            for (var i = 0; i < count; i++)
+            {
+                var point = samplePoints[i];
+                var srid = point.Srid ?? requestSrid;
+                if (batch?.BandValues[i] is { } bands)
                 {
-                    break;
+                    samples.Add(CreateSampleEntry(point with { Srid = srid }, bands, (batch.RasterId, batch.Resolution)));
+                    continue;
                 }
 
-                var srid = point.Srid ?? requestSrid;
-                var selectionQuery = new RasterSelectionQuery
-                {
-                    Geometry = ImageServerMosaicHelpers.CreatePointGeometry(point.X, point.Y),
-                    GeometrySrid = srid,
-                    Timestamp = isLockRaster ? null : timestamp,
-                    TimeStart = isLockRaster ? null : timeStart,
-                };
-
-                var selectedRasters = mosaicRule.RestrictToLockedRasters(
-                    await _rasterStore.QueryRastersAsync(layerId, selectionQuery, cancellationToken));
+                var selectedRasters = batch is null
+                    ? mosaicRule.RestrictToLockedRasters(await _rasterStore.QueryRastersAsync(layerId, new RasterSelectionQuery
+                    {
+                        Geometry = ImageServerMosaicHelpers.CreatePointGeometry(point.X, point.Y),
+                        GeometrySrid = srid,
+                        Timestamp = isLockRaster ? null : timestamp,
+                        TimeStart = isLockRaster ? null : timeStart,
+                    }, cancellationToken))
+                    : [];
                 var cog = selectedRasters.Length == 0 ? await cogSampler.ReadAsync(new(point.X, point.Y, srid), cancellationToken).ConfigureAwait(false) : null;
                 if (cog?.Refusal is { } cogRefusal)
                 {
@@ -198,19 +204,8 @@ internal sealed class ImageServerSamplesHandler
                         attributeSort: mosaicRule.ToAttributeSort(),
                         cancellationToken: cancellationToken));
 
-                samples.Add(new SampleEntry
-                {
-                    RasterId = selectedRasters.Length == 1 ? selectedRasters[0].Id : null,
-                    Location = new SampleLocation
-                    {
-                        X = pixelResult.X,
-                        Y = pixelResult.Y,
-                        SpatialReference = srid is null ? null : new SpatialReference { Wkid = srid.Value, LatestWkid = srid.Value },
-                    },
-                    Value = FormatValue(pixelResult.BandValues),
-                    Resolution = ResolveResolution(selectedRasters),
-                    Attributes = BuildAttributes(pixelResult.BandValues),
-                });
+                samples.Add(CreateSampleEntry(new(pixelResult.X, pixelResult.Y, srid), pixelResult.BandValues,
+                    (selectedRasters.Length == 1 ? selectedRasters[0].Id : null, ResolveResolution(selectedRasters))));
             }
 
             ImageServerLog.IdentifyCompleted(_logger, layerId, samples.Count > 0, samples.Count);
@@ -327,6 +322,37 @@ internal sealed class ImageServerSamplesHandler
 
         return DefaultMaxSampleCount;
     }
+
+    private static RasterSampleCoordinates GetSampleCoordinates(
+        IReadOnlyList<ImageServerGeometryHelpers.SamplePoint> points, int count, int? requestSrid)
+    {
+        var x = new double[count];
+        var y = new double[count];
+        for (var i = 0; i < count; i++)
+        {
+            x[i] = points[i].X;
+            y[i] = points[i].Y;
+        }
+
+        // All vertices of an Esri geometry share its spatial reference.
+        return new RasterSampleCoordinates(points[0].Srid ?? requestSrid ?? 4326, x, y);
+    }
+
+    private static SampleEntry CreateSampleEntry(
+        ImageServerGeometryHelpers.SamplePoint point, Dictionary<int, object?> bands, (long? Id, double? Resolution) raster)
+        => new()
+        {
+            RasterId = raster.Id,
+            Location = new SampleLocation
+            {
+                X = point.X,
+                Y = point.Y,
+                SpatialReference = point.Srid is { } wkid ? new SpatialReference { Wkid = wkid, LatestWkid = wkid } : null,
+            },
+            Value = FormatValue(bands),
+            Resolution = raster.Resolution,
+            Attributes = BuildAttributes(bands),
+        };
 
     private static double? ResolveResolution(RasterInfo[] rasters)
     {

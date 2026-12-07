@@ -541,6 +541,25 @@ internal sealed partial class PbfQueryFormatter
         }
     }
 
+    private readonly record struct XyPointScale(GeometryLimits Limits, double Scale, QuantizationTransform? Quantization);
+
+    // PostGIS ST_AsBinary on little-endian hosts returns a 21-byte XY point.
+    // Other representations and explicit simplification retain the general geometry path.
+    // Point is the default PBF geometry type, and its missing optional Z/M ordinates encode as zero.
+    private static (long X, long Y)? QuantizeFastXyPoint(byte[] wkb, XyPointScale scale)
+    {
+        if (wkb.Length != 21 || wkb[0] != 1 || BinaryPrimitives.ReadUInt32LittleEndian(wkb.AsSpan(1)) != 1
+            || scale.Limits.MaxVerticesPerGeometry <= 0
+            || !GeoServicesGeometryConverter.TryReadFastPointGeometry(wkb, scale.Limits, false, false, out var point))
+        {
+            return null;
+        }
+
+        return (
+            scale.Quantization?.QuantizeX(point.X) ?? (long)Math.Round(point.X * scale.Scale),
+            scale.Quantization?.QuantizeY(point.Y) ?? (long)Math.Round(point.Y * scale.Scale));
+    }
+
     private static void WriteGeometry(
         ref ProtobufWriter writer,
         byte[] wkb,
@@ -551,6 +570,15 @@ internal sealed partial class PbfQueryFormatter
         QuantizationTransform? quantizationTransform,
         int srid = 0)
     {
+        if (QuantizeFastXyPoint(wkb, new XyPointScale(geometryLimits, scale, quantizationTransform)) is { } xy)
+        {
+            Span<long> coordinates = stackalloc long[4] { xy.X, xy.Y, 0, 0 };
+            var geometryStart = writer.BeginMessage(2);
+            writer.WritePackedSInt64(3, coordinates[..(2 + (returnZ ? 1 : 0) + (returnM ? 1 : 0))]);
+            writer.EndMessage(geometryStart);
+            return;
+        }
+
         Geometry? geometry;
         try
         {

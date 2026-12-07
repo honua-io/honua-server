@@ -67,8 +67,8 @@ public sealed partial class ImportTypedColumnTests
     [Operation(Operations.Import)]
     public async Task ImportFileAsync_LateCsvSourceId_ReservesQueryableColumnBeforeOptionalColumnLimit()
     {
-        var optionalHeaders = Enumerable.Range(0, 128).Select(index => $"optional_{index}");
-        var optionalValues = string.Join(",", Enumerable.Repeat("1", 128));
+        var optionalHeaders = Enumerable.Range(0, 255).Select(index => $"optional_{index}");
+        var optionalValues = string.Join(",", Enumerable.Repeat("1", 255));
         var csv = $"id,{string.Join(",", optionalHeaders)},lon,lat\n,{optionalValues},-157,21\n200,{optionalValues},-156,21";
         var imported = await ImportAsync("csv_late_identity", "identity.csv", Encoding.UTF8.GetBytes(csv));
         imported.Result.TypedColumns.Select(column => column.Name).Should().Contain("source_id");

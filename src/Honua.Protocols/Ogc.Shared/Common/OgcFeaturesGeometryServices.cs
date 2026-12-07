@@ -329,7 +329,10 @@ internal sealed partial class OgcFeaturesGeometryServices
         AxisOrder axisOrder,
         int precision)
     {
-        var ordinates = new List<double>(4);
+        writer.WriteStartArray();
+        // A north-east position holds its first ordinate back until the second is written.
+        var holdNext = axisOrder == AxisOrder.NorthEast;
+        double? held = null;
         foreach (var ordinate in positionElement.EnumerateArray())
         {
             if (ordinate.ValueKind != JsonValueKind.Number)
@@ -337,22 +340,27 @@ internal sealed partial class OgcFeaturesGeometryServices
                 continue;
             }
 
-            ordinates.Add(Math.Round(ordinate.GetDouble(), precision, MidpointRounding.AwayFromZero));
+            var value = Math.Round(ordinate.GetDouble(), precision, MidpointRounding.AwayFromZero);
+            if (holdNext)
+            {
+                held = value;
+                holdNext = false;
+                continue;
+            }
+
+            writer.WriteNumberValue(value);
+            if (held is double first)
+            {
+                writer.WriteNumberValue(first);
+                held = null;
+            }
         }
 
-        writer.WriteStartArray();
-        for (var i = 0; i < ordinates.Count; i++)
+        if (held is double only)
         {
-            var sourceIndex = axisOrder == AxisOrder.NorthEast && ordinates.Count >= 2
-                ? i switch
-                {
-                    0 => 1,
-                    1 => 0,
-                    _ => i
-                }
-                : i;
-            writer.WriteNumberValue(ordinates[sourceIndex]);
+            writer.WriteNumberValue(only);
         }
+
         writer.WriteEndArray();
     }
 

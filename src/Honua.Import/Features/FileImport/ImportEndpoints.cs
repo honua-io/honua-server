@@ -252,6 +252,9 @@ internal static partial class ImportEndpoints
         await result.ExecuteAsync(context);
     }
 
+    private static string? PreviewField(IFormCollection form, string name)
+        => form[name].ToString() is var value && string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
     private static async Task HandlePreviewFile(HttpContext context)
     {
         IFormCollection? form = await TryReadPreviewFormAsync(context, context.RequestAborted);
@@ -283,7 +286,13 @@ internal static partial class ImportEndpoints
         try
         {
             using Stream stream = file.OpenReadStream();
-            FilePreview preview = await importService.PreviewFileAsync(stream, safeFileName, cancellationToken);
+            FilePreview preview = await importService.PreviewFileAsync(
+                new FilePreviewRequest(stream, safeFileName)
+                {
+                    SourceLayer = PreviewField(form, "SourceLayer"),
+                    CsvOptions = PreviewCsvOptions(form),
+                },
+                cancellationToken);
             preview = await EnrichPreviewCoordinateSystemAsync(context, preview, cancellationToken);
             IResult result = Results.Json(preview, ImportJsonContext.Default.FilePreview);
             await result.ExecuteAsync(context);
@@ -299,7 +308,7 @@ internal static partial class ImportEndpoints
                 $"The preview did not finish within {previewTimeout.TotalSeconds:N0} seconds of receiving the file.",
                 StatusCodes.Status408RequestTimeout);
         }
-        catch (Exception ex) when (ex is ArgumentException or InvalidDataException or NotSupportedException or JsonException)
+        catch (Exception ex) when (ex is ArgumentException or InvalidDataException or NotSupportedException or JsonException or CsvImportOptionsException)
         {
             var logger = context.RequestServices.GetRequiredService<ILogger<ImportEndpointsLog>>();
             Log.PreviewFailed(logger, file.FileName, ex);
@@ -578,6 +587,7 @@ internal static partial class ImportEndpoints
             TargetSrid = request.TargetSrid,
             TargetSchema = request.TargetSchema,
             LoadMode = request.LoadMode.ToLoadMode(),
+            KeyField = NormalizeKeyField(request.KeyField),
             ForceBackground = request.ForceBackground,
             TrackProgress = request.TrackProgress
         };
@@ -719,12 +729,13 @@ internal static partial class ImportEndpoints
                 TargetSchema = request.TargetSchema,
                 SourceSrid = request.SourceSrid,
                 SourceLayer = request.SourceLayer,
-                CsvOptions = request.CsvEncoding is null ? null : new CsvImportOptions { Encoding = request.CsvEncoding },
+                CsvOptions = CsvOptionsFor(request),
                 DatumTransformationWkid = request.DatumTransformationWkid,
                 DatumTransformationName = request.DatumTransformationName,
                 CoordinateEpoch = request.CoordinateEpoch,
                 TargetSrid = request.TargetSrid,
                 LoadMode = request.LoadMode,
+                KeyColumns = request.KeyField is { } keyField ? [keyField] : [],
                 ReportId = uploadId,
             });
 
@@ -1102,12 +1113,15 @@ internal static partial class ImportEndpoints
                 SourceSrid = ParseOptionalSrid(fields, "SourceSrid"),
                 SourceLayer = fields.GetValueOrDefault("SourceLayer") is { Length: > 0 } layer ? layer.Trim() : null,
                 CsvEncoding = NormalizeOptionalField(fields, "Encoding"),
+                LongitudeColumn = NormalizeOptionalField(fields, "LongitudeColumn"),
+                LatitudeColumn = NormalizeOptionalField(fields, "LatitudeColumn"),
                 TargetSrid = ParseOptionalSrid(fields, "TargetSrid"),
                 DatumTransformationWkid = ParseDatumTransformationWkid(fields),
                 DatumTransformationName = fields.GetValueOrDefault("DatumTransformationName"),
                 CoordinateEpoch = ParseCoordinateEpoch(fields),
                 TargetSchema = targetSchema,
                 LoadMode = (ImportUploadLoadModes.Find(fields.GetValueOrDefault(ImportUploadLoadModes.FieldName) ?? string.Empty) ?? ImportUploadLoadMode.CreateOnly).ToLoadMode(),
+                KeyField = NormalizeOptionalField(fields, "KeyField"),
                 ForceBackground = TryParseBool(fields, "ForceBackground"),
                 TrackProgress = TryParseBool(fields, "TrackProgress")
             };
@@ -1355,6 +1369,20 @@ internal static partial class ImportEndpoints
 
         return trimmed;
     }
+
+    internal static string? NormalizeKeyField(string? keyField)
+        => string.IsNullOrWhiteSpace(keyField) ? null : keyField.Trim();
+
+    private static CsvImportOptions? CsvOptionsFor(ImportExecutionRequest request)
+        => request is { CsvEncoding: null, LongitudeColumn: null, LatitudeColumn: null }
+            ? null
+            : new CsvImportOptions { Encoding = request.CsvEncoding, LongitudeColumn = request.LongitudeColumn, LatitudeColumn = request.LatitudeColumn };
+
+    private static CsvImportOptions? PreviewCsvOptions(IFormCollection form)
+        => (PreviewField(form, "LongitudeColumn"), PreviewField(form, "LatitudeColumn"), PreviewField(form, "Encoding")) is var (longitude, latitude, encoding)
+            && (longitude ?? latitude ?? encoding) is not null
+                ? new CsvImportOptions { LongitudeColumn = longitude, LatitudeColumn = latitude, Encoding = encoding }
+                : null;
 
     private static string? NormalizeOptionalField(Dictionary<string, string> fields, string fieldName)
         => fields.TryGetValue(fieldName, out var value) && !string.IsNullOrWhiteSpace(value)
@@ -1777,6 +1805,7 @@ internal sealed record ImportUrlImportRequest
     public double? CoordinateEpoch { get; init; }
     public int? TargetSrid { get; init; }
     public ImportUploadLoadMode LoadMode { get; init; } = ImportUploadLoadMode.CreateOnly;
+    public string? KeyField { get; init; }
     public bool ForceBackground { get; init; }
     public bool TrackProgress { get; init; }
 }
@@ -1805,11 +1834,14 @@ internal sealed record ImportExecutionRequest
     public int? SourceSrid { get; init; }
     public string? SourceLayer { get; init; }
     public string? CsvEncoding { get; init; }
+    public string? LongitudeColumn { get; init; }
+    public string? LatitudeColumn { get; init; }
     public int? DatumTransformationWkid { get; init; }
     public string? DatumTransformationName { get; init; }
     public double? CoordinateEpoch { get; init; }
     public int? TargetSrid { get; init; }
     public ImportLoadMode LoadMode { get; init; } = ImportLoadMode.CreateOnly;
+    public string? KeyField { get; init; }
     public bool ForceBackground { get; init; }
     public bool TrackProgress { get; init; }
 }

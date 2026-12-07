@@ -57,7 +57,10 @@ public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsInte
             Limit = 1,
             ObjectIds = ImmutableArray.Create(1L),
             EnforcedMaskedFields = ImmutableArray.Create("population"),
+            ExcludeGeometry = true,
         });
+        masked.Items[0].X.Should().BeNull();
+        masked.Items[0].Y.Should().BeNull();
         using var maskedDocument = JsonDocument.Parse(masked.Items[0].AttributesJson!);
         maskedDocument.RootElement.TryGetProperty("population", out _).Should().BeFalse();
         maskedDocument.RootElement.GetProperty("name").GetString().Should().Be("Honolulu");

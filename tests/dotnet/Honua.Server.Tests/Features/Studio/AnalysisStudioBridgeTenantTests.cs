@@ -4,14 +4,19 @@
 using System.Text.Json;
 using FluentAssertions;
 using Honua.Ai.AnalysisContent;
+using Honua.Core.Configuration;
 using Honua.Core.Features.AnalysisContent;
 using Honua.Core.Features.AnalysisContent.Domain;
+using Honua.Core.Features.Forms.Packages;
 using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Core.Features.MultiTenancy;
+using Honua.Core.Features.Studio.Abstractions;
 using Honua.Core.Features.Studio.Domain;
 using Honua.Core.Features.Studio.Services;
 using Honua.Core.Features.Studio.Services.Bridging;
 using Honua.TestKit.Attributes;
+using Microsoft.Extensions.Options;
+using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Studio;
 
@@ -36,9 +41,108 @@ public sealed class AnalysisStudioBridgeTenantTests
         (await bridge.GetVersionAsync(draft.ItemId, saved.VersionId))!.TenantId.Should().Be(TenantB);
         (await bridge.ListItemSummariesAsync()).Single().TenantId.Should().Be(TenantB);
 
-        var appended = await bridge.SaveVersionAsync(draft, changeNote: "second", actorId: "user-b");
+        var appended = await bridge.SaveVersionAsync(draft with { BaseVersionId = saved.VersionId }, changeNote: "second", actorId: "user-b");
         appended.VersionNumber.Should().Be(2);
         appended.TenantId.Should().Be(TenantB, "a later version never moves the item between tenants");
+    }
+
+    [UnitTest]
+    public async Task BridgedLifecycle_AnalysisStaleDraftSave_ThrowsVersionBaseConflictAndKeepsCurrentVersion()
+    {
+        var lifecycle = CreateBridgedLifecycle();
+        var envelope = new StudioPackageEnvelope
+        {
+            Family = StudioPackageFamily.Analysis,
+            SchemaVersion = "1.0",
+            Format = AnalysisStudioPackageBridge.NativeFormat,
+            Body = JsonSerializer.SerializeToElement(BuildContent(), AnalysisContentJsonContext.Default.AnalysisPackageContent),
+        };
+
+        await AssertStaleDraftRejectedAsync(lifecycle, "analysis-stale-check", envelope);
+    }
+
+    [UnitTest]
+    public async Task BridgedLifecycle_FormStaleDraftSave_ThrowsVersionBaseConflictAndKeepsCurrentVersion()
+    {
+        var lifecycle = CreateBridgedLifecycle();
+        var formDoc = new FormPackageDocument
+        {
+            SchemaVersion = "honua.form-package.v1",
+            FormId = "placeholder",
+            Title = "Hydrant Inspection",
+        };
+        var envelope = new StudioPackageEnvelope
+        {
+            Family = StudioPackageFamily.Form,
+            SchemaVersion = "1.0",
+            Format = FormStudioPackageBridge.NativeFormat,
+            Body = JsonSerializer.SerializeToElement(formDoc, FormPackageJsonContext.Default.FormPackageDocument),
+        };
+
+        await AssertStaleDraftRejectedAsync(lifecycle, "form-stale-check", envelope);
+    }
+
+    private static StudioPackageLifecycleService CreateBridgedLifecycle()
+    {
+        var formValidator = new FormPackageValidator(
+            Substitute.For<IFormTargetMetadataResolver>(),
+            Options.Create(new LimitsOptions()));
+        var bridges = new IStudioFamilyPersistenceBridge[]
+        {
+            new AnalysisStudioPackageBridge(new InMemoryAnalysisContentStore(TimeProvider.System), TimeProvider.System),
+            new FormStudioPackageBridge(CreateInMemoryFormStore(), formValidator),
+        };
+        var bridgedStore = new BridgedStudioPackageStore(new InMemoryStudioPackageStore(), bridges);
+        var registry = new StudioPackageFamilyRegistry(bridgedStore, new StudioFamilyPersistenceBridgeCatalog(bridges));
+        return new StudioPackageLifecycleService(
+            bridgedStore,
+            registry,
+            new StudioPackageValidator(registry, TimeProvider.System),
+            TimeProvider.System);
+    }
+
+    private static IFormPackageStore CreateInMemoryFormStore()
+    {
+        var versions = new List<FormPackageVersion>();
+        var store = Substitute.For<IFormPackageStore>();
+        store.SaveDraftAsync(Arg.Any<FormPackageDocument>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                var doc = call.ArgAt<FormPackageDocument>(0);
+                var formId = doc.FormId!;
+                var nextVersion = versions.Count(v => v.FormId == formId) + 1;
+                var saved = new FormPackageVersion { FormId = formId, Version = nextVersion, Status = FormPackageStatus.Draft, Package = doc };
+                versions.Add(saved);
+                return Task.FromResult(saved);
+            });
+        store.ListVersionsAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(call => Task.FromResult(versions.Where(v => v.FormId == call.ArgAt<string>(0)).ToArray()));
+        store.GetCurrentVersionAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(call => Task.FromResult(versions.LastOrDefault(v => v.FormId == call.ArgAt<string>(0) && v.Status == call.ArgAt<string>(1))));
+        store.GetVersionAsync(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns(call => Task.FromResult(versions.LastOrDefault(v => v.FormId == call.ArgAt<string>(0) && v.Version == call.ArgAt<int>(1))));
+        return store;
+    }
+
+    private static async Task AssertStaleDraftRejectedAsync(
+        StudioPackageLifecycleService lifecycle,
+        string packageKey,
+        StudioPackageEnvelope envelope)
+    {
+        var draft1 = await lifecycle.CreateDraftAsync(new CreateStudioPackageDraftCommand
+        {
+            PackageKey = packageKey,
+            OwnerId = "owner",
+            ActorId = "owner",
+            Envelope = envelope,
+        });
+        var version1 = (await lifecycle.SaveDraftAsVersionAsync(draft1.DraftId, "v1", "owner"))!;
+        var draft2 = (await lifecycle.ReopenVersionAsync(draft1.ItemId, version1.VersionId, "owner"))!;
+        var version2 = (await lifecycle.SaveDraftAsVersionAsync(draft1.DraftId, "v2", "owner"))!;
+
+        var staleSave = () => lifecycle.SaveDraftAsVersionAsync(draft2.DraftId, "stale", "owner");
+        await staleSave.Should().ThrowAsync<StudioVersionBaseConflictException>();
+        (await lifecycle.GetPointersAsync(draft1.ItemId))!.CurrentVersionId.Should().Be(version2.VersionId);
     }
 
     [UnitTest]

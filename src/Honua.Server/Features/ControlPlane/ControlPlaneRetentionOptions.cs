@@ -21,6 +21,9 @@ internal sealed class ControlPlaneRetentionOptions
     public TimeSpan WorkflowOperations { get; set; } = TimeSpan.FromDays(7);
 
     public TimeSpan WorkflowRuns { get; set; } = TimeSpan.FromDays(7);
+
+    // Null opts into unbounded feature-change history (compaction disabled).
+    public TimeSpan? FeatureChangeHistory { get; set; } = TimeSpan.FromDays(90);
 }
 
 internal sealed class ControlPlaneRetentionOptionsValidator : IValidateOptions<ControlPlaneRetentionOptions>
@@ -34,6 +37,11 @@ internal sealed class ControlPlaneRetentionOptionsValidator : IValidateOptions<C
         ValidateDuration(nameof(options.OperationInstances), options.OperationInstances, failures);
         ValidateDuration(nameof(options.WorkflowOperations), options.WorkflowOperations, failures);
         ValidateDuration(nameof(options.WorkflowRuns), options.WorkflowRuns, failures);
+        if (options.FeatureChangeHistory is { } featureChangeHistory)
+        {
+            ValidateDuration(nameof(options.FeatureChangeHistory), featureChangeHistory, failures);
+        }
+
         return failures.Count == 0
             ? ValidateOptionsResult.Success
             : ValidateOptionsResult.Fail(failures);

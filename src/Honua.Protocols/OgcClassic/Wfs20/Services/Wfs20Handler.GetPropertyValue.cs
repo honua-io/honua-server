@@ -202,7 +202,7 @@ internal sealed partial class Wfs20Handler
                 ex.Message,
                 ex.Locator);
         }
-        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or Fes20ParseException)
+        catch (Exception ex) when (IsRequestValidationFailure(ex))
         {
             Wfs20Log.ParameterValidationFailed(_logger, ex.Message);
             return Wfs20ErrorResults.CreateBadRequest(
@@ -317,9 +317,9 @@ internal sealed partial class Wfs20Handler
             : ImmutableArray.Create(valueReference.CanonicalName);
 
         var (normalizedFilter, normalizedResourceId) = NormalizeFilterInputs(filter, resourceId);
-        var sqlFilter = TranslateFesFilter(descriptor.Resource, normalizedFilter);
+        var sqlFilter = await TranslateFesFilterAsync(descriptor.Resource, new FesFilterInput(normalizedFilter), cancellationToken).ConfigureAwait(false);
         var orderBy = ParseSortBy(descriptor.Resource, sortBy);
-        var spatialFilter = ParseBboxFilterForResource(bbox, descriptor.Resource);
+        var spatialFilter = await ParseBboxFilterForResourceAsync(new BboxQuery(bbox, descriptor.Resource, WfsVersion: null), cancellationToken).ConfigureAwait(false);
         await EnsureServableBboxCrsAsync(spatialFilter, descriptor.Resource, cancellationToken).ConfigureAwait(false);
         var resourceIds = ParseResourceIds(normalizedResourceId, descriptor.LocalName, enforceResourceIdTypeMatch, requireResourceIdQualifier);
         sqlFilter = resourceIds.MatchesNothing

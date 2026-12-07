@@ -19,11 +19,16 @@ namespace Honua.Db.Postgres.Features.FileImport;
 
 internal sealed partial class StreamingFileImportService
 {
-    public async Task<FilePreview> PreviewFileAsync(
+    public Task<FilePreview> PreviewFileAsync(
         Stream fileStream,
         string fileName,
         CancellationToken cancellationToken = default)
+        => PreviewFileAsync(new FilePreviewRequest(fileStream, fileName), cancellationToken);
+
+    public async Task<FilePreview> PreviewFileAsync(FilePreviewRequest request, CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(request);
+        var (fileStream, fileName) = request;
         var format = DetectFormat(fileName);
 
         if (!format.HasValue)
@@ -40,6 +45,7 @@ internal sealed partial class StreamingFileImportService
         GeoParquetScratch? geoParquetScratch = null;
         long? geoParquetTotalRows = null;
         FileStream? seekablePreviewStream = null;
+        PrefixedReadStream? prefixedPreviewStream = null;
         string[] warnings = [];
         Stream? kmzStream = null;
         try
@@ -63,8 +69,8 @@ internal sealed partial class StreamingFileImportService
                 }
 
                 availableLayers = layers.Select(layer => layer.TableName).ToArray();
-                previewGeoPackageLayer = layers[0];
-                detectedSrid = layers[0].Srid;
+                previewGeoPackageLayer = string.IsNullOrWhiteSpace(request.SourceLayer) ? layers[0] : ResolveGeoPackageImportLayer(layers, request.SourceLayer.Trim());
+                detectedSrid = previewGeoPackageLayer.Srid;
                 coordinateSystem = ImportCoordinateSystem.FromDetection(detectedSrid, ImportCrsProvenance.FileMetadata);
             }
             else if (format.Value == SupportedFileFormat.Shapefile)
@@ -100,8 +106,10 @@ internal sealed partial class StreamingFileImportService
                 fileGdbScratch = await PrepareFileGdbScratchAsync(fileStream, cancellationToken);
                 var layers = FileGdb.FileGdbReader.DiscoverLayers(fileGdbScratch.GdbPath);
                 availableLayers = layers.Select(layer => layer.Name).ToArray();
-                previewFileGdbLayer = layers.Length > 0 ? layers[0] : null;
-                detectedSrid = await ResolveFileGdbSridAsync(layers, cancellationToken);
+                var chooseLayer = layers.Length > 1 && string.IsNullOrWhiteSpace(request.SourceLayer);
+                FileGdb.FileGdbReader.FileGdbLayerInfo? chosenLayer = layers.Length == 0 || chooseLayer ? null : FileGdb.FileGdbReader.ResolveImportLayer(layers, request.SourceLayer);
+                previewFileGdbLayer = chosenLayer ?? (layers.Length > 0 ? layers[0] : null);
+                detectedSrid = await ResolveFileGdbSridAsync(chosenLayer is { } chosen ? [chosen] : layers, cancellationToken);
                 coordinateSystem = ImportCoordinateSystem.FromDetection(
                     detectedSrid,
                     detectedSrid.HasValue || !string.IsNullOrWhiteSpace(previewFileGdbLayer?.SpatialReferenceWkt)
@@ -109,7 +117,7 @@ internal sealed partial class StreamingFileImportService
                         : ImportCrsProvenance.Unknown);
 
                 warnings = FileGdb.FileGdbAdvancedConstructs.DetectWarnings(fileGdbScratch.GdbPath);
-                if (layers.Length > 1)
+                if (chooseLayer)
                 {
                     warnings = warnings
                         .Append(FileGdb.FileGdbReader.BuildMultiLayerImportMessage(layers))
@@ -158,7 +166,8 @@ internal sealed partial class StreamingFileImportService
                         : await DetectCrsFromHeaderAsync(header, format.Value, cancellationToken);
                     if (header != null && header.Length > 0)
                     {
-                        fileStream = new PrefixedReadStream(header, fileStream);
+                        prefixedPreviewStream = PrefixedReadStream.LeavingInnerOpen(header, fileStream);
+                        fileStream = prefixedPreviewStream;
                     }
                 }
                 else
@@ -168,6 +177,8 @@ internal sealed partial class StreamingFileImportService
                     detectedSrid = coordinateSystem.DetectedSrid;
                 }
             }
+
+            (detectedSrid, coordinateSystem) = ReadsOnlyMappedCsvColumns(format.Value, request.CsvOptions) ? (null, null) : (detectedSrid, coordinateSystem);
 
             // FlatGeobuf embeds the total feature count in its binary header.
             // Read it before enumeration so the preview can report the true total
@@ -188,7 +199,7 @@ internal sealed partial class StreamingFileImportService
                 SupportedFileFormat.Kml => KmlFormatReader.ReadStreamingAsync(fileStream, cancellationToken),
                 SupportedFileFormat.Gpx => GpxFormatReader.ReadStreamingAsync(fileStream, cancellationToken),
                 SupportedFileFormat.Gml => GmlFormatReader.ReadStreamingAsync(fileStream, cancellationToken),
-                SupportedFileFormat.Csv => CsvFormatReader.ReadStreamingAsync(fileStream, cancellationToken),
+                SupportedFileFormat.Csv => CsvFormatReader.ReadStreamingAsync(fileStream, delimiterOverride: null, diagnostics: null, request.CsvOptions, cancellationToken),
                 SupportedFileFormat.FlatGeobuf => FlatGeobufFormatReader.ReadStreamingAsync(fileStream, cancellationToken),
                 SupportedFileFormat.Shapefile => ReadShapefileStreamingAsync(shapefileScratch!, cancellationToken),
                 SupportedFileFormat.GeoPackage => ReadGeoPackageLayerAsync(
@@ -255,6 +266,7 @@ internal sealed partial class StreamingFileImportService
                 await kmzStream.DisposeAsync();
             }
 
+            prefixedPreviewStream?.Dispose();
             if (seekablePreviewStream != null)
             {
                 await seekablePreviewStream.DisposeAsync();

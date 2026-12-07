@@ -91,6 +91,15 @@ public sealed class FileGdbReaderFidelityTests
     }
 
     [UnitTest]
+    public void ConvertFileGdbDate_DateOnlyField_KeepsTheCalendarDay()
+    {
+        var days = new DateTime(2026, 1, 15).ToOADate();
+
+        GdbTableReader.ConvertFileGdbDate(days).Should().Be(new DateOnly(2026, 1, 15));
+        GdbTableReader.ConvertFileGdbDate(double.NaN).Should().BeNull();
+    }
+
+    [UnitTest]
     public void ReadGeometry_GeneralPoint_ReadsPoint()
     {
         var reader = new GdbGeometryReader(new GeometryFactory(), UnitScale);
@@ -117,6 +126,29 @@ public sealed class FileGdbReaderFidelityTests
         var actual = first.Geometry!.Coordinates;
         actual.Should().HaveSameCount(expected);
         actual.Zip(expected, (read, reference) => read.Distance(reference)).Should().OnlyContain(gap => gap < 1e-11);
+    }
+
+    [UnitTest]
+    public async Task ReadStreamingAsync_SourceLayerNamed_ReadsOnlyThatFeatureClass()
+    {
+        using var gdb = ExtractedGdb.Open();
+        var features = await FileGdbReader.ReadStreamingAsync(gdb.Path, "POINT", CancellationToken.None).ToListAsync();
+
+        features.Where(feature => feature.Geometry is not null).Should().NotBeEmpty()
+            .And.OnlyContain(feature => feature.Geometry is Point);
+    }
+
+    [UnitTest]
+    public void ResolveImportLayer_SeveralFeatureClassesWithoutOrWithAnUnknownSourceLayer_SaysHowToChoose()
+    {
+        using var gdb = ExtractedGdb.Open();
+        var layers = FileGdbReader.DiscoverLayers(gdb.Path);
+
+        var unchosen = () => FileGdbReader.ResolveImportLayer(layers, sourceLayer: null);
+        var unknown = () => FileGdbReader.ResolveImportLayer(layers, "roads");
+
+        unchosen.Should().Throw<InvalidDataException>().WithMessage("*multiple feature classes (*point*); choose one with sourceLayer.");
+        unknown.Should().Throw<InvalidDataException>().WithMessage("*no feature class named 'roads'*point*Choose one with sourceLayer.");
     }
 
     [UnitTest]
@@ -154,6 +186,32 @@ public sealed class FileGdbReaderFidelityTests
 
         geometryTypes.Should().Contain(type => type.EndsWith(nameof(LineString), StringComparison.Ordinal))
             .And.NotContain(nameof(MultiPoint));
+    }
+
+    [UnitTest]
+    public async Task ReadLayerStreamingAsync_RowDeletedInArcGis_KeepsEachRowsObjectIdAsAnAttribute()
+    {
+        using var gdb = ExtractedGdb.Open();
+        var layer = FileGdbReader.DiscoverLayers(gdb.Path).Single(candidate => candidate.Name == "point");
+        var before = await ReadObjectIdsAsync(gdb, layer);
+        before.Should().HaveCountGreaterThan(2);
+
+        gdb.DeleteRow(layer.FileNumber, objectId: 2);
+        var after = await ReadObjectIdsAsync(gdb, layer);
+
+        after.Should().Equal(before.Where(objectId => objectId != 2));
+    }
+
+    private static async Task<List<int>> ReadObjectIdsAsync(ExtractedGdb gdb, FileGdbReader.FileGdbLayerInfo layer)
+    {
+        var objectIds = new List<int>();
+        await foreach (var feature in FileGdbReader.ReadLayerStreamingAsync(gdb.Path, layer, CancellationToken.None))
+        {
+            var name = feature.Attributes.GetNames().Single(name => name.Equals("OBJECTID", StringComparison.OrdinalIgnoreCase));
+            objectIds.Add((int)feature.Attributes[name]);
+        }
+
+        return objectIds;
     }
 
     private static byte[] Blob(uint typeCode, byte[] body)
@@ -205,6 +263,16 @@ public sealed class FileGdbReaderFidelityTests
             {
                 File.Delete(file);
             }
+        }
+
+        // Models a row deleted in ArcGIS: its index entry is cleared and the row keeps no ObjectID.
+        public void DeleteRow(int fileNumber, int objectId)
+        {
+            var indexPath = System.IO.Path.Join(Path, $"a{fileNumber:x8}.gdbtablx");
+            var index = File.ReadAllBytes(indexPath);
+            var entrySize = BitConverter.ToInt32(index, 12);
+            Array.Clear(index, 16 + ((objectId - 1) * entrySize), entrySize);
+            File.WriteAllBytes(indexPath, index);
         }
 
         public void Dispose() => Directory.Delete(_root, recursive: true);

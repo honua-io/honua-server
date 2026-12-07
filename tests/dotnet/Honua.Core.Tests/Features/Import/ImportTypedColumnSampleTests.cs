@@ -124,6 +124,15 @@ public sealed class ImportTypedColumnSampleTests
         inference.Mismatch("Score", "low").Should().BeNull();
     }
 
+    [UnitTest]
+    [Operation(Operations.Import)]
+    public void SampledPostgresType_MixedNumericAndTextValues_ReturnsTextRegardlessOfRowOrder()
+    {
+        Sampled("key", "1", "A").SampledPostgresType("key").Should().Be("text");
+        Sampled("key", "A", "1").SampledPostgresType("key").Should().Be("text");
+        Sampled("key", "1", "2").SampledPostgresType("key").Should().Be("bigint");
+    }
+
     private static ImportTypedColumnInference Sampled(string column, params string[] values)
     {
         var inference = new ImportTypedColumnInference();

@@ -24,6 +24,15 @@ internal sealed class ReplicaReadService(IChangeTracker tracker)
             return null;
         }
 
+        if (!position.IsSnapshot && position.Cursor > 0)
+        {
+            var compactedThrough = await tracker.GetCompactedThroughGenerationAsync(cancellationToken).ConfigureAwait(false);
+            if (position.Cursor < compactedThrough)
+            {
+                return null;
+            }
+        }
+
         return position.IsSnapshot
             ? await ReadSnapshotPageAsync(page, position, cancellationToken).ConfigureAwait(false)
             : await ReadDeltaPageAsync(page, position, cancellationToken).ConfigureAwait(false);

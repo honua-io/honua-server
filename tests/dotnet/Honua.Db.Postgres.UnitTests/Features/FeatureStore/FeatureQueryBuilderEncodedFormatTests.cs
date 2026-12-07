@@ -87,6 +87,21 @@ public sealed class FeatureQueryBuilderEncodedFormatTests
     }
 
     [Fact]
+    public void BuildGmlQueries_AttributeOnlyProjection_OmitsGeometryEncoding()
+    {
+        var builder = CreateQueryBuilder();
+        var query = new FeatureQuery { ExcludeGeometry = true, OutputSrid = 3857 };
+
+        var regular = builder.BuildSelectGmlQuery(1, query);
+        var paged = builder.BuildOptimizedSelectGmlQuery(1, query);
+        foreach (var sql in new[] { regular.Sql, paged.Sql })
+        {
+            sql.Should().Contain("NULL::text AS geometry");
+            sql.Should().NotContain("ST_AsGML").And.NotContain("ST_Transform");
+        }
+    }
+
+    [Fact]
     public void GetGeometryGmlExpression_NormalizesRingWinding()
     {
         var processor = new GeometryProcessor(geoJsonTextPrecision: 8);

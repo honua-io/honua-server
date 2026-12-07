@@ -215,6 +215,7 @@ internal sealed class UpdateMapServerSettingsRequest
 internal sealed class ServiceSummary
 {
     public IReadOnlyList<string> FolderMutationIssues { get; init; } = [];
+    public string? ConnectionId { get; init; }
     public string? FolderId { get; init; }
     public string? FolderName { get; init; }
     public string? PublicName { get; init; }

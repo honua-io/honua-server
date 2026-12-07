@@ -47,7 +47,11 @@ internal sealed class RasterBlockSql
             """;
 
     public string NativeWindow(string row, string geometry)
-        => Window(row, geometry, "1");
+        => Window(row, geometry, OverviewLevel("1"));
+
+    // A framed, nearest-neighbour native TIFF can discard surplus block pixels before union.
+    public string NativeExportWindow(string row, string geometry)
+        => Window(row, geometry, PreclippedNativeLevel(row));
 
     // Reads the coarsest overview level whose cells are no larger than the cells of the window
     // rendered at outputSize. Geometry needs a known SRID, or SRID 0 for the raster's own.
@@ -65,13 +69,50 @@ internal sealed class RasterBlockSql
                 (SELECT max(levels.overview_factor) FROM {_blocksTable} levels WHERE levels.raster_data_id = {row}.id),
                 power(2, floor(ln(GREATEST({requestCell} / window_request.cell, 1.0)) / ln(2.0) + 1e-9)))::integer
             """;
-        return Window(row, geometry, factor);
+        return Window(row, geometry, OverviewLevel(factor));
     }
 
-    private string Window(string row, string geometry, string factor)
+    // The level CTE, the block pixels it contributes and the extent whose blocks it reads.
+    private sealed record WindowLevel(string Cte, string Pixels, string Halo);
+
+    private static string Margin => WindowMarginCells.ToString(CultureInfo.InvariantCulture);
+
+    private static WindowLevel OverviewLevel(string factor)
+        => new(
+            $"""
+            window_level AS (
+                SELECT {factor} AS factor, window_request.geom, window_request.cell
+                FROM window_request)
+            """,
+            "b.rast",
+            $"ST_Expand(window_level.geom, {Margin} * window_level.cell * window_level.factor)");
+
+    private static WindowLevel PreclippedNativeLevel(string row)
+        => new(
+            $"""
+            window_level AS MATERIALIZED (
+                SELECT 1 AS factor, ST_Expand(window_request.geom, {Margin} * window_request.cell) AS halo,
+                       ST_SRID({row}.raster) = @clipSrid AND
+                       abs((ST_XMax(window_request.geom) - ST_XMin(window_request.geom)) / @outputWidth - ST_ScaleX({row}.raster))
+                           <= 1e-9 * abs(ST_ScaleX({row}.raster)) AND
+                       abs((ST_YMax(window_request.geom) - ST_YMin(window_request.geom)) / @outputHeight + ST_ScaleY({row}.raster))
+                           <= 1e-9 * abs(ST_ScaleY({row}.raster)) AS native_grid
+                FROM window_request)
+            """,
+            """
+            CASE WHEN window_level.native_grid
+                AND ST_ScaleX(b.rast) > 0 AND ST_ScaleY(b.rast) < 0
+                AND ST_SkewX(b.rast) = 0 AND ST_SkewY(b.rast) = 0
+                AND ST_NumBands(b.rast) = 1 AND cardinality(b.band_nodata) = 1
+                AND b.band_nodata[1] IS NOT NULL AND ST_BandNoDataValue(b.rast,1) = b.band_nodata[1]
+                AND ST_BandPixelType(b.rast,1) IN ('8BUI','8BSI','16BUI','16BSI','32BUI','32BSI')
+                THEN ST_Clip(b.rast,window_level.halo,TRUE) ELSE b.rast END
+            """,
+            "window_level.halo");
+
+    private string Window(string row, string geometry, WindowLevel level)
     {
         var rasterSrid = $"ST_SRID({row}.raster)";
-        var margin = WindowMarginCells.ToString(CultureInfo.InvariantCulture);
         var segments = WindowEdgeSegments.ToString(CultureInfo.InvariantCulture);
         return $"""
             (WITH window_envelope AS (
@@ -90,14 +131,11 @@ internal sealed class RasterBlockSql
                                  abs(ST_ScaleY({row}.raster)) + abs(ST_SkewY({row}.raster))) AS cell
                  FROM window_densified d
              ),
-             window_level AS (
-                 SELECT {factor} AS factor, window_request.geom, window_request.cell
-                 FROM window_request
-             )
-             SELECT {_restoreNoDataFunction}(ST_Union(b.rast), max(b.band_nodata))
+             {level.Cte}
+             SELECT {_restoreNoDataFunction}(ST_Union({level.Pixels}), max(b.band_nodata))
              FROM window_level
              JOIN {_blocksTable} b ON b.raster_data_id = {row}.id AND b.overview_factor = window_level.factor
-             WHERE b.extent && ST_SetSRID(ST_Expand(window_level.geom, {margin} * window_level.cell * window_level.factor), 0))
+             WHERE b.extent && ST_SetSRID({level.Halo}, 0))
             """;
     }
 }

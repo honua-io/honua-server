@@ -26,7 +26,7 @@ using System.Text.Json;
 
 namespace Honua.Server.Features.Forms;
 
-internal sealed class FormSubmissionService
+internal sealed partial class FormSubmissionService
 {
     private const string ClientIdHeader = "X-Honua-Client-Id";
     private static readonly TimeSpan _postClaimWorkTimeout = TimeSpan.FromMinutes(2);
@@ -259,6 +259,26 @@ internal sealed class FormSubmissionService
                     statusCode: StatusCodes.Status403Forbidden);
             }
 
+            if (await FormTargetAttributeValidation.FindErrorAsync(
+                    _featureReader,
+                    new FormTargetEdit(targetMetadata.Resource, storageLayerId, editRequest),
+                    postClaimToken).ConfigureAwait(false) is { } targetFieldError)
+            {
+                var rejected = BuildRejectedResponse(
+                    submissionId,
+                    packageVersion,
+                    request,
+                    [new FormValidationIssue
+                    {
+                        Code = "targetFieldRuleViolated",
+                        Severity = "error",
+                        Message = targetFieldError
+                    }],
+                    retryable: false);
+                await CompleteSubmissionAsync(submissionId, rejected, "rejected").ConfigureAwait(false);
+                return Results.Json(rejected, FormPackageJsonContext.Default.FormSubmissionResponse, statusCode: StatusCodes.Status400BadRequest);
+            }
+
             batch = ownerPrepared.Batch;
             // From this point onward the writer may have committed even when it throws (for
             // example, when the commit acknowledgement is lost). Retain the idempotency
@@ -282,33 +302,11 @@ internal sealed class FormSubmissionService
                 ? await UploadAttachmentsAsync(context, packageVersion, request, parseResult.Files, storageLayerId, targetFeatureId, submissionId, postClaimToken)
                     .ConfigureAwait(false)
                 : [];
-            var response = new FormSubmissionResponse
-            {
-                SubmissionId = submissionId,
-                Status = editResult.IsSuccess ? "accepted" : "failed",
-                FormId = packageVersion.FormId,
-                FormVersion = packageVersion.Version,
-                Operation = request.Operation,
-                TargetFeatureId = targetFeatureId,
-                EditOutcome = new FormEditOutcome
-                {
-                    Succeeded = editResult.IsSuccess,
-                    Created = editResult.CreatedCount,
-                    Updated = editResult.UpdatedCount,
-                    Deleted = editResult.DeletedCount,
-                    Error = editResult.HasErrors ? "One or more feature edits failed." : null
-                },
-                AttachmentOutcomes = attachmentOutcomes,
-                Retry = editResult.IsSuccess
-                    ? null
-                    : new FormSubmissionRetryGuidance
-                    {
-                        Retryable = true,
-                        Reason = "Feature edit did not complete successfully; attachments were not uploaded."
-                    }
-            };
-
-            await CompleteSubmissionAsync(submissionId, response, response.Status).ConfigureAwait(false);
+            var response = BuildAppliedResponse(
+                new AppliedSubmission(submissionId, packageVersion, request),
+                editResult,
+                new AppliedAttachments(targetFeatureId, attachmentOutcomes));
+            await CompleteSubmissionAsync(submissionId, response, editResult.IsSuccess ? AcceptedStatus : FailedStatus).ConfigureAwait(false);
             await RecordAuditAsync(context, "forms.submission.create", packageVersion.FormId, editResult.IsSuccess ? AuditOutcome.Success : AuditOutcome.Failure, $"{{\"version\":{packageVersion.Version},\"operation\":\"{request.Operation}\"}}", CancellationToken.None)
                 .ConfigureAwait(false);
             if (editResult.IsSuccess)
@@ -548,7 +546,8 @@ internal sealed class FormSubmissionService
             SubmittedAt = request.SubmittedAt,
             Values = request.Values,
             Geometry = request.Geometry,
-            Attachments = attachments ?? request.Attachments
+            Attachments = attachments ?? request.Attachments,
+            RepeatRowIds = request.RepeatRowIds
         };
 
     private static FormSubmissionRequest NormalizeAttachmentDescriptors(
@@ -577,7 +576,9 @@ internal sealed class FormSubmissionService
                     Filename = string.IsNullOrWhiteSpace(descriptor.Filename) ? file.FileName : descriptor.Filename,
                     ContentType = string.IsNullOrWhiteSpace(descriptor.ContentType) ? file.ContentType : descriptor.ContentType,
                     SizeBytes = file.Length,
-                    Sha256 = descriptor.Sha256
+                    Sha256 = descriptor.Sha256,
+                    RepeatFieldId = descriptor.RepeatFieldId,
+                    RepeatRowId = descriptor.RepeatRowId
                 }
                 : descriptor;
         }
@@ -654,6 +655,12 @@ internal sealed class FormSubmissionService
             if (!validation.IsValid)
             {
                 AddAttachmentIssue(issues, outcomes, descriptor, "attachmentSecurityRejected", validation.ErrorMessage ?? "Attachment failed security validation.");
+                continue;
+            }
+
+            if (!await ChecksumMatchesAsync(descriptor, file, cancellationToken).ConfigureAwait(false))
+            {
+                AddAttachmentIssue(issues, outcomes, descriptor, "attachmentChecksumMismatch", "Attachment SHA-256 checksum does not match uploaded content.");
             }
         }
 
@@ -679,6 +686,9 @@ internal sealed class FormSubmissionService
         {
             ClientAttachmentId = descriptor.ClientAttachmentId,
             FieldId = descriptor.FieldId,
+            RepeatFieldId = descriptor.RepeatFieldId,
+            RepeatRowId = descriptor.RepeatRowId,
+            Sha256 = NormalizeSha256(descriptor.Sha256),
             Status = "rejected",
             Reason = message,
             PrivacyApplied = true
@@ -855,24 +865,31 @@ internal sealed class FormSubmissionService
 
         var outcomes = new List<FormSubmissionAttachmentOutcome>(request.Attachments.Length);
         var (byPartName, duplicatePartNames) = BuildFilePartLookup(files);
-        if (targetFeatureId is null)
+        var existingCount = targetFeatureId is { } featureId
+            ? await TryCountAttachmentsAsync(storageLayerId, featureId, cancellationToken).ConfigureAwait(false)
+            : null;
+        if (existingCount is null)
         {
+            var reason = targetFeatureId is null ? "Target feature id was not available." : "The feature's existing attachments could not be read.";
             foreach (var descriptor in request.Attachments)
             {
-                outcomes.Add(await AddAttachmentOutcomeAsync(context, submissionId, packageVersion, request, descriptor, "failed", null, "Target feature id was not available.", cancellationToken)
-                    .ConfigureAwait(false));
+                outcomes.Add(await RecordOutcomeAsync(
+                    new() { HttpContext = context, SubmissionId = submissionId, PackageVersion = packageVersion, Descriptor = descriptor },
+                    CreateOutcome(descriptor, new() { Status = "failed", Reason = reason }),
+                    cancellationToken).ConfigureAwait(false));
             }
 
             return outcomes.ToArray();
         }
 
-        var existing = await _attachmentStore.ListAsync(storageLayerId, targetFeatureId.Value, cancellationToken).ConfigureAwait(false);
-        if (existing.Length + request.Attachments.Length > _attachmentLimits.MaxAttachmentsPerFeature)
+        if (existingCount + request.Attachments.Length > _attachmentLimits.MaxAttachmentsPerFeature)
         {
             foreach (var descriptor in request.Attachments)
             {
-                outcomes.Add(await AddAttachmentOutcomeAsync(context, submissionId, packageVersion, request, descriptor, "rejected", null, "Feature attachment count limit would be exceeded.", cancellationToken)
-                    .ConfigureAwait(false));
+                outcomes.Add(await RecordOutcomeAsync(
+                    new() { HttpContext = context, SubmissionId = submissionId, PackageVersion = packageVersion, Descriptor = descriptor },
+                    CreateOutcome(descriptor, new() { Status = "rejected", Reason = "Feature attachment count limit would be exceeded." }),
+                    cancellationToken).ConfigureAwait(false));
             }
 
             return outcomes.ToArray();
@@ -885,69 +902,44 @@ internal sealed class FormSubmissionService
                 duplicatePartNames.Contains(partName) ||
                 !byPartName.TryGetValue(partName, out var file))
             {
-                outcomes.Add(await AddAttachmentOutcomeAsync(context, submissionId, packageVersion, request, descriptor, "rejected", null, "Attachment multipart part was not provided.", cancellationToken)
-                    .ConfigureAwait(false));
+                outcomes.Add(await RecordOutcomeAsync(
+                    new() { HttpContext = context, SubmissionId = submissionId, PackageVersion = packageVersion, Descriptor = descriptor },
+                    CreateOutcome(descriptor, new() { Status = "rejected", Reason = "Attachment multipart part was not provided." }),
+                    cancellationToken).ConfigureAwait(false));
                 continue;
             }
 
-            try
-            {
-                await using var stream = file.OpenReadStream();
-                var attachment = await _attachmentStore.UploadAsync(
-                    storageLayerId,
-                    targetFeatureId.Value,
-                    FileUploadSecurity.SanitizeFileName(GetEffectiveFileName(descriptor, file)),
-                    GetEffectiveContentType(descriptor, file),
-                    stream,
-                    descriptor.FieldId,
-                    cancellationToken).ConfigureAwait(false);
-
-                outcomes.Add(await AddAttachmentOutcomeAsync(context, submissionId, packageVersion, request, descriptor, "accepted", attachment.Id, null, cancellationToken)
-                    .ConfigureAwait(false));
-            }
-            catch (OperationCanceledException)
-            {
-                throw;
-            }
-            // Intentional catch-all: this is a per-attachment loop where one
-            // attachment's upload failure must not abort the rest of the batch;
-            // the failure is recorded as a "failed" outcome for this item instead.
-            catch (Exception ex) when (ex is not OutOfMemoryException)
-            {
-                FormSubmissionLog.AttachmentUploadFailed(_logger, ex, packageVersion.FormId, packageVersion.Version, submissionId, descriptor.FieldId ?? string.Empty);
-                outcomes.Add(await AddAttachmentOutcomeAsync(context, submissionId, packageVersion, request, descriptor, "failed", null, "Attachment could not be persisted.", cancellationToken)
-                    .ConfigureAwait(false));
-            }
+            var outcome = await UploadAttachmentPartAsync(
+                new()
+                {
+                    HttpContext = context,
+                    SubmissionId = submissionId,
+                    PackageVersion = packageVersion,
+                    StorageLayerId = storageLayerId,
+                    TargetFeatureId = targetFeatureId!.Value
+                },
+                (descriptor, file),
+                cancellationToken).ConfigureAwait(false);
+            outcomes.Add(outcome);
         }
 
         return outcomes.ToArray();
     }
 
-    private async Task<FormSubmissionAttachmentOutcome> AddAttachmentOutcomeAsync(
-        HttpContext context,
-        Guid submissionId,
-        FormPackageVersion packageVersion,
-        FormSubmissionRequest request,
-        FormSubmissionAttachmentDescriptor descriptor,
-        string status,
-        long? attachmentId,
-        string? reason,
-        CancellationToken cancellationToken)
+    // The feature is already saved, so a failed read reports the photos as not stored rather than failing the submission.
+    private async Task<int?> TryCountAttachmentsAsync(int storageLayerId, long featureId, CancellationToken cancellationToken)
     {
-        _ = request;
-        var outcome = new FormSubmissionAttachmentOutcome
+        try
         {
-            ClientAttachmentId = descriptor.ClientAttachmentId,
-            FieldId = descriptor.FieldId,
-            Status = status,
-            AttachmentId = attachmentId,
-            Reason = reason,
-            PrivacyApplied = true
-        };
-        await RecordAttachmentOutcomeAsync(context, submissionId, packageVersion, descriptor, outcome, cancellationToken).ConfigureAwait(false);
-        return outcome;
+            var existing = await _attachmentStore.ListAsync(storageLayerId, featureId, cancellationToken).ConfigureAwait(false);
+            return existing.Length;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
+        {
+            FormSubmissionLog.ExistingAttachmentsUnreadable(_logger, ex, featureId);
+            return null;
+        }
     }
-
     private async Task RecordAttachmentOutcomeAsync(
         HttpContext context,
         Guid submissionId,
@@ -979,6 +971,7 @@ internal sealed class FormSubmissionService
             Operation = request.Operation,
             TargetFeatureId = request.TargetFeatureId,
             AttachmentOutcomes = attachmentOutcomes ?? [],
+            RepeatRowIds = request.RepeatRowIds,
             ValidationIssues = issues,
             Retry = new FormSubmissionRetryGuidance
             {
@@ -1001,6 +994,7 @@ internal sealed class FormSubmissionService
             FormVersion = packageVersion.Version,
             Operation = request.Operation,
             TargetFeatureId = request.TargetFeatureId,
+            RepeatRowIds = request.RepeatRowIds,
             EditOutcome = new FormEditOutcome { Succeeded = false, Error = "Submission could not be applied." },
             Retry = new FormSubmissionRetryGuidance { Retryable = false, Reason = ReadOnlyTargetReason }
         };
@@ -1021,6 +1015,7 @@ internal sealed class FormSubmissionService
             FormVersion = packageVersion.Version,
             Operation = request.Operation,
             TargetFeatureId = targetFeatureId ?? request.TargetFeatureId,
+            RepeatRowIds = request.RepeatRowIds,
             EditOutcome = new FormEditOutcome
             {
                 Succeeded = editResult?.IsSuccess ?? false,
@@ -1080,6 +1075,9 @@ internal sealed class FormSubmissionService
                 {
                     ClientAttachmentId = descriptor.ClientAttachmentId,
                     FieldId = descriptor.FieldId,
+                    RepeatFieldId = descriptor.RepeatFieldId,
+                    RepeatRowId = descriptor.RepeatRowId,
+                    Sha256 = NormalizeSha256(descriptor.Sha256),
                     Status = "rejected",
                     Reason = issue.Message,
                     PrivacyApplied = true
@@ -1106,6 +1104,7 @@ internal sealed class FormSubmissionService
             AttachmentOutcomes = response.AttachmentOutcomes,
             ValidationIssues = response.ValidationIssues,
             Retry = response.Retry,
+            RepeatRowIds = response.RepeatRowIds,
             IdempotentReplay = true
         };
 
@@ -1230,4 +1229,7 @@ internal static partial class FormSubmissionLog
 
     [LoggerMessage(EventId = 118445, Level = LogLevel.Warning, Message = "Could not delete transient-failure idempotency claim for submission {SubmissionId}; claim may persist until manual cleanup.")]
     public static partial void SubmissionClaimDeleteFailed(ILogger logger, Exception exception, Guid submissionId);
+
+    [LoggerMessage(EventId = 118446, Level = LogLevel.Warning, Message = "Could not read the attachments of feature {FeatureId}; the form submission's photos were not stored.")]
+    public static partial void ExistingAttachmentsUnreadable(ILogger logger, Exception exception, long featureId);
 }

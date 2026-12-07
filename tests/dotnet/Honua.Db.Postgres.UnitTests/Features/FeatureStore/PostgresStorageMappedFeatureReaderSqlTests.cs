@@ -750,6 +750,16 @@ public sealed class PostgresStorageMappedFeatureReaderSqlTests
         };
 
     [UnitTest]
+    public void BuildFeatureSelect_AttributeOnlyPage_OmitsSourceGeometryAndTransformation()
+    {
+        var sql = BuildFeatureSelect(new FeatureQuery { ExcludeGeometry = true, Limit = 10, OutputSrid = 3857 }, storageSrid: 4326);
+
+        sql.Should().Contain("NULL::bytea AS geometry");
+        sql.Should().NotContain("\"geom\"");
+        sql.Should().NotContain("ST_Transform");
+    }
+
+    [UnitTest]
     public void BuildFeatureSelect_GeographicStorageToWebMercator_ClampsBeforeTransform()
     {
         var sql = BuildFeatureSelect(new FeatureQuery { OutputSrid = 102100 }, storageSrid: 4326);

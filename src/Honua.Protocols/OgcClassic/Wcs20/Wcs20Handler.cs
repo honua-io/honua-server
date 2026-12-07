@@ -353,7 +353,7 @@ internal sealed partial class Wcs20Handler
         }
 
         var coverageId = coverageIds[0];
-        var coverage = await ResolveCoverageAsync(context, scope, coverageId, cancellationToken).ConfigureAwait(false);
+        var coverage = await ResolveCoverageAsync(context, scope with { RasterMetadata = WcsRasterMetadata.Grid }, coverageId, cancellationToken).ConfigureAwait(false);
         if (coverage.Error is not null)
         {
             return coverage.Error;
@@ -576,7 +576,7 @@ internal sealed partial class Wcs20Handler
             var coverage = await ResolveLayerScopedCoverageAsync(
                     context,
                     snapshot,
-                    scope.LayerId!.Value,
+                    scope,
                     failOnAccessDenied: true,
                     cancellationToken)
                 .ConfigureAwait(false);
@@ -638,7 +638,7 @@ internal sealed partial class Wcs20Handler
 
         foreach (var entry in byResource.Values.OrderBy(t => t.StorageLayerId))
         {
-            var raster = await GetPrimaryRasterWithExtentAsync(entry.StorageLayerId, cancellationToken).ConfigureAwait(false);
+            var raster = await GetPrimaryRasterWithExtentAsync(entry.StorageLayerId, scope.RasterMetadata, cancellationToken).ConfigureAwait(false);
             if (raster is null)
             {
                 continue;
@@ -677,7 +677,7 @@ internal sealed partial class Wcs20Handler
             var result = await ResolveLayerScopedCoverageAsync(
                     context,
                     snapshot,
-                    layerId,
+                    scope,
                     failOnAccessDenied: false,
                     cancellationToken)
                 .ConfigureAwait(false);
@@ -741,7 +741,7 @@ internal sealed partial class Wcs20Handler
             return new CoverageResolutionResult(null, null);
         }
 
-        var raster = await GetPrimaryRasterWithExtentAsync(storageLayerId.Value, cancellationToken).ConfigureAwait(false);
+        var raster = await GetPrimaryRasterWithExtentAsync(storageLayerId.Value, scope.RasterMetadata, cancellationToken).ConfigureAwait(false);
         return raster is null
             ? new CoverageResolutionResult(null, null)
             : new CoverageResolutionResult(new WcsCoverage(resource!, storageLayerId.Value, raster.Value,
@@ -754,7 +754,7 @@ internal sealed partial class Wcs20Handler
     private async Task<LayerCoverageResult> ResolveLayerScopedCoverageAsync(
         HttpContext context,
         MetadataV2GraphSnapshot snapshot,
-        int layerId,
+        Wcs20RouteScope scope,
         bool failOnAccessDenied,
         CancellationToken cancellationToken)
     {
@@ -763,6 +763,7 @@ internal sealed partial class Wcs20Handler
         // the resource directly from the storage-layer index, with a fallback to
         // publication.LayerIndex for fixtures/graphs that haven't migrated their
         // storage bindings (matches the resolution order used elsewhere in the V2 ports).
+        var layerId = scope.LayerId!.Value;
         var (resolved, resource, owningService) = await ResolveResourceForLayerAsync(
             context, snapshot, layerId, cancellationToken).ConfigureAwait(false);
         if (!resolved || resource is null)
@@ -779,7 +780,7 @@ internal sealed partial class Wcs20Handler
                 : new LayerCoverageResult(null, null);
         }
 
-        var raster = await GetPrimaryRasterWithExtentAsync(layerId, cancellationToken).ConfigureAwait(false);
+        var raster = await GetPrimaryRasterWithExtentAsync(layerId, scope.RasterMetadata, cancellationToken).ConfigureAwait(false);
         return raster is null
             ? new LayerCoverageResult(null, null)
             : new LayerCoverageResult(new WcsCoverage(resource, layerId, raster.Value, owningService)
@@ -942,9 +943,9 @@ internal sealed partial class Wcs20Handler
     private static bool IsProtocolEnabled(MetadataV2Service service, string protocol)
         => service.Protocols.Any(enabled => string.Equals(enabled, protocol, StringComparison.OrdinalIgnoreCase));
 
-    private async Task<RasterInfo?> GetPrimaryRasterWithExtentAsync(int layerId, CancellationToken cancellationToken)
+    private async Task<RasterInfo?> GetPrimaryRasterWithExtentAsync(int layerId, WcsRasterMetadata metadata, CancellationToken cancellationToken)
     {
-        var raster = await _coverageBackend.GetPrimaryRasterInfoAsync(layerId, cancellationToken).ConfigureAwait(false);
+        var raster = await _coverageBackend.GetPrimaryRasterInfoAsync(layerId, metadata, cancellationToken).ConfigureAwait(false);
         if (raster is null)
         {
             return null;

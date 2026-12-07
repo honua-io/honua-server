@@ -18,6 +18,9 @@ namespace Honua.Core.Features.FileImport.Services.FileGdb;
 
 internal static class FileGdbReader
 {
+    private const int MaxListedLayers = 20;
+    private const int MaxQuotedLayerNameLength = 80;
+
     internal static int? DetectSrid(string gdbPath)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(gdbPath);
@@ -41,6 +44,7 @@ internal static class FileGdbReader
 
     internal static async IAsyncEnumerable<IFeature> ReadStreamingAsync(
         string gdbPath,
+        string? sourceLayer,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(gdbPath);
@@ -56,12 +60,7 @@ internal static class FileGdbReader
             yield break;
         }
 
-        if (layers.Length > 1)
-        {
-            throw new InvalidDataException(BuildMultiLayerImportMessage(layers));
-        }
-
-        await foreach (var feature in ReadLayerStreamingAsync(gdbPath, layers[0], cancellationToken))
+        await foreach (var feature in ReadLayerStreamingAsync(gdbPath, ResolveImportLayer(layers, sourceLayer), cancellationToken))
         {
             yield return feature;
         }
@@ -166,11 +165,33 @@ internal static class FileGdbReader
         }
     }
 
-    internal static string BuildMultiLayerImportMessage(IReadOnlyList<FileGdbLayerInfo> layers)
+    // The named feature class when sourceLayer is given; otherwise the only one. The messages are returned to the
+    // caller as the import error, so they list the feature classes and say how to choose one.
+    internal static FileGdbLayerInfo ResolveImportLayer(IReadOnlyList<FileGdbLayerInfo> layers, string? sourceLayer)
     {
-        var layerNames = string.Join(", ", layers.Select(layer => layer.Name));
-        return $"File Geodatabase contains multiple feature classes ({layerNames}). Import requires a single feature class; preview AvailableLayers lists the source layers to export or split before import.";
+        if (layers.Count == 0)
+        {
+            throw new InvalidDataException("File Geodatabase does not contain any feature classes.");
+        }
+
+        if (!string.IsNullOrWhiteSpace(sourceLayer))
+        {
+            return layers.FirstOrDefault(layer => string.Equals(layer.Name, sourceLayer.Trim(), StringComparison.OrdinalIgnoreCase)) is { Name: not null } named
+                ? named
+                : throw new InvalidDataException(
+                    $"File Geodatabase has no feature class named '{ImportMessageText.Excerpt(sourceLayer, MaxQuotedLayerNameLength)}'. "
+                    + $"Its feature classes are: {ListLayerNames(layers)}. Choose one with sourceLayer.");
+        }
+
+        return layers.Count == 1 ? layers[0] : throw new InvalidDataException(BuildMultiLayerImportMessage(layers));
     }
+
+    internal static string BuildMultiLayerImportMessage(IReadOnlyList<FileGdbLayerInfo> layers)
+        => $"File Geodatabase contains multiple feature classes ({ListLayerNames(layers)}); choose one with sourceLayer.";
+
+    private static string ListLayerNames(IReadOnlyList<FileGdbLayerInfo> layers)
+        => string.Join(", ", layers.Take(MaxListedLayers).Select(layer => ImportMessageText.Excerpt(layer.Name, MaxQuotedLayerNameLength)))
+            + (layers.Count > MaxListedLayers ? $" and {layers.Count - MaxListedLayers} more" : string.Empty);
 
     internal static string BuildUnsupportedGeometryMessage(string layerName, string geometryDescription)
         => $"File Geodatabase feature class '{layerName}' contains {geometryDescription}, which cannot be imported without altering it. Densify curves or convert multipatches to simple features before import.";
@@ -327,7 +348,7 @@ internal static class FileGdbReader
         var attributes = new AttributesTable();
         foreach (var field in fields)
         {
-            if (field.FieldType is GdbFieldType.ObjectId or GdbFieldType.Geometry)
+            if (field.FieldType == GdbFieldType.Geometry)
             {
                 continue;
             }

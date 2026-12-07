@@ -211,6 +211,13 @@ internal static class ObservabilityAuditEndpoints
             return false;
         }
 
+        var (hasAgent, hasAgentError) = QueryFilterParsers.ParseBool(query, "hasAgent");
+        if (hasAgentError is not null)
+        {
+            error = hasAgentError;
+            return false;
+        }
+
         var requestedFormat = QueryFilterParsers.GetString(query, "format");
         if (!string.IsNullOrWhiteSpace(requestedFormat))
         {
@@ -230,6 +237,7 @@ internal static class ObservabilityAuditEndpoints
             To = to,
             Actor = QueryFilterParsers.GetString(query, "actor"),
             ActorAgent = QueryFilterParsers.GetString(query, "actorAgent"),
+            HasAgent = hasAgent,
             ResourceType = QueryFilterParsers.GetString(query, "resourceType"),
             Action = QueryFilterParsers.GetString(query, "action"),
             Limit = limit,
@@ -243,40 +251,95 @@ internal static class ObservabilityAuditEndpoints
         filter = new AuditLogFilter();
         error = string.Empty;
 
-        if (!QueryFilterParsers.TryParseDateTimeOffset(query, "from", out var from, out var parseError) ||
-            !QueryFilterParsers.TryParseDateTimeOffset(query, "to", out var to, out parseError) ||
-            !QueryFilterParsers.TryParseInt(query, "pageSize", out var pageSize, out parseError))
+        var (scalars, scalarError) = ParseAuditScalars(query);
+        if (scalarError is not null)
         {
-            error = parseError;
+            error = scalarError;
             return false;
         }
 
-        if (!QueryFilterParsers.TryParseEnumList<AuditActorType>(query, "actorType", out var actorTypes, out parseError) ||
-            !QueryFilterParsers.TryParseEnumList<AuditEventType>(query, "eventType", out var eventTypes, out parseError) ||
-            !QueryFilterParsers.TryParseEnumList<AuditOutcome>(query, "outcome", out var outcomes, out parseError))
+        var (enums, enumError) = ParseAuditEnums(query);
+        if (enumError is not null)
         {
-            error = parseError;
+            error = enumError;
             return false;
         }
 
         filter = filter with
         {
-            From = from,
-            To = to,
+            From = scalars!.From,
+            To = scalars.To,
             Actor = QueryFilterParsers.GetString(query, "actor"),
             ActorAgent = QueryFilterParsers.GetString(query, "actorAgent"),
-            ActorTypes = actorTypes,
+            HasAgent = scalars.HasAgent,
+            ActorTypes = enums!.ActorTypes,
             ResourceType = QueryFilterParsers.GetString(query, "resourceType"),
             ResourceId = QueryFilterParsers.GetString(query, "resourceId"),
             Action = QueryFilterParsers.GetString(query, "action"),
-            EventTypes = eventTypes,
-            Outcomes = outcomes,
+            EventTypes = enums.EventTypes,
+            Outcomes = enums.Outcomes,
             CorrelationId = QueryFilterParsers.GetString(query, "correlationId"),
-            PageSize = pageSize ?? 50,
+            PageSize = scalars.PageSize ?? 50,
             Cursor = QueryFilterParsers.GetString(query, "cursor")
         };
 
         return true;
+    }
+
+    private static (AuditScalarQuery? Value, string? Error) ParseAuditScalars(IQueryCollection query)
+    {
+        if (!QueryFilterParsers.TryParseDateTimeOffset(query, "from", out var from, out var error) ||
+            !QueryFilterParsers.TryParseDateTimeOffset(query, "to", out var to, out error) ||
+            !QueryFilterParsers.TryParseInt(query, "pageSize", out var pageSize, out error))
+        {
+            return (null, error);
+        }
+
+        var (hasAgent, hasAgentError) = QueryFilterParsers.ParseBool(query, "hasAgent");
+        if (hasAgentError is not null)
+        {
+            return (null, hasAgentError);
+        }
+
+        return (new AuditScalarQuery
+        {
+            From = from,
+            To = to,
+            PageSize = pageSize,
+            HasAgent = hasAgent,
+        }, null);
+    }
+
+    private static (AuditEnumQuery? Value, string? Error) ParseAuditEnums(IQueryCollection query)
+    {
+        if (!QueryFilterParsers.TryParseEnumList<AuditActorType>(query, "actorType", out var actorTypes, out var error) ||
+            !QueryFilterParsers.TryParseEnumList<AuditEventType>(query, "eventType", out var eventTypes, out error) ||
+            !QueryFilterParsers.TryParseEnumList<AuditOutcome>(query, "outcome", out var outcomes, out error))
+        {
+            return (null, error);
+        }
+
+        return (new AuditEnumQuery
+        {
+            ActorTypes = actorTypes,
+            EventTypes = eventTypes,
+            Outcomes = outcomes,
+        }, null);
+    }
+
+    private sealed record AuditScalarQuery
+    {
+        public DateTimeOffset? From { get; init; }
+        public DateTimeOffset? To { get; init; }
+        public int? PageSize { get; init; }
+        public bool? HasAgent { get; init; }
+    }
+
+    private sealed record AuditEnumQuery
+    {
+        public IReadOnlyList<AuditActorType>? ActorTypes { get; init; }
+        public IReadOnlyList<AuditEventType>? EventTypes { get; init; }
+        public IReadOnlyList<AuditOutcome>? Outcomes { get; init; }
     }
 
     private static ObservabilityAuditRecordResponse MapRecord(AuditEventRecord record)
