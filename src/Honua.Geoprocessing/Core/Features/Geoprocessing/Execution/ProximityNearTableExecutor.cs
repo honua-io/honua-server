@@ -8,10 +8,13 @@ using NetTopologySuite.Features;
 namespace Honua.Geoprocessing.Execution;
 
 internal sealed class ProximityNearTableExecutor(
-    IOptionsMonitor<GeoprocessingExecutorOptions> options)
+    IOptionsMonitor<GeoprocessingExecutorOptions> options,
+    CrsMeasurementFrame? measurementFrame = null)
     : FeatureCollectionTransformExecutor(options)
 {
     internal const string HandledProcessId = "proximity.near-table";
+
+    private readonly CrsMeasurementFrame _measurementFrame = measurementFrame ?? new CrsMeasurementFrame();
 
     protected override string ProcessId => HandledProcessId;
 
@@ -26,7 +29,14 @@ internal sealed class ProximityNearTableExecutor(
             inputs, "near", opts.MaxArtifactBytes, opts.OutputRootDirectory, context, cancellationToken).ConfigureAwait(false);
         OverlayExecutorSupport.AlignToInputSrid(nearLayer, source);
         var inputIdField = inputs.GetOrDefault("inputIdField", string.Empty);
-        var nearSearch = ProximityNearSupport.NearSearch.Create(nearLayer, inputs, cancellationToken);
+        var nearSearch = await ProximityNearSupport.NearSearch.CreateAsync(
+            new ProximityNearSupport.NearSearchRequest
+            {
+                NearLayer = nearLayer,
+                Inputs = inputs,
+                MeasurementFrame = _measurementFrame,
+            },
+            cancellationToken).ConfigureAwait(false);
 
         var output = new List<IFeature>();
         for (var i = 0; i < source.Count; i++)

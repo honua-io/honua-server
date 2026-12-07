@@ -789,7 +789,9 @@ internal static partial class GPServerEndpoints
 
                 if (envControls.OutSr is { } outSr && artifact.Kind == ArtifactKind.FeatureLayer)
                 {
-                    var outcome = GPServerOutputReprojection.TryReprojectGeoJsonValue(value, workingSrid, outSr);
+                    var outcome = TryResolveFeatureStreamOutSr(new FeatureStreamOutSrRequest
+                        { Job = job, Value = value, WorkingSrid = workingSrid, OutSrid = outSr })
+                        ?? GPServerOutputReprojection.TryReprojectGeoJsonValue(value, workingSrid, outSr);
                     if (outcome.Reprojected && outcome.Value is { } reprojectedValue)
                     {
                         value = reprojectedValue;
@@ -2120,8 +2122,9 @@ internal static partial class GPServerEndpoints
         }
 
         var logger = context.RequestServices.GetService<ILoggerFactory>()?.CreateLogger(typeof(GPServerEndpoints));
-        var outcome = GPServerOutputReprojection.TryReprojectGeoJsonValue(
-            new() { Value = value, FromSrid = workingSrid, OutSrid = outSr, Logger = logger });
+        var outcome = TryResolveAsyncFeatureStreamOutSr(context, job, (value, workingSrid, outSr))
+            ?? GPServerOutputReprojection.TryReprojectGeoJsonValue(
+                new() { Value = value, FromSrid = workingSrid, OutSrid = outSr, Logger = logger });
         if (outcome.Reprojected)
         {
             value = outcome.Value ?? value;
