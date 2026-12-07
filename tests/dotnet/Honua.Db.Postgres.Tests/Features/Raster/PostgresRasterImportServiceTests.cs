@@ -382,8 +382,7 @@ public sealed class PostgresRasterImportServiceTests(PostgresFixture fixture)
             await CreateRasterImportSchemaAsync(schemaName);
             await InsertLayerAsync(schemaName);
 
-            var service = CreateService(schemaName);
-            var importResult = await service.ImportAsync(new RasterImportRequest
+            var importResult = await CreateService(schemaName).ImportAsync(new RasterImportRequest
             {
                 LayerId = LayerId,
                 Name = "five-band-multispectral",
@@ -397,50 +396,45 @@ public sealed class PostgresRasterImportServiceTests(PostgresFixture fixture)
             importResult.BandCount.Should().Be(5);
             importResult.RasterId.Should().BeGreaterThan(0);
             importResult.TilesGenerated.Should().BeGreaterThan(0);
-
-            var store = new PostgresRasterStore(
-                new FixtureConnectionProvider(fixture.DataSource),
-                NullLogger<PostgresRasterStore>.Instance,
-                FixtureBypassDatabaseSchemaGuard.Instance,
-                schemaName);
-
-            var pngTile = await store.GetImageTileAsync(LayerId, importResult.RasterId, 0, 0, 0, RasterFormat.PNG);
-            pngTile.Should().NotBeNull();
-            pngTile!.Data.Should().NotBeEmpty();
-            pngTile.Data.Take(8).Should().Equal([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
-            pngTile.Data[25].Should().Be(2, "PNG IHDR color type 2 is 3-channel RGB");
-
-            // Zoom 9 is outside the default pre-generated [0..8] levels, exercising dynamic tile generation.
-            var dynamicPngTile = await store.GetImageTileAsync(LayerId, importResult.RasterId, 9, 197, 81, RasterFormat.PNG);
-            dynamicPngTile.Should().NotBeNull();
-            dynamicPngTile!.Data.Should().NotBeEmpty();
-            dynamicPngTile.Data.Take(8).Should().Equal([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
-            dynamicPngTile.Data[25].Should().Be(2);
-
-            var pngExport = await store.ExportImageAsync(LayerId, importResult.RasterId, new RasterQuery
-            {
-                OutputFormat = RasterFormat.PNG
-            });
-            pngExport.Data.Should().NotBeEmpty();
-            pngExport.BandCount.Should().Be(3);
-            pngExport.Data[25].Should().Be(2);
-
-            var tiffExport = await store.ExportImageAsync(LayerId, importResult.RasterId, new RasterQuery
-            {
-                OutputFormat = RasterFormat.GeoTIFF
-            });
-            tiffExport.Data.Should().NotBeEmpty();
-            tiffExport.BandCount.Should().Be(5);
-
-            var identify = await store.IdentifyPixelAsync(LayerId, importResult.RasterId, -122.4, 37.8, 4326);
-            identify.HasData.Should().BeTrue();
-            identify.Values.Should().Equal([200d, 100d, 50d, 150d, 220d]);
+            await AssertFiveBandTileExportAndIdentifyAsync(schemaName, importResult.RasterId!.Value);
         }
         finally
         {
             TryDeleteFile(filePath);
             await fixture.DropSchemaAsync(schemaName);
         }
+    }
+
+    private async Task AssertFiveBandTileExportAndIdentifyAsync(string schemaName, long rasterId)
+    {
+        var store = new PostgresRasterStore(
+            new FixtureConnectionProvider(fixture.DataSource),
+            NullLogger<PostgresRasterStore>.Instance,
+            FixtureBypassDatabaseSchemaGuard.Instance,
+            schemaName);
+
+        AssertThreeChannelPng((await store.GetImageTileAsync(LayerId, rasterId, 0, 0, 0, RasterFormat.PNG))!.Value.Data);
+        AssertThreeChannelPng((await store.GetImageTileAsync(LayerId, rasterId, 9, 197, 81, RasterFormat.PNG))!.Value.Data);
+
+        var pngExport = await store.ExportImageAsync(LayerId, rasterId, new RasterQuery { OutputFormat = RasterFormat.PNG });
+        pngExport.BandCount.Should().Be(3);
+        AssertThreeChannelPng(pngExport.Data);
+
+        var tiffExport = await store.ExportImageAsync(LayerId, rasterId, new RasterQuery { OutputFormat = RasterFormat.TIFF });
+        tiffExport.Data.Should().NotBeEmpty();
+        tiffExport.BandCount.Should().Be(5);
+
+        var identify = await store.IdentifyAsync(LayerId, rasterId, -122.4, 37.8, 4326);
+        identify.HasData.Should().BeTrue();
+        identify.BandValues.OrderBy(kv => kv.Key).Select(kv => Convert.ToDouble(kv.Value, System.Globalization.CultureInfo.InvariantCulture))
+            .Should().Equal([200d, 100d, 50d, 150d, 220d]);
+    }
+
+    private static void AssertThreeChannelPng(byte[] data)
+    {
+        data.Should().NotBeEmpty();
+        data.Take(8).Should().Equal([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
+        data[25].Should().Be(2, "PNG IHDR color type 2 is 3-channel RGB");
     }
 
     private NpgsqlDataSource CreateDataSourceWithGdalDrivers(string enabledDrivers)

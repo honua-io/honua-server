@@ -3,14 +3,9 @@
 
 namespace Honua.Core.Features.FeatureStore.Abstractions;
 
-/// <summary>
-/// Computes a lightweight snapshot token for a source-backed feature relation so multi-artifact
-/// exports can verify that the source did not change between capture and tile generation.
-/// </summary>
+// Computes a lightweight snapshot token for a source-backed feature relation so multi-artifact
+// exports can verify that the source did not change between capture and tile generation.
 public interface IFeatureSourceSnapshotFence
 {
-    /// <summary>
-    /// Captures a deterministic snapshot token representing the current rows of the source relation.
-    /// </summary>
     Task<string> CaptureSnapshotTokenAsync(CancellationToken cancellationToken = default);
 }

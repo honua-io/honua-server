@@ -265,19 +265,10 @@ internal static partial class WmsRequestHandlers
 
             if (OgcClassicRasterSupport.IsRasterResource(layer.Resource))
             {
-                var rasterInput = new OgcClassicRasterSupport.RasterMapRenderInput
-                {
-                    StorageLayerId = layer.StorageLayerId,
-                    PublicationId = layer.Publication.Metadata.Id,
-                    Snapshot = layer.Snapshot,
-                    Extent = requestedExtent,
-                    RequestSrid = requestSrid,
-                    Width = imageWidth,
-                    Height = imageHeight
-                };
-                var (drawn, rasterError) = requestedDpi.HasValue
-                    ? await DrawWmsRasterLayerUnscaledAsync(context, (canvas, rasterInput), cancellationToken).ConfigureAwait(false)
-                    : await TryDrawWmsRasterLayerAsync(context, (canvas, rasterInput), cancellationToken).ConfigureAwait(false);
+                var (drawn, rasterError) = await DrawWmsRasterLayerAsync(
+                    context,
+                    (canvas, BuildRasterMapRenderInput(layer, requestedExtent, (requestSrid, imageWidth, imageHeight)), requestedDpi.HasValue),
+                    cancellationToken).ConfigureAwait(false);
                 if (rasterError is not null)
                 {
                     return rasterError;
@@ -370,6 +361,29 @@ internal static partial class WmsRequestHandlers
 
         return Results.Bytes(imageBytes, contentType);
     }
+
+    private static OgcClassicRasterSupport.RasterMapRenderInput BuildRasterMapRenderInput(
+        WmsLayer layer,
+        SkiaMapRenderer.RenderExtent extent,
+        (int RequestSrid, int Width, int Height) viewport)
+        => new()
+        {
+            StorageLayerId = layer.StorageLayerId,
+            PublicationId = layer.Publication.Metadata.Id,
+            Snapshot = layer.Snapshot,
+            Extent = extent,
+            RequestSrid = viewport.RequestSrid,
+            Width = viewport.Width,
+            Height = viewport.Height
+        };
+
+    private static Task<(int Drawn, IResult? Error)> DrawWmsRasterLayerAsync(
+        HttpContext context,
+        (SKCanvas Canvas, OgcClassicRasterSupport.RasterMapRenderInput Input, bool Unscaled) target,
+        CancellationToken cancellationToken)
+        => target.Unscaled
+            ? DrawWmsRasterLayerUnscaledAsync(context, (target.Canvas, target.Input), cancellationToken)
+            : TryDrawWmsRasterLayerAsync(context, (target.Canvas, target.Input), cancellationToken);
 
     private static async Task<(int Drawn, IResult? Error)> TryDrawWmsRasterLayerAsync(
         HttpContext context,

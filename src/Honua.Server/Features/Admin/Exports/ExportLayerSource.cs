@@ -61,29 +61,32 @@ internal sealed class ExportLayerSource
         ? string.Create(CultureInfo.InvariantCulture, $"metadata-{MetadataRevision}:snapshot-{ShortDigest(_initialSnapshotToken!)}")
         : string.Create(CultureInfo.InvariantCulture, $"metadata-{MetadataRevision}:changes-{Generation}");
 
-    public static bool IsSupportedBinding(MetadataV2Object resource, MetadataV2StorageBinding binding)
-        => TryResolveBindingMode(resource, binding, out _);
+    internal enum ExportBindingMode
+    {
+        Unsupported,
+        ManagedTable,
+        SourceBacked
+    }
 
-    internal static bool TryResolveBindingMode(
+    public static bool IsSupportedBinding(MetadataV2Object resource, MetadataV2StorageBinding binding)
+        => ResolveBindingMode(resource, binding) != ExportBindingMode.Unsupported;
+
+    internal static ExportBindingMode ResolveBindingMode(
         MetadataV2Object resource,
-        MetadataV2StorageBinding binding,
-        out bool isSourceBacked)
+        MetadataV2StorageBinding binding)
     {
         if (FeatureStorageMapping.IsServerManagedTable(resource, binding))
         {
-            isSourceBacked = false;
-            return true;
+            return ExportBindingMode.ManagedTable;
         }
 
         if (binding.StorageType is MetadataV2StorageType.RelationalTable or MetadataV2StorageType.SqlView)
         {
             try
             {
-                var mapping = FeatureStorageMapping.FromMetadata(resource, binding);
-                if (mapping.IsSourceBacked)
+                if (FeatureStorageMapping.FromMetadata(resource, binding).IsSourceBacked)
                 {
-                    isSourceBacked = true;
-                    return true;
+                    return ExportBindingMode.SourceBacked;
                 }
             }
             catch (InvalidOperationException)
@@ -92,8 +95,7 @@ internal sealed class ExportLayerSource
             }
         }
 
-        isSourceBacked = false;
-        return false;
+        return ExportBindingMode.Unsupported;
     }
 
     public static async Task<ExportLayerSource> OpenAsync(
@@ -106,9 +108,10 @@ internal sealed class ExportLayerSource
         var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
         var published = PMTilesProxySourceResolver.ResolveForPublish(snapshot, serviceId, layerId)
             ?? throw new ExportException("The export target is not a routable layer of the service.");
-
-        if (snapshot.ResolveStorageBinding(published.Publication) is not { } binding
-            || !TryResolveBindingMode(published.Resource, binding, out var isSourceBacked))
+        var mode = snapshot.ResolveStorageBinding(published.Publication) is { } binding
+            ? ResolveBindingMode(published.Resource, binding)
+            : ExportBindingMode.Unsupported;
+        if (mode == ExportBindingMode.Unsupported)
         {
             throw new ExportException(
                 "Export needs a layer backed by Honua's managed feature table or a supported PostgreSQL/PostGIS source table.");
@@ -117,13 +120,17 @@ internal sealed class ExportLayerSource
         var storageLayerId = snapshot.ResolveStorageLayerId(published.Publication)
             ?? snapshot.ResolveStorageLayerId(published.Resource)
             ?? layerId;
+        var target = (snapshot, published, storageLayerId);
+        return mode == ExportBindingMode.SourceBacked
+            ? await OpenSourceBackedAsync(target, services, cancellationToken).ConfigureAwait(false)
+            : await OpenManagedAsync(target, services, cancellationToken).ConfigureAwait(false);
+    }
 
-        if (isSourceBacked)
-        {
-            return await OpenSourceBackedAsync(
-                (snapshot, published, storageLayerId), services, cancellationToken).ConfigureAwait(false);
-        }
-
+    private static async Task<ExportLayerSource> OpenManagedAsync(
+        (MetadataV2GraphSnapshot Snapshot, PMTilesPublishedSource Published, int StorageLayerId) target,
+        IServiceProvider services,
+        CancellationToken cancellationToken)
+    {
         var changeTracker = services.GetService<IChangeTracker>();
         if (changeTracker is null or NoOpChangeTracker)
         {
@@ -133,9 +140,9 @@ internal sealed class ExportLayerSource
         var generation = await changeTracker.GetCurrentGenerationAsync(cancellationToken).ConfigureAwait(false);
         return new ExportLayerSource(new OpenState
         {
-            Published = published,
-            StorageLayerId = storageLayerId,
-            MetadataRevision = snapshot.Revision,
+            Published = target.Published,
+            StorageLayerId = target.StorageLayerId,
+            MetadataRevision = target.Snapshot.Revision,
             Generation = generation,
             ChangeTracker = changeTracker,
             IsSourceBacked = false
@@ -240,11 +247,11 @@ internal sealed class ExportLayerSource
 
         var count = await reader.CountAsync(storageLayerId, new FeatureQuery(), cancellationToken).ConfigureAwait(false);
         var extent = await reader.GetExtentAsync(storageLayerId, new FeatureQuery(), cancellationToken).ConfigureAwait(false);
-        return extent is null
+        return extent is not { } box
             ? string.Create(CultureInfo.InvariantCulture, $"count:{count}:extent:none")
             : string.Create(
                 CultureInfo.InvariantCulture,
-                $"count:{count}:extent:{extent.XMin:R},{extent.YMin:R},{extent.XMax:R},{extent.YMax:R}");
+                $"count:{count}:extent:{box.MinX:R},{box.MinY:R},{box.MaxX:R},{box.MaxY:R}");
     }
 
     private static string ShortDigest(string token)
@@ -253,3 +260,8 @@ internal sealed class ExportLayerSource
         return Convert.ToHexStringLower(hash.AsSpan(0, 8));
     }
 }
+
+internal class ExportException(string message) : Exception(message);
+
+// The pointer may name the version, so the version must be kept.
+internal sealed class ExportActivationUnknownException(string message) : ExportException(message);

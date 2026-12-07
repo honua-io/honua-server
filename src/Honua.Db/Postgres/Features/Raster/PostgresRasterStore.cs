@@ -1078,26 +1078,6 @@ internal sealed partial class PostgresRasterStore : IRasterStore
             ? $"SELECT COALESCE(bool_and(second_band_is_alpha), FALSE) FROM {_rasterDataTable} WHERE id = ANY(@rasterIds)"
             : $"SELECT second_band_is_alpha FROM {_rasterDataTable} WHERE id = @rasterId";
 
-    private static bool RequiresDisplayBandCap(RasterFormat format)
-        => format is RasterFormat.PNG or RasterFormat.JPEG;
-
-    private static bool ShouldCapDisplayBands(RasterQuery query)
-        => query.Bands is not { Length: > 0 }
-            && RequiresDisplayBandCap(query.OutputFormat)
-            && query.BandArithmetic is null
-            && query.Terrain is null
-            && query.Colormap is null;
-
-    internal static string BuildDisplayBandCapExpression(string rasterExpression)
-        => $"(WITH band_cap_input AS MATERIALIZED (SELECT {rasterExpression} AS rast) "
-            + "SELECT CASE WHEN ST_NumBands(rast) > 4 THEN ST_Band(rast, ARRAY[1,2,3]) ELSE rast END FROM band_cap_input)";
-
-    private static IReadOnlyList<StretchBounds>? CapDisplayStretchBounds(
-        IReadOnlyList<StretchBounds>? stretchBounds, RasterFormat format)
-        => RequiresDisplayBandCap(format) && stretchBounds is { Count: > 4 }
-            ? [stretchBounds[0], stretchBounds[1], stretchBounds[2]]
-            : stretchBounds;
-
     internal static string BuildTileDisplayRasterExpression(
         string sourceExpression, string gridExpression, RasterFormat format,
         IReadOnlyList<StretchBounds>? stretchBounds,

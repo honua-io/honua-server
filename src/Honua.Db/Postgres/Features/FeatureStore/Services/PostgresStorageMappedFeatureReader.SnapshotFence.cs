@@ -18,7 +18,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureSourc
             : await CaptureViewSnapshotTokenAsync(lease, cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task<string?> ReadRelationKindAsync(ConnectionLease lease, CancellationToken cancellationToken)
+    private async Task<string?> ReadRelationKindAsync(NpgsqlConnectionLease lease, CancellationToken cancellationToken)
     {
         await using var command = new NpgsqlCommand(
             "SELECT c.relkind::text FROM pg_catalog.pg_class c WHERE c.oid = pg_catalog.to_regclass($1)",
@@ -30,7 +30,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureSourc
 
     // Heap tables expose system columns (tableoid, ctid, xmin) so every insert, update or delete
     // alters the digest without detoasting geometries or wide JSONB attributes.
-    private async Task<string> CaptureHeapSnapshotTokenAsync(ConnectionLease lease, CancellationToken cancellationToken)
+    private async Task<string> CaptureHeapSnapshotTokenAsync(NpgsqlConnectionLease lease, CancellationToken cancellationToken)
     {
         var whereClause = BuildSnapshotDiscriminatorClause();
         var sql = $"""
@@ -50,7 +50,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureSourc
             $"pg-heap:{reader.GetInt64(0)}:{reader.GetInt64(1)}:{reader.GetString(2)}:{reader.GetInt64(3)}");
     }
 
-    private async Task<string> CaptureViewSnapshotTokenAsync(ConnectionLease lease, CancellationToken cancellationToken)
+    private async Task<string> CaptureViewSnapshotTokenAsync(NpgsqlConnectionLease lease, CancellationToken cancellationToken)
     {
         var whereClause = BuildSnapshotDiscriminatorClause();
         var extentExpr = _geometryColumn is null
@@ -79,7 +79,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureSourc
             ? $"WHERE {_layerDiscriminatorColumn} = $1"
             : string.Empty;
 
-    private NpgsqlCommand CreateSnapshotCommand(ConnectionLease lease, string sql)
+    private NpgsqlCommand CreateSnapshotCommand(NpgsqlConnectionLease lease, string sql)
     {
         var command = new NpgsqlCommand(sql, lease.Connection, lease.Transaction);
         if (!string.IsNullOrWhiteSpace(_layerDiscriminatorColumn) && _layerDiscriminatorValue.HasValue)

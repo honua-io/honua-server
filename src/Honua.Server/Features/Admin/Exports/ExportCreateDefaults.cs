@@ -51,19 +51,9 @@ internal static class ExportCreateDefaults
             return Refuse("The source is not a routable Layer of that Service.", StatusCodes.Status404NotFound);
         }
 
-        var binding = snapshot.ResolveStorageBinding(published.Publication);
-        if (binding is not null && !ExportLayerSource.IsSupportedBinding(published.Resource, binding))
+        if (ValidateStorageBinding(snapshot, published) is { } storageProblem)
         {
-            return Refuse(
-                "This Layer's storage backend cannot be exported as files yet; publish it from PostgreSQL/PostGIS or import it into managed storage first.",
-                StatusCodes.Status422UnprocessableEntity);
-        }
-
-        if (binding is null && snapshot.Graph.StorageBindings.Count > 0)
-        {
-            return Refuse(
-                "This Layer has no exportable storage binding; publish it from PostgreSQL/PostGIS or import it into managed storage first.",
-                StatusCodes.Status422UnprocessableEntity);
+            return Refuse(storageProblem, StatusCodes.Status422UnprocessableEntity);
         }
 
         var resource = published.Resource;
@@ -72,6 +62,22 @@ internal static class ExportCreateDefaults
         return ExportRequestRules.Problem(start) is { } problem
             ? Refuse(problem, StatusCodes.Status400BadRequest)
             : new ExportCreatePlan { Start = start, Source = published, Title = title, StatusCode = StatusCodes.Status202Accepted };
+    }
+
+    private static string? ValidateStorageBinding(MetadataV2GraphSnapshot snapshot, PMTilesPublishedSource published)
+    {
+        var binding = snapshot.ResolveStorageBinding(published.Publication);
+        if (binding is not null && !ExportLayerSource.IsSupportedBinding(published.Resource, binding))
+        {
+            return "This Layer's storage backend cannot be exported as files yet; publish it from PostgreSQL/PostGIS or import it into managed storage first.";
+        }
+
+        if (binding is null && snapshot.Graph.StorageBindings.Count > 0)
+        {
+            return "This Layer has no exportable storage binding; publish it from PostgreSQL/PostGIS or import it into managed storage first.";
+        }
+
+        return null;
     }
 
     private static TileOperationStartRequest BuildStartRequest(

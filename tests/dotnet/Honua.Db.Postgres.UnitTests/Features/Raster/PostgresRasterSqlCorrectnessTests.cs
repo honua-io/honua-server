@@ -147,12 +147,12 @@ public sealed class PostgresRasterSqlCorrectnessTests
     public void BuildTileDisplayRasterExpression_CapsOverFourBandsToRgbForPngAndJpegOnly()
     {
         var fiveBandStretch = Enumerable.Range(1, 5)
-            .Select(i => new PostgresRasterStore.StretchBounds(0, i * 1000))
+            .Select(i => new StretchBounds(0, i * 1000))
             .ToArray();
 
         var pngSql = PostgresRasterStore.BuildTileDisplayRasterExpression("src.rast", "tile_ref.rast", RasterFormat.PNG, fiveBandStretch);
         var jpegSql = PostgresRasterStore.BuildTileDisplayRasterExpression("src.rast", "tile_ref.rast", RasterFormat.JPEG, fiveBandStretch);
-        var tiffSql = PostgresRasterStore.BuildTileDisplayRasterExpression("src.rast", "tile_ref.rast", RasterFormat.GeoTIFF, fiveBandStretch);
+        var tiffSql = PostgresRasterStore.BuildTileDisplayRasterExpression("src.rast", "tile_ref.rast", RasterFormat.TIFF, fiveBandStretch);
 
         pngSql.Should().Contain("WHEN ST_NumBands(i.rast) > 4 THEN ST_Band(i.rast, ARRAY[1,2,3])");
         pngSql.Should().NotContain("ST_MapAlgebra(stretch_input.rast, 4,");

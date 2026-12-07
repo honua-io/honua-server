@@ -176,27 +176,46 @@ internal sealed partial class PostgresStorageMappedFeatureReader : ITileProvider
                 value => sql.AddParameter(value));
         }
 
-        var filterInTileCrs = MvtTileFilterSql.ShouldFilterInTileCrs(new MvtTileFilterContext
-        {
-            LayerSrid = _storageSrid,
-            TargetTileSrid = spec.TargetSrid,
-            IsGeographicTile = spec.Geographic,
-            Zoom = req.Z,
-            IsCustomGrid = req.GridGeometry is not null
-        });
-        var envelopeForFilter = filterInTileCrs
-            ? bufferedEnvelope
-            : TransformEnvelopeForFilter(bufferedEnvelope, spec, selection);
+        var (filterGeometry, envelopeForFilter) = ResolveTileFilter(spec, (bufferedEnvelope, geometry, unsimplifiedTileGeometry), selection);
         return new TileGeometryExpressions
         {
             Step = step,
             TileEnvelope = tileEnvelope,
             EnvelopeForFilter = envelopeForFilter,
             Geometry = geometry,
-            FilterGeometry = filterInTileCrs ? unsimplifiedTileGeometry : geometry,
+            FilterGeometry = filterGeometry,
             GeometryForTile = geometryForTile,
             OriginalGeometryForTile = originalGeometryForTile
         };
+    }
+
+    private (string FilterGeometry, string FilterEnvelope) ResolveTileFilter(
+        TileBuildSpec spec,
+        (string BufferedEnvelope, string StorageGeometry, string TileGeometry) expressions,
+        DatumTransformationSelection? selection)
+    {
+        if (_storageSrid == spec.TargetSrid)
+        {
+            return (expressions.StorageGeometry, expressions.BufferedEnvelope);
+        }
+
+        var context = new MvtTileFilterContext
+        {
+            LayerSrid = _storageSrid,
+            TargetTileSrid = spec.TargetSrid,
+            IsGeographicTile = spec.Geographic,
+            Zoom = spec.Request.Z,
+            IsCustomGrid = spec.Request.GridGeometry is not null
+        };
+        var transform = new MvtTileEnvelopeTransform
+        {
+            BufferedEnvelope = expressions.BufferedEnvelope,
+            TileWidth = spec.TileWidth,
+            LayerSrid = _storageSrid,
+            TargetTileSrid = spec.TargetSrid,
+            Selection = selection
+        };
+        return MvtTileFilterSql.ResolveTileFilter(context, transform, (expressions.StorageGeometry, expressions.TileGeometry));
     }
 
     private static string BuildBufferedTileEnvelope(SqlBuilder sql, TileBuildSpec spec, string tileEnvelope)
@@ -251,26 +270,6 @@ internal sealed partial class PostgresStorageMappedFeatureReader : ITileProvider
             spec.TileExtent,
             req.TileOptions.SimplifyZoom,
             value => sql.AddParameter(value));
-    }
-
-    private string TransformEnvelopeForFilter(
-        string bufferedEnvelope,
-        TileBuildSpec spec,
-        DatumTransformationSelection? selection)
-    {
-        if (_storageSrid == spec.TargetSrid)
-        {
-            return bufferedEnvelope;
-        }
-
-        return MvtTileFilterSql.BuildTransformedFilterEnvelope(new MvtTileEnvelopeTransform
-        {
-            BufferedEnvelope = bufferedEnvelope,
-            TileWidth = spec.TileWidth,
-            LayerSrid = _storageSrid,
-            TargetTileSrid = spec.TargetSrid,
-            Selection = selection
-        });
     }
 
     private void AppendTileSelectSql(SqlBuilder sql, TileBuildSpec spec, TileGeometryExpressions geom)

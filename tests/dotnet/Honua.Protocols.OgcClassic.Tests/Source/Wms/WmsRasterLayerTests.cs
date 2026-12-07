@@ -164,24 +164,12 @@ public sealed class WmsRasterLayerTests : IAsyncLifetime
     [Endpoint("GET /rest/services/{serviceId}/MapServer/WMS")]
     public async Task GetMap_CogOnlyRasterLayer_ReturnsNonBlankPixelsInMercatorAndGeographicCrs()
     {
-        var cogPng = CreateSolidPng(256, 256, new SKColor(30, 180, 90, 255));
-        var cogResolver = Substitute.For<ICogTileResolver>();
-        cogResolver.GetTileForLayerAsync(
-                CogOnlyRasterStorageLayerId,
-                Arg.Any<int>(),
-                Arg.Any<int>(),
-                Arg.Any<int>(),
-                RasterFormat.PNG,
-                Arg.Any<CancellationToken>())
-            .Returns(new CogTileLookup(
-                new RasterResult { Data = cogPng, ContentType = "image/png", Width = 256, Height = 256, Srid = 3857 },
-                EditionGateHit: false));
-        var fixture = new WebAppFixture()
-            .ConfigureServices(services =>
-            {
-                services.RemoveAll<ICogTileResolver>();
-                services.AddSingleton(cogResolver);
-            });
+        var cogResolver = CreateCogResolverStub(CreateSolidPng(256, 256, new SKColor(30, 180, 90, 255)));
+        var fixture = new WebAppFixture().ConfigureServices(services =>
+        {
+            services.RemoveAll<ICogTileResolver>();
+            services.AddSingleton(cogResolver);
+        });
 
         try
         {
@@ -192,30 +180,37 @@ public sealed class WmsRasterLayerTests : IAsyncLifetime
                 WithRasterAndNonSpatialPublications(original, DefaultRasterSpatial(), rasterStorageLayerId: CogOnlyRasterStorageLayerId),
                 schema: fixture.CurrentSchema);
 
-            using var mercatorResponse = await fixture.Client.GetAsync(
-                $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/WMS?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap" +
-                $"&LAYERS={RasterLayerName}&STYLES=&CRS=EPSG:3857&BBOX=-13636636,4537124,-13614372,4565301&WIDTH=64&HEIGHT=64&FORMAT=image/png&TRANSPARENT=TRUE");
-            mercatorResponse.StatusCode.Should().Be(HttpStatusCode.OK, await mercatorResponse.Content.ReadAsStringAsync());
-            using var mercatorBitmap = SKBitmap.Decode(await mercatorResponse.Content.ReadAsByteArrayAsync());
-            mercatorBitmap.Should().NotBeNull();
-            var mercatorCenter = mercatorBitmap!.GetPixel(32, 32);
-            mercatorCenter.Alpha.Should().BeGreaterThan(200);
-            mercatorCenter.Green.Should().BeGreaterThan(150);
-
-            using var geographicResponse = await fixture.Client.GetAsync(
-                $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/WMS?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap" +
-                $"&LAYERS={RasterLayerName}&STYLES=&CRS=EPSG:4326&BBOX=37.7,-122.5,37.9,-122.3&WIDTH=64&HEIGHT=64&FORMAT=image/png&TRANSPARENT=TRUE");
-            geographicResponse.StatusCode.Should().Be(HttpStatusCode.OK, await geographicResponse.Content.ReadAsStringAsync());
-            using var geographicBitmap = SKBitmap.Decode(await geographicResponse.Content.ReadAsByteArrayAsync());
-            geographicBitmap.Should().NotBeNull();
-            var geographicCenter = geographicBitmap!.GetPixel(32, 32);
-            geographicCenter.Alpha.Should().BeGreaterThan(200);
-            geographicCenter.Green.Should().BeGreaterThan(150);
+            await AssertGreenCogGetMapAsync(fixture.Client, "EPSG:3857", "-13636636,4537124,-13614372,4565301");
+            await AssertGreenCogGetMapAsync(fixture.Client, "EPSG:4326", "37.7,-122.5,37.9,-122.3");
         }
         finally
         {
             await fixture.DisposeAsync();
         }
+    }
+
+    private static ICogTileResolver CreateCogResolverStub(byte[] cogPng)
+    {
+        var cogResolver = Substitute.For<ICogTileResolver>();
+        cogResolver.GetTileForLayerAsync(
+                CogOnlyRasterStorageLayerId, Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>(), RasterFormat.PNG, Arg.Any<CancellationToken>())
+            .Returns(new CogTileLookup(
+                new RasterResult { Data = cogPng, ContentType = "image/png", Width = 256, Height = 256, Srid = 3857 },
+                EditionGateHit: false));
+        return cogResolver;
+    }
+
+    private static async Task AssertGreenCogGetMapAsync(HttpClient client, string crs, string bbox)
+    {
+        using var response = await client.GetAsync(
+            $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/WMS?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap" +
+            $"&LAYERS={RasterLayerName}&STYLES=&CRS={crs}&BBOX={bbox}&WIDTH=64&HEIGHT=64&FORMAT=image/png&TRANSPARENT=TRUE");
+        response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+        using var bitmap = SKBitmap.Decode(await response.Content.ReadAsByteArrayAsync());
+        bitmap.Should().NotBeNull();
+        var center = bitmap!.GetPixel(32, 32);
+        center.Alpha.Should().BeGreaterThan(200);
+        center.Green.Should().BeGreaterThan(150);
     }
 
     [IntegrationTest]

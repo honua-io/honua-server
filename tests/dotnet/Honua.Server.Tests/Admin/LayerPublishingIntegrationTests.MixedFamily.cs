@@ -113,30 +113,13 @@ public sealed partial class LayerPublishingIntegrationTests
         try
         {
             await _fixture.Postgres.ExecuteDdlUnderLockAsync($"""
-                CREATE TABLE public.{table} (
-                    id integer PRIMARY KEY,
-                    name text NOT NULL,
-                    geom geometry(Geometry, 4326));
+                CREATE TABLE public.{table} (id integer PRIMARY KEY, name text NOT NULL, geom geometry(Geometry, 4326));
                 INSERT INTO public.{table} (id, name, geom) VALUES
                     (1, 'parcel-a', ST_GeomFromText('POLYGON((0 0, 1 0, 1 1, 0 1, 0 0))', 4326)),
                     (2, 'parcel-b', ST_GeomFromText('POLYGON((2 2, 3 2, 3 3, 2 3, 2 2))', 4326));
                 """);
 
-            var request = new PublishLayerRequest
-            {
-                Schema = "public",
-                Table = table,
-                LayerName = "Generic Polygons",
-                ServiceName = _serviceName,
-                GeometryColumn = "geom",
-                GeometryType = null,
-                Srid = 4326,
-                PrimaryKey = "id",
-                Fields = _idNameFields,
-                Enabled = true
-            };
-
-            var published = await PublishLayerAsync(request);
+            var published = await PublishLayerAsync(GenericColumnRequest(table, "Generic Polygons"));
             TrackPublishedLayer(published);
             published.GeometryType.Should().Be("Polygon");
 
@@ -146,15 +129,11 @@ public sealed partial class LayerPublishingIntegrationTests
             using var items = JsonDocument.Parse(await ReadOgcItemsAsync("limit=10"));
             var features = items.RootElement.GetProperty("features").EnumerateArray().ToList();
             features.Should().HaveCount(2);
-            features.Select(f => f.GetProperty("geometry").GetProperty("type").GetString())
-                .Should().OnlyContain(t => t == "Polygon");
+            features.Select(f => f.GetProperty("geometry").GetProperty("type").GetString()).Should().OnlyContain(t => t == "Polygon");
         }
         finally
         {
-            await _fixture.Postgres.ExecuteDdlUnderLockAsync($"""
-                DROP VIEW IF EXISTS public.{table}__honua_pg;
-                DROP TABLE IF EXISTS public.{table};
-                """);
+            await _fixture.Postgres.ExecuteDdlUnderLockAsync($"DROP VIEW IF EXISTS public.{table}__honua_pg; DROP TABLE IF EXISTS public.{table};");
         }
     }
 
@@ -168,54 +147,41 @@ public sealed partial class LayerPublishingIntegrationTests
         try
         {
             await _fixture.Postgres.ExecuteDdlUnderLockAsync($"""
-                CREATE TABLE public.{mixedTable} (
-                    id integer PRIMARY KEY,
-                    name text NOT NULL,
-                    geom geometry(Geometry, 4326));
+                CREATE TABLE public.{mixedTable} (id integer PRIMARY KEY, name text NOT NULL, geom geometry(Geometry, 4326));
                 INSERT INTO public.{mixedTable} (id, name, geom) VALUES
                     (1, 'point', ST_SetSRID(ST_Point(1, 2), 4326)),
                     (2, 'poly', ST_GeomFromText('POLYGON((0 0, 1 0, 1 1, 0 1, 0 0))', 4326));
-
-                CREATE TABLE public.{nullOnlyTable} (
-                    id integer PRIMARY KEY,
-                    name text NOT NULL,
-                    geom geometry(Geometry, 4326));
+                CREATE TABLE public.{nullOnlyTable} (id integer PRIMARY KEY, name text NOT NULL, geom geometry(Geometry, 4326));
                 INSERT INTO public.{nullOnlyTable} (id, name, geom) VALUES (1, 'empty', NULL);
                 """);
 
-            var mixedRequest = new PublishLayerRequest
-            {
-                Schema = "public",
-                Table = mixedTable,
-                LayerName = "Generic Mixed",
-                ServiceName = _serviceName,
-                GeometryColumn = "geom",
-                GeometryType = null,
-                Srid = 4326,
-                PrimaryKey = "id",
-                Fields = _idNameFields,
-                Enabled = true
-            };
-            var mixedResponse = await PostPublishLayerAsync(mixedRequest);
+            var mixedResponse = await PostPublishLayerAsync(GenericColumnRequest(mixedTable, "Generic Mixed"));
             mixedResponse.StatusCode.Should().Be(HttpStatusCode.BadRequest);
             mixedResponse.Payload.Should().Contain("mixed-geometry").And.Contain("geometryType");
 
-            var nullOnlyResponse = await PostPublishLayerAsync(mixedRequest with
-            {
-                Table = nullOnlyTable,
-                LayerName = "Generic Null Only"
-            });
+            var nullOnlyResponse = await PostPublishLayerAsync(GenericColumnRequest(nullOnlyTable, "Generic Null Only"));
             nullOnlyResponse.StatusCode.Should().Be(HttpStatusCode.BadRequest);
             nullOnlyResponse.Payload.Should().Contain("geometryType");
         }
         finally
         {
-            await _fixture.Postgres.ExecuteDdlUnderLockAsync($"""
-                DROP TABLE IF EXISTS public.{mixedTable};
-                DROP TABLE IF EXISTS public.{nullOnlyTable};
-                """);
+            await _fixture.Postgres.ExecuteDdlUnderLockAsync($"DROP TABLE IF EXISTS public.{mixedTable}; DROP TABLE IF EXISTS public.{nullOnlyTable};");
         }
     }
+
+    private PublishLayerRequest GenericColumnRequest(string table, string layerName) => new()
+    {
+        Schema = "public",
+        Table = table,
+        LayerName = layerName,
+        ServiceName = _serviceName,
+        GeometryColumn = "geom",
+        GeometryType = null,
+        Srid = 4326,
+        PrimaryKey = "id",
+        Fields = _idNameFields,
+        Enabled = true
+    };
 
     private PublishLayerRequest MixedFamilyRequest(string table, string family) => new()
     {

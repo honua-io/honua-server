@@ -325,73 +325,9 @@ public sealed partial class ExportEndpointTests(ExportEndpointTests.ExportHost h
     {
         var table = $"export_src_{Guid.NewGuid():N}";
         const int sourceLayerIndex = 77;
-        const int sourceStorageLayerId = 7701;
         try
         {
-            await _fixture.Postgres.ExecuteDdlUnderLockAsync($"""
-                CREATE TABLE public.{table} (
-                    id integer PRIMARY KEY,
-                    name text NOT NULL,
-                    geom geometry(Polygon, 4326) NOT NULL);
-                INSERT INTO public.{table} (id, name, geom) VALUES
-                    (1, 'alpha', ST_GeomFromText('POLYGON((-122.42 37.77, -122.41 37.77, -122.41 37.78, -122.42 37.78, -122.42 37.77))', 4326)),
-                    (2, 'bravo', ST_GeomFromText('POLYGON((-122.40 37.77, -122.39 37.77, -122.39 37.78, -122.40 37.78, -122.40 37.77))', 4326));
-                """);
-
-            var snapshot = _fixture.GetCurrentV2GraphSnapshot();
-            var service = snapshot.Graph.Services.Single(s => s.Metadata.Name == WebAppFixture.TestServiceId);
-            var resource = new MetadataV2Object
-            {
-                Metadata = new MetadataV2ObjectMetadata { Id = $"res-{table}", Name = table, Title = "Source Parcels" },
-                Type = MetadataV2ObjectType.FeatureDataset,
-                Status = new MetadataV2Status { Lifecycle = MetadataV2LifecycleStatus.Active },
-                StorageBindingIds = [$"bind-{table}"],
-                SchemaFields =
-                [
-                    new MetadataV2Field { Name = "id", Type = MetadataV2FieldType.Integer, Nullable = false, SemanticRoles = ["id.primary"] },
-                    new MetadataV2Field { Name = "name", Type = MetadataV2FieldType.String, Nullable = false },
-                    new MetadataV2Field { Name = "geom", Type = MetadataV2FieldType.Geometry, Nullable = false, SemanticRoles = ["geometry.primary"] }
-                ],
-                Spatial = new MetadataV2ObjectSpatial
-                {
-                    SpatialReference = MetadataV2SpatialReference.Wgs84,
-                    GeometryType = MetadataV2GeometryType.Polygon,
-                    PrimaryGeometryField = "geom"
-                }
-            };
-            var binding = new MetadataV2StorageBinding
-            {
-                Metadata = new MetadataV2ObjectMetadata { Id = $"bind-{table}", Name = $"bind-{table}" },
-                ResourceId = resource.Metadata.Id,
-                Status = new MetadataV2Status { Lifecycle = MetadataV2LifecycleStatus.Active },
-                StorageType = MetadataV2StorageType.RelationalTable,
-                StorageLayerId = sourceStorageLayerId,
-                Options = new Dictionary<string, JsonElement>
-                {
-                    ["schemaName"] = JsonSerializer.SerializeToElement("public"),
-                    ["tableName"] = JsonSerializer.SerializeToElement(table),
-                    ["primaryKeyColumn"] = JsonSerializer.SerializeToElement("id"),
-                    ["geometryColumn"] = JsonSerializer.SerializeToElement("geom"),
-                    ["sourceBacked"] = JsonSerializer.SerializeToElement(true)
-                }
-            };
-            var publication = new MetadataV2Layer
-            {
-                Metadata = new MetadataV2ObjectMetadata { Id = $"pub-{table}", Name = table },
-                ServiceId = service.Metadata.Id,
-                ResourceId = resource.Metadata.Id,
-                StorageBindingId = binding.Metadata.Id,
-                LayerIndex = sourceLayerIndex,
-                Identifier = new MetadataV2LayerIdentifier { Value = sourceLayerIndex.ToString(System.Globalization.CultureInfo.InvariantCulture), IsNumeric = true },
-                IsPrimary = true
-            };
-            _fixture.MutateV2Graph(graph => graph with
-            {
-                Resources = [.. graph.Resources, resource],
-                StorageBindings = [.. graph.StorageBindings, binding],
-                Publications = [.. graph.Publications, publication]
-            });
-
+            await SeedAndRegisterSourceBackedLayerAsync(table, sourceLayerIndex);
             var (status, json) = await RunAsync(new
             {
                 source = new { kind = "layer", serviceId = WebAppFixture.TestServiceId, layerId = sourceLayerIndex },
@@ -408,20 +344,96 @@ public sealed partial class ExportEndpointTests(ExportEndpointTests.ExportHost h
             descriptor.Validation.Status.Should().Be(ExportValidation.Passed);
             descriptor.Capture.FeatureCount.Should().Be(2);
             descriptor.Capture.SourceRevision.Should().Contain(":snapshot-");
-
-            using var scope = _fixture.Services.CreateScope();
-            var graphProvider = scope.ServiceProvider.GetRequiredService<Honua.Core.Features.Metadata.Abstractions.IMetadataV2GraphProvider>();
-            var opened = await ExportLayerSource.OpenAsync(
-                graphProvider, scope.ServiceProvider, WebAppFixture.TestServiceId, sourceLayerIndex, CancellationToken.None);
-            (await opened.IsUnchangedAsync(graphProvider, CancellationToken.None)).Should().BeTrue();
-
-            await _fixture.Postgres.ExecuteDdlUnderLockAsync($"UPDATE public.{table} SET name = 'alpha-edited' WHERE id = 1;");
-            (await opened.IsUnchangedAsync(graphProvider, CancellationToken.None)).Should().BeFalse();
+            await AssertSourceSnapshotFenceDetectsUpdateAsync(table, sourceLayerIndex);
         }
         finally
         {
             await _fixture.Postgres.ExecuteDdlUnderLockAsync($"DROP TABLE IF EXISTS public.{table};");
         }
+    }
+
+    private async Task SeedAndRegisterSourceBackedLayerAsync(string table, int sourceLayerIndex)
+    {
+        await _fixture.Postgres.ExecuteDdlUnderLockAsync($"""
+            CREATE TABLE public.{table} (id integer PRIMARY KEY, name text NOT NULL, geom geometry(Polygon, 4326) NOT NULL);
+            INSERT INTO public.{table} (id, name, geom) VALUES
+                (1, 'alpha', ST_GeomFromText('POLYGON((-122.42 37.77, -122.41 37.77, -122.41 37.78, -122.42 37.78, -122.42 37.77))', 4326)),
+                (2, 'bravo', ST_GeomFromText('POLYGON((-122.40 37.77, -122.39 37.77, -122.39 37.78, -122.40 37.78, -122.40 37.77))', 4326));
+            """);
+        var service = _fixture.GetCurrentV2GraphSnapshot().Graph.Services.Single(s => s.Metadata.Name == WebAppFixture.TestServiceId);
+        var (resource, binding, publication) = BuildSourceBackedGraphObjects(service.Metadata.Id, table, sourceLayerIndex);
+        _fixture.MutateV2Graph(graph => graph with
+        {
+            Resources = [.. graph.Resources, resource],
+            StorageBindings = [.. graph.StorageBindings, binding],
+            Publications = [.. graph.Publications, publication]
+        });
+    }
+
+    private static (MetadataV2Object Resource, MetadataV2StorageBinding Binding, MetadataV2Layer Publication)
+        BuildSourceBackedGraphObjects(string serviceId, string table, int layerIndex)
+    {
+        var resource = BuildSourceBackedResource(table);
+        var binding = BuildSourceBackedBinding(resource.Metadata.Id, table);
+        var publication = new MetadataV2Layer
+        {
+            Metadata = new MetadataV2ObjectMetadata { Id = $"pub-{table}", Name = table },
+            ServiceId = serviceId,
+            ResourceId = resource.Metadata.Id,
+            StorageBindingId = binding.Metadata.Id,
+            LayerIndex = layerIndex,
+            Identifier = new MetadataV2LayerIdentifier { Value = layerIndex.ToString(System.Globalization.CultureInfo.InvariantCulture), IsNumeric = true },
+            IsPrimary = true
+        };
+        return (resource, binding, publication);
+    }
+
+    private static MetadataV2Object BuildSourceBackedResource(string table) => new()
+    {
+        Metadata = new MetadataV2ObjectMetadata { Id = $"res-{table}", Name = table, Title = "Source Parcels" },
+        Type = MetadataV2ObjectType.FeatureDataset,
+        Status = new MetadataV2Status { Lifecycle = MetadataV2LifecycleStatus.Active },
+        StorageBindingIds = [$"bind-{table}"],
+        SchemaFields =
+        [
+            new MetadataV2Field { Name = "id", Type = MetadataV2FieldType.Integer, Nullable = false, SemanticRoles = ["id.primary"] },
+            new MetadataV2Field { Name = "name", Type = MetadataV2FieldType.String, Nullable = false },
+            new MetadataV2Field { Name = "geom", Type = MetadataV2FieldType.Geometry, Nullable = false, SemanticRoles = ["geometry.primary"] }
+        ],
+        Spatial = new MetadataV2ObjectSpatial
+        {
+            SpatialReference = MetadataV2SpatialReference.Wgs84,
+            GeometryType = MetadataV2GeometryType.Polygon,
+            PrimaryGeometryField = "geom"
+        }
+    };
+
+    private static MetadataV2StorageBinding BuildSourceBackedBinding(string resourceId, string table) => new()
+    {
+        Metadata = new MetadataV2ObjectMetadata { Id = $"bind-{table}", Name = $"bind-{table}" },
+        ResourceId = resourceId,
+        Status = new MetadataV2Status { Lifecycle = MetadataV2LifecycleStatus.Active },
+        StorageType = MetadataV2StorageType.RelationalTable,
+        StorageLayerId = 7701,
+        Options = new Dictionary<string, JsonElement>
+        {
+            ["schemaName"] = JsonSerializer.SerializeToElement("public"),
+            ["tableName"] = JsonSerializer.SerializeToElement(table),
+            ["primaryKeyColumn"] = JsonSerializer.SerializeToElement("id"),
+            ["geometryColumn"] = JsonSerializer.SerializeToElement("geom"),
+            ["sourceBacked"] = JsonSerializer.SerializeToElement(true)
+        }
+    };
+
+    private async Task AssertSourceSnapshotFenceDetectsUpdateAsync(string table, int sourceLayerIndex)
+    {
+        using var scope = _fixture.Services.CreateScope();
+        var graphProvider = scope.ServiceProvider.GetRequiredService<Honua.Core.Features.Metadata.Abstractions.IMetadataV2GraphProvider>();
+        var opened = await ExportLayerSource.OpenAsync(
+            graphProvider, scope.ServiceProvider, WebAppFixture.TestServiceId, sourceLayerIndex, CancellationToken.None);
+        (await opened.IsUnchangedAsync(graphProvider, CancellationToken.None)).Should().BeTrue();
+        await _fixture.Postgres.ExecuteDdlUnderLockAsync($"UPDATE public.{table} SET name = 'alpha-edited' WHERE id = 1;");
+        (await opened.IsUnchangedAsync(graphProvider, CancellationToken.None)).Should().BeFalse();
     }
 
     [IntegrationTest]

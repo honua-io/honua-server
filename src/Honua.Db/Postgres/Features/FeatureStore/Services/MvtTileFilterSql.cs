@@ -36,6 +36,14 @@ internal static class MvtTileFilterSql
     private const int ProjectedTileFilterMaxGeographicZoom = 3;
     private const int EnvelopeEdgeSegments = 16;
 
+    internal static (string FilterGeometry, string FilterEnvelope) ResolveTileFilter(
+        MvtTileFilterContext context,
+        MvtTileEnvelopeTransform transform,
+        (string StorageGeometry, string TileGeometry) geometries)
+        => ShouldFilterInTileCrs(context)
+            ? (geometries.TileGeometry, transform.BufferedEnvelope)
+            : (geometries.StorageGeometry, BuildTransformedFilterEnvelope(transform));
+
     internal static bool ShouldFilterInTileCrs(MvtTileFilterContext context)
         => !context.IsCustomGrid
             && context.LayerSrid != context.TargetTileSrid
