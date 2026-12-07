@@ -100,8 +100,7 @@ public sealed partial class GeoservicesImportServiceAttachmentImportTests
             result.AttachmentCount.Should().Be(1);
             var current = (await ReadStoredAsync(schema)).Should().ContainSingle().Subject;
             current.Id.Should().Be(photo.Id);
-            current.FeatureId.Should().Be(1, "the surviving source parent has a new target object id");
-            current.FeatureId.Should().NotBe(photo.FeatureId);
+            current.FeatureId.Should().Be(2, "the surviving source parent preserves its source object id across reimport");
             current.Filename.Should().Be("updated.txt");
             current.ContentType.Should().Be("text/plain");
             current.Keywords.Should().Be("updated");
@@ -424,7 +423,7 @@ public sealed partial class GeoservicesImportServiceAttachmentImportTests
             var rebound = current.Single(attachment => attachment.Filename == "photo2.jpg");
             rebound.Id.Should().Be(photo.Id);
             rebound.FeatureId.Should().Be(betaObjectId);
-            rebound.FeatureId.Should().NotBe(photo.FeatureId);
+            betaObjectId.Should().Be(2, "the surviving source parent preserves its source object id across replace");
             current.Where(attachment => attachment.Filename != "photo2.jpg")
                 .Should().OnlyContain(attachment => attachment.FeatureId < 0);
             current.Select(attachment => attachment.StoragePath).Should().BeEquivalentTo(previousPaths);

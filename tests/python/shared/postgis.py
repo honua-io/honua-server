@@ -1397,7 +1397,7 @@ class PostGISFixture:
             storage_by_id.setdefault(feature_storage_id, {
                 "metadata": {"id": feature_storage_id, "name": feature_storage_id},
                 "resourceId": feature_resource_id,
-                "connectionId": "conn-postgres",
+                "connectionId": None,
                 "storageType": "relational-table",
                 "locator": f"{table_schema}.{table_name}",
                 "storageLayerId": row_layer_id,
@@ -1433,7 +1433,7 @@ class PostGISFixture:
             storage_by_id.setdefault(image_storage_id, {
                 "metadata": {"id": image_storage_id, "name": image_storage_id},
                 "resourceId": image_resource_id,
-                "connectionId": "conn-postgres",
+                "connectionId": None,
                 "storageType": "relational-table",
                 "locator": "honua.raster_data",
                 "storageLayerId": row_layer_id,
