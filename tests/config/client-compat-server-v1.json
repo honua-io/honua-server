@@ -9,5 +9,5 @@
   "serviceId": "test_service",
   "layerId": "0",
   "setupAction": ".github/actions/setup-honua-server/action.yml",
-  "setupActionRevision": "sha256:e1d50ce45f8194f3c3e5c14ca91bc1508b39e2321cd0003fcc9f9c4d755bc379"
+  "setupActionRevision": "sha256:40603768db7710004a9efb2c6e74511ea0b08376b57485076e07c3a597662bd0"
 }

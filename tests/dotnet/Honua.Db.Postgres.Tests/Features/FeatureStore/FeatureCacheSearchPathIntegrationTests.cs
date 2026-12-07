@@ -71,7 +71,7 @@ public sealed class FeatureCacheSearchPathIntegrationTests(PostgresFixture fixtu
         var cache = (ConcurrentDictionary<string, int>)typeof(FeatureCacheManager)
             .GetField("_geometryStorageTypeCache", BindingFlags.NonPublic | BindingFlags.Static)!
             .GetValue(null)!;
-        var hadCached = cache.TryRemove(string.Empty, out var cached);
+        var hadCached = cache.TryRemove(featureSchema, out var cached);
         try
         {
             await fixture.ExecuteAsync($$"""
@@ -91,10 +91,10 @@ public sealed class FeatureCacheSearchPathIntegrationTests(PostgresFixture fixtu
             var provider = Substitute.For<IAdoNetDatabaseConnectionProvider>();
             provider.OpenConnectionAsync(Arg.Any<CancellationToken>()).Returns(async call =>
                 (DbConnection)await dataSource.OpenConnectionAsync(call.Arg<CancellationToken>()));
-            var manager = new FeatureCacheManager(provider, NullLogger<FeatureCacheManager>.Instance);
+            var manager = new FeatureCacheManager(provider, NullLogger<FeatureCacheManager>.Instance, featureSchema);
 
             await using var connection = await dataSource.OpenConnectionAsync();
-            await using var before = new NpgsqlCommand("SELECT current_schema(), ST_AsBinary(geometry) FROM features WHERE objectid=1", connection);
+            await using var before = new NpgsqlCommand($"SELECT current_schema(), ST_AsBinary(geometry) FROM \"{featureSchema}\".features WHERE objectid=1", connection);
             byte[] originalWkb;
             await using (var reader = await before.ExecuteReaderAsync())
             {
@@ -103,18 +103,18 @@ public sealed class FeatureCacheSearchPathIntegrationTests(PostgresFixture fixtu
                 originalWkb = reader.GetFieldValue<byte[]>(1);
             }
             (await manager.GetGeometryStorageTypeAsync(CancellationToken.None))
-                .Should().Be(GeometryStorageType.Geometry, "features resolves beyond current_schema()");
+                .Should().Be(GeometryStorageType.Geometry, "features resolves in its configured schema regardless of current_schema()");
             var writer = new FeatureDataAccess(new FeatureDataAccessDependencies(
                 provider, new GeometryProcessor(), manager,
                 new DefaultObjectPoolProvider().Create(new DefaultPooledObjectPolicy<Dictionary<string, object?>>()),
-                null, NullLogger<FeatureDataAccess>.Instance, null, null, null, null));
+                null, NullLogger<FeatureDataAccess>.Instance, null, null, null, featureSchema));
             // Attribute-only protocol edits reuse ST_AsBinary, which intentionally omits SRID.
             var updated = await writer.UpdateFeatureAsync(2147483646,
                 Feature.Create(1, originalWkb, ImmutableDictionary<string, object?>.Empty.Add("note", "after")),
                 CancellationToken.None);
             updated.Attributes["note"]!.ToString().Should().Be("after");
             await using var after = new NpgsqlCommand(
-                "SELECT ST_SRID(geometry), ST_AsBinary(geometry), attributes->>'note' FROM features WHERE objectid=1", connection);
+                $"SELECT ST_SRID(geometry), ST_AsBinary(geometry), attributes->>'note' FROM \"{featureSchema}\".features WHERE objectid=1", connection);
             await using var readback = await after.ExecuteReaderAsync();
             (await readback.ReadAsync()).Should().BeTrue();
             readback.GetInt32(0).Should().Be(4326);
@@ -123,10 +123,10 @@ public sealed class FeatureCacheSearchPathIntegrationTests(PostgresFixture fixtu
         }
         finally
         {
-            cache.TryRemove(string.Empty, out _);
+            cache.TryRemove(featureSchema, out _);
             if (hadCached)
             {
-                cache[string.Empty] = cached;
+                cache[featureSchema] = cached;
             }
             await fixture.DropSchemaAsync(featureSchema);
             await fixture.DropSchemaAsync(firstSchema);

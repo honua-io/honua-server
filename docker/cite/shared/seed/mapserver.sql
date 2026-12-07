@@ -8,7 +8,7 @@ CREATE EXTENSION IF NOT EXISTS postgis;
 TRUNCATE honua.service_layers RESTART IDENTITY CASCADE;
 TRUNCATE honua.layers RESTART IDENTITY CASCADE;
 TRUNCATE honua.services RESTART IDENTITY CASCADE;
-TRUNCATE features RESTART IDENTITY;
+TRUNCATE honua.features RESTART IDENTITY;
 
 INSERT INTO honua.services (
     service_name,
@@ -41,6 +41,7 @@ INSERT INTO honua.layers (
     layer_id,
     layer_name,
     description,
+    table_schema,
     table_name,
     geometry_type,
     srid,
@@ -49,22 +50,23 @@ INSERT INTO honua.layers (
     metadata
 )
 VALUES
-    (0, 'cite:BasicPolygons', 'CITE BasicPolygons layer', 'features', 'Polygon', 4326, ST_MakeEnvelope(-180, -90, 180, 90, 4326), TRUE, '{"accessPolicy":{"allowAnonymous":true},"wmts":{"queryable":false}}'::jsonb),
-    (1, 'cite:Lakes', 'CITE Lakes layer', 'features', 'Polygon', 4326, ST_MakeEnvelope(-180, -90, 180, 90, 4326), TRUE, '{"accessPolicy":{"allowAnonymous":true},"wms":{"dimensions":[{"name":"elevation","units":"CRS:88","unitSymbol":"m","nearestValue":true,"default":"500","extent":"500,490,480"}]}}'::jsonb),
-    (2, 'cite:Streams', 'CITE Streams layer', 'features', 'LineString', 4326, ST_MakeEnvelope(-180, -90, 180, 90, 4326), TRUE, '{"accessPolicy":{"allowAnonymous":true}}'::jsonb),
-    (3, 'cite:Bridges', 'CITE Bridges layer', 'features', 'Point', 4326, ST_MakeEnvelope(-180, -90, 180, 90, 4326), TRUE, '{"accessPolicy":{"allowAnonymous":true}}'::jsonb),
-    (4, 'cite:RoadSegments', 'CITE RoadSegments layer', 'features', 'LineString', 4326, ST_MakeEnvelope(-180, -90, 180, 90, 4326), TRUE, '{"accessPolicy":{"allowAnonymous":true}}'::jsonb),
-    (5, 'cite:DividedRoutes', 'CITE DividedRoutes layer', 'features', 'LineString', 4326, ST_MakeEnvelope(-180, -90, 180, 90, 4326), TRUE, '{"accessPolicy":{"allowAnonymous":true}}'::jsonb),
-    (6, 'cite:Buildings', 'CITE Buildings layer', 'features', 'Polygon', 4326, ST_MakeEnvelope(-180, -90, 180, 90, 4326), TRUE, '{"accessPolicy":{"allowAnonymous":true}}'::jsonb),
-    (7, 'cite:MapNeatline', 'CITE MapNeatline layer', 'features', 'Polygon', 4326, ST_MakeEnvelope(-180, -90, 180, 90, 4326), TRUE, '{"accessPolicy":{"allowAnonymous":true}}'::jsonb),
-    (8, 'cite:NamedPlaces', 'CITE NamedPlaces layer', 'features', 'Point', 4326, ST_MakeEnvelope(-180, -90, 180, 90, 4326), TRUE, '{"accessPolicy":{"allowAnonymous":true}}'::jsonb),
-    (9, 'cite:Ponds', 'CITE Ponds layer', 'features', 'Polygon', 4326, ST_MakeEnvelope(-180, -90, 180, 90, 4326), TRUE, '{"accessPolicy":{"allowAnonymous":true}}'::jsonb),
-    (10, 'cite:Forests', 'CITE Forests layer', 'features', 'Polygon', 4326, ST_MakeEnvelope(-180, -90, 180, 90, 4326), TRUE, '{"accessPolicy":{"allowAnonymous":true}}'::jsonb),
-    (11, 'cite:Terrain', 'CITE Terrain layer', 'features', 'Polygon', 4326, ST_MakeEnvelope(-1, -1, 1, 1, 4326), TRUE, '{"accessPolicy":{"allowAnonymous":true},"wms":{"dimensions":[{"name":"elevation","units":"CRS:88","unitSymbol":"m","multipleValues":true,"default":"0/425","extent":"0/425/1"}]},"wmts":{"dimensions":[{"identifier":"elevation","values":["100","200","300"],"default":"100","supportsCurrent":true,"current":"300"},{"identifier":"scenario","values":["winter","summer"],"default":"winter"}]}}'::jsonb),
-    (12, 'cite:Autos', 'CITE Autos layer', 'features', 'Point', 4326, ST_MakeEnvelope(-1, -1, 1, 1, 4326), TRUE, '{"accessPolicy":{"allowAnonymous":true},"wms":{"dimensions":[{"name":"time","units":"ISO8601","multipleValues":true,"nearestValue":true,"default":"2000-01-01T00:00:30Z","extent":"2000-01-01T00:00:00Z/2000-01-01T00:01:00Z/PT5S"}]}}'::jsonb)
+    (0, 'cite:BasicPolygons', 'CITE BasicPolygons layer', 'honua', 'features', 'Polygon', 4326, ST_MakeEnvelope(-180, -90, 180, 90, 4326), TRUE, '{"accessPolicy":{"allowAnonymous":true},"wmts":{"queryable":false}}'::jsonb),
+    (1, 'cite:Lakes', 'CITE Lakes layer', 'honua', 'features', 'Polygon', 4326, ST_MakeEnvelope(-180, -90, 180, 90, 4326), TRUE, '{"accessPolicy":{"allowAnonymous":true},"wms":{"dimensions":[{"name":"elevation","units":"CRS:88","unitSymbol":"m","nearestValue":true,"default":"500","extent":"500,490,480"}]}}'::jsonb),
+    (2, 'cite:Streams', 'CITE Streams layer', 'honua', 'features', 'LineString', 4326, ST_MakeEnvelope(-180, -90, 180, 90, 4326), TRUE, '{"accessPolicy":{"allowAnonymous":true}}'::jsonb),
+    (3, 'cite:Bridges', 'CITE Bridges layer', 'honua', 'features', 'Point', 4326, ST_MakeEnvelope(-180, -90, 180, 90, 4326), TRUE, '{"accessPolicy":{"allowAnonymous":true}}'::jsonb),
+    (4, 'cite:RoadSegments', 'CITE RoadSegments layer', 'honua', 'features', 'LineString', 4326, ST_MakeEnvelope(-180, -90, 180, 90, 4326), TRUE, '{"accessPolicy":{"allowAnonymous":true}}'::jsonb),
+    (5, 'cite:DividedRoutes', 'CITE DividedRoutes layer', 'honua', 'features', 'LineString', 4326, ST_MakeEnvelope(-180, -90, 180, 90, 4326), TRUE, '{"accessPolicy":{"allowAnonymous":true}}'::jsonb),
+    (6, 'cite:Buildings', 'CITE Buildings layer', 'honua', 'features', 'Polygon', 4326, ST_MakeEnvelope(-180, -90, 180, 90, 4326), TRUE, '{"accessPolicy":{"allowAnonymous":true}}'::jsonb),
+    (7, 'cite:MapNeatline', 'CITE MapNeatline layer', 'honua', 'features', 'Polygon', 4326, ST_MakeEnvelope(-180, -90, 180, 90, 4326), TRUE, '{"accessPolicy":{"allowAnonymous":true}}'::jsonb),
+    (8, 'cite:NamedPlaces', 'CITE NamedPlaces layer', 'honua', 'features', 'Point', 4326, ST_MakeEnvelope(-180, -90, 180, 90, 4326), TRUE, '{"accessPolicy":{"allowAnonymous":true}}'::jsonb),
+    (9, 'cite:Ponds', 'CITE Ponds layer', 'honua', 'features', 'Polygon', 4326, ST_MakeEnvelope(-180, -90, 180, 90, 4326), TRUE, '{"accessPolicy":{"allowAnonymous":true}}'::jsonb),
+    (10, 'cite:Forests', 'CITE Forests layer', 'honua', 'features', 'Polygon', 4326, ST_MakeEnvelope(-180, -90, 180, 90, 4326), TRUE, '{"accessPolicy":{"allowAnonymous":true}}'::jsonb),
+    (11, 'cite:Terrain', 'CITE Terrain layer', 'honua', 'features', 'Polygon', 4326, ST_MakeEnvelope(-1, -1, 1, 1, 4326), TRUE, '{"accessPolicy":{"allowAnonymous":true},"wms":{"dimensions":[{"name":"elevation","units":"CRS:88","unitSymbol":"m","multipleValues":true,"default":"0/425","extent":"0/425/1"}]},"wmts":{"dimensions":[{"identifier":"elevation","values":["100","200","300"],"default":"100","supportsCurrent":true,"current":"300"},{"identifier":"scenario","values":["winter","summer"],"default":"winter"}]}}'::jsonb),
+    (12, 'cite:Autos', 'CITE Autos layer', 'honua', 'features', 'Point', 4326, ST_MakeEnvelope(-1, -1, 1, 1, 4326), TRUE, '{"accessPolicy":{"allowAnonymous":true},"wms":{"dimensions":[{"name":"time","units":"ISO8601","multipleValues":true,"nearestValue":true,"default":"2000-01-01T00:00:30Z","extent":"2000-01-01T00:00:00Z/2000-01-01T00:01:00Z/PT5S"}]}}'::jsonb)
 ON CONFLICT (layer_id) DO UPDATE SET
     layer_name = EXCLUDED.layer_name,
     description = EXCLUDED.description,
+    table_schema = EXCLUDED.table_schema,
     table_name = EXCLUDED.table_name,
     geometry_type = EXCLUDED.geometry_type,
     srid = EXCLUDED.srid,
@@ -90,7 +92,7 @@ VALUES
 ON CONFLICT (service_name, layer_id) DO UPDATE SET
     layer_order = EXCLUDED.layer_order;
 
-INSERT INTO features (layer_id, geometry, attributes)
+INSERT INTO honua.features (layer_id, geometry, attributes)
 VALUES
     (0, ST_SetSRID(ST_GeomFromText('POLYGON((-123 37,-121 37,-121 38,-123 38,-123 37))'), 4326), jsonb_build_object('name', 'Basic Polygon A', 'category', 'polygon')),
     (0, ST_SetSRID(ST_GeomFromText('POLYGON((-0.20 3.80,0.20 3.80,0.20 4.20,-0.20 4.20,-0.20 3.80))'), 4326), jsonb_build_object('name', 'Basic Polygon B', 'category', 'polygon')),

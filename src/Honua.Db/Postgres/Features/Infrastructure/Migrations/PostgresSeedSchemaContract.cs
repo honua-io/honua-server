@@ -43,7 +43,7 @@ internal static class PostgresSeedSchemaContract
 
     private static string Normalize(string definition, string schema)
     {
-        foreach (var table in new[] { "services", "layers", "service_layers", "layer_fields" })
+        foreach (var table in new[] { "services", "layers", "service_layers", "layer_fields", "features" })
         {
             definition = definition.Replace($"honua.{table}", $"$initial$.{table}", StringComparison.Ordinal);
         }
@@ -62,8 +62,7 @@ internal static class PostgresSeedSchemaContract
             FROM pg_catalog.pg_class c
             JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
             WHERE (n.nspname = @schema AND c.relname NOT IN ('services', 'layers', 'service_layers', 'layer_fields', 'features'))
-               OR (n.nspname = 'honua' AND c.relname IN ('services', 'layers', 'service_layers', 'layer_fields'))
-               OR (n.nspname = 'public' AND c.relname = 'features')
+               OR (n.nspname = 'honua' AND c.relname IN ('services', 'layers', 'service_layers', 'layer_fields', 'features'))
         ), definitions AS (
             SELECT c.relname AS table_name, 'table' AS property,
                 json_build_array(c.relkind, c.relpersistence, c.relrowsecurity, c.relforcerowsecurity,
@@ -108,13 +107,13 @@ internal static class PostgresSeedSchemaContract
         features|column created_at|["timestamp with time zone", false, "", "", "now()", null]
         features|column geometry|["public.geometry", false, "", "", null, null]
         features|column layer_id|["integer", true, "", "", null, null]
-        features|column objectid|["bigint", true, "", "", "nextval('public.features_objectid_seq'::regclass)", null]
+        features|column objectid|["bigint", true, "", "", "nextval('honua.features_objectid_seq'::regclass)", null]
         features|column updated_at|["timestamp with time zone", false, "", "", "now()", null]
         features|constraint PRIMARY KEY (objectid)|[true, false, false]
-        features|index idx_features_attributes|["CREATE INDEX idx_features_attributes ON public.features USING gin (attributes)", true, true]
-        features|index idx_features_geography|["CREATE INDEX idx_features_geography ON public.features USING gist (((public.st_transform(geometry, 4326))::public.geography))", true, true]
-        features|index idx_features_geometry|["CREATE INDEX idx_features_geometry ON public.features USING gist (geometry)", true, true]
-        features|index idx_features_layer_id|["CREATE INDEX idx_features_layer_id ON public.features USING btree (layer_id)", true, true]
+        features|index idx_features_attributes|["CREATE INDEX idx_features_attributes ON honua.features USING gin (attributes)", true, true]
+        features|index idx_features_geography|["CREATE INDEX idx_features_geography ON honua.features USING gist (((public.st_transform(geometry, 4326))::public.geography))", true, true]
+        features|index idx_features_geometry|["CREATE INDEX idx_features_geometry ON honua.features USING gist (geometry)", true, true]
+        features|index idx_features_layer_id|["CREATE INDEX idx_features_layer_id ON honua.features USING btree (layer_id)", true, true]
         features|sequence objectid|["bigint", 1, 1, 9223372036854775807, 1, 1, false]
         features|table|["r", "p", false, false, null, null, null]
         layer_fields|column default_value|["text", false, "", "", null, "\"default\""]

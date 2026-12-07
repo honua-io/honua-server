@@ -1,6 +1,9 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Features.Infrastructure.Abstractions;
+using Honua.Core.Features.Metadata.Abstractions;
+
 namespace Honua.Server.Features.CloudDemo;
 
 internal static class CloudDemoServiceCollectionExtensions
@@ -10,7 +13,14 @@ internal static class CloudDemoServiceCollectionExtensions
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(configuration);
 
-        services.AddScoped<CloudDemoServiceSeeder>();
+        services.AddScoped(sp => new CloudDemoServiceSeeder(
+            sp.GetRequiredService<IAdoNetDatabaseConnectionProvider>(),
+            sp.GetRequiredService<IMetadataV2LegacyCatalogProjector>(),
+            sp.GetRequiredService<IMetadataV2GraphStore>(),
+            sp.GetService<IConfiguration>())
+        {
+            FeatureSchemaName = sp.GetService<ISchemaContext>()?.CurrentSchema
+        });
         services.AddHostedService<CloudDemoSeedHostedService>();
 
         return services;

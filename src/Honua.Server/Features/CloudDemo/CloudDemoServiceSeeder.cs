@@ -19,6 +19,8 @@ internal sealed class CloudDemoServiceSeeder(
 {
     private const int CommandTimeoutSeconds = 60;
 
+    internal string? FeatureSchemaName { get; init; }
+
     public async Task EnsureSeededAsync(CancellationToken cancellationToken = default)
     {
         await connectionProvider.ExecuteWithDeadlockRetryAsync(
@@ -104,18 +106,28 @@ internal sealed class CloudDemoServiceSeeder(
         }
     }
 
-    private static string BindDemoStatementTables(string statement, string metadataSchema, string attachmentTable)
+    private string BindDemoStatementTables(string statement, string metadataSchema, string attachmentTable)
     {
+        var featureSchema = PostgresSchemaConfiguration.ResolveFeatureStoreSchema(FeatureSchemaName ?? metadataSchema);
+        var featuresTable = SchemaSearchPath.QualifyTable("features", featureSchema);
         if (statement == ResetReadOnlyFeatureDataSql || statement == ResetWritableFeatureDataSql)
         {
-            return statement.Replace("honua.attachments", attachmentTable, StringComparison.Ordinal);
+            return statement
+                .Replace("honua.attachments", attachmentTable, StringComparison.Ordinal)
+                .Replace("honua.features", featuresTable, StringComparison.Ordinal);
+        }
+
+        if (statement == UpdateObjectIdSequenceSql)
+        {
+            return statement.Replace("honua.features", featuresTable, StringComparison.Ordinal);
         }
 
         return statement
             .Replace("honua.layers", SchemaSearchPath.QualifyTable("layers", metadataSchema), StringComparison.Ordinal)
             .Replace("honua.services", SchemaSearchPath.QualifyTable("services", metadataSchema), StringComparison.Ordinal)
             .Replace("honua.service_layers", SchemaSearchPath.QualifyTable("service_layers", metadataSchema), StringComparison.Ordinal)
-            .Replace("honua.layer_fields", SchemaSearchPath.QualifyTable("layer_fields", metadataSchema), StringComparison.Ordinal);
+            .Replace("honua.layer_fields", SchemaSearchPath.QualifyTable("layer_fields", metadataSchema), StringComparison.Ordinal)
+            .Replace("'$FeatureSchema$'", $"'{featureSchema.Replace("'", "''", StringComparison.Ordinal)}'", StringComparison.Ordinal);
     }
 
     private static async Task ExecuteSqlAsync(
@@ -220,7 +232,7 @@ internal sealed class CloudDemoServiceSeeder(
                 9000,
                 'Natural Earth Demo',
                 'Generalized island and place reference polygons for SDK quickstarts.',
-                current_schema(),
+                '$FeatureSchema$',
                 'features',
                 'objectid',
                 'geometry',
@@ -235,7 +247,7 @@ internal sealed class CloudDemoServiceSeeder(
                 9010,
                 'Incident Points',
                 'Active public-safety incident points used by analytics and realtime samples.',
-                current_schema(),
+                '$FeatureSchema$',
                 'features',
                 'objectid',
                 'geometry',
@@ -250,7 +262,7 @@ internal sealed class CloudDemoServiceSeeder(
                 9011,
                 'Responder Unit Tracks',
                 'Recent responder movement traces for operational analytics demos.',
-                current_schema(),
+                '$FeatureSchema$',
                 'features',
                 'objectid',
                 'geometry',
@@ -265,7 +277,7 @@ internal sealed class CloudDemoServiceSeeder(
                 9012,
                 'Coverage Zones',
                 'Responder coverage polygons for incident operations analytics.',
-                current_schema(),
+                '$FeatureSchema$',
                 'features',
                 'objectid',
                 'geometry',
@@ -280,7 +292,7 @@ internal sealed class CloudDemoServiceSeeder(
                 9020,
                 'Field Inspections Writable',
                 'Guarded writable point inspection layer with deterministic reset data.',
-                current_schema(),
+                '$FeatureSchema$',
                 'features',
                 'objectid',
                 'geometry',
@@ -303,7 +315,7 @@ internal sealed class CloudDemoServiceSeeder(
                 9021,
                 'Field Inspections Readonly',
                 'Read-only inspection comparison layer for edit workflow demos.',
-                current_schema(),
+                '$FeatureSchema$',
                 'features',
                 'objectid',
                 'geometry',
@@ -318,7 +330,7 @@ internal sealed class CloudDemoServiceSeeder(
                 9030,
                 'story-25d-assets',
                 'Scene assets and extruded POIs for the OGC 2.5D storytelling sample.',
-                current_schema(),
+                '$FeatureSchema$',
                 'features',
                 'objectid',
                 'geometry',
@@ -333,7 +345,7 @@ internal sealed class CloudDemoServiceSeeder(
                 9031,
                 'story-25d-route',
                 'Narrative route geometry for the OGC 2.5D storytelling sample.',
-                current_schema(),
+                '$FeatureSchema$',
                 'features',
                 'objectid',
                 'geometry',
@@ -348,7 +360,7 @@ internal sealed class CloudDemoServiceSeeder(
                 9032,
                 'story-25d-stops',
                 'Narrative stops for the OGC 2.5D storytelling sample.',
-                current_schema(),
+                '$FeatureSchema$',
                 'features',
                 'objectid',
                 'geometry',
@@ -481,10 +493,10 @@ internal sealed class CloudDemoServiceSeeder(
         DELETE FROM honua.attachments
         WHERE layer_id = ANY(ARRAY[9000, 9010, 9011, 9012, 9021, 9030, 9031, 9032]);
 
-        DELETE FROM features
+        DELETE FROM honua.features
         WHERE layer_id = ANY(ARRAY[9000, 9010, 9011, 9012, 9021, 9030, 9031, 9032]);
 
-        INSERT INTO features (objectid, layer_id, geometry, attributes, created_at, updated_at)
+        INSERT INTO honua.features (objectid, layer_id, geometry, attributes, created_at, updated_at)
         VALUES
             (
                 9000001,
@@ -625,10 +637,10 @@ internal sealed class CloudDemoServiceSeeder(
         DELETE FROM honua.attachments
         WHERE layer_id = 9020;
 
-        DELETE FROM features
+        DELETE FROM honua.features
         WHERE layer_id = 9020;
 
-        INSERT INTO features (objectid, layer_id, geometry, attributes, created_at, updated_at)
+        INSERT INTO honua.features (objectid, layer_id, geometry, attributes, created_at, updated_at)
         VALUES
             (
                 9020001,
@@ -670,8 +682,8 @@ internal sealed class CloudDemoServiceSeeder(
 
     private const string UpdateObjectIdSequenceSql = """
         SELECT setval(
-            pg_get_serial_sequence('features', 'objectid'),
-            GREATEST((SELECT COALESCE(MAX(objectid), 1) FROM features), 1),
+            pg_get_serial_sequence('honua.features', 'objectid'),
+            GREATEST((SELECT COALESCE(MAX(objectid), 1) FROM honua.features), 1),
             true);
         """;
 }

@@ -75,7 +75,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
     private readonly string _rasterSensorMetadataTable;
     private readonly string _rasterOverviewsTable;
     private readonly string _rasterFootprintsTable;
-    private readonly string _featuresTable;
+    private string _featuresTable;
     private readonly RasterBlockSql _blocks;
     private readonly RasterNativeBlockWindow _nativeBlockWindow;
 
@@ -107,6 +107,11 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         _blocks = new RasterBlockSql(schemaName);
         _nativeBlockWindow = new RasterNativeBlockWindow(
             _rasterDataTable, SchemaSearchPath.QualifyTable("raster_blocks", schemaName));
+    }
+
+    internal string? FeatureSchemaName
+    {
+        init => _featuresTable = DatabaseSchema.GetFeaturesTableName(value);
     }
 
     private static string RasterHeaderSelectColumns(string noDataProjection = BandNoDataProjection)

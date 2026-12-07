@@ -12,7 +12,7 @@ sql:
       DROP TABLE IF EXISTS admin_sample_areas_source;
 
   - |
-      DELETE FROM features
+      DELETE FROM honua.features
       WHERE layer_id IN (3000, 3001, 3002)
          OR objectid IN (
               300001, 300002, 300003, 300004,
@@ -89,7 +89,7 @@ sql:
               3000,
               'Oahu Operations Sites',
               'Previewable point layer for local admin UI service and layer metadata workflows',
-              current_schema(),
+              'honua',
               'features',
               'objectid',
               'geometry',
@@ -128,7 +128,7 @@ sql:
               3001,
               'Oahu Response Routes',
               'Projected Web Mercator line layer for validating preview reprojection behavior',
-              current_schema(),
+              'honua',
               'features',
               'objectid',
               'geometry',
@@ -163,7 +163,7 @@ sql:
               3002,
               'Oahu Service Areas',
               'Previewable polygon layer for local admin UI area rendering and extent smoke tests',
-              current_schema(),
+              'honua',
               'features',
               'objectid',
               'geometry',
@@ -244,7 +244,7 @@ sql:
           (3002, 'shape', 'Geometry', 7, null, true, 'Geometry');
 
   - |
-      INSERT INTO features (objectid, layer_id, geometry, attributes)
+      INSERT INTO honua.features (objectid, layer_id, geometry, attributes)
       VALUES
           (
               300001,
@@ -420,7 +420,7 @@ sql:
           attributes->>'owner',
           (attributes->>'updated_at')::timestamptz,
           geometry::geometry(Point, 4326)
-      FROM features
+      FROM honua.features
       WHERE layer_id = 3000
       ORDER BY objectid;
 
@@ -455,7 +455,7 @@ sql:
           attributes->>'owner',
           (attributes->>'updated_at')::timestamptz,
           ST_Transform(geometry, 4326)::geometry(LineString, 4326)
-      FROM features
+      FROM honua.features
       WHERE layer_id = 3001
       ORDER BY objectid;
 
@@ -490,14 +490,14 @@ sql:
           attributes->>'owner',
           (attributes->>'updated_at')::timestamptz,
           geometry::geometry(Polygon, 4326)
-      FROM features
+      FROM honua.features
       WHERE layer_id = 3002
       ORDER BY objectid;
 
   - |
       SELECT setval(
-          pg_get_serial_sequence('features', 'objectid'),
-          (SELECT COALESCE(MAX(objectid), 0) FROM features)
+          pg_get_serial_sequence('honua.features', 'objectid'),
+          (SELECT COALESCE(MAX(objectid), 0) FROM honua.features)
       );
 
   - |

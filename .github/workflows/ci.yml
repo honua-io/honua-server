@@ -2398,7 +2398,7 @@ jobs:
           fi
           echo "----- DB seed status (features per layer) -----"
           PGPASSWORD=honua psql -h localhost -U honua -d honua_test \
-            -c "SELECT layer_id, COUNT(*) AS feature_count FROM features GROUP BY layer_id ORDER BY layer_id;" 2>&1 || \
+            -c "SELECT layer_id, COUNT(*) AS feature_count FROM honua.features GROUP BY layer_id ORDER BY layer_id;" 2>&1 || \
             echo "(could not query feature counts — DB unreachable?)"
 
       - name: Upload JavaScript test diagnostics
@@ -2492,7 +2492,7 @@ jobs:
           fi
           echo "----- DB seed status (features per layer) -----"
           PGPASSWORD=honua psql -h localhost -U honua -d honua_test \
-            -c "SELECT layer_id, COUNT(*) AS feature_count FROM features GROUP BY layer_id ORDER BY layer_id;" 2>&1 || \
+            -c "SELECT layer_id, COUNT(*) AS feature_count FROM honua.features GROUP BY layer_id ORDER BY layer_id;" 2>&1 || \
             echo "(could not query feature counts — DB unreachable?)"
 
       - name: Install dependencies
@@ -2611,7 +2611,7 @@ jobs:
           fi
           echo "----- DB seed status (features per layer) -----"
           PGPASSWORD=honua psql -h localhost -U honua -d honua_test \
-            -c "SELECT layer_id, COUNT(*) AS feature_count FROM features GROUP BY layer_id ORDER BY layer_id;" 2>&1 || \
+            -c "SELECT layer_id, COUNT(*) AS feature_count FROM honua.features GROUP BY layer_id ORDER BY layer_id;" 2>&1 || \
             echo "(could not query feature counts — DB unreachable?)"
 
       - name: Install dependencies

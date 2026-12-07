@@ -14,18 +14,10 @@ internal sealed record PostgresSchemaConfiguration(
     public const string DefaultMetadataSchema = "honua";
     public const string DefaultDataSchema = "honua_data";
 
-    public static string? ResolveFeatureStoreSchema(string? configuredSchema)
-    {
-        if (string.IsNullOrWhiteSpace(configuredSchema))
-        {
-            return null;
-        }
-
-        var trimmed = configuredSchema.Trim();
-        return string.Equals(trimmed, DefaultMetadataSchema, StringComparison.Ordinal)
-            ? null
-            : trimmed;
-    }
+    public static string ResolveFeatureStoreSchema(string? configuredSchema)
+        => string.IsNullOrWhiteSpace(configuredSchema)
+            ? DefaultMetadataSchema
+            : configuredSchema.Trim();
 
     public static PostgresSchemaConfiguration FromConfiguration(IConfiguration configuration)
     {

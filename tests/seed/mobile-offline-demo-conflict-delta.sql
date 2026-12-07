@@ -7,7 +7,7 @@
 
 BEGIN;
 
-UPDATE features
+UPDATE honua.features
 SET attributes = attributes
     || jsonb_build_object(
         'status', 'blocked',

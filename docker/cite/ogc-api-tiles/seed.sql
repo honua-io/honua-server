@@ -7,13 +7,14 @@ CREATE EXTENSION IF NOT EXISTS postgis;
 
 -- Ensure deterministic layer and feature identifiers for CITE runs.
 TRUNCATE honua.layers RESTART IDENTITY CASCADE;
-TRUNCATE features RESTART IDENTITY;
+TRUNCATE honua.features RESTART IDENTITY;
 
 -- Create a point layer for CITE tiles testing
 WITH point_layer AS (
     INSERT INTO honua.layers (
         layer_name,
         description,
+        table_schema,
         table_name,
         geometry_type,
         srid,
@@ -24,6 +25,7 @@ WITH point_layer AS (
     VALUES (
         'CITE Tiles Points',
         'Seeded point features for OGC API Tiles conformance tests',
+        'honua',
         'features',
         'Point',
         4326,
@@ -33,7 +35,7 @@ WITH point_layer AS (
     )
     RETURNING layer_id
 )
-INSERT INTO features (layer_id, geometry, attributes)
+INSERT INTO honua.features (layer_id, geometry, attributes)
 SELECT layer_id,
        ST_SetSRID(ST_MakePoint(-122.4194, 37.7749), 4326),
        jsonb_build_object('name', 'San Francisco', 'category', 'city', 'population', 874961, 'active', true)
@@ -79,6 +81,7 @@ WITH polygon_layer AS (
     INSERT INTO honua.layers (
         layer_name,
         description,
+        table_schema,
         table_name,
         geometry_type,
         srid,
@@ -89,6 +92,7 @@ WITH polygon_layer AS (
     VALUES (
         'CITE Tiles Polygons',
         'Seeded polygon features for OGC API Tiles conformance tests',
+        'honua',
         'features',
         'Polygon',
         4326,
@@ -98,7 +102,7 @@ WITH polygon_layer AS (
     )
     RETURNING layer_id
 )
-INSERT INTO features (layer_id, geometry, attributes)
+INSERT INTO honua.features (layer_id, geometry, attributes)
 SELECT layer_id,
        ST_SetSRID(ST_MakePolygon(ST_GeomFromText('LINESTRING(-122.5 37.7, -122.3 37.7, -122.3 37.85, -122.5 37.85, -122.5 37.7)')), 4326),
        jsonb_build_object('name', 'Bay Area North', 'category', 'region', 'area_km2', 500.0, 'active', true)
@@ -124,6 +128,7 @@ WITH line_layer AS (
     INSERT INTO honua.layers (
         layer_name,
         description,
+        table_schema,
         table_name,
         geometry_type,
         srid,
@@ -134,6 +139,7 @@ WITH line_layer AS (
     VALUES (
         'CITE Tiles Lines',
         'Seeded line features for OGC API Tiles conformance tests',
+        'honua',
         'features',
         'LineString',
         4326,
@@ -143,7 +149,7 @@ WITH line_layer AS (
     )
     RETURNING layer_id
 )
-INSERT INTO features (layer_id, geometry, attributes)
+INSERT INTO honua.features (layer_id, geometry, attributes)
 SELECT layer_id,
        ST_SetSRID(ST_GeomFromText('LINESTRING(-122.4194 37.7749, -122.2711 37.8044)'), 4326),
        jsonb_build_object('name', 'Bay Bridge Route', 'category', 'highway', 'length_km', 7.0, 'active', true)

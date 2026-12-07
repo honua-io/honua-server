@@ -207,7 +207,8 @@ BEGIN
        OR existing_trigger.tgattr <> ''::int2vector
        OR existing_trigger.tgenabled <> 'O'
        OR existing_trigger.tgnargs <> 0
-       OR existing_trigger.tgqual IS NOT NULL
+       OR (existing_trigger.tgqual IS NOT NULL
+           AND pg_get_triggerdef(existing_trigger.oid) !~ 'WHEN \(\((?:pg_catalog\.)?current_setting\(''honua\.snapshot_load''::text, true\) IS DISTINCT FROM ''on''::text\)\) EXECUTE FUNCTION')
        OR existing_trigger.tgconstraint <> 0
        OR existing_trigger.tgoldtable IS NOT NULL
        OR existing_trigger.tgnewtable IS NOT NULL THEN
@@ -288,9 +289,9 @@ BEGIN
 END
 $tracking_behavior$;
 
-DELETE FROM features WHERE layer_id IN (90810, 90820);
+DELETE FROM honua.features WHERE layer_id IN (90810, 90820);
 
-INSERT INTO features (objectid, layer_id, geometry, attributes)
+INSERT INTO honua.features (objectid, layer_id, geometry, attributes)
 VALUES
     -- Maui Reef Watch (Sentinel-2-style EO scenes), bbox ~ Maui nearshore.
     (9081001, 90810, ST_SetSRID(ST_Point(-156.4730, 20.8910), 4326),

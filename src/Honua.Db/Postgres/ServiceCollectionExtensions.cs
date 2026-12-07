@@ -346,7 +346,9 @@ internal static partial class ServiceCollectionExtensions
                 attachmentLimits: serviceProvider.GetService<IOptions<LimitsOptions>>()?.Value.Attachments
                     ?? new AttachmentLimits(),
                 migrationContract: coreSchemaMigrations.Attachments,
-                schemaOptions: new AttachmentStoreSchemaOptions(schemaConfiguration.MetadataSchema, configuration["Database:Schema"])));
+                schemaOptions: new AttachmentStoreSchemaOptions(
+                    schemaConfiguration.MetadataSchema,
+                    serviceProvider.GetService<ISchemaContext>()?.CurrentSchema ?? configuration["Database:Schema"])));
         AddAttachmentUploadServices(services, configuration, schemaConfiguration);
 
         services.AddScoped<ILayerFieldConfigurationStore, PostgresLayerFieldConfigurationStore>();
@@ -567,7 +569,7 @@ internal static partial class ServiceCollectionExtensions
             new PostgresFieldProfilingService(
                 serviceProvider.GetRequiredService<IAdoNetDatabaseConnectionProvider>(),
                 serviceProvider.GetRequiredService<ILogger<PostgresFieldProfilingService>>(),
-                configuration["Database:Schema"]));
+                serviceProvider.GetService<ISchemaContext>()?.CurrentSchema ?? configuration["Database:Schema"]));
 
         AddTableDiscoveryServices(services, configuration);
 
@@ -1247,7 +1249,7 @@ internal static partial class ServiceCollectionExtensions
     {
         services.AddScoped(serviceProvider => new ServerFeatureTable(
             serviceProvider.GetRequiredService<IAdoNetDatabaseConnectionProvider>(),
-            configuration["Database:Schema"]));
+            serviceProvider.GetService<ISchemaContext>()?.CurrentSchema ?? configuration["Database:Schema"]));
         services.AddScoped<IServerOwnedTableCheck>(serviceProvider => serviceProvider.GetRequiredService<ServerFeatureTable>());
         services.AddScoped<ITableDiscoveryService>(provider => new PostgreSqlTableDiscoveryService(
             provider.GetRequiredService<ILogger<PostgreSqlTableDiscoveryService>>(),

@@ -26,6 +26,7 @@ internal sealed partial class PostgresSceneFeatureSource : ISceneFeatureSource
     private readonly IPrimaryDatabaseConnectionProvider _connectionProvider;
     private readonly ILogger<PostgresSceneFeatureSource> _logger;
     private readonly IFilterExpressionService? _filterExpressionService;
+    private string _featuresTable = DatabaseSchema.GetFeaturesTableName();
     private SqlFragment? _boundPermanentFilter;
     private string? _documentStoreKeyField;
 
@@ -37,6 +38,11 @@ internal sealed partial class PostgresSceneFeatureSource : ISceneFeatureSource
         _connectionProvider = connectionProvider ?? throw new ArgumentNullException(nameof(connectionProvider));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _filterExpressionService = filterExpressionService;
+    }
+
+    internal string? SchemaName
+    {
+        init => _featuresTable = DatabaseSchema.GetFeaturesTableName(value);
     }
 
     public async IAsyncEnumerable<SceneFeature> StreamAsync(
@@ -56,7 +62,7 @@ internal sealed partial class PostgresSceneFeatureSource : ISceneFeatureSource
         // layer; we read attributes from the JSONB column rather than as
         // physical columns, and we constrain the stream to the requested
         // layer.
-        var qualifiedTable = DatabaseSchema.GetFeaturesTableName();
+        var qualifiedTable = _featuresTable;
         var attributeFields = ResolveAttributeFields(resource, includeAttributes);
 
         // Preserve dimensionality for the "no Z and no extrusion" warning.
