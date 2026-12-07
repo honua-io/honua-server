@@ -40,6 +40,7 @@ internal sealed partial class JobExecutionService(
     private static readonly TimeSpan DefaultPartitionLeaseRenewInterval = TimeSpan.FromSeconds(20);
     private static readonly TimeSpan DefaultPartitionLeaseContentionDelay = TimeSpan.FromSeconds(5);
 
+    private readonly EcsTaskScaleInProtection _scaleInProtection = new(logger);
     private readonly TimeSpan _partitionLeaseDuration = DefaultPartitionLeaseDuration;
     private readonly TimeSpan _partitionLeaseRenewInterval = DefaultPartitionLeaseRenewInterval;
     private readonly TimeSpan _partitionLeaseContentionDelay = DefaultPartitionLeaseContentionDelay;
@@ -95,6 +96,7 @@ internal sealed partial class JobExecutionService(
 
         base.Dispose();
         _draining.Dispose();
+        _scaleInProtection.Dispose();
     }
 
     private async Task CancelDrainingAsync()
@@ -470,6 +472,14 @@ internal sealed partial class JobExecutionService(
             return;
         }
 
+        if (WasDrainedFromAnotherRevision(job))
+        {
+            await TerminateJobAsync(new(operationId, workerId, ExecutionJobStatus.Failed,
+                DrainDeadlineFailureMessage), CancellationToken.None).ConfigureAwait(false);
+            cancellationTokens.Remove(operationId, workerId);
+            return;
+        }
+
         var now = DateTimeOffset.UtcNow;
         // Transition to Running. Use CAS to prevent overwriting a concurrent
         // cancel signal or terminal write that landed after the re-read above.
@@ -545,6 +555,32 @@ internal sealed partial class JobExecutionService(
             return;
         }
 
+        if (running.DrainHandoffRevision is not null)
+        {
+            ExecutionJobRecord? started = null;
+            try
+            {
+                started = await StartDrainedHandoffAsync(operationId, workerId, stoppingToken).ConfigureAwait(false);
+            }
+            finally
+            {
+                if (started is null && partitionLeaseId is not null)
+                {
+                    await ReleasePartitionLeaseAsync(operationId, partitionKey!, partitionLeaseId, partitionLeaseOwner!)
+                        .ConfigureAwait(false);
+                }
+            }
+
+            if (started is null)
+            {
+                await ReleaseFaultedClaimAsync(operationId, workerId,
+                    "Job state changed before execution started.").ConfigureAwait(false);
+                return;
+            }
+
+            running = started;
+        }
+
         // From here on the execution phase owns cleanup (its try/finally below).
         dispatch.ExecutorStarted = true;
 
@@ -602,6 +638,8 @@ internal sealed partial class JobExecutionService(
             }
         }
 
+        // Held until the outcome is durable, so the task stays protected through the terminal write or hand-back.
+        await using var scaleInHold = await HoldScaleInProtectionAsync(timeoutPolicy).ConfigureAwait(false);
         try
         {
             licenseCancellation.ThrowIfCancellationRequested();
@@ -667,8 +705,7 @@ internal sealed partial class JobExecutionService(
                 if (Volatile.Read(ref _drainDeadlineExpired) != 0)
                 {
                     activity?.SetStatus(ActivityStatusCode.Error, DrainDeadlineFailureMessage);
-                    await TerminateJobAsync(new(operationId, workerId, ExecutionJobStatus.Failed,
-                        DrainDeadlineFailureMessage), CancellationToken.None).ConfigureAwait(false);
+                    await HandBackDrainedJobAsync(running, workerId).ConfigureAwait(false);
                 }
                 else
                 {
@@ -766,11 +803,10 @@ internal sealed partial class JobExecutionService(
             Volatile.Read(ref _drainDeadlineExpired) != 0 && !timeoutCts.IsCancellationRequested && ex is not OutOfMemoryException)
         {
             // A planned drain must not turn either cancellation or a late executor failure
-            // into another dispatch on the replacement revision.
+            // into another dispatch on a different revision.
             await StopHeartbeatPumpAsync().ConfigureAwait(false);
             activity?.SetStatus(ActivityStatusCode.Error, DrainDeadlineFailureMessage);
-            await TerminateJobAsync(new(operationId, workerId, ExecutionJobStatus.Failed,
-                DrainDeadlineFailureMessage), CancellationToken.None).ConfigureAwait(false);
+            await HandBackDrainedJobAsync(running, workerId).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
         {
@@ -1274,7 +1310,9 @@ internal sealed partial class JobExecutionService(
                 AttemptCount = restoreClaimAttempt
                     ? Math.Max(0, latestBeforeRequeue.AttemptCount - 1)
                     : latestBeforeRequeue.AttemptCount,
-                NextRetryAt = delay > TimeSpan.Zero ? now.Add(delay) : null
+                NextRetryAt = delay > TimeSpan.Zero ? now.Add(delay) : null,
+                DrainHandoffRevision = DrainHandoffRevisionFor(reason) ?? latestBeforeRequeue.DrainHandoffRevision,
+                RetryPolicy = RetryPolicyAfterRequeue(latestBeforeRequeue, reason)
             };
             if (!await jobStore.TrySetAsync(abandoned, cancellationToken: cancellationToken).ConfigureAwait(false))
             {

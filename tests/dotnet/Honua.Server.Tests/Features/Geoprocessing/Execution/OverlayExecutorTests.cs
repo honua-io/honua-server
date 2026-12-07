@@ -145,7 +145,69 @@ public sealed class OverlayExecutorTests
         var features = ReadFeatures(uri!);
         features.Should().HaveCount(3, "input-only, overlay-only, and the intersection piece");
         features.Sum(f => f.Geometry.Area).Should().BeApproximately(150, 1e-6, "the three disjoint pieces tile the full union area");
-        features.Should().Contain(f => Equals(f.Attributes.GetOptionalValue("cls"), "X"));
+        features.Should().Contain(f => Equals(f.Attributes.GetOptionalValue("OVERLAY_cls"), "X"));
+    }
+
+    [UnitTest]
+    public async Task Union_SharedColumnName_PrefixesOverlayAttributesOnEveryPiece()
+    {
+        var input = Uri(Feature(Box(0, 0, 10, 10), ("NAME", "parcel")));
+        var overlay = Uri(Feature(Box(5, 0, 15, 10), ("NAME", "flood")));
+
+        var (status, uri) = await RunAsync(
+            new OverlayUnionExecutor(Options()),
+            OverlayUnionExecutor.HandledProcessId,
+            ("input", input),
+            ("overlay", overlay));
+
+        status.Should().Be(ExecutionJobStatus.Succeeded);
+        var features = ReadFeatures(uri!);
+        var overlayOnly = features.Should().ContainSingle(f => f.Geometry.EnvelopeInternal.MinX >= 10 - 1e-9).Which;
+        overlayOnly.Attributes.GetOptionalValue("OVERLAY_NAME").Should().Be("flood");
+        overlayOnly.Attributes.GetOptionalValue("NAME").Should().BeNull("an overlay value never lands in the input's column");
+        var intersection = features.Should().ContainSingle(f => f.Geometry.EnvelopeInternal.MinX >= 5 - 1e-9 && f.Geometry.EnvelopeInternal.MaxX <= 10 + 1e-9).Which;
+        intersection.Attributes.GetOptionalValue("NAME").Should().Be("parcel");
+        intersection.Attributes.GetOptionalValue("OVERLAY_NAME").Should().Be("flood");
+        features.Where(f => !Equals(f.Attributes.GetOptionalValue("NAME"), null))
+            .Should().OnlyContain(f => Equals(f.Attributes.GetOptionalValue("NAME"), "parcel"));
+    }
+
+    [UnitTest]
+    public async Task Union_InputAlreadyHoldsPrefixedName_OverlayFieldKeepsOneNameOnEveryPiece()
+    {
+        var input = Uri(Feature(Box(0, 0, 10, 10), ("OVERLAY_NAME", "input")));
+        var overlay = Uri(Feature(Box(5, 0, 15, 10), ("NAME", "flood")));
+
+        var (status, uri) = await RunAsync(
+            new OverlayUnionExecutor(Options()),
+            OverlayUnionExecutor.HandledProcessId,
+            ("input", input),
+            ("overlay", overlay));
+
+        status.Should().Be(ExecutionJobStatus.Succeeded);
+        var withOverlay = ReadFeatures(uri!).Where(f => f.Geometry.EnvelopeInternal.MaxX > 10 - 1e-9 || f.Geometry.EnvelopeInternal.MinX >= 5 - 1e-9).ToList();
+        withOverlay.Should().HaveCount(2, "the intersection and the overlay-only piece");
+        withOverlay.Should().OnlyContain(f => Equals(f.Attributes.GetOptionalValue("OVERLAY_OVERLAY_NAME"), "flood"));
+    }
+
+    [UnitTest]
+    public async Task Union_OverlayHoldsBothNameAndPrefixedName_EachOverlayFieldKeepsItsOwnColumn()
+    {
+        var input = Uri(Feature(Box(0, 0, 10, 10), ("OVERLAY_NAME", "input")));
+        var overlay = Uri(Feature(Box(5, 0, 15, 10), ("NAME", "flood"), ("OVERLAY_NAME", "zone-a")));
+
+        var (status, uri) = await RunAsync(
+            new OverlayUnionExecutor(Options()),
+            OverlayUnionExecutor.HandledProcessId,
+            ("input", input),
+            ("overlay", overlay));
+
+        status.Should().Be(ExecutionJobStatus.Succeeded);
+        var withOverlay = ReadFeatures(uri!).Where(f => f.Geometry.EnvelopeInternal.MaxX > 10 - 1e-9 || f.Geometry.EnvelopeInternal.MinX >= 5 - 1e-9).ToList();
+        withOverlay.Should().HaveCount(2, "the intersection and the overlay-only piece");
+        withOverlay.Should().OnlyContain(f =>
+            Equals(f.Attributes.GetOptionalValue("OVERLAY_OVERLAY_NAME"), "flood")
+            && Equals(f.Attributes.GetOptionalValue("OVERLAY_OVERLAY_OVERLAY_NAME"), "zone-a"));
     }
 
     [UnitTest]

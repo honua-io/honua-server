@@ -742,6 +742,12 @@ internal sealed partial class FeatureServerQueryHandler(
                 var statisticsResponse = BuildStatisticsResponse(
                     queryLayer.Resource, statisticsDefs, groupByFields, boundedStatisticsRows, statisticsExceeded);
                 HonuaTelemetry.SetSuccess(featureActivity, statisticsResponse.Features!.Length);
+                if (string.Equals(format, "pbf", StringComparison.OrdinalIgnoreCase))
+                {
+                    var (statisticsPayload, statisticsContentType) = PbfQueryFormatter.FormatStatisticsAsPbf(statisticsResponse);
+                    return await CreateCachedBytesResultAsync(statisticsPayload, statisticsContentType);
+                }
+
                 return await CreateCachedResultAsync(statisticsResponse, FeatureServerJsonContext.Default.QueryResponse, "application/json");
             }
 

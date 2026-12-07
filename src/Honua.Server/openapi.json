@@ -746,6 +746,14 @@
                             "type": "array",
                             "items": {}
                           },
+                          "truncated": {
+                            "type": "boolean",
+                            "description": "distinct and grouped-count: true when more values matched than limit returned."
+                          },
+                          "otherCount": {
+                            "type": "integer",
+                            "description": "grouped-count: matching features in the groups past limit; with the groups it accounts for every matching feature, barring concurrent edits."
+                          },
                           "bins": {
                             "type": "array",
                             "items": {
