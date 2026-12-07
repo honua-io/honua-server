@@ -528,7 +528,7 @@ internal sealed class PostgresRasterImportService : IRasterImportService
         command.AddParameter("@layerId", request.LayerId);
         command.AddParameter("@name", request.Name);
         command.AddParameter("@description", (object?)request.Description ?? DBNull.Value);
-        command.AddParameter("@acquisitionDate", (object?)request.AcquisitionDate ?? DBNull.Value);
+        command.AddParameter("@acquisitionDate", request.AcquisitionDate.HasValue ? (object)request.AcquisitionDate.Value : DBNull.Value);
         command.AddParameter("@rasterData", ingest.FileBytes);
         command.AddParameter("@secondBandIsAlpha", PngDeclaresGrayAlpha(ingest.FileBytes));
 
