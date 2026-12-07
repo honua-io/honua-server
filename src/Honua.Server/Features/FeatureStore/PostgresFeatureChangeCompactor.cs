@@ -4,6 +4,7 @@
 using System.Data;
 using System.Globalization;
 using Honua.ControlPlane;
+using Honua.Db.Postgres.Features.Infrastructure;
 using Honua.Server.Features.Orchestration;
 using Microsoft.Extensions.Options;
 using Npgsql;
@@ -71,7 +72,7 @@ internal sealed partial class PostgresFeatureChangeCompactor(
             return 0;
         }
 
-        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+        await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
         return deleted.Value;
     }
 
@@ -249,7 +250,7 @@ internal sealed partial class PostgresFeatureChangeCompactor(
         var clearPreImage = await HasPreImageColumnsAsync(session, cancellationToken).ConfigureAwait(false)
             ? ", pre_geometry = NULL, pre_attributes = NULL, pre_created_at = NULL, pre_updated_at = NULL"
             : string.Empty;
-        var sql = string.Format(CultureInfo.InvariantCulture, CompactionBatchSqlTemplate, clearPreImage);
+        var sql = CompactionBatchSqlTemplate.Replace("{0}", clearPreImage, StringComparison.Ordinal);
 
         await using var command = new NpgsqlCommand(sql, session.Connection, session.Transaction);
         command.Parameters.AddWithValue("@cutoff", NpgsqlDbType.Bigint, batch.Cutoff);
