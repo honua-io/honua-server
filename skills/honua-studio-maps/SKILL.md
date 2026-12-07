@@ -7,8 +7,8 @@
 
 # Compose and save a Studio map
 
-Read the install's `AGENTS.md`. Open Studio in Console for interactive editing,
-or discover the Studio MCP tools on the serving endpoint with `?view=setup` for
+Open Studio in Console for interactive editing, or use the Honua MCP endpoint
+you are connected to and discover the Studio MCP tools with `?view=setup` for
 the same draft lifecycle. Discover the catalog layers with `honua_list_layers`
 and `honua_describe_layer` first.
 
