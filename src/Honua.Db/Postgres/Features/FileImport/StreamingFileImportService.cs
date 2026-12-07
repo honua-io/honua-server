@@ -602,7 +602,8 @@ internal sealed partial class StreamingFileImportService : IFileImportService
             bool replacementBlocked;
             IReadOnlyList<ImportTypedColumn> typedColumns;
             ImportTargetChange? targetChange;
-            (importedCount, failedCount, repairedCount, warnings, rowIssues, physicalTableName, replacementBlocked, typedColumns, targetSrid, targetChange) = await ImportStreamingAsync(
+            string? keyField;
+            (importedCount, failedCount, repairedCount, warnings, rowIssues, physicalTableName, replacementBlocked, typedColumns, targetSrid, targetChange, keyField) = await ImportStreamingAsync(
                 request,
                 fileStream,
                 format.Value,
@@ -692,7 +693,8 @@ internal sealed partial class StreamingFileImportService : IFileImportService
                     ? rowIssues
                     : [.. preflightWarnings, .. rowIssues],
                 TypedColumns = typedColumns,
-                TargetChange = targetChange
+                TargetChange = targetChange,
+                KeyField = keyField
             };
             return result;
         }

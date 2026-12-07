@@ -587,6 +587,7 @@ internal static partial class ImportEndpoints
             TargetSrid = request.TargetSrid,
             TargetSchema = request.TargetSchema,
             LoadMode = request.LoadMode.ToLoadMode(),
+            KeyField = NormalizeKeyField(request.KeyField),
             ForceBackground = request.ForceBackground,
             TrackProgress = request.TrackProgress
         };
@@ -734,6 +735,7 @@ internal static partial class ImportEndpoints
                 CoordinateEpoch = request.CoordinateEpoch,
                 TargetSrid = request.TargetSrid,
                 LoadMode = request.LoadMode,
+                KeyColumns = request.KeyField is { } keyField ? [keyField] : [],
                 ReportId = uploadId,
             });
 
@@ -1119,6 +1121,7 @@ internal static partial class ImportEndpoints
                 CoordinateEpoch = ParseCoordinateEpoch(fields),
                 TargetSchema = targetSchema,
                 LoadMode = (ImportUploadLoadModes.Find(fields.GetValueOrDefault(ImportUploadLoadModes.FieldName) ?? string.Empty) ?? ImportUploadLoadMode.CreateOnly).ToLoadMode(),
+                KeyField = NormalizeOptionalField(fields, "KeyField"),
                 ForceBackground = TryParseBool(fields, "ForceBackground"),
                 TrackProgress = TryParseBool(fields, "TrackProgress")
             };
@@ -1366,6 +1369,9 @@ internal static partial class ImportEndpoints
 
         return trimmed;
     }
+
+    internal static string? NormalizeKeyField(string? keyField)
+        => string.IsNullOrWhiteSpace(keyField) ? null : keyField.Trim();
 
     private static CsvImportOptions? CsvOptionsFor(ImportExecutionRequest request)
         => request is { CsvEncoding: null, LongitudeColumn: null, LatitudeColumn: null }
@@ -1799,6 +1805,7 @@ internal sealed record ImportUrlImportRequest
     public double? CoordinateEpoch { get; init; }
     public int? TargetSrid { get; init; }
     public ImportUploadLoadMode LoadMode { get; init; } = ImportUploadLoadMode.CreateOnly;
+    public string? KeyField { get; init; }
     public bool ForceBackground { get; init; }
     public bool TrackProgress { get; init; }
 }
@@ -1834,6 +1841,7 @@ internal sealed record ImportExecutionRequest
     public double? CoordinateEpoch { get; init; }
     public int? TargetSrid { get; init; }
     public ImportLoadMode LoadMode { get; init; } = ImportLoadMode.CreateOnly;
+    public string? KeyField { get; init; }
     public bool ForceBackground { get; init; }
     public bool TrackProgress { get; init; }
 }

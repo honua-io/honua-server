@@ -348,7 +348,7 @@ internal static class FileGdbReader
         var attributes = new AttributesTable();
         foreach (var field in fields)
         {
-            if (field.FieldType is GdbFieldType.ObjectId or GdbFieldType.Geometry)
+            if (field.FieldType == GdbFieldType.Geometry)
             {
                 continue;
             }

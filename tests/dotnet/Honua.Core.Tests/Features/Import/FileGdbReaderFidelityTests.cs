@@ -188,6 +188,32 @@ public sealed class FileGdbReaderFidelityTests
             .And.NotContain(nameof(MultiPoint));
     }
 
+    [UnitTest]
+    public async Task ReadLayerStreamingAsync_RowDeletedInArcGis_KeepsEachRowsObjectIdAsAnAttribute()
+    {
+        using var gdb = ExtractedGdb.Open();
+        var layer = FileGdbReader.DiscoverLayers(gdb.Path).Single(candidate => candidate.Name == "point");
+        var before = await ReadObjectIdsAsync(gdb, layer);
+        before.Should().HaveCountGreaterThan(2);
+
+        gdb.DeleteRow(layer.FileNumber, objectId: 2);
+        var after = await ReadObjectIdsAsync(gdb, layer);
+
+        after.Should().Equal(before.Where(objectId => objectId != 2));
+    }
+
+    private static async Task<List<int>> ReadObjectIdsAsync(ExtractedGdb gdb, FileGdbReader.FileGdbLayerInfo layer)
+    {
+        var objectIds = new List<int>();
+        await foreach (var feature in FileGdbReader.ReadLayerStreamingAsync(gdb.Path, layer, CancellationToken.None))
+        {
+            var name = feature.Attributes.GetNames().Single(name => name.Equals("OBJECTID", StringComparison.OrdinalIgnoreCase));
+            objectIds.Add((int)feature.Attributes[name]);
+        }
+
+        return objectIds;
+    }
+
     private static byte[] Blob(uint typeCode, byte[] body)
     {
         var blob = new List<byte>();
@@ -237,6 +263,16 @@ public sealed class FileGdbReaderFidelityTests
             {
                 File.Delete(file);
             }
+        }
+
+        // Models a row deleted in ArcGIS: its index entry is cleared and the row keeps no ObjectID.
+        public void DeleteRow(int fileNumber, int objectId)
+        {
+            var indexPath = System.IO.Path.Join(Path, $"a{fileNumber:x8}.gdbtablx");
+            var index = File.ReadAllBytes(indexPath);
+            var entrySize = BitConverter.ToInt32(index, 12);
+            Array.Clear(index, 16 + ((objectId - 1) * entrySize), entrySize);
+            File.WriteAllBytes(indexPath, index);
         }
 
         public void Dispose() => Directory.Delete(_root, recursive: true);

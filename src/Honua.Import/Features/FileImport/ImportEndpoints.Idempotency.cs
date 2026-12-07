@@ -71,6 +71,7 @@ internal static partial class ImportEndpoints
         ("latitudeColumn", request.LatitudeColumn),
         ("coordinateEpoch", request.CoordinateEpoch?.ToString("R", CultureInfo.InvariantCulture)),
         ("loadMode", request.LoadMode.ToString()),
+        ("keyField", request.KeyField),
         ("forceBackground", request.ForceBackground ? "true" : "false"),
         ("trackProgress", request.TrackProgress ? "true" : "false"),
     ];
