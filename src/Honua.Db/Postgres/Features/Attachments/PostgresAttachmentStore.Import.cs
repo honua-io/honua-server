@@ -179,15 +179,14 @@ internal sealed partial class PostgresAttachmentStore
             await remap.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         }
 
-        // A parent that was not loaded still carries its pre-swap feature id. When that id was
-        // assigned to a different loaded feature, leave the attachment off every live feature.
+        // A parent that was not loaded in the replacement still carries its pre-swap feature id.
+        // Leave every removed parent's attachments off live features so deleted ids stay clean.
         await using (var detach = new NpgsqlCommand($"""
             UPDATE {tables.Attachments} AS attachment
             SET feature_id = -attachment.id
             WHERE attachment.layer_id = $1
               AND attachment.import_parent_id IS NOT NULL
               AND attachment.feature_id > 0
-              AND attachment.feature_id = ANY($2::bigint[])
               AND NOT EXISTS (
                   SELECT 1
                   FROM unnest($3::bigint[], $2::bigint[]) AS mapped(parent_id, target_id)

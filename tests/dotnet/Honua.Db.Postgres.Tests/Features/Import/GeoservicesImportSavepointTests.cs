@@ -156,8 +156,10 @@ public sealed class GeoservicesImportSavepointTests(PostgresFixture fixture)
         GeoservicesLayerInfo layer, GeoServicesSourceFeature[] features, CancellationToken cancellationToken)
     {
         var method = typeof(GeoservicesImportService).GetMethod("InsertFeaturesAsync", BindingFlags.NonPublic | BindingFlags.Instance)!;
+        var featureInsertType = typeof(GeoservicesImportService).GetNestedType("FeatureInsert", BindingFlags.NonPublic)!;
+        var featureInsert = Activator.CreateInstance(featureInsertType, 4326)!;
         return (Task<GeoservicesImportService.InsertFeaturesResult>)method.Invoke(service,
-            [connection, transaction, "pg_temp", "savepoint_features", layer, features, 4326, cancellationToken])!;
+            [connection, transaction, "pg_temp", "savepoint_features", layer, features, featureInsert, cancellationToken])!;
     }
 
     private static GeoservicesImportService CreateService() => new(

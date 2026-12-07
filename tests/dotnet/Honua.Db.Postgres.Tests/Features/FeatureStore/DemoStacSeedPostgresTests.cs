@@ -1164,6 +1164,7 @@ public sealed class DemoStacSeedPostgresTests(PostgresFixture fixture)
             owner_id TEXT NULL,
             sync_model TEXT NOT NULL,
             layer_ids INT[] NOT NULL,
+            storage_layer_ids INT[] NULL,
             created_at TIMESTAMPTZ NOT NULL,
             last_sync_time TIMESTAMPTZ NOT NULL,
             last_sync_generation BIGINT NOT NULL DEFAULT 0,

@@ -144,6 +144,7 @@ internal sealed class PostgresFeatureLayerCopyService(
                 Table = table,
                 LayerName = targetLayerName,
                 GeometryColumn = geometryField,
+                GeometryType = ResolvePublishGeometryType(resource.Spatial?.GeometryType),
                 PrimaryKey = primary,
                 Fields = fields.Select(f => f.Name).ToArray(),
                 Srid = srid,
@@ -198,9 +199,13 @@ internal sealed class PostgresFeatureLayerCopyService(
     {
         await using var connection = new NpgsqlConnection(connectionString);
         await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
-        await using var lookup = new NpgsqlCommand($"SELECT layer_id FROM {_layersTable} WHERE table_schema = @schema AND table_name = @table", connection);
+        var viewPrefix = table + "__";
+        await using var lookup = new NpgsqlCommand(
+            $"SELECT layer_id FROM {_layersTable} WHERE table_schema = @schema AND (table_name = @table OR starts_with(table_name, @viewPrefix))",
+            connection);
         lookup.Parameters.AddWithValue("schema", schema);
         lookup.Parameters.AddWithValue("table", table);
+        lookup.Parameters.AddWithValue("viewPrefix", viewPrefix);
         var layerId = await lookup.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
         if (layerId is int id)
         {
@@ -215,17 +220,29 @@ internal sealed class PostgresFeatureLayerCopyService(
             }, current.Etag, cancellationToken).ConfigureAwait(false);
         }
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
-        await using var remove = new NpgsqlCommand($"DELETE FROM {_layersTable} WHERE table_schema = @schema AND table_name = @table", connection, transaction);
+        await using var remove = new NpgsqlCommand(
+            $"DELETE FROM {_layersTable} WHERE table_schema = @schema AND (table_name = @table OR starts_with(table_name, @viewPrefix))",
+            connection,
+            transaction);
         remove.Parameters.AddWithValue("schema", schema);
         remove.Parameters.AddWithValue("table", table);
+        remove.Parameters.AddWithValue("viewPrefix", viewPrefix);
         await remove.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         if (await ImportTableOwnership.AssertOwnedAsync(connection, schema, table, cancellationToken).ConfigureAwait(false))
         {
-            await using var drop = new NpgsqlCommand($"DROP TABLE {SqlIdentifier.QuoteIdentifier(schema)}.{SqlIdentifier.QuoteIdentifier(table)}", connection, transaction);
+            await using var drop = new NpgsqlCommand($"DROP TABLE {SqlIdentifier.QuoteIdentifier(schema)}.{SqlIdentifier.QuoteIdentifier(table)} CASCADE", connection, transaction);
             await drop.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         }
         await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
     }
+
+    private static string? ResolvePublishGeometryType(MetadataV2GeometryType? geometryType) => geometryType switch
+    {
+        MetadataV2GeometryType.Point or MetadataV2GeometryType.MultiPoint => "Point",
+        MetadataV2GeometryType.LineString or MetadataV2GeometryType.MultiLineString => "LineString",
+        MetadataV2GeometryType.Polygon or MetadataV2GeometryType.MultiPolygon => "Polygon",
+        _ => null
+    };
 
     // timestamp without time zone drops an offset using the session TimeZone.
     // Store the UTC wall clock so a DateTime field keeps its instant.
