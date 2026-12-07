@@ -39,12 +39,16 @@ public sealed partial class PostgresRasterStoreUnalignedMosaicTests
         await using var connection = await fixture.GetConnectionAsync(schemaName);
         await using var command = connection.CreateCommand();
         command.CommandText = """
-            INSERT INTO raster_data (layer_id, name, raster, acquisition_date, created_at)
-            SELECT @layerId, 'utm', ST_AddBand(
-                       ST_MakeEmptyRaster(2, 2, 500000, 4200000, 10, -10, 0, 0, 26910),
-                       '32BF'::text, @value, -9999::double precision),
-                   now(), now()
-            RETURNING id;
+            SELECT insert_raster_data(
+                @layerId,
+                'utm',
+                ST_AddBand(
+                    ST_MakeEmptyRaster(2, 2, 500000, 4200000, 10, -10, 0, 0, 26910),
+                    '32BF'::text, @value, -9999::double precision),
+                NULL,
+                now(),
+                FALSE,
+                now());
             """;
         command.Parameters.AddWithValue("layerId", LayerId);
         command.Parameters.AddWithValue("value", UtmPixelValue);

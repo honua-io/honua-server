@@ -126,6 +126,11 @@ BEGIN
     END IF;
 
     ALTER TABLE $HonuaSchema$.raster_data
+        ADD COLUMN IF NOT EXISTS width INTEGER,
+        ADD COLUMN IF NOT EXISTS height INTEGER,
+        ADD COLUMN IF NOT EXISTS band_count INTEGER,
+        ADD COLUMN IF NOT EXISTS pixel_type VARCHAR(10),
+        ADD COLUMN IF NOT EXISTS srid INTEGER,
         ADD COLUMN IF NOT EXISTS description TEXT,
         ADD COLUMN IF NOT EXISTS second_band_is_alpha BOOLEAN NOT NULL DEFAULT FALSE,
         ADD COLUMN IF NOT EXISTS upper_left_x DOUBLE PRECISION,

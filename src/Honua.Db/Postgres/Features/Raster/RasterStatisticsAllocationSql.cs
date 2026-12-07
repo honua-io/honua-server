@@ -5,13 +5,14 @@ namespace Honua.Db.Postgres.Features.Raster;
 
 internal static class RasterStatisticsAllocationSql
 {
-    internal static string CreateCtes()
+    internal static string CreateCtes(bool useBandCountColumn = false)
     {
         var reference = RasterMosaicSql.CreateReferenceGridExpression("source");
+        var bandCountExpr = useBandCountColumn ? "band_count" : "ST_NumBands(rast)";
         return $"""
             headers AS MATERIALIZED (
                 SELECT ST_Width(rast) AS width, ST_Height(rast) AS height,
-                       ST_NumBands(rast) AS bands,
+                       {bandCountExpr} AS bands,
                        ST_UpperLeftX(rast)::numeric AS x, ST_UpperLeftY(rast)::numeric AS y,
                        ST_ScaleX(rast)::numeric AS a, ST_SkewX(rast)::numeric AS b,
                        ST_SkewY(rast)::numeric AS c, ST_ScaleY(rast)::numeric AS d,

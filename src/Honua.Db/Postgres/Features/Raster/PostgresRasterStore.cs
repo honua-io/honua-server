@@ -3150,7 +3150,19 @@ internal sealed partial class PostgresRasterStore : IRasterStore
                 SELECT unnest(@rasterIds) AS raster_id
             ),
             source AS MATERIALIZED (
-                SELECT raster AS rast,
+                SELECT CASE
+                           WHEN width IS NULL OR height IS NULL
+                             OR upper_left_x IS NULL OR upper_left_y IS NULL
+                             OR scale_x IS NULL OR scale_y IS NULL
+                           THEN NULL::raster
+                           ELSE ST_MakeEmptyRaster(
+                               width, height,
+                               upper_left_x, upper_left_y,
+                               scale_x, scale_y,
+                               skew_x, skew_y,
+                               COALESCE(srid, 0))
+                       END AS rast,
+                       COALESCE(band_count, 0) AS band_count,
                        id,
                        created_at,
                        COALESCE(acquisition_date, created_at) AS effective_acquisition
@@ -3158,13 +3170,15 @@ internal sealed partial class PostgresRasterStore : IRasterStore
                 WHERE layer_id = @layerId
                   AND id IN (SELECT raster_id FROM requested)
             ),
-            {RasterStatisticsAllocationSql.CreateCtes()},
-            admitted_pixels AS (
+            {RasterStatisticsAllocationSql.CreateCtes(useBandCountColumn: true)},
+            admitted_pixels AS MATERIALIZED (
                 SELECT {_blocks.All("s")} AS rast, s.id, s.created_at, s.effective_acquisition
                 FROM admitted_source s
             ),
             merged AS (
-                SELECT {CreateMosaicAggregateExpression(mergeStrategy)} AS rast
+                SELECT {RasterMosaicSql.CreateMosaicAggregateExpression(
+                    mergeStrategy,
+                    new RasterMosaicExpressionOptions { AlignToSourceCte = "admitted_pixels" })} AS rast
                 FROM admitted_pixels
                 WHERE rast IS NOT NULL
             )

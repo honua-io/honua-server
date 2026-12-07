@@ -48,15 +48,15 @@ public static class RasterBlockStorage
 
     public static string AssembleRasterSql(string rowAlias = "rd", string? schemaName = null)
     {
-        var blocks = SchemaSearchPath.QualifyTable("raster_blocks", schemaName);
-        var restore = SchemaSearchPath.QualifyTable("restore_block_nodata", schemaName);
+        var blocks = QualifyOrSearchPath("raster_blocks", schemaName);
+        var restore = QualifyOrSearchPath("restore_block_nodata", schemaName);
         return $"(SELECT {restore}(ST_Union(b.rast), max(b.band_nodata)) FROM {blocks} b WHERE b.raster_data_id = {rowAlias}.id AND b.overview_factor = 1)";
     }
 
     public static string ReplaceRasterSql(string rasterTransformExpr, string whereClause = "TRUE", string? schemaName = null)
     {
-        var table = SchemaSearchPath.QualifyTable("raster_data", schemaName);
-        var writeBlocks = SchemaSearchPath.QualifyTable("write_raster_blocks", schemaName);
+        var table = QualifyOrSearchPath("raster_data", schemaName);
+        var writeBlocks = QualifyOrSearchPath("write_raster_blocks", schemaName);
         var assemble = AssembleRasterSql("rd", schemaName);
         return $"""
             WITH updated AS MATERIALIZED (
@@ -86,4 +86,9 @@ public static class RasterBlockStorage
             SELECT COUNT(*) FROM (SELECT {writeBlocks}(m.id, m.rast) FROM meta m JOIN headers h ON h.id = m.id) AS written
             """;
     }
+
+    private static string QualifyOrSearchPath(string objectName, string? schemaName)
+        => string.IsNullOrWhiteSpace(schemaName)
+            ? objectName
+            : SchemaSearchPath.QualifyTable(objectName, schemaName);
 }
