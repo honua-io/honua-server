@@ -34,13 +34,17 @@ public sealed class AdminDiscoveryMetadataEndpointsConcurrencyTests : IAsyncLife
     [InlineData("/api/v1/admin/services/test/discovery")]
     public async Task UpdateDiscovery_ConcurrentCommit_ReturnsConflictWithoutOverwriting(string path)
     {
+        var client = _fixture.CreateAdminClient();
         var before = _fixture.GetCurrentV2GraphSnapshot();
+        var current = await client.GetFromJsonAsync(
+            path,
+            DiscoveryMetadataJsonContext.Default.ApiResponseDiscoveryMetadataResponse);
         using var content = JsonContent.Create(new DiscoveryMetadataUpdateRequest
         {
-            Etag = before.Etag,
+            Etag = current!.Data!.Etag,
             Title = "Rejected title"
         }, DiscoveryMetadataJsonContext.Default.DiscoveryMetadataUpdateRequest);
-        var response = await _fixture.CreateAdminClient().PutAsync(path, content);
+        var response = await client.PutAsync(path, content);
         response.StatusCode.Should().Be(HttpStatusCode.Conflict);
         _fixture.GetCurrentV2GraphSnapshot().Graph.Should().BeSameAs(before.Graph);
     }

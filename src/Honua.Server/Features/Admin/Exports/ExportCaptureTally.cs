@@ -38,9 +38,9 @@ internal sealed class ExportCaptureTally(ExportFields fields, long expectedCount
 
     public (double[] Bounds, IReadOnlyList<string> GeometryTypes) Extent()
     {
-        if (_envelope.IsNull || _envelope.Width <= 0 || _envelope.Height <= 0)
+        if (_envelope.IsNull)
         {
-            throw new ExportException("Export needs features whose geometries cover an area.");
+            throw new ExportException("Export needs at least one feature with a non-empty geometry.");
         }
 
         return ([_envelope.MinX, _envelope.MinY, _envelope.MaxX, _envelope.MaxY], _geometryTypes.ToList());

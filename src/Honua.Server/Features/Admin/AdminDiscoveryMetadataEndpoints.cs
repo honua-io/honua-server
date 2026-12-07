@@ -22,6 +22,7 @@ internal static class AdminDiscoveryMetadataEndpoints
     private const int MaxKeywordLength = 256;
     private const int MaxKeywords = 100;
     private const int RecentHistoryLimit = 10;
+    private const int MaxSaveAttempts = 4;
 
     public static void MapAdminDiscoveryMetadataEndpoints(this IEndpointRouteBuilder endpoints)
     {
@@ -105,32 +106,27 @@ internal static class AdminDiscoveryMetadataEndpoints
             return Problem(context, 400, string.Join(" ", schemaErrors));
 
         var store = context.RequestServices.GetRequiredService<IMetadataV2GraphStore>();
-        var snapshot = await store.GetCurrentAsync(context.RequestAborted).ConfigureAwait(false);
-        if (!string.Equals(snapshot.Etag, request.Etag, StringComparison.Ordinal))
-            return Problem(context, 409, "Metadata changed. Reload before saving.");
+        var (saved, saveError) = await SaveWithConcurrencyRetryAsync(context, store, snapshot =>
+        {
+            if (!DiscoveryMetadataPrecondition.MatchesSchemas(snapshot.Graph, request.Etag))
+                return (null, Problem(context, 409, "Metadata changed. Reload before saving."));
 
-        var updatedGraph = snapshot.Graph with
-        {
-            CustomFieldSchemas = request.Schemas.Length == 0 ? null : request.Schemas,
-            Revision = snapshot.Graph.Revision + 1,
-        };
-        var graphValidation = MetadataV2GraphValidator.Validate(updatedGraph);
-        if (!graphValidation.IsValid)
-            return Problem(context, 400, string.Join(" ", graphValidation.Errors));
-
-        MetadataV2GraphSnapshot saved;
-        try
-        {
-            saved = await store.SaveAsync(updatedGraph, snapshot.Etag, context.RequestAborted).ConfigureAwait(false);
-        }
-        catch (MetadataV2GraphConcurrencyException)
-        {
-            return Problem(context, 409, "Metadata changed. Reload before saving.");
-        }
+            var updatedGraph = snapshot.Graph with
+            {
+                CustomFieldSchemas = request.Schemas.Length == 0 ? null : request.Schemas,
+                Revision = snapshot.Graph.Revision + 1,
+            };
+            var graphValidation = MetadataV2GraphValidator.Validate(updatedGraph);
+            return graphValidation.IsValid
+                ? (updatedGraph, null)
+                : (null, Problem(context, 400, string.Join(" ", graphValidation.Errors)));
+        }).ConfigureAwait(false);
+        if (saveError is not null)
+            return saveError;
 
         var cache = context.RequestServices.GetRequiredService<OutputCacheInvalidationService>();
         await cache.InvalidateServiceCatalogAsync(null, null, context.RequestAborted).ConfigureAwait(false);
-        return RespondSchemas(saved);
+        return RespondSchemas(saved!);
     }
 
     private static async Task<IResult> ReadTargetHistoryAsync(
@@ -189,34 +185,56 @@ internal static class AdminDiscoveryMetadataEndpoints
         if (error is not null)
             return Problem(context, 400, error);
         var store = context.RequestServices.GetRequiredService<IMetadataV2GraphStore>();
-        var snapshot = await store.GetCurrentAsync(context.RequestAborted).ConfigureAwait(false);
-        var target = resolve(snapshot);
-        if (!target.IsValid)
-            return ServiceResourceValidationHelpers.CreateAdminValidationProblem(context, target, "Metadata target not found.");
-        if (!IsTargetTenantVisible(context, snapshot, target.Resource!))
-            return Problem(context, StatusCodes.Status404NotFound, "Metadata target not found.");
-        if (!string.Equals(snapshot.Etag, request.Etag, StringComparison.Ordinal))
-            return Problem(context, 409, "Metadata changed. Reload before saving.");
-
-        if (CustomFieldsError(snapshot, target.Resource!, request) is { } customError)
-            return Problem(context, 400, customError);
-
         var editedAt = (context.RequestServices.GetService<TimeProvider>() ?? TimeProvider.System).GetUtcNow();
-        MetadataV2GraphSnapshot saved;
-        try
+        var (saved, saveError) = await SaveWithConcurrencyRetryAsync(context, store, snapshot =>
         {
-            saved = await store.SaveAsync(target.Resource!.Apply(snapshot.Graph, request, editedAt),
-                snapshot.Etag, context.RequestAborted).ConfigureAwait(false);
-        }
-        catch (MetadataV2GraphConcurrencyException)
-        {
-            return Problem(context, 409, "Metadata changed. Reload before saving.");
-        }
+            var target = resolve(snapshot);
+            if (!target.IsValid)
+                return (null, ServiceResourceValidationHelpers.CreateAdminValidationProblem(context, target, "Metadata target not found."));
+            if (!IsTargetTenantVisible(context, snapshot, target.Resource!))
+                return (null, Problem(context, StatusCodes.Status404NotFound, "Metadata target not found."));
+            if (!DiscoveryMetadataPrecondition.Matches(snapshot.Graph, target.Resource!, request.Etag))
+                return (null, Problem(context, 409, "Metadata changed. Reload before saving."));
+            if (CustomFieldsError(snapshot, target.Resource!, request) is { } customError)
+                return (null, Problem(context, 400, customError));
+            return (target.Resource!.Apply(snapshot.Graph, request, editedAt), null);
+        }).ConfigureAwait(false);
+        if (saveError is not null)
+            return saveError;
+
         var cache = context.RequestServices.GetRequiredService<OutputCacheInvalidationService>();
         await cache.InvalidateServiceCatalogAsync(null, null, context.RequestAborted).ConfigureAwait(false);
-        var savedTarget = resolve(saved).Resource!;
+        var savedTarget = resolve(saved!).Resource!;
         var history = await ReadRecentHistoryAsync(context, savedTarget).ConfigureAwait(false);
-        return Respond(saved, savedTarget, history);
+        return Respond(saved!, savedTarget, history);
+    }
+
+    private static async Task<(MetadataV2GraphSnapshot? Saved, IResult? Error)> SaveWithConcurrencyRetryAsync(
+        HttpContext context,
+        IMetadataV2GraphStore store,
+        Func<MetadataV2GraphSnapshot, (MetadataV2Graph? Updated, IResult? Error)> prepare)
+    {
+        for (var attempt = 0; attempt < MaxSaveAttempts; attempt++)
+        {
+            var snapshot = await store.GetCurrentAsync(context.RequestAborted).ConfigureAwait(false);
+            var (updated, error) = prepare(snapshot);
+            if (error is not null)
+                return (null, error);
+            try
+            {
+                return (await store.SaveAsync(updated!, snapshot.Etag, context.RequestAborted).ConfigureAwait(false), null);
+            }
+            catch (MetadataV2GraphConcurrencyException) when (attempt + 1 < MaxSaveAttempts)
+            {
+                continue;
+            }
+            catch (MetadataV2GraphConcurrencyException)
+            {
+                return (null, Problem(context, 409, "Metadata changed. Reload before saving."));
+            }
+        }
+
+        return (null, Problem(context, 409, "Metadata changed. Reload before saving."));
     }
 
     // Values the request writes must be declared; values already stored are only checked against their schema.
@@ -281,7 +299,7 @@ internal static class AdminDiscoveryMetadataEndpoints
             .ToArray();
         return Results.Json(ApiResponse<DiscoveryMetadataResponse>.CreateSuccess(new()
         {
-            Etag = snapshot.Etag,
+            Etag = DiscoveryMetadataPrecondition.Compute(snapshot.Graph, target),
             EntityId = target.Metadata.Id,
             Title = target.Metadata.Title,
             Description = target.Metadata.Description,
@@ -302,7 +320,7 @@ internal static class AdminDiscoveryMetadataEndpoints
     private static IResult RespondSchemas(MetadataV2GraphSnapshot snapshot) =>
         Results.Json(ApiResponse<MetadataCustomFieldSchemasResponse>.CreateSuccess(new()
         {
-            Etag = snapshot.Etag,
+            Etag = DiscoveryMetadataPrecondition.ComputeSchemas(snapshot.Graph),
             Environment = snapshot.Graph.Environment,
             Schemas = snapshot.Graph.CustomFieldSchemas ?? [],
         }), DiscoveryMetadataJsonContext.Default.ApiResponseMetadataCustomFieldSchemasResponse);

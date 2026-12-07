@@ -66,7 +66,7 @@ public static class ExportVersionRules
     private static bool IsInverted(JsonNode bounds)
     {
         var values = bounds.AsArray().Select(value => value!.GetValue<double>()).ToArray();
-        return values[0] >= values[2] || values[1] >= values[3];
+        return values[0] > values[2] || values[1] > values[3];
     }
 
     private static IEnumerable<string> ArtifactFields(JsonObject artifact) =>

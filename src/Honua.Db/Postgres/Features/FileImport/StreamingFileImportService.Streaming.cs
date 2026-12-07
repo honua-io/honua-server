@@ -488,6 +488,10 @@ internal sealed partial class StreamingFileImportService
                 {
                     completionWarningsBuilder.AddRange(sourceIds.Warnings(typedColumns));
                     completionWarningsBuilder.AddRange(typedColumnInference.ValueWarnings(typedColumns));
+                    if (hadExistingTarget)
+                    {
+                        await AppendManagedLayerWarningAsync(connection, (targetSchema, allowedTableName), completionWarningsBuilder);
+                    }
                 }
 
                 if (dataCommitted && cancellationToken.IsCancellationRequested)
@@ -765,5 +769,28 @@ internal sealed partial class StreamingFileImportService
         {
             _performanceMonitor.RecordCounter("honua_import_failures_total", failedCount, tags);
         }
+    }
+
+    private async Task AppendManagedLayerWarningAsync(
+        NpgsqlConnection connection,
+        (string Schema, string Table) target,
+        List<string> warnings)
+    {
+        var managedLayers = await PublishedImportLayers.ReadManagedLayerNamesAsync(
+            connection,
+            new(_schemaConfiguration.MetadataSchema, target.Schema, target.Table),
+            CancellationToken.None);
+        if (managedLayers.Count > 0)
+        {
+            warnings.Add(FormatManagedLayersNotUpdatedWarning(managedLayers));
+        }
+    }
+
+    private static string FormatManagedLayersNotUpdatedWarning(List<string> managedLayers)
+    {
+        var listed = string.Join(", ", managedLayers.Select(static name => $"'{name}'"));
+        return managedLayers.Count == 1
+            ? $"Published editable layer {listed} keeps its own managed copy and was not updated by this import; edit the layer's features directly or republish it from the updated table."
+            : $"Published editable layers {listed} keep their own managed copies and were not updated by this import; edit each layer's features directly or republish it from the updated table.";
     }
 }
