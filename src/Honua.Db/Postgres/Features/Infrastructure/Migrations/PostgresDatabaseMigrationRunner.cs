@@ -555,6 +555,8 @@ internal sealed partial class PostgresDatabaseMigrationRunner : IDatabaseMigrati
 
         public bool HasPostDropPayloadRasterData { get; init; }
 
+        public string? RasterExternalStorageMigration { get; init; }
+
         public bool IncludeConfiguredSchemaAdoption { get; init; }
 
         public required string ConfiguredSchemaAdoptionMigration { get; init; }
@@ -613,6 +615,7 @@ internal sealed partial class PostgresDatabaseMigrationRunner : IDatabaseMigrati
             MetadataSchemaVariable = _metadataSchemaVariable,
             IncludeRasterProviderMigrations = context.IncludeRasterProviderMigrations,
             HasPostDropPayloadRasterData = context.HasPostDropPayloadRasterData,
+            RasterExternalStorageMigration = _migrations.RasterExternalStorageMigration,
             IncludeConfiguredSchemaAdoption = _includeConfiguredSchemaAdoption,
             ConfiguredSchemaAdoptionMigration = _migrations.ConfiguredSchemaAdoptionMigration,
             AttachmentSchema = context.AttachmentSchema,
@@ -709,9 +712,9 @@ internal sealed partial class PostgresDatabaseMigrationRunner : IDatabaseMigrati
             schemaBoundProvider = new RegistrySchemaScriptProvider(schemaBoundProvider, spec.RegistrySchema);
         }
 
-        if (spec.HasPostDropPayloadRasterData)
+        if (spec.HasPostDropPayloadRasterData && spec.RasterExternalStorageMigration is { } externalStorageMigration)
         {
-            schemaBoundProvider = new PostDropRasterPayloadScriptProvider(schemaBoundProvider);
+            schemaBoundProvider = new PostDropRasterPayloadScriptProvider(schemaBoundProvider, externalStorageMigration);
         }
 
         return spec.AttachmentSchema is null

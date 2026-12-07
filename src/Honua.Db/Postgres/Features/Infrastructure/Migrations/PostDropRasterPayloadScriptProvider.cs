@@ -12,9 +12,10 @@ namespace Honua.Db.Postgres.Features.Infrastructure.Migrations;
 // column before DbUp journals historical migrations. Strip only the legacy raster_data.raster lines
 // from frozen pre-260 scripts so first-run adoption and schema provisioning complete cleanly
 // before 260_DropRasterDataPayload.sql ensures headers, indexes, and raster_blocks.
-internal sealed class PostDropRasterPayloadScriptProvider(IScriptProvider source) : IScriptProvider
+internal sealed class PostDropRasterPayloadScriptProvider(
+    IScriptProvider source,
+    string rasterExternalStorageMigration) : IScriptProvider
 {
-    private const string ExternalStorageMigration = "Honua.Server.Migrations.055_SetRasterDataExternalStorage.sql";
     private const string RasterColumnStorageMarker = "raster_data ALTER COLUMN raster SET STORAGE EXTERNAL";
 
     private static readonly string[] _omittedRasterTableMarkers =
@@ -28,7 +29,7 @@ internal sealed class PostDropRasterPayloadScriptProvider(IScriptProvider source
     public IEnumerable<SqlScript> GetScripts(IConnectionManager connectionManager)
         => source.GetScripts(connectionManager).Select(Render);
 
-    internal static SqlScript Render(SqlScript script)
+    internal SqlScript Render(SqlScript script)
     {
         if (script.Name == PostgresCoreSchemaGuard.RasterTablesMigration)
         {
@@ -43,7 +44,7 @@ internal sealed class PostDropRasterPayloadScriptProvider(IScriptProvider source
                 script.SqlScriptOptions);
         }
 
-        if (script.Name == ExternalStorageMigration)
+        if (script.Name == rasterExternalStorageMigration)
         {
             var lines = script.Contents.Split('\n');
             for (var i = 0; i < lines.Length; i++)
