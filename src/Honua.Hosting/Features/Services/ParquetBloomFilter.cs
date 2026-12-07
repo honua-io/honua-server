@@ -32,31 +32,40 @@ internal static class ParquetBloomFilter
         0x705495c7U, 0x2df1424bU, 0x9efc4947U, 0x5c6bfb31U
     ];
 
-    public static async Task<byte[]> AddToTextColumnAsync(byte[] parquet, string columnName, CancellationToken cancellationToken)
+    public static async Task AddToTextColumnAsync(Stream parquet, string columnName, CancellationToken cancellationToken)
     {
+        parquet.Position = 0;
         var filters = await BuildRowGroupFiltersAsync(parquet, columnName, cancellationToken).ConfigureAwait(false);
-        var footerLength = BinaryPrimitives.ReadInt32LittleEndian(parquet.AsSpan(parquet.Length - 8, 4));
-        var footerStart = parquet.Length - 8 - footerLength;
-        var footer = ThriftCompactStruct.Read(parquet.AsSpan(footerStart, footerLength));
 
-        using var output = new MemoryStream(parquet.Length + filters.Sum(filter => filter.Length) + footerLength + 1024);
-        output.Write(parquet, 0, footerStart);
+        var trailer = new byte[8];
+        parquet.Seek(-8, SeekOrigin.End);
+        await parquet.ReadExactlyAsync(trailer, cancellationToken).ConfigureAwait(false);
+        var footerLength = BinaryPrimitives.ReadInt32LittleEndian(trailer.AsSpan(0, 4));
+        var footerStart = parquet.Length - 8 - footerLength;
+        var footerBytes = new byte[footerLength];
+        parquet.Position = footerStart;
+        await parquet.ReadExactlyAsync(footerBytes, cancellationToken).ConfigureAwait(false);
+        var footer = ThriftCompactStruct.Read(footerBytes);
+
+        parquet.Position = footerStart;
         var rowGroups = footer.ListField(FileRowGroups);
         for (var rowGroup = 0; rowGroup < rowGroups.Count; rowGroup++)
         {
             var metadata = ColumnMetaData((ThriftCompactStruct)rowGroups[rowGroup], columnName);
-            metadata.SetI64(ColumnBloomFilterOffset, output.Position);
+            metadata.SetI64(ColumnBloomFilterOffset, parquet.Position);
             metadata.SetI32(ColumnBloomFilterLength, filters[rowGroup].Length);
-            output.Write(filters[rowGroup]);
+            await parquet.WriteAsync(filters[rowGroup], cancellationToken).ConfigureAwait(false);
         }
 
         var rewritten = footer.ToArray();
-        output.Write(rewritten);
-        Span<byte> length = stackalloc byte[4];
+        await parquet.WriteAsync(rewritten, cancellationToken).ConfigureAwait(false);
+        var length = new byte[4];
         BinaryPrimitives.WriteInt32LittleEndian(length, rewritten.Length);
-        output.Write(length);
-        output.Write(Magic);
-        return output.ToArray();
+        await parquet.WriteAsync(length, cancellationToken).ConfigureAwait(false);
+        await parquet.WriteAsync(Magic, cancellationToken).ConfigureAwait(false);
+        parquet.SetLength(parquet.Position);
+        await parquet.FlushAsync(cancellationToken).ConfigureAwait(false);
+        parquet.Position = 0;
     }
 
     internal static int OptimalByteCount(int distinctValues)
@@ -119,12 +128,12 @@ internal static class ParquetBloomFilter
         throw new InvalidDataException($"Parquet row group has no column '{columnName}'.");
     }
 
-    private static async Task<List<byte[]>> BuildRowGroupFiltersAsync(byte[] parquet, string columnName, CancellationToken cancellationToken)
+    private static async Task<List<byte[]>> BuildRowGroupFiltersAsync(Stream parquet, string columnName, CancellationToken cancellationToken)
     {
         using var properties = ArrowReaderProperties.GetDefault();
         properties.PreBuffer = false;
         properties.UseThreads = false;
-        using var reader = new FileReader(new MemoryStream(parquet, writable: false), arrowProperties: properties);
+        using var reader = new FileReader(parquet, arrowProperties: properties, leaveOpen: true);
         var column = reader.SchemaManifest.SchemaFields
             .FirstOrDefault(field => field.Field.Name == columnName && field.ColumnIndex >= 0)
             ?? throw new InvalidDataException($"Parquet file has no flat column '{columnName}'.");

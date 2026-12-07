@@ -45,6 +45,10 @@ internal sealed record AggregateFigureResult
 
     public object?[]? Values { get; init; }
 
+    public bool? Truncated { get; init; }
+
+    public long? OtherCount { get; init; }
+
     public AggregateBin[]? Bins { get; init; }
 
     public AggregateFigureError? Error { get; init; }
