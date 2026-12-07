@@ -531,8 +531,14 @@ internal static partial class PrintingToolsRequestHandlers
             FolderName = layer.ResolvedFolderName,
             PublicName = layer.ResolvedServiceId
         });
-        var forType = matches.Where(service => ServiceProtocols.IsProtocolEnabled(service, layer.ResolvedServiceType ?? string.Empty)).ToArray();
-        var candidates = forType.Length > 0 ? forType : matches;
+        var protocol = layer.ResolvedServiceType ?? string.Empty;
+        var forType = matches.Where(service => ServiceProtocols.IsProtocolEnabled(service, protocol)).ToArray();
+        var preferred = forType.Length > 1
+            ? forType.Where(service => snapshot.Index.PublicationsByService[service.Metadata.Id]
+                .Any(publication => snapshot.IsRoutable(publication)
+                    && ServiceProtocols.IsPreferredPublicationType(protocol, publication.PublicationType))).ToArray()
+            : [];
+        var candidates = preferred.Length == 1 ? preferred : forType.Length > 0 ? forType : matches;
         return candidates.Count switch
         {
             1 => candidates[0].Metadata.Id,
