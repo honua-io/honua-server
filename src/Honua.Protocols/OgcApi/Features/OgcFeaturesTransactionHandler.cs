@@ -289,7 +289,7 @@ internal sealed partial class OgcFeaturesTransactionHandler(
                 SuccessCount = results.Count(r => r.IsSuccess)
             };
 
-            var statusCode = hasErrors ? 207 : 200; // 207 Multi-Status for partial success
+            var statusCode = hasErrors ? DetermineRolledBackBatchStatus(results) : StatusCodes.Status200OK;
             if (results.Any(result => result.IsSuccess))
             {
                 await _mutationEventService.InvalidatePublishedLayerAsync(publication, layerId);
@@ -1976,6 +1976,33 @@ internal sealed partial class OgcFeaturesTransactionHandler(
             ErrorMessage = message,
             StatusCode = statusCode
         };
+
+    // Every batch runs with rollback on failure, so a batch with any failed operation saved nothing
+    // and must not answer 2xx: clients treat 2xx as "synced" and would drop the queued edits.
+    private static int DetermineRolledBackBatchStatus(IReadOnlyCollection<BatchOperationResult> results)
+    {
+        var failureStatuses = results
+            .Where(static result => !result.IsSuccess && result.StatusCode != StatusCodes.Status424FailedDependency)
+            .Select(static result => result.StatusCode)
+            .ToArray();
+
+        if (failureStatuses.Any(static status => status >= StatusCodes.Status500InternalServerError))
+        {
+            return StatusCodes.Status500InternalServerError;
+        }
+
+        if (failureStatuses.Contains(StatusCodes.Status403Forbidden))
+        {
+            return StatusCodes.Status403Forbidden;
+        }
+
+        return failureStatuses.Any(static status => status is StatusCodes.Status404NotFound
+                or StatusCodes.Status409Conflict
+                or StatusCodes.Status412PreconditionFailed
+                or StatusCodes.Status423Locked)
+            ? StatusCodes.Status409Conflict
+            : StatusCodes.Status422UnprocessableEntity;
+    }
 
     private static BatchOperationResult CreateRolledBackBatchFailure(string? operationId)
         => CreateBatchFailure(operationId, "Operation rolled back.", 424);

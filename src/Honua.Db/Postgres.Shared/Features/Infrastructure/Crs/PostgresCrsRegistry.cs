@@ -234,7 +234,7 @@ internal sealed partial class PostgresCrsRegistry : ICrsRegistry
         {
             await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
             await using var command = new NpgsqlCommand(
-                "SELECT srtext, proj4text FROM public.spatial_ref_sys WHERE srid = @srid LIMIT 1",
+                "SELECT auth_name, auth_srid, srtext, proj4text FROM public.spatial_ref_sys WHERE srid = @srid LIMIT 1",
                 connection);
             command.Parameters.AddWithValue("@srid", srid);
 
@@ -244,12 +244,17 @@ internal sealed partial class PostgresCrsRegistry : ICrsRegistry
                 return null;
             }
 
+            var authName = reader["auth_name"] as string;
+            var authSrid = reader["auth_srid"] is int parsedAuthSrid ? parsedAuthSrid : (int?)null;
+            var epsgCode = string.Equals(authName, "EPSG", StringComparison.OrdinalIgnoreCase)
+                ? authSrid ?? srid
+                : (int?)null;
             var srtext = reader["srtext"] as string;
             var proj4text = reader["proj4text"] as string;
             var wkt = srtext ?? proj4text;
 
             var isGeographic = DetermineIsGeographic(srid, wkt);
-            var axisOrder = DetermineAxisOrder(wkt, isGeographic);
+            var axisOrder = DetermineAxisOrder(wkt, isGeographic, epsgCode);
             var uri = FormattableString.Invariant($"{EpsgUriPrefix}{srid}");
             return new CrsDefinition(uri, srid, axisOrder, isGeographic)
             {
@@ -320,17 +325,24 @@ internal sealed partial class PostgresCrsRegistry : ICrsRegistry
         return SpatialReference.Create(srid, null, null, null, wkt).IsGeographic;
     }
 
-    internal static AxisOrder DetermineAxisOrder(string? wkt, bool isGeographic)
+    internal static AxisOrder DetermineAxisOrder(string? wkt, bool isGeographic, int? epsgCode)
     {
-        // Consult the WKT AXIS clauses for both geographic and projected CRS:
-        // some projected systems (EPSG:3035, 2193, 2180, 31466 …) are officially
-        // northing,easting and spatial_ref_sys.srtext carries the AXIS elements.
+        // Consult the WKT AXIS clauses first so explicit WKT2 or custom spatial_ref_sys
+        // entries always take precedence over authority defaults.
         if (!string.IsNullOrWhiteSpace(wkt) && TryParseAxisOrder(wkt, out var axisOrder))
         {
             return axisOrder;
         }
 
-        // Fall back to conventional defaults when no AXIS clauses are present.
+        // PostGIS spatial_ref_sys ships GDAL WKT1, which omits AXIS clauses for projected
+        // CRSs. Fall back to official EPSG axis order (e.g. EPSG:3035, 2193, 2180, 3006, 31466)
+        // before applying the generic geographic/projected default.
+        if (epsgCode is int code && ResolveOfficialEpsgAxisOrder(code) is { } officialAxisOrder)
+        {
+            return officialAxisOrder;
+        }
+
+        // Fall back to conventional defaults when no AXIS clauses or EPSG metadata are present.
         // Geographic CRS without AXIS → assume north-east (OGC convention for urn: authorities).
         // Projected CRS without AXIS → assume east-north (the common case).
         return isGeographic ? AxisOrder.NorthEast : AxisOrder.EastNorth;

@@ -238,8 +238,11 @@ internal sealed partial class Wfs20Handler
         var cqlFilter = WfsCqlFilterHelper.Current;
         var sqlFilter = !string.IsNullOrWhiteSpace(cqlFilter)
             ? WfsCqlFilterHelper.Translate((_filterExpressionService, _logger), resource, (cqlFilter, normalizedFilter))
-            : TranslateFesFilter(resource, normalizedFilter);
-        var spatialFilter = ParseBboxFilterForResource(bbox, resource, wfsVersion);
+            : await TranslateFesFilterAsync(
+                resource,
+                new FesFilterInput(normalizedFilter) { LegacyXyOrdinates = IsWfs10(wfsVersion) },
+                cancellationToken).ConfigureAwait(false);
+        var spatialFilter = await ParseBboxFilterForResourceAsync(new BboxQuery(bbox, resource, wfsVersion), cancellationToken).ConfigureAwait(false);
         await EnsureServableBboxCrsAsync(spatialFilter, resource, cancellationToken).ConfigureAwait(false);
         var resourceIds = ParseResourceIds(
             normalizedResourceId,
@@ -297,9 +300,19 @@ internal sealed partial class Wfs20Handler
         => exception is ArgumentException or NotSupportedException or Fes20ParseException
             || ExceptionMapper.IsDataException(exception);
 
-    private SqlFragment? TranslateFesFilter(MetadataV2Object resource, string? filter)
+    // WFS 1.0 filters carry GML 2 x,y ordinates, which the parser already reads as east,north for
+    // projected CRSs, so they skip the official-axis-order alignment.
+    private readonly record struct FesFilterInput(string? Xml)
     {
-        if (string.IsNullOrWhiteSpace(filter))
+        public bool LegacyXyOrdinates { get; init; }
+    }
+
+    private async ValueTask<SqlFragment?> TranslateFesFilterAsync(
+        MetadataV2Object resource,
+        FesFilterInput filter,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(filter.Xml))
         {
             return null;
         }
@@ -311,7 +324,11 @@ internal sealed partial class Wfs20Handler
             SchemaFields = resource.SchemaFields.Where(field => !field.Hidden).ToArray()
         };
         var defaultSrid = resource.ReadSrid() ?? SpatialReference.WGS84.Wkid;
-        var expression = Fes20Parser.ParseFilter(filter, defaultSrid);
+        var parsedFilter = Fes20Parser.ParseFilterDocument(filter.Xml);
+        var filterElement = filter.LegacyXyOrdinates
+            ? parsedFilter
+            : await ToggleOfficialAxisOrderAsync(parsedFilter, defaultSrid, cancellationToken).ConfigureAwait(false);
+        var expression = Fes20Parser.ParseFilter(filterElement, defaultSrid);
         expression = FilterExpressionHelpers.NormalizeFilterPropertyReferences(
             expression,
             resource,
@@ -536,26 +553,11 @@ internal sealed partial class Wfs20Handler
         return clauses.Count == 0 ? null : clauses.ToImmutable();
     }
 
-    private static SpatialFilter? ParseBboxFilterForResource(string? bbox, MetadataV2Object resource, string? wfsVersion = null)
-        => ParseBboxFilterCore(bbox, resource.ReadSrid() ?? SpatialReference.WGS84.Wkid, wfsVersion);
-
     private static WfsQueryException InvalidBbox(string message)
         => new("InvalidParameterValue", message, Wfs20Utilities.ParameterNames.BBox);
 
-    private static SpatialFilter? ParseBboxFilterCore(string? bbox, int layerSrid, string? wfsVersion = null)
-    {
-        if (string.IsNullOrWhiteSpace(bbox))
-        {
-            return null;
-        }
-
-        var parts = bbox.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        if (parts.Length is not 4 and not 5)
-        {
-            throw InvalidBbox("BBOX must contain 4 coordinates and an optional CRS identifier.");
-        }
-
-        var crsDefinition = parts.Length == 5
+    internal static CrsDefinition ResolveBboxCrs(string[] parts, int layerSrid)
+        => parts.Length == 5
             ? SpatialReferenceHelpers.TryParseCrsDefinition(parts[4], out var bboxCrs)
                 ? bboxCrs
                 : throw InvalidBbox($"Unsupported BBOX CRS '{parts[4]}'.")
@@ -564,6 +566,9 @@ internal sealed partial class Wfs20Handler
                 out var layerCrs)
                 ? layerCrs
                 : throw new ArgumentException($"Unsupported layer spatial reference '{layerSrid}'.");
+
+    internal static SpatialFilter CreateBboxFilter(string[] parts, CrsDefinition crsDefinition, string? wfsVersion)
+    {
         var axisOrder = crsDefinition.AxisOrder;
 
         // Legacy WFS KVP BBOX axis-order rules differ from WFS 2.0. WFS 1.0.0 KVP BBOX is
@@ -575,7 +580,12 @@ internal sealed partial class Wfs20Handler
         {
             axisOrder = AxisOrder.EastNorth;
         }
-        var bboxCoordinates = parts.Length == 5 ? string.Join(',', parts[..4]) : bbox;
+
+        var bboxCoordinates = string.Join(',', parts[..4]);
+        if (crsDefinition.IsGeographic)
+        {
+            bboxCoordinates = ClampToGeographicRange(bboxCoordinates, axisOrder);
+        }
 
         if (!RasterParsingHelpers.TryParseBoundingBox(
                 bboxCoordinates,
