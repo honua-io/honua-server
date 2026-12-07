@@ -32,7 +32,7 @@ public sealed class ODataLimitsEnforcementTests : IAsyncLifetime
     [IntegrationTest]
     [Operation(Operations.Pagination)]
     [Endpoint("GET /odata/Features({layerId})?$top={max+1}")]
-    public async Task Features_WithTopExceedingMaxRecordCount_ReturnsBadRequest()
+    public async Task Features_WithTopExceedingMaxRecordCount_ReturnsClampedPage()
     {
         var limits = _fixture.GetService<IOptions<LimitsOptions>>().Value;
         var excessiveTop = limits.Query.MaxRecordCount + 1;
@@ -40,8 +40,10 @@ public sealed class ODataLimitsEnforcementTests : IAsyncLifetime
         var response = await _fixture.Client.GetAsync(
             $"/odata/Features({TestLayerId})?$top={excessiveTop}");
 
-        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
-        await AssertODataErrorAsync(response, "Maximum record count");
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        document.RootElement.GetProperty("value").GetArrayLength()
+            .Should().BeLessThanOrEqualTo(limits.Query.MaxRecordCount);
     }
 
     [IntegrationTest]

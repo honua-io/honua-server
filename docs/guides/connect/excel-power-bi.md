@@ -48,6 +48,8 @@ For anonymous deployments, omit `Headers` and keep `[Implementation = "2.0", Mor
 
 To turn the attributes into columns, click the expand icon in the **More Columns** header, choose the fields you need, and clear **Use original column name as prefix**. Power Query records this as a `Table.ExpandRecordColumn` step.
 
+Date, timestamp, decimal and big-integer fields carry an `@odata.type` annotation (`#Date`, `#DateTimeOffset`, `#Decimal`, `#Int64`), so the expanded columns load typed: dates as dates, timestamps with an explicit UTC offset, and decimals with every digit.
+
 ## Server-side query options
 
 Power Query can fold transforms to OData. Supported options include `$filter`, `$select`, `$orderby`, `$top`, `$skip`, and `$count`. Spatial functions use the `Geometry` property:
