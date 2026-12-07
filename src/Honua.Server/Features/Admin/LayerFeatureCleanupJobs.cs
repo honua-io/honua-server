@@ -289,10 +289,7 @@ internal static partial class LayerFeatureCleanupWork
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            if (logger.IsEnabled(LogLevel.Error))
-            {
-                Log.CleanupFailed(logger, string.Join(',', payload.LayerIds), ex);
-            }
+            Log.CleanupFailed(logger, payload.LayerIds.Length, ex);
         }
     }
 
@@ -346,20 +343,17 @@ internal static partial class LayerFeatureCleanupWork
             }
         }
 
-        if (logger.IsEnabled(LogLevel.Information))
-        {
-            Log.CleanupCompleted(logger, string.Join(',', payload.LayerIds), totalDeleted, batchNumber);
-        }
+        Log.CleanupCompleted(logger, payload.LayerIds.Length, totalDeleted, batchNumber);
 
         return JobExecutionResult.Succeeded();
     }
 
     private static partial class Log
     {
-        [LoggerMessage(EventId = 9669, Level = LogLevel.Information, Message = "Completed background feature cleanup for layers [{LayerIds}]: deleted {DeletedRows} rows in {BatchCount} batch(es)")]
-        public static partial void CleanupCompleted(ILogger logger, string layerIds, long deletedRows, int batchCount);
+        [LoggerMessage(EventId = 9669, Level = LogLevel.Information, Message = "Completed background feature cleanup for {LayerCount} layer(s): deleted {DeletedRows} rows in {BatchCount} batch(es)")]
+        public static partial void CleanupCompleted(ILogger logger, int layerCount, long deletedRows, int batchCount);
 
-        [LoggerMessage(EventId = 9670, Level = LogLevel.Error, Message = "Background feature cleanup failed for layers [{LayerIds}]")]
-        public static partial void CleanupFailed(ILogger logger, string layerIds, Exception exception);
+        [LoggerMessage(EventId = 9670, Level = LogLevel.Error, Message = "Background feature cleanup failed for {LayerCount} layer(s)")]
+        public static partial void CleanupFailed(ILogger logger, int layerCount, Exception exception);
     }
 }
