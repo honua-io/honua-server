@@ -213,8 +213,7 @@ public sealed partial class LayerPublishingIntegrationTests
 
     private async Task SeedManagedFeatureRowsAsync(int storageLayerId, int rowCount)
     {
-        await using var connection = new Npgsql.NpgsqlConnection(_fixture.Postgres.ConnectionString);
-        await connection.OpenAsync();
+        await using var connection = await _fixture.Postgres.GetConnectionAsync(_fixture.CurrentSchema);
         await using var seed = new Npgsql.NpgsqlCommand("""
             INSERT INTO features (layer_id, geometry, attributes)
             SELECT @layerId, ST_SetSRID(ST_MakePoint(-122.4 + (g * 0.00001), 37.7 + (g * 0.00001)), 4326), '{}'::jsonb
