@@ -35,13 +35,14 @@ sql:
   # Line ~37: layer 10
   - |
     INSERT INTO honua.layers (
-        layer_id, layer_name, description, table_name,
+        layer_id, layer_name, description, table_schema, table_name,
         geometry_type, srid, extent, default_visibility
     )
     VALUES (
         10,
         'MCP Polygon Layer',
         'Polygon layer for MCP certification testing',
+        'honua',
         'features',
         'Polygon',
         4326,
@@ -51,6 +52,7 @@ sql:
     ON CONFLICT (layer_id) DO UPDATE SET
         layer_name = EXCLUDED.layer_name,
         description = EXCLUDED.description,
+        table_schema = EXCLUDED.table_schema,
         table_name = EXCLUDED.table_name,
         geometry_type = EXCLUDED.geometry_type,
         srid = EXCLUDED.srid,
@@ -96,7 +98,7 @@ sql:
   #   ratio: sum=76.5, min=1.1, max=10.5, avg≈5.10
   # Line ~99: MCP point features
   - |
-    INSERT INTO features (objectid, layer_id, geometry, attributes)
+    INSERT INTO honua.features (objectid, layer_id, geometry, attributes)
     VALUES
         (10, 0, ST_SetSRID(ST_MakePoint(-122.45, 37.75), 4326),
          '{"objectid":10,"name":"MCP Feature 01","count":10,"ratio":1.5,"status":"active"}'::jsonb),
@@ -139,7 +141,7 @@ sql:
   # Small rectangles within the SF-area bounding box
   # Line ~142: MCP polygon features
   - |
-    INSERT INTO features (objectid, layer_id, geometry, attributes)
+    INSERT INTO honua.features (objectid, layer_id, geometry, attributes)
     VALUES
         (1001, 10,
          ST_SetSRID(ST_GeomFromText(
@@ -175,8 +177,8 @@ sql:
   # ── Reset objectid sequence ────────────────────────────────────────
   - |
     SELECT setval(
-        pg_get_serial_sequence('features', 'objectid'),
-        (SELECT COALESCE(MAX(objectid), 0) FROM features)
+        pg_get_serial_sequence('honua.features', 'objectid'),
+        (SELECT COALESCE(MAX(objectid), 0) FROM honua.features)
     );
 
   # Publish the added MCP service and polygon binding after the base snapshot.

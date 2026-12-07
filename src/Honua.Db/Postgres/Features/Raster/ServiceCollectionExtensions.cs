@@ -21,7 +21,10 @@ internal static class ServiceCollectionExtensions
                 provider.GetRequiredService<ILogger<PostgresRasterStore>>(),
                 provider.GetRequiredService<IDatabaseSchemaGuard>(),
                 schemaName,
-                provider.GetService<IOptions<PostgresRasterStatisticsOptions>>()?.Value));
+                provider.GetService<IOptions<PostgresRasterStatisticsOptions>>()?.Value)
+            {
+                FeatureSchemaName = provider.GetService<ISchemaContext>()?.CurrentSchema ?? schemaName
+            });
 
         services.AddScoped<IRasterStorageAvailability>(provider =>
             new PostgresRasterStorageAvailability(provider.GetRequiredService<IAdoNetDatabaseConnectionProvider>()));

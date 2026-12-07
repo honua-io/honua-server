@@ -100,8 +100,8 @@ public sealed class FeatureQueryBuilderVersionTests
         var result = builder.BuildCountQuery(layerId: 7, query);
 
         result.Sql.Should().Contain("SELECT COUNT(*) FROM (SELECT DISTINCT jsonb_build_object(");
-        result.Sql.Should().Contain("AS attributes FROM \"features\" WHERE layer_id = $1) AS distinct_values");
-        result.Sql.Should().NotContain("SELECT COUNT(*) FROM \"features\" WHERE");
+        result.Sql.Should().Contain("AS attributes FROM \"honua\".\"features\" WHERE layer_id = $1) AS distinct_values");
+        result.Sql.Should().NotContain("SELECT COUNT(*) FROM \"honua\".\"features\" WHERE");
     }
 
     [Fact]

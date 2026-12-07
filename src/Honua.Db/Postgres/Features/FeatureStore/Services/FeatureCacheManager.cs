@@ -32,8 +32,8 @@ internal sealed class FeatureCacheManager : IFeatureCacheManager
 
     private readonly IAdoNetDatabaseConnectionProvider _connectionProvider;
     private readonly ILogger<FeatureCacheManager> _logger;
-    private readonly string? _tableSchema;
-    private readonly string _cacheIdentity;
+    private string _tableSchema;
+    private string _cacheIdentity;
     private readonly string _layerCatalogSchema;
     private readonly string _layerCatalogTable;
 
@@ -96,10 +96,19 @@ internal sealed class FeatureCacheManager : IFeatureCacheManager
         _connectionProvider = connectionProvider ?? throw new ArgumentNullException(nameof(connectionProvider));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _tableSchema = global::Honua.Db.Postgres.Features.Infrastructure.PostgresSchemaConfiguration.ResolveFeatureStoreSchema(schemaName);
-        _cacheIdentity = _tableSchema ?? string.Empty;
+        _cacheIdentity = _tableSchema;
         _layerCatalogSchema = string.IsNullOrWhiteSpace(schemaName) ? "honua" : schemaName.Trim();
         var quotedSchema = global::Honua.Db.Postgres.Features.Infrastructure.SchemaSearchPath.ValidateAndQuote(_layerCatalogSchema);
         _layerCatalogTable = $"{quotedSchema}.\"layers\"";
+    }
+
+    internal string? FeatureSchemaName
+    {
+        init
+        {
+            _tableSchema = global::Honua.Db.Postgres.Features.Infrastructure.PostgresSchemaConfiguration.ResolveFeatureStoreSchema(value);
+            _cacheIdentity = _tableSchema;
+        }
     }
 
     public async Task<int?> GetLayerSridAsync(int layerId, CancellationToken cancellationToken)
@@ -183,22 +192,16 @@ internal sealed class FeatureCacheManager : IFeatureCacheManager
 
             await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
 
-            // Unqualified features can resolve after current_schema() on the search path.
-            // Inspect the relation the writer uses, not an empty leading namespace.
             const string sql = """
                 SELECT data_type, udt_name
                 FROM information_schema.columns
-                WHERE table_schema = COALESCE(@schema, (
-                    SELECT namespace.nspname
-                    FROM pg_class relation
-                    JOIN pg_namespace namespace ON namespace.oid = relation.relnamespace
-                    WHERE relation.oid = to_regclass(@table)))
+                WHERE table_schema = @schema
                   AND table_name = @table
                   AND column_name = @column
                 """;
 
             await using var command = new NpgsqlCommand(sql, connection);
-            command.Parameters.AddWithValue("schema", (object?)_tableSchema ?? DBNull.Value);
+            command.Parameters.AddWithValue("schema", _tableSchema);
             command.Parameters.AddWithValue("table", "features");
             command.Parameters.AddWithValue("column", "geometry");
 

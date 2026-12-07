@@ -197,7 +197,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
     // connection must check the exact table the server resolved rather than resolve the bare
     // name again.
     private string ResolveManagedStoreTableName(string? serverSchema = null)
-        => ServerFeatureTable.Qualify(_configuredFeatureSchema ?? serverSchema);
+        => ServerFeatureTable.Qualify(ConfiguredFeatureSchema);
 
     private async Task<ServerFeatureTableIdentity> CaptureManagedStoreIdentityAsync(CancellationToken cancellationToken)
         => _serverFeatureTable is null
@@ -238,7 +238,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         (string Schema, string Table) source) => PublishedLayerStorage.ForManagedStore(new ManagedStoreSpec
         {
             FeaturesSchema = featuresSchema,
-            WriterSchema = _configuredFeatureSchema,
+            WriterSchema = ConfiguredFeatureSchema,
             LayerSrid = layerSrid,
             SourceSchema = source.Schema,
             SourceTable = source.Table

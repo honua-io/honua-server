@@ -330,7 +330,7 @@ public sealed partial class LayerPublishingIntegrationTests
 
     private async Task<string> ReadNamespaceLayerStateAsync()
     {
-        await using var connection = await _fixture.Postgres.GetConnectionAsync();
+        await using var connection = await _fixture.Postgres.GetConnectionAsync(_fixture.CurrentSchema);
         await using var command = new NpgsqlCommand("""
             SELECT to_jsonb(l)::text || COALESCE(
                 (SELECT jsonb_agg(to_jsonb(f))::text FROM features f WHERE f.layer_id = l.layer_id), '[]')

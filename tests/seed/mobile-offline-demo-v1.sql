@@ -49,7 +49,7 @@ WHERE service_name = 'mobile_offline_demo';
 DELETE FROM honua.scene_datasets
 WHERE id = 'downtown-honolulu';
 
-DELETE FROM features
+DELETE FROM honua.features
 WHERE layer_id IN (68910, 68920)
    OR objectid IN (6891001, 6891002, 6891003, 6892001, 6892002);
 
@@ -146,7 +146,7 @@ VALUES
             SELECT n.nspname
             FROM pg_class c
             JOIN pg_namespace n ON n.oid = c.relnamespace
-            WHERE c.oid = to_regclass('features')
+            WHERE c.oid = to_regclass('honua.features')
         ),
         'features',
         'objectid',
@@ -197,7 +197,7 @@ VALUES
             SELECT n.nspname
             FROM pg_class c
             JOIN pg_namespace n ON n.oid = c.relnamespace
-            WHERE c.oid = to_regclass('features')
+            WHERE c.oid = to_regclass('honua.features')
         ),
         'features',
         'objectid',
@@ -317,7 +317,7 @@ VALUES
     (68920, 'notes', 'String', 5, 1024, true, NULL, 'Zone notes'),
     (68920, 'shape', 'Geometry', 6, NULL, true, NULL, 'Geometry');
 
-INSERT INTO features (objectid, layer_id, geometry, attributes)
+INSERT INTO honua.features (objectid, layer_id, geometry, attributes)
 VALUES
     (
         6891001,

@@ -169,7 +169,7 @@ public sealed partial class DatabaseMigrationTests : IAsyncLifetime
                 count(*) FILTER (WHERE indexname = ANY(ARRAY[
                 'idx_features_layer_id', 'idx_features_geometry', 'idx_features_geography',
                 'idx_features_attributes', 'idx_features_layer_objectid']))
-            FROM pg_indexes WHERE schemaname = 'public' AND tablename = 'features';
+            FROM pg_indexes WHERE schemaname = 'honua' AND tablename = 'features';
             """;
         await using var reader = await command.ExecuteReaderAsync();
         (await reader.ReadAsync()).Should().BeTrue();
@@ -277,13 +277,13 @@ public sealed partial class DatabaseMigrationTests : IAsyncLifetime
     {
         await using var command = connection.CreateCommand();
         command.CommandText = """
-            INSERT INTO honua.layers (layer_id, layer_name, table_name, geometry_type)
-            VALUES (990775, 'index_rollback_probe', 'features', 'Point');
-            INSERT INTO public.features (objectid, layer_id, attributes)
+            INSERT INTO honua.layers (layer_id, layer_name, table_schema, table_name, geometry_type)
+            VALUES (990775, 'index_rollback_probe', 'honua', 'features', 'Point');
+            INSERT INTO honua.features (objectid, layer_id, attributes)
             VALUES (99077501, 990775, '{"name":"before"}');
-            UPDATE public.features SET attributes = '{"name":"after"}'
+            UPDATE honua.features SET attributes = '{"name":"after"}'
             WHERE layer_id = 990775 AND objectid = 99077501;
-            SELECT attributes ->> 'name' FROM public.features
+            SELECT attributes ->> 'name' FROM honua.features
             WHERE layer_id = 990775 AND objectid = 99077501;
             """;
         (await command.ExecuteScalarAsync()).Should().Be("after",
@@ -563,10 +563,10 @@ public sealed partial class DatabaseMigrationTests : IAsyncLifetime
                 VALUES
                     (990105, 'migration_custom_id', 'features', 'asset_id', 'Point');
 
-                INSERT INTO features (objectid, layer_id, attributes)
+                INSERT INTO honua.features (objectid, layer_id, attributes)
                 VALUES (190105, 990105, '{"asset_id": 700105}'::jsonb);
 
-                DELETE FROM features
+                DELETE FROM honua.features
                 WHERE objectid = 190105;
 
                 SELECT public_objectid
@@ -588,7 +588,7 @@ public sealed partial class DatabaseMigrationTests : IAsyncLifetime
         await using (var arrangeImmutableCustomIdCmd = connection.CreateCommand())
         {
             arrangeImmutableCustomIdCmd.CommandText = """
-                INSERT INTO features (objectid, layer_id, attributes)
+                INSERT INTO honua.features (objectid, layer_id, attributes)
                 VALUES (190107, 990105, '{"asset_id": 700107}'::jsonb);
                 """;
             await arrangeImmutableCustomIdCmd.ExecuteNonQueryAsync();
@@ -597,7 +597,7 @@ public sealed partial class DatabaseMigrationTests : IAsyncLifetime
         await using (var mutateCustomIdCmd = connection.CreateCommand())
         {
             mutateCustomIdCmd.CommandText = """
-                UPDATE features
+                UPDATE honua.features
                 SET attributes = jsonb_set(attributes, '{asset_id}', '700108'::jsonb)
                 WHERE objectid = 190107;
                 """;
@@ -611,7 +611,7 @@ public sealed partial class DatabaseMigrationTests : IAsyncLifetime
         {
             preservedCustomIdCmd.CommandText = """
                 SELECT attributes ->> 'asset_id'
-                FROM features
+                FROM honua.features
                 WHERE objectid = 190107;
                 """;
             var preservedPublicObjectId = (string)(await preservedCustomIdCmd.ExecuteScalarAsync())!;
@@ -745,13 +745,16 @@ public sealed partial class DatabaseMigrationTests : IAsyncLifetime
         {
             SearchPath = "public"
         }.ConnectionString;
-        // Install an actual shipped baseline and journal it as an existing deployment. All
-        // subsequent scripts from both roots must execute over rows, not an empty schema.
+        // Install an actual shipped baseline (with canonical honua.features binding) and journal
+        // it as an existing deployment. All subsequent scripts from both roots must execute over
+        // rows, not an empty schema.
         var baseline = DeployChanges.To
             .PostgresqlDatabase(migrationConnectionString)
             .JournalToPostgresqlTable("public", "schema_versions")
-            .WithScriptsEmbeddedInAssembly(assembly, name =>
-                name.EndsWith(".001_CreateHonuaSchema.sql", StringComparison.Ordinal))
+            .WithScripts(new FeatureStoreSchemaScriptProvider(
+                new DbUp.ScriptProviders.EmbeddedScriptProvider(
+                    assembly,
+                    name => name.EndsWith(".001_CreateHonuaSchema.sql", StringComparison.Ordinal))))
             .WithVariable("HonuaSchema", "\"honua\"")
             .WithTransaction()
             .Build()
@@ -768,7 +771,7 @@ public sealed partial class DatabaseMigrationTests : IAsyncLifetime
                 VALUES ('upgrade_receipt', 'Customer service: café', 4326, ARRAY['JSON', 'GeoJSON'], ARRAY['Query']);
                 INSERT INTO honua.layers (layer_id, layer_name, description, table_schema, table_name,
                     geometry_type, srid, storage_options, min_scale, max_scale, default_visibility, enabled)
-                VALUES (4413, 'Customer points', 'Keep metadata', 'public', 'features', 'Point', 4326,
+                VALUES (4413, 'Customer points', 'Keep metadata', 'honua', 'features', 'Point', 4326,
                     '{"owner":"customer","nested":{"keep":true}}', 12.5, 1000.25, false, true);
                 INSERT INTO honua.service_layers (service_name, layer_id, layer_order)
                 VALUES ('upgrade_receipt', 4413, 7);
@@ -776,7 +779,7 @@ public sealed partial class DatabaseMigrationTests : IAsyncLifetime
                     max_length, nullable, default_value, description, domain, hidden)
                 VALUES (4413, 'name', 'text', 1, 128, false, 'unknown', 'Customer field',
                     '{"type":"codedValue","codedValues":[{"name":"Café","code":"A"}]}', true);
-                INSERT INTO public.features (objectid, layer_id, geometry, attributes)
+                INSERT INTO honua.features (objectid, layer_id, geometry, attributes)
                 VALUES (441301, 4413, ST_GeomFromEWKT('SRID=4326;POINT Z(-157.8 21.3 42.25)'),
                         '{"name":"Café","count":9007199254740991,"active":true,"optional":null}'),
                        (441302, 4413, NULL, '{"name":"No geometry","count":-19,"active":false}');
@@ -786,7 +789,7 @@ public sealed partial class DatabaseMigrationTests : IAsyncLifetime
 
         // Capture every original column, including defaults, timestamps, arrays and EWKB.
         // storage_srid is the one intentional initial-schema backfill (migration 021).
-        var tables = new[] { "honua.services", "honua.layers", "honua.service_layers", "honua.layer_fields", "public.features" };
+        var tables = new[] { "honua.services", "honua.layers", "honua.service_layers", "honua.layer_fields", "honua.features" };
         var snapshots = new List<(string Sql, string Json)>();
         foreach (var table in tables)
         {
@@ -1278,7 +1281,7 @@ public sealed partial class DatabaseMigrationTests : IAsyncLifetime
         await using var countCmd = connection.CreateCommand();
         countCmd.CommandText = """
             SELECT COUNT(*)
-            FROM features
+            FROM honua.features
             WHERE layer_id IN (68910, 68920)
             """;
         var featureCount = (long)(await countCmd.ExecuteScalarAsync())!;
@@ -1300,7 +1303,7 @@ public sealed partial class DatabaseMigrationTests : IAsyncLifetime
         await using var conflictCmd = connection.CreateCommand();
         conflictCmd.CommandText = """
             SELECT attributes ->> 'sync_version'
-            FROM features
+            FROM honua.features
             WHERE layer_id = 68910
               AND objectid = 6891002
             """;
@@ -1537,7 +1540,10 @@ public sealed partial class DatabaseMigrationTests : IAsyncLifetime
         return DeployChanges.To
             .PostgresqlDatabase(connectionStringBuilder.ToString(), _schemaName)
             .JournalToPostgresqlTable(_schemaName, "schema_versions")
-            .WithScriptsEmbeddedInAssembly(Assembly.GetAssembly(typeof(Program))!)
+            .WithScripts(new FeatureStoreSchemaScriptProvider(
+                new DbUp.ScriptProviders.EmbeddedScriptProvider(
+                    Assembly.GetAssembly(typeof(Program))!,
+                    name => name.EndsWith(".sql", StringComparison.OrdinalIgnoreCase))))
             .WithVariable("HonuaSchema", "\"honua\"")
             .WithTransaction()
             .Build();

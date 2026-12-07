@@ -412,7 +412,7 @@ CREATE TABLE IF NOT EXISTS honua.metadata_v2_current (
         ON DELETE RESTRICT
 );
 
-CREATE TABLE IF NOT EXISTS features (
+CREATE TABLE IF NOT EXISTS honua.features (
     objectid BIGSERIAL PRIMARY KEY,
     layer_id INT NOT NULL,
     geometry GEOMETRY,
@@ -442,9 +442,9 @@ CREATE INDEX IF NOT EXISTS idx_service_layers_layer_id ON honua.service_layers(l
 CREATE INDEX IF NOT EXISTS idx_layer_fields_layer_id ON honua.layer_fields(layer_id);
 CREATE INDEX IF NOT EXISTS idx_relationships_layer_id ON honua.relationships(layer_id);
 CREATE INDEX IF NOT EXISTS idx_relationships_related_layer_id ON honua.relationships(related_layer_id);
-CREATE INDEX IF NOT EXISTS idx_features_layer_id ON features(layer_id);
-CREATE INDEX IF NOT EXISTS idx_features_geometry ON features USING GIST(geometry);
-CREATE INDEX IF NOT EXISTS idx_features_attributes ON features USING GIN(attributes);
+CREATE INDEX IF NOT EXISTS idx_features_layer_id ON honua.features(layer_id);
+CREATE INDEX IF NOT EXISTS idx_features_geometry ON honua.features USING GIST(geometry);
+CREATE INDEX IF NOT EXISTS idx_features_attributes ON honua.features USING GIN(attributes);
 CREATE INDEX IF NOT EXISTS idx_raster_data_layer_id ON honua.raster_data(layer_id);
 CREATE INDEX IF NOT EXISTS idx_raster_data_layer_id_id ON honua.raster_data(layer_id, id);
 CREATE INDEX IF NOT EXISTS idx_raster_data_acquisition_date ON honua.raster_data(acquisition_date);
@@ -662,7 +662,7 @@ BEGIN
                 CASE
                     WHEN l.table_name = 'features' THEN
                         COALESCE(l.storage_options, '{}'::jsonb) || jsonb_build_object(
-                            'schemaName', COALESCE(NULLIF(l.table_schema, ''), 'public'),
+                            'schemaName', COALESCE(NULLIF(l.table_schema, ''), 'honua'),
                             'tableName', l.table_name,
                             'primaryKeyColumn', COALESCE(NULLIF(l.primary_key_column, ''), 'objectid'),
                             'attributesColumn', 'attributes',
@@ -1221,7 +1221,7 @@ WHERE service_name = 'test_service';
 
 -- Base test layer (layer 0, Point)
 INSERT INTO honua.layers (
-    layer_id, layer_name, description, table_name,
+    layer_id, layer_name, description, table_schema, table_name,
     geometry_type, srid, extent, default_visibility
 )
 VALUES (
@@ -1229,12 +1229,13 @@ VALUES (
     -- geometryType to render. The heterogeneous JS geometry round-trip suite uses the dedicated
     -- 'Mixed' layer 1 seeded below instead, so it isn't constrained to a single geometry family.
     0, 'Test Layer', 'Default layer for integration tests',
-    'features', 'Point', 4326,
+    'honua', 'features', 'Point', 4326,
     ST_MakeEnvelope(-122.5, 37.7, -122.35, 37.84, 4326), true
 )
 ON CONFLICT (layer_id) DO UPDATE SET
     layer_name = EXCLUDED.layer_name,
     description = EXCLUDED.description,
+    table_schema = EXCLUDED.table_schema,
     table_name = EXCLUDED.table_name,
     geometry_type = EXCLUDED.geometry_type,
     srid = EXCLUDED.srid,
@@ -1285,17 +1286,18 @@ ON CONFLICT (service_name, layer_id) DO NOTHING;
 -- succeed here without forcing layer 0 (a Point layer that esri-leaflet's FeatureLayer needs) to drop
 -- its concrete geometryType. The seed_metadata_v2_compat_snapshot() call below picks this layer up.
 INSERT INTO honua.layers (
-    layer_id, layer_name, description, table_name,
+    layer_id, layer_name, description, table_schema, table_name,
     geometry_type, srid, extent, default_visibility
 )
 VALUES (
     1, 'Mixed Geometry Test Layer', 'Heterogeneous-geometry layer for JS round-trip tests',
-    'features', 'Mixed', 4326,
+    'honua', 'features', 'Mixed', 4326,
     ST_MakeEnvelope(-122.5, 37.7, -122.35, 37.84, 4326), true
 )
 ON CONFLICT (layer_id) DO UPDATE SET
     layer_name = EXCLUDED.layer_name,
     description = EXCLUDED.description,
+    table_schema = EXCLUDED.table_schema,
     table_name = EXCLUDED.table_name,
     geometry_type = EXCLUDED.geometry_type,
     srid = EXCLUDED.srid,
@@ -1344,7 +1346,7 @@ WITH mixed_seed AS (
             ('mixed_polygon', 'inactive', 3, 3.75, false, '00000000-0000-0000-0000-000000000103', 'POLYGON((-122.4600 37.7400, -122.4200 37.7400, -122.4200 37.7800, -122.4600 37.7800, -122.4600 37.7400))')
     ) AS seed(name, status, feature_count, ratio, active_flag, uid, wkt)
 )
-INSERT INTO features (layer_id, geometry, attributes)
+INSERT INTO honua.features (layer_id, geometry, attributes)
 SELECT
     1,
     ST_SetSRID(ST_GeomFromText(wkt), 4326),
@@ -1359,7 +1361,7 @@ SELECT
 FROM mixed_seed
 WHERE NOT EXISTS (
     SELECT 1
-    FROM features
+    FROM honua.features
     WHERE layer_id = 1
 );
 
@@ -1396,7 +1398,7 @@ WITH seeded_features AS (
         wkt
     )
 )
-INSERT INTO features (layer_id, geometry, attributes)
+INSERT INTO honua.features (layer_id, geometry, attributes)
 SELECT
     0,
     CASE
@@ -1420,7 +1422,7 @@ SELECT
 FROM seeded_features
 WHERE NOT EXISTS (
     SELECT 1
-    FROM features
+    FROM honua.features
     WHERE layer_id = 0
 );
 

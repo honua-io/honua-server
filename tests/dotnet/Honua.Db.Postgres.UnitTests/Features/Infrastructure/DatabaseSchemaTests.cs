@@ -30,10 +30,10 @@ public sealed class DatabaseSchemaTests
     [InlineData("   ")]
     [InlineData("honua")]
     [InlineData("  honua  ")]
-    public void GetFeaturesTableName_WithUnsetOrDefaultHonuaSchema_LeavesTableUnqualified(string? schemaName)
+    public void GetFeaturesTableName_WithUnsetOrDefaultHonuaSchema_QualifiesInHonuaSchema(string? schemaName)
     {
-        PostgresSchemaConfiguration.ResolveFeatureStoreSchema(schemaName).Should().BeNull();
-        DatabaseSchema.GetFeaturesTableName(schemaName).Should().Be("\"features\"");
+        PostgresSchemaConfiguration.ResolveFeatureStoreSchema(schemaName).Should().Be("honua");
+        DatabaseSchema.GetFeaturesTableName(schemaName).Should().Be("\"honua\".\"features\"");
     }
 
     [Fact]
@@ -66,11 +66,11 @@ public sealed class DatabaseSchemaTests
     }
 
     [Theory]
-    [InlineData(null, "features", null)]
-    [InlineData("honua", "features", null)]
+    [InlineData(null, "\"honua\".features", "honua")]
+    [InlineData("honua", "\"honua\".features", "honua")]
     [InlineData("custom_meta", "\"custom_meta\".features", "custom_meta")]
     public void FeatureStoreComponents_ExplicitHonuaMatchesUnset_CustomSchemaQualifies(
-        string? configuredSchema, string expectedFeaturesTable, string? expectedCacheSchema)
+        string? configuredSchema, string expectedFeaturesTable, string expectedCacheSchema)
     {
         var provider = Substitute.For<IAdoNetDatabaseConnectionProvider>();
         var dataAccess = new FeatureDataAccess(new FeatureDataAccessDependencies(

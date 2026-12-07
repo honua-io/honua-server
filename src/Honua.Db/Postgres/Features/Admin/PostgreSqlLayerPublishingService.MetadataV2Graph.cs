@@ -1279,11 +1279,11 @@ internal sealed partial class PostgreSqlLayerPublishingService
         // the reader emit columns the table lacks and fail with 42703.
         //
         // A managed-store layer is bound to the managed features table by construction (its
-        // schema is resolved from the connection, e.g. public.features), so it always gets
+        // schema is the configured feature-store schema, e.g. honua.features), so it always gets
         // both options.
         if (storage.IsManagedStore
             || (string.Equals(table, DatabaseSchema.FeaturesTable, StringComparison.OrdinalIgnoreCase)
-                && string.Equals(schema, _metadataSchema, StringComparison.OrdinalIgnoreCase)))
+                && string.Equals(schema, ConfiguredFeatureSchema, StringComparison.OrdinalIgnoreCase)))
         {
             options["attributesColumn"] = StringOption(DatabaseSchema.AttributesColumn);
             options["layerDiscriminatorColumn"] = StringOption(DatabaseSchema.LayerIdColumn);

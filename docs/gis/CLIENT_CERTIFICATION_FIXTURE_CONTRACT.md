@@ -18,8 +18,8 @@ Expansion (explicitly out of scope here):
 
 | Revision | Value |
 |---|---|
-| `fixtureRevision` | `sha256:7ebf7b394d9555cec4a9f19c8d0fb43fced330b892f798a5ea54e7ceed84db97` |
-| `serverConfigRevision` | `sha256:bd69ed5e606f8e2bcac3603d7d5d1ef9fdde5c5e07b6f693870efa631d0f6bf2` |
+| `fixtureRevision` | `sha256:843149a6810796ab5fbbf0d2446c9ea89181cd28e8d6444dffa4ae1876732e68` |
+| `serverConfigRevision` | `sha256:86d998ea03183b92f43a4f207e94498806c02aa50acdcb685618d6baf1eb71cf` |
 | `authPolicyRevision` | `sha256:9068f9d255f917b14ba5cff7c9a9defc268f69892e7605923f9d3f5dc3f5fea9` |
 
 Any change to an input file changes at least one of these values. Publishing a changed input

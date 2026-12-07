@@ -106,19 +106,18 @@ internal sealed partial class PostgreSqlLayerPublishingService(
         ? "honua"
         : metadataSchema.Trim();
 
-    // The schema the managed feature writer qualifies the shared `features` table with
-    // (Database:Schema when non-default, matching FeatureDataAccess), or null when it writes
-    // the unqualified table through the server connection's search path. A managed-store
-    // binding must name exactly the table that writer writes.
-    private readonly string? _configuredFeatureSchema =
-        PostgresSchemaConfiguration.ResolveFeatureStoreSchema(metadataSchema);
+    // The schema the managed feature writer qualifies the shared `features` table with.
+    // A managed-store binding must name exactly the table that writer writes.
+    private readonly string? _configuredMetadataSchema = metadataSchema;
+    private string ConfiguredFeatureSchema => PostgresSchemaConfiguration.ResolveFeatureStoreSchema(
+        _schemaContext?.CurrentSchema ?? _configuredMetadataSchema);
 
     // Resolved through the server's own feature-store connections (the ones the managed feature
     // writer uses): proves a managed-store publish reaches the table that writer writes, and keeps
     // that table out of source publication.
     private readonly ServerFeatureTable? _serverFeatureTable = featureStoreConnections is null
         ? null
-        : new ServerFeatureTable(featureStoreConnections, metadataSchema);
+        : new ServerFeatureTable(featureStoreConnections, schemaContext?.CurrentSchema ?? metadataSchema);
 
     public Task<IReadOnlyList<PublishedLayerSummary>> ListPublishedLayersAsync(
         string connectionString,
@@ -568,8 +567,7 @@ internal sealed partial class PostgreSqlLayerPublishingService(
 
                 var storage = isManagedStore
                     ? BuildManagedStoreStorage(
-                        _configuredFeatureSchema ?? managedStoreIdentity?.Schema
-                            ?? await ResolveCanonicalFeaturesSchemaAsync(connection, transaction, cancellationToken).ConfigureAwait(false),
+                        ConfiguredFeatureSchema,
                         srid,
                         (schema, effectiveTable))
                     : PublishedLayerStorage.ForSourceTable(schema, effectiveTable, primaryKeyColumn!.Name, geometryColumn, storageSrid,

@@ -52,55 +52,55 @@ INSERT INTO honua.layers (
     enabled
 )
 VALUES
-    (1, 'poi', 'Points of interest for WFS CITE testing', 'public', 'features', 'Point', 4326,
+    (1, 'poi', 'Points of interest for WFS CITE testing', 'honua', 'features', 'Point', 4326,
         ST_MakeEnvelope(-122.42, 37.76, -122.40, 37.79, 4326), TRUE,
         '{"accessPolicy":{"allowAnonymous":true,"allowAnonymousWrite":true}}'::jsonb, TRUE),
-    (2, 'admin_boundaries', 'Administrative boundaries for WFS CITE testing', 'public', 'features', 'Polygon', 4326,
+    (2, 'admin_boundaries', 'Administrative boundaries for WFS CITE testing', 'honua', 'features', 'Polygon', 4326,
         ST_MakeEnvelope(-122.45, 37.75, -122.41, 37.79, 4326), TRUE,
         '{"accessPolicy":{"allowAnonymous":true,"allowAnonymousWrite":true}}'::jsonb, TRUE),
-    (3, 'transport_lines', 'Transportation lines for WFS CITE testing', 'public', 'features', 'LineString', 4326,
+    (3, 'transport_lines', 'Transportation lines for WFS CITE testing', 'honua', 'features', 'LineString', 4326,
         ST_MakeEnvelope(-122.44, 37.76, -122.41, 37.79, 4326), TRUE,
         '{"accessPolicy":{"allowAnonymous":true,"allowAnonymousWrite":true}}'::jsonb, TRUE),
-    (10, 'Other', 'WFS 1.0 CITE data feature', 'public', 'features', 'Point', 32615,
+    (10, 'Other', 'WFS 1.0 CITE data feature', 'honua', 'features', 'Point', 32615,
         ST_Transform(ST_MakeEnvelope(500000, 500000, 500100, 500100, 32615), 4326), TRUE,
         '{"accessPolicy":{"allowAnonymous":true,"allowAnonymousWrite":true}}'::jsonb, TRUE),
-    (11, 'Fifteen', 'WFS 1.0 CITE count feature with fifteen rows', 'public', 'features', 'Point', 32615,
+    (11, 'Fifteen', 'WFS 1.0 CITE count feature with fifteen rows', 'honua', 'features', 'Point', 32615,
         ST_Transform(ST_MakeEnvelope(500000, 500000, 500100, 500100, 32615), 4326), TRUE,
         '{"accessPolicy":{"allowAnonymous":true,"allowAnonymousWrite":true}}'::jsonb, TRUE),
-    (12, 'Seven', 'WFS 1.0 CITE count feature with seven rows', 'public', 'features', 'Point', 32615,
+    (12, 'Seven', 'WFS 1.0 CITE count feature with seven rows', 'honua', 'features', 'Point', 32615,
         ST_Transform(ST_MakeEnvelope(500000, 500000, 500100, 500100, 32615), 4326), TRUE,
         '{"accessPolicy":{"allowAnonymous":true,"allowAnonymousWrite":true}}'::jsonb, TRUE),
-    (13, 'Nulls', 'WFS 1.0 CITE null-value feature', 'public', 'features', 'Point', 32615,
+    (13, 'Nulls', 'WFS 1.0 CITE null-value feature', 'honua', 'features', 'Point', 32615,
         ST_Transform(ST_MakeEnvelope(500000, 500000, 500100, 500100, 32615), 4326), TRUE,
         '{"accessPolicy":{"allowAnonymous":true,"allowAnonymousWrite":true}}'::jsonb, TRUE),
-    (14, 'Locks', 'WFS 1.0 CITE lock placeholder feature', 'public', 'features', 'Point', 32615,
+    (14, 'Locks', 'WFS 1.0 CITE lock placeholder feature', 'honua', 'features', 'Point', 32615,
         ST_Transform(ST_MakeEnvelope(500000, 500000, 500100, 500100, 32615), 4326), TRUE,
         '{"accessPolicy":{"allowAnonymous":true,"allowAnonymousWrite":true}}'::jsonb, TRUE),
-    (15, 'Inserts', 'WFS 1.0 CITE transactional insert feature', 'public', 'features', 'Point', 32615,
+    (15, 'Inserts', 'WFS 1.0 CITE transactional insert feature', 'honua', 'features', 'Point', 32615,
         ST_Transform(ST_MakeEnvelope(500000, 500000, 500100, 500100, 32615), 4326), TRUE,
         '{"accessPolicy":{"allowAnonymous":true,"allowAnonymousWrite":true}}'::jsonb, TRUE),
-    (16, 'Updates', 'WFS 1.0 CITE transactional update feature', 'public', 'features', 'Point', 32615,
+    (16, 'Updates', 'WFS 1.0 CITE transactional update feature', 'honua', 'features', 'Point', 32615,
         ST_Transform(ST_MakeEnvelope(500000, 500000, 500100, 500100, 32615), 4326), TRUE,
         '{"accessPolicy":{"allowAnonymous":true,"allowAnonymousWrite":true}}'::jsonb, TRUE),
-    (17, 'Deletes', 'WFS 1.0 CITE transactional delete feature', 'public', 'features', 'Point', 32615,
+    (17, 'Deletes', 'WFS 1.0 CITE transactional delete feature', 'honua', 'features', 'Point', 32615,
         ST_Transform(ST_MakeEnvelope(500000, 500000, 500100, 500100, 32615), 4326), TRUE,
         '{"accessPolicy":{"allowAnonymous":true,"allowAnonymousWrite":true}}'::jsonb, TRUE),
-    (20, 'Points', 'WFS 1.0 CITE point geometry feature', 'public', 'features', 'Point', 32615,
+    (20, 'Points', 'WFS 1.0 CITE point geometry feature', 'honua', 'features', 'Point', 32615,
         ST_Transform(ST_MakeEnvelope(500000, 500000, 500100, 500100, 32615), 4326), TRUE,
         '{"accessPolicy":{"allowAnonymous":true,"allowAnonymousWrite":true}}'::jsonb, TRUE),
-    (21, 'Lines', 'WFS 1.0 CITE line geometry feature', 'public', 'features', 'LineString', 32615,
+    (21, 'Lines', 'WFS 1.0 CITE line geometry feature', 'honua', 'features', 'LineString', 32615,
         ST_Transform(ST_MakeEnvelope(500100, 500000, 500200, 500100, 32615), 4326), TRUE,
         '{"accessPolicy":{"allowAnonymous":true,"allowAnonymousWrite":true}}'::jsonb, TRUE),
-    (22, 'Polygons', 'WFS 1.0 CITE polygon geometry feature', 'public', 'features', 'Polygon', 32615,
+    (22, 'Polygons', 'WFS 1.0 CITE polygon geometry feature', 'honua', 'features', 'Polygon', 32615,
         ST_Transform(ST_MakeEnvelope(500200, 500000, 500300, 500100, 32615), 4326), TRUE,
         '{"accessPolicy":{"allowAnonymous":true,"allowAnonymousWrite":true}}'::jsonb, TRUE),
-    (23, 'MPoints', 'WFS 1.0 CITE multipoint geometry feature', 'public', 'features', 'MultiPoint', 32615,
+    (23, 'MPoints', 'WFS 1.0 CITE multipoint geometry feature', 'honua', 'features', 'MultiPoint', 32615,
         ST_Transform(ST_MakeEnvelope(500300, 500000, 500400, 500100, 32615), 4326), TRUE,
         '{"accessPolicy":{"allowAnonymous":true,"allowAnonymousWrite":true}}'::jsonb, TRUE),
-    (24, 'MLines', 'WFS 1.0 CITE multiline geometry feature', 'public', 'features', 'MultiLineString', 32615,
+    (24, 'MLines', 'WFS 1.0 CITE multiline geometry feature', 'honua', 'features', 'MultiLineString', 32615,
         ST_Transform(ST_MakeEnvelope(500400, 500000, 500500, 500100, 32615), 4326), TRUE,
         '{"accessPolicy":{"allowAnonymous":true,"allowAnonymousWrite":true}}'::jsonb, TRUE),
-    (25, 'MPolygons', 'WFS 1.0 CITE multipolygon geometry feature', 'public', 'features', 'MultiPolygon', 32615,
+    (25, 'MPolygons', 'WFS 1.0 CITE multipolygon geometry feature', 'honua', 'features', 'MultiPolygon', 32615,
         ST_Transform(ST_MakeEnvelope(500500, 500000, 500600, 500100, 32615), 4326), TRUE,
         '{"accessPolicy":{"allowAnonymous":true,"allowAnonymousWrite":true}}'::jsonb, TRUE)
 ON CONFLICT (layer_id) DO UPDATE SET
@@ -420,7 +420,7 @@ ON CONFLICT (layer_id, field_name) DO UPDATE SET
     default_value = EXCLUDED.default_value,
     description = EXCLUDED.description;
 
-INSERT INTO features (objectid, layer_id, geometry, attributes)
+INSERT INTO honua.features (objectid, layer_id, geometry, attributes)
 VALUES
     (
         1,
@@ -515,7 +515,7 @@ VALUES
             'created_date', '2024-03-02T16:00:00.123+09:00')
     );
 
-INSERT INTO features (objectid, layer_id, geometry, attributes)
+INSERT INTO honua.features (objectid, layer_id, geometry, attributes)
 VALUES
     (
         1001,
@@ -618,7 +618,7 @@ VALUES
         jsonb_build_object('id', 't0005')
     );
 
-INSERT INTO features (objectid, layer_id, geometry, attributes)
+INSERT INTO honua.features (objectid, layer_id, geometry, attributes)
 SELECT
     1100 + value,
     11,
@@ -626,7 +626,7 @@ SELECT
     '{}'::jsonb
 FROM generate_series(1, 15) AS value;
 
-INSERT INTO features (objectid, layer_id, geometry, attributes)
+INSERT INTO honua.features (objectid, layer_id, geometry, attributes)
 SELECT
     1200 + value,
     12,
@@ -635,8 +635,8 @@ SELECT
 FROM generate_series(1, 7) AS value;
 
 SELECT setval(
-    pg_get_serial_sequence('features', 'objectid'),
-    COALESCE((SELECT MAX(objectid) FROM features), 1),
+    pg_get_serial_sequence('honua.features', 'objectid'),
+    COALESCE((SELECT MAX(objectid) FROM honua.features), 1),
     true);
 
 COMMIT;
@@ -646,5 +646,5 @@ BEGIN
     RAISE NOTICE 'CITE WFS test data initialization completed';
     RAISE NOTICE 'Services: %', (SELECT COUNT(*) FROM honua.services);
     RAISE NOTICE 'Layers: %', (SELECT COUNT(*) FROM honua.layers);
-    RAISE NOTICE 'Features: %', (SELECT COUNT(*) FROM features);
+    RAISE NOTICE 'Features: %', (SELECT COUNT(*) FROM honua.features);
 END $$;

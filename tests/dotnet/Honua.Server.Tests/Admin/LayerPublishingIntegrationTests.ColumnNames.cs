@@ -118,7 +118,7 @@ public sealed partial class LayerPublishingIntegrationTests
 
     private async Task<List<string>> GetSnapshotAttributeNamesAsync(int layerId)
     {
-        await using var connection = await _fixture.Postgres.GetConnectionAsync();
+        await using var connection = await _fixture.Postgres.GetConnectionAsync(_fixture.CurrentSchema);
         await using var command = connection.CreateCommand();
         command.CommandText = "SELECT DISTINCT jsonb_object_keys(attributes) FROM features WHERE layer_id = @layerId;";
         command.Parameters.AddWithValue("layerId", layerId);

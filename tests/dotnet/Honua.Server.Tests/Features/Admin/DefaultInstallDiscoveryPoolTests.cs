@@ -41,7 +41,7 @@ public sealed class DefaultInstallDiscoveryPoolTests : IAsyncLifetime
 
         var listed = await BrowseAsync(services);
 
-        listed.Should().Contain("public.parcels").And.NotContain("public.features");
+        listed.Should().Contain("public.parcels").And.NotContain("honua.features").And.NotContain("public.features");
     }
 
     [IntegrationTest]

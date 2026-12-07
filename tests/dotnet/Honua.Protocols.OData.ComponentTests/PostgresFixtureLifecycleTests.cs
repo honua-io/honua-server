@@ -38,12 +38,13 @@ public sealed class PostgresFixtureLifecycleTests
             await using var connection = new NpgsqlConnection(connectionString);
             await connection.OpenAsync();
             await using var command = connection.CreateCommand();
-            command.CommandText = "SELECT current_schema(), to_regclass('features') = to_regclass('public.features'), (SELECT count(*) FROM features WHERE layer_id = 0)";
+            command.CommandText = "SELECT current_schema(), to_regclass('public.features') IS NULL, to_regclass('honua.features') IS NOT NULL, (SELECT count(*) FROM honua.features WHERE layer_id = 0)";
             await using var reader = await command.ExecuteReaderAsync();
             (await reader.ReadAsync()).Should().BeTrue();
             reader.GetString(0).Should().Be("public");
-            reader.GetBoolean(1).Should().BeTrue("the host must resolve the same relation as the canonical seed");
-            reader.GetInt64(2).Should().Be(15);
+            reader.GetBoolean(1).Should().BeTrue("provisioning must not create a shared features table in public");
+            reader.GetBoolean(2).Should().BeTrue("the host must resolve the canonical honua.features relation");
+            reader.GetInt64(3).Should().Be(15);
         }
         finally
         {

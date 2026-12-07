@@ -223,7 +223,7 @@ public sealed partial class LayerPublishingIntegrationTests
 
     private async Task<long> CountSnapshotRowsAsync(int layerId)
     {
-        await using var connection = await _fixture.Postgres.GetConnectionAsync();
+        await using var connection = await _fixture.Postgres.GetConnectionAsync(_fixture.CurrentSchema);
         await using var command = connection.CreateCommand();
         command.CommandText = "SELECT count(*) FROM features WHERE layer_id = @layerId;";
         command.Parameters.AddWithValue("layerId", layerId);

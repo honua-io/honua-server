@@ -52,9 +52,9 @@ internal sealed partial class PostgreSqlLayerPublishingService
         return $"{SqlIdentifier.QuoteIdentifier(schema)}.{SqlIdentifier.QuoteIdentifier("features")}";
     }
 
-    // Publish and refresh connections carry the role's own search path, not the server's
-    // "<schema>",public, so under a configured Database:Schema the adopted table is found by
-    // its qualified name first; otherwise the bare name resolves as before.
+    // Publish and refresh connections carry the role's own search path, so resolve the
+    // canonical managed features table strictly by its qualified schema name (trying the active
+    // request/test schema first, then the configured server metadata schema for external DBs).
     private async Task<string> ResolveCanonicalFeaturesSchemaAsync(
         NpgsqlConnection connection,
         NpgsqlTransaction transaction,
@@ -64,20 +64,23 @@ internal sealed partial class PostgreSqlLayerPublishingService
             SELECT namespace.nspname
             FROM pg_class AS relation
             JOIN pg_namespace AS namespace ON namespace.oid = relation.relnamespace
-            WHERE relation.oid = coalesce(to_regclass(@configuredTable), to_regclass('features'));
+            WHERE relation.oid = coalesce(to_regclass(@requestTable), to_regclass(@configuredTable));
             """;
 
+        var configuredSchema = PostgresSchemaConfiguration.ResolveFeatureStoreSchema(_configuredMetadataSchema);
         await using var command = new NpgsqlCommand(sql, connection, transaction);
+        command.Parameters.Add(new NpgsqlParameter("requestTable", NpgsqlDbType.Text)
+        {
+            Value = $"{SqlIdentifier.QuoteIdentifier(ConfiguredFeatureSchema)}.{SqlIdentifier.QuoteIdentifier("features")}"
+        });
         command.Parameters.Add(new NpgsqlParameter("configuredTable", NpgsqlDbType.Text)
         {
-            Value = _configuredFeatureSchema is null
-                ? DBNull.Value
-                : $"{SqlIdentifier.QuoteIdentifier(_configuredFeatureSchema)}.{SqlIdentifier.QuoteIdentifier("features")}"
+            Value = $"{SqlIdentifier.QuoteIdentifier(configuredSchema)}.{SqlIdentifier.QuoteIdentifier("features")}"
         });
         var schema = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) as string;
         if (string.IsNullOrWhiteSpace(schema))
         {
-            throw new InvalidOperationException("The canonical features table is not available on the connection search path.");
+            throw new InvalidOperationException("The canonical features table is not available in the configured schema.");
         }
 
         return schema;

@@ -67,7 +67,7 @@ internal static class MetadataV2CompatSnapshotSql
                     CASE
                         WHEN l.table_name = 'features' THEN
                             COALESCE(l.storage_options, '{}'::jsonb) || jsonb_build_object(
-                                'schemaName', COALESCE(NULLIF(l.table_schema, ''), 'public'),
+                                'schemaName', COALESCE(NULLIF(l.table_schema, ''), 'honua'),
                                 'tableName', l.table_name,
                                 'primaryKeyColumn', COALESCE(NULLIF(l.primary_key_column, ''), 'objectid'),
                                 'attributesColumn', 'attributes',

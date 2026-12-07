@@ -15,12 +15,12 @@ sql:
           service_extent = EXCLUDED.service_extent, updated_at = NOW();
 
       INSERT INTO honua.layers (
-          layer_id, layer_name, description, table_name, primary_key_column,
+          layer_id, layer_name, description, table_schema, table_name, primary_key_column,
           geometry_column, storage_srid, temporal_column, geometry_type, srid,
           extent, default_visibility, metadata
       ) SELECT
           2011, 'Authenticated Test Layer', 'Authenticated mirror of layer 0',
-          table_name, primary_key_column, geometry_column, storage_srid,
+          table_schema, table_name, primary_key_column, geometry_column, storage_srid,
           temporal_column, geometry_type, srid, extent, default_visibility,
           jsonb_build_object(
               'accessPolicy', jsonb_build_object('allowAnonymous', false),
@@ -28,7 +28,7 @@ sql:
       FROM honua.layers WHERE layer_id = 0
       ON CONFLICT (layer_id) DO UPDATE SET
           layer_name = EXCLUDED.layer_name, description = EXCLUDED.description,
-          metadata = EXCLUDED.metadata;
+          table_schema = EXCLUDED.table_schema, metadata = EXCLUDED.metadata;
 
       INSERT INTO honua.layer_fields (
           layer_id, field_name, field_type, field_order,
@@ -43,10 +43,10 @@ sql:
       VALUES ('cert_auth_vector', 2011, 0)
       ON CONFLICT (service_name, layer_id) DO NOTHING;
 
-      INSERT INTO features (layer_id, geometry, attributes, created_at, updated_at)
+      INSERT INTO honua.features (layer_id, geometry, attributes, created_at, updated_at)
       SELECT 2011, geometry, attributes, created_at, updated_at
-      FROM features WHERE layer_id = 0
-        AND NOT EXISTS (SELECT 1 FROM features WHERE layer_id = 2011);
+      FROM honua.features WHERE layer_id = 0
+        AND NOT EXISTS (SELECT 1 FROM honua.features WHERE layer_id = 2011);
 
   # Protected WMS/WMTS mirror over the anonymous browser point fixture.
   - |
@@ -63,17 +63,17 @@ sql:
           service_extent = EXCLUDED.service_extent, updated_at = NOW();
 
       INSERT INTO honua.layers (
-          layer_id, layer_name, description, table_name,
+          layer_id, layer_name, description, table_schema, table_name,
           geometry_type, srid, extent, default_visibility, metadata
       ) SELECT
           2010, 'Authenticated Browser Points',
-          'Authenticated mirror of browser point layer 2000', table_name,
+          'Authenticated mirror of browser point layer 2000', table_schema, table_name,
           geometry_type, srid, extent, default_visibility,
           jsonb_build_object('accessPolicy', jsonb_build_object('allowAnonymous', false))
       FROM honua.layers WHERE layer_id = 2000
       ON CONFLICT (layer_id) DO UPDATE SET
           layer_name = EXCLUDED.layer_name, description = EXCLUDED.description,
-          metadata = EXCLUDED.metadata;
+          table_schema = EXCLUDED.table_schema, metadata = EXCLUDED.metadata;
 
       INSERT INTO honua.layer_fields (
           layer_id, field_name, field_type, field_order,
@@ -88,10 +88,10 @@ sql:
       VALUES ('cert_auth_raster', 2010, 0)
       ON CONFLICT (service_name, layer_id) DO NOTHING;
 
-      INSERT INTO features (layer_id, geometry, attributes, created_at, updated_at)
+      INSERT INTO honua.features (layer_id, geometry, attributes, created_at, updated_at)
       SELECT 2010, geometry, attributes, created_at, updated_at
-      FROM features WHERE layer_id = 2000
-        AND NOT EXISTS (SELECT 1 FROM features WHERE layer_id = 2010);
+      FROM honua.features WHERE layer_id = 2000
+        AND NOT EXISTS (SELECT 1 FROM honua.features WHERE layer_id = 2010);
 
   # Preserve the authored paint, but bind the mirror to its protected tiles.
   - |
