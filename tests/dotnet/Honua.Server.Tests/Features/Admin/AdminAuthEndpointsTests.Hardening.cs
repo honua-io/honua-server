@@ -8,7 +8,10 @@ using Honua.Infrastructure.Authentication;
 using Honua.Server.Features.Admin;
 using Honua.Server.Features.Admin.Models;
 using Honua.TestKit.Attributes;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 
 namespace Honua.Server.Tests.Features.Admin;
 
@@ -96,6 +99,84 @@ public sealed partial class AdminAuthEndpointsTests
         AdminAuthEndpoints.IsSameAuthorityOrigin(
             "https://169.254.169.254/latest/meta-data",
             "https://lifecycle-identity:8443").Should().BeFalse();
+    }
+
+    [UnitTest]
+    public async Task ProductionDiscoveryPolicy_RefusesPrivateAuthorityByDefault_AndAllowsConfiguredOriginWhenOptedIn()
+    {
+        const string privateAuthority = "https://127.0.0.1:8443";
+        var defaultOptions = new OidcAuthenticationOptions
+        {
+            Enabled = true,
+            Generic = new GenericOidcProviderOptions
+            {
+                Enabled = true,
+                Authority = privateAuthority,
+                ClientId = "console-client",
+            },
+        };
+        OidcProviderCatalog.TryResolveProvider(defaultOptions, "oidc", out var provider).Should().BeTrue();
+
+        var defaultContext = CreatePolicyHttpContext("Production", defaultOptions);
+        var defaultNetworkPolicy = AdminAuthEndpoints.ResolveDiscoveryNetworkPolicy(defaultContext);
+        defaultNetworkPolicy.Should().Be(AdminAuthEndpoints.DiscoveryNetworkPolicy.PublicOnly);
+        var defaultDiscoveryPolicy = AdminAuthEndpoints.BuildAuthorityDiscoveryPolicy(defaultContext, AdminAuthEndpoints.RedirectHttpsPolicy.RequireHttps);
+        (await PortalOAuthBroker.IsValidDiscoveryEndpointAsync(
+            $"{privateAuthority}/.well-known/openid-configuration",
+            defaultDiscoveryPolicy,
+            CancellationToken.None)).Should().BeFalse();
+
+        var optedInOptions = new OidcAuthenticationOptions
+        {
+            Enabled = true,
+            AllowPrivateNetworkAuthorities = true,
+            Generic = new GenericOidcProviderOptions
+            {
+                Enabled = true,
+                Authority = privateAuthority,
+                ClientId = "console-client",
+            },
+        };
+        var optedInContext = CreatePolicyHttpContext("Production", optedInOptions);
+        var optedInNetworkPolicy = AdminAuthEndpoints.ResolveDiscoveryNetworkPolicy(optedInContext);
+        optedInNetworkPolicy.Should().Be(AdminAuthEndpoints.DiscoveryNetworkPolicy.AllowConfiguredAuthorityPrivate);
+        var optedInDiscoveryPolicy = AdminAuthEndpoints.BuildAuthorityDiscoveryPolicy(optedInContext, AdminAuthEndpoints.RedirectHttpsPolicy.RequireHttps);
+        (await PortalOAuthBroker.IsValidDiscoveryEndpointAsync(
+            $"{privateAuthority}/.well-known/openid-configuration",
+            optedInDiscoveryPolicy,
+            CancellationToken.None)).Should().BeTrue();
+
+        var sameOriginPolicy = AdminAuthEndpoints.BuildDiscoveryEndpointPolicy(
+            $"{privateAuthority}/token",
+            provider,
+            new AdminAuthEndpoints.AdminDiscoveryPolicyOptions(optedInOptions, optedInNetworkPolicy));
+        (sameOriginPolicy & DiscoveryEndpointPolicy.AllowPrivateNetworks).Should().Be(DiscoveryEndpointPolicy.AllowPrivateNetworks);
+
+        var offOriginPolicy = AdminAuthEndpoints.BuildDiscoveryEndpointPolicy(
+            "https://10.0.0.99/token",
+            provider,
+            new AdminAuthEndpoints.AdminDiscoveryPolicyOptions(optedInOptions, optedInNetworkPolicy));
+        (offOriginPolicy & DiscoveryEndpointPolicy.AllowPrivateNetworks).Should().Be(DiscoveryEndpointPolicy.Strict);
+    }
+
+    private static DefaultHttpContext CreatePolicyHttpContext(string environmentName, OidcAuthenticationOptions oidcOptions)
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton<IHostEnvironment>(new PolicyStubHostEnvironment(environmentName));
+        services.AddSingleton(Microsoft.Extensions.Options.Options.Create(oidcOptions));
+        return new DefaultHttpContext { RequestServices = services.BuildServiceProvider() };
+    }
+
+    private sealed class PolicyStubHostEnvironment(string environmentName) : IHostEnvironment
+    {
+        public string EnvironmentName { get; set; } = environmentName;
+
+        public string ApplicationName { get; set; } = "Honua.Tests";
+
+        public string ContentRootPath { get; set; } = string.Empty;
+
+        public Microsoft.Extensions.FileProviders.IFileProvider ContentRootFileProvider { get; set; } =
+            new Microsoft.Extensions.FileProviders.NullFileProvider();
     }
 
     [IntegrationTheory]

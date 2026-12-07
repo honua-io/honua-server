@@ -116,6 +116,72 @@ public sealed class OidcBackchannelHttpHandlerTests
         await streamedAct.Should().ThrowAsync<InvalidOperationException>().WithMessage("*maximum allowed size*");
     }
 
+    [UnitTest]
+    public async Task CreateClientForOidc_Production_AllowsConfiguredPrivateAuthorityOnlyAndStillBlocksMetadataAndOffOrigin()
+    {
+        using var listener = new LocalRedirectAndDiscoveryServer();
+        var prodEnv = new StubHostEnvironment("Production");
+        var defaultOptions = new OidcAuthenticationOptions
+        {
+            Enabled = true,
+            Generic = new GenericOidcProviderOptions
+            {
+                Enabled = true,
+                Authority = listener.BaseUrl,
+                ClientId = "console-client",
+            },
+        };
+
+        using var defaultClient = OidcBackchannelHttpHandler.CreateClientForOidc(
+            new OidcBackchannelHandlerOptions(prodEnv, () => defaultOptions));
+        var defaultAct = () => defaultClient.GetAsync(listener.OkUrl);
+        await defaultAct.Should().ThrowAsync<HttpRequestException>()
+            .WithMessage("*private, loopback, or unresolvable*");
+
+        var optedInOptions = new OidcAuthenticationOptions
+        {
+            Enabled = true,
+            AllowPrivateNetworkAuthorities = true,
+            Generic = new GenericOidcProviderOptions
+            {
+                Enabled = true,
+                Authority = listener.BaseUrl,
+                ClientId = "console-client",
+            },
+        };
+
+        using var optedInClient = OidcBackchannelHttpHandler.CreateClientForOidc(
+            new OidcBackchannelHandlerOptions(prodEnv, () => optedInOptions));
+        using var okResponse = await optedInClient.GetAsync(listener.OkUrl);
+        okResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        // Off-origin private hosts stay blocked even when opted in.
+        var offOriginAct = () => optedInClient.GetAsync("http://127.0.0.1:1/other");
+        await offOriginAct.Should().ThrowAsync<HttpRequestException>()
+            .WithMessage("*private, loopback, or unresolvable*");
+
+        // Link-local metadata addresses stay blocked even if the configured authority resolves to them.
+        var metadataOptions = new OidcAuthenticationOptions
+        {
+            Enabled = true,
+            AllowPrivateNetworkAuthorities = true,
+            Generic = new GenericOidcProviderOptions
+            {
+                Enabled = true,
+                Authority = "https://idp.internal.test",
+                ClientId = "console-client",
+            },
+        };
+        using var metadataClient = OidcBackchannelHttpHandler.CreateClientForOidc(
+            new OidcBackchannelHandlerOptions(
+                prodEnv,
+                () => metadataOptions,
+                HostAddressResolver: (_, _) => Task.FromResult(new[] { IPAddress.Parse("169.254.169.254") })));
+        var metadataAct = () => metadataClient.GetAsync("https://idp.internal.test/.well-known/openid-configuration");
+        await metadataAct.Should().ThrowAsync<HttpRequestException>()
+            .WithMessage("*private, loopback, or unresolvable*");
+    }
+
     private sealed class StubHostEnvironment(string environmentName) : IHostEnvironment
     {
         public string EnvironmentName { get; set; } = environmentName;

@@ -49,6 +49,13 @@ public sealed class OidcAuthenticationOptions
 
     public bool RequireHttps { get; set; } = true;
 
+    /// <summary>
+    /// Permits OIDC backchannel discovery, JWKS, and token requests in Production to reach private-network
+    /// addresses for configured authority origins. Defaults to false (public addresses only); link-local
+    /// addresses remain blocked even when enabled.
+    /// </summary>
+    public bool AllowPrivateNetworkAuthorities { get; set; }
+
     public TokenValidationOptions TokenValidation { get; set; } = new();
 }
 

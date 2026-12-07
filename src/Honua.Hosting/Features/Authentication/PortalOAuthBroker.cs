@@ -23,6 +23,8 @@ internal sealed partial class PortalOAuthBroker(PortalOAuthBrokerDependencies de
     private readonly IHttpClientFactory _httpClientFactory = dependencies.HttpClientFactory;
     private readonly ILogger<PortalOAuthBroker> _logger = dependencies.Logger;
     private readonly IOidcRuntimeProviderSource? _runtimeProviders = dependencies.RuntimeProviders;
+    private readonly bool _environmentAllowsPrivateNetworks =
+        OidcBackchannelHttpHandler.AllowsPrivateNetworks(dependencies.HostEnvironment);
     private readonly DiscoveryEndpointPolicy _discoveryPolicy =
         BuildDiscoveryPolicy(dependencies.OidcOptions.Value, dependencies.HostEnvironment);
 

@@ -420,6 +420,18 @@ the emitted post-logout URL. The `/admin` post-logout landing does use it: it se
 browser to the sign-in page on the callback's origin. State, pending-session cookies and
 PKCE remain required.
 
+When your identity provider is reachable only on a private network in Production (such as
+Keycloak or AD FS on a LAN, or an Entra ID private endpoint inside a VPC), OIDC backchannel
+discovery, JWKS, and token requests are refused by default. Opt in explicitly:
+
+```bash
+Oidc__AllowPrivateNetworkAuthorities=true
+```
+
+This opt-in applies only to the configured OIDC authority origins; off-origin endpoints stay
+public-only, HTTPS remains required, and link-local addresses (including cloud instance
+metadata endpoints) remain blocked.
+
 The authorization URL request accepts an optional `returnTo` field. The exact
 allowed paths are `/console/` (the default), `/console/operate/connections`, and
 `/console/operate/settings`.

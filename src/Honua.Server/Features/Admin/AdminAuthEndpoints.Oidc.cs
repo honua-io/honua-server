@@ -14,7 +14,7 @@ namespace Honua.Server.Features.Admin;
 
 internal static partial class AdminAuthEndpoints
 {
-    private enum RedirectHttpsPolicy
+    internal enum RedirectHttpsPolicy
     {
         AllowHttp,
         RequireHttps
@@ -61,13 +61,13 @@ internal static partial class AdminAuthEndpoints
 
     private readonly record struct AdminDiscoveryFetchRequest(string Authority, DiscoveryEndpointPolicy Policy);
 
-    private static DiscoveryEndpointPolicy BuildAuthorityDiscoveryPolicy(
+    internal static DiscoveryEndpointPolicy BuildAuthorityDiscoveryPolicy(
         HttpContext context, RedirectHttpsPolicy httpsPolicy)
     {
         var policy = httpsPolicy == RedirectHttpsPolicy.RequireHttps
             ? DiscoveryEndpointPolicy.Strict
             : DiscoveryEndpointPolicy.AllowHttp;
-        if (ResolveDiscoveryNetworkPolicy(context) == DiscoveryNetworkPolicy.AllowPrivate)
+        if (ResolveDiscoveryNetworkPolicy(context) is DiscoveryNetworkPolicy.AllowPrivate or DiscoveryNetworkPolicy.AllowConfiguredAuthorityPrivate)
         {
             policy |= DiscoveryEndpointPolicy.AllowPrivateNetworks;
         }

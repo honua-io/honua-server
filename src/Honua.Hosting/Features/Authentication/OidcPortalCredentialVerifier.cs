@@ -34,6 +34,18 @@ internal sealed class OidcConfigurationManagerCache
     internal static OidcConfigurationManagerCache CreateForEnvironment(IHostEnvironment? environment)
         => new(() => OidcBackchannelHttpHandler.GetSharedClientForEnvironment(environment));
 
+    internal static OidcConfigurationManagerCache CreateForOidc(OidcBackchannelHandlerOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        if (OidcBackchannelHttpHandler.AllowsPrivateNetworks(options.Environment))
+        {
+            return CreateAllowingPrivateNetworks();
+        }
+
+        var sharedClient = new Lazy<HttpClient>(() => OidcBackchannelHttpHandler.CreateClientForOidc(options));
+        return new(() => sharedClient.Value);
+    }
+
     internal static OidcConfigurationManagerCache CreateAllowingPrivateNetworks()
         => new(OidcBackchannelHttpHandler.GetSharedClientAllowingPrivateNetworks);
 

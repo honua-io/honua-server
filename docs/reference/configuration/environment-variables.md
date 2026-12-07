@@ -112,6 +112,11 @@ It has no default override: when unset, the broker uses `Public:BaseUrl` as befo
 It does not change public API links or middleware callbacks. See the authentication
 guide for validation, routing and logout limitations.
 
+`Oidc__AllowPrivateNetworkAuthorities` (default `false`) permits OIDC backchannel
+discovery, JWKS, and token requests in Production to reach private-network addresses
+only for configured authority origins; off-origin endpoints stay public-only and
+link-local metadata addresses remain blocked.
+
 OIDC provider configuration (`Oidc__*` — Azure AD, Google, Okta, Auth0, generic) and API-key management are covered in the [authentication guide](../../guides/secure/authentication.md).
 
 ### Operation policy

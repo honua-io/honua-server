@@ -77,7 +77,8 @@ internal sealed partial class PortalOAuthBroker
         try
         {
             var discovery = await GetDiscoveryDocumentAsync(exchange.Provider.Authority!, cancellationToken).ConfigureAwait(false);
-            if (!await IsValidDiscoveryEndpointAsync(discovery.TokenEndpoint, _discoveryPolicy, cancellationToken).ConfigureAwait(false))
+            var tokenEndpointPolicy = BuildDiscoveredEndpointPolicy(discovery.TokenEndpoint, exchange.Provider.Authority);
+            if (!await IsValidDiscoveryEndpointAsync(discovery.TokenEndpoint, tokenEndpointPolicy, cancellationToken).ConfigureAwait(false))
             {
                 return (null, ClientRedirectFailure(exchange.Session, "server_error", "Identity provider is unavailable."));
             }
@@ -253,7 +254,24 @@ internal sealed partial class PortalOAuthBroker
         IHostEnvironment? hostEnvironment)
     {
         var policy = options.RequireHttps ? DiscoveryEndpointPolicy.Strict : DiscoveryEndpointPolicy.AllowHttp;
-        if (hostEnvironment is not null && (hostEnvironment.IsDevelopment() || hostEnvironment.IsEnvironment("Test")))
+        if (OidcBackchannelHttpHandler.AllowsPrivateNetworks(hostEnvironment)
+            || options.AllowPrivateNetworkAuthorities)
+        {
+            policy |= DiscoveryEndpointPolicy.AllowPrivateNetworks;
+        }
+
+        return policy;
+    }
+
+    // In Production with private-network authorities opted in, only endpoints sharing the configured
+    // authority's origin may resolve to private addresses; off-origin endpoints stay public-only.
+    private DiscoveryEndpointPolicy BuildDiscoveredEndpointPolicy(string? endpoint, string? authority)
+    {
+        var policy = _oidcOptions.RequireHttps ? DiscoveryEndpointPolicy.Strict : DiscoveryEndpointPolicy.AllowHttp;
+        if (_environmentAllowsPrivateNetworks
+            || (_oidcOptions.AllowPrivateNetworkAuthorities
+                && Uri.TryCreate(endpoint, UriKind.Absolute, out var endpointUri)
+                && OidcBackchannelHttpHandler.IsSameAuthorityOrigin(endpointUri, authority)))
         {
             policy |= DiscoveryEndpointPolicy.AllowPrivateNetworks;
         }

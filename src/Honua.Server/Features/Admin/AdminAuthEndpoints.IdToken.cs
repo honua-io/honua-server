@@ -14,9 +14,10 @@ namespace Honua.Server.Features.Admin;
 
 internal static partial class AdminAuthEndpoints
 {
-    private enum DiscoveryNetworkPolicy
+    internal enum DiscoveryNetworkPolicy
     {
         PublicOnly,
+        AllowConfiguredAuthorityPrivate,
         AllowPrivate
     }
 
@@ -100,7 +101,7 @@ internal static partial class AdminAuthEndpoints
             && !string.IsNullOrWhiteSpace(validation.Discovery.JwksUri)
             && !string.IsNullOrWhiteSpace(validation.Provider.ClientId);
 
-    private readonly record struct AdminDiscoveryPolicyOptions(
+    internal readonly record struct AdminDiscoveryPolicyOptions(
         OidcAuthenticationOptions OidcOptions,
         DiscoveryNetworkPolicy NetworkPolicy);
 
@@ -133,7 +134,7 @@ internal static partial class AdminAuthEndpoints
             && string.Equals(endpointUri.Host, authorityUri.Host, StringComparison.OrdinalIgnoreCase)
             && endpointUri.Port == authorityUri.Port;
 
-    private static DiscoveryEndpointPolicy BuildDiscoveryEndpointPolicy(
+    internal static DiscoveryEndpointPolicy BuildDiscoveryEndpointPolicy(
         string? endpoint,
         OidcProviderRegistration provider,
         AdminDiscoveryPolicyOptions options)
@@ -142,7 +143,8 @@ internal static partial class AdminAuthEndpoints
             ? DiscoveryEndpointPolicy.Strict
             : DiscoveryEndpointPolicy.AllowHttp;
         if (options.NetworkPolicy == DiscoveryNetworkPolicy.AllowPrivate
-            || IsSameAuthorityOrigin(endpoint, provider.Authority))
+            || (options.NetworkPolicy == DiscoveryNetworkPolicy.AllowConfiguredAuthorityPrivate
+                && IsSameAuthorityOrigin(endpoint, provider.Authority)))
         {
             policy |= DiscoveryEndpointPolicy.AllowPrivateNetworks;
         }
@@ -222,11 +224,18 @@ internal static partial class AdminAuthEndpoints
         return OidcProviderDiscoveryProbe.IsExpectedIssuer(provider.Authority, provider.Type, discoveryIssuer);
     }
 
-    private static DiscoveryNetworkPolicy ResolveDiscoveryNetworkPolicy(HttpContext context)
-        => context.RequestServices.GetService<IHostEnvironment>() is { } environment
-            && (environment.IsDevelopment() || environment.IsEnvironment("Test"))
-            ? DiscoveryNetworkPolicy.AllowPrivate
+    internal static DiscoveryNetworkPolicy ResolveDiscoveryNetworkPolicy(HttpContext context)
+    {
+        if (OidcBackchannelHttpHandler.AllowsPrivateNetworks(context.RequestServices.GetService<IHostEnvironment>()))
+        {
+            return DiscoveryNetworkPolicy.AllowPrivate;
+        }
+
+        var oidcOptions = context.RequestServices.GetService<Microsoft.Extensions.Options.IOptions<OidcAuthenticationOptions>>()?.Value;
+        return oidcOptions?.AllowPrivateNetworkAuthorities == true
+            ? DiscoveryNetworkPolicy.AllowConfiguredAuthorityPrivate
             : DiscoveryNetworkPolicy.PublicOnly;
+    }
 
     private static async Task<IReadOnlyList<SecurityKey>> GetOidcSigningKeysAsync(
         IHttpClientFactory httpClientFactory,
