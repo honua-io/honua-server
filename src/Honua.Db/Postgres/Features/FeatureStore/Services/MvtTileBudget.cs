@@ -187,12 +187,11 @@ internal readonly record struct MvtTileBudgetRead<TQuery>(
 
 internal static class MvtTileBudgetFitter
 {
-    internal static async Task<byte[]?> ReadAsync<TQuery>(
+    internal static Task<byte[]?> ReadAsync<TQuery>(
         long maxTileSize,
         Func<MvtTileBudgetStep, TQuery> build,
         Func<TQuery, long, CancellationToken, Task<byte[]?>> execute,
-        CancellationToken cancellationToken,
-        Func<CancellationToken, Task<bool>>? hasPointTypmod = null)
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(execute);
         var read = new MvtTileBudgetRead<TQuery>(
@@ -202,10 +201,14 @@ internal static class MvtTileBudgetFitter
             {
                 var bytes = await execute(q, limit, token).ConfigureAwait(false);
                 return bytes is null ? null : PooledTileData.FromOwnedArray(bytes);
-            })
-        {
-            HasPointTypmod = hasPointTypmod
-        };
+            });
+        return ReadBytesAsync(read, cancellationToken);
+    }
+
+    internal static async Task<byte[]?> ReadBytesAsync<TQuery>(
+        MvtTileBudgetRead<TQuery> read,
+        CancellationToken cancellationToken)
+    {
         using var pooled = await ReadPooledAsync(read, cancellationToken).ConfigureAwait(false);
         return pooled is null ? null : pooled.Span.ToArray();
     }

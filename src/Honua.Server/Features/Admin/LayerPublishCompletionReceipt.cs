@@ -56,17 +56,9 @@ internal static class LayerPublishCompletionReceipt
             }
 
             var fields = reference[Prefix.Length..].Split(':');
-            int? serviceLayerIndex = null;
-            if (fields.Length >= 2 && fields[^1].StartsWith('i'))
+            if (!TryStripServiceLayerIndex(ref fields, out var serviceLayerIndex))
             {
-                if (!int.TryParse(fields[^1].AsSpan(1), NumberStyles.None, CultureInfo.InvariantCulture, out var parsedIndex) ||
-                    parsedIndex < 0)
-                {
-                    continue;
-                }
-
-                serviceLayerIndex = parsedIndex;
-                fields = fields[..^1];
+                continue;
             }
 
             if (!int.TryParse(fields[0], NumberStyles.None, CultureInfo.InvariantCulture, out var layerId) || layerId <= 0)
@@ -107,5 +99,23 @@ internal static class LayerPublishCompletionReceipt
         }
 
         return legacy;
+    }
+
+    private static bool TryStripServiceLayerIndex(ref string[] fields, out int? serviceLayerIndex)
+    {
+        serviceLayerIndex = null;
+        if (fields.Length < 2 || !fields[^1].StartsWith('i'))
+        {
+            return true;
+        }
+
+        if (!int.TryParse(fields[^1].AsSpan(1), NumberStyles.None, CultureInfo.InvariantCulture, out var parsed) || parsed < 0)
+        {
+            return false;
+        }
+
+        serviceLayerIndex = parsed;
+        fields = fields[..^1];
+        return true;
     }
 }

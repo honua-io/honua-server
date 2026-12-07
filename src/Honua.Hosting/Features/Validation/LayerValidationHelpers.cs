@@ -388,6 +388,34 @@ internal static partial class LayerValidationHelpers
         return bestEnabled ?? firstVisible;
     }
 
+    private static bool MatchesCollectionCandidate(
+        MetadataV2GraphSnapshot snapshot,
+        MetadataV2Layer publication,
+        string collectionId)
+    {
+        if (int.TryParse(collectionId, NumberStyles.Integer, CultureInfo.InvariantCulture, out var numericCollectionId) &&
+            snapshot.ResolveStorageLayerId(publication) is int boundStorageLayerId &&
+            boundStorageLayerId != numericCollectionId)
+        {
+            return false;
+        }
+
+        if (string.Equals(publication.ServiceLocalId, collectionId, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(publication.Path, collectionId, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(publication.Metadata.Name, collectionId, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(publication.Metadata.Title, collectionId, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(publication.Metadata.Id, collectionId, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        var resource = snapshot.ResolveResource(publication);
+        return resource is not null &&
+            (string.Equals(resource.Metadata.Name, collectionId, StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(resource.Metadata.Title, collectionId, StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(resource.Metadata.Id, collectionId, StringComparison.OrdinalIgnoreCase));
+    }
+
     private static async Task<MetadataV2ValidationResult> ValidateCollectionWithAccessV2CoreAsync(
         HttpContext context,
         string collectionId,
@@ -422,33 +450,8 @@ internal static partial class LayerValidationHelpers
                     StandardErrorHelpers.CreateNotFound(context, $"Collection '{collectionId}' not found."));
         }
 
-        var isNumericCollectionId = int.TryParse(
-            collectionId, NumberStyles.Integer, CultureInfo.InvariantCulture, out var numericCollectionId);
-
         bool MatchesCollectionId(MetadataV2Layer p)
-        {
-            if (isNumericCollectionId &&
-                snapshot.ResolveStorageLayerId(p) is int boundStorageLayerId &&
-                boundStorageLayerId != numericCollectionId)
-            {
-                return false;
-            }
-
-            if (string.Equals(p.ServiceLocalId, collectionId, StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(p.Path, collectionId, StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(p.Metadata.Name, collectionId, StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(p.Metadata.Title, collectionId, StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(p.Metadata.Id, collectionId, StringComparison.OrdinalIgnoreCase))
-            {
-                return true;
-            }
-
-            var resource = snapshot.ResolveResource(p);
-            return resource is not null &&
-                (string.Equals(resource.Metadata.Name, collectionId, StringComparison.OrdinalIgnoreCase) ||
-                 string.Equals(resource.Metadata.Title, collectionId, StringComparison.OrdinalIgnoreCase) ||
-                 string.Equals(resource.Metadata.Id, collectionId, StringComparison.OrdinalIgnoreCase));
-        }
+            => MatchesCollectionCandidate(snapshot, p, collectionId);
 
         MetadataV2Layer? publication = null;
 

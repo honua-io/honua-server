@@ -660,13 +660,19 @@ internal sealed partial class PostgresFeatureStoreRefactored : IFeatureDataProvi
         var geometryStorageType = await _cacheManager.GetGeometryStorageTypeAsync(cancellationToken).ConfigureAwait(false);
         if (_queryBuilder is FeatureQueryBuilder postgresBuilder)
         {
-            return await MvtTileBudgetFitter.ReadAsync(
+            var read = new MvtTileBudgetRead<Honua.Core.Features.FeatureStore.Domain.ParameterizedQuery>(
                 tileLimits.MaxTileSize,
                 step => postgresBuilder.BuildMvtTileQuery(
                     layerId, x, y, z, query, tileOptions, tileLimits, geometryStorageType, gridGeometry, step),
-                (tileQuery, maxTileSize, token) => _dataAccess.GetMvtTileAsync(layerId, tileQuery, maxTileSize, token),
-                cancellationToken,
-                token => IsManagedPointLayerAsync(layerId, token)).ConfigureAwait(false);
+                async (tileQuery, maxTileSize, token) =>
+                {
+                    var bytes = await _dataAccess.GetMvtTileAsync(layerId, tileQuery, maxTileSize, token).ConfigureAwait(false);
+                    return bytes is null ? null : Core.Features.Tiles.PooledTileData.FromOwnedArray(bytes);
+                })
+            {
+                HasPointTypmod = token => IsManagedPointLayerAsync(layerId, token)
+            };
+            return await MvtTileBudgetFitter.ReadBytesAsync(read, cancellationToken).ConfigureAwait(false);
         }
 
         var tileQuery = _queryBuilder.BuildMvtTileQuery(layerId, x, y, z, query, tileOptions, tileLimits, geometryStorageType, gridGeometry);

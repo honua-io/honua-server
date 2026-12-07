@@ -393,18 +393,21 @@ public sealed class MvtTileBudgetTests
     public async Task ReadAsync_DensePointTile_SwitchesToPointThinningLadderInsteadOfThrowingAtStepOne()
     {
         var seen = new List<(int Index, int? Cap, int? Grid)>();
-        var tile = await MvtTileBudgetFitter.ReadAsync(
-            10,
-            step =>
+        var tile = await MvtTileBudgetFitter.ReadBytesAsync(
+            new MvtTileBudgetRead<MvtTileBudgetStep>(
+                10,
+                step =>
+                {
+                    seen.Add((step.Index, step.PointFeatureCap, step.PointGridCells));
+                    return step;
+                },
+                (step, max, _) => step.PointFeatureCap is null or > 4_096
+                    ? throw new TileSizeLimitExceededException(100, max)
+                    : Task.FromResult<PooledTileData?>(PooledTileData.FromOwnedArray([1, 2, 3])))
             {
-                seen.Add((step.Index, step.PointFeatureCap, step.PointGridCells));
-                return step;
+                HasPointTypmod = _ => Task.FromResult(true)
             },
-            (step, max, _) => step.PointFeatureCap is null or > 4_096
-                ? throw new TileSizeLimitExceededException(100, max)
-                : Task.FromResult<byte[]?>([1, 2, 3]),
-            CancellationToken.None,
-            _ => Task.FromResult(true));
+            CancellationToken.None);
 
         seen.Should().Equal(
             (0, null, null),

@@ -63,17 +63,12 @@ internal static class StandardErrorResponseFormatter
             return FormatWmtsError(context, errorResponse, options);
         }
 
-        if (ProtocolRequestClassifier.IsWcs(path))
+        if (ProtocolRequestClassifier.IsWcs(path) || ProtocolRequestClassifier.IsWps(path))
         {
             return FormatWcsError(context, errorResponse, options);
         }
 
-        if (ProtocolRequestClassifier.IsWps(path))
-        {
-            return FormatWcsError(context, errorResponse, options);
-        }
-
-        if (ProtocolRequestClassifier.IsOgcServiceAlias(path))
+        if (ProtocolRequestClassifier.IsOgcServiceAlias(path) || ProtocolRequestClassifier.IsWfs(path))
         {
             return FormatWfsError(context, errorResponse, options);
         }
@@ -81,11 +76,6 @@ internal static class StandardErrorResponseFormatter
         if (ProtocolRequestClassifier.IsOgc(path))
         {
             return FormatOgcError(context, errorResponse, options);
-        }
-
-        if (ProtocolRequestClassifier.IsWfs(path))
-        {
-            return FormatWfsError(context, errorResponse, options);
         }
 
         if (ProtocolRequestClassifier.IsAdmin(path))

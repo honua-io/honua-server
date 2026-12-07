@@ -732,131 +732,24 @@ internal sealed partial class FeatureQueryBuilder : IFeatureQueryBuilder
                     ref paramIndex,
                     parameters);
 
-            var effectiveLimit = MvtTileBudget.EffectiveFeatureLimit(tileLimits.MaxFeaturesPerTile, budgetStep);
-            var pointGrid = budgetStep.PointGridCells is int cells && cells > 0
-                ? MvtTileBudget.BuildPointGridCellExpressions(
-                    new("_tile_geom", tileBounds, cells),
-                    value =>
-                    {
-                        var token = $"${paramIndex++}";
-                        parameters.Add(value);
-                        return token;
-                    })
-                : null;
-            var filterEnvelopeSql = $"(SELECT {tileEnvelopeForFilter})";
-
-            if (pointGrid is { } grid)
-            {
-                sql.Append(CultureInfo.InvariantCulture, $@"
-            SELECT ST_AsMVT(tile, 'layer', $6, 'geom') AS mvt
-            FROM (
-                SELECT DISTINCT ON ({grid.CellX}, {grid.CellY})
-                    _mvt.{DatabaseSchema.ObjectIdColumn},
-                    ST_AsMVTGeom(_mvt._tile_geom, {tileEnvelope}, $6, $7) AS geom
-                FROM (
-                    SELECT
-                        f.{DatabaseSchema.ObjectIdColumn},
-                        {geometryForTile} AS _tile_geom
-                    FROM (
-                        SELECT f.{DatabaseSchema.ObjectIdColumn}, f.geometry
-                        FROM {_tableName} f
-                        WHERE {DatabaseSchema.LayerIdColumn} = $1");
-                if (query != null)
+            AppendMvtTileSql(
+                new MvtTileSqlAccumulator(sql, parameters, paramIndex),
+                new MvtTileSqlSpec
                 {
-                    AppendWhereClause(sql, (FeatureQuery)query, ref paramIndex, parameters);
-                    AppendTemporalFilter(sql, (FeatureQuery)query, ref paramIndex, parameters);
-                    AppendSpatialFilter(sql, (FeatureQuery)query, geometryStorageType, ref paramIndex, parameters);
-                }
-
-                sql.Append(CultureInfo.InvariantCulture, $@"
-                        AND {filterGeometryOperand} && {filterEnvelopeSql}
-                        AND ST_Intersects({filterGeometryOperand}, {filterEnvelopeSql})");
-                if (effectiveLimit > 0)
-                {
-                    var limitParam = $"${paramIndex++}";
-                    parameters.Add(effectiveLimit);
-                    sql.Append(CultureInfo.InvariantCulture, $" ORDER BY {MvtTileBudget.ThinningOrder(DatabaseSchema.ObjectIdColumn)} LIMIT {limitParam}");
-                }
-
-                sql.Append(CultureInfo.InvariantCulture, $@"
-                    ) f
-                ) AS _mvt
-                WHERE _mvt._tile_geom IS NOT NULL
-                ORDER BY {grid.CellX}, {grid.CellY}, hashint8((_mvt.{DatabaseSchema.ObjectIdColumn})::bigint), _mvt.{DatabaseSchema.ObjectIdColumn}
-            ) AS tile");
-                return new CoreParameterizedQuery(sql.ToString(), parameters);
-            }
-
-            if (effectiveLimit > 0)
-            {
-                var rawCols = attributesSelect is null
-                    ? $"f.{DatabaseSchema.ObjectIdColumn}, f.geometry"
-                    : $"f.{DatabaseSchema.ObjectIdColumn}, f.geometry, f.{DatabaseSchema.AttributesColumn}";
-                var attrProjection = attributesSelect is null ? string.Empty : $",\n                    {attributesSelect}";
-                sql.Append(CultureInfo.InvariantCulture, $@"
-            SELECT ST_AsMVT(tile, 'layer', $6, 'geom') AS mvt
-            FROM (
-                SELECT
-                    f.{DatabaseSchema.ObjectIdColumn}{attrProjection},
-                    {MvtTileBudget.EncodeGeometry(geometryForTile, originalGeometryForTile, new(tileEnvelope, "$6", "$7"))} AS geom
-                FROM (
-                    SELECT {rawCols}
-                    FROM {_tableName} f
-                    WHERE {DatabaseSchema.LayerIdColumn} = $1");
-                if (query != null)
-                {
-                    AppendWhereClause(sql, (FeatureQuery)query, ref paramIndex, parameters);
-                    AppendTemporalFilter(sql, (FeatureQuery)query, ref paramIndex, parameters);
-                    AppendSpatialFilter(sql, (FeatureQuery)query, geometryStorageType, ref paramIndex, parameters);
-                }
-
-                var limitParam = $"${paramIndex++}";
-                parameters.Add(effectiveLimit);
-                sql.Append(CultureInfo.InvariantCulture, $@"
-                    AND {filterGeometryOperand} && {filterEnvelopeSql}
-                    AND ST_Intersects({filterGeometryOperand}, {filterEnvelopeSql})
-                    ORDER BY {MvtTileBudget.ThinningOrder(DatabaseSchema.ObjectIdColumn)} LIMIT {limitParam}
-                ) f
-            ) AS tile");
-                return new CoreParameterizedQuery(sql.ToString(), parameters);
-            }
-
-            if (attributesSelect is null)
-            {
-                sql.Append(CultureInfo.InvariantCulture, $@"
-            SELECT ST_AsMVT(tile, 'layer', $6, 'geom') AS mvt
-            FROM (
-                SELECT
-                    {DatabaseSchema.ObjectIdColumn},
-                    {MvtTileBudget.EncodeGeometry(geometryForTile, originalGeometryForTile, new(tileEnvelope, "$6", "$7"))} AS geom
-                FROM {_tableName} f
-                WHERE {DatabaseSchema.LayerIdColumn} = $1");
-            }
-            else
-            {
-                sql.Append(CultureInfo.InvariantCulture, $@"
-            SELECT ST_AsMVT(tile, 'layer', $6, 'geom') AS mvt
-            FROM (
-                SELECT
-                    {DatabaseSchema.ObjectIdColumn},
-                    {attributesSelect},
-                    {MvtTileBudget.EncodeGeometry(geometryForTile, originalGeometryForTile, new(tileEnvelope, "$6", "$7"))} AS geom
-                FROM {_tableName} f
-                WHERE {DatabaseSchema.LayerIdColumn} = $1");
-            }
-
-            if (query != null)
-            {
-                AppendWhereClause(sql, (FeatureQuery)query, ref paramIndex, parameters);
-                AppendTemporalFilter(sql, (FeatureQuery)query, ref paramIndex, parameters);
-                AppendSpatialFilter(sql, (FeatureQuery)query, geometryStorageType, ref paramIndex, parameters);
-            }
-
-            sql.Append(CultureInfo.InvariantCulture, $@"
-                    AND {filterGeometryOperand} && {tileEnvelopeForFilter}
-                    AND ST_Intersects({filterGeometryOperand}, {tileEnvelopeForFilter})");
-            AppendTileBudgetLimit(
-                sql, parameters, effectiveLimit);
+                    TileEnvelope = tileEnvelope,
+                    ExtentParam = "$6",
+                    BufferParam = "$7",
+                    GeometryForTile = geometryForTile,
+                    OriginalGeometryForTile = originalGeometryForTile,
+                    FilterGeometryOperand = filterGeometryOperand,
+                    TileEnvelopeForFilter = tileEnvelopeForFilter,
+                    AttributesSelect = attributesSelect,
+                    TileBounds = tileBounds,
+                    Query = query,
+                    GeometryStorageType = geometryStorageType,
+                    EffectiveLimit = MvtTileBudget.EffectiveFeatureLimit(tileLimits.MaxFeaturesPerTile, budgetStep),
+                    BudgetStep = budgetStep,
+                });
 
             return new CoreParameterizedQuery(sql.ToString(), parameters);
         }
@@ -977,97 +870,24 @@ internal sealed partial class FeatureQueryBuilder : IFeatureQueryBuilder
                     ref paramIndex,
                     parameters);
 
-            var effectiveLimit = MvtTileBudget.EffectiveFeatureLimit(tileLimits.MaxFeaturesPerTile, budgetStep);
-            var pointGrid = budgetStep.PointGridCells is int cells && cells > 0
-                ? MvtTileBudget.BuildPointGridCellExpressions(
-                    new("_tile_geom", tileBounds, cells),
-                    value =>
-                    {
-                        var token = $"${paramIndex++}";
-                        parameters.Add(value);
-                        return token;
-                    })
-                : null;
-
-            if (pointGrid is { } grid)
-            {
-                var filterEnvelopeSql = $"(SELECT {tileEnvelopeForFilter})";
-                sql.Append(CultureInfo.InvariantCulture, $@"
-            SELECT ST_AsMVT(tile, 'layer', $3, 'geom') AS mvt
-            FROM (
-                SELECT DISTINCT ON ({grid.CellX}, {grid.CellY})
-                    _mvt.{DatabaseSchema.ObjectIdColumn},
-                    ST_AsMVTGeom(_mvt._tile_geom, {tileEnvelope}, $3, $4) AS geom
-                FROM (
-                    SELECT
-                        f.{DatabaseSchema.ObjectIdColumn},
-                        {geometryForTile} AS _tile_geom
-                    FROM (
-                        SELECT f.{DatabaseSchema.ObjectIdColumn}, f.geometry
-                        FROM {_tableName} f
-                        WHERE {DatabaseSchema.LayerIdColumn} = $1");
-                if (query != null)
+            AppendMvtTileSql(
+                new MvtTileSqlAccumulator(sql, parameters, paramIndex),
+                new MvtTileSqlSpec
                 {
-                    AppendWhereClause(sql, (FeatureQuery)query, ref paramIndex, parameters);
-                    AppendTemporalFilter(sql, (FeatureQuery)query, ref paramIndex, parameters);
-                    AppendSpatialFilter(sql, (FeatureQuery)query, geometryStorageType, ref paramIndex, parameters);
-                }
-
-                sql.Append(CultureInfo.InvariantCulture, $@"
-                        AND {filterGeometryOperand} && {filterEnvelopeSql}
-                        AND ST_Intersects({filterGeometryOperand}, {filterEnvelopeSql})");
-                if (effectiveLimit > 0)
-                {
-                    var limitParam = $"${paramIndex++}";
-                    parameters.Add(effectiveLimit);
-                    sql.Append(CultureInfo.InvariantCulture, $" ORDER BY {MvtTileBudget.ThinningOrder(DatabaseSchema.ObjectIdColumn)} LIMIT {limitParam}");
-                }
-
-                sql.Append(CultureInfo.InvariantCulture, $@"
-                    ) f
-                ) AS _mvt
-                WHERE _mvt._tile_geom IS NOT NULL
-                ORDER BY {grid.CellX}, {grid.CellY}, hashint8((_mvt.{DatabaseSchema.ObjectIdColumn})::bigint), _mvt.{DatabaseSchema.ObjectIdColumn}
-            ) AS tile");
-                return new CoreParameterizedQuery(sql.ToString(), parameters);
-            }
-
-            if (attributesSelect is null)
-            {
-                sql.Append(CultureInfo.InvariantCulture, $@"
-            SELECT ST_AsMVT(tile, 'layer', $3, 'geom') AS mvt
-            FROM (
-                SELECT
-                    {DatabaseSchema.ObjectIdColumn},
-                    {MvtTileBudget.EncodeGeometry(geometryForTile, originalGeometryForTile, new(tileEnvelope, "$3", "$4"))} AS geom
-                FROM {_tableName} f
-                WHERE {DatabaseSchema.LayerIdColumn} = $1");
-            }
-            else
-            {
-                sql.Append(CultureInfo.InvariantCulture, $@"
-            SELECT ST_AsMVT(tile, 'layer', $3, 'geom') AS mvt
-            FROM (
-                SELECT
-                    {DatabaseSchema.ObjectIdColumn},
-                    {attributesSelect},
-                    {MvtTileBudget.EncodeGeometry(geometryForTile, originalGeometryForTile, new(tileEnvelope, "$3", "$4"))} AS geom
-                FROM {_tableName} f
-                WHERE {DatabaseSchema.LayerIdColumn} = $1");
-            }
-
-            if (query != null)
-            {
-                AppendWhereClause(sql, (FeatureQuery)query, ref paramIndex, parameters);
-                AppendTemporalFilter(sql, (FeatureQuery)query, ref paramIndex, parameters);
-                AppendSpatialFilter(sql, (FeatureQuery)query, geometryStorageType, ref paramIndex, parameters);
-            }
-
-            sql.Append(CultureInfo.InvariantCulture, $@"
-                    AND {filterGeometryOperand} && {tileEnvelopeForFilter}
-                    AND ST_Intersects({filterGeometryOperand}, {tileEnvelopeForFilter})");
-            AppendTileBudgetLimit(
-                sql, parameters, effectiveLimit);
+                    TileEnvelope = tileEnvelope,
+                    ExtentParam = "$3",
+                    BufferParam = "$4",
+                    GeometryForTile = geometryForTile,
+                    OriginalGeometryForTile = originalGeometryForTile,
+                    FilterGeometryOperand = filterGeometryOperand,
+                    TileEnvelopeForFilter = tileEnvelopeForFilter,
+                    AttributesSelect = attributesSelect,
+                    TileBounds = tileBounds,
+                    Query = query,
+                    GeometryStorageType = geometryStorageType,
+                    EffectiveLimit = MvtTileBudget.EffectiveFeatureLimit(tileLimits.MaxFeaturesPerTile, budgetStep),
+                    BudgetStep = budgetStep,
+                });
 
             return new CoreParameterizedQuery(sql.ToString(), parameters);
         }
@@ -1103,22 +923,5 @@ internal sealed partial class FeatureQueryBuilder : IFeatureQueryBuilder
         var area = DatumOutputSelection.AreaForTile(
             tileBounds.XMin, tileBounds.YMin, tileBounds.XMax, tileBounds.YMax, targetSrid);
         return DatumOutputSelection.Resolve(DatumCatalog.Shared, from, targetSrid, area);
-    }
-
-    // Preserve the configured feature policy identically across all encoding retries.
-    private static void AppendTileBudgetLimit(
-        StringBuilder sql,
-        List<object> parameters,
-        int configuredMaxFeatures)
-    {
-        if (configuredMaxFeatures > 0)
-        {
-            var limitParam = $"${parameters.Count + 1}";
-            parameters.Add(configuredMaxFeatures);
-            sql.Append(CultureInfo.InvariantCulture, $" ORDER BY {MvtTileBudget.ThinningOrder(DatabaseSchema.ObjectIdColumn)} LIMIT {limitParam}");
-        }
-
-        sql.Append(@"
-                ) AS tile");
     }
 }

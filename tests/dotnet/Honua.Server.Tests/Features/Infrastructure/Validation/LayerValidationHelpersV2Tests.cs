@@ -80,6 +80,29 @@ public sealed class LayerValidationHelpersV2Tests
     [Operation(Operations.Metadata)]
     public async Task ValidateCollectionWithAccessV2_DeletedOrDisabledStorageId_ReturnsNotFoundEvenWhenAnotherLayerHasThatIndex()
     {
+        var context = BuildDeletedOrDisabledCollectionContext();
+
+        // Disabled storage layer 1 must 404 rather than resolve public layer 4 (whose service index is 1).
+        var disabled = await LayerValidationHelpers.ValidateCollectionWithAccessV2Async(
+            context, "1", AccessScope.Read, ServiceProtocols.OgcFeatures, preferAdvertisedCollectionId: true);
+        disabled.IsValid.Should().BeFalse();
+        disabled.ErrorResult.Should().BeAssignableTo<IStatusCodeHttpResult>().Which.StatusCode.Should().Be(StatusCodes.Status404NotFound);
+
+        // Deleted storage layer 2 must 404 rather than resolve public layer 4 (whose service index is 2).
+        var deleted = await LayerValidationHelpers.ValidateCollectionWithAccessV2Async(
+            context, "2", AccessScope.Read, ServiceProtocols.OgcFeatures, preferAdvertisedCollectionId: true);
+        deleted.IsValid.Should().BeFalse();
+        deleted.ErrorResult.Should().BeAssignableTo<IStatusCodeHttpResult>().Which.StatusCode.Should().Be(StatusCodes.Status404NotFound);
+
+        // Storage layer 4 still resolves by its own advertised storage id.
+        var active = await LayerValidationHelpers.ValidateCollectionWithAccessV2Async(
+            context, "4", AccessScope.Read, ServiceProtocols.OgcFeatures, preferAdvertisedCollectionId: true);
+        active.IsValid.Should().BeTrue();
+        active.Resource!.Metadata.Id.Should().Be("res-new");
+    }
+
+    private static DefaultHttpContext BuildDeletedOrDisabledCollectionContext()
+    {
         var publicPolicy = new AccessPolicy { AllowAnonymous = true };
         var privatePolicy = new AccessPolicy { AllowAnonymous = false };
         var graph = new TestMetadataV2GraphBuilder()
@@ -95,11 +118,7 @@ public sealed class LayerValidationHelpersV2Tests
             .Build();
         graph = graph with
         {
-            Services =
-            [
-                graph.Services[0] with { AccessPolicy = privatePolicy },
-                graph.Services[1] with { AccessPolicy = publicPolicy },
-            ],
+            Services = [graph.Services[0] with { AccessPolicy = privatePolicy }, graph.Services[1] with { AccessPolicy = publicPolicy }],
             Resources =
             [
                 graph.Resources[0] with
@@ -119,25 +138,7 @@ public sealed class LayerValidationHelpersV2Tests
         var services = new ServiceCollection();
         services.AddSingleton<IAccessPolicyEvaluator, AccessPolicyEvaluator>();
         services.AddSingleton<IMetadataV2GraphProvider>(new TestMetadataV2GraphProvider(graph));
-        var context = new DefaultHttpContext { RequestServices = services.BuildServiceProvider() };
-
-        // Disabled storage layer 1 must 404 rather than resolve public layer 4 (whose service index is 1).
-        var disabled = await LayerValidationHelpers.ValidateCollectionWithAccessV2Async(
-            context, "1", AccessScope.Read, ServiceProtocols.OgcFeatures, preferAdvertisedCollectionId: true);
-        disabled.IsValid.Should().BeFalse();
-        disabled.ErrorResult.Should().BeAssignableTo<IStatusCodeHttpResult>().Which.StatusCode.Should().Be(StatusCodes.Status404NotFound);
-
-        // Deleted storage layer 2 must 404 rather than resolve public layer 4 (whose service index is 2).
-        var deleted = await LayerValidationHelpers.ValidateCollectionWithAccessV2Async(
-            context, "2", AccessScope.Read, ServiceProtocols.OgcFeatures, preferAdvertisedCollectionId: true);
-        deleted.IsValid.Should().BeFalse();
-        deleted.ErrorResult.Should().BeAssignableTo<IStatusCodeHttpResult>().Which.StatusCode.Should().Be(StatusCodes.Status404NotFound);
-
-        // Storage layer 4 still resolves by its own advertised storage id.
-        var active = await LayerValidationHelpers.ValidateCollectionWithAccessV2Async(
-            context, "4", AccessScope.Read, ServiceProtocols.OgcFeatures, preferAdvertisedCollectionId: true);
-        active.IsValid.Should().BeTrue();
-        active.Resource!.Metadata.Id.Should().Be("res-new");
+        return new DefaultHttpContext { RequestServices = services.BuildServiceProvider() };
     }
 
     [UnitTest]
