@@ -729,59 +729,73 @@ internal sealed class OgcMapsRenderingHandler
             ? StandardErrorHelpers.CreateBadRequest(context, message)
             : Results.BadRequest(message);
 
-    private static async Task<(MapRenderRequest? Request, string? Error)> NormalizeBoundingBoxForOutputCrsAsync(
+    internal static async Task<(MapRenderRequest? Request, string? Error)> NormalizeBoundingBoxForOutputCrsAsync(
         MapRenderRequest request,
         HttpContext? context,
         CancellationToken cancellationToken)
     {
-        if (!request.Crs.HasValue ||
-            !request.BoundingBoxCrs.HasValue ||
-            request.Crs.Value == request.BoundingBoxCrs.Value)
-        {
-            return (request, null);
-        }
-
-        var sourceSrid = request.BoundingBoxCrs.Value;
-        var outputSrid = request.Crs.Value;
-        var sourceExtent = new SkiaMapRenderer.RenderExtent(
+        var outputExtent = new SkiaMapRenderer.RenderExtent(
             request.BoundingBox[0],
             request.BoundingBox[1],
             request.BoundingBox[2],
             request.BoundingBox[3]);
+        var normalized = request;
+        if (request.Crs is { } outputSrid &&
+            request.BoundingBoxCrs is { } sourceSrid &&
+            outputSrid != sourceSrid)
+        {
+            var (transformed, error) = await TryTransformOutputExtentAsync(
+                (outputExtent, sourceSrid, outputSrid),
+                context,
+                cancellationToken).ConfigureAwait(false);
+            if (error is not null)
+            {
+                return (null, error);
+            }
 
-        SkiaMapRenderer.RenderExtent outputExtent;
+            outputExtent = transformed;
+            normalized = request with
+            {
+                BoundingBox = [outputExtent.MinX, outputExtent.MinY, outputExtent.MaxX, outputExtent.MaxY],
+                BoundingBoxCrs = outputSrid
+            };
+        }
+
+        var (width, height) = OgcMapsImageSize.Resolve(
+            request.Width > 0 ? request.Width : null,
+            request.Height > 0 ? request.Height : null,
+            outputExtent);
+
+        return (normalized with { Width = width, Height = height }, null);
+    }
+
+    private static async Task<(SkiaMapRenderer.RenderExtent Extent, string? Error)> TryTransformOutputExtentAsync(
+        (SkiaMapRenderer.RenderExtent Source, int SourceSrid, int OutputSrid) transformInput,
+        HttpContext? context,
+        CancellationToken cancellationToken)
+    {
         if (context is not null)
         {
             var transform = await RasterMapRenderingPipeline.TryTransformExtentAsync(
                 context,
-                sourceExtent,
-                sourceSrid,
-                outputSrid,
+                transformInput.Source,
+                transformInput.SourceSrid,
+                transformInput.OutputSrid,
                 cancellationToken).ConfigureAwait(false);
-            if (!transform.IsSuccess)
-            {
-                return (null, transform.Error ?? "The bbox could not be transformed to the requested output CRS.");
-            }
-
-            outputExtent = transform.Extent;
-        }
-        else
-        {
-            try
-            {
-                outputExtent = CoordinateTransformer.TransformExtent(sourceExtent, sourceSrid, outputSrid);
-            }
-            catch (NotSupportedException)
-            {
-                return (null, "The bbox could not be transformed to the requested output CRS.");
-            }
+            return transform.IsSuccess
+                ? (transform.Extent, null)
+                : (default, transform.Error ?? "The bbox could not be transformed to the requested output CRS.");
         }
 
-        return (request with
+        try
         {
-            BoundingBox = [outputExtent.MinX, outputExtent.MinY, outputExtent.MaxX, outputExtent.MaxY],
-            BoundingBoxCrs = outputSrid
-        }, null);
+            return (CoordinateTransformer.TransformExtent(
+                transformInput.Source, transformInput.SourceSrid, transformInput.OutputSrid), null);
+        }
+        catch (NotSupportedException)
+        {
+            return (default, "The bbox could not be transformed to the requested output CRS.");
+        }
     }
 
     private static (IReadOnlyDictionary<string, TemporalFilter>? Filters, string? Error) CreateVectorTemporalFilters(
@@ -1113,16 +1127,18 @@ internal sealed class OgcMapsRenderingHandler
                 return (null, $"Unsupported format: '{request.F ?? "(from Accept header)"}'. Supported formats: png, jpeg, tiff.");
             }
 
-            // Parse and validate dimensions (prevent DoS via oversized images)
-            var (width, height) = OgcMapsImageSize.Resolve(
-                request.Width,
-                request.Height,
-                OgcMapsImageSize.ToOutputExtent(bbox, bboxCrs, outputCrs));
-            if (width < 1 || width > MaxImageDimension || height < 1 || height > MaxImageDimension)
+            // Validate explicit dimensions (prevent DoS via oversized images); omitted dimensions
+            // are derived after canonical CRS normalization in NormalizeBoundingBoxForOutputCrsAsync.
+            if (request.Width is < 1 or > MaxImageDimension || request.Height is < 1 or > MaxImageDimension)
             {
-                OgcMapsLog.MapDimensionsExceeded(_logger, width, height, MaxImageDimension, MaxImageDimension);
-                return (null, $"Map dimensions must be between 1 and {MaxImageDimension} pixels. Received: {width}x{height}.");
+                var reportedWidth = request.Width ?? DefaultImageDimension;
+                var reportedHeight = request.Height ?? DefaultImageDimension;
+                OgcMapsLog.MapDimensionsExceeded(_logger, reportedWidth, reportedHeight, MaxImageDimension, MaxImageDimension);
+                return (null, $"Map dimensions must be between 1 and {MaxImageDimension} pixels. Received: {reportedWidth}x{reportedHeight}.");
             }
+
+            var width = request.Width ?? 0;
+            var height = request.Height ?? 0;
 
             if (request.Quality is < 1 or > 100)
             {

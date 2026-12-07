@@ -40,29 +40,6 @@ internal static class OgcMapsImageSize
         };
     }
 
-    // The image is drawn in the output CRS, so its aspect ratio follows the bbox reprojected there.
-    // Pairs the in-memory transform cannot reproject keep the bbox's own aspect ratio.
-    internal static SkiaMapRenderer.RenderExtent ToOutputExtent(double[] bbox, int? bboxSrid, int? outputSrid)
-    {
-        var extent = new SkiaMapRenderer.RenderExtent(bbox[0], bbox[1], bbox[2], bbox[3]);
-        if (bboxSrid is not { } from || outputSrid is not { } to || from == to ||
-            CoordinateTransformer.IsWrappedGeographicExtent(extent))
-        {
-            return extent;
-        }
-
-        try
-        {
-            var (minX, minY) = CoordinateTransformer.TransformPoint(bbox[0], bbox[1], from, to);
-            var (maxX, maxY) = CoordinateTransformer.TransformPoint(bbox[2], bbox[3], from, to);
-            return new SkiaMapRenderer.RenderExtent(minX, minY, maxX, maxY);
-        }
-        catch (NotSupportedException)
-        {
-            return extent;
-        }
-    }
-
     private static int ScaleDimension(double pixels)
         => (int)Math.Clamp(Math.Round(pixels, MidpointRounding.AwayFromZero), 1, MaxDimension);
 }
