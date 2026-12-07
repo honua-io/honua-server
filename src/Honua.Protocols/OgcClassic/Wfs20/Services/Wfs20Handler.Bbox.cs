@@ -16,7 +16,7 @@ internal sealed partial class Wfs20Handler
 
     private readonly record struct BboxQuery(string? Bbox, MetadataV2Object Resource, string? WfsVersion);
 
-    private async ValueTask<SpatialFilter?> ParseBboxFilterForResourceAsync(
+    private async Task<SpatialFilter?> ParseBboxFilterForResourceAsync(
         BboxQuery query,
         CancellationToken cancellationToken)
     {
