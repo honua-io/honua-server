@@ -100,6 +100,41 @@ public sealed class ReadPolicyEnforceabilityChecker
         return null;
     }
 
+    // A policy naming a service, layer or field the catalog does not have would be saved as active
+    // yet never apply, so the caller refuses it with the returned reason.
+    public async Task<string?> FindUnknownTargetAsync(
+        FieldMaskTarget target,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+
+        if (_graphProvider is null)
+        {
+            return null;
+        }
+
+        var snapshot = await _graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
+        if (target.Service != Wildcard && !snapshot.Index.ServicesById.Values.Any(service =>
+                string.Equals(service.Metadata.Name, target.Service, StringComparison.OrdinalIgnoreCase)))
+        {
+            return $"No service named '{target.Service}'.";
+        }
+
+        var targetedResources = snapshot.Index.ResourcesById.Values
+            .Where(resource => IsTargeted(snapshot, resource, target.Service, target.Layer))
+            .ToArray();
+        if (target.Layer != Wildcard && targetedResources.Length == 0)
+        {
+            return target.Service == Wildcard
+                ? $"No layer named '{target.Layer}'."
+                : $"No layer named '{target.Layer}' in service '{target.Service}'.";
+        }
+
+        var hasField = targetedResources.Any(resource => resource.SchemaFields.Any(field =>
+            string.Equals(field.Name, target.Attribute, StringComparison.OrdinalIgnoreCase)));
+        return hasField ? null : $"No field named '{target.Attribute}' on the targeted layers.";
+    }
+
     // Returns the name of a targeted layer whose object ID field is the masked attribute.
     public async Task<string?> FindLayerIdentifiedByMaskedFieldAsync(
         FieldMaskTarget target,

@@ -55,6 +55,33 @@ internal static class ManagedSecretStartup
         services.TryAddSingleton<IConnectionEncryptionService>(sp => sp.GetRequiredService<ManagedConnectionEncryptionService>());
     }
 
+    internal const string ProcessLocalKeysRefusal =
+        "Startup refused: this database holds protected records (saved connections, sign-in providers, policies, " +
+        "sessions or job secrets) written under earlier process-local keys, which are new on every start, so no " +
+        "key can read them now. Start from an empty database, and configure Operations:SecretChannel:KeyRingProvider " +
+        "(see .env.production.example) before saving data that must survive a restart or restore.";
+
+    public static void RegisterProcessLocalKeyGuard(IServiceCollection services)
+        => services.AddSingleton(sp => new DeferredDatabaseRecoveryCheck(
+            ct => RefuseProcessLocalKeysOverProtectedRecordsAsync(sp, ct), DeferredDatabaseRecoveryStage.PreMigration));
+
+    // Process-local keys are new on every start, so any protected record already in the database is unreadable.
+    public static Task RefuseProcessLocalKeysOverProtectedRecordsAsync(IServiceProvider services, CancellationToken token)
+        => ValidateStepAsync("the protected records under process-local keys", async ct =>
+        {
+            if (services.GetService<NpgsqlDataSource>() is not { } dataSource
+                || services.GetService<JobStoreDatabase>() is not { } database)
+            {
+                return;
+            }
+
+            var references = await ManagedSecretKeyReferences.ReadAsync(dataSource, database, ct).ConfigureAwait(false);
+            if (references.KeyIds.Count > 0 || await HasSavedConnectionCiphertextAsync(dataSource, ct).ConfigureAwait(false))
+            {
+                throw new ProcessLocalKeysRefusedException();
+            }
+        }, token);
+
     public static async Task ValidateAsync(IServiceProvider services, CancellationToken token)
     {
         try
@@ -154,11 +181,29 @@ internal static class ManagedSecretStartup
         }
     }
 
+    private static async Task<bool> HasSavedConnectionCiphertextAsync(NpgsqlDataSource dataSource, CancellationToken token)
+    {
+        try
+        {
+            await using var command = dataSource.CreateCommand(
+                "SELECT EXISTS (SELECT 1 FROM honua.data_connections WHERE connection_string_encrypted IS NOT NULL)");
+            return await command.ExecuteScalarAsync(token).ConfigureAwait(false) is true;
+        }
+        catch (PostgresException error) when (error.SqlState is PostgresErrorCodes.UndefinedTable or PostgresErrorCodes.InvalidSchemaName)
+        {
+            return false;
+        }
+    }
+
     private static async Task ValidateStepAsync(string operation, Func<CancellationToken, Task> validate, CancellationToken token)
     {
         try
         {
             await validate(token).ConfigureAwait(false);
+        }
+        catch (ProcessLocalKeysRefusedException)
+        {
+            throw;
         }
         catch (Exception error) when (StartupDatabaseResilience.IsTransientDatabaseConnectivityError(error))
         {
@@ -178,6 +223,8 @@ internal static class ManagedSecretStartup
         throw new InvalidOperationException("This server build does not include AWS KMS support.");
 #endif
     }
+
+    private sealed class ProcessLocalKeysRefusedException() : InvalidOperationException(ProcessLocalKeysRefusal);
 
     private sealed class ManagedSecretValidationException(string operation)
         : InvalidOperationException($"Managed-key startup validation could not verify {operation}. Check workload identity and use the original managed wrapping keys when restoring a database.");

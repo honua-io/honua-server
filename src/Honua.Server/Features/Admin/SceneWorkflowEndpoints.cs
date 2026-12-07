@@ -527,7 +527,7 @@ internal static partial class SceneWorkflowEndpoints
     {
         context.Features.Set<IFormFeature>(new FormFeature(context.Request, new FormOptions
         {
-            MultipartBodyLengthLimit = maxFileBytes + ImportPayloadSize.SceneMultipartOverheadBytes,
+            MultipartBodyLengthLimit = maxFileBytes + ImportPayloadSize.MultipartOverheadBytes,
         }));
 
         try

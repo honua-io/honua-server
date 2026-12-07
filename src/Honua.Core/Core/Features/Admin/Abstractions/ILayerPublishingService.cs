@@ -137,6 +137,11 @@ public interface ILayerPublishingService
         CancellationToken cancellationToken = default)
         => RefreshMaterializedFeaturesAsync(connectionString, layerId, cancellationToken);
 
+    Task<MaterializedFeatureRefreshResult?> RefreshMaterializedFeaturesAsync(
+        SourceLayerRefreshRequest request,
+        CancellationToken cancellationToken = default)
+        => RefreshMaterializedFeaturesAsync(request.ConnectionString, request.LayerId, request.ConnectionId, cancellationToken);
+
     Task<IReadOnlyList<MaterializedFeatureRefreshResult>> RefreshMaterializedFeaturesForSourceTableAsync(
         string connectionString,
         string? schema,

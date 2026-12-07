@@ -27,6 +27,9 @@ from testcontainers.postgres import PostgresContainer
 
 
 MIGRATIONS_DIR = Path(__file__).resolve().parents[3] / "src/Honua.Server/Migrations"
+RASTER_BLOCKS_MIGRATION = (
+    Path(__file__).resolve().parents[3] / "src/Honua.Db/Postgres/Migrations/260_DropRasterDataPayload.sql"
+)
 
 
 class PostGISFixture:
@@ -779,6 +782,8 @@ class PostGISFixture:
                 )
 
                 self._ensure_legacy_raster_external_storage(conn)
+                # Raster reads assemble pixels from raster_blocks and stored header columns.
+                conn.execute(RASTER_BLOCKS_MIGRATION.read_text().replace("$HonuaSchema$", "honua"))
                 conn.execute("ALTER TABLE honua.raster_tiles ALTER COLUMN tile_data SET STORAGE EXTERNAL;")
 
                 conn.execute("CREATE INDEX IF NOT EXISTS idx_service_layers_service_name ON honua.service_layers(service_name);")

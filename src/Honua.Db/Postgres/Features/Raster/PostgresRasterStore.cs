@@ -2081,7 +2081,6 @@ internal sealed partial class PostgresRasterStore : IRasterStore
     {
         await using var connection = await _connectionProvider.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
 
-        var pointSrid = srid ?? 4326;
         var rasterSrid = await ReadRasterSridAsync(connection, layerId, rasterId, cancellationToken).ConfigureAwait(false);
         if (rasterSrid is null)
         {
@@ -2095,6 +2094,8 @@ internal sealed partial class PostgresRasterStore : IRasterStore
             };
         }
 
+        // Raster selection reads a point without a spatial reference in the raster's own CRS, so sampling does too.
+        var pointSrid = srid ?? rasterSrid.Value;
         var samplePoint = DatumSamplePointSql.Build(pointSrid, rasterSrid.Value);
 
         // When a renderingRule is supplied the sampled value reflects the rendered output
@@ -2160,11 +2161,16 @@ internal sealed partial class PostgresRasterStore : IRasterStore
         {
             X = x,
             Y = y,
-            Srid = srid,
+            Srid = pointSrid,
             BandValues = bandValues,
             HasData = hasData
         };
     }
+
+    private static string MixedSridSamplePoint(int? requestSrid, string rasterExpression)
+        => requestSrid is null
+            ? $"ST_SetSRID(ST_MakePoint(@x, @y), ST_SRID({rasterExpression}))"
+            : $"ST_Transform(ST_SetSRID(ST_MakePoint(@x, @y), @pointSrid), ST_SRID({rasterExpression}))";
 
     public async Task<PixelValueResult> IdentifyMosaicAsync(
         int layerId,
@@ -2193,12 +2199,13 @@ internal sealed partial class PostgresRasterStore : IRasterStore
 
         await using var connection = await _connectionProvider.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
 
-        var pointSrid = srid ?? 4326;
         var rasterSrid = await ReadUniformRasterSridAsync(connection, layerId, rasterIds, cancellationToken)
             .ConfigureAwait(false);
+        // As in raster selection, a point without a spatial reference is in each raster's own CRS.
+        var pointSrid = srid ?? rasterSrid ?? 4326;
         var samplePoint = rasterSrid is int sharedSrid
             ? DatumSamplePointSql.Build(pointSrid, sharedSrid)
-            : "ST_Transform(ST_SetSRID(ST_MakePoint(@x, @y), @pointSrid), ST_SRID(src))";
+            : MixedSridSamplePoint(srid, "src");
 
         // Apply the renderingRule (clip -> stretch -> colormap) to the merged mosaic so the
         // sampled value matches the rendered mosaic export. Without a rule the merged raw
@@ -2229,7 +2236,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore
         // transform onto each aligned raster; a uniform SRID reuses the merged sample point.
         var contributorPoint = rasterSrid is int
             ? samplePoint
-            : "ST_Transform(ST_SetSRID(ST_MakePoint(@x, @y), @pointSrid), ST_SRID(candidate.aligned_rast))";
+            : MixedSridSamplePoint(srid, "candidate.aligned_rast");
         var contributorsSql = RasterMosaicSql.CreateIdentifyContributorArraySql(
             mergeStrategy, ordering, attributeSort, contributorPoint);
 
@@ -2296,7 +2303,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore
         {
             X = x,
             Y = y,
-            Srid = srid,
+            Srid = srid ?? rasterSrid,
             BandValues = bandValues,
             HasData = hasData,
             ContributingRasterIds = contributing

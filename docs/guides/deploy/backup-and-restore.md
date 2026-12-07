@@ -26,7 +26,18 @@ On an AWS Launch Stack install the stack takes the backups; follow [Launch Stack
 |---|---|---|
 | PostGIS database | Features, layers, service metadata, connections, roles, database-backed audit data, migration journal, enabled transactional outbox rows, background jobs with their queue, logs and geoprocessing result packages, version reconcile/post job status, workflow definitions/runs/watermarks, proposals and operation state | Dump/PITR plus the matching restore point for every other enabled store; PostgreSQL is not the only durable substrate |
 | File storage (`FileStorage__Provider`) and other configured output stores | Uploaded files, attachments and job/workflow output bytes referenced by database records; local volumes or object storage | Preserve the actual referenced bytes and object versions, including outputs outside the default file-storage volume; replication alone is not a historical recovery point |
-| Deployment configuration and recovery keys | Store locations, namespaces, image/config versions and access to encryption/signing keys and secrets needed to read restored state | Retain the exact configuration revision and both managed wrapping keys with every historical version used by live data or retained backups. Record provider key identifiers and the recovery procedure in the manifest. Retain `AuditLog__ChainVerification__Key` too: the restored audit-log hash chain cannot be verified without it. Store credentials separately. |
+| Deployment configuration and recovery keys | Store locations, namespaces, image/config versions and access to encryption/signing keys and secrets needed to read restored state | Retain the exact configuration revision and every key below, with each historical version used by live data or retained backups. Record provider key identifiers and the recovery procedure in the manifest. Store credentials separately. |
+
+Restore these keys with the database; without them the restored records cannot be read:
+
+| Setting | Protects |
+|---|---|
+| `Operations__SecretChannel__KeyRingProvider` | Selects `AwsKms` or `VaultTransit` for the two wrapping keys below |
+| `Operations__SecretChannel__AwsKmsKeyArn` or `Operations__SecretChannel__VaultTransitKey` | The operation key ring stored in the database: sign-in providers, rate-limit and agent-authority policies, sessions, job secrets and recorded approvals |
+| `Operations__SecretChannel__AwsKmsConnectionKeyArn` or `Operations__SecretChannel__VaultTransitConnectionKey` | Saved connection credentials |
+| `AuditLog__ChainVerification__Key` | Verification of the restored audit-log hash chain |
+
+Startup refuses when it cannot read the restored key ring or a saved connection, and names the check that failed. A server without managed wrapping keys (the repo Compose stack in Development) uses process-local keys that are new on every start and are never stored. Records it protected cannot be recovered by any key, so startup refuses a database that holds them. Configure managed wrapping keys before saving any state that must survive a restart or restore.
 
 Application replicas are replaceable only when their durable bytes live on the
 declared persistent stores. Inventory container-local uploads/outputs before
