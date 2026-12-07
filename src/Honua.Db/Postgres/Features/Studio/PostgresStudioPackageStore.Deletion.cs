@@ -69,8 +69,9 @@ internal sealed partial class PostgresStudioPackageStore
             transaction.Connection!,
             transaction);
         command.Parameters.AddWithValue("@item_id", itemId);
-        var packageKey = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) as string;
-        return packageKey is null ? null : new StudioItemDeletionTarget(itemId, packageKey);
+        return await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is string packageKey
+            ? new StudioItemDeletionTarget(itemId, packageKey)
+            : null;
     }
 
     private async Task<List<StudioContentItemReference>> FindReferencingContentItemsAsync(

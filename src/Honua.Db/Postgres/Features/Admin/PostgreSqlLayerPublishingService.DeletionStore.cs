@@ -170,7 +170,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
             deleted = await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         }
 
-        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+        await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
         return Math.Max(0, deleted);
     }
 
