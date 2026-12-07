@@ -134,6 +134,16 @@ if (Honua.Server.Hosting.MigrateOnly.MigrateOnlyMode.Resolve(builder.Configurati
     return;
 }
 
+// Operation key-ring reset mode: HONUA_RESET_KEY_RING=true with explicit confirmation
+// discards an unrecoverable key ring and its protected rows, records an audit entry,
+// prints a JSON summary and re-entry checklist to stdout, and exits without serving.
+if (Honua.Server.Hosting.KeyRingReset.KeyRingResetMode.Resolve(builder.Configuration) !=
+    Honua.Server.Hosting.KeyRingReset.KeyRingResetRequest.NotRequested)
+{
+    Environment.ExitCode = await Honua.Server.Hosting.KeyRingReset.KeyRingResetCommand.RunFromEntryPointAsync(builder.Configuration, builder.Environment);
+    return;
+}
+
 // Compose executor mode: HONUA_COMPOSE_EXECUTOR=true serves the allowlisted
 // Compose socket and never builds this web host. The serving process does not take this path.
 if (Honua.Server.Hosting.ComposeExecutor.ComposeExecutorMode.Resolve(builder.Configuration) !=

@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
@@ -40,6 +41,7 @@ internal sealed partial class GeoServicesRestClient
     private readonly HttpClient _httpClient;
     private readonly ILogger<GeoServicesRestClient> _logger;
     private readonly Func<string, CancellationToken, Task<IPAddress[]>> _hostAddressResolver;
+    private readonly ConcurrentDictionary<string, CachedGeoServicesToken> _mintedTokens = new(StringComparer.Ordinal);
 
     public GeoServicesRestClient(
         HttpClient httpClient,
@@ -173,6 +175,8 @@ internal sealed partial class GeoServicesRestClient
             subtypeResult = GeoServicesSubtypeParser.ParseFeatureTypes(layerResponse.TypeIdField, layerResponse.Types);
         }
 
+        var ruleResult = GeoServicesAttributeRuleParser.Parse(layerResponse.AttributeRules);
+
         return new GeoservicesLayerInfo
         {
             Id = layerResponse.Id,
@@ -201,12 +205,15 @@ internal sealed partial class GeoServicesRestClient
                 : null,
             // Persisted through publish so the subtype field + subtype labels/overrides
             // survive to the served FeatureServer surface. A subtype set over the cap is
-            // reported via the inventory warning path and intentionally not persisted.
+            // carried via SubtypesTruncated into fidelity evaluation.
             Subtypes = subtypeResult.Subtypes,
+            SubtypesTruncated = subtypeResult.Truncated,
             // Persisted through publish so calculation/constraint/validation rules survive
             // to the served FeatureServer surface and fire on applyEdits. An over-cap rule
-            // set is reported via the inventory warning path and intentionally not persisted.
-            AttributeRules = GeoServicesAttributeRuleParser.Parse(layerResponse.AttributeRules).Rules
+            // set is carried via AttributeRulesTruncated into fidelity evaluation.
+            AttributeRules = ruleResult.Rules,
+            AttributeRulesTruncated = ruleResult.Truncated,
+            EditFieldsInfo = ParseEditFieldsInfo(layerResponse.AdditionalProperties)
         };
     }
 
@@ -381,7 +388,11 @@ internal sealed partial class GeoServicesRestClient
 
         // The attachment stream outlives this call, so the per-call source client is handed to the
         // download wrapper instead of being disposed here.
-        var sourceHttpClient = CreateSourceHttpClient(credentials);
+        var effectiveCredentials = await PrepareCredentialsAsync(
+            new TokenMintTarget(normalizedUrl, timeoutSeconds),
+            credentials,
+            cancellationToken).ConfigureAwait(false);
+        var sourceHttpClient = CreateSourceHttpClient(effectiveCredentials);
         try
         {
             var content = await ExecuteSourceRequestAsync(
@@ -390,7 +401,7 @@ internal sealed partial class GeoServicesRestClient
                 $"{normalizedUrl}/{layerId}/{featureObjectId}/attachments/{attachmentId}",
                 timeoutSeconds,
                 maxRetries,
-                credentials,
+                effectiveCredentials,
                 (client, serviceId, ct) => client.DownloadAttachmentAsync(
                     request with { Source = request.Source with { ServiceId = serviceId } },
                     ct),
@@ -484,6 +495,10 @@ internal sealed partial class GeoServicesRestClient
             request.Headers.TryAddWithoutValidation(
                 "X-Esri-Authorization",
                 $"Bearer {credential.AccessToken}");
+            if (!string.IsNullOrWhiteSpace(credential.Referer))
+            {
+                request.Headers.TryAddWithoutValidation("Referer", credential.Referer.Trim());
+            }
             return;
         }
 
@@ -676,17 +691,20 @@ internal sealed partial class GeoServicesRestClient
         if (fields == null || fields.Count == 0)
             return [];
 
-        return fields.Select(f => new GeoservicesFieldInfo
+        return fields.Select(f =>
         {
-            Name = string.IsNullOrEmpty(f.Name) ? "unknown" : f.Name,
-            Type = string.IsNullOrEmpty(f.Type) ? "esriFieldTypeString" : f.Type,
-            Alias = f.Alias,
-            Length = f.Length,
-            Nullable = f.IsNullable ?? true,
-            // Persisted through publish so coded-value/range domains survive to the
-            // served FeatureServer surface. A coded-value domain over the cap is
-            // reported via the inventory warning path and intentionally not persisted.
-            Domain = GeoServicesFieldDomainParser.ParseDomain(f.Domain).Domain
+            var parsedDomain = GeoServicesFieldDomainParser.ParseDomain(f.Domain);
+            return new GeoservicesFieldInfo
+            {
+                Name = string.IsNullOrEmpty(f.Name) ? "unknown" : f.Name,
+                Type = string.IsNullOrEmpty(f.Type) ? "esriFieldTypeString" : f.Type,
+                Alias = f.Alias,
+                Length = f.Length,
+                Nullable = f.IsNullable ?? true,
+                Domain = parsedDomain.Domain,
+                DomainTruncated = parsedDomain.Truncated,
+                TruncatedDomainName = parsedDomain.DomainName
+            };
         }).ToArray();
     }
 
@@ -899,6 +917,7 @@ internal sealed class GeoServicesAttachmentDownload : IAsyncDisposable, IDisposa
 }
 
 [JsonSerializable(typeof(GeoservicesRelationshipInfo[]))]
+[JsonSerializable(typeof(GeoServicesGenerateTokenResponse))]
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
 internal sealed partial class GeoServicesJsonContext : JsonSerializerContext
 {

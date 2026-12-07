@@ -82,6 +82,7 @@ internal sealed partial class GeoservicesLayerPublicationService
         }
 
         var columnMap = GeoservicesImportColumns.Map(layerInfo);
+        var editorTracking = GeoservicesImportColumns.ResolveEditorTracking(layerInfo, columnMap).Tracking;
         LayerPublishRequest BuildPublishRequest() => new()
         {
             Schema = targetSchema,
@@ -100,6 +101,7 @@ internal sealed partial class GeoservicesLayerPublicationService
             Srid = GeoservicesImportService.ResolveTargetSrid(request.TargetSrid, layerInfo),
             PrimaryKey = FieldNames.ObjectId,
             GlobalIdField = ResolveImportedGlobalIdField(layerInfo, columnMap),
+            EditorTracking = editorTracking,
             SupportsAttachments = supportsAttachments,
             Fields = [],
             ServiceName = request.ServiceName,

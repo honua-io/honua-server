@@ -195,9 +195,14 @@ internal sealed partial class GeoservicesImportService
 
             var codeText = ConvertCodedValueCode(entry);
             var entryName = GetOptionalStringProperty(entry, "name");
-            if (codeText == null || string.IsNullOrWhiteSpace(entryName))
+            if (codeText == null)
             {
                 continue;
+            }
+
+            if (string.IsNullOrWhiteSpace(entryName))
+            {
+                entryName = codeText;
             }
 
             if (entries.Count >= CodedValueDomainCap)

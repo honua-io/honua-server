@@ -214,16 +214,20 @@ internal sealed partial class PostgreSqlLayerPublishingService
 
         var previousEditing = resource.Editing;
         var globalId = ResolveReplacementGlobalId(schemaFields, request.GlobalIdField, previousEditing?.GlobalIdField);
-        MetadataV2ObjectEditing? editing = previousEditing is null && globalId is null && !request.SupportsAttachments
+        var hasEditorTracking = request.EditorTracking is { HasAny: true };
+        var resolvedTracking = hasEditorTracking
+            ? ResolvePublishedEditorTracking(request.EditorTracking, inserts)
+            : null;
+        MetadataV2ObjectEditing? editing = previousEditing is null && globalId is null && !request.SupportsAttachments && !hasEditorTracking
             ? null
             : (previousEditing ?? new MetadataV2ObjectEditing { CanModify = false, SupportsRelatedRecords = false }) with
             {
                 GlobalIdField = globalId,
                 SupportsAttachments = request.SupportsAttachments || previousEditing?.SupportsAttachments == true,
-                CreatorField = KeepDeclaredField(declared, previousEditing?.CreatorField),
-                CreatedAtField = KeepDeclaredField(declared, previousEditing?.CreatedAtField),
-                EditorField = KeepDeclaredField(declared, previousEditing?.EditorField),
-                UpdatedAtField = KeepDeclaredField(declared, previousEditing?.UpdatedAtField)
+                CreatorField = resolvedTracking?.CreatorField ?? KeepDeclaredField(declared, previousEditing?.CreatorField),
+                CreatedAtField = resolvedTracking?.CreatedAtField ?? KeepDeclaredField(declared, previousEditing?.CreatedAtField),
+                EditorField = resolvedTracking?.EditorField ?? KeepDeclaredField(declared, previousEditing?.EditorField),
+                UpdatedAtField = resolvedTracking?.UpdatedAtField ?? KeepDeclaredField(declared, previousEditing?.UpdatedAtField)
             };
 
         return resource with

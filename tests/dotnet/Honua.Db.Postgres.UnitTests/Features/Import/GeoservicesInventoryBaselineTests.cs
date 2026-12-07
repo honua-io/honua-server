@@ -305,7 +305,7 @@ public sealed class GeoservicesInventoryBaselineTests
     {
         var namedValues = new StringBuilder();
         var unnamedValues = new StringBuilder();
-        for (var i = 0; i < 105; i++)
+        for (var i = 0; i < GeoServicesFieldDomainParser.CodedValueDomainCap + 5; i++)
         {
             if (i > 0)
             {
