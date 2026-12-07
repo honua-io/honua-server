@@ -94,7 +94,7 @@ public sealed class DatumDrawPathSqlTests
         var detail = BuildMvt(new FeatureQuery { SpatialReferenceSrid = 3760 }, 1, 14, 5);
 
         world.Should().NotContain("ST_Transform(ST_Intersection(");
-        world.Should().Contain("ST_Intersects(ST_Transform(f.geometry, 3857), ST_Intersection(");
+        world.Should().Contain("ST_Intersects(ST_Transform(f.geometry, 3857), (SELECT ST_Intersection(");
         detail.Should().Contain("ST_Transform(ST_Segmentize(ST_Intersection(");
         detail.Should().Contain(", 3760)");
     }
