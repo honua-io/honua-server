@@ -821,9 +821,7 @@ internal static partial class TilesEndpoints
         var stylePlan = await ResolveTileStylePlanAsync(context, layer, cancellationToken).ConfigureAwait(false);
         if (!StyleTranslator.IsAnyLayerInZoomRange(stylePlan.StyleLayers, tileCanvas.Zoom))
         {
-            activity?.SetStatus(ActivityStatusCode.Ok);
-            activity?.SetTag(HonuaTelemetry.Tags.FeatureCount, 0);
-            return Results.NoContent();
+            return EmptyRasterTile(activity);
         }
 
         var projection = CreateRasterQueryProjection(
@@ -854,9 +852,7 @@ internal static partial class TilesEndpoints
 
         if (queryResult.Items.Length == 0)
         {
-            activity?.SetStatus(ActivityStatusCode.Ok);
-            activity?.SetTag(HonuaTelemetry.Tags.FeatureCount, 0);
-            return Results.NoContent();
+            return EmptyRasterTile(activity);
         }
 
         var imageBytes = TileRenderer.RenderTilePng(
@@ -968,9 +964,7 @@ internal static partial class TilesEndpoints
 
         if (renderedLayers.Count == 0)
         {
-            activity?.SetStatus(ActivityStatusCode.Ok);
-            activity?.SetTag(HonuaTelemetry.Tags.FeatureCount, 0);
-            return Results.NoContent();
+            return EmptyRasterTile(activity);
         }
 
         var imageBytes = TileRenderer.RenderTilePng(renderedLayers, tileCanvas);
@@ -981,6 +975,13 @@ internal static partial class TilesEndpoints
         activity?.SetTag("honua.tile.format", "png");
 
         return Results.Bytes(imageBytes, MediaTypes.Png);
+    }
+
+    private static IResult EmptyRasterTile(Activity? activity)
+    {
+        activity?.SetStatus(ActivityStatusCode.Ok);
+        activity?.SetTag(HonuaTelemetry.Tags.FeatureCount, 0);
+        return Results.NoContent();
     }
 
     private static Task<RasterMapRenderingPipeline.RasterStylePlan> ResolveTileStylePlanAsync(

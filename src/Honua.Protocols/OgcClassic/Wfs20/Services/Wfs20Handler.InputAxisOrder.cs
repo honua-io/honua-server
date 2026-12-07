@@ -40,7 +40,7 @@ internal sealed partial class Wfs20Handler
         var changed = false;
         foreach (var geometry in GmlOrdinateAxes.TopLevelGeometries(toggled).ToArray())
         {
-            if (!TryResolveConventionalGeometryCrs(geometry, defaultSrid, out var conventional))
+            if (ResolveConventionalGeometryCrs(geometry, defaultSrid) is not { } conventional)
             {
                 continue;
             }
@@ -74,11 +74,13 @@ internal sealed partial class Wfs20Handler
             cancellationToken).ConfigureAwait(false);
     }
 
-    private static bool TryResolveConventionalGeometryCrs(XElement geometry, int defaultSrid, out CrsDefinition crs)
+    private static CrsDefinition? ResolveConventionalGeometryCrs(XElement geometry, int defaultSrid)
     {
         var srsName = geometry.Attribute("srsName")?.Value;
         return SpatialReferenceHelpers.TryParseCrsDefinition(
             string.IsNullOrWhiteSpace(srsName) ? defaultSrid.ToString(CultureInfo.InvariantCulture) : srsName,
-            out crs);
+            out var crs)
+            ? crs
+            : null;
     }
 }

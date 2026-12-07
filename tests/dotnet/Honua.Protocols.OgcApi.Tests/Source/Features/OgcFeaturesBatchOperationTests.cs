@@ -205,19 +205,13 @@ public sealed class OgcFeaturesBatchOperationTests : IClassFixture<OgcFeaturesBa
                     Type = "CREATE",
                     Feature = CreatePointFeature("Must Not Persist", "[-122.2, 37.5]")
                 },
-                new BatchOperation
-                {
-                    Id = "invalid-op",
-                    Type = "UPSERT"
-                }
+                new BatchOperation { Id = "invalid-op", Type = "UPSERT" }
             ]
         };
 
         var json = JsonSerializer.Serialize(batchRequest, OgcJsonContext.Default.BatchRequest);
         using var requestContent = new StringContent(json, Encoding.UTF8, MediaTypes.Json);
-        var response = await _fixture.Client.PostAsync(
-            $"/ogc/features/collections/{TestLayerId}/items/batch",
-            requestContent);
+        var response = await _fixture.Client.PostAsync($"/ogc/features/collections/{TestLayerId}/items/batch", requestContent);
 
         response.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
         var batchResponse = JsonSerializer.Deserialize(
