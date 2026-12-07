@@ -35,6 +35,9 @@ internal sealed record OpsAlertPayload
     [JsonPropertyName("consolePage")]
     public string? ConsolePage { get; init; }
 
+    [JsonPropertyName("reminderGuidance")]
+    public string? ReminderGuidance { get; init; }
+
     [JsonPropertyName("attributes")]
     public IReadOnlyDictionary<string, string>? Attributes { get; init; }
 

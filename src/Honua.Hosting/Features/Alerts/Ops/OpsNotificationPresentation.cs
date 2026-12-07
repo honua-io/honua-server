@@ -39,6 +39,9 @@ internal static class OpsNotificationPresentation
             ? $"[{ProductName}] {ops.Severity}: {ops.Title}"
             : $"[{ProductName}] {ops.InstallName} - {ops.Severity}: {ops.Title}";
 
+    public static string FormatOpenSince(DateTimeOffset openSince)
+        => openSince.UtcDateTime.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture) + " UTC";
+
     public static string PlainText(OpsAlertPayload ops)
     {
         var text = new StringBuilder()
@@ -47,11 +50,12 @@ internal static class OpsNotificationPresentation
         text.AppendLine().Append("Severity: ").AppendLine(ops.Severity);
         if (ops.OpenSince is { } openSince)
         {
-            text.Append("Open since: ").Append(openSince.UtcDateTime.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)).AppendLine(" UTC");
+            text.Append("Open since: ").AppendLine(FormatOpenSince(openSince));
         }
 
         AppendLine(text, "What to do: ", ops.WhatToDo);
         AppendWhereToLook(text, ops);
+        AppendLine(text, "Reminders: ", ops.ReminderGuidance);
         AppendParagraph(text, FormatAttributes(ops.Attributes, Environment.NewLine));
         return text.ToString().TrimEnd();
     }

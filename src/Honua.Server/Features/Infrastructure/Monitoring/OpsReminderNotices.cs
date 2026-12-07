@@ -24,6 +24,7 @@ internal static class OpsReminderNotices
                 ? $"Review the proposed fix and approve it if it is right: {action.Summary}"
                 : "Open the finding, check its evidence and decide what to change.",
             ConsolePage = OpsConsolePage.Finding(finding.Id),
+            ReminderGuidance = $"Acknowledge or resolve the finding in the Honua Console to stop reminders. {OpsNotificationCadence.DescribeCadence(schedule.Severity)}",
         };
 
     internal static OpsNotification ForProposal(OpsNotificationSchedule schedule, OperationProposal proposal)

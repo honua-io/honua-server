@@ -78,7 +78,7 @@ internal sealed partial class TeamsAlertDeliverySink : IAlertDeliverySink
             var ops = OpsNotificationPresentation.TryResolve(alertEvent);
             var summary = ops is null
                 ? $"Honua Alert: {alertEvent.TriggerType} ({alertEvent.Severity})"
-                : $"Honua Ops: {ops.Title} ({alertEvent.Severity})";
+                : OpsNotificationPresentation.Subject(ops);
 
             var payload = JsonSerializer.Serialize(
                 new TeamsAlertPayload
@@ -158,6 +158,7 @@ internal sealed partial class TeamsAlertDeliverySink : IAlertDeliverySink
             new() { Name = "Source", Value = ops.Source }
         };
 
+        AppendOpsFacts(facts, ops);
         if (ops.Attributes is not null)
         {
             foreach (var pair in ops.Attributes.OrderBy(static p => p.Key, StringComparer.Ordinal))
@@ -168,13 +169,46 @@ internal sealed partial class TeamsAlertDeliverySink : IAlertDeliverySink
 
         facts.Add(new TeamsAlertFact { Name = "Occurred At", Value = alertEvent.OccurredAt.ToString("O") });
 
+        var title = string.IsNullOrWhiteSpace(ops.InstallName) ? ops.Title : $"{ops.InstallName} - {ops.Title}";
         return new TeamsAlertSection
         {
-            ActivityTitle = ops.Title,
+            ActivityTitle = title,
             ActivitySubtitle = string.IsNullOrWhiteSpace(ops.Body) ? ops.Source : ops.Body,
             Facts = [.. facts],
             Markdown = true
         };
+    }
+
+    private static void AppendOpsFacts(List<TeamsAlertFact> facts, OpsAlertPayload ops)
+    {
+        if (!string.IsNullOrWhiteSpace(ops.InstallName))
+        {
+            facts.Add(new TeamsAlertFact { Name = "Instance", Value = ops.InstallName });
+        }
+
+        if (ops.OpenSince is { } openSince)
+        {
+            facts.Add(new TeamsAlertFact { Name = "Open Since", Value = OpsNotificationPresentation.FormatOpenSince(openSince) });
+        }
+
+        if (!string.IsNullOrWhiteSpace(ops.WhatToDo))
+        {
+            facts.Add(new TeamsAlertFact { Name = "What to Do", Value = ops.WhatToDo });
+        }
+
+        if (!string.IsNullOrWhiteSpace(ops.ConsoleUrl))
+        {
+            facts.Add(new TeamsAlertFact { Name = "Console", Value = $"[{ops.ConsolePage ?? "Open Honua Console"}]({ops.ConsoleUrl})" });
+        }
+        else if (!string.IsNullOrWhiteSpace(ops.ConsolePage))
+        {
+            facts.Add(new TeamsAlertFact { Name = "Where to Look", Value = $"Sign in to the Honua Console and open {ops.ConsolePage}." });
+        }
+
+        if (!string.IsNullOrWhiteSpace(ops.ReminderGuidance))
+        {
+            facts.Add(new TeamsAlertFact { Name = "Reminders", Value = ops.ReminderGuidance });
+        }
     }
 
     [LoggerMessage(EventId = 9443, Level = LogLevel.Warning, Message = "Microsoft Teams alert delivery failed for event {DedupeKey}.")]
