@@ -158,7 +158,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
 
     private const string MirroredStyleObjectIdPrefix = "style-style-layer-";
 
-    private static IEnumerable<string> FindOrphanedMirroredStyleIds(
+    private static string[] FindOrphanedMirroredStyleIds(
         MetadataV2Graph graph,
         IReadOnlySet<int> deletedLayerIds,
         HashSet<string> deletedBindingIds)
