@@ -81,7 +81,7 @@ public sealed partial class FeatureServerReplicaSyncTests
         });
 
         root.GetProperty("error").GetProperty("code").GetInt32().Should().Be(409, root.ToString());
-        root.GetProperty("error").GetProperty("message").GetString().Should().Contain("Layer 0");
+        root.GetProperty("error").ToString().Should().Contain("Layer 0 now refers to a different layer");
     }
 
     private static void AssertNamesRejectedSecondLayer(JsonElement root)
