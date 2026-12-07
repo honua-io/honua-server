@@ -11,6 +11,9 @@
 // partial holds the storage descriptor, the managed field projection and the publish-time
 // capability contract that ties edit tokens to managed storage.
 
+using System.Buffers;
+using System.Text;
+using System.Text.Json;
 using Honua.Core.Queries.Filters;
 using Honua.Core.Features.Admin.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
@@ -21,7 +24,6 @@ namespace Honua.Db.Postgres.Features.Admin;
 
 internal sealed partial class PostgreSqlLayerPublishingService
 {
-    private const string ManagedStoreStorageOptionsJson = """{"managedStore":"true"}""";
     private const string ManagedFeaturesTableName = "features";
     private const string ManagedPrimaryKeyColumn = "objectid";
     private const string ManagedGeometryColumn = "geometry";
@@ -230,6 +232,42 @@ internal sealed partial class PostgreSqlLayerPublishingService
         }
     }
 
+    private PublishedLayerStorage BuildManagedStoreStorage(
+        string featuresSchema,
+        int layerSrid,
+        (string Schema, string Table) source) => PublishedLayerStorage.ForManagedStore(new ManagedStoreSpec
+        {
+            FeaturesSchema = featuresSchema,
+            WriterSchema = _configuredFeatureSchema,
+            LayerSrid = layerSrid,
+            SourceSchema = source.Schema,
+            SourceTable = source.Table
+        });
+
+    private sealed record ManagedStoreSpec
+    {
+        public required string FeaturesSchema { get; init; }
+        public string? WriterSchema { get; init; }
+        public required int LayerSrid { get; init; }
+        public required string SourceSchema { get; init; }
+        public required string SourceTable { get; init; }
+    }
+
+    private static string BuildManagedStoreStorageOptions(string sourceSchema, string sourceTable)
+    {
+        var buffer = new ArrayBufferWriter<byte>();
+        using (var writer = new Utf8JsonWriter(buffer))
+        {
+            writer.WriteStartObject();
+            writer.WriteString("managedStore", "true");
+            writer.WriteString("sourceSchema", sourceSchema);
+            writer.WriteString("sourceTable", sourceTable);
+            writer.WriteEndObject();
+        }
+
+        return Encoding.UTF8.GetString(buffer.WrittenSpan);
+    }
+
     private sealed record PublishedLayerStorage(
         string Schema,
         string? BindingSchemaName,
@@ -261,18 +299,15 @@ internal sealed partial class PostgreSqlLayerPublishingService
 
         // Materialization transforms every geometry to the layer SRID, so managed rows are
         // stored in it.
-        public static PublishedLayerStorage ForManagedStore(
-            string featuresSchema,
-            string? writerSchema,
-            int layerSrid)
+        public static PublishedLayerStorage ForManagedStore(ManagedStoreSpec spec)
             => new(
-                featuresSchema,
-                writerSchema,
+                spec.FeaturesSchema,
+                spec.WriterSchema,
                 ManagedFeaturesTableName,
                 ManagedPrimaryKeyColumn,
                 ManagedGeometryColumn,
-                layerSrid,
-                ManagedStoreStorageOptionsJson,
+                spec.LayerSrid,
+                BuildManagedStoreStorageOptions(spec.SourceSchema, spec.SourceTable),
                 IsManagedStore: true);
     }
 }

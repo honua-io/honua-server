@@ -82,9 +82,12 @@ internal sealed partial class StreamingFileImportService
                 return [(feature, row)];
             }
 
-            foreach (var name in feature.Attributes?.GetNames() ?? [])
+            if (CoordinateRejection(feature) is null)
             {
-                inference.Sample(name, feature.Attributes![name], row);
+                foreach (var name in feature.Attributes?.GetNames() ?? [])
+                {
+                    inference.Sample(name, feature.Attributes![name], row);
+                }
             }
 
             _held.Add((feature, row));

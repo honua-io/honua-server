@@ -18,6 +18,8 @@ using Honua.Core.Features.Observability.Abstractions;
 using Honua.Core.Features.Observability.Domain;
 using Honua.Core.Features.Licensing.Domain;
 using Honua.Core.Features.Operations.Domain;
+using Honua.Core.Features.Operations.Policy;
+using Honua.Infrastructure.Authentication;
 using Honua.Server.Features.Operations;
 using Honua.Server.Features.Admin;
 using Honua.Server.Features.Infrastructure.Authentication;
@@ -508,13 +510,34 @@ internal sealed partial class OperationGateway : IOperationGateway, IOpsRemediat
 
     private async Task<string[]> ReplayRolesAsync(OperationProposal proposal, CancellationToken cancellationToken)
     {
-        if (proposal.RequestedByAgent is not null) return ["agent"];
-        if (!OperationProposerApiKeyAuthority.IsApiKeyActor(proposal.RequestedBy)) return [];
+        var actor = proposal.RequestedBy ?? proposal.RequestedByAgent;
+        var isAgent = proposal.RequestedByAgent is not null;
+        if (!OperationProposerApiKeyAuthority.IsApiKeyActor(actor))
+        {
+            return isAgent ? [AgentApprovalRule.AgentRole] : [];
+        }
+
         if (_proposerKeyAuthority is null)
+        {
             throw new InvalidOperationException(OperationProposerApiKeyAuthority.Refusal);
-        var current = await _proposerKeyAuthority.GetCurrentRecordAsync(proposal.RequestedBy, cancellationToken).ConfigureAwait(false);
-        return current.Permissions.Any(permission => string.Equals(permission.Trim(), "agent", StringComparison.OrdinalIgnoreCase))
-            ? ["agent"] : [];
+        }
+
+        var current = await _proposerKeyAuthority.GetCurrentRecordAsync(actor, cancellationToken).ConfigureAwait(false);
+        var keyRole = ApiKeyRole.For(current.Permissions);
+        var hasAgentPermission = isAgent
+            || current.Permissions.Any(permission =>
+                string.Equals(permission.Trim(), AgentApprovalRule.AgentRole, StringComparison.OrdinalIgnoreCase));
+        if (!hasAgentPermission)
+        {
+            return [keyRole];
+        }
+
+        // An agent API key never replays with the full human "admin" role, while administrative keys keep
+        // scoped-admin-key so Production's built-in administrative-key rule still permits approved replay.
+        var replayKeyRole = ApiKeyRole.ReadsOperatorResources(keyRole)
+            ? AdminApiKeyPermission.ScopedAdminRole
+            : keyRole;
+        return [replayKeyRole, AgentApprovalRule.AgentRole];
     }
 
     private async Task ValidateCurrentProposerAsync(string? actor, CancellationToken cancellationToken)

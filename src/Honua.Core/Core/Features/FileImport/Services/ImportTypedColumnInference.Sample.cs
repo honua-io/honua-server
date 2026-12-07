@@ -161,9 +161,12 @@ internal sealed partial class ImportTypedColumnInference
     {
         if (_decided.GetValueOrDefault(name) == Family.Text && _sampled.TryGetValue(name, out var sampled) && sampled.Best() is var (family, count) && count > 0 && sampled.Codes == 0)
         {
+            var share = count == 1
+                ? string.Create(CultureInfo.InvariantCulture, $"only 1 of {sampled.NonEmpty} non-empty values in the first rows is {Singular(family)}")
+                : string.Create(CultureInfo.InvariantCulture, $"only {count} of {sampled.NonEmpty} non-empty values in the first rows are {Plural(family)}");
             return string.Create(CultureInfo.InvariantCulture,
-                $"Column '{name}' was kept as text because only {count} of {sampled.NonEmpty} values in the first rows are {Plural(family)}, "
-                + $"below the {TypedSharePercent}% a {Singular(family)} column needs; values that are not include {sampled.Examples(family)}.");
+                $"Column '{name}' was kept as text because {share}, "
+                + $"below the {TypedSharePercent}% {ColumnKind(family)} column needs; values that are not include {sampled.Examples(family)}.");
         }
 
         if (_late.TryGetValue(name, out var late) && late.Best() is var (lateFamily, lateCount) && lateCount > 0 && lateCount < late.NonEmpty)
@@ -197,6 +200,14 @@ internal sealed partial class ImportTypedColumnInference
 
         return tally;
     }
+
+    private static string ColumnKind(Family family) => family switch
+    {
+        Family.Number => "a number",
+        Family.Boolean => "a true/false",
+        Family.Date => "a date",
+        _ => "a date and time",
+    };
 
     private static string Singular(Family family) => family switch
     {

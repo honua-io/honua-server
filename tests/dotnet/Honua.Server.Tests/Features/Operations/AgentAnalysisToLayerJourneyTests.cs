@@ -132,6 +132,35 @@ public sealed class AgentAnalysisToLayerJourneyTests
     [IntegrationTest]
     [Operation(Operations.Import)]
     [Endpoint("POST /mcp")]
+    [Endpoint("POST /api/v1/admin/proposals/{id}/approve")]
+    [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
+    [SecurityTest]
+    public async Task IngestDataset_ProductionDefaultDenyPolicy_ApprovedAgentKeyImportSucceeds()
+    {
+        await using var host = await AgentJourneyHost.StartWithProductionPolicyAsync(
+            new Dictionary<string, string>
+            {
+                ["Operations:Policy:Enabled"] = "true",
+                ["Operations:Policy:DefaultDecision"] = "Deny",
+                ["Operations:Policy:DefaultReason"] = "No policy rule matched this caller; Production denies by default.",
+            });
+        using var agent = await HumanApprovedOperation.CreateAgentClientAsync(host.Fixture);
+        var mcp = new McpJsonRpcClient(agent);
+        var datasetName = $"prodagentingest{Guid.NewGuid():N}";
+        var proposalId = await ProposeIngestAsync(mcp, datasetName);
+
+        await host.ApproveCompletedAsync(proposalId);
+
+        var proposal = await mcp.ReadResourceAsync($"honua://proposals/{proposalId}");
+        var outputs = proposal.EnumerateObject()
+            .Single(p => p.Value.ValueKind == JsonValueKind.Object && p.Value.TryGetProperty("table", out _)).Value;
+        outputs.GetProperty("rowCount").GetString().Should().Be("1");
+        (await host.CountTablesNamedAsync(outputs.GetProperty("table").GetString()!)).Should().Be(1);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Import)]
+    [Endpoint("POST /mcp")]
     [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
     public async Task IngestDataset_LargeApprovedProposal_StatusStaysSmallAndNamesTheTable()
     {

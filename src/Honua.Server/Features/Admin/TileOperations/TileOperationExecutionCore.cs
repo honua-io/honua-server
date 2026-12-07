@@ -76,28 +76,40 @@ internal sealed partial class TileOperationExecutionCore
         ArgumentNullException.ThrowIfNull(serviceProvider);
 
         var graphProvider = serviceProvider.GetRequiredService<IMetadataV2GraphProvider>();
-        var tileSources = request.Operation is "seed" or "warm" or "archive" or "publish" or TileCacheExecutionSpecBuilder.ExportOperation
-            ? await ResolveTileSourcesAsync(request, graphProvider, serviceProvider, cancellationToken).ConfigureAwait(false)
-            : new Dictionary<int, TileSource>();
-
-        return request.Operation switch
+        try
         {
-            "seed" => await ExecuteSeedOrWarmAsync(started, request, warmMode: false, graphProvider, tileSources, cancellationToken).ConfigureAwait(false),
-            "warm" => await ExecuteSeedOrWarmAsync(started, request, warmMode: true, graphProvider, tileSources, cancellationToken).ConfigureAwait(false),
-            "invalidate" => await ExecuteInvalidationAsync(started, request, graphProvider, cancellationToken).ConfigureAwait(false),
-            "purge" => await ExecuteInvalidationAsync(started, request, graphProvider, cancellationToken).ConfigureAwait(false),
-            "archive" => await ExecuteArchiveAsync(started, request, tileSources, serviceProvider, cancellationToken).ConfigureAwait(false),
-            "publish" => await ExecutePublishAsync(started, request, tileSources, serviceProvider, cancellationToken).ConfigureAwait(false),
-            TileCacheExecutionSpecBuilder.ExportOperation => await ExecuteExportAsync(started, request, tileSources, serviceProvider, cancellationToken).ConfigureAwait(false),
-            _ => started with
+            var tileSources = request.Operation is "seed" or "warm" or "archive" or "publish" or TileCacheExecutionSpecBuilder.ExportOperation
+                ? await ResolveTileSourcesAsync(request, graphProvider, serviceProvider, cancellationToken).ConfigureAwait(false)
+                : new Dictionary<int, TileSource>();
+
+            return request.Operation switch
             {
-                Status = OperationStatus.Failed,
-                CompletedAt = DateTimeOffset.UtcNow,
-                ErrorMessage = $"Unsupported tile operation '{request.Operation}'.",
-                CurrentPhase = "Failed"
-            }
-        };
+                "seed" => await ExecuteSeedOrWarmAsync(started, request, warmMode: false, graphProvider, tileSources, cancellationToken).ConfigureAwait(false),
+                "warm" => await ExecuteSeedOrWarmAsync(started, request, warmMode: true, graphProvider, tileSources, cancellationToken).ConfigureAwait(false),
+                "invalidate" => await ExecuteInvalidationAsync(started, request, graphProvider, cancellationToken).ConfigureAwait(false),
+                "purge" => await ExecuteInvalidationAsync(started, request, graphProvider, cancellationToken).ConfigureAwait(false),
+                "archive" => await ExecuteArchiveAsync(started, request, tileSources, serviceProvider, cancellationToken).ConfigureAwait(false),
+                "publish" => await ExecutePublishAsync(started, request, tileSources, serviceProvider, cancellationToken).ConfigureAwait(false),
+                TileCacheExecutionSpecBuilder.ExportOperation => await ExecuteExportAsync(started, request, tileSources, serviceProvider, cancellationToken).ConfigureAwait(false),
+                _ => FailedProgress(started, $"Unsupported tile operation '{request.Operation}'.")
+            };
+        }
+        catch (TileOperationTargetException ex)
+        {
+            return FailedProgress(started, ex.Message);
+        }
     }
+
+    private static TileOperationProgress FailedProgress(TileOperationProgress progress, string message)
+        => progress with
+        {
+            Status = OperationStatus.Failed,
+            CompletedAt = DateTimeOffset.UtcNow,
+            ErrorMessage = message,
+            CurrentPhase = "Failed"
+        };
+
+    private sealed class TileOperationTargetException(string message) : Exception(message);
 
     private async Task<TileOperationProgress> ExecuteInvalidationAsync(
         TileOperationProgress progress,
@@ -424,17 +436,22 @@ internal sealed partial class TileOperationExecutionCore
     {
         if (!string.Equals(request.TileMatrixSetId, "WebMercatorQuad", StringComparison.OrdinalIgnoreCase))
         {
-            throw new NotSupportedException("Only TileMatrixSetId 'WebMercatorQuad' is currently supported.");
+            throw new TileOperationTargetException("Only TileMatrixSetId 'WebMercatorQuad' is currently supported.");
         }
 
         if (!request.LayerId.HasValue)
         {
-            throw new InvalidOperationException("Archive operations require a layerId.");
+            throw new TileOperationTargetException("Archive operations require a layerId.");
         }
 
         var layerId = request.LayerId.Value;
 
         var graphProvider = serviceProvider.GetRequiredService<IMetadataV2GraphProvider>();
+        if (!tileSources.ContainsKey(layerId))
+        {
+            var currentSnapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
+            throw new TileOperationTargetException(DescribeMissingTileTarget(currentSnapshot, request, layerId));
+        }
         var build = await BuildPMTilesArchiveAsync(
             "archive", progress, request, layerId, tileSources, graphProvider, inputs: null, cancellationToken).ConfigureAwait(false);
         if (!build.HasArchive)
@@ -522,17 +539,21 @@ internal sealed partial class TileOperationExecutionCore
     {
         if (!string.Equals(request.TileMatrixSetId, "WebMercatorQuad", StringComparison.OrdinalIgnoreCase))
         {
-            throw new NotSupportedException("Only TileMatrixSetId 'WebMercatorQuad' is currently supported.");
+            throw new TileOperationTargetException("Only TileMatrixSetId 'WebMercatorQuad' is currently supported.");
         }
 
         if (!request.LayerId.HasValue)
         {
-            throw new InvalidOperationException("Publish operations require a layerId.");
+            throw new TileOperationTargetException("Publish operations require a layerId.");
         }
 
         var layerId = request.LayerId.Value;
         var graphProvider = serviceProvider.GetRequiredService<IMetadataV2GraphProvider>();
         var generationSnapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
+        if (!tileSources.ContainsKey(layerId))
+        {
+            throw new TileOperationTargetException(DescribeMissingTileTarget(generationSnapshot, request, layerId));
+        }
         var generationSource = PMTilesProxySourceResolver.ResolveForPublish(
             generationSnapshot,
             request.ServiceId,
