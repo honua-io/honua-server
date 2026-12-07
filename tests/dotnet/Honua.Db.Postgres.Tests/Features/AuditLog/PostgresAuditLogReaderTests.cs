@@ -181,22 +181,11 @@ public sealed class PostgresAuditLogReaderTests(PostgresFixture fixture)
             agentsPage.Items[0].ActorAgent.Should().Be("claude-code");
             agentsPage.NextCursor.Should().BeNull();
 
-            var peoplePage1 = await reader.ListAsync(new AuditLogFilter
-            {
-                ActorTypes = [AuditActorType.UserId],
-                HasAgent = false,
-                PageSize = 25
-            });
+            var peoplePage1 = await reader.ListAsync(new AuditLogFilter { ActorTypes = [AuditActorType.UserId], HasAgent = false, PageSize = 25 });
             peoplePage1.Items.Should().HaveCount(25).And.OnlyContain(item => item.ActorAgent is null);
             peoplePage1.NextCursor.Should().NotBeNull();
 
-            var peoplePage2 = await reader.ListAsync(new AuditLogFilter
-            {
-                ActorTypes = [AuditActorType.UserId],
-                HasAgent = false,
-                PageSize = 25,
-                Cursor = peoplePage1.NextCursor
-            });
+            var peoplePage2 = await reader.ListAsync(new AuditLogFilter { ActorTypes = [AuditActorType.UserId], HasAgent = false, PageSize = 25, Cursor = peoplePage1.NextCursor });
             peoplePage2.Items.Should().HaveCount(5).And.OnlyContain(item => item.ActorAgent is null);
 
             await AssertHasAgentExportsAsync(new PostgresAuditLogExporter(connectionProvider, schema));

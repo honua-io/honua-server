@@ -14,80 +14,13 @@ namespace Honua.Server.Features.FeatureStore;
 // Compacts honua.feature_changes behind the oldest live cursor and retention floor in bounded
 // batches: keeps the newest row per live (layer_id, objectid) promoted to an insert baseline so
 // gen-0 createReplica still sees every live feature, and drops superseded rows and deleted objects.
-internal sealed class PostgresFeatureChangeCompactor(
+internal sealed partial class PostgresFeatureChangeCompactor(
     JobStoreDatabase database,
     IOptions<ControlPlaneRetentionOptions> retention,
     TimeProvider? clock = null) : IExpiredRowSweep
 {
     private const int AdvisoryLockNamespace = 144047712;
     private const int CompactionAdvisoryLockKey = 3;
-
-    private const string ReplicasBoundSql = """
-        SELECT MIN(
-            CASE
-                WHEN upload_base_generation > 0 THEN LEAST(last_sync_generation, upload_base_generation)
-                ELSE last_sync_generation
-            END
-        )::BIGINT
-        FROM honua.replicas
-        """;
-
-    private const string AlertCheckpointBoundSql = """
-        SELECT MIN(last_generation)::BIGINT
-        FROM honua.alert_worker_checkpoint
-        WHERE last_generation > 0
-           OR (to_regclass('honua.alert_rules') IS NOT NULL
-               AND EXISTS (SELECT 1 FROM honua.alert_rules WHERE is_active = TRUE))
-        """;
-
-    private const string OpenVersionsBoundSql = """
-        SELECT MIN(common_ancestor_gen)::BIGINT
-        FROM honua.gdb_versions
-        WHERE state <> 3
-        """;
-
-    private const string TemporalCheckpointsBoundSql =
-        "SELECT MIN(generation)::BIGINT FROM honua.temporal_checkpoints";
-
-    private const string CompactionBatchSqlTemplate = """
-        WITH ranked AS (
-            SELECT change_id, layer_id, objectid, operation, generation,
-                   ROW_NUMBER() OVER (PARTITION BY layer_id, objectid ORDER BY generation DESC, change_id DESC) AS rn,
-                   FIRST_VALUE(operation) OVER (PARTITION BY layer_id, objectid ORDER BY generation DESC, change_id DESC) AS newest_op
-            FROM honua.feature_changes
-            WHERE generation <= @cutoff
-              AND version_id IS NULL
-        ),
-        promoted AS (
-            UPDATE honua.feature_changes AS fc
-            SET operation = 1{0}
-            FROM ranked AS r
-            WHERE fc.change_id = r.change_id
-              AND r.rn = 1
-              AND r.newest_op = 2
-            RETURNING fc.change_id
-        ),
-        to_delete AS (
-            SELECT change_id
-            FROM ranked
-            WHERE rn > 1 OR newest_op = 3
-            ORDER BY
-                CASE
-                    WHEN newest_op = 3 THEN (CASE WHEN operation = 3 THEN 1 ELSE 0 END)
-                    ELSE (CASE WHEN operation = 1 THEN 1 ELSE 0 END)
-                END ASC,
-                generation ASC,
-                change_id ASC
-            LIMIT @batch_size
-        ),
-        deleted AS (
-            DELETE FROM honua.feature_changes
-            WHERE change_id IN (SELECT change_id FROM to_delete)
-            RETURNING change_id
-        )
-        SELECT (SELECT COUNT(*) FROM deleted)::INT,
-               (SELECT COUNT(*) FROM promoted)::INT
-        """;
 
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
     private readonly string _extentCursorTable = database.Table("layer_extent_refresh_cursor");
@@ -128,32 +61,48 @@ internal sealed class PostgresFeatureChangeCompactor(
             .BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken)
             .ConfigureAwait(false);
         var session = new CompactionSession(connection, transaction);
-        if (!await TryAcquireCompactionLockAsync(session, cancellationToken).ConfigureAwait(false))
+        var deleted = await TryCompactInTransactionAsync(
+            session,
+            new CompactionRun { ReadHorizon = readHorizon, BatchSize = request.BatchSize, RetentionCutoff = request.RetentionCutoff },
+            cancellationToken).ConfigureAwait(false);
+        if (deleted is null)
         {
             await transaction.RollbackAsync(cancellationToken).ConfigureAwait(false);
             return 0;
+        }
+
+        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+        return deleted.Value;
+    }
+
+    private async Task<int?> TryCompactInTransactionAsync(
+        CompactionSession session,
+        CompactionRun run,
+        CancellationToken cancellationToken)
+    {
+        if (!await TryAcquireCompactionLockAsync(session, cancellationToken).ConfigureAwait(false))
+        {
+            return null;
         }
 
         var cutoff = await ResolveCutoffGenerationAsync(
             session,
-            new CutoffBounds(readHorizon, request.RetentionCutoff),
+            new CutoffBounds(run.ReadHorizon, run.RetentionCutoff),
             cancellationToken).ConfigureAwait(false);
         if (cutoff <= 0)
         {
-            await transaction.RollbackAsync(cancellationToken).ConfigureAwait(false);
-            return 0;
+            return null;
         }
 
         var result = await ExecuteCompactionBatchAsync(
             session,
-            new CompactionBatch(cutoff, request.BatchSize),
+            new CompactionBatch(cutoff, run.BatchSize),
             cancellationToken).ConfigureAwait(false);
         if (result.DeletedCount > 0 || result.PromotedCount > 0)
         {
             await RecordCompactedThroughAsync(session, cutoff, cancellationToken).ConfigureAwait(false);
         }
 
-        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
         return result.DeletedCount;
     }
 
@@ -391,6 +340,13 @@ internal sealed class PostgresFeatureChangeCompactor(
     }
 
     private readonly record struct CompactionRequest(int BatchSize, DateTimeOffset RetentionCutoff);
+
+    private sealed record CompactionRun
+    {
+        public required long ReadHorizon { get; init; }
+        public required int BatchSize { get; init; }
+        public required DateTimeOffset RetentionCutoff { get; init; }
+    }
 
     private readonly record struct CutoffBounds(long ReadHorizon, DateTimeOffset RetentionCutoff);
 

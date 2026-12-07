@@ -212,8 +212,8 @@ public sealed class FeatureChangeReadHorizonTests(FeatureChangeDatabaseFixture d
         try
         {
             var seeded = await SeedCompactionHistoryAsync(layer, oldTime);
-            await UpsertCompactionReplicaAsync(replicas, new CompactionReplicaSeed(replicaLowId, layer.LayerId, oldTime, seeded.LowCursor));
-            await UpsertCompactionReplicaAsync(replicas, new CompactionReplicaSeed(replicaHighId, layer.LayerId, oldTime, seeded.HighCursor));
+            await UpsertCompactionReplicaAsync(replicas, new CompactionReplicaSeed { ReplicaId = replicaLowId, LayerId = layer.LayerId, Timestamp = oldTime, Cursor = seeded.LowCursor });
+            await UpsertCompactionReplicaAsync(replicas, new CompactionReplicaSeed { ReplicaId = replicaHighId, LayerId = layer.LayerId, Timestamp = oldTime, Cursor = seeded.HighCursor });
 
             var sweeper = CreateCompactionSweeper(TimeSpan.FromDays(90), now);
             (await sweeper.SweepAsync(CancellationToken.None))
@@ -249,7 +249,7 @@ public sealed class FeatureChangeReadHorizonTests(FeatureChangeDatabaseFixture d
         var highCursor = await ReadHorizonAsync();
 
         await ExecuteAsync($"UPDATE honua.feature_changes SET changed_at = '{oldTime:O}'::timestamptz WHERE layer_id = {layer.LayerId};");
-        return new SeededCompactionHistory(liveId, deletedId, lowCursor, highCursor);
+        return new SeededCompactionHistory { LiveId = liveId, DeletedId = deletedId, LowCursor = lowCursor, HighCursor = highCursor };
     }
 
     private async Task AssertCompactedReplicaWindowAsync(int layerId, SeededCompactionHistory seeded)
@@ -322,9 +322,21 @@ public sealed class FeatureChangeReadHorizonTests(FeatureChangeDatabaseFixture d
             UploadBaseGeneration = 0,
         });
 
-    private readonly record struct SeededCompactionHistory(long LiveId, long DeletedId, long LowCursor, long HighCursor);
+    private sealed record SeededCompactionHistory
+    {
+        public required long LiveId { get; init; }
+        public required long DeletedId { get; init; }
+        public required long LowCursor { get; init; }
+        public required long HighCursor { get; init; }
+    }
 
-    private readonly record struct CompactionReplicaSeed(string ReplicaId, int LayerId, DateTimeOffset Timestamp, long Cursor);
+    private sealed record CompactionReplicaSeed
+    {
+        public required string ReplicaId { get; init; }
+        public required int LayerId { get; init; }
+        public required DateTimeOffset Timestamp { get; init; }
+        public required long Cursor { get; init; }
+    }
 
     private readonly record struct RetentionWindowCheck(int LayerId, long LiveId, DateTimeOffset Now);
 

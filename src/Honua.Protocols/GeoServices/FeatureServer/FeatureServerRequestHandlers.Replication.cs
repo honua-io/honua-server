@@ -675,8 +675,9 @@ internal static partial class FeatureServerEndpoints
             return extractError;
         }
 
+        var extractResponse = CreateExtractChangesResponse(replicaId, extract!, returnIdsOnly);
         return Results.Json(
-            WithFullResyncFlag(CreateExtractChangesResponse(replicaId, extract!, returnIdsOnly), fullResyncRequired),
+            fullResyncRequired ? MarkFullResyncRequired(extractResponse) : extractResponse,
             FeatureServerJsonContext.Default.ExtractChangesResponse,
             contentType: "application/json");
     }
@@ -934,8 +935,9 @@ internal static partial class FeatureServerEndpoints
 
         // No replica: replicaID is omitted and the window is reported through serverGen/minServerGen/
         // maxServerGen and layerServerGens.
+        var extractResponse = CreateExtractChangesResponse(null, extract!, returnIdsOnly);
         return Results.Json(
-            WithFullResyncFlag(CreateExtractChangesResponse(null, extract!, returnIdsOnly), fullResyncRequired),
+            fullResyncRequired ? MarkFullResyncRequired(extractResponse) : extractResponse,
             FeatureServerJsonContext.Default.ExtractChangesResponse,
             contentType: "application/json");
     }
@@ -1440,11 +1442,8 @@ internal static partial class FeatureServerEndpoints
             // because the cursor was then advanced to uploadServerGen (BH2-012), making them
             // undeliverable to this replica forever. The change tracker excludes this replica's own
             // committed edits before collapsing the remaining per-object history.
-            var requestedSinceGen = acknowledgedServerGen is { } acknowledged
-                ? Math.Min(acknowledged, currentGen)
-                : replica.LastSyncGeneration;
-            (var downloadSinceGen, downloadFullResync) = await ResolveCompactedDownloadStartAsync(
-                changeTracker, requestedSinceGen, cancellationToken);
+            (var downloadSinceGen, downloadFullResync) = await ResolveCompactedDownloadStartAsync(changeTracker,
+                acknowledgedServerGen is { } acknowledged ? Math.Min(acknowledged, currentGen) : replica.LastSyncGeneration, cancellationToken);
 
             // A backlog larger than Limits:Replica:MaxChangesPerLayer is delivered in consecutive
             // generation windows: the cursor advances to the generation this delivery reached and the

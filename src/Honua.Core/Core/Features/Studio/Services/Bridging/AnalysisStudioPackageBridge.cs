@@ -177,7 +177,15 @@ public sealed class AnalysisStudioPackageBridge : IStudioFamilyPersistenceBridge
             .Select(static dependency => dependency.Ref)
             .ToArray();
 
-        var save = new AnalysisVersionSave(content, jobId, artifactIds, changeNote, actorId, _timeProvider.GetUtcNow());
+        var save = new AnalysisVersionSave
+        {
+            Content = content,
+            JobId = jobId,
+            ArtifactIds = artifactIds,
+            ChangeNote = changeNote,
+            ActorId = actorId,
+            Now = _timeProvider.GetUtcNow(),
+        };
         var existing = await ResolveItemAsync(draft.ItemId, cancellationToken).ConfigureAwait(false);
         return existing is null
             ? await CreateFirstVersionAsync(draft, save, cancellationToken).ConfigureAwait(false)
@@ -191,20 +199,7 @@ public sealed class AnalysisStudioPackageBridge : IStudioFamilyPersistenceBridge
     {
         var nativeItemId = NativeIdForItem(draft.ItemId);
         var version = BuildVersion(nativeItemId, 1, save.Content, basedOnVersionId: null, save.JobId, save.ArtifactIds, save.ActorId, save.Now);
-        var item = new AnalysisContentItem
-        {
-            ItemId = nativeItemId,
-            Kind = AnalysisContentKind.AnalysisPackage,
-            Name = draft.PackageKey,
-            Title = null,
-            OwnerId = draft.OwnerId,
-            TenantId = TenantOwnership.Normalize(draft.TenantId),
-            CurrentVersion = 1,
-            CurrentVersionId = version.VersionId,
-            CreatedAt = save.Now,
-            UpdatedAt = save.Now,
-            CreatedBy = save.ActorId,
-        };
+        var item = BuildInitialItem(draft, version, save);
         try
         {
             var createdItem = await _store.CreateItemAsync(item, version, cancellationToken).ConfigureAwait(false);
@@ -229,6 +224,25 @@ public sealed class AnalysisStudioPackageBridge : IStudioFamilyPersistenceBridge
             throw;
         }
     }
+
+    private static AnalysisContentItem BuildInitialItem(
+        StudioPackageDraft draft,
+        AnalysisContentVersion version,
+        AnalysisVersionSave save)
+        => new()
+        {
+            ItemId = version.ItemId,
+            Kind = AnalysisContentKind.AnalysisPackage,
+            Name = draft.PackageKey,
+            Title = null,
+            OwnerId = draft.OwnerId,
+            TenantId = TenantOwnership.Normalize(draft.TenantId),
+            CurrentVersion = 1,
+            CurrentVersionId = version.VersionId,
+            CreatedAt = save.Now,
+            UpdatedAt = save.Now,
+            CreatedBy = save.ActorId,
+        };
 
     private async Task<StudioContentVersion> AppendNextVersionAsync(
         StudioPackageDraft draft,
@@ -265,13 +279,15 @@ public sealed class AnalysisStudioPackageBridge : IStudioFamilyPersistenceBridge
         }
     }
 
-    private sealed record AnalysisVersionSave(
-        AnalysisPackageContent Content,
-        string? JobId,
-        IReadOnlyList<string> ArtifactIds,
-        string? ChangeNote,
-        string? ActorId,
-        DateTimeOffset Now);
+    private sealed record AnalysisVersionSave
+    {
+        public required AnalysisPackageContent Content { get; init; }
+        public string? JobId { get; init; }
+        public required IReadOnlyList<string> ArtifactIds { get; init; }
+        public string? ChangeNote { get; init; }
+        public string? ActorId { get; init; }
+        public required DateTimeOffset Now { get; init; }
+    }
 
     private readonly record struct ExistingAnalysisSave(AnalysisContentItem Item, AnalysisVersionSave Save);
 

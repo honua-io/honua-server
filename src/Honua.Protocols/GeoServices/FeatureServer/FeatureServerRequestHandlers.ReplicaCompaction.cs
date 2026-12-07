@@ -35,15 +35,9 @@ internal static partial class FeatureServerEndpoints
         return resyncRequired;
     }
 
-    private static ExtractChangesResponse WithFullResyncFlag(
-        ExtractChangesResponse response,
-        bool fullResyncRequired)
+    private static ExtractChangesResponse MarkFullResyncRequired(ExtractChangesResponse response)
     {
-        if (fullResyncRequired)
-        {
-            response.FullResyncRequired = true;
-        }
-
+        response.FullResyncRequired = true;
         return response;
     }
 
