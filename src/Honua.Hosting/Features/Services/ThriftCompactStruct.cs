@@ -26,8 +26,8 @@ internal sealed class ThriftCompactStruct
 
     public static ThriftCompactStruct Read(ReadOnlySpan<byte> payload)
     {
-        var position = 0;
-        return ReadStruct(payload, ref position, depth: 0);
+        var reader = new CompactReader(payload);
+        return reader.ReadStruct(depth: 0);
     }
 
     public byte[] ToArray()
@@ -49,6 +49,13 @@ internal sealed class ThriftCompactStruct
 
     public void SetStruct(short id, ThriftCompactStruct value) => Set(id, StructType, value);
 
+    internal static ThriftCompactStruct EmptyUnion(short member)
+    {
+        var union = new ThriftCompactStruct();
+        union.SetStruct(member, new ThriftCompactStruct());
+        return union;
+    }
+
     private object Value(short id)
         => _fields.Find(field => field.Id == id)?.Value ?? throw new InvalidDataException($"Thrift field {id} is missing.");
 
@@ -63,65 +70,6 @@ internal sealed class ThriftCompactStruct
         {
             existing.Type = type;
             existing.Value = value;
-        }
-    }
-
-    private static ThriftCompactStruct ReadStruct(ReadOnlySpan<byte> payload, ref int position, int depth)
-    {
-        if (depth > MaxDepth)
-        {
-            throw new InvalidDataException("Thrift struct nesting is too deep.");
-        }
-
-        var result = new ThriftCompactStruct();
-        short lastId = 0;
-        while (true)
-        {
-            var header = ReadByte(payload, ref position);
-            if (header == Stop)
-            {
-                return result;
-            }
-
-            var type = (byte)(header & 0x0F);
-            var delta = header >> 4;
-            var id = delta == 0 ? checked((short)ReadZigZag(payload, ref position)) : checked((short)(lastId + delta));
-            lastId = id;
-            result._fields.Add(new Field(id, type, ReadValue(payload, ref position, type, depth)));
-        }
-    }
-
-    private static object ReadValue(ReadOnlySpan<byte> payload, ref int position, byte type, int depth)
-    {
-        switch (type)
-        {
-            case BooleanTrue:
-                return true;
-            case BooleanFalse:
-                return false;
-            case ByteType:
-                return ReadByte(payload, ref position);
-            case I16 or I32 or I64:
-                return ReadZigZag(payload, ref position);
-            case DoubleType:
-                return ReadBytes(payload, ref position, sizeof(double));
-            case Binary:
-                return ReadBytes(payload, ref position, checked((int)ReadVarint(payload, ref position)));
-            case ListType or SetType:
-                var header = ReadByte(payload, ref position);
-                var count = header >> 4 == 0x0F ? checked((int)ReadVarint(payload, ref position)) : header >> 4;
-                var elementType = (byte)(header & 0x0F);
-                var items = new List<object>(Math.Min(count, payload.Length - position));
-                for (var i = 0; i < count; i++)
-                {
-                    items.Add(ReadValue(payload, ref position, ListElementType(elementType), depth + 1));
-                }
-
-                return new ThriftList(elementType, items);
-            case StructType:
-                return ReadStruct(payload, ref position, depth + 1);
-            default:
-                throw new InvalidDataException($"Thrift compact type {type} is not supported in a Parquet footer.");
         }
     }
 
@@ -173,22 +121,7 @@ internal sealed class ThriftCompactStruct
                 output.AddRange(bytes);
                 return;
             case ListType or SetType:
-                var list = (ThriftList)value;
-                if (list.Items.Count < 15)
-                {
-                    output.Add((byte)((list.Items.Count << 4) | list.ElementType));
-                }
-                else
-                {
-                    output.Add((byte)(0xF0 | list.ElementType));
-                    WriteVarint(output, (ulong)list.Items.Count);
-                }
-
-                foreach (var item in list.Items)
-                {
-                    WriteValue(output, ListElementType(list.ElementType), item);
-                }
-
+                WriteList(output, (ThriftList)value);
                 return;
             case StructType:
                 WriteStruct(output, (ThriftCompactStruct)value);
@@ -198,48 +131,22 @@ internal sealed class ThriftCompactStruct
         }
     }
 
-    private static byte ReadByte(ReadOnlySpan<byte> payload, ref int position)
+    private static void WriteList(List<byte> output, ThriftList list)
     {
-        if (position >= payload.Length)
+        if (list.Items.Count < 15)
         {
-            throw new InvalidDataException("Thrift struct ends early.");
+            output.Add((byte)((list.Items.Count << 4) | list.ElementType));
+        }
+        else
+        {
+            output.Add((byte)(0xF0 | list.ElementType));
+            WriteVarint(output, (ulong)list.Items.Count);
         }
 
-        return payload[position++];
-    }
-
-    private static byte[] ReadBytes(ReadOnlySpan<byte> payload, ref int position, int length)
-    {
-        if (length < 0 || length > payload.Length - position)
+        foreach (var item in list.Items)
         {
-            throw new InvalidDataException("Thrift struct ends early.");
+            WriteValue(output, ListElementType(list.ElementType), item);
         }
-
-        var bytes = payload.Slice(position, length).ToArray();
-        position += length;
-        return bytes;
-    }
-
-    private static ulong ReadVarint(ReadOnlySpan<byte> payload, ref int position)
-    {
-        ulong result = 0;
-        for (var shift = 0; shift < 64; shift += 7)
-        {
-            var next = ReadByte(payload, ref position);
-            result |= (ulong)(next & 0x7F) << shift;
-            if (next < 0x80)
-            {
-                return result;
-            }
-        }
-
-        throw new InvalidDataException("Thrift varint is too long.");
-    }
-
-    private static long ReadZigZag(ReadOnlySpan<byte> payload, ref int position)
-    {
-        var raw = ReadVarint(payload, ref position);
-        return (long)(raw >> 1) ^ -(long)(raw & 1);
     }
 
     private static void WriteVarint(List<byte> output, ulong value)
@@ -255,11 +162,106 @@ internal sealed class ThriftCompactStruct
 
     private static void WriteZigZag(List<byte> output, long value) => WriteVarint(output, (ulong)((value << 1) ^ (value >> 63)));
 
-    internal static ThriftCompactStruct EmptyUnion(short member)
+    private ref struct CompactReader(ReadOnlySpan<byte> payload)
     {
-        var union = new ThriftCompactStruct();
-        union.SetStruct(member, new ThriftCompactStruct());
-        return union;
+        private readonly ReadOnlySpan<byte> _payload = payload;
+        private int _position;
+
+        public ThriftCompactStruct ReadStruct(int depth)
+        {
+            if (depth > MaxDepth)
+            {
+                throw new InvalidDataException("Thrift struct nesting is too deep.");
+            }
+
+            var result = new ThriftCompactStruct();
+            short lastId = 0;
+            while (true)
+            {
+                var header = ReadByte();
+                if (header == Stop)
+                {
+                    return result;
+                }
+
+                var type = (byte)(header & 0x0F);
+                var delta = header >> 4;
+                var id = delta == 0 ? checked((short)ReadZigZag()) : checked((short)(lastId + delta));
+                lastId = id;
+                result._fields.Add(new Field(id, type, ReadValue(type, depth)));
+            }
+        }
+
+        private object ReadValue(byte type, int depth) => type switch
+        {
+            BooleanTrue => true,
+            BooleanFalse => false,
+            ByteType => ReadByte(),
+            I16 or I32 or I64 => ReadZigZag(),
+            DoubleType => ReadBytes(sizeof(double)),
+            Binary => ReadBytes(checked((int)ReadVarint())),
+            ListType or SetType => ReadList(depth),
+            StructType => ReadStruct(depth + 1),
+            _ => throw new InvalidDataException($"Thrift compact type {type} is not supported in a Parquet footer.")
+        };
+
+        private ThriftList ReadList(int depth)
+        {
+            var header = ReadByte();
+            var count = header >> 4 == 0x0F ? checked((int)ReadVarint()) : header >> 4;
+            var elementType = (byte)(header & 0x0F);
+            var items = new List<object>(Math.Min(count, _payload.Length - _position));
+            for (var i = 0; i < count; i++)
+            {
+                items.Add(ReadValue(ListElementType(elementType), depth + 1));
+            }
+
+            return new ThriftList(elementType, items);
+        }
+
+        private byte ReadByte()
+        {
+            if (_position >= _payload.Length)
+            {
+                throw new InvalidDataException("Thrift struct ends early.");
+            }
+
+            return _payload[_position++];
+        }
+
+        private byte[] ReadBytes(int length)
+        {
+            if (length < 0 || length > _payload.Length - _position)
+            {
+                throw new InvalidDataException("Thrift struct ends early.");
+            }
+
+            var bytes = _payload.Slice(_position, length).ToArray();
+            _position += length;
+            return bytes;
+        }
+
+        private ulong ReadVarint()
+        {
+            ulong result = 0;
+            for (var shift = 0; shift < 64; shift += 7)
+            {
+                var next = ReadByte();
+                result |= (ulong)(next & 0x7F) << shift;
+                if (next < 0x80)
+                {
+                    return result;
+                }
+            }
+
+            throw new InvalidDataException("Thrift varint is too long.");
+        }
+
+        private long ReadZigZag()
+        {
+            var raw = ReadVarint();
+            return (long)(raw >> 1) ^ -(long)(raw & 1);
+        }
     }
 
     private sealed class Field(short id, byte type, object value)

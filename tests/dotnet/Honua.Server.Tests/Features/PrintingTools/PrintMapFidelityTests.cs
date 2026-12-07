@@ -29,7 +29,7 @@ public sealed class PrintMapFidelityTests
         var groundScale = PrintFrameGeometry.GroundScaleDenominator(2400, extent, 3857);
 
         // One Mercator kilometre along the parallel, measured on the sphere.
-        var geodesicPerMercatorMetre = Haversine(40.0, MercatorX(-500), 40.0, MercatorX(500)) / 1000.0;
+        var geodesicPerMercatorMetre = Haversine((40.0, MercatorX(-500)), (40.0, MercatorX(500))) / 1000.0;
         groundScale.Should().BeApproximately(2400 * geodesicPerMercatorMetre, 2400 * geodesicPerMercatorMetre * 0.01);
     }
 
@@ -166,12 +166,12 @@ public sealed class PrintMapFidelityTests
 
     private static double MercatorX(double x) => x / WebMercatorRadius * 180 / Math.PI;
 
-    private static double Haversine(double lat1, double lon1, double lat2, double lon2)
+    private static double Haversine((double Lat, double Lon) start, (double Lat, double Lon) end)
     {
-        var dLat = (lat2 - lat1) * Math.PI / 180;
-        var dLon = (lon2 - lon1) * Math.PI / 180;
+        var dLat = (end.Lat - start.Lat) * Math.PI / 180;
+        var dLon = (end.Lon - start.Lon) * Math.PI / 180;
         var a = Math.Pow(Math.Sin(dLat / 2), 2)
-            + (Math.Cos(lat1 * Math.PI / 180) * Math.Cos(lat2 * Math.PI / 180) * Math.Pow(Math.Sin(dLon / 2), 2));
+            + (Math.Cos(start.Lat * Math.PI / 180) * Math.Cos(end.Lat * Math.PI / 180) * Math.Pow(Math.Sin(dLon / 2), 2));
         return 2 * MeanEarthRadius * Math.Asin(Math.Sqrt(a));
     }
 }

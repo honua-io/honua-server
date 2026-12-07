@@ -74,7 +74,7 @@ public sealed class ExportFeatureCaptureTests
     {
         var fields = ExportFields.Resolve(PipeInverts, "objectid");
         await using var capture = await CapturePipeInvertsAsync(
-            fields, PointZ(11, -155.08, 19.72, 4.5), PointZ(12, -155.07, 19.73, -2.25));
+            fields, PointZ(11, (-155.08, 19.72, 4.5)), PointZ(12, (-155.07, 19.73, -2.25)));
 
         var parquet = await ReadAllBytesAsync(capture.GeoParquet);
 
@@ -97,7 +97,7 @@ public sealed class ExportFeatureCaptureTests
     {
         var fields = ExportFields.Resolve(PipeInverts, "tmk");
         await using var capture = await CapturePipeInvertsAsync(
-            fields, PointZ(1, -155.08, 19.72, 0, "3-1-001"), PointZ(2, -155.07, 19.73, 0, "3-1-002"));
+            fields, PointZ(1, (-155.08, 19.72, 0), "3-1-001"), PointZ(2, (-155.07, 19.73, 0), "3-1-002"));
 
         var parquet = await ReadAllBytesAsync(capture.GeoParquet);
 
@@ -179,10 +179,10 @@ public sealed class ExportFeatureCaptureTests
         FileMetadata = ImmutableDictionary<string, string>.Empty
     };
 
-    private static Feature PointZ(long id, double x, double y, double z, string? tmk = null)
+    private static Feature PointZ(long id, (double X, double Y, double Z) point, string? tmk = null)
     {
         var wkb = new WKBWriter(ByteOrder.LittleEndian, handleSRID: false, emitZ: true)
-            .Write(new GeometryFactory().CreatePoint(new CoordinateZ(x, y, z)));
+            .Write(new GeometryFactory().CreatePoint(new CoordinateZ(point.X, point.Y, point.Z)));
         var attributes = new Dictionary<string, object?> { ["objectid"] = id };
         if (tmk is not null)
         {

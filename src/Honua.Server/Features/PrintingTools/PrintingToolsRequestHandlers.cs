@@ -29,7 +29,7 @@ using SkiaSharp;
 
 namespace Honua.Server.Features.PrintingTools;
 
-internal static class PrintingToolsRequestHandlers
+internal static partial class PrintingToolsRequestHandlers
 {
     private const int DefaultDpi = 96;
     private const int MaxDpi = 600;
@@ -278,80 +278,6 @@ internal static class PrintingToolsRequestHandlers
         using var data = image.Encode(SKEncodedImageFormat.Png, 100);
         return data.ToArray();
     }
-
-    private static async Task<List<LegendSwatchEntry>> BuildLegendEntriesAsync(
-        IReadOnlyList<ResolvedLayer> resolvedLayers,
-        IServiceProvider? authorizationServices,
-        CancellationToken cancellationToken)
-    {
-        var entries = new List<LegendSwatchEntry>();
-        var masks = authorizationServices?.GetService<IFieldMaskSource>();
-
-        foreach (var resolved in resolvedLayers)
-        {
-            var label = resolved.OperationalLayer.Title
-                ?? resolved.Publication.TitleOverride
-                ?? resolved.Resource.Metadata.Title
-                ?? resolved.Resource.Metadata.Name;
-            var withheld = new HashSet<string>(resolved.Resource.HiddenSchemaFieldNames(), StringComparer.OrdinalIgnoreCase);
-            if (masks is not null)
-            {
-                withheld.UnionWith(await masks.ResolveAsync(resolved.Resource, cancellationToken).ConfigureAwait(false));
-            }
-
-            entries.AddRange(LegendEntriesForLayer(resolved.StyleLayers, new LegendLayer(label, resolved.GeometryType), withheld));
-        }
-
-        return entries;
-    }
-
-    // One entry per legend class, as MapServer and WMS legends draw them; class values keyed on a
-    // hidden or caller-masked field collapse to the layer's single entry.
-    internal static List<LegendSwatchEntry> LegendEntriesForLayer(
-        MapLibreStyleLayer[] styleLayers,
-        LegendLayer layer,
-        IReadOnlySet<string> withheldFields)
-    {
-        var entries = new List<LegendSwatchEntry>();
-        var drawable = styleLayers.Where(sl => sl.Type is not (null or "background")).ToArray();
-        if (drawable.Length == 0)
-        {
-            entries.Add(new LegendSwatchEntry
-            {
-                Label = layer.Label,
-                SwatchBytes = SkiaMapRenderer.RenderLegendSwatch(new MapLibreStyleLayer { Type = "default" }, layer.GeometryType)
-            });
-            return entries;
-        }
-
-        var layerEntryAdded = false;
-        foreach (var styleLayer in drawable)
-        {
-            var classes = LegendClassifier.Classify(styleLayer, withheldFields);
-            if (classes.IsDataDriven)
-            {
-                entries.AddRange(classes.Classes.Select(legendClass => new LegendSwatchEntry
-                {
-                    Label = legendClass.Label,
-                    SwatchBytes = SkiaMapRenderer.RenderLegendSwatch(
-                        styleLayer, layer.GeometryType, properties: legendClass.Properties)
-                }));
-            }
-            else if (!layerEntryAdded)
-            {
-                entries.Add(new LegendSwatchEntry
-                {
-                    Label = layer.Label,
-                    SwatchBytes = SkiaMapRenderer.RenderLegendSwatch(styleLayer, layer.GeometryType)
-                });
-                layerEntryAdded = true;
-            }
-        }
-
-        return entries;
-    }
-
-    internal readonly record struct LegendLayer(string Label, MetadataV2GeometryType GeometryType);
 
     private static async Task<IReadOnlyList<ResolvedLayer>> MaterializeVisibleLayersAsync(
         WebMapDefinition webMap,

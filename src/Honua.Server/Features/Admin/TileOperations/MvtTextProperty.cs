@@ -46,12 +46,30 @@ internal static class MvtTextProperty
         return output.ToArray();
     }
 
+    private readonly record struct ValueTable(List<ByteString> Values, Dictionary<int, int> TextValueIndex);
+
+    private readonly record struct LayerParts(List<string> Keys, List<ByteString> Values, List<ByteString> Features);
+
     private static byte[] RewriteLayer(byte[] layer, string propertyName)
+    {
+        using var others = new MemoryStream();
+        var parts = ReadLayerParts(layer, others);
+        var keyIndex = parts.Keys.FindIndex(key => string.Equals(key, propertyName, StringComparison.OrdinalIgnoreCase));
+        if (keyIndex < 0)
+        {
+            return layer;
+        }
+
+        var table = new ValueTable(parts.Values, new Dictionary<int, int>());
+        var rewrittenFeatures = parts.Features.Select(feature => RewriteFeature(feature, (uint)keyIndex, table)).ToList();
+        return WriteRewrittenLayer(others, rewrittenFeatures, parts.Values);
+    }
+
+    private static LayerParts ReadLayerParts(byte[] layer, MemoryStream others)
     {
         var keys = new List<string>();
         var values = new List<ByteString>();
         var features = new List<ByteString>();
-        using var others = new MemoryStream();
         using var otherWriter = new CodedOutputStream(others, leaveOpen: true);
         using var reader = new CodedInputStream(layer);
         uint tag;
@@ -78,20 +96,16 @@ internal static class MvtTextProperty
         }
 
         otherWriter.Flush();
-        var keyIndex = keys.FindIndex(key => string.Equals(key, propertyName, StringComparison.OrdinalIgnoreCase));
-        if (keyIndex < 0)
-        {
-            return layer;
-        }
+        return new LayerParts(keys, values, features);
+    }
 
-        var textValueIndex = new Dictionary<int, int>();
-        var rewrittenFeatures = features.Select(feature => RewriteFeature(feature, (uint)keyIndex, values, textValueIndex)).ToList();
-
-        using var output = new MemoryStream(layer.Length + 64);
+    private static byte[] WriteRewrittenLayer(MemoryStream others, List<ByteString> features, List<ByteString> values)
+    {
+        using var output = new MemoryStream((int)others.Length + 64);
         others.Position = 0;
         others.CopyTo(output);
         using var writer = new CodedOutputStream(output, leaveOpen: true);
-        foreach (var feature in rewrittenFeatures)
+        foreach (var feature in features)
         {
             writer.WriteTag(LayerFeatures, WireFormat.WireType.LengthDelimited);
             writer.WriteBytes(feature);
@@ -109,7 +123,7 @@ internal static class MvtTextProperty
 
     // Repeated tags may arrive packed, unpacked or split across segments; they are read as one
     // sequence of key/value pairs and written back as a single packed field.
-    private static ByteString RewriteFeature(ByteString feature, uint keyIndex, List<ByteString> values, Dictionary<int, int> textValueIndex)
+    private static ByteString RewriteFeature(ByteString feature, uint keyIndex, ValueTable table)
     {
         using var output = new MemoryStream(feature.Length + 8);
         using var writer = new CodedOutputStream(output, leaveOpen: true);
@@ -136,7 +150,7 @@ internal static class MvtTextProperty
         {
             if (tags[i] == keyIndex)
             {
-                tags[i + 1] = (uint)TextValueIndex((int)tags[i + 1], values, textValueIndex);
+                tags[i + 1] = (uint)TextValueIndex((int)tags[i + 1], table.Values, table.TextValueIndex);
             }
         }
 

@@ -17,38 +17,40 @@ internal static class XxHash64
 
     public static ulong Hash(ReadOnlySpan<byte> data)
     {
-        var remaining = data;
-        ulong hash;
-        if (remaining.Length >= 32)
-        {
-            var v1 = unchecked(Prime1 + Prime2);
-            var v2 = Prime2;
-            var v3 = 0UL;
-            var v4 = unchecked(0UL - Prime1);
-            while (remaining.Length >= 32)
-            {
-                v1 = Round(v1, BinaryPrimitives.ReadUInt64LittleEndian(remaining));
-                v2 = Round(v2, BinaryPrimitives.ReadUInt64LittleEndian(remaining[8..]));
-                v3 = Round(v3, BinaryPrimitives.ReadUInt64LittleEndian(remaining[16..]));
-                v4 = Round(v4, BinaryPrimitives.ReadUInt64LittleEndian(remaining[24..]));
-                remaining = remaining[32..];
-            }
+        var stripeBytes = data.Length - (data.Length % 32);
+        var hash = stripeBytes > 0 ? HashStripes(data[..stripeBytes]) : Prime5;
+        hash = unchecked(hash + (ulong)data.Length);
+        return Finalize(ProcessTail(hash, data[stripeBytes..]));
+    }
 
-            hash = unchecked(BitOperations.RotateLeft(v1, 1) + BitOperations.RotateLeft(v2, 7)
-                + BitOperations.RotateLeft(v3, 12) + BitOperations.RotateLeft(v4, 18));
-            hash = MergeRound(hash, v1);
-            hash = MergeRound(hash, v2);
-            hash = MergeRound(hash, v3);
-            hash = MergeRound(hash, v4);
-        }
-        else
+    private static ulong HashStripes(ReadOnlySpan<byte> stripes)
+    {
+        var v1 = unchecked(Prime1 + Prime2);
+        var v2 = Prime2;
+        var v3 = 0UL;
+        var v4 = unchecked(0UL - Prime1);
+        var remaining = stripes;
+        while (remaining.Length >= 32)
         {
-            hash = Prime5;
+            v1 = Round(v1, BinaryPrimitives.ReadUInt64LittleEndian(remaining));
+            v2 = Round(v2, BinaryPrimitives.ReadUInt64LittleEndian(remaining[8..]));
+            v3 = Round(v3, BinaryPrimitives.ReadUInt64LittleEndian(remaining[16..]));
+            v4 = Round(v4, BinaryPrimitives.ReadUInt64LittleEndian(remaining[24..]));
+            remaining = remaining[32..];
         }
 
+        var hash = unchecked(BitOperations.RotateLeft(v1, 1) + BitOperations.RotateLeft(v2, 7)
+            + BitOperations.RotateLeft(v3, 12) + BitOperations.RotateLeft(v4, 18));
+        hash = MergeRound(hash, v1);
+        hash = MergeRound(hash, v2);
+        hash = MergeRound(hash, v3);
+        return MergeRound(hash, v4);
+    }
+
+    private static ulong ProcessTail(ulong hash, ReadOnlySpan<byte> remaining)
+    {
         unchecked
         {
-            hash += (ulong)data.Length;
             while (remaining.Length >= 8)
             {
                 hash ^= Round(0, BinaryPrimitives.ReadUInt64LittleEndian(remaining));
@@ -69,6 +71,14 @@ internal static class XxHash64
                 hash = BitOperations.RotateLeft(hash, 11) * Prime1;
             }
 
+            return hash;
+        }
+    }
+
+    private static ulong Finalize(ulong hash)
+    {
+        unchecked
+        {
             hash ^= hash >> 33;
             hash *= Prime2;
             hash ^= hash >> 29;

@@ -43,17 +43,7 @@ public sealed class PMTilesExportTextIdentityTests
             foreach (var tags in features)
             {
                 writer.WriteTag(2, WireFormat.WireType.LengthDelimited);
-                writer.WriteBytes(Message(feature =>
-                {
-                    feature.WriteTag(2, WireFormat.WireType.LengthDelimited);
-                    feature.WriteBytes(Message(packed =>
-                    {
-                        foreach (var tag in tags)
-                        {
-                            packed.WriteUInt32(tag);
-                        }
-                    }));
-                }));
+                writer.WriteBytes(EncodeFeature(tags));
             }
 
             foreach (var key in keys)
@@ -77,6 +67,18 @@ public sealed class PMTilesExportTextIdentityTests
             writer.WriteBytes(layer);
         }).ToByteArray();
     }
+
+    private static ByteString EncodeFeature(uint[] tags) => Message(feature =>
+    {
+        feature.WriteTag(2, WireFormat.WireType.LengthDelimited);
+        feature.WriteBytes(Message(packed =>
+        {
+            foreach (var tag in tags)
+            {
+                packed.WriteUInt32(tag);
+            }
+        }));
+    });
 
     private static ByteString IntValue(long value) => Message(writer =>
     {
@@ -110,34 +112,13 @@ public sealed class PMTilesExportTextIdentityTests
                     decoded.Name = reader.ReadString();
                     break;
                 case 2:
-                    using (var feature = new CodedInputStream(reader.ReadBytes().ToByteArray()))
-                    {
-                        feature.ReadTag();
-                        using var packed = new CodedInputStream(feature.ReadBytes().ToByteArray());
-                        var tags = new List<uint>();
-                        while (!packed.IsAtEnd)
-                        {
-                            tags.Add(packed.ReadUInt32());
-                        }
-
-                        decoded.Features.Add(tags);
-                    }
-
+                    decoded.Features.Add(DecodeFeatureTags(reader.ReadBytes().ToByteArray()));
                     break;
                 case 3:
                     decoded.Keys.Add(reader.ReadString());
                     break;
                 case 4:
-                    using (var value = new CodedInputStream(reader.ReadBytes().ToByteArray()))
-                    {
-                        decoded.Values.Add(WireFormat.GetTagFieldNumber(value.ReadTag()) switch
-                        {
-                            1 => "text:" + value.ReadString(),
-                            4 => "int:" + value.ReadInt64().ToString(System.Globalization.CultureInfo.InvariantCulture),
-                            _ => "other"
-                        });
-                    }
-
+                    decoded.Values.Add(DecodeValue(reader.ReadBytes().ToByteArray()));
                     break;
                 default:
                     reader.SkipLastField();
@@ -146,6 +127,31 @@ public sealed class PMTilesExportTextIdentityTests
         }
 
         return decoded;
+    }
+
+    private static List<uint> DecodeFeatureTags(byte[] featureBytes)
+    {
+        using var feature = new CodedInputStream(featureBytes);
+        feature.ReadTag();
+        using var packed = new CodedInputStream(feature.ReadBytes().ToByteArray());
+        var tags = new List<uint>();
+        while (!packed.IsAtEnd)
+        {
+            tags.Add(packed.ReadUInt32());
+        }
+
+        return tags;
+    }
+
+    private static string DecodeValue(byte[] valueBytes)
+    {
+        using var value = new CodedInputStream(valueBytes);
+        return WireFormat.GetTagFieldNumber(value.ReadTag()) switch
+        {
+            1 => "text:" + value.ReadString(),
+            4 => "int:" + value.ReadInt64().ToString(System.Globalization.CultureInfo.InvariantCulture),
+            _ => "other"
+        };
     }
 
     private sealed class DecodedLayer

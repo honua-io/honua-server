@@ -72,26 +72,11 @@ internal sealed class ExportFeatureCapture : IAsyncDisposable
             throw new ExportException($"Export supports at most {MaxFeatures} features per layer; this layer has {count}.");
         }
 
-        var fields = source.Fields;
-        var identityIsObjectId = fields.IdentityIsObjectId;
-        var parquetLimits = GeoParquetLimits.ForArtifact(source.Limits.GeoParquet);
-        var tally = new ExportCaptureTally(fields, count);
+        var tally = new ExportCaptureTally(source.Fields, count);
         var (geoParquet, _) = await GeoParquetFeatureWriter.FormatAsGeoParquetStreamAsync(
             tally.ObserveAsync(ReadFeaturesAsync(source, cancellationToken), cancellationToken),
             source.Resource,
-            new GeoParquetStreamEncodingOptions
-            {
-                ObjectIdFieldName = fields.ObjectIdField,
-                ReturnGeometry = true,
-                OutputSrid = SpatialReference.WGS84.Wkid,
-                ReturnZ = true,
-                ReturnM = false,
-                GeometryLimits = source.Limits.Geometry,
-                OutFields = [.. fields.ParquetFields],
-                EncodingLimits = parquetLimits,
-                FileMetadata = source.FileMetadata,
-                ObjectIdAsText = identityIsObjectId
-            },
+            BuildEncodingOptions(source),
             cancellationToken).ConfigureAwait(false);
         try
         {
@@ -106,6 +91,20 @@ internal sealed class ExportFeatureCapture : IAsyncDisposable
             throw;
         }
     }
+
+    private static GeoParquetStreamEncodingOptions BuildEncodingOptions(ExportCaptureSource source) => new()
+    {
+        ObjectIdFieldName = source.Fields.ObjectIdField,
+        ReturnGeometry = true,
+        OutputSrid = SpatialReference.WGS84.Wkid,
+        ReturnZ = true,
+        ReturnM = false,
+        GeometryLimits = source.Limits.Geometry,
+        OutFields = [.. source.Fields.ParquetFields],
+        EncodingLimits = GeoParquetLimits.ForArtifact(source.Limits.GeoParquet),
+        FileMetadata = source.FileMetadata,
+        ObjectIdAsText = source.Fields.IdentityIsObjectId
+    };
 
     public ValueTask DisposeAsync() => GeoParquet.DisposeAsync();
 
