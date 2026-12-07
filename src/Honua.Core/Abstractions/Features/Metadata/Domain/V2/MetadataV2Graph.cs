@@ -481,6 +481,11 @@ public sealed record MetadataV2Service : ExtensibleJsonRecord, IJsonOnDeserializ
     [JsonPropertyName("publicName")]
     public string? PublicName { get; init; }
 
+    // Saved clients and offline replicas address layers by index, so an index the service once handed
+    // out is never allocated to another layer, even after that layer is removed.
+    [JsonPropertyName("layerIndexHighWater")]
+    public int? LayerIndexHighWater { get; init; }
+
     [JsonIgnore]
     public string EffectivePublicName => PublicName ?? Metadata.Name;
 

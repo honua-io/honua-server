@@ -197,23 +197,18 @@ internal sealed partial class ODataStreamingQueryHandler(
                 }
             }
 
-            var pagingError = ODataRequestValidation.TryGetPagingValues(
-                context,
-                _validationService,
-                top,
-                skip,
-                skiptoken,
-                count,
-                filter,
-                orderby,
-                out var pagination,
-                out var topValue,
-                out var skipValue,
-                out var countValue,
-                out var useSkipToken);
-            if (pagingError != null)
+            if (!ODataRequestValidation.TryParsePaging(
+                    context, _validationService, top, skip, skiptoken, count, filter, orderby,
+                    out var paging, out var pagingError))
             {
-                return pagingError;
+                return pagingError!;
+            }
+
+            var (topValue, skipValue, countValue, pagination, useSkipToken) = paging!;
+            var pageCursor = new ODataPageCursor { UseSkipToken = useSkipToken, AfterObjectId = paging!.AfterObjectId };
+            if (pageCursor.AfterObjectId.HasValue && (!string.IsNullOrWhiteSpace(apply) || !string.IsNullOrWhiteSpace(search)))
+            {
+                return ODataUtilityService.CreateODataError(context, "InvalidQueryOption", "$skiptoken is not valid for this request.");
             }
 
             if (!ODataComputeService.TryParse(compute, out var computeExpressions, out var computeError))
@@ -408,9 +403,11 @@ internal sealed partial class ODataStreamingQueryHandler(
                 Format = format,
                 Count = countValue
             };
-            var effectiveFilter = deltaSince.HasValue
-                ? ODataDeltaService.BuildDeltaFilter(filter, deltaSince.Value, deltaDefinition.UpperBoundTimestamp)
-                : filter;
+            var effectiveFilter = ODataKeysetPaging.ApplyCursor(
+                deltaSince.HasValue
+                    ? ODataDeltaService.BuildDeltaFilter(filter, deltaSince.Value, deltaDefinition.UpperBoundTimestamp)
+                    : filter,
+                pageCursor.AfterObjectId);
 
             var requestActivity = Activity.Current;
             requestActivity?.SetTag(HonuaTelemetry.Tags.Protocol, HonuaTelemetry.Protocols.OData);
@@ -447,7 +444,7 @@ internal sealed partial class ODataStreamingQueryHandler(
                     skipValue,
                     countValue,
                     expand,
-                    useSkipToken,
+                    pageCursor,
                     compute,
                     format,
                     deltaSince,
@@ -510,7 +507,7 @@ internal sealed partial class ODataStreamingQueryHandler(
                     skipValue,
                     countValue,
                     expand,
-                    useSkipToken,
+                    pageCursor,
                     compute,
                     format,
                     deltaSince,
@@ -556,6 +553,7 @@ internal sealed partial class ODataStreamingQueryHandler(
             }
 
             var selectedFields = ODataUtilityService.ParseSelect(select);
+            var includeContext = ODataUtilityService.ShouldIncludeContext(context.Request, format);
             var hiddenFields = resource.HiddenSchemaFieldNames();
 
             // Stream the OData response
@@ -588,9 +586,10 @@ internal sealed partial class ODataStreamingQueryHandler(
                     DeltaToken = deltatoken,
                     DeltaState = deltaDefinition,
                     TotalCount = totalCount,
-                    IncludeContext = ODataUtilityService.ShouldIncludeContext(context.Request, format),
+                    IncludeContext = includeContext,
                     ComputeExpressions = computeExpressions,
-                    GeometryService = _geometryService
+                    GeometryService = _geometryService,
+                    PropertyTypes = includeContext ? ODataDynamicPropertyTypes.From(resource) : ODataDynamicPropertyTypes.None
                 },
                 effectiveToken);
 
@@ -602,7 +601,7 @@ internal sealed partial class ODataStreamingQueryHandler(
         {
             throw;
         }
-        catch (Exception ex) when (ex is ArgumentException or Honua.Core.Exceptions.ValidationException)
+        catch (Exception ex) when (ODataUtilityService.IsInvalidQueryException(ex))
         {
             Log.InvalidFeaturesQuery(_logger, layerId ?? 0, ex);
             var safeDetail = ExceptionMapper.Map(ex).Detail;
@@ -756,7 +755,7 @@ internal sealed partial class ODataStreamingQueryHandler(
         {
             throw;
         }
-        catch (Exception ex) when (ex is ArgumentException or Honua.Core.Exceptions.ValidationException)
+        catch (Exception ex) when (ODataUtilityService.IsInvalidQueryException(ex))
         {
             Log.InvalidFeaturesQuery(_logger, layerId ?? 0, ex);
             var safeDetail = ExceptionMapper.Map(ex).Detail;

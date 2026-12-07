@@ -76,19 +76,11 @@ internal sealed class ExportFeatureCapture : IAsyncDisposable
         var (geoParquet, _) = await GeoParquetFeatureWriter.FormatAsGeoParquetStreamAsync(
             tally.ObserveAsync(ReadFeaturesAsync(source, cancellationToken), cancellationToken),
             source.Resource,
-            new GeoParquetStreamEncodingOptions
-            {
-                ObjectIdFieldName = source.Fields.ObjectIdField,
-                ReturnGeometry = true,
-                OutputSrid = SpatialReference.WGS84.Wkid,
-                GeometryLimits = source.Limits.Geometry,
-                OutFields = [.. source.Fields.ParquetFields],
-                EncodingLimits = GeoParquetLimits.ForArtifact(source.Limits.GeoParquet),
-                FileMetadata = source.FileMetadata
-            },
+            BuildEncodingOptions(source),
             cancellationToken).ConfigureAwait(false);
         try
         {
+            await AppendIdentityBloomFiltersAsync(geoParquet, source, cancellationToken).ConfigureAwait(false);
             var sha256 = Convert.ToHexStringLower(await SHA256.HashDataAsync(geoParquet, cancellationToken).ConfigureAwait(false));
             geoParquet.Position = 0;
             return new ExportFeatureCapture(geoParquet, sha256, tally);
@@ -100,7 +92,46 @@ internal sealed class ExportFeatureCapture : IAsyncDisposable
         }
     }
 
+    private static GeoParquetStreamEncodingOptions BuildEncodingOptions(ExportCaptureSource source) => new()
+    {
+        ObjectIdFieldName = source.Fields.ObjectIdField,
+        ReturnGeometry = true,
+        OutputSrid = SpatialReference.WGS84.Wkid,
+        ReturnZ = true,
+        ReturnM = false,
+        GeometryLimits = source.Limits.Geometry,
+        OutFields = [.. source.Fields.ParquetFields],
+        EncodingLimits = GeoParquetLimits.ForArtifact(source.Limits.GeoParquet),
+        FileMetadata = source.FileMetadata,
+        ObjectIdAsText = source.Fields.IdentityIsObjectId
+    };
+
     public ValueTask DisposeAsync() => GeoParquet.DisposeAsync();
+
+    private static async Task AppendIdentityBloomFiltersAsync(
+        Stream geoParquet,
+        ExportCaptureSource source,
+        CancellationToken cancellationToken)
+    {
+        var fields = source.Fields;
+        var identityColumn = fields.IdentityIsObjectId ? fields.ObjectIdField : fields.IdentityField;
+        var maxBytes = GeoParquetLimits.ForArtifact(source.Limits.GeoParquet).MaxArtifactBytes;
+        try
+        {
+            await ParquetBloomFilter.AddToTextColumnAsync(geoParquet, identityColumn, cancellationToken).ConfigureAwait(false);
+        }
+        catch (GeoParquetLimitExceededException) when (maxBytes is { } cap)
+        {
+            throw new ExportException(
+                $"The GeoParquet file with its identity Bloom filters exceeded the {cap}-byte artifact limit (Limits:GeoParquet:MaxArtifactBytes).");
+        }
+
+        if (maxBytes is { } artifactCap && geoParquet.Length > artifactCap)
+        {
+            throw new ExportException(
+                $"The GeoParquet file with its identity Bloom filters is {geoParquet.Length} bytes, over the {artifactCap}-byte artifact limit (Limits:GeoParquet:MaxArtifactBytes).");
+        }
+    }
 
     private static async IAsyncEnumerable<Feature> ReadFeaturesAsync(
         ExportCaptureSource source, [EnumeratorCancellation] CancellationToken cancellationToken)

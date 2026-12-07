@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
@@ -11,36 +12,43 @@ namespace Honua.Core.Features.Edit;
 
 public static partial class FeatureAttributeValidator
 {
-    // A JSON field keeps its element for storage; its domain is checked against the JSON scalar.
+    private static readonly ConditionalWeakTable<MetadataV2FieldDomain, CompiledCodedValueDomain> OverrideCodedDomains = new();
+
+    // Checks a value against a domain that replaces the field's own, such as a subtype's field override.
+    public static string? ValidateAgainstOverrideDomain(MetadataV2Field field, MetadataV2FieldDomain domain, object? value)
+    {
+        ArgumentNullException.ThrowIfNull(field);
+        ArgumentNullException.ThrowIfNull(domain);
+        return value is null
+            ? null
+            : ValidateDomainValue(
+                new DomainCheck(field, domain, OverrideCodedDomains.GetValue(domain, CompileCodedValues)),
+                value);
+    }
+
     private static string? ValidateDomainValue(MetadataV2Field field, object value, CompiledResourceFieldIndex index)
+        => field.Domain is { } domain
+            ? ValidateDomainValue(
+                new DomainCheck(field, domain, index.CodedValueDomainsByFieldName?.GetValueOrDefault(field.Name)),
+                value)
+            : null;
+
+    // A JSON field keeps its element for storage; its domain is checked against the JSON scalar.
+    private static string? ValidateDomainValue(DomainCheck check, object value)
         => value switch
         {
             JsonElement { ValueKind: JsonValueKind.Object or JsonValueKind.Array }
-                => $"Field '{field.Name}' must be a JSON string, number or boolean to meet its domain.",
-            JsonElement element => ValidateAgainstDomain(field, JsonElementConverter.ConvertToScalar(element)!, index),
-            _ => ValidateAgainstDomain(field, value, index),
+                => $"Field '{check.Field.Name}' must be a JSON string, number or boolean to meet its domain.",
+            JsonElement element => ValidateAgainstDomain(check, JsonElementConverter.ConvertToScalar(element)!),
+            _ => ValidateAgainstDomain(check, value),
         };
 
-    private static string? ValidateAgainstDomain(
-        MetadataV2Field field,
-        object value,
-        CompiledResourceFieldIndex index)
+    private static string? ValidateAgainstDomain(DomainCheck check, object value)
     {
-        if (field.Domain is not { } domain)
-        {
-            return null;
-        }
-
+        var (field, domain, codedValues) = check;
         if (string.Equals(domain.Type, "codedValue", StringComparison.OrdinalIgnoreCase))
         {
-            if (domain.CodedValues.Count == 0)
-            {
-                return null;
-            }
-
-            if (index.CodedValueDomainsByFieldName is not null &&
-                index.CodedValueDomainsByFieldName.TryGetValue(field.Name, out var compiled) &&
-                compiled.Matches(value))
+            if (domain.CodedValues.Count == 0 || codedValues?.Matches(value) == true)
             {
                 return null;
             }
@@ -50,6 +58,14 @@ public static partial class FeatureAttributeValidator
         return string.Equals(domain.Type, "range", StringComparison.OrdinalIgnoreCase)
             ? ValidateRange(field, value, domain) : null;
     }
+
+    private static CompiledCodedValueDomain CompileCodedValues(MetadataV2FieldDomain domain)
+        => CompiledCodedValueDomain.Build(domain.CodedValues);
+
+    private readonly record struct DomainCheck(
+        MetadataV2Field Field,
+        MetadataV2FieldDomain Domain,
+        CompiledCodedValueDomain? CodedValues);
 
     private static string? ValidateRange(MetadataV2Field field, object value, MetadataV2FieldDomain domain)
     {

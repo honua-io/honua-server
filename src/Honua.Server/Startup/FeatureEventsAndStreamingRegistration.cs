@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.ControlPlane;
+using Honua.Core.Features.Alerts.Abstractions;
 using Honua.Core.Features.Infrastructure.Coordination;
 using Honua.Core.Features.Infrastructure.Events.Outbox;
 using Honua.Core.Features.Infrastructure.Resilience;
@@ -190,7 +191,10 @@ internal static class FeatureEventsAndStreamingRegistration
                     sp.SharedLeaseStore(),
                     sp.GetRequiredService<IHttpClientFactory>(),
                     sp.GetRequiredService<IOptions<FeatureChangeWebhookOptions>>(),
-                    sp.GetRequiredService<ILogger<FeatureChangeWebhookDispatcher>>()));
+                    sp.GetRequiredService<ILogger<FeatureChangeWebhookDispatcher>>())
+                {
+                    Notices = sp.GetService<IOpsNoticeSink>()
+                });
         }
 
         return services;
