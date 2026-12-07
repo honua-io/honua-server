@@ -30,13 +30,31 @@ public sealed class PostgresRasterNativeBlockWindowTests(PostgresFixture fixture
     [InlineData(510, 290, 20, 20)] // Extends past the south-east corner.
     [InlineData(-5, -5, 10, 10)] // Extends past the north-west corner.
     [InlineData(0, 0, 520, 300)] // The whole coverage.
-    public async Task TryExportAsync_NativeAlignedWindow_MatchesGeneralExport(int column, int row, int columns, int rows)
+    public Task TryExportAsync_NativeAlignedWindow_MatchesGeneralExport(int column, int row, int columns, int rows)
+        => AssertMatchesGeneralExportAsync(CreateQuery(column, row, (columns, rows), 4326));
+
+    [IntegrationTheory]
+    [InlineData(250.25, 250.25, 12, 10, 12, 10)] // Native cell size, a quarter cell off the stored grid.
+    [InlineData(200, 200, 100, 100, 256, 256)] // Enlarges 2.56 times across both block seams.
+    [InlineData(230, 230, 50, 40, 256, 256)] // Enlarges by different factors on each axis.
+    [InlineData(100, 50, 330, 231, 100, 70)] // Reduces 3.3 times.
+    [InlineData(480, 280, 100, 50, 256, 128)] // Enlarges past the south-east corner.
+    [InlineData(-10.5, -10.5, 50, 50, 128, 128)] // Enlarges past the north-west corner.
+    public Task TryExportAsync_ResampledWindow_MatchesGeneralExport(
+        double column, double row, double sourceColumns, double sourceRows, int columns, int rows)
+    {
+        var west = West + column * Cell;
+        var north = North - row * Cell;
+        var box = new Envelope(west, west + sourceColumns * Cell, north - sourceRows * Cell, north);
+        return AssertMatchesGeneralExportAsync(CreateQuery(box, (columns, rows), 4326));
+    }
+
+    private async Task AssertMatchesGeneralExportAsync(RasterQuery query)
     {
         var schemaName = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresRasterNativeBlockWindowTests));
         try
         {
             var rasterId = await InsertPatternRasterAsync(schemaName, 4326);
-            var query = CreateQuery(column, row, (columns, rows), 4326);
 
             var copied = await TryCopyAsync(schemaName, rasterId, query);
             var general = await CreateStore(schemaName).ExportImageAsync(
@@ -81,9 +99,10 @@ public sealed class PostgresRasterNativeBlockWindowTests(PostgresFixture fixture
     }
 
     [IntegrationTheory]
-    [InlineData(0.25, 1.0)] // A quarter cell off the stored grid.
-    [InlineData(0.0, 2.0)] // Twice the stored cell size.
-    public async Task TryExportAsync_WindowOffTheNativeGrid_Declines(double shift, double scale)
+    [InlineData(0.5, 1.0)] // Output centres on source cell edges at the native size.
+    [InlineData(0.0, 2.0)] // Output centres on source cell edges at twice the cell size.
+    [InlineData(0.0, 400.0)] // More source cells than one request may read.
+    public async Task TryExportAsync_WindowTheSamplerCannotServe_Declines(double shift, double scale)
     {
         var schemaName = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresRasterNativeBlockWindowTests));
         try
