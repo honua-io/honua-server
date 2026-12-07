@@ -169,6 +169,11 @@ public static partial class GeoParquetFeatureWriter
         var (schema, fieldsToInclude, resolvedObjectIdFieldName, geometryColumnName, bboxColumnName) = BuildSchema(
             resource, objectIdFieldName, returnGeometry, outFields, outputSrid,
             runtimeFields, geometryTypes, includeCovering: includeCovering);
+        if (options.ObjectIdAsText)
+        {
+            schema = WithTextObjectId(schema, resolvedObjectIdFieldName);
+        }
+
         schema = DocumentedSchema(schema, new ArtifactNotes
         {
             FileMetadata = fileMetadata,
@@ -302,6 +307,14 @@ public static partial class GeoParquetFeatureWriter
                 RowOrder = encodingLimits.OrderByBboxHilbert && includeGeometry ? HilbertBboxCenterOrder : SourceOrder,
             }),
             writeBatches: null, encodingLimits), ContentType);
+    }
+
+    private static Schema WithTextObjectId(Schema schema, string objectIdFieldName)
+    {
+        var fields = schema.FieldsList
+            .Select(field => field.Name == objectIdFieldName ? new Field(field.Name, StringType.Default, nullable: false) : field)
+            .ToList();
+        return new Schema(fields, schema.Metadata);
     }
 
     private static Schema WithFileMetadata(Schema schema, IReadOnlyDictionary<string, string>? fileMetadata)
@@ -678,7 +691,9 @@ public static partial class GeoParquetFeatureWriter
         {
             if (field.Name == objectIdFieldName)
             {
-                arrays.Add(BuildObjectIdArray(features, objectIdFieldName));
+                arrays.Add(field.DataType is StringType
+                    ? BuildObjectIdTextArray(features, objectIdFieldName)
+                    : BuildObjectIdArray(features, objectIdFieldName));
             }
             else if (field.Name == geometryColumnName && returnGeometry && geometryArray != null)
             {
@@ -711,6 +726,18 @@ public static partial class GeoParquetFeatureWriter
         foreach (var feature in features)
         {
             builder.Append(ResolveObjectIdValue(feature, objectIdFieldName));
+        }
+        return builder.Build();
+    }
+
+    private static StringArray BuildObjectIdTextArray(ImmutableArray<Feature> features, string objectIdFieldName)
+    {
+        var builder = new StringArray.Builder();
+        foreach (var feature in features)
+        {
+            builder.Append(feature.Attributes.TryGetValue(objectIdFieldName, out var value) && value is not null
+                ? Convert.ToString(value, CultureInfo.InvariantCulture)
+                : feature.Id.ToString(CultureInfo.InvariantCulture));
         }
         return builder.Build();
     }
