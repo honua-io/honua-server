@@ -27,6 +27,13 @@ internal sealed class IsoXml
 
     public XElement Text(string value) => new(Gco + "CharacterString", value);
 
+    // ISO requires every responsible party to carry a name, so an unnamed party is named by its email or web
+    // address, else by the record's title.
+    public static MetadataV2ResponsibleParty Named(MetadataV2ResponsibleParty party, string recordTitle)
+        => party.Name is not null || party.Organization is not null
+            ? party
+            : party with { Organization = party.Email ?? party.Url ?? recordTitle };
+
     public XElement DateTime(DateTimeOffset value)
         => new(Gco + "DateTime", XmlConvert.ToString(value.UtcDateTime, XmlDateTimeSerializationMode.Utc));
 

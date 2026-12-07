@@ -28,6 +28,7 @@ internal sealed partial class StreamingFileImportService
         public required int StorageSrid { get; init; }
         public DatumTransformationSelection? RequestedDatumSelection { get; init; }
         public required ImportTargetChange Change { get; init; }
+        public ImportKeyField? KeyField { get; init; }
     }
 
     private sealed record ImportTargetOptions
@@ -77,6 +78,8 @@ internal sealed partial class StreamingFileImportService
             identity = await ImportedDatasetSpatialMetadata.LockAndResolveAsync(
                 connection, transaction, options.Schema, options.Table, "geometry", cancellationToken);
         }
+        var keyField = await ImportKeyFields.ResolveAsync(
+            new(transaction, new(_schemaConfiguration.MetadataSchema, options.Schema, options.Table)), (options.Request, existed), cancellationToken);
         if (!mode.SwapsInWholeTable())
         {
             if (!existed)
@@ -98,7 +101,11 @@ internal sealed partial class StreamingFileImportService
             }
             if (mode == ImportLoadMode.Upsert)
             {
-                await EnsureUpsertKeyAsync(connection, options.Schema, options.Table, options.Request.KeyColumns, cancellationToken, transaction);
+                if (!keyField!.IsStored)
+                {
+                    await ImportKeyFields.DropKeyIndexAsync(transaction, (options.Schema, options.Table), cancellationToken);
+                }
+                await EnsureUpsertKeyAsync(connection, options.Schema, options.Table, [keyField.Name], cancellationToken, transaction);
             }
         }
 
@@ -130,7 +137,8 @@ internal sealed partial class StreamingFileImportService
             LiveIdentity = identity,
             StorageSrid = storageSrid,
             RequestedDatumSelection = requestedDatumSelection,
-            Change = TargetBeforeLoad(mode, existingRows)
+            Change = TargetBeforeLoad(mode, existingRows),
+            KeyField = keyField
         };
     }
 

@@ -56,4 +56,37 @@ public sealed partial class StreamingFileImportStagingTableTests
             await EnsureImportFunctionsAsync();
         }
     }
+
+    [IntegrationTest]
+    public async Task PerTypeView_OverGenericColumn_KeepsRowsWithoutGeometry()
+    {
+        var schema = await fixture.CreateIsolatedSchemaAsync("family_view_nulls");
+        try
+        {
+            await using var connection = await fixture.DataSource.OpenConnectionAsync();
+            await using (var create = new NpgsqlCommand($"""
+                CREATE TABLE "{schema}".shapes (id integer PRIMARY KEY, geom geometry(Geometry, 4326));
+                INSERT INTO "{schema}".shapes VALUES
+                    (1, ST_SetSRID(ST_Point(1, 1), 4326)),
+                    (2, ST_SetSRID(ST_Point(2, 2), 4326)),
+                    (3, ST_SetSRID(ST_Point(3, 3), 4326)),
+                    (4, NULL),
+                    (5, ST_GeomFromText('LINESTRING(0 0, 1 1)', 4326));
+                {GeometryFamilyViews.CreateSql(schema, "shapes", new GeometryFamilyViews.FamilyFilter("Point", "geom"))}
+                INSERT INTO "{schema}"."{GeometryFamilyViews.ViewName("shapes", "Point")}" VALUES (6, NULL);
+                """, connection))
+            {
+                await create.ExecuteNonQueryAsync();
+            }
+
+            await using var count = new NpgsqlCommand(
+                $"""SELECT array_agg(id ORDER BY id) FROM "{schema}"."{GeometryFamilyViews.ViewName("shapes", "Point")}" """,
+                connection);
+            ((int[])(await count.ExecuteScalarAsync())!).Should().Equal(1, 2, 3, 4, 6);
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schema);
+        }
+    }
 }

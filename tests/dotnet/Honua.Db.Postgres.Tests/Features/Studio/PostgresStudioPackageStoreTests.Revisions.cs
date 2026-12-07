@@ -14,6 +14,42 @@ namespace Honua.Db.Postgres.Tests.Features.Studio;
 public sealed partial class PostgresStudioPackageStoreTests
 {
     [IntegrationTest]
+    public async Task CreateVersionAsync_FromDraftOpenedOnOlderVersion_IsRefusedAndKeepsNewerWork()
+    {
+        var schema = await fixture.CreateIsolatedSchemaAsync("StudioStaleVersionSave");
+        try
+        {
+            await EnsureStudioTablesAsync(schema);
+            var store = new PostgresStudioPackageStore(new TestConnectionProvider(fixture.DataSource, schema), schema);
+            var first = await store.CreateDraftAsync(BuildDraft("first", "stale-save-map"));
+            var v1 = await store.CreateVersionAsync(first, "v1", "author-a");
+            var reopened = await store.CreateDraftAsync(BuildDraft("reopened", "stale-save-map", v1.ItemId) with
+            {
+                BaseVersionId = v1.VersionId,
+            });
+            var edited = (await store.UpdateDraftAsync((await store.GetDraftAsync(first.DraftId))! with
+            {
+                Envelope = BuildEnvelope("second"),
+            }))!;
+            var v2 = await store.CreateVersionAsync(edited, "v2", "author-a");
+
+            var staleSave = () => store.CreateVersionAsync(reopened, "v3", "author-b");
+
+            (await staleSave.Should().ThrowAsync<StudioVersionBaseConflictException>())
+                .Which.CurrentVersionId.Should().Be(v2.VersionId);
+            (await store.GetPointersAsync(v1.ItemId))!.CurrentVersionId.Should().Be(v2.VersionId);
+            (await store.ListVersionsAsync(v1.ItemId)).Should().HaveCount(2);
+            (await store.GetDraftAsync(first.DraftId))!.BaseVersionId.Should().Be(v2.VersionId);
+            var v3 = await store.CreateVersionAsync((await store.GetDraftAsync(first.DraftId))!, "v3", "author-a");
+            v3.VersionNumber.Should().Be(3);
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schema);
+        }
+    }
+
+    [IntegrationTest]
     public async Task UpdateDraftAsync_ArchivesPriorEnvelopeInTheSameTransaction()
     {
         var schema = await fixture.CreateIsolatedSchemaAsync("StudioDraftRevisions");

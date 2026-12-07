@@ -14,6 +14,8 @@ namespace Honua.Protocols.GeoServices.FeatureServer;
 
 internal static partial class AttachmentHandler
 {
+    internal const int MaxKeywordsLength = 1024;
+
     public static async Task<IResult> QueryAttachmentsAsync(
         int layerId,
         long featureId,
@@ -175,6 +177,11 @@ internal static partial class AttachmentHandler
                     [fileNameValidation.ErrorMessage ?? "File name validation failed"]);
             }
 
+            if (IsKeywordsTooLong(keywords))
+            {
+                return KeywordsTooLong(context);
+            }
+
             // Security Layer 2: Validate file size against configured limits
             if (file.Length > limits.MaxAttachmentSize)
             {
@@ -279,6 +286,10 @@ internal static partial class AttachmentHandler
         try
         {
             LogUpdateAttachment(logger, layerId, featureId, attachmentId);
+            if (IsKeywordsTooLong(keywords))
+            {
+                return KeywordsTooLong(context);
+            }
 
             var existingAttachment = await attachmentStore.GetAsync(layerId, storageId, attachmentId, cancellationToken);
             if (!existingAttachment.HasValue)
@@ -514,6 +525,12 @@ internal static partial class AttachmentHandler
         }
     }
 
+    private static bool IsKeywordsTooLong(string? keywords) => keywords?.Length > MaxKeywordsLength;
+
+    private static IResult KeywordsTooLong(HttpContext context)
+        => StandardErrorHelpers.CreateBadRequest(context,
+            $"Attachment keywords exceed the maximum length of {MaxKeywordsLength:N0} characters");
+
     private static bool IsAllowedMimeType(string? contentType, string allowedMimeTypes)
     {
         if (string.IsNullOrEmpty(contentType) || string.IsNullOrEmpty(allowedMimeTypes))
@@ -534,7 +551,8 @@ internal static partial class AttachmentHandler
         }
 
         normalizedContentType = normalizedContentType.Trim().ToLowerInvariant();
-        if (normalizedContentType.Length == 0)
+        // A wildcard names a range of types, not the type of an uploaded part.
+        if (normalizedContentType.Length == 0 || normalizedContentType.Contains('*'))
         {
             return false;
         }

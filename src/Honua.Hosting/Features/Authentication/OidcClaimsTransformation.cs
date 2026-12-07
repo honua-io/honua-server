@@ -114,6 +114,9 @@ internal sealed class OidcClaimsTransformation(
             ClaimTypes.Name,
             "name",
             "preferred_username",
+            "email",
+            ClaimTypes.Email,
+            "cognito:username",
             "given_name");
 
         if (!string.IsNullOrEmpty(name) && !identity.HasClaim(c => c.Type == ClaimTypes.Name))

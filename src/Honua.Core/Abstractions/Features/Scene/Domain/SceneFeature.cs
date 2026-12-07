@@ -21,6 +21,8 @@ public sealed record SceneFeatureGeometry
     public required IReadOnlyList<SceneVertex> Vertices { get; init; }
 
     public IReadOnlyList<IReadOnlyList<SceneVertex>>? Parts { get; init; }
+
+    public int InteriorRingCount { get; init; }
 }
 
 public sealed record SceneFeature

@@ -403,16 +403,14 @@ internal sealed partial class GeoServerImportService
         }
         catch (LayerPublishingException ex) when (ex.ErrorKind == LayerPublishingErrorKind.NotFound)
         {
-            return CreateExecutionStepResult(
+            return CreateUnpublishedLayerResult(
                 step,
-                "manual-review",
                 "The source table was not found in the target Honua database; data-copy apply is not implemented by this slice.");
         }
         catch (LayerPublishingException ex) when (ex.ErrorKind == LayerPublishingErrorKind.Validation)
         {
-            return CreateExecutionStepResult(
+            return CreateUnpublishedLayerResult(
                 step,
-                "manual-review",
                 "The target table failed catalog publication validation and requires operator review.");
         }
         catch (LayerPublishingException)
@@ -1267,6 +1265,13 @@ internal sealed partial class GeoServerImportService
             ReviewCodes = step.ReviewCodes
         };
 
+    // A ready layer the publisher was asked to publish and refused: the run cannot report success.
+    private static MigrationApplyExecutionStepResult CreateUnpublishedLayerResult(MigrationApplyPlanStep step, string message)
+        => CreateExecutionStepResult(step, "manual-review", message) with
+        {
+            ReviewCodes = [.. step.ReviewCodes, LayerNotPublishedReviewCode]
+        };
+
     private static bool IsPostGisDataStore(GeoServerDataStoreInfo dataStore)
         => string.Equals(dataStore.Type, "PostGIS", StringComparison.OrdinalIgnoreCase) ||
            string.Equals(dataStore.Type, "PostgreSQL", StringComparison.OrdinalIgnoreCase) ||
@@ -1377,8 +1382,21 @@ internal sealed partial class GeoServerImportService
         return warnings;
     }
 
-    private static string BuildApplyFailureMessage(MigrationApplyExecutionArtifact applyExecution)
-        => $"{applyExecution.Summary.FailedStepCount} GeoServer apply execution step(s) failed unexpectedly; inspect apply execution evidence before retrying.";
+    private static string BuildApplyFailureMessage(ApplyFlowOutcome outcome)
+    {
+        var problems = new List<string>(2);
+        if (outcome.ApplyExecution.Summary.FailedStepCount > 0)
+        {
+            problems.Add($"{outcome.ApplyExecution.Summary.FailedStepCount} GeoServer apply execution step(s) failed unexpectedly");
+        }
+
+        if (outcome.UnpublishedLayerCount > 0)
+        {
+            problems.Add($"{outcome.UnpublishedLayerCount} ready GeoServer layer(s) were not published");
+        }
+
+        return $"{string.Join("; ", problems)}; inspect apply execution evidence before retrying.";
+    }
 
     private static MigrationRunMetricsArtifact BuildRunMetricsArtifact(
         MigrationRunMetricsRecorder recorder,

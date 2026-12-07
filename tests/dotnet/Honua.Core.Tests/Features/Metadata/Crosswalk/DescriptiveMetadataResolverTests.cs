@@ -221,6 +221,27 @@ public sealed class DescriptiveMetadataResolverTests
 
     [UnitTest]
     [Operation(Operations.Metadata)]
+    public void ForDataset_GovernanceParentEditedLater_MetadataDateIsTheParentEdit()
+    {
+        var published = new DateTimeOffset(2024, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        var folderEdited = published.AddDays(10);
+        var environmentEdited = published.AddDays(20);
+        var graph = CrosswalkFixtures.Graph(
+            resource: CrosswalkFixtures.FullDataset with { UpdatedAt = published },
+            service: new MetadataV2ObjectMetadata { Id = "service.parks", Name = "parks", CreatedAt = published },
+            folder: Folder with { UpdatedAt = folderEdited });
+
+        DescriptiveMetadataResolver.ForDataset(graph, new(graph.Resources[0], graph.Services[0])).MetadataDate
+            .Should().Be(folderEdited);
+        DescriptiveMetadataResolver.ForService(graph, graph.Services[0]).MetadataDate.Should().Be(folderEdited);
+
+        var environmentEdit = graph with { Metadata = graph.Metadata with { UpdatedAt = environmentEdited } };
+        DescriptiveMetadataResolver.ForDataset(environmentEdit, new(environmentEdit.Resources[0], environmentEdit.Services[0])).MetadataDate
+            .Should().Be(environmentEdited);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Metadata)]
     public void ForDataset_TimeFieldHidden_DoesNotDescribeItsSpan()
     {
         var graph = CrosswalkFixtures.Graph();

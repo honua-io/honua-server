@@ -32,7 +32,11 @@ internal static partial class ImportObjectStoreCoordinator
 
         public int? TargetSrid { get; init; }
 
+        public string? SourceLayer { get; init; }
+
         public ImportLoadMode LoadMode { get; init; } = ImportLoadMode.CreateOnly;
+
+        public string? KeyField { get; init; }
 
         public string? OperationInstanceId { get; init; }
 
@@ -258,7 +262,9 @@ internal static partial class ImportObjectStoreCoordinator
             DatumTransformationName = command.DatumTransformationName,
             CoordinateEpoch = command.CoordinateEpoch,
             TargetSrid = command.TargetSrid,
+            SourceLayer = command.SourceLayer,
             LoadMode = command.LoadMode,
+            KeyColumns = command.KeyField is { } keyField ? [keyField] : [],
             ObjectStoreUri = location.SourceUri,
             ObjectStoreETag = head.ETag,
             ObjectStoreConnectionId = location.Connection.Id.ToString(),

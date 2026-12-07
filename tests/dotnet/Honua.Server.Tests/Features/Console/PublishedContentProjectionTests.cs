@@ -4,10 +4,12 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Console.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Security.Domain;
+using Honua.Infrastructure.Authentication;
 using Honua.Server.Features.Console.Models;
 using Honua.Server.Features.Console.Services;
 using Honua.TestKit;
@@ -28,6 +30,8 @@ public sealed partial class PublishedContentProjectionTests : IAsyncLifetime
     private readonly TestMetadataV2GraphProvider _provider = new(Graph());
     private readonly WebAppFixture _fixture;
     private HttpClient _admin = null!;
+    // A read-only admin key is not a full administrator, so graph role lists still decide what it sees.
+    private HttpClient _reader = null!;
 
     public PublishedContentProjectionTests()
     {
@@ -47,6 +51,10 @@ public sealed partial class PublishedContentProjectionTests : IAsyncLifetime
     {
         await _fixture.InitializeAsync();
         _admin = _fixture.CreateClient(client => client.DefaultRequestHeaders.Add("X-API-Key", AdminKey));
+        var readKey = await _fixture.Services.GetRequiredService<IAdminApiKeyStore>().CreateAsync(
+            "published-content-reader", ["admin:read"], DateTimeOffset.UtcNow.AddHours(1), "published-content-test",
+            CancellationToken.None);
+        _reader = _fixture.CreateClient(client => client.DefaultRequestHeaders.Add("X-API-Key", readKey.Key));
     }
 
     public Task DisposeAsync() => _fixture.DisposeAsync();
@@ -97,10 +105,12 @@ public sealed partial class PublishedContentProjectionTests : IAsyncLifetime
         {
             Resources = [graph.Resources[0] with { AccessPolicy = new() { AllowedRoles = ["survey-reader"] } }]
         });
-        using var listed = await ReadContentAsync();
+        using var listed = await ReadContentAsync(reader: _reader);
         Assert.Equal(0, listed.RootElement.GetProperty("total").GetInt32());
-        using var searched = await ReadContentAsync("/search?q=Parcels");
+        using var searched = await ReadContentAsync("/search?q=Parcels", reader: _reader);
         Assert.Equal(0, searched.RootElement.GetProperty("total").GetInt32());
+        using var adminListed = await ReadContentAsync();
+        Assert.Equal(3, adminListed.RootElement.GetProperty("total").GetInt32());
     }
 
     [IntegrationTheory]
@@ -132,8 +142,14 @@ public sealed partial class PublishedContentProjectionTests : IAsyncLifetime
             }).ToArray()
         });
         using var anonymous = _fixture.CreateClient();
-        var client = caller == "anonymous" ? anonymous : _admin;
-        using var response = await client.GetAsync("/sharing/rest/search?f=json");
+        using var namedUser = _fixture.CreateClient(client => client.DefaultRequestHeaders.Add("Referer", "https://portal.test"));
+        var (client, path) = caller switch
+        {
+            "anonymous" => (anonymous, "/sharing/rest/search?f=json"),
+            "other-role" => (namedUser, $"/sharing/rest/search?f=json&token={Uri.EscapeDataString(await IssueNamedUserTokenAsync())}"),
+            _ => (_admin, "/sharing/rest/search?f=json")
+        };
+        using var response = await client.GetAsync(path);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         using var payload = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         Assert.Equal(expectedCount, payload.RootElement.GetProperty("total").GetInt32());
@@ -182,9 +198,9 @@ public sealed partial class PublishedContentProjectionTests : IAsyncLifetime
         {
             Resources = [graph.Resources[0] with { AccessPolicy = new() { AllowedRoles = ["survey-reader"] } }]
         });
-        using var denied = await ReadContentAsync();
+        using var denied = await ReadContentAsync(reader: _reader);
         Assert.Equal(0, denied.RootElement.GetProperty("total").GetInt32());
-        using var detail = await _admin.GetAsync("/api/v1/console/content/publication");
+        using var detail = await _reader.GetAsync("/api/v1/console/content/publication");
         Assert.Equal(HttpStatusCode.NotFound, detail.StatusCode);
         using var patch = new StringContent("{\"title\":\"Changed\"}", System.Text.Encoding.UTF8, "application/json");
         using var patched = await _admin.PatchAsync("/api/v1/console/content/publication", patch);
@@ -272,7 +288,7 @@ public sealed partial class PublishedContentProjectionTests : IAsyncLifetime
         {
             Resources = [graph.Resources[0], graph.Resources[0] with
             {
-                Metadata = graph.Resources[0].Metadata with { Id = "restricted", Title = "Restricted" },
+                Metadata = graph.Resources[0].Metadata with { Id = "restricted", Name = "restricted", Title = "Restricted" },
                 AccessPolicy = new() { AllowedRoles = ["survey-reader"] }
             }],
             Publications = [graph.Publications[0], graph.Publications[0] with
@@ -281,12 +297,18 @@ public sealed partial class PublishedContentProjectionTests : IAsyncLifetime
                 ResourceId = "restricted", LayerIndex = 1
             }]
         });
-        using var listed = await ReadContentAsync();
+        var scopedKey = await _fixture.Services.GetRequiredService<IAdminApiKeyStore>().CreateAsync(
+            $"published-content-mixed-{Guid.NewGuid():N}", ["admin:read", "read:internal/parcels"],
+            DateTimeOffset.UtcNow.AddHours(1), "published-content-test", CancellationToken.None);
+        using var scopedReader = _fixture.CreateClient(client => client.DefaultRequestHeaders.Add("X-API-Key", scopedKey.Key));
+        using var listed = await ReadContentAsync(reader: scopedReader);
         Assert.Equal(3, listed.RootElement.GetProperty("total").GetInt32());
         Assert.Equal(["publication", "resource", "service"], listed.RootElement.GetProperty("items").EnumerateArray()
             .Select(item => item.GetProperty("id").GetString()));
-        using var denied = await _admin.GetAsync("/api/v1/console/content/restricted-publication");
+        using var denied = await scopedReader.GetAsync("/api/v1/console/content/restricted-publication");
         Assert.Equal(HttpStatusCode.NotFound, denied.StatusCode);
+        using var adminListed = await ReadContentAsync();
+        Assert.Equal(5, adminListed.RootElement.GetProperty("total").GetInt32());
     }
 
     [IntegrationTest]
@@ -328,9 +350,9 @@ public sealed partial class PublishedContentProjectionTests : IAsyncLifetime
                 ServiceId = "service-b", ResourceId = "resource-b"
             }]
         });
-        using var listed = await ReadContentAsync();
+        using var listed = await ReadContentAsync(reader: _reader);
         Assert.Equal(0, listed.RootElement.GetProperty("total").GetInt32());
-        using var denied = await _admin.GetAsync("/api/v1/console/content/publication");
+        using var denied = await _reader.GetAsync("/api/v1/console/content/publication");
         Assert.Equal(HttpStatusCode.NotFound, denied.StatusCode);
     }
 
@@ -399,9 +421,24 @@ public sealed partial class PublishedContentProjectionTests : IAsyncLifetime
         Assert.Equal("Parcels as published", data.GetProperty("description").GetString());
     }
 
-    private async Task<JsonDocument> ReadContentAsync(string suffix = "")
+    private async Task<string> IssueNamedUserTokenAsync()
     {
-        using var response = await _admin.GetAsync("/api/v1/console/content" + suffix);
+        var issued = await _fixture.Services.GetRequiredService<IPortalTokenIssuer>().IssueAsync(
+            new PortalTokenIssueRequest(
+                "portal-viewer",
+                "portal-viewer",
+                TenantId: null,
+                Roles: ["viewer"],
+                PortalTokenClientType.Referer,
+                "https://portal.test",
+                DateTimeOffset.UtcNow.AddMinutes(30)),
+            CancellationToken.None);
+        return issued.Token;
+    }
+
+    private async Task<JsonDocument> ReadContentAsync(string suffix = "", HttpClient? reader = null)
+    {
+        using var response = await (reader ?? _admin).GetAsync("/api/v1/console/content" + suffix);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         using var envelope = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         return JsonDocument.Parse(envelope.RootElement.GetProperty("data").GetRawText());

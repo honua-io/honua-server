@@ -32,7 +32,7 @@ internal static class GeoServerReconciliationWriter
             .Where(static s => s.Outcome is "applied" or "already-applied")
             .ToArray();
 
-        var (sourceSchemas, targetSchemas, sourceExtents, targetExtents) = BuildLayerSnapshotMaps(input.Layers, appliedSteps);
+        var (sourceSchemas, sourceExtents) = BuildSourceLayerSnapshotMaps(input.Layers);
         var metadata = new Dictionary<string, string>(StringComparer.Ordinal)
         {
             ["sourceKind"] = "geoserver-rest",
@@ -47,7 +47,12 @@ internal static class GeoServerReconciliationWriter
             PlanDigest = planDigest,
             Service = "geoserver",
             SourceSnapshot = CreateSnapshot(new SnapshotPart(input.RunId, planId, planDigest), BuildSourceCounts(input), new SnapshotDetails(sourceSchemas, sourceExtents, metadata)),
-            TargetSnapshot = CreateSnapshot(new SnapshotPart(input.RunId, planId, planDigest), BuildTargetCounts(appliedSteps), new SnapshotDetails(targetSchemas, targetExtents, metadata))
+            // Target schemas and extents are not measured from the published tables, so they are
+            // left out and a compare reports them as skipped instead of echoing the source.
+            TargetSnapshot = CreateSnapshot(
+                new SnapshotPart(input.RunId, planId, planDigest),
+                BuildTargetCounts(appliedSteps),
+                new SnapshotDetails(new(StringComparer.Ordinal), new(StringComparer.Ordinal), metadata))
         };
     }
 
@@ -114,44 +119,23 @@ internal static class GeoServerReconciliationWriter
         };
 
     private static (
-        Dictionary<string, string[]> SourceSchemas,
-        Dictionary<string, string[]> TargetSchemas,
-        Dictionary<string, GeoServerReconciliationExtent> SourceExtents,
-        Dictionary<string, GeoServerReconciliationExtent> TargetExtents)
-        BuildLayerSnapshotMaps(GeoServerLayerInfo[] layers, MigrationApplyExecutionStepResult[] appliedSteps)
+        Dictionary<string, string[]> Schemas,
+        Dictionary<string, GeoServerReconciliationExtent> Extents)
+        BuildSourceLayerSnapshotMaps(GeoServerLayerInfo[] layers)
     {
-        var sourceSchemas = new Dictionary<string, string[]>(StringComparer.Ordinal);
-        var targetSchemas = new Dictionary<string, string[]>(StringComparer.Ordinal);
-        var sourceExtents = new Dictionary<string, GeoServerReconciliationExtent>(StringComparer.Ordinal);
-        var targetExtents = new Dictionary<string, GeoServerReconciliationExtent>(StringComparer.Ordinal);
-        var appliedLayerIds = appliedSteps
-            .Where(static s => string.Equals(s.Kind, "layer", StringComparison.Ordinal))
-            .Select(static s => s.SourceId)
-            .ToHashSet(StringComparer.Ordinal);
-
+        var schemas = new Dictionary<string, string[]>(StringComparer.Ordinal);
+        var extents = new Dictionary<string, GeoServerReconciliationExtent>(StringComparer.Ordinal);
         foreach (var layer in layers.OrderBy(static l => $"layer:{l.WorkspaceName}:{l.Name}", StringComparer.Ordinal))
         {
             var layerId = $"layer:{layer.WorkspaceName}:{layer.Name}";
-            var schemaSummary = BuildLayerDimensionSummary(layer);
-            sourceSchemas[layerId] = schemaSummary;
-
-            var extent = ToReconciliationExtent(layer.LatLonBoundingBox);
-            if (extent is not null)
+            schemas[layerId] = BuildLayerDimensionSummary(layer);
+            if (ToReconciliationExtent(layer.LatLonBoundingBox) is { } extent)
             {
-                sourceExtents[layerId] = extent;
-            }
-
-            if (appliedLayerIds.Contains(layerId))
-            {
-                targetSchemas[layerId] = schemaSummary;
-                if (extent is not null)
-                {
-                    targetExtents[layerId] = extent;
-                }
+                extents[layerId] = extent;
             }
         }
 
-        return (sourceSchemas, targetSchemas, sourceExtents, targetExtents);
+        return (schemas, extents);
     }
 
     private static string[] BuildLayerDimensionSummary(GeoServerLayerInfo layer)

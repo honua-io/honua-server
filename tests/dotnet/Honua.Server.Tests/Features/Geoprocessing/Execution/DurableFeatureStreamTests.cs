@@ -1,21 +1,27 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
 using FluentAssertions;
+using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Geoprocessing.Abstractions;
 using Honua.Core.Features.Geoprocessing.Domain;
+using Honua.Core.Features.Security.Domain;
 using Honua.FileStorage;
 using Honua.Geoprocessing;
 using Honua.Geoprocessing.Execution;
+using Honua.Infrastructure.Authentication;
 using Honua.Protocols.Ogc.Api.Processes;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Helpers;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -92,6 +98,61 @@ public sealed class DurableFeatureStreamTests : IDisposable
         features[0].GetProperty("geometry").GetProperty("coordinates")[0].GetDouble().Should().Be(12);
         rendered.Body.Should().NotContain(_staging.LocalRootPath!);
         descriptor!.Bytes.Should().BeGreaterThan(FeatureStreamArtifact.DefaultInlineThresholdBytes);
+    }
+
+    [UnitTest]
+    public async Task ManagedOutput_ClientResultViews_CarryFeaturesOrContentRouteNeverTheReceipt()
+    {
+        var produced = await Produce();
+        var job = _records["producer"];
+        var store = NewStore();
+        var package = Package(produced.Reference);
+        var route = new FeatureStreamRouteContext("producer", store, "https://gis.example");
+        const string ContentRoute = "https://gis.example/api/geoprocessing/jobs/producer/artifacts/0/content";
+
+        var routed = GeoprocessingFeatureStreamResults.WithContentRoutes(package, route).Artifacts.Should().ContainSingle().Subject;
+        routed.Uri.Should().Be(ContentRoute);
+        routed.ContentType.Should().Be(GeoprocessingFeatureStreamResults.MediaType);
+        GeoprocessingFeatureStreamResults.WithContentRoutes(package, new FeatureStreamRouteContext("producer", null))
+            .Artifacts[0].Uri.Should().BeNull("a host without the shared store cannot serve the route");
+
+        await using var services = ReaderServices(store);
+        var reader = services.GetRequiredService<IGeoprocessingFeatureStreamReader>();
+        var fits = new FeatureStreamInlineProjection(route, new FeatureStreamMaterializeRequest { Job = job, Reader = reader, MaximumBytes = 4 * 1024 * 1024 });
+        var inline = (await GeoprocessingFeatureStreamResults.WithFeaturesOrContentRoutesAsync(package, fits, CancellationToken.None)).Artifacts[0].Uri;
+        inline.Should().StartWith(FeatureCollectionArtifact.DataUriPrefix);
+        using (var document = JsonDocument.Parse(Convert.FromBase64String(inline![FeatureCollectionArtifact.DataUriPrefix.Length..])))
+        {
+            document.RootElement.GetProperty("features")[0].GetProperty("properties").GetProperty("payload").GetString().Should().Be(_payload);
+        }
+
+        var tooLarge = fits with { Materialize = fits.Materialize with { MaximumBytes = 64 * 1024 } };
+        (await GeoprocessingFeatureStreamResults.WithFeaturesOrContentRoutesAsync(package, tooLarge, CancellationToken.None))
+            .Artifacts[0].Uri.Should().Be(ContentRoute);
+    }
+
+    [UnitTest]
+    public async Task ContentRoute_ManagedFeatureStream_StreamsGeoJsonFeatures()
+    {
+        var produced = await Produce();
+        var store = NewStore();
+        await using var app = BuildContentApp(_records["producer"], store);
+        var endpoint = ((IEndpointRouteBuilder)app).DataSources.SelectMany(source => source.Endpoints).OfType<RouteEndpoint>().Single();
+        var context = new DefaultHttpContext { RequestServices = app.Services, Response = { Body = new MemoryStream() } };
+        context.Request.Method = HttpMethods.Get;
+        context.Request.Path = "/api/geoprocessing/jobs/producer/artifacts/0/content";
+        context.Request.RouteValues["jobId"] = "producer";
+        context.Request.RouteValues["artifactIndex"] = "0";
+
+        await endpoint.RequestDelegate!(context);
+
+        context.Response.StatusCode.Should().Be(StatusCodes.Status200OK);
+        context.Response.ContentType.Should().Be(GeoprocessingFeatureStreamResults.MediaType);
+        var body = Encoding.UTF8.GetString(((MemoryStream)context.Response.Body).ToArray());
+        body.Should().NotContain(DurableFeatureStream.Prefix);
+        using var json = JsonDocument.Parse(body);
+        json.RootElement.GetProperty("features")[0].GetProperty("properties").GetProperty("payload").GetString().Should().Be(_payload);
+        produced.Reference.Should().StartWith(DurableFeatureStream.Prefix);
     }
 
     [UnitTest]
@@ -366,6 +427,39 @@ public sealed class DurableFeatureStreamTests : IDisposable
             : await JobEndpoints.BuildValueResultsResponseAsync(job, context, package);
         await result.ExecuteAsync(context);
         return (context.Response.StatusCode, Encoding.UTF8.GetString(body.ToArray()));
+    }
+
+    private static AnalysisResultPackage Package(string reference)
+        => AnalysisResultPackage.CreateCompleted("stream-result", new ResultSummary { Title = "output" },
+            [new ArtifactRef { ArtifactId = "producer:artifact:1", Kind = ArtifactKind.FeatureLayer, Label = "outputFeatureLayer", Uri = reference }],
+            [], new ProvenanceRecord { Sources = [], ProcessDefinitions = ["source.geojson"], ExecutedAt = DateTimeOffset.UtcNow });
+
+    private ServiceProvider ReaderServices(IGeoprocessingOutputObjectStore store)
+        => new ServiceCollection().AddLogging()
+            .AddSingleton(store).AddSingleton(_jobs).AddSingleton(Monitor(_staging))
+            .AddSingleton<IGeoprocessingFeatureStreamReader, GeoprocessingFeatureStreamReader>()
+            .BuildServiceProvider();
+
+    private WebApplication BuildContentApp(ExecutionJobRecord job, IGeoprocessingOutputObjectStore store)
+    {
+        var jobService = Substitute.For<IGeoprocessingJobService>();
+        jobService.GetJobAsync(job.OperationId, Arg.Any<ClaimsPrincipal>(), Arg.Any<CancellationToken>()).Returns(job);
+        jobService.GetJobResultsAsync(job.OperationId, Arg.Any<ClaimsPrincipal>(), Arg.Any<CancellationToken>())
+            .Returns(Package(job.ArtifactReferences[0]));
+        var authorization = Substitute.For<IOperatorAuthorizationEvaluator>();
+        authorization.EvaluateAsync(Arg.Any<ClaimsPrincipal>(), Arg.Any<OperatorAuthorizationRequest>(), Arg.Any<CancellationToken>())
+            .Returns(AccessDecision.Allowed());
+        var approval = Substitute.For<IOperatorApprovalEvaluator>();
+        approval.Evaluate(Arg.Any<ClaimsPrincipal>(), Arg.Any<OperatorAuthorizationRequest>()).Returns(ApprovalRequirement.NotRequired());
+
+        var builder = WebApplication.CreateBuilder();
+        builder.Services.AddLogging();
+        builder.Services.AddSingleton(jobService).AddSingleton(store).AddSingleton(_jobs).AddSingleton(Monitor(_staging));
+        builder.Services.AddSingleton<IGeoprocessingFeatureStreamReader, GeoprocessingFeatureStreamReader>();
+        builder.Services.AddSingleton(new OperatorApprovalGate(authorization, approval, NullLogger<OperatorApprovalGate>.Instance));
+        var app = builder.Build();
+        app.MapGeoprocessingOutputArtifactEndpoints();
+        return app;
     }
 
     private FileSystemGeoprocessingOutputObjectStore NewStore() => new(Options.Create(_staging));

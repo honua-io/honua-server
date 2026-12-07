@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Features.FeatureStore.Abstractions;
+using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 
 namespace Honua.Core.Features.FeatureStore.Services;
@@ -18,4 +19,14 @@ public sealed class StorageLayerFeatureReaders(IFeatureReader featureReader, Fea
             ? featureReader
             : await router.ResolveSourceReaderAsync(snapshot, storageLayerId, cancellationToken).ConfigureAwait(false)
                 ?? featureReader;
+
+    // True when the storage layer is published from a customer's table or reached through a data connection,
+    // so SQL written against the server's own features table would read a stale publish-time copy.
+    public static bool IsSourceBacked(MetadataV2GraphSnapshot snapshot, int storageLayerId)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        return snapshot.Index.StorageBindingsByStorageLayerId.TryGetValue(storageLayerId, out var binding)
+            && snapshot.Index.ResourcesById.TryGetValue(binding.ResourceId, out var resource)
+            && !FeatureStorageMapping.IsServerManagedTable(resource, binding);
+    }
 }

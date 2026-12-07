@@ -53,17 +53,9 @@ public static class ImportAuditRecord
             ["outcome"] = report.Outcome,
             ["reportId"] = report.ReportId,
         };
-        AddIfPresent(details, AuditEvent.ActorNameDetail, request.RequestedByName);
-        AddIfPresent(details, AuditEvent.ActorSubjectDetail, request.RequestedBySubject);
-        AddIfPresent(details, "errorCode", report.ErrorCode);
+        AuditEvent.AddDetailIfPresent(details, AuditEvent.ActorNameDetail, request.RequestedByName);
+        AuditEvent.AddDetailIfPresent(details, AuditEvent.ActorSubjectDetail, request.RequestedBySubject);
+        AuditEvent.AddDetailIfPresent(details, "errorCode", report.ErrorCode);
         return details.ToJsonString();
-    }
-
-    private static void AddIfPresent(JsonObject details, string key, string? value)
-    {
-        if (!string.IsNullOrWhiteSpace(value))
-        {
-            details[key] = value;
-        }
     }
 }
