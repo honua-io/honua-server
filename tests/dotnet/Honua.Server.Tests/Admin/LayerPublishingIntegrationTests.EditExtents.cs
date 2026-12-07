@@ -6,12 +6,16 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using FluentAssertions;
+using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Infrastructure.Middleware;
 using Honua.Server.Features.Admin;
 using Honua.Server.Features.Admin.Models;
+using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Microsoft.Extensions.DependencyInjection;
+using System.Collections.Concurrent;
+using System.Net.Http.Json;
 
 namespace Honua.Server.Tests.Admin;
 
@@ -120,6 +124,109 @@ public sealed partial class LayerPublishingIntegrationTests
         await RunEditedExtentPassAsync();
 
         CatalogResourceExtent().Covers(10, 20).Should().BeTrue("a layer served without a service link still serves its extent");
+    }
+
+    [IntegrationTest]
+    [Protocol(TestProtocols.FeatureServer)]
+    [Operation(Operations.Create)]
+    [Endpoint("POST /api/v1/admin/connections/{id}/layers")]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/applyEdits")]
+    public async Task ApplyEdits_InsideCurrentExtent_RefreshOnceAsyncNeverSendsFullCdnFlush()
+    {
+        var cdn = new RecordingCdnInvalidator();
+        await using var cdnHost = new WebAppFixture()
+            .UsePrivateDatabase()
+            .ReplaceService<ICdnInvalidator>(cdn);
+        await cdnHost.InitializeAsync();
+        using var adminClient = cdnHost.CreateAdminClient();
+        var serviceName = await PublishEditableCdnServiceAsync(cdnHost, adminClient);
+
+        // Establish a wider extent [1,1..10,20] before recording edits inside it.
+        await PostFeatureEditAsync(adminClient, serviceName, """{"attributes":{"name":"Corner","population":1},"geometry":{"x":10,"y":20}}""");
+        await RunEditedExtentPassOnAsync(cdnHost);
+        cdn.Clear();
+
+        await PostFeatureEditAsync(adminClient, serviceName, """{"attributes":{"name":"Inside","population":2},"geometry":{"x":5,"y":5}}""");
+        await RunEditedExtentPassOnAsync(cdnHost);
+        await RunEditedExtentPassOnAsync(cdnHost);
+
+        cdn.Submissions.Should().NotContain(batch => batch.Contains("/*", StringComparer.Ordinal),
+            "edited-layer extent refresh must never emit an administrative full CDN flush");
+        cdn.Submissions.Count.Should().BeLessThanOrEqualTo(1,
+            "an edit inside the existing extent and repeated refresh passes must send at most one targeted purge per coalescing window");
+
+        // A widening edit still refreshes without sending /* or bypassing the coalescing window.
+        await PostFeatureEditAsync(adminClient, serviceName, """{"attributes":{"name":"Outside","population":3},"geometry":{"x":25,"y":30}}""");
+        await RunEditedExtentPassOnAsync(cdnHost);
+
+        cdn.Submissions.Should().NotContain(batch => batch.Contains("/*", StringComparer.Ordinal));
+        cdn.Submissions.Count.Should().BeLessThanOrEqualTo(1);
+    }
+
+    private static async Task<string> PublishEditableCdnServiceAsync(WebAppFixture host, HttpClient adminClient)
+    {
+        var tableName = $"cdn_points_{Guid.NewGuid():N}";
+        await using (var connection = new NpgsqlConnection(host.Postgres.ConnectionString))
+        {
+            await connection.OpenAsync();
+            const string createTemplate = "CREATE TABLE public.\"{0}\" (id SERIAL PRIMARY KEY, name TEXT NOT NULL, population INTEGER NOT NULL, geom geometry(Point, 4326) NOT NULL); INSERT INTO public.\"{0}\" (name, population, geom) VALUES ('Seed', 1, ST_SetSRID(ST_MakePoint(1, 1), 4326));";
+            await using var cmd = new NpgsqlCommand(string.Format(System.Globalization.CultureInfo.InvariantCulture, createTemplate, tableName), connection);
+            await cmd.ExecuteNonQueryAsync();
+        }
+
+        var connectionId = (await host.GetTestSecureConnectionIdAsync())!.Value;
+        var serviceName = $"cdn_{Guid.NewGuid():N}";
+        using var publishResponse = await adminClient.PostAsJsonAsync(
+            $"/api/v1/admin/connections/{connectionId}/layers",
+            new PublishLayerRequest
+            {
+                Schema = "public",
+                Table = tableName,
+                LayerName = $"Cdn {serviceName}",
+                ServiceName = serviceName,
+                GeometryColumn = "geom",
+                GeometryType = "Point",
+                Srid = 4326,
+                PrimaryKey = "id",
+                Fields = _idNamePopulationFields,
+                CreateEditableCopy = true
+            });
+        publishResponse.StatusCode.Should().Be(HttpStatusCode.Created, await publishResponse.Content.ReadAsStringAsync());
+        return serviceName;
+    }
+
+    private static async Task PostFeatureEditAsync(HttpClient client, string serviceName, string feature)
+    {
+        using var form = new FormUrlEncodedContent(new Dictionary<string, string> { ["f"] = "json", ["adds"] = $"[{feature}]" });
+        using var response = await client.PostAsync($"/rest/services/{serviceName}/FeatureServer/0/applyEdits", form);
+        var body = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, body);
+        using var document = JsonDocument.Parse(body);
+        document.RootElement.GetProperty("addResults")[0].GetProperty("success").GetBoolean().Should().BeTrue(body);
+    }
+
+    private static async Task RunEditedExtentPassOnAsync(WebAppFixture host)
+    {
+        _ = new SchemaContext { CurrentSchema = host.CurrentSchema };
+        using var pass = ActivatorUtilities.CreateInstance<EditedLayerExtentRefreshService>(host.Services);
+        await pass.RefreshOnceAsync(CancellationToken.None);
+    }
+
+    private sealed class RecordingCdnInvalidator : ICdnInvalidator
+    {
+        private readonly ConcurrentQueue<string[]> _submissions = new();
+
+        public IReadOnlyList<string[]> Submissions => [.. _submissions];
+
+        public void Clear() => _submissions.Clear();
+
+        public Task<CdnInvalidationResult> InvalidateAsync(
+            IReadOnlyCollection<string> paths,
+            CancellationToken cancellationToken = default)
+        {
+            _submissions.Enqueue([.. paths]);
+            return Task.FromResult(new CdnInvalidationResult(CdnInvalidationOutcome.Submitted, "inv-test"));
+        }
     }
 
     private ServedExtent CatalogResourceExtent()

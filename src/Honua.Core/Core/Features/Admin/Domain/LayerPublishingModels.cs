@@ -305,6 +305,9 @@ public sealed class LayerExtentRefreshResult
 
     public bool ServiceExtentUpdated { get; init; }
 
+    [JsonIgnore]
+    public bool ServedExtentChanged { get; init; }
+
     public IReadOnlyList<LayerExtentRefreshLayerResult> Layers { get; init; } = [];
 }
 

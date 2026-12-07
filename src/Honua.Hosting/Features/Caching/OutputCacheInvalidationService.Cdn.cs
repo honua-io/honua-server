@@ -54,6 +54,36 @@ internal sealed partial class OutputCacheInvalidationService
         }
     }
 
+    public async Task InvalidateEditedServiceCatalogAsync(
+        string? serviceId,
+        IEnumerable<int>? layerIds,
+        CancellationToken cancellationToken)
+    {
+        var normalizedServiceId = string.IsNullOrWhiteSpace(serviceId)
+            ? null
+            : serviceId.Trim().ToLowerInvariant();
+        int[] layerIdList = [.. layerIds?.Distinct() ?? []];
+        try
+        {
+            await EvictServiceCatalogAsync(normalizedServiceId, layerIdList, cancellationToken).ConfigureAwait(false);
+            if (_cdnInvalidation is not null)
+            {
+                var paths = await CdnPathsForEditedExtentAsync(serviceId, layerIdList, cancellationToken).ConfigureAwait(false);
+                await InvalidateCdnAfterEditAsync(paths, cancellationToken).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            await EvictServiceCatalogAsync(normalizedServiceId, layerIdList, CancellationToken.None).ConfigureAwait(false);
+            if (_cdnInvalidation is not null)
+            {
+                var paths = await CdnPathsForEditedExtentAsync(serviceId, layerIdList, CancellationToken.None).ConfigureAwait(false);
+                _cdnInvalidation.InvalidateWithNextWindow(paths);
+            }
+            throw;
+        }
+    }
+
     public async Task InvalidateEditedCollectionAsync(string collectionId, CancellationToken cancellationToken)
     {
         await EvictCollectionAsync(collectionId, cancellationToken).ConfigureAwait(false);
@@ -138,6 +168,61 @@ internal sealed partial class OutputCacheInvalidationService
         }
 
         return [.. pathInvalidations];
+    }
+
+    private async Task<string[]> CdnPathsForEditedExtentAsync(
+        string? serviceId,
+        int[] storageLayerIds,
+        CancellationToken cancellationToken)
+    {
+        var items = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var layerId in storageLayerIds)
+        {
+            await AddEditedExtentLayerTargetsAsync(items, (serviceId, layerId), cancellationToken).ConfigureAwait(false);
+        }
+
+        if (items.Count == 0 && !string.IsNullOrWhiteSpace(serviceId))
+        {
+            var trimmed = serviceId.Trim();
+            if (_cdnInvalidation is { TagsEnabled: true })
+            {
+                items.UnionWith(CdnCacheTags.InvalidationsForEditedLayer(0, [trimmed]));
+            }
+            else
+            {
+                items.UnionWith(CdnPaths.EveryOgcSurface);
+                items.Add(CdnPaths.EveryStacSurface);
+                items.UnionWith(CdnPaths.ForServicePaths([$"/rest/services/{Uri.EscapeDataString(trimmed)}"]));
+            }
+        }
+
+        return items.Count > 0 ? [.. items] : CdnPaths.EveryOgcSurface;
+    }
+
+    private async Task AddEditedExtentLayerTargetsAsync(
+        HashSet<string> items,
+        (string? ServiceId, int StorageLayerId) target,
+        CancellationToken cancellationToken)
+    {
+        var (catalogServices, servicePaths, resolvedStorageLayerIds) =
+            await ResolveCatalogEditTargetsAsync(serviceId: null, target.StorageLayerId, cancellationToken).ConfigureAwait(false);
+        var serviceNames = CombineServiceNames(target.ServiceId, catalogServices);
+        if (_cdnInvalidation is { TagsEnabled: true })
+        {
+            items.UnionWith(CdnCacheTags.InvalidationsForEditedLayer(target.StorageLayerId, serviceNames));
+            foreach (var resolvedStorageLayerId in resolvedStorageLayerIds.Where(id => id != target.StorageLayerId))
+            {
+                items.UnionWith(CdnCacheTags.InvalidationsForEditedStorageLayer(resolvedStorageLayerId));
+            }
+            return;
+        }
+
+        items.UnionWith(CdnPaths.ForEditedLayer(target.StorageLayerId, serviceNames));
+        items.UnionWith(CdnPaths.ForServicePaths(servicePaths));
+        foreach (var resolvedStorageLayerId in resolvedStorageLayerIds.Where(id => id != target.StorageLayerId))
+        {
+            items.Add($"/tiles/{resolvedStorageLayerId}/*");
+        }
     }
 
     private static string[] CombineServiceNames(string? serviceId, string[] catalogServices)
