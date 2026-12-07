@@ -7,7 +7,6 @@ namespace Honua.ControlPlane;
 
 internal sealed partial class JobExecutionService
 {
-    [ActivatorUtilitiesConstructor]
     public JobExecutionService(
         JobExecutionStorage storage,
         JobExecutionCallbacks callbacks,

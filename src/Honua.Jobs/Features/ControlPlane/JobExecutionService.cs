@@ -14,17 +14,16 @@ using Honua.Core.Features.Licensing.Abstractions;
 
 namespace Honua.ControlPlane;
 
-internal sealed partial class JobExecutionService(
-    IJobQueue jobQueue,
-    IExecutionJobStore jobStore,
-    IEnumerable<IJobExecutor> executors,
-    ExecutionJobCancellationTokens cancellationTokens,
-    IEnumerable<IJobTerminalCallback> terminalCallbacks,
-    IExecutionLogStore? logStore,
-    ILogger<JobExecutionService> logger,
-    ILicenseOperationPolicy? licensePolicy = null,
-    PollWakeSignal<IJobQueue>? wake = null) : BackgroundService
+internal sealed partial class JobExecutionService : BackgroundService
 {
+    private readonly IJobQueue jobQueue;
+    private readonly IExecutionJobStore jobStore;
+    private readonly ExecutionJobCancellationTokens cancellationTokens;
+    private readonly IEnumerable<IJobTerminalCallback> terminalCallbacks;
+    private readonly IExecutionLogStore? logStore;
+    private readonly ILogger<JobExecutionService> logger;
+    private readonly ILicenseOperationPolicy? licensePolicy;
+    private readonly PollWakeSignal<IJobQueue>? wake;
     private const string SafeExecutionFailureMessage = "Job execution failed.";
     private const string DrainDeadlineFailureMessage = "Worker drain deadline expired.";
     private const string MaxDurationExceededFailureMessage =
@@ -40,7 +39,7 @@ internal sealed partial class JobExecutionService(
     private static readonly TimeSpan DefaultPartitionLeaseRenewInterval = TimeSpan.FromSeconds(20);
     private static readonly TimeSpan DefaultPartitionLeaseContentionDelay = TimeSpan.FromSeconds(5);
 
-    private readonly EcsTaskScaleInProtection _scaleInProtection = new(logger);
+    private readonly EcsTaskScaleInProtection _scaleInProtection;
     private readonly TimeSpan _partitionLeaseDuration = DefaultPartitionLeaseDuration;
     private readonly TimeSpan _partitionLeaseRenewInterval = DefaultPartitionLeaseRenewInterval;
     private readonly TimeSpan _partitionLeaseContentionDelay = DefaultPartitionLeaseContentionDelay;
@@ -129,6 +128,32 @@ internal sealed partial class JobExecutionService(
         IEnumerable<IJobTerminalCallback> terminalCallbacks,
         IExecutionLogStore? logStore,
         ILogger<JobExecutionService> logger,
+        ILicenseOperationPolicy? licensePolicy = null,
+        PollWakeSignal<IJobQueue>? wake = null)
+    {
+        this.jobQueue = jobQueue;
+        this.jobStore = jobStore;
+        this.cancellationTokens = cancellationTokens;
+        this.terminalCallbacks = terminalCallbacks;
+        this.logStore = logStore;
+        this.logger = logger;
+        this.licensePolicy = licensePolicy;
+        this.wake = wake;
+        _scaleInProtection = new(logger);
+        var executorList = executors as IJobExecutor[] ?? [.. executors];
+        _executorsByKind = executorList.GroupBy(e => e.Kind).ToDictionary(g => g.Key, g => g.ToArray());
+        _acceptedKinds = new(executorList.Select(e => e.Kind));
+        _acceptedRuntimeProfiles = BuildAcceptedProfiles(executorList);
+    }
+
+    internal JobExecutionService(
+        IJobQueue jobQueue,
+        IExecutionJobStore jobStore,
+        IEnumerable<IJobExecutor> executors,
+        ExecutionJobCancellationTokens cancellationTokens,
+        IEnumerable<IJobTerminalCallback> terminalCallbacks,
+        IExecutionLogStore? logStore,
+        ILogger<JobExecutionService> logger,
         TimeSpan partitionLeaseDuration,
         TimeSpan partitionLeaseRenewInterval,
         TimeSpan partitionLeaseContentionDelay)
@@ -149,13 +174,9 @@ internal sealed partial class JobExecutionService(
     // dispatcher (GdalDispatchJobExecutor, "native" profile) are all registered as
     // IJobExecutor. Group by Kind (instead of ToDictionary, which throws on the
     // duplicate Kind) and disambiguate by the job's runtime profile at dispatch time.
-    private readonly Dictionary<ExecutionJobKind, IJobExecutor[]> _executorsByKind =
-        executors
-            .GroupBy(e => e.Kind)
-            .ToDictionary(g => g.Key, g => g.ToArray());
+    private readonly Dictionary<ExecutionJobKind, IJobExecutor[]> _executorsByKind;
 
-    private readonly HashSet<ExecutionJobKind> _acceptedKinds =
-        new(executors.Select(e => e.Kind));
+    private readonly HashSet<ExecutionJobKind> _acceptedKinds;
 
     // Aggregated runtime-profile claim fence. The union of every registered
     // executor's accepted profiles. Each executor defaults to managed/default only
@@ -164,7 +185,7 @@ internal sealed partial class JobExecutionService(
     // native job. A worker whose executors declare { "native" } accepts native jobs.
     // This set is always non-empty for a worker with at least one executor and is
     // passed to the queue claim so the fence is enforced at the claim boundary.
-    private readonly IReadOnlySet<string> _acceptedRuntimeProfiles = BuildAcceptedProfiles(executors);
+    private readonly IReadOnlySet<string> _acceptedRuntimeProfiles;
 
     private static HashSet<string> BuildAcceptedProfiles(IEnumerable<IJobExecutor> executors)
     {
