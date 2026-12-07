@@ -31,7 +31,7 @@ internal static partial class OgcClassicRasterSupport
 
     private readonly record struct CogTileRead(int Order, CogRegistration? Registration, CogTileAddress Tile);
 
-    private readonly record struct CogMercatorExtent
+    private sealed record CogMercatorExtent
     {
         public required double XMin { get; init; }
         public required double YMin { get; init; }
@@ -72,8 +72,8 @@ internal static partial class OgcClassicRasterSupport
         var registrations = await ListScannedMercatorCogsAsync(context, lookupLayerId.Value, cancellationToken)
             .ConfigureAwait(false);
         return registrations.Length > 0
-            ? await RenderFromRegisteredCogsAsync(context, (cogResolver!, registrations, mercatorExtent.Value, input), cancellationToken).ConfigureAwait(false)
-            : await RenderFromFallbackCogResolverAsync(context, (cogResolver!, lookupLayerId.Value, mercatorExtent.Value, input), cancellationToken).ConfigureAwait(false);
+            ? await RenderFromRegisteredCogsAsync(context, (cogResolver!, registrations, mercatorExtent, input), cancellationToken).ConfigureAwait(false)
+            : await RenderFromFallbackCogResolverAsync(context, (cogResolver!, lookupLayerId.Value, mercatorExtent, input), cancellationToken).ConfigureAwait(false);
     }
 
     private static async Task<bool> HasPostGisRastersAsync(HttpContext context, int layerId, CancellationToken cancellationToken)

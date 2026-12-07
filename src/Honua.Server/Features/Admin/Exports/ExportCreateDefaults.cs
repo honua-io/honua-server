@@ -67,7 +67,9 @@ internal static class ExportCreateDefaults
     private static string? ValidateStorageBinding(MetadataV2GraphSnapshot snapshot, PMTilesPublishedSource published)
     {
         var binding = snapshot.ResolveStorageBinding(published.Publication);
-        if (binding is not null && !ExportLayerSource.IsSupportedBinding(published.Resource, binding))
+        if (binding is not null
+            && !IsMinimalManagedBinding(binding)
+            && !ExportLayerSource.IsSupportedBinding(published.Resource, binding))
         {
             return "This Layer's storage backend cannot be exported as files yet; publish it from PostgreSQL/PostGIS or import it into managed storage first.";
         }
@@ -79,6 +81,13 @@ internal static class ExportCreateDefaults
 
         return null;
     }
+
+    private static bool IsMinimalManagedBinding(MetadataV2StorageBinding binding)
+        => binding.StorageType == MetadataV2StorageType.RelationalTable
+            && string.IsNullOrWhiteSpace(binding.ConnectionId)
+            && binding.StorageLayerId.HasValue
+            && string.IsNullOrWhiteSpace(binding.Locator)
+            && binding.Options.Count == 0;
 
     private static TileOperationStartRequest BuildStartRequest(
         ExportCreateRequest request, MetadataV2Object resource, ExportZoomBounds bounds)
