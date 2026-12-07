@@ -310,6 +310,35 @@ public sealed class PortalOAuthClientCredentialsTests
     }
 
     [UnitTest]
+    public async Task Exchange_FirstClassClient_WhenEnableClientCredentialsIsFalse_MintsTokenWithoutEnablingApiKeyOrFederationFallback()
+    {
+        var handler = new RecordingHandler(_ => HtmlOk());
+        var (service, _, clientId, secret) = await CreateFirstClassServiceForConfigAsync(new FirstClassTestConfig(
+            ClientCredentialsGrantTypes,
+            ReadOnlyScopes,
+            [("features:read", ServicesRead)],
+            new RecordingHttpClientFactory(handler),
+            FederationOn(),
+            EnableClientCredentials: false));
+
+        var ok = await service.ExchangeAsync(
+            FirstClassRequest(clientId, secret) with { Scope = "features:read" },
+            requestBinding: "x",
+            CancellationToken.None);
+        ok.Succeeded.Should().BeTrue();
+        ok.AccessToken.Should().NotBeNullOrWhiteSpace();
+        ok.Scope.Should().Be("features:read");
+
+        var wrongSecret = await service.ExchangeAsync(
+            FirstClassRequest(clientId, "secret_wrong"),
+            requestBinding: "x",
+            CancellationToken.None);
+        wrongSecret.Succeeded.Should().BeFalse();
+        wrongSecret.Error.Should().Be("invalid_client");
+        handler.Calls.Should().Be(0, "federation must remain disabled when EnableClientCredentials is false");
+    }
+
+    [UnitTest]
     public async Task AuthorizationCode_FederatedSourceExpiry_ClampsAccessAndRefreshTokens()
     {
         var (service, store) = CreateCodeExchangeService();
@@ -530,13 +559,26 @@ public sealed class PortalOAuthClientCredentialsTests
             Scope: null,
             ClientIp: ClientIp);
 
-    private static async Task<(PortalOAuthTokenService Service, IPortalTokenIssuer Issuer, string ClientId, string Secret)>
+    private sealed record FirstClassTestConfig(
+        IReadOnlyList<string> AllowedGrantTypes,
+        IReadOnlyList<string> AllowedScopes,
+        IReadOnlyList<(string Scope, string[] Permissions)> ScopeDefinitions,
+        IHttpClientFactory? HttpClientFactory = null,
+        PortalOAuthClientCredentialsFederationOptions? FederationOptions = null,
+        bool EnableClientCredentials = true);
+
+    private static Task<(PortalOAuthTokenService Service, IPortalTokenIssuer Issuer, string ClientId, string Secret)>
         CreateFirstClassServiceAsync(
             IReadOnlyList<string> allowedGrantTypes,
             IReadOnlyList<string> allowedScopes,
             IReadOnlyList<(string Scope, string[] Permissions)> scopeDefinitions,
             IHttpClientFactory? httpClientFactory = null,
             PortalOAuthClientCredentialsFederationOptions? federationOptions = null)
+        => CreateFirstClassServiceForConfigAsync(new FirstClassTestConfig(
+            allowedGrantTypes, allowedScopes, scopeDefinitions, httpClientFactory, federationOptions));
+
+    private static async Task<(PortalOAuthTokenService Service, IPortalTokenIssuer Issuer, string ClientId, string Secret)>
+        CreateFirstClassServiceForConfigAsync(FirstClassTestConfig config)
     {
         var issuer = new PortalTokenIssuer(new Honua.Infrastructure.Security.InMemorySecurityTokenStore(), NullLogger<PortalTokenIssuer>.Instance);
         var store = new PortalOAuthStore(new InMemorySecurityTokenStore(), NullLogger<PortalOAuthStore>.Instance);
@@ -547,15 +589,15 @@ public sealed class PortalOAuthClientCredentialsTests
             new OAuthClientRegistration(
                 Name: "etl-worker",
                 ClientType: OAuthClientType.Confidential,
-                AllowedGrantTypes: allowedGrantTypes,
+                AllowedGrantTypes: config.AllowedGrantTypes,
                 RedirectUris: [],
-                AllowedScopes: allowedScopes,
+                AllowedScopes: config.AllowedScopes,
                 ExpiresAt: null,
                 CreatedBy: "test"),
             CancellationToken.None);
 
         var scopeCatalogue = new InMemoryOAuthScopeCatalogue();
-        foreach (var (scope, permissions) in scopeDefinitions)
+        foreach (var (scope, permissions) in config.ScopeDefinitions)
         {
             await scopeCatalogue.DefineAsync(
                 new OAuthScopeDefinition(scope, scope, permissions),
@@ -566,13 +608,13 @@ public sealed class PortalOAuthClientCredentialsTests
         {
             OAuth2 = new PortalOAuth2Options
             {
-                EnableClientCredentials = true,
-                ClientCredentialsFederation = federationOptions ?? new PortalOAuthClientCredentialsFederationOptions(),
+                EnableClientCredentials = config.EnableClientCredentials,
+                ClientCredentialsFederation = config.FederationOptions ?? new PortalOAuthClientCredentialsFederationOptions(),
             },
         });
 
         var jwtService = new PortalJwtAccessTokenService(issuer, options);
-        var federation = new ClientCredentialsFederationService(httpClientFactory ?? new NullHttpClientFactory(), options);
+        var federation = new ClientCredentialsFederationService(config.HttpClientFactory ?? new NullHttpClientFactory(), options);
         var service = new PortalOAuthTokenService(issuer, store, apiKeyStore, clientStore, scopeCatalogue, jwtService, federation, options);
         return (service, issuer, created.Record.ClientId, created.Secret!);
     }

@@ -229,30 +229,48 @@ internal static class SharingOAuth2Endpoints
         return Results.Json(response, SharingRestJsonContext.Default.OAuth2IntrospectionResponse, contentType: JsonContentType);
     }
 
-    // A registered client is held to its own registration. An unknown, deleted,
-    // revoked or expired client, or a redirect_uri outside the client's own list,
-    // is refused directly and never redirected to (RFC 6749 section 4.1.2.1).
-    private static async Task<IResult?> RefuseUnboundClientAsync(HttpContext context, string clientId, string redirectUri)
+    // Active registered clients validate against their own registered redirect URIs.
+    // Unregistered labels (desktop/mobile app ids) fall back to the deployment allow-list.
+    // An unvalidated or disallowed redirect_uri is refused directly and never redirected to (RFC 6749 §4.1.2.1).
+    private static async Task<IResult?> ValidateAuthorizeClientAndRedirectAsync(
+        HttpContext context,
+        string clientId,
+        string redirectUri)
     {
         var services = context.RequestServices;
-        var decision = await services.GetRequiredService<PortalOAuthClientBinding>()
-            .CheckAsync(new PortalOAuthClientCheck(clientId, PortalOAuthNamedUserStep.Authorize, redirectUri), context.RequestAborted)
+        var check = await services.GetRequiredService<PortalOAuthClientBinding>()
+            .CheckWithRegistrationAsync(
+                new PortalOAuthClientCheck(clientId, PortalOAuthNamedUserStep.Authorize, redirectUri),
+                context.RequestAborted)
             .ConfigureAwait(false);
-        if (decision is PortalOAuthClientDecision.Allowed)
+        if (check.Decision is PortalOAuthClientDecision.Allowed)
         {
-            return null;
+            if (check.IsRegisteredClient)
+            {
+                return null;
+            }
+
+            var allowedRedirects = services.GetRequiredService<IOptions<PortalTokenAuthenticationOptions>>()
+                .Value.OAuth2.AllowedRedirectUris;
+            if (PortalOAuthRedirectUriValidator.IsAllowed(redirectUri, allowedRedirects))
+            {
+                return null;
+            }
+
+            SharingRestLog.OAuthRedirectUriRejected(services.GetRequiredService<ILogger<SharingRestLog>>());
+            return StandardErrorHelpers.CreateBadRequest(context, "redirect_uri is not registered for this deployment.");
         }
 
-        if (decision is PortalOAuthClientDecision.GrantNotAllowed)
+        if (check.Decision is PortalOAuthClientDecision.GrantNotAllowed)
         {
             return RedirectError(context, redirectUri, ReadFirst(context.Request.Query["state"]),
                 "unauthorized_client", "This client is not authorized to use the authorization_code grant.");
         }
 
-        SharingRestLog.OAuthClientRejected(services.GetRequiredService<ILogger<SharingRestLog>>(), decision);
+        SharingRestLog.OAuthClientRejected(services.GetRequiredService<ILogger<SharingRestLog>>(), check.Decision);
         return StandardErrorHelpers.CreateBadRequest(
             context,
-            decision is PortalOAuthClientDecision.RedirectNotRegistered
+            check.Decision is PortalOAuthClientDecision.RedirectNotRegistered
                 ? "redirect_uri is not registered for this client."
                 : "client_id is not a registered, active client.");
     }
@@ -282,22 +300,14 @@ internal static class SharingOAuth2Endpoints
             return StandardErrorHelpers.CreateBadRequest(context, "client_id and redirect_uri are required.");
         }
 
-        if (!Uri.TryCreate(redirectUri, UriKind.Absolute, out _))
+        if (!Uri.TryCreate(redirectUri, UriKind.Absolute, out var parsedRedirectUri)
+            || !string.IsNullOrEmpty(parsedRedirectUri.Fragment)
+            || !string.IsNullOrEmpty(parsedRedirectUri.UserInfo))
         {
-            return StandardErrorHelpers.CreateBadRequest(context, "redirect_uri must be an absolute URI.");
+            return StandardErrorHelpers.CreateBadRequest(context, "redirect_uri must be an absolute URI without fragment or user info.");
         }
 
-        // Open-redirect mitigation: the redirect_uri must be registered in
-        // the per-deployment allow-list. A non-allow-listed redirect_uri is rejected
-        // with a direct 400 and is NEVER redirected to (RFC 6749 Â§4.1.2.1) so the
-        // bridge cannot be used to bounce an authorization code to a hostile host.
-        if (!PortalOAuthRedirectUriValidator.IsAllowed(redirectUri, tokenOptions.Value.OAuth2.AllowedRedirectUris))
-        {
-            SharingRestLog.OAuthRedirectUriRejected(logger);
-            return StandardErrorHelpers.CreateBadRequest(context, "redirect_uri is not registered for this deployment.");
-        }
-
-        if (await RefuseUnboundClientAsync(context, clientId, redirectUri).ConfigureAwait(false) is { } clientRefusal)
+        if (await ValidateAuthorizeClientAndRedirectAsync(context, clientId, redirectUri).ConfigureAwait(false) is { } clientRefusal)
         {
             return clientRefusal;
         }

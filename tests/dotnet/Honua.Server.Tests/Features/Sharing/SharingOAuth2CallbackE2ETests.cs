@@ -207,6 +207,56 @@ public sealed class SharingOAuth2CallbackE2ETests : IAsyncLifetime
     [IntegrationTest]
     [Operation(Operations.Security)]
     [Endpoint("GET /sharing/rest/oauth2/authorize")]
+    public async Task Authorize_RegisteredClient_AcceptsOwnRedirectOutsideDeploymentAllowList_WhileUnregisteredClientIsRefused()
+    {
+        const string clientOwnedRedirect = "https://integrator.example.org/oauth/callback";
+        var clients = _fixture.Services.GetRequiredService<IOAuthClientStore>();
+        var registered = await clients.CreateAsync(
+            new OAuthClientRegistration("Integrator app", OAuthClientType.Public, ["authorization_code"], [clientOwnedRedirect], [], null, "test"),
+            CancellationToken.None);
+        using var client = _fixture.CreateClient(allowAutoRedirect: false);
+
+        using var allowedResponse = await client.GetAsync(AuthorizeUrl(registered.Record.ClientId, clientOwnedRedirect));
+        allowedResponse.StatusCode.Should().Be(HttpStatusCode.Redirect);
+        allowedResponse.Headers.Location!.AbsoluteUri.Should().StartWith($"{IdpAuthority}/authorize");
+
+        // Unregistered client_id still falls back to the deployment allow-list and is rejected.
+        using var refusedResponse = await client.GetAsync(AuthorizeUrl("unregistered-app", clientOwnedRedirect));
+        await refusedResponse.AssertGeoServicesErrorAsync(400);
+        refusedResponse.Headers.Location.Should().BeNull();
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Security)]
+    [Endpoint("POST /sharing/rest/oauth2/token")]
+    public async Task Token_RegisteredClientCredentialsClient_SucceedsWhenEnableClientCredentialsFlagIsOff()
+    {
+        var scopes = _fixture.Services.GetRequiredService<IOAuthScopeCatalogue>();
+        await scopes.DefineAsync(new OAuthScopeDefinition("features:read", "Read features", ["services:read"]), CancellationToken.None);
+        var clients = _fixture.Services.GetRequiredService<IOAuthClientStore>();
+        var registered = await clients.CreateAsync(
+            new OAuthClientRegistration("Launch Stack integrator", OAuthClientType.Confidential, ["client_credentials"], [], ["features:read"], null, "test"),
+            CancellationToken.None);
+
+        using var client = _fixture.CreateClient(allowAutoRedirect: false);
+        using var content = new FormUrlEncodedContent(new[]
+        {
+            new KeyValuePair<string, string>("grant_type", "client_credentials"),
+            new KeyValuePair<string, string>("client_id", registered.Record.ClientId),
+            new KeyValuePair<string, string>("client_secret", registered.Secret!),
+            new KeyValuePair<string, string>("scope", "features:read"),
+        });
+
+        using var response = await client.PostAsync("/sharing/rest/oauth2/token", content);
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        doc.RootElement.GetProperty("access_token").GetString().Should().NotBeNullOrWhiteSpace();
+        doc.RootElement.GetProperty("scope").GetString().Should().Be("features:read");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Security)]
+    [Endpoint("GET /sharing/rest/oauth2/authorize")]
     public async Task Authorize_DeletedRegisteredClient_IsRefusedWithoutRedirect()
     {
         var clients = _fixture.Services.GetRequiredService<IOAuthClientStore>();

@@ -64,20 +64,26 @@ internal sealed class PortalOAuthTokenService(
         {
             AuthorizationCodeGrant => await ExchangeAuthorizationCodeAsync(request, requestBinding, cancellationToken).ConfigureAwait(false),
             RefreshTokenGrant => await ExchangeRefreshTokenAsync(request, requestBinding, cancellationToken).ConfigureAwait(false),
-            // client_credentials is only honored when the operator has explicitly
-            // opted in (ADR-0053). With the flag off the grant falls through to
-            // the unsupported_grant_type default below — byte-for-byte the prior
-            // behavior — so no existing deployment gains a credential path implicitly.
+            // First-class clients registered in the OAuth client registry are explicitly
+            // created by a human platform administrator for client_credentials. The
+            // EnableClientCredentials flag continues to gate the Admin API-key fallback
+            // and IdP federation so existing deployments do not gain an implicit API-key bridge.
             ClientCredentialsGrant when _tokenOptions.OAuth2.EnableClientCredentials
-                => await ExchangeClientCredentialsAsync(request, cancellationToken).ConfigureAwait(false),
+                => await ExchangeClientCredentialsAsync(request, allowApiKeyAndFederation: true, cancellationToken).ConfigureAwait(false),
+            ClientCredentialsGrant when IsRegisteredClientId(request.ClientId)
+                => await ExchangeClientCredentialsAsync(request, allowApiKeyAndFederation: false, cancellationToken).ConfigureAwait(false),
             _ => PortalOAuthTokenResult.Failure(
                 "unsupported_grant_type",
                 "Only authorization_code and refresh_token grants are supported."),
         };
     }
 
+    private static bool IsRegisteredClientId(string? clientId)
+        => !string.IsNullOrWhiteSpace(clientId) && OAuthClientIdentifiers.HasRegistryShape(clientId);
+
     private async Task<PortalOAuthTokenResult> ExchangeClientCredentialsAsync(
         PortalOAuthTokenRequest request,
+        bool allowApiKeyAndFederation,
         CancellationToken cancellationToken)
     {
         var secret = request.ClientSecret;
@@ -116,6 +122,12 @@ internal sealed class PortalOAuthTokenService(
 
             return await IssueClientCredentialsAsync(client, request.Scope, registeredIp, cancellationToken)
                 .ConfigureAwait(false);
+        }
+
+        if (!allowApiKeyAndFederation)
+        {
+            // Do not distinguish unknown-client from bad-secret (RFC 6749 §5.2).
+            return PortalOAuthTokenResult.Failure("invalid_client", "Client authentication failed.");
         }
 
         // Increment 1 backward-compatible fallback (ADR-0053): when no first-class
