@@ -281,13 +281,15 @@ internal sealed partial class MultiAuthorityConfigurationManager
 
     private static AuthoritySource[] CreateHttpSources(
         IReadOnlyCollection<AuthorityDefinition> authorities,
-        DiscoveryEndpointPolicy policy)
+        DiscoveryEndpointPolicy policy,
+        HttpClient? backchannelHttpClient = null)
     {
         ArgumentNullException.ThrowIfNull(authorities);
         var requireHttps = (policy & DiscoveryEndpointPolicy.AllowHttp) == 0;
-        var httpClient = (policy & DiscoveryEndpointPolicy.AllowPrivateNetworks) != 0
-            ? OidcBackchannelHttpHandler.GetSharedClientAllowingPrivateNetworks()
-            : OidcBackchannelHttpHandler.GetSharedPublicOnlyClient();
+        var httpClient = backchannelHttpClient
+            ?? ((policy & DiscoveryEndpointPolicy.AllowPrivateNetworks) != 0
+                ? OidcBackchannelHttpHandler.GetSharedClientAllowingPrivateNetworks()
+                : OidcBackchannelHttpHandler.GetSharedPublicOnlyClient());
         var retriever = new HttpDocumentRetriever(httpClient) { RequireHttps = requireHttps };
 
         return authorities

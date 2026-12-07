@@ -150,6 +150,7 @@ def create_identity_fixture(project_dir, human_port, identity_port):
             "Oidc__Enabled": "true", "Oidc__Generic__Enabled": "true",
             "Oidc__Generic__Authority": identity.issuer,
             "Oidc__Generic__ClientId": "lifecycle-console",
+            "Oidc__AllowPrivateNetworkAuthorities": "true",
             "Oidc__AdminAuthCallbackUri": human_base + "/admin/auth/callback"}}}}))
     return identity, human_base, overlay
 

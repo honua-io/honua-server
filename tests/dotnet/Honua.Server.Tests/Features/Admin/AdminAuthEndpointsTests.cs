@@ -1079,6 +1079,8 @@ public sealed partial class AdminAuthEndpointsTests : IClassFixture<AdminAuthEnd
         public string? IdTokenOverride { get; set; }
         public string? NonceOverride { get; set; }
         public string? IssuerOverride { get; set; }
+        public bool RejectRefreshGrant { get; set; }
+        public string? RefreshIdTokenOverride { get; set; }
 
         public HttpClient CreateClient(string name) =>
             new(_handler, disposeHandler: false) { BaseAddress = new Uri("https://stub.local") };
@@ -1092,6 +1094,8 @@ public sealed partial class AdminAuthEndpointsTests : IClassFixture<AdminAuthEnd
             IdTokenOverride = null;
             NonceOverride = null;
             IssuerOverride = null;
+            RejectRefreshGrant = false;
+            RefreshIdTokenOverride = null;
         }
 
         public void Dispose()
@@ -1137,39 +1141,47 @@ public sealed partial class AdminAuthEndpointsTests : IClassFixture<AdminAuthEnd
                 if (request.Method == HttpMethod.Post &&
                     string.Equals(request.RequestUri!.ToString(), owner._endpoints.TokenEndpoint, StringComparison.Ordinal))
                 {
-                    var formBody = await request.Content!.ReadAsStringAsync(cancellationToken);
-                    owner.LastTokenFormValues.Clear();
-                    foreach (var pair in QueryHelpers.ParseQuery(formBody))
-                    {
-                        owner.LastTokenFormValues[pair.Key] = pair.Value.ToString();
-                    }
-
-                    var accessToken = owner.AccessTokenOverride ?? owner._accessToken;
-                    var idToken = owner.IdTokenOverride
-                        ?? owner._idToken
-                        ?? CreateIdToken(new IdTokenSpec { Nonce = owner.NonceOverride, Issuer = owner.IssuerOverride });
-                    var idTokenJson = $"\"{idToken}\"";
-                    var tokenJson = $$"""
-                        {
-                          "access_token": "{{accessToken}}",
-                          "id_token": {{idTokenJson}},
-                          "refresh_token": "refresh-token",
-                          "token_type": "Bearer",
-                          "expires_in": 3600,
-                          "scope": "openid profile"
-                        }
-                        """;
-
-                    return new HttpResponseMessage(HttpStatusCode.OK)
-                    {
-                        Content = new StringContent(tokenJson, Encoding.UTF8, "application/json")
-                    };
+                    return await HandleTokenPostAsync(request, cancellationToken);
                 }
 
                 using var scope = new AssertionScope();
                 request.RequestUri!.ToString().Should().BeOneOf(owner._expectedDiscoveryUrl, owner._jwksEndpoint, owner._endpoints.TokenEndpoint);
                 request.Method.Should().BeOneOf(HttpMethod.Get, HttpMethod.Post);
                 return new HttpResponseMessage(HttpStatusCode.InternalServerError);
+            }
+
+            private async Task<HttpResponseMessage> HandleTokenPostAsync(
+                HttpRequestMessage request,
+                CancellationToken cancellationToken)
+            {
+                var formBody = await request.Content!.ReadAsStringAsync(cancellationToken);
+                owner.LastTokenFormValues.Clear();
+                foreach (var pair in QueryHelpers.ParseQuery(formBody))
+                {
+                    owner.LastTokenFormValues[pair.Key] = pair.Value.ToString();
+                }
+
+                var isRefreshGrant = owner.LastTokenFormValues.TryGetValue("grant_type", out var grantType)
+                    && string.Equals(grantType, "refresh_token", StringComparison.Ordinal);
+                if (isRefreshGrant && owner.RejectRefreshGrant)
+                {
+                    return new HttpResponseMessage(HttpStatusCode.BadRequest)
+                    {
+                        Content = new StringContent("""{"error":"invalid_grant"}""", Encoding.UTF8, "application/json")
+                    };
+                }
+
+                var accessToken = owner.AccessTokenOverride ?? owner._accessToken;
+                var idToken = (isRefreshGrant ? owner.RefreshIdTokenOverride : null)
+                    ?? owner.IdTokenOverride
+                    ?? owner._idToken
+                    ?? CreateIdToken(new IdTokenSpec { Nonce = owner.NonceOverride, Issuer = owner.IssuerOverride });
+                var tokenJson =
+                    $$"""{"access_token":"{{accessToken}}","id_token":"{{idToken}}","refresh_token":"refresh-token","token_type":"Bearer","expires_in":3600,"scope":"openid profile"}""";
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(tokenJson, Encoding.UTF8, "application/json")
+                };
             }
         }
     }

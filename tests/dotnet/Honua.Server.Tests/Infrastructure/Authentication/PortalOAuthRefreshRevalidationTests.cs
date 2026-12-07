@@ -161,6 +161,77 @@ public sealed class PortalOAuthRefreshRevalidationTests
         Assert.Equal("unauthorized_client", result.Error);
     }
 
+    [UnitTest]
+    public async Task Refresh_WithServerSideIdpRefreshToken_ExtendsPastInitialIdTokenExpiryAndFailsClosedWhenDisabled()
+    {
+        var clock = new MutableTimeProvider(new DateTimeOffset(2026, 12, 7, 10, 0, 0, TimeSpan.Zero));
+        var accountActive = true;
+        var idpRefresher = CreateScriptedIdpRefresher(clock, () => accountActive);
+        var harness = CreateIdpRefreshHarness(idpRefresher, clock);
+        var code = await SeedIdpRefreshCodeAsync(harness.Store, clock.GetUtcNow());
+
+        var initial = await harness.Service.ExchangeAsync(
+            new PortalOAuthTokenRequest("authorization_code", code, PkceVerifier, "http://127.0.0.1:49152/callback", ClientId, null, true),
+            "binding", CancellationToken.None);
+        Assert.True(initial.Succeeded, initial.ErrorDescription);
+        Assert.InRange(initial.ExpiresInSeconds, 3500, 3600);
+
+        clock.Advance(TimeSpan.FromMinutes(61));
+        var extended = await harness.Service.ExchangeAsync(Refresh(initial.RefreshToken!), "binding", CancellationToken.None);
+        Assert.True(extended.Succeeded, extended.ErrorDescription);
+        Assert.InRange(extended.ExpiresInSeconds, 3500, 3600);
+        Assert.Equal("idp-refresh-initial", idpRefresher.LastRefreshToken);
+
+        var rotatedRecord = await harness.Store.GetRefreshTokenAsync(extended.RefreshToken!, CancellationToken.None);
+        Assert.Equal("idp-refresh-rotated", rotatedRecord!.IdpRefreshToken);
+        Assert.Equal(clock.GetUtcNow().AddMinutes(60), rotatedRecord.Principal.Source!.ExpiresAt);
+
+        accountActive = false;
+        var disabled = await harness.Service.ExchangeAsync(Refresh(extended.RefreshToken!), "binding", CancellationToken.None);
+        Assert.False(disabled.Succeeded);
+        Assert.Equal("invalid_grant", disabled.Error);
+        Assert.Null(await harness.Store.GetRefreshTokenAsync(extended.RefreshToken!, CancellationToken.None));
+    }
+
+    private static ScriptedIdpRefresher CreateScriptedIdpRefresher(MutableTimeProvider clock, Func<bool> isActive) => new(request =>
+    {
+        if (!isActive())
+        {
+            return PortalOAuthIdpRefreshResult.Rejected("invalid_grant", "User account is disabled.");
+        }
+
+        var refreshedPrincipal = new PortalOAuthPrincipal
+        {
+            PrincipalId = request.ExpectedPrincipal.PrincipalId,
+            Username = request.ExpectedPrincipal.Username,
+            DisplayName = request.ExpectedPrincipal.DisplayName,
+            Roles = request.ExpectedPrincipal.Roles,
+            RolesRequireClaimsMappingEntitlement = false,
+            RolesWithoutClaimsMapping = request.ExpectedPrincipal.Roles,
+            Source = new PortalCredentialSource(
+                PortalCredentialSourceKind.FederatedToken,
+                Reference: request.ExpectedPrincipal.Source?.Reference,
+                ExpiresAt: clock.GetUtcNow().AddMinutes(60)),
+        };
+        return PortalOAuthIdpRefreshResult.Succeeded(refreshedPrincipal, "idp-refresh-rotated");
+    });
+
+    private static Task<string> SeedIdpRefreshCodeAsync(PortalOAuthStore store, DateTimeOffset now)
+        => store.CreateAuthorizationCodeAsync(
+            new PortalOAuthAuthorizationCode
+            {
+                ClientId = ClientId,
+                RedirectUri = "http://127.0.0.1:49152/callback",
+                CodeChallenge = PkceVerifier,
+                CodeChallengeMethod = "plain",
+                ExpirationMinutes = 60,
+                Principal = Principal(["viewer"], sourceExpiresAt: now.AddMinutes(60)),
+                ProviderKey = "oidc",
+                IdpRefreshToken = "idp-refresh-initial",
+                ExpiresAt = now.AddMinutes(5),
+            },
+            CancellationToken.None);
+
     private static PortalOAuthTokenRequest Refresh(string refreshToken, string clientId = ClientId) => new(
         GrantType: "refresh_token",
         Code: null,
@@ -216,6 +287,30 @@ public sealed class PortalOAuthRefreshRevalidationTests
             ExpiresAt: sourceExpiresAt),
     };
 
+    private static Harness CreateIdpRefreshHarness(IPortalOAuthIdpRefresher idpRefresher, TimeProvider timeProvider)
+    {
+        var store = new PortalOAuthStore(new InMemorySecurityTokenStore(), NullLogger<PortalOAuthStore>.Instance, timeProvider);
+        var options = Options.Create(new PortalTokenAuthenticationOptions
+        {
+            OAuth2 = new PortalOAuth2Options { RotateRefreshTokens = true },
+            RequireHttps = false,
+        });
+        var services = new ServiceCollection();
+        services.AddSingleton<IPortalTokenSourceValidator>(new PortalTokenSourceValidator(services.BuildServiceProvider(), timeProvider));
+        var issuer = new PortalTokenIssuer(new Honua.Infrastructure.Security.InMemorySecurityTokenStore(),
+            NullLogger<PortalTokenIssuer>.Instance,
+            serviceProvider: services.BuildServiceProvider());
+        var service = new PortalOAuthTokenService(
+            issuer, store, new InMemoryAdminApiKeyStore(), new InMemoryOAuthClientStore(),
+            new InMemoryOAuthScopeCatalogue(), new PortalJwtAccessTokenService(issuer, options),
+            new ClientCredentialsFederationService(new NullHttpClientFactory(), options), options)
+        {
+            IdpRefresher = idpRefresher,
+            TimeProvider = timeProvider,
+        };
+        return new Harness(service, store, issuer);
+    }
+
     private static Harness CreateHarness(
         IPrincipalMembershipSource? membership = null,
         IOAuthClientStore? clients = null)
@@ -242,6 +337,29 @@ public sealed class PortalOAuthRefreshRevalidationTests
             options,
             membership);
         return new Harness(service, store, issuer);
+    }
+
+    private sealed class MutableTimeProvider(DateTimeOffset initial) : TimeProvider
+    {
+        private DateTimeOffset _now = initial;
+
+        public override DateTimeOffset GetUtcNow() => _now;
+
+        public void Advance(TimeSpan delta) => _now += delta;
+    }
+
+    private sealed class ScriptedIdpRefresher(Func<PortalOAuthIdpRefreshRequest, PortalOAuthIdpRefreshResult> handler)
+        : IPortalOAuthIdpRefresher
+    {
+        public string? LastRefreshToken { get; private set; }
+
+        public Task<PortalOAuthIdpRefreshResult> RefreshAsync(
+            PortalOAuthIdpRefreshRequest request,
+            CancellationToken cancellationToken)
+        {
+            LastRefreshToken = request.IdpRefreshToken;
+            return Task.FromResult(handler(request));
+        }
     }
 
     private sealed record Harness(PortalOAuthTokenService Service, PortalOAuthStore Store, PortalTokenIssuer Issuer);

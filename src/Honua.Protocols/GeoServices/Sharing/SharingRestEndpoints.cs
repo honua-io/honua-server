@@ -432,6 +432,7 @@ public static class SharingRestEndpoints
             {
                 RolesDependOnlyOnRoleClaimSelection = verified.RolesDependOnlyOnRoleClaimSelection,
                 Permissions = verified.Permissions,
+                Username = verified.Username,
             },
             context.RequestAborted).ConfigureAwait(false);
 
@@ -1109,8 +1110,8 @@ public static class SharingRestEndpoints
     }
 
     private static string ResolveUsername(ClaimsPrincipal principal)
-        => principal.FindFirstValue(ClaimTypes.NameIdentifier)
-            ?? principal.FindFirstValue("preferred_username")
+        => ServiceDataEditorAuthorization.ResolveReadableLogin(principal)
+            ?? principal.FindFirstValue(ClaimTypes.NameIdentifier)
             ?? principal.FindFirstValue("sub")
             ?? principal.Identity?.Name
             ?? "user";

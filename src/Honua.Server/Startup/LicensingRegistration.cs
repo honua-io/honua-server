@@ -62,8 +62,14 @@ internal static class LicensingRegistration
         services.AddResilientHttpClient(
             "AdminAuthOidc",
             "admin-auth-oidc",
-            HttpResiliencePolicies.FastApiDefaults,
-            configureHandler: () => OidcBackchannelHttpHandler.CreateForEnvironment(environment));
+            HttpResiliencePolicies.FastApiDefaults)
+            .ConfigurePrimaryHttpMessageHandler(provider => OidcBackchannelHttpHandler.CreateForOidc(
+                new OidcBackchannelHandlerOptions
+                {
+                    Environment = environment,
+                    GetOidcOptions = () => provider.GetService<Microsoft.Extensions.Options.IOptions<OidcAuthenticationOptions>>()?.Value,
+                    RuntimeProviders = provider.GetService<IOidcRuntimeProviderSource>(),
+                }));
 
         return services;
     }

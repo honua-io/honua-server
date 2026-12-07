@@ -16,13 +16,15 @@ namespace Honua.Infrastructure.Authentication;
 // sign-out is effective on the next request anywhere.
 internal sealed partial class AdminAuthSessionStore(
     ISecurityTokenStore tokens,
-    ILogger<AdminAuthSessionStore> logger)
+    ILogger<AdminAuthSessionStore> logger,
+    TimeProvider? timeProvider = null)
 {
     public const string PendingSessionCookieName = "honua_admin_login";
     public const string AuthSessionCookieName = "honua_admin_session";
 
     private const string PendingSessionFamily = "pending";
     private const string AuthSessionFamily = "session";
+    private readonly TimeProvider _timeProvider = timeProvider ?? TimeProvider.System;
 
     public Task<string> CreatePendingSessionAsync(
         string providerKey,
@@ -105,6 +107,19 @@ internal sealed partial class AdminAuthSessionStore(
         return sessionId;
     }
 
+    public Task UpdateAuthenticatedSessionAsync(
+        string sessionId,
+        AdminAuthAuthenticatedSession session,
+        CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(sessionId);
+        ArgumentNullException.ThrowIfNull(session);
+        return SetAsync(
+            new SecurityTokenKey(SecurityTokenKind.AdminSession, sessionId),
+            StoredSession.Of(session, AdminAuthSessionStoreJsonContext.Default.AdminAuthAuthenticatedSession, session.ExpiresAt),
+            cancellationToken);
+    }
+
     public async Task<AdminAuthAuthenticatedSession?> GetAuthenticatedSessionAsync(string? sessionId, CancellationToken cancellationToken)
     {
         return await GetAsync(
@@ -146,7 +161,7 @@ internal sealed partial class AdminAuthSessionStore(
         try
         {
             await tokens.StoreAsync(BearerBindingKey(binding), ReadOnlyMemory<byte>.Empty,
-                sessionExpiresAt - DateTimeOffset.UtcNow, cancellationToken).ConfigureAwait(false);
+                sessionExpiresAt - _timeProvider.GetUtcNow(), cancellationToken).ConfigureAwait(false);
         }
         catch (Exception storeFailure) when (storeFailure is not OutOfMemoryException and not OperationCanceledException)
         {
@@ -181,12 +196,17 @@ internal sealed partial class AdminAuthSessionStore(
         string? sessionId, CancellationToken cancellationToken)
     {
         var session = await GetAuthenticatedSessionAsync(sessionId, cancellationToken).ConfigureAwait(false);
-        return session?.Origin is AdminAuthSessionOrigin.InteractiveOidc or AdminAuthSessionOrigin.Builtin ? session : null;
+        if (session?.Origin is not (AdminAuthSessionOrigin.InteractiveOidc or AdminAuthSessionOrigin.Builtin))
+        {
+            return null;
+        }
+
+        return session.EffectiveCredentialExpiresAt > _timeProvider.GetUtcNow() ? session : null;
     }
 
     // A session another node will not see must not look created, so a store failure reaches the caller.
     private Task SetAsync(SecurityTokenKey key, StoredSession session, CancellationToken cancellationToken)
-        => tokens.StoreAsync(key, session.Payload, session.ExpiresAt - DateTimeOffset.UtcNow, cancellationToken);
+        => tokens.StoreAsync(key, session.Payload, session.ExpiresAt - _timeProvider.GetUtcNow(), cancellationToken);
 
     private readonly record struct StoredSession(byte[] Payload, DateTimeOffset ExpiresAt)
     {
@@ -223,7 +243,7 @@ internal sealed partial class AdminAuthSessionStore(
         }
 
         var session = JsonSerializer.Deserialize(stored.Payload, typeInfo);
-        return session is null || session.ExpiresAt <= DateTimeOffset.UtcNow ? null : session;
+        return session is null || session.ExpiresAt <= _timeProvider.GetUtcNow() ? null : session;
     }
 
     private static string CreateSessionId()
@@ -268,7 +288,21 @@ internal sealed class AdminAuthAuthenticatedSession : AdminAuthSessionState
 
     public string? IdToken { get; init; }
 
+    // Stored server-side only; never serialized to browser responses or cookies.
+    public string? RefreshToken { get; init; }
+
+    // When set, marks when the upstream IdP credential must be re-verified before continuing the session.
+    public DateTimeOffset? CredentialExpiresAt { get; init; }
+
     public required AdminAuthSessionClaim[] Claims { get; init; }
+
+    [JsonIgnore]
+    internal DateTimeOffset EffectiveCredentialExpiresAt => CredentialExpiresAt ?? ExpiresAt;
+
+    internal bool RequiresIdpRefresh(DateTimeOffset now)
+        => Origin == AdminAuthSessionOrigin.InteractiveOidc
+            && CredentialExpiresAt is { } credentialExpiresAt
+            && credentialExpiresAt <= now;
 }
 
 internal sealed class AdminAuthSessionClaim

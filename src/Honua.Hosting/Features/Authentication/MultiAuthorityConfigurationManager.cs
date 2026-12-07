@@ -30,7 +30,7 @@ internal sealed partial class MultiAuthorityConfigurationManager : IConfiguratio
         IReadOnlyCollection<string> authorities,
         DiscoveryEndpointPolicy policy,
         JwksRefreshOptions? refreshOptions = null)
-        : this(CreateHttpSources(ToDefinitions(authorities), policy), refreshOptions)
+        : this(CreateHttpSources(ToDefinitions(authorities), policy, refreshOptions?.BackchannelHttpClient), refreshOptions)
     {
     }
 
@@ -38,7 +38,7 @@ internal sealed partial class MultiAuthorityConfigurationManager : IConfiguratio
         IReadOnlyCollection<AuthorityDefinition> authorities,
         DiscoveryEndpointPolicy policy,
         JwksRefreshOptions? refreshOptions = null)
-        : this(CreateHttpSources(authorities, policy), refreshOptions)
+        : this(CreateHttpSources(authorities, policy, refreshOptions?.BackchannelHttpClient), refreshOptions)
     {
     }
 
