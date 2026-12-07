@@ -9,8 +9,11 @@ using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Geoprocessing;
 using Honua.Geoprocessing.Execution;
 using Honua.ControlPlane;
+using Honua.Core.Features.Infrastructure.Crs;
+using Honua.Core.Features.Shared.Models;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Helpers;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using NetTopologySuite.Features;
 using NetTopologySuite.Geometries;
@@ -83,6 +86,48 @@ public sealed class ManagedBufferAggregateExecutorTests : ManagedExecutorTestBas
         status.Should().Be(ExecutionJobStatus.Succeeded);
         ReadFeatures(uri!).Should().ContainSingle().Subject.Geometry.EnvelopeInternal.Width
             .Should().BeApproximately(2 * 500 * 0.3048 * 3937d / 1200d, 1e-6);
+    }
+
+    [UnitTheory]
+    [InlineData(3424)]
+    [InlineData(3734)]
+    [InlineData(3759)]
+    [InlineData(2287)]
+    public async Task UsSurveyFootStatePlaneInput_BuffersFeetInCrsFeet(int footSrid)
+    {
+        var (status, uri) = await RunAsync(
+            new ManagedBufferAggregateExecutor(Options()),
+            ManagedBufferAggregateExecutor.HandledProcessId,
+            ("input", InCrs(footSrid, Feature(PointIn(footSrid, 500_000, 500_000)))),
+            ("distance", "500"),
+            ("unit", "feet"));
+
+        status.Should().Be(ExecutionJobStatus.Succeeded);
+        (ReadFeatures(uri!).Should().ContainSingle().Subject.Geometry.EnvelopeInternal.Width / 2)
+            .Should().BeApproximately(500, 1, "500 international feet is 499.999 US survey feet");
+    }
+
+    [UnitTest]
+    public async Task FootCrsResolvedFromRegistry_BuffersInCrsFeet()
+    {
+        const int OhioNorthHarnFeet = 3753;
+        var classifier = Substitute.For<IGeographicSridClassifier>();
+        classifier.IsGeographicAsync(OhioNorthHarnFeet, Arg.Any<CancellationToken>()).Returns(false);
+        classifier.TryResolveLinearUnitFactorAsync(OhioNorthHarnFeet, Arg.Any<CancellationToken>())
+            .Returns(CrsLinearUnitFactor.UsSurveyFootMeters);
+        await using var services = new ServiceCollection().AddSingleton(classifier).BuildServiceProvider();
+        var frame = new CrsMeasurementFrame(services.GetRequiredService<IServiceScopeFactory>());
+
+        var (status, uri) = await RunAsync(
+            new ManagedBufferAggregateExecutor(Options(), frame),
+            ManagedBufferAggregateExecutor.HandledProcessId,
+            ("input", InCrs(OhioNorthHarnFeet, Feature(PointIn(OhioNorthHarnFeet, 2_000_000, 500_000)))),
+            ("distance", "500"),
+            ("unit", "feet"));
+
+        status.Should().Be(ExecutionJobStatus.Succeeded);
+        (ReadFeatures(uri!).Should().ContainSingle().Subject.Geometry.EnvelopeInternal.Width / 2)
+            .Should().BeApproximately(500, 1);
     }
 
     [UnitTest]

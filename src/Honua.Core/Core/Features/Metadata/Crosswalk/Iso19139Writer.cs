@@ -26,7 +26,7 @@ public static class Iso19139Writer
             new XElement(Gmd + "language", Language(iso, metadata.Language)),
             new XElement(Gmd + "characterSet", iso.Code(Gmd + "MD_CharacterSetCode", "utf8")),
             new XElement(Gmd + "hierarchyLevel", iso.Code(Gmd + "MD_ScopeCode", scope)),
-            Responsible(iso, Gmd + "contact", MetadataContact(metadata)),
+            Responsible(iso, Gmd + "contact", IsoXml.Named(MetadataContact(metadata), metadata.Title)),
             new XElement(Gmd + "dateStamp", iso.DateTime(metadata.MetadataDate)),
             new XElement(Gmd + "metadataStandardName", iso.Text("ISO 19115:2003/19139")),
             new XElement(Gmd + "metadataStandardVersion", iso.Text("1.0")),
@@ -47,7 +47,7 @@ public static class Iso19139Writer
                     new XElement(Gmd + "dateType", iso.Code(Gmd + "CI_DateTypeCode", "revision")))))),
             new XElement(Gmd + "abstract", iso.Text(metadata.Description ?? metadata.Title)),
             metadata.Attribution is { } credit ? new XElement(Gmd + "credit", iso.Text(credit)) : null,
-            Iso19139Contacts(metadata).Select(contact => Responsible(iso, Gmd + "pointOfContact", contact)),
+            Iso19139Contacts(metadata).Select(contact => Responsible(iso, Gmd + "pointOfContact", IsoXml.Named(contact, metadata.Title))),
             metadata.UpdateFrequency is { } frequency && MetadataV2DescriptiveCodes.Iso19139MaintenanceFrequencies.Contains(frequency)
                 ? new XElement(Gmd + "resourceMaintenance", new XElement(Gmd + "MD_MaintenanceInformation",
                     new XElement(Gmd + "maintenanceAndUpdateFrequency", iso.Code(Gmd + "MD_MaintenanceFrequencyCode", frequency))))
@@ -95,6 +95,8 @@ public static class Iso19139Writer
 
     private static XElement Responsible(IsoXml iso, XName property, MetadataV2ResponsibleParty party)
     {
+        var phone = party.Phone is null ? null : new XElement(Gmd + "phone", new XElement(Gmd + "CI_Telephone",
+            new XElement(Gmd + "voice", iso.Text(party.Phone))));
         var email = party.Email is null ? null : new XElement(Gmd + "address", new XElement(Gmd + "CI_Address",
             new XElement(Gmd + "electronicMailAddress", iso.Text(party.Email))));
         var online = party.Url is null ? null : new XElement(Gmd + "onlineResource", new XElement(Gmd + "CI_OnlineResource",
@@ -102,7 +104,9 @@ public static class Iso19139Writer
         return new XElement(property, new XElement(Gmd + "CI_ResponsibleParty",
             party.Name is null ? null : new XElement(Gmd + "individualName", iso.Text(party.Name)),
             party.Organization is null ? null : new XElement(Gmd + "organisationName", iso.Text(party.Organization)),
-            email is null && online is null ? null : new XElement(Gmd + "contactInfo", new XElement(Gmd + "CI_Contact", email, online)),
+            phone is null && email is null && online is null
+                ? null
+                : new XElement(Gmd + "contactInfo", new XElement(Gmd + "CI_Contact", phone, email, online)),
             new XElement(Gmd + "role", iso.Code(Gmd + "CI_RoleCode", party.Role))));
     }
 

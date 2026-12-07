@@ -205,6 +205,7 @@ public sealed class MapServerEndpointTests : MapServerEndpointTestBase
         layer.AdvancedQueryCapabilities.SupportsStatistics.Should().BeTrue();
         layer.AdvancedQueryCapabilities.SupportsOrderBy.Should().BeTrue();
         layer.AdvancedQueryCapabilities.SupportsQueryWithDistance.Should().BeTrue();
+        layer.AdvancedQueryCapabilities.SupportsSqlExpression.Should().BeFalse();
         layer.TimeInfo.Should().NotBeNull();
         layer.TimeInfo!.StartTimeField.Should().Be("timestamp");
     }

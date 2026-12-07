@@ -143,17 +143,14 @@ public sealed class AdminApiKeyEndpointsTests(AdminApiKeyEndpointsTests.ApiKeyHo
     [Endpoint("GET /api/v1/admin/api-keys/{id}/effective-permissions")]
     public async Task ExpiredApiKey_CannotAuthenticateAndReportsExpiredPermissions()
     {
-        var created = await CreateApiKeyAsync(
-            "expired-contract-key",
-            DateTimeOffset.UtcNow.AddMinutes(-5),
-            ["admin:read"]);
+        var created = await CreateExpiredApiKeyAsync("expired-contract-key", ["admin:read"]);
 
         using var expiredClient = CreateApiKeyClient(created.Key);
         var authResponse = await expiredClient.GetAsync("/api/v1/admin/api-keys");
         Assert.Equal(HttpStatusCode.Unauthorized, authResponse.StatusCode);
 
         var permissionsResponse = await _client.GetAsync(
-            $"/api/v1/admin/api-keys/{created.ApiKey.Id}/effective-permissions");
+            $"/api/v1/admin/api-keys/{created.Record.Id}/effective-permissions");
 
         Assert.Equal(HttpStatusCode.OK, permissionsResponse.StatusCode);
         var permissions = JsonSerializer.Deserialize<ApiResponse<AdminApiKeyEffectivePermissionsResponse>>(
@@ -458,6 +455,9 @@ public sealed class AdminApiKeyEndpointsTests(AdminApiKeyEndpointsTests.ApiKeyHo
     [InlineData("read:nosuch", "does not exist")]
     [InlineData("write:nosuch/parcels", "does not exist")]
     [InlineData("execute:nosuch/geometry.area", "does not exist")]
+    [InlineData("read:svc-test", "does not exist")]
+    [InlineData("read:test/nope", "does not publish")]
+    [InlineData("write:test/Test Layers", "does not publish")]
     [Endpoint("POST /api/v1/admin/api-keys")]
     public async Task CreateApiKey_WithUnknownGrantOrService_ReturnsBadRequestNamingTheGrant(string grant, string guidance)
     {
@@ -485,20 +485,46 @@ public sealed class AdminApiKeyEndpointsTests(AdminApiKeyEndpointsTests.ApiKeyHo
 
     [IntegrationTest]
     [Endpoint("POST /api/v1/admin/api-keys")]
+    public async Task CreateApiKey_GrantNamingAPublishedLayer_IsCreated()
+    {
+        var created = await CreateApiKeyAsync(
+            "existing-layer-key",
+            permissions: [$"read:{WebAppFixture.TestServiceId}/test layer", $"write:{WebAppFixture.TestServiceId}/Test Layer"]);
+
+        Assert.Equal(2, created.ApiKey.Permissions.Count);
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/api-keys")]
+    public async Task CreateApiKey_WithPastExpiry_ReturnsBadRequestAndStoresNoKey()
+    {
+        const string name = "past-expiry-key";
+        var response = await _client.PostAsJsonAsync(
+            "/api/v1/admin/api-keys",
+            new CreateAdminApiKeyRequest { Name = name, Permissions = ["admin:read"], ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(-1) },
+            _jsonOptions);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Contains("expiresAt must be in the future", await response.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+        var stored = await _fixture.Services.GetRequiredService<IAdminApiKeyStore>().ListAsync(CancellationToken.None);
+        Assert.DoesNotContain(stored, record => record.Name == name);
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/api-keys")]
     [Endpoint("POST /api/v1/admin/api-keys/{id}/rotate")]
     [Endpoint("GET /api/v1/admin/api-keys/{id}/effective-permissions")]
     public async Task RotateApiKey_AfterExpiry_IsRejectedRatherThanIssuingUnusableMaterial()
     {
         // Rotation preserves ExpiresAt, so a "successful" rotation of an expired key would
         // hand back a credential authentication rejects on the very next request.
-        var created = await CreateApiKeyAsync("expired-rotate-key", expiresAt: DateTimeOffset.UtcNow.AddMinutes(-5));
-        Assert.Equal("expired", created.ApiKey.Status);
+        var created = await CreateExpiredApiKeyAsync("expired-rotate-key", ["admin:*"]);
 
-        var rotate = await _client.PostAsync($"/api/v1/admin/api-keys/{created.ApiKey.Id}/rotate", content: null);
+        var rotate = await _client.PostAsync($"/api/v1/admin/api-keys/{created.Record.Id}/rotate", content: null);
 
         Assert.Equal(HttpStatusCode.NotFound, rotate.StatusCode);
         var effective = await _client.GetFromJsonAsync<ApiResponse<AdminApiKeyEffectivePermissionsResponse>>(
-            $"/api/v1/admin/api-keys/{created.ApiKey.Id}/effective-permissions", _jsonOptions);
+            $"/api/v1/admin/api-keys/{created.Record.Id}/effective-permissions", _jsonOptions);
         Assert.NotNull(effective);
         Assert.NotNull(effective.Data);
         Assert.Equal("expired", effective.Data.Status);
@@ -675,6 +701,11 @@ public sealed class AdminApiKeyEndpointsTests(AdminApiKeyEndpointsTests.ApiKeyHo
         using var response = await client.SendAsync(request);
         return response.StatusCode;
     }
+
+    // The create endpoint refuses a past expiry, so an expired key is written through the store.
+    private Task<AdminApiKeyCreateResult> CreateExpiredApiKeyAsync(string name, IReadOnlyList<string> permissions)
+        => _fixture.Services.GetRequiredService<IAdminApiKeyStore>().CreateAsync(
+            name, permissions, DateTimeOffset.UtcNow.AddMinutes(-5), "test-requester", CancellationToken.None);
 
     private async Task<AdminApiKeySecretResponse> CreateApiKeyAsync(
         string name,

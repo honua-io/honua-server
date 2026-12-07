@@ -1,6 +1,6 @@
 {
   "imports": [
-    "ImportFileAsync_ExistingTarget_WithOverwriteTrue_ReplacesLiveRows",
+    "ImportFileAsync_ExistingTarget_WithReplace_ReplacesLiveRows",
     "ImportFileAsync_GeoPackageWithLocalSrsId_ResolvesEpsgAndTransformsGeometry",
     "ImportFileAsync_WithoutOverwrite_CreatesStagingTableAndSucceeds",
     "ImportLayerAsync_WhenCatalogCheckCannotRun_CompletesAsUnverifiedNotFullFidelity",

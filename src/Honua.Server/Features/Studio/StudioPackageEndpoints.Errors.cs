@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Exceptions;
+using Honua.Core.Features.Studio.Abstractions;
 using Honua.Infrastructure.Models;
 
 namespace Honua.Server.Features.Studio;
@@ -62,6 +63,11 @@ internal static partial class StudioPackageEndpoints
 
     private static string? ResolveKnownStudioConflictDetail(InvalidOperationException ex)
     {
+        if (ex is StudioVersionBaseConflictException)
+        {
+            return ex.Message;
+        }
+
         var message = ex.Message;
         if (string.Equals(message, "Stale draft generation; refresh and retry.", StringComparison.Ordinal)
             || (message.Contains("stale", StringComparison.OrdinalIgnoreCase)

@@ -8,7 +8,8 @@ public static class ImportPayloadSize
 {
     public const long MaxSceneArchiveBytes = 256L * 1024 * 1024;
     public const long MaxSceneModelBytes = 128L * 1024 * 1024;
-    public const long SceneMultipartOverheadBytes = 1024 * 1024;
+    // Multipart framing and the other form fields around an uploaded file part.
+    public const long MultipartOverheadBytes = 1024 * 1024;
 
     public static long Resolve(string? path, LimitsOptions limits)
     {
@@ -50,7 +51,8 @@ public static class ImportPayloadSize
         if (path.EndsWith("/addAttachment", StringComparison.OrdinalIgnoreCase) ||
             path.EndsWith("/updateAttachment", StringComparison.OrdinalIgnoreCase))
         {
-            return limits.Attachments.MaxAttachmentSize;
+            // The handler checks the file part itself against MaxAttachmentSize.
+            return limits.Attachments.MaxAttachmentSize + MultipartOverheadBytes;
         }
 
         return limits.Edits.MaxPayloadSize;
@@ -61,12 +63,12 @@ public static class ImportPayloadSize
         var route = path.AsSpan().TrimEnd('/');
         if (route.EndsWith("/admin/scenes/ingest/archive", StringComparison.OrdinalIgnoreCase))
         {
-            return MaxSceneArchiveBytes + SceneMultipartOverheadBytes;
+            return MaxSceneArchiveBytes + MultipartOverheadBytes;
         }
 
         if (route.EndsWith("/admin/scenes/ingest/model", StringComparison.OrdinalIgnoreCase))
         {
-            return MaxSceneModelBytes + SceneMultipartOverheadBytes;
+            return MaxSceneModelBytes + MultipartOverheadBytes;
         }
 
         return null;

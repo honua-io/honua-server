@@ -66,14 +66,15 @@ internal sealed class FeatureMutationValidator
             return GeometryMutationResult.Success(geometry);
         }
 
-        var validationResult = await _geometryValidator.ValidateCompleteAsync(geometry, cancellationToken);
+        var closedGeometry = RingClosure.CloseWkbRings(geometry);
+        var validationResult = await _geometryValidator.ValidateCompleteAsync(closedGeometry, cancellationToken);
         if (!validationResult.IsValid)
         {
             var errorMessages = string.Join("; ", validationResult.Errors.Select(error => error.Message));
             return GeometryMutationResult.Failure(errorMessages);
         }
 
-        var finalGeometry = geometry;
+        var finalGeometry = closedGeometry;
         if (geographicSrid is int layerSrid && finalGeometry is { Length: > 0 })
         {
             var geographicResult = ApplyGeographicChecks(finalGeometry, layerSrid);

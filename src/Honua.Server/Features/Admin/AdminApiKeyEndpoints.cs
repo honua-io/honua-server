@@ -82,7 +82,7 @@ internal static partial class AdminApiKeyEndpoints
         }
 
         var snapshot = await graphProvider.GetCurrentAsync(context.RequestAborted).ConfigureAwait(false);
-        if (AdminApiKeyGrantVocabulary.Refusal(requested, snapshot.Graph.Services) is { } grantRefusal)
+        if (AdminApiKeyGrantVocabulary.Refusal(requested, snapshot) is { } grantRefusal)
         {
             return TypedResults.BadRequest(ApiResponse<object>.Failure(grantRefusal));
         }
@@ -365,6 +365,12 @@ internal static partial class AdminApiKeyEndpoints
                 "Validation failed: resource grants must be 'write:{service}', 'write:{service}/{layer}', " +
                 "'read:{service}', 'read:{service}/{layer}', 'read:{service}/*', 'read:*' or " +
                 "'execute:{service}/{canonical-process-id}' (no execution wildcards)";
+            return false;
+        }
+
+        if (request.ExpiresAt is { } expiresAt && expiresAt <= DateTimeOffset.UtcNow)
+        {
+            validationMessage = "Validation failed: expiresAt must be in the future";
             return false;
         }
 

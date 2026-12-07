@@ -16,4 +16,8 @@ public enum AuditEventType
     DataExport = 4,
 
     DataDelete = 5,
+
+    DataCreate = 6,
+
+    DataUpdate = 7,
 }

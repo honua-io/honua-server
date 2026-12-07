@@ -204,6 +204,11 @@ internal static partial class FieldMaskPolicyEndpoints
                 "That provider cannot enforce field-mask policies. Scope the policy to layers served by a provider that enforces them.";
         }
 
+        if (await enforceability.FindUnknownTargetAsync(target, cancellationToken) is { } unknownTarget)
+        {
+            return unknownTarget;
+        }
+
         var identifiedLayer = await enforceability.FindLayerIdentifiedByMaskedFieldAsync(target, cancellationToken);
         return identifiedLayer is null
             ? null

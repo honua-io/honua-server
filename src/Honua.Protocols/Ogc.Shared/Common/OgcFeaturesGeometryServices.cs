@@ -9,6 +9,7 @@ using Honua.Core.Features.Geometry.Abstractions;
 using Honua.Core.Features.Geometry.Services;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Shared.Models;
+using Honua.Core.Geometries;
 using Honua.Infrastructure.Geometries;
 using Honua.Infrastructure.Services;
 using Microsoft.Extensions.Options;
@@ -596,7 +597,7 @@ internal sealed partial class OgcFeaturesGeometryServices
                 return (false, null, VertexDimensions.MixedZMessage);
             }
 
-            var converted = _geometryService.ConvertGeoJsonToWkb(json, srid > 0 ? srid : null);
+            var converted = _geometryService.ConvertGeoJsonToWkb(RingClosure.CloseGeoJsonRings(json), srid > 0 ? srid : null);
             if (converted == null || converted.Length == 0)
             {
                 return (false, null, "Invalid geometry.");

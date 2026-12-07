@@ -290,7 +290,7 @@ internal static partial class FeatureServerEndpoints
             SupportsReturningQueryExtent = supportsAdvancedQueries && hasGeometry,
             SupportsReturningGeometryCentroid = supportsReturningGeometryCentroid,
             SupportsQueryWithDistance = supportsAdvancedQueries && hasGeometry,
-            SupportsSqlExpression = supportsAdvancedQueries,
+            SupportsSqlExpression = false,
             // queryTopFeatures is served unconditionally by HandleQueryTopFeatures;
             // advertise it whenever the layer supports advanced queries so Esri
             // clients (arcgis query_top_features) discover the operation.

@@ -505,14 +505,14 @@ internal sealed class BuiltInProcessCatalog : IProcessCatalog
         {
             ProcessId = "proximity.near",
             Title = "Near",
-            Description = "Appends NEAR_FID and NEAR_DIST to every input feature describing the closest feature in the near layer (Esri Near semantics), preserving input geometry/attributes one-to-one. Distances are planar in CRS units. Inputs with no neighbour within the optional searchRadius receive NEAR_FID = -1 and NEAR_DIST = -1. Both layers are supplied inline as data:application/geo+json;base64 data URIs.",
+            Description = "Appends NEAR_FID and NEAR_DIST to every input feature describing the closest feature in the near layer (Esri Near semantics), preserving input geometry/attributes one-to-one. Distances are planar in CRS units, except on a geographic CRS (such as EPSG:4326), where the nearest feature is chosen by ellipsoidal distance and NEAR_DIST is in metres. Inputs with no neighbour within the optional searchRadius receive NEAR_FID = -1 and NEAR_DIST = -1. Both layers are supplied inline as data:application/geo+json;base64 data URIs.",
             Category = "proximity",
             Parameters =
             [
                 Param("input", "Input Features", "Input FeatureCollection as a data:application/geo+json;base64 data URI.", ProcessParameterValueType.Text, required: true, acceptsGeoJsonDataUri: true),
                 Param("near", "Near Features", "Near (reference) FeatureCollection as a data:application/geo+json;base64 data URI.", ProcessParameterValueType.Text, required: true, acceptsGeoJsonDataUri: true),
                 Param("nearIdField", "Near ID Field", "Optional near-layer attribute used as NEAR_FID. When omitted, the near feature's 0-based ordinal is used.", ProcessParameterValueType.Text),
-                Param("searchRadius", "Search Radius", "Optional maximum distance (CRS units) to consider a neighbour. Non-positive or omitted means unbounded.", ProcessParameterValueType.FloatingPoint),
+                Param("searchRadius", "Search Radius", "Optional maximum distance to consider a neighbour, in CRS units, or in metres on a geographic CRS. Non-positive or omitted means unbounded.", ProcessParameterValueType.FloatingPoint),
             ],
             OutputArtifactKinds = [ArtifactKind.FeatureLayer]
         },
@@ -520,7 +520,7 @@ internal sealed class BuiltInProcessCatalog : IProcessCatalog
         {
             ProcessId = "proximity.near-table",
             Title = "Generate Near Table",
-            Description = "Produces a table of nearest-feature rows (IN_FID, NEAR_FID, NEAR_DIST), one per input feature that has a neighbour within the optional searchRadius (Esri GenerateNearTable semantics). Table rows are emitted as null-geometry features. Distances are planar in CRS units. Both layers are supplied inline as data:application/geo+json;base64 data URIs.",
+            Description = "Produces a table of nearest-feature rows (IN_FID, NEAR_FID, NEAR_DIST), one per input feature that has a neighbour within the optional searchRadius (Esri GenerateNearTable semantics). Table rows are emitted as null-geometry features. Distances are planar in CRS units, except on a geographic CRS (such as EPSG:4326), where the nearest feature is chosen by ellipsoidal distance and NEAR_DIST is in metres. Both layers are supplied inline as data:application/geo+json;base64 data URIs.",
             Category = "proximity",
             Parameters =
             [
@@ -528,7 +528,7 @@ internal sealed class BuiltInProcessCatalog : IProcessCatalog
                 Param("near", "Near Features", "Near (reference) FeatureCollection as a data:application/geo+json;base64 data URI.", ProcessParameterValueType.Text, required: true, acceptsGeoJsonDataUri: true),
                 Param("inputIdField", "Input ID Field", "Optional input-layer attribute used as IN_FID. When omitted, the input feature's 0-based ordinal is used.", ProcessParameterValueType.Text),
                 Param("nearIdField", "Near ID Field", "Optional near-layer attribute used as NEAR_FID. When omitted, the near feature's 0-based ordinal is used.", ProcessParameterValueType.Text),
-                Param("searchRadius", "Search Radius", "Optional maximum distance (CRS units) to consider a neighbour. Non-positive or omitted means unbounded.", ProcessParameterValueType.FloatingPoint),
+                Param("searchRadius", "Search Radius", "Optional maximum distance to consider a neighbour, in CRS units, or in metres on a geographic CRS. Non-positive or omitted means unbounded.", ProcessParameterValueType.FloatingPoint),
             ],
             OutputArtifactKinds = [ArtifactKind.Table]
         },

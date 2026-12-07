@@ -163,7 +163,7 @@ public sealed class McpResourceSerializationTests
             [],
             new ProvenanceRecord { Sources = [], ProcessDefinitions = [] });
 
-        var projected = JobResultsResource.ToResource("job-1", package);
+        var projected = JobResultsResource.ToResource(new FeatureStreamRouteContext("job-1", null), package);
 
         projected.Artifacts[0].ReferenceSha256.Should().Be(expectedChecksum);
         projected.Artifacts[0].Uri.Should().Be(uri);
