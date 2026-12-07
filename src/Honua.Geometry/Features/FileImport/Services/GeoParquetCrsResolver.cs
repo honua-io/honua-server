@@ -9,13 +9,150 @@ using Honua.Core.Features.Infrastructure.Crs;
 
 namespace Honua.Core.Features.FileImport.Services;
 
+internal sealed record ResolvedGeoParquetCrs
+{
+    public int? Srid { get; init; }
+    public bool Crs84Implied { get; init; }
+
+    public static ResolvedGeoParquetCrs ImpliedCrs84 { get; } = new() { Srid = 4326, Crs84Implied = true };
+    public static ResolvedGeoParquetCrs Unknown { get; } = new() { Srid = null, Crs84Implied = false };
+    public static ResolvedGeoParquetCrs Explicit(int srid) => new() { Srid = srid, Crs84Implied = false };
+}
+
 internal static class GeoParquetCrsResolver
 {
     private const int MaximumInputBytes = 262144;
     private const int MaximumDepth = 32;
+    private const string ProjJsonKeyPrefix = "projjson:";
+    private const string SridPrefix = "srid:";
     private static readonly JsonSchemaEvaluator _evaluator = CreateEvaluator();
     private static readonly object _evaluationLock = new();
     private static readonly (int Srid, JsonElement Definition)[] _definitions = LoadDefinitions();
+
+    internal static ResolvedGeoParquetCrs ResolveParquetCrs(
+        string? crs,
+        IReadOnlyDictionary<string, string>? fileMetadata)
+    {
+        if (string.IsNullOrWhiteSpace(crs))
+        {
+            return ResolvedGeoParquetCrs.ImpliedCrs84;
+        }
+
+        var trimmed = crs.Trim();
+        if (trimmed[0] == '{')
+        {
+            return ResolvedGeoParquetCrs.Explicit(ResolveJsonText(trimmed));
+        }
+
+        if (trimmed.StartsWith(ProjJsonKeyPrefix, StringComparison.Ordinal))
+        {
+            return ResolveProjJsonKeyReference(trimmed, fileMetadata);
+        }
+
+        if (trimmed.StartsWith(SridPrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            return ResolveSridIdentifier(trimmed);
+        }
+
+        return ResolveAuthorityCode(trimmed);
+    }
+
+    private static ResolvedGeoParquetCrs ResolveProjJsonKeyReference(
+        string trimmed,
+        IReadOnlyDictionary<string, string>? fileMetadata)
+    {
+        var key = trimmed[ProjJsonKeyPrefix.Length..];
+        if (string.IsNullOrEmpty(key))
+        {
+            throw new InvalidDataException("GeoParquet CRS key reference 'projjson:' must name a Parquet file metadata key.");
+        }
+
+        if (fileMetadata is null || !fileMetadata.TryGetValue(key, out var referencedJson) || string.IsNullOrWhiteSpace(referencedJson))
+        {
+            throw new InvalidDataException($"GeoParquet CRS key reference '{trimmed}' was not found in Parquet file metadata.");
+        }
+
+        return ResolvedGeoParquetCrs.Explicit(ResolveJsonText(referencedJson));
+    }
+
+    private static ResolvedGeoParquetCrs ResolveSridIdentifier(string trimmed)
+    {
+        var codeText = trimmed[SridPrefix.Length..];
+        if (!int.TryParse(codeText, NumberStyles.None, CultureInfo.InvariantCulture, out var srid))
+        {
+            throw new InvalidDataException($"GeoParquet CRS '{trimmed}' is not a valid srid:<N> identifier.");
+        }
+
+        return srid == 0
+            ? ResolvedGeoParquetCrs.Unknown
+            : ResolvedGeoParquetCrs.Explicit(RequireSupportedSrid(srid, trimmed));
+    }
+
+    private static ResolvedGeoParquetCrs ResolveAuthorityCode(string trimmed)
+    {
+        var separator = trimmed.IndexOf(':');
+        if (separator <= 0 || separator >= trimmed.Length - 1 || trimmed.IndexOf(':', separator + 1) >= 0)
+        {
+            throw new InvalidDataException($"GeoParquet CRS '{trimmed}' is not a supported PROJJSON, authority:code, srid:N, or projjson:<key> definition.");
+        }
+
+        var authority = trimmed[..separator];
+        var code = trimmed[(separator + 1)..];
+        if (authority.Equals("OGC", StringComparison.OrdinalIgnoreCase) &&
+            code.Equals("CRS84", StringComparison.OrdinalIgnoreCase))
+        {
+            return ResolvedGeoParquetCrs.Explicit(4326);
+        }
+
+        if (authority.Equals("EPSG", StringComparison.OrdinalIgnoreCase))
+        {
+            if (!int.TryParse(code, NumberStyles.None, CultureInfo.InvariantCulture, out var epsgCode) || epsgCode <= 0)
+            {
+                throw new InvalidDataException($"GeoParquet CRS '{trimmed}' does not contain a valid positive EPSG code.");
+            }
+
+            return ResolvedGeoParquetCrs.Explicit(RequireSupportedSrid(epsgCode, trimmed));
+        }
+
+        throw new NotSupportedException($"GeoParquet CRS '{trimmed}' cannot be resolved to a supported storage CRS.");
+    }
+
+    private static int ResolveJsonText(string json)
+    {
+        if (Encoding.UTF8.GetByteCount(json) > MaximumInputBytes)
+        {
+            throw new InvalidDataException("GeoParquet CRS must be a bounded PROJJSON CRS object.");
+        }
+
+        try
+        {
+            using var document = JsonDocument.Parse(json, new JsonDocumentOptions { MaxDepth = MaximumDepth });
+            return Resolve(document.RootElement);
+        }
+        catch (JsonException ex)
+        {
+            throw new InvalidDataException("GeoParquet CRS contains malformed PROJJSON.", ex);
+        }
+    }
+
+    private static int RequireSupportedSrid(int srid, string rawCrs)
+    {
+        if (GeoParquetProjJsonCatalog.TryGetProjJson(srid, out var definition))
+        {
+            using var document = JsonDocument.Parse(definition);
+            if (document.RootElement.TryGetProperty("id"u8, out var id) &&
+                id.TryGetProperty("code"u8, out var code) &&
+                code.ValueKind == JsonValueKind.Number &&
+                code.TryGetInt32(out var canonicalSrid))
+            {
+                return canonicalSrid;
+            }
+
+            return srid;
+        }
+
+        throw new NotSupportedException($"GeoParquet CRS '{rawCrs}' cannot be resolved to a supported storage CRS.");
+    }
 
     internal static int Resolve(JsonElement crs)
     {
