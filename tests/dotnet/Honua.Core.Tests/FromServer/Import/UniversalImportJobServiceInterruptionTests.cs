@@ -169,6 +169,39 @@ public sealed class UniversalImportJobServiceInterruptionTests
         importService.Discarded.Should().Equal(abandoned.JobId);
     }
 
+    [UnitTest]
+    [Operation(Operations.Import)]
+    public async Task FailAbandonedJobs_TargetStillLockedByADelayedImportSession_LeavesTheJobToThatSession()
+    {
+        using var paused = CreateServer();
+        var peerImports = new BlockingFileImportService { TargetLockedByAnImportSession = true };
+        using var peer = CreateServer(peerImports);
+        var jobId = await QueueBlockedImportAsync(paused, ImportLoadMode.Replace);
+        _clock.Advance(paused.Leases!.Duration * 2);
+
+        (await peer.FailAbandonedJobsAsync(CancellationToken.None)).Should().Be(0);
+
+        (await peer.GetProgressAsync(jobId))!.Status.Should().Be(ImportStatus.Processing);
+        peerImports.Discarded.Should().BeEmpty();
+    }
+
+    [UnitTest]
+    [Operation(Operations.Import)]
+    public async Task FailAbandonedJobs_ReplaceThatCommittedBeforeItsServerStopped_ReportsTheNewDataInPlace()
+    {
+        using var stopped = CreateServer();
+        var peerImports = new BlockingFileImportService();
+        using var peer = CreateServer(peerImports);
+        var jobId = await QueueBlockedImportAsync(stopped, ImportLoadMode.Replace);
+        peerImports.CommittedJobs.Add(jobId);
+        _clock.Advance(stopped.Leases!.Duration * 2);
+
+        (await peer.FailAbandonedJobsAsync(CancellationToken.None)).Should().Be(1);
+
+        var progress = (await peer.GetProgressAsync(jobId))!;
+        progress.ErrorMessage.Should().Contain("holds the new data").And.NotContain("no data was changed");
+    }
+
     private UniversalImportJobService CreateServer(BlockingFileImportService? importService = null)
         => UniversalImportJobServiceTests.CreateService(
             importService ?? new BlockingFileImportService(), _progress, new InProcessImportJobLeases(_leases));
@@ -228,15 +261,18 @@ public sealed class UniversalImportJobServiceInterruptionTests
 
         public List<string> Discarded { get; } = [];
 
+        public bool TargetLockedByAnImportSession { get; set; }
+
+        public HashSet<string> CommittedJobs { get; } = [];
+
         public void Continue(ImportStep step) => _next.TrySetResult(step);
 
         public ImportLimits Limits { get; } = new();
 
-        public Task DiscardStagingAsync(ImportProgress interruptedJob, CancellationToken cancellationToken)
-        {
-            Discarded.Add(interruptedJob.JobId);
-            return Task.CompletedTask;
-        }
+        public Task<IInterruptedImportTarget?> TryHoldTargetAsync(ImportProgress interruptedJob, CancellationToken cancellationToken)
+            => Task.FromResult<IInterruptedImportTarget?>(TargetLockedByAnImportSession
+                ? null
+                : new HeldTarget(this, interruptedJob.JobId) { DataCommitted = CommittedJobs.Contains(interruptedJob.JobId) });
 
         public SupportedFileFormat? DetectFormat(string fileName) => SupportedFileFormat.GeoJson;
 
@@ -254,5 +290,18 @@ public sealed class UniversalImportJobServiceInterruptionTests
 
         public Task<FilePreview> PreviewFileAsync(Stream fileStream, string fileName, CancellationToken cancellationToken = default)
             => Task.FromResult(new FilePreview { Format = SupportedFileFormat.GeoJson, TotalFeatureCount = 0 });
+
+        private sealed class HeldTarget(BlockingFileImportService service, string jobId) : IInterruptedImportTarget
+        {
+            public bool DataCommitted { get; init; }
+
+            public Task DiscardStagingAsync(CancellationToken cancellationToken)
+            {
+                service.Discarded.Add(jobId);
+                return Task.CompletedTask;
+            }
+
+            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        }
     }
 }

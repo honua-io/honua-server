@@ -3,6 +3,7 @@
 
 using System.Globalization;
 using System.Text;
+using Honua.Core.Features.FileImport.Domain;
 using Honua.Core.Features.FileImport.Services;
 using Honua.Core.Features.Import.Domain;
 using Honua.Db.Postgres.Features.FileImport;
@@ -167,20 +168,32 @@ public sealed partial class ImportTypedColumnTests
     {
         private string _physicalTable = string.Empty;
 
+        public StreamingFileImportService Service => service;
+
+        public string Schema => target.Schema;
+
+        public ImportRequest Request(Stream stream, ImportLoadMode mode, string fileName = "parcels.geojson") => new()
+        {
+            FileStream = stream,
+            FileName = fileName,
+            TableName = target.LogicalName,
+            TargetSchema = target.Schema,
+            SourceSrid = 4326,
+            TargetSrid = 4326,
+            LoadMode = mode
+        };
+
+        public ImportProgress Job(string jobId)
+            => ImportProgress.CreateInitial(jobId, target.LogicalName, SupportedFileFormat.GeoJson) with
+            {
+                TargetSchema = target.Schema,
+                LoadMode = ImportLoadMode.Replace
+            };
+
         public async Task<ImportResult> LoadAsync(ImportLoadMode mode, SourceFile file, string? keyField = null)
         {
             await using var stream = new MemoryStream(Encoding.UTF8.GetBytes(file.Content));
-            var result = await service.ImportFileAsync(new ImportRequest
-            {
-                FileStream = stream,
-                FileName = file.Name,
-                TableName = target.LogicalName,
-                TargetSchema = target.Schema,
-                SourceSrid = 4326,
-                TargetSrid = 4326,
-                LoadMode = mode,
-                KeyColumns = keyField is null ? [] : [keyField]
-            });
+            var result = await service.ImportFileAsync(Request(stream, mode, file.Name) with { KeyColumns = keyField is null ? [] : [keyField] });
             _physicalTable = result.PhysicalTableName ?? _physicalTable;
             return result;
         }

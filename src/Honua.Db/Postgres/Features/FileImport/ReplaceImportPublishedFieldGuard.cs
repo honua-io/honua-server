@@ -11,7 +11,7 @@ namespace Honua.Db.Postgres.Features.FileImport;
 // A replace import rebuilds the table from the new file alone. Layers already published from that
 // table, directly or through its geometry-family views, keep serving their declared fields, so every one
 // of them must still exist with a compatible type; ImportPublishedGeometryGuard refuses the replacement
-// before the swap otherwise.
+// before the swap otherwise. ReplaceImportFieldDrift first moves staged columns to the published types they fit.
 internal static class ReplaceImportPublishedFieldGuard
 {
     private sealed record PublishedField
@@ -30,7 +30,7 @@ internal static class ReplaceImportPublishedFieldGuard
         ImportPublishedGeometryGuard.StagedGeometry staged,
         CancellationToken cancellationToken)
         => (await ReadPublishedFieldsAsync(transaction, staged, cancellationToken).ConfigureAwait(false))
-            .Where(field => field.StagingType is null || !SameValueFamily(field))
+            .Where(field => field.StagingType is null || !StillFits(field))
             .GroupBy(field => field.LayerName, StringComparer.Ordinal)
             .Select(layer => $"layer '{layer.Key}': {string.Join(", ", layer.Select(Describe))}");
 
@@ -80,9 +80,14 @@ internal static class ReplaceImportPublishedFieldGuard
         return fields;
     }
 
-    private static bool SameValueFamily(PublishedField field)
+    private static bool StillFits(PublishedField field)
         => Enum.TryParse<MetadataV2FieldType>(field.FieldType, ignoreCase: true, out var published)
-           && ValueFamily(published) == ValueFamily(PublishFieldTypePolicy.MapPostgresType(field.StagingType!));
+           && Accepts(published, PublishFieldTypePolicy.MapPostgresType(field.StagingType!));
+
+    // A whole-number field accepts decimal numbers: the layer refresh widens it, as it does after an append.
+    internal static bool Accepts(MetadataV2FieldType published, MetadataV2FieldType staged)
+        => ValueFamily(published) == ValueFamily(staged)
+           || (ValueFamily(published) == MetadataV2FieldType.BigInteger && ValueFamily(staged) == MetadataV2FieldType.Double);
 
     private static MetadataV2FieldType ValueFamily(MetadataV2FieldType type) => type switch
     {
