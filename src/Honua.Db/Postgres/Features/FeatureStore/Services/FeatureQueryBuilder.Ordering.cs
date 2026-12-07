@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Collections.Immutable;
 using System.Text;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
@@ -18,16 +19,8 @@ internal sealed partial class FeatureQueryBuilder
             return;
         }
 
-        var orderClauses = new List<string>();
-        if (query.OrderBy.HasValue && !query.OrderBy.Value.IsDefaultOrEmpty)
-        {
-            foreach (var orderBy in query.OrderBy.Value)
-            {
-                var fieldSql = MapOrderByField(orderBy, ref paramIndex, parameters);
-                var direction = orderBy.Ascending ? "ASC" : "DESC";
-                orderClauses.Add($"{fieldSql} {direction}{GetNullOrderingSuffix(orderBy.NullOrdering)}");
-            }
-        }
+        var (orderClauses, nextParamIndex) = BuildCallerOrderTerms(query.OrderBy, paramIndex, parameters);
+        paramIndex = nextParamIndex;
 
         // Any server-side page needs deterministic order when the caller did not
         // provide one, otherwise first pages can drift between executions.
@@ -41,6 +34,24 @@ internal sealed partial class FeatureQueryBuilder
             sql.Append(" ORDER BY ");
             sql.Append(string.Join(", ", orderClauses));
         }
+    }
+
+    // Each caller clause as a typed sort term with its direction and null placement.
+    internal static (List<string> Terms, int NextParamIndex) BuildCallerOrderTerms(
+        ImmutableArray<OrderByClause>? orderBy,
+        int firstParamIndex,
+        List<object> parameters)
+    {
+        var paramIndex = firstParamIndex;
+        var terms = new List<string>();
+        foreach (var clause in orderBy is { IsDefaultOrEmpty: false } clauses ? clauses : [])
+        {
+            var fieldSql = MapOrderByField(clause, ref paramIndex, parameters);
+            var direction = clause.Ascending ? "ASC" : "DESC";
+            terms.Add($"{fieldSql} {direction}{GetNullOrderingSuffix(clause.NullOrdering)}");
+        }
+
+        return (terms, paramIndex);
     }
 
     private static void AppendDistinctOrderByClause(
@@ -143,7 +154,7 @@ internal sealed partial class FeatureQueryBuilder
         return false;
     }
 
-    internal static string MapOrderByField(OrderByClause orderBy, ref int paramIndex, List<object> parameters)
+    private static string MapOrderByField(OrderByClause orderBy, ref int paramIndex, List<object> parameters)
     {
         var fieldName = orderBy.Field;
 

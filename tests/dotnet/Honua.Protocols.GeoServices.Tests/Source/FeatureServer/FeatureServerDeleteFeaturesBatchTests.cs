@@ -161,7 +161,12 @@ public sealed class FeatureServerDeleteFeaturesBatchTests : IAsyncLifetime
             CancellationToken cancellationToken = default)
         {
             var transaction = await inner.BeginTransactionAsync(isolationLevel, cancellationToken).ConfigureAwait(false);
-            return failure.Armed ? new ThirdBatchFailingTransaction(transaction) : transaction;
+            if (!failure.Armed)
+            {
+                return transaction;
+            }
+
+            return new ThirdBatchFailingTransaction(transaction);
         }
 
         public Task<Feature> CreateAsync(int layerId, Feature feature, CancellationToken cancellationToken = default)

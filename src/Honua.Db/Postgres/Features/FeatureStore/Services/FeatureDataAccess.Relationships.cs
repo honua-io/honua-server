@@ -55,6 +55,7 @@ internal sealed partial class FeatureDataAccess
             Where = query.Where,
             SqlFilter = query.SqlFilter,
             OutFields = query.OutFields,
+            OrderBy = query.OrderBy,
             EnforcedMaskedFields = relatedEnforcedMaskedFields
         });
 
@@ -224,16 +225,9 @@ internal sealed partial class FeatureDataAccess
     // Caller order first, typed by the declared field, then objectid so pages never overlap.
     private static (string OrderBy, int NextParamIndex) BuildRelatedOrderBy(RelatedQuery query, int firstParamIndex, List<object> parameters)
     {
-        var paramIndex = firstParamIndex;
-        var terms = new List<string>();
-        foreach (var clause in query.OrderBy ?? [])
-        {
-            var expression = FeatureQueryBuilder.MapOrderByField(clause, ref paramIndex, parameters);
-            terms.Add($"{expression} {(clause.Ascending ? "ASC" : "DESC")}{FeatureQueryBuilder.GetNullOrderingSuffix(clause.NullOrdering)}");
-        }
-
+        var (terms, nextParamIndex) = FeatureQueryBuilder.BuildCallerOrderTerms(query.OrderBy, firstParamIndex, parameters);
         terms.Add(DatabaseSchema.ObjectIdColumn);
-        return (string.Join(", ", terms), paramIndex);
+        return (string.Join(", ", terms), nextParamIndex);
     }
 
     private async Task<Dictionary<string, List<long>>> GetOriginForeignKeyValuesAsync(
