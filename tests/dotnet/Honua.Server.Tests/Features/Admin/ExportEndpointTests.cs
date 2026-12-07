@@ -360,7 +360,7 @@ public sealed partial class ExportEndpointTests(ExportEndpointTests.ExportHost h
                 (1, 'alpha', ST_GeomFromText('POLYGON((-122.42 37.77, -122.41 37.77, -122.41 37.78, -122.42 37.78, -122.42 37.77))', 4326)),
                 (2, 'bravo', ST_GeomFromText('POLYGON((-122.40 37.77, -122.39 37.77, -122.39 37.78, -122.40 37.78, -122.40 37.77))', 4326));
             """);
-        var service = _fixture.GetCurrentV2GraphSnapshot().Graph.Services.Single(s => s.Metadata.Name == WebAppFixture.TestServiceId);
+        var service = _fixture.GetCurrentV2GraphSnapshot().FindService(WebAppFixture.TestServiceId)!;
         var (resource, binding, publication) = BuildSourceBackedGraphObjects(service.Metadata.Id, table, sourceLayerIndex);
         _fixture.MutateV2Graph(graph => graph with
         {
