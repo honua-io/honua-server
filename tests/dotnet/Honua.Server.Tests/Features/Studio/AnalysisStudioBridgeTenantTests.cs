@@ -44,45 +44,24 @@ public sealed class AnalysisStudioBridgeTenantTests
     }
 
     [UnitTest]
-    public async Task BridgedLifecycle_AnalysisAndFormStaleDraftSaves_ThrowVersionBaseConflictAndKeepCurrentVersion()
+    public async Task BridgedLifecycle_AnalysisStaleDraftSave_ThrowsVersionBaseConflictAndKeepsCurrentVersion()
     {
-        var analysisStore = new InMemoryAnalysisContentStore(TimeProvider.System);
-        var formStore = new InMemoryFormPackageStore();
-        var bridges = new IStudioFamilyPersistenceBridge[]
+        var lifecycle = CreateBridgedLifecycle();
+        var envelope = new StudioPackageEnvelope
         {
-            new AnalysisStudioPackageBridge(analysisStore, TimeProvider.System),
-            new FormStudioPackageBridge(formStore, new FormPackageValidator()),
+            Family = StudioPackageFamily.Analysis,
+            SchemaVersion = "1.0",
+            Format = AnalysisStudioPackageBridge.NativeFormat,
+            Body = JsonSerializer.SerializeToElement(BuildContent(), AnalysisContentJsonContext.Default.AnalysisPackageContent),
         };
-        var bridgedStore = new BridgedStudioPackageStore(new InMemoryStudioPackageStore(), bridges);
-        var lifecycle = new StudioPackageLifecycleService(
-            bridgedStore,
-            new StudioPackageValidator(),
-            new StudioPackageFamilyRegistry(bridgedStore, new StudioFamilyPersistenceBridgeCatalog(bridges)),
-            TimeProvider.System);
 
-        // Analysis family: draft -> v1 -> reopen v1 (D2) -> save v2 from D1 -> save from D2 -> 409, current stays v2.
-        var analysisDraft1 = await lifecycle.CreateDraftAsync(new CreateStudioPackageDraftCommand
-        {
-            PackageKey = "analysis-stale-check",
-            OwnerId = "owner",
-            ActorId = "owner",
-            Envelope = new StudioPackageEnvelope
-            {
-                Family = StudioPackageFamily.Analysis,
-                SchemaVersion = "1.0",
-                Format = AnalysisStudioPackageBridge.NativeFormat,
-                Body = JsonSerializer.SerializeToElement(BuildContent(), AnalysisContentJsonContext.Default.AnalysisPackageContent),
-            },
-        });
-        var analysisV1 = (await lifecycle.SaveDraftAsVersionAsync(analysisDraft1.DraftId, "v1", "owner"))!;
-        var analysisDraft2 = (await lifecycle.ReopenVersionAsync(analysisDraft1.ItemId, analysisV1.VersionId, "owner"))!;
-        var analysisV2 = (await lifecycle.SaveDraftAsVersionAsync(analysisDraft1.DraftId, "v2", "owner"))!;
+        await AssertStaleDraftRejectedAsync(lifecycle, "analysis-stale-check", envelope);
+    }
 
-        var staleAnalysisSave = () => lifecycle.SaveDraftAsVersionAsync(analysisDraft2.DraftId, "stale", "owner");
-        await staleAnalysisSave.Should().ThrowAsync<StudioVersionBaseConflictException>();
-        (await lifecycle.GetPointersAsync(analysisDraft1.ItemId))!.CurrentVersionId.Should().Be(analysisV2.VersionId);
-
-        // Form family: draft -> v1 -> reopen v1 (D2) -> save v2 from D1 -> save from D2 -> 409, current stays v2.
+    [UnitTest]
+    public async Task BridgedLifecycle_FormStaleDraftSave_ThrowsVersionBaseConflictAndKeepsCurrentVersion()
+    {
+        var lifecycle = CreateBridgedLifecycle();
         var formDoc = new FormPackageDocument
         {
             SchemaVersion = "1.0",
@@ -94,26 +73,51 @@ public sealed class AnalysisStudioBridgeTenantTests
                 new FormPackageField { Id = "notes", FieldName = "notes", Label = "Notes", Type = "text" },
             ],
         };
-        var formDraft1 = await lifecycle.CreateDraftAsync(new CreateStudioPackageDraftCommand
+        var envelope = new StudioPackageEnvelope
         {
-            PackageKey = "form-stale-check",
+            Family = StudioPackageFamily.Form,
+            SchemaVersion = "1.0",
+            Format = FormStudioPackageBridge.NativeFormat,
+            Body = JsonSerializer.SerializeToElement(formDoc, FormPackageJsonContext.Default.FormPackageDocument),
+        };
+
+        await AssertStaleDraftRejectedAsync(lifecycle, "form-stale-check", envelope);
+    }
+
+    private static StudioPackageLifecycleService CreateBridgedLifecycle()
+    {
+        var bridges = new IStudioFamilyPersistenceBridge[]
+        {
+            new AnalysisStudioPackageBridge(new InMemoryAnalysisContentStore(TimeProvider.System), TimeProvider.System),
+            new FormStudioPackageBridge(new InMemoryFormPackageStore(), new FormPackageValidator()),
+        };
+        var bridgedStore = new BridgedStudioPackageStore(new InMemoryStudioPackageStore(), bridges);
+        return new StudioPackageLifecycleService(
+            bridgedStore,
+            new StudioPackageValidator(),
+            new StudioPackageFamilyRegistry(bridgedStore, new StudioFamilyPersistenceBridgeCatalog(bridges)),
+            TimeProvider.System);
+    }
+
+    private static async Task AssertStaleDraftRejectedAsync(
+        StudioPackageLifecycleService lifecycle,
+        string packageKey,
+        StudioPackageEnvelope envelope)
+    {
+        var draft1 = await lifecycle.CreateDraftAsync(new CreateStudioPackageDraftCommand
+        {
+            PackageKey = packageKey,
             OwnerId = "owner",
             ActorId = "owner",
-            Envelope = new StudioPackageEnvelope
-            {
-                Family = StudioPackageFamily.Form,
-                SchemaVersion = "1.0",
-                Format = FormStudioPackageBridge.NativeFormat,
-                Body = JsonSerializer.SerializeToElement(formDoc, FormPackageJsonContext.Default.FormPackageDocument),
-            },
+            Envelope = envelope,
         });
-        var formV1 = (await lifecycle.SaveDraftAsVersionAsync(formDraft1.DraftId, "v1", "owner"))!;
-        var formDraft2 = (await lifecycle.ReopenVersionAsync(formDraft1.ItemId, formV1.VersionId, "owner"))!;
-        var formV2 = (await lifecycle.SaveDraftAsVersionAsync(formDraft1.DraftId, "v2", "owner"))!;
+        var version1 = (await lifecycle.SaveDraftAsVersionAsync(draft1.DraftId, "v1", "owner"))!;
+        var draft2 = (await lifecycle.ReopenVersionAsync(draft1.ItemId, version1.VersionId, "owner"))!;
+        var version2 = (await lifecycle.SaveDraftAsVersionAsync(draft1.DraftId, "v2", "owner"))!;
 
-        var staleFormSave = () => lifecycle.SaveDraftAsVersionAsync(formDraft2.DraftId, "stale", "owner");
-        await staleFormSave.Should().ThrowAsync<StudioVersionBaseConflictException>();
-        (await lifecycle.GetPointersAsync(formDraft1.ItemId))!.CurrentVersionId.Should().Be(formV2.VersionId);
+        var staleSave = () => lifecycle.SaveDraftAsVersionAsync(draft2.DraftId, "stale", "owner");
+        await staleSave.Should().ThrowAsync<StudioVersionBaseConflictException>();
+        (await lifecycle.GetPointersAsync(draft1.ItemId))!.CurrentVersionId.Should().Be(version2.VersionId);
     }
 
     [UnitTest]

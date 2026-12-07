@@ -22,6 +22,73 @@ internal sealed class PostgresFeatureChangeCompactor(
     private const int AdvisoryLockNamespace = 144047712;
     private const int CompactionAdvisoryLockKey = 3;
 
+    private const string ReplicasBoundSql = """
+        SELECT MIN(
+            CASE
+                WHEN upload_base_generation > 0 THEN LEAST(last_sync_generation, upload_base_generation)
+                ELSE last_sync_generation
+            END
+        )::BIGINT
+        FROM honua.replicas
+        """;
+
+    private const string AlertCheckpointBoundSql = """
+        SELECT MIN(last_generation)::BIGINT
+        FROM honua.alert_worker_checkpoint
+        WHERE last_generation > 0
+           OR (to_regclass('honua.alert_rules') IS NOT NULL
+               AND EXISTS (SELECT 1 FROM honua.alert_rules WHERE is_active = TRUE))
+        """;
+
+    private const string OpenVersionsBoundSql = """
+        SELECT MIN(common_ancestor_gen)::BIGINT
+        FROM honua.gdb_versions
+        WHERE state <> 3
+        """;
+
+    private const string TemporalCheckpointsBoundSql =
+        "SELECT MIN(generation)::BIGINT FROM honua.temporal_checkpoints";
+
+    private const string CompactionBatchSqlTemplate = """
+        WITH ranked AS (
+            SELECT change_id, layer_id, objectid, operation, generation,
+                   ROW_NUMBER() OVER (PARTITION BY layer_id, objectid ORDER BY generation DESC, change_id DESC) AS rn,
+                   FIRST_VALUE(operation) OVER (PARTITION BY layer_id, objectid ORDER BY generation DESC, change_id DESC) AS newest_op
+            FROM honua.feature_changes
+            WHERE generation <= @cutoff
+              AND version_id IS NULL
+        ),
+        promoted AS (
+            UPDATE honua.feature_changes AS fc
+            SET operation = 1{0}
+            FROM ranked AS r
+            WHERE fc.change_id = r.change_id
+              AND r.rn = 1
+              AND r.newest_op = 2
+            RETURNING fc.change_id
+        ),
+        to_delete AS (
+            SELECT change_id
+            FROM ranked
+            WHERE rn > 1 OR newest_op = 3
+            ORDER BY
+                CASE
+                    WHEN newest_op = 3 THEN (CASE WHEN operation = 3 THEN 1 ELSE 0 END)
+                    ELSE (CASE WHEN operation = 1 THEN 1 ELSE 0 END)
+                END ASC,
+                generation ASC,
+                change_id ASC
+            LIMIT @batch_size
+        ),
+        deleted AS (
+            DELETE FROM honua.feature_changes
+            WHERE change_id IN (SELECT change_id FROM to_delete)
+            RETURNING change_id
+        )
+        SELECT (SELECT COUNT(*) FROM deleted)::INT,
+               (SELECT COUNT(*) FROM promoted)::INT
+        """;
+
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
     private readonly string _extentCursorTable = database.Table("layer_extent_refresh_cursor");
     private readonly string _workflowCursorTable = database.Table("workflow_trigger_cursors");
@@ -51,13 +118,7 @@ internal sealed class PostgresFeatureChangeCompactor(
         CompactionRequest request,
         CancellationToken cancellationToken)
     {
-        if (!await RelationExistsAsync(connection, transaction: null, "honua.feature_changes", cancellationToken)
-                .ConfigureAwait(false))
-        {
-            return 0;
-        }
-
-        var readHorizon = await ReadSettledHorizonAsync(connection, cancellationToken).ConfigureAwait(false);
+        var readHorizon = await TryReadCompactionHorizonAsync(connection, cancellationToken).ConfigureAwait(false);
         if (readHorizon <= 0)
         {
             return 0;
@@ -66,24 +127,27 @@ internal sealed class PostgresFeatureChangeCompactor(
         await using var transaction = await connection
             .BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken)
             .ConfigureAwait(false);
-
-        if (!await TryAcquireCompactionLockAsync(connection, transaction, cancellationToken).ConfigureAwait(false))
+        var session = new CompactionSession(connection, transaction);
+        if (!await TryAcquireCompactionLockAsync(session, cancellationToken).ConfigureAwait(false))
         {
             await transaction.RollbackAsync(cancellationToken).ConfigureAwait(false);
             return 0;
         }
 
-        var session = new CompactionSession(connection, transaction);
-        var cutoff = await ResolveCutoffGenerationAsync(session, readHorizon, request.RetentionCutoff, cancellationToken)
-            .ConfigureAwait(false);
+        var cutoff = await ResolveCutoffGenerationAsync(
+            session,
+            new CutoffBounds(readHorizon, request.RetentionCutoff),
+            cancellationToken).ConfigureAwait(false);
         if (cutoff <= 0)
         {
             await transaction.RollbackAsync(cancellationToken).ConfigureAwait(false);
             return 0;
         }
 
-        var result = await ExecuteCompactionBatchAsync(session, cutoff, request.BatchSize, cancellationToken)
-            .ConfigureAwait(false);
+        var result = await ExecuteCompactionBatchAsync(
+            session,
+            new CompactionBatch(cutoff, request.BatchSize),
+            cancellationToken).ConfigureAwait(false);
         if (result.DeletedCount > 0 || result.PromotedCount > 0)
         {
             await RecordCompactedThroughAsync(session, cutoff, cancellationToken).ConfigureAwait(false);
@@ -91,6 +155,19 @@ internal sealed class PostgresFeatureChangeCompactor(
 
         await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
         return result.DeletedCount;
+    }
+
+    private static async Task<long> TryReadCompactionHorizonAsync(
+        NpgsqlConnection connection,
+        CancellationToken cancellationToken)
+    {
+        var session = new CompactionSession(connection, Transaction: null);
+        if (!await RelationExistsAsync(session, "honua.feature_changes", cancellationToken).ConfigureAwait(false))
+        {
+            return 0L;
+        }
+
+        return await ReadSettledHorizonAsync(connection, cancellationToken).ConfigureAwait(false);
     }
 
     private static async Task<long> ReadSettledHorizonAsync(
@@ -127,12 +204,11 @@ internal sealed class PostgresFeatureChangeCompactor(
     }
 
     private static async Task<bool> TryAcquireCompactionLockAsync(
-        NpgsqlConnection connection,
-        NpgsqlTransaction transaction,
+        CompactionSession session,
         CancellationToken cancellationToken)
     {
         await using var command = new NpgsqlCommand(
-            "SELECT pg_try_advisory_xact_lock(@ns, @key)", connection, transaction);
+            "SELECT pg_try_advisory_xact_lock(@ns, @key)", session.Connection, session.Transaction);
         command.Parameters.AddWithValue("@ns", NpgsqlDbType.Integer, AdvisoryLockNamespace);
         command.Parameters.AddWithValue("@key", NpgsqlDbType.Integer, CompactionAdvisoryLockKey);
         return await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is true;
@@ -140,14 +216,13 @@ internal sealed class PostgresFeatureChangeCompactor(
 
     private async Task<long> ResolveCutoffGenerationAsync(
         CompactionSession session,
-        long readHorizon,
-        DateTimeOffset retentionCutoff,
+        CutoffBounds bounds,
         CancellationToken cancellationToken)
     {
-        var cutoff = readHorizon;
+        var cutoff = bounds.ReadHorizon;
 
         // Retention floor: never compact a generation that has any row within the retention window.
-        var firstRetained = await ReadFirstRetainedGenerationAsync(session, retentionCutoff, cancellationToken)
+        var firstRetained = await ReadFirstRetainedGenerationAsync(session, bounds.RetentionCutoff, cancellationToken)
             .ConfigureAwait(false);
         if (firstRetained is { } retained)
         {
@@ -159,61 +234,9 @@ internal sealed class PostgresFeatureChangeCompactor(
             return 0;
         }
 
-        var cursorBounds = new (string Table, string Sql)[]
+        foreach (var (table, sql) in BuildCursorBounds())
         {
-            (
-                "honua.replicas",
-                """
-                SELECT MIN(
-                    CASE
-                        WHEN upload_base_generation > 0 THEN LEAST(last_sync_generation, upload_base_generation)
-                        ELSE last_sync_generation
-                    END
-                )::BIGINT
-                FROM honua.replicas
-                """
-            ),
-            (
-                "honua.alert_worker_checkpoint",
-                """
-                SELECT MIN(last_generation)::BIGINT
-                FROM honua.alert_worker_checkpoint
-                WHERE last_generation > 0
-                   OR (to_regclass('honua.alert_rules') IS NOT NULL
-                       AND EXISTS (SELECT 1 FROM honua.alert_rules WHERE is_active = TRUE))
-                """
-            ),
-            (
-                "honua.gdb_versions",
-                """
-                SELECT MIN(common_ancestor_gen)::BIGINT
-                FROM honua.gdb_versions
-                WHERE state <> 3
-                """
-            ),
-            (
-                _extentCursorTable,
-                $"SELECT MIN(generation)::BIGINT FROM {_extentCursorTable}"
-            ),
-            (
-                _workflowCursorTable,
-                $"""
-                SELECT MIN(marker::BIGINT)::BIGINT
-                FROM {_workflowCursorTable}
-                WHERE cursor_kind = '{WorkflowTriggerCursors.ChangeFeedCursorKind}'
-                  AND marker ~ '^[0-9]+$'
-                """
-            ),
-            (
-                "honua.temporal_checkpoints",
-                "SELECT MIN(generation)::BIGINT FROM honua.temporal_checkpoints"
-            ),
-        };
-
-        foreach (var (table, sql) in cursorBounds)
-        {
-            if (!await RelationExistsAsync(session.Connection, session.Transaction, table, cancellationToken)
-                    .ConfigureAwait(false))
+            if (!await RelationExistsAsync(session, table, cancellationToken).ConfigureAwait(false))
             {
                 continue;
             }
@@ -230,6 +253,26 @@ internal sealed class PostgresFeatureChangeCompactor(
         }
 
         return cutoff;
+    }
+
+    private (string Table, string Sql)[] BuildCursorBounds()
+    {
+        var workflowSql = $"""
+            SELECT MIN(marker::BIGINT)::BIGINT
+            FROM {_workflowCursorTable}
+            WHERE cursor_kind = '{WorkflowTriggerCursors.ChangeFeedCursorKind}'
+              AND marker ~ '^[0-9]+$'
+            """;
+
+        return
+        [
+            ("honua.replicas", ReplicasBoundSql),
+            ("honua.alert_worker_checkpoint", AlertCheckpointBoundSql),
+            ("honua.gdb_versions", OpenVersionsBoundSql),
+            (_extentCursorTable, $"SELECT MIN(generation)::BIGINT FROM {_extentCursorTable}"),
+            (_workflowCursorTable, workflowSql),
+            ("honua.temporal_checkpoints", TemporalCheckpointsBoundSql),
+        ];
     }
 
     private static async Task<long?> ReadFirstRetainedGenerationAsync(
@@ -251,64 +294,21 @@ internal sealed class PostgresFeatureChangeCompactor(
 
     private static async Task<CompactionBatchResult> ExecuteCompactionBatchAsync(
         CompactionSession session,
-        long cutoff,
-        int batchSize,
+        CompactionBatch batch,
         CancellationToken cancellationToken)
     {
         var clearPreImage = await HasPreImageColumnsAsync(session, cancellationToken).ConfigureAwait(false)
             ? ", pre_geometry = NULL, pre_attributes = NULL, pre_created_at = NULL, pre_updated_at = NULL"
             : string.Empty;
-
-        var sql = $"""
-            WITH ranked AS (
-                SELECT change_id, layer_id, objectid, operation, generation,
-                       ROW_NUMBER() OVER (PARTITION BY layer_id, objectid ORDER BY generation DESC, change_id DESC) AS rn,
-                       FIRST_VALUE(operation) OVER (PARTITION BY layer_id, objectid ORDER BY generation DESC, change_id DESC) AS newest_op
-                FROM honua.feature_changes
-                WHERE generation <= @cutoff
-                  AND version_id IS NULL
-            ),
-            promoted AS (
-                UPDATE honua.feature_changes AS fc
-                SET operation = 1{clearPreImage}
-                FROM ranked AS r
-                WHERE fc.change_id = r.change_id
-                  AND r.rn = 1
-                  AND r.newest_op = 2
-                RETURNING fc.change_id
-            ),
-            to_delete AS (
-                SELECT change_id
-                FROM ranked
-                WHERE rn > 1 OR newest_op = 3
-                ORDER BY
-                    CASE
-                        WHEN newest_op = 3 THEN (CASE WHEN operation = 3 THEN 1 ELSE 0 END)
-                        ELSE (CASE WHEN operation = 1 THEN 1 ELSE 0 END)
-                    END ASC,
-                    generation ASC,
-                    change_id ASC
-                LIMIT @batch_size
-            ),
-            deleted AS (
-                DELETE FROM honua.feature_changes
-                WHERE change_id IN (SELECT change_id FROM to_delete)
-                RETURNING change_id
-            )
-            SELECT (SELECT COUNT(*) FROM deleted)::INT,
-                   (SELECT COUNT(*) FROM promoted)::INT
-            """;
+        var sql = string.Format(CultureInfo.InvariantCulture, CompactionBatchSqlTemplate, clearPreImage);
 
         await using var command = new NpgsqlCommand(sql, session.Connection, session.Transaction);
-        command.Parameters.AddWithValue("@cutoff", NpgsqlDbType.Bigint, cutoff);
-        command.Parameters.AddWithValue("@batch_size", NpgsqlDbType.Integer, batchSize);
+        command.Parameters.AddWithValue("@cutoff", NpgsqlDbType.Bigint, batch.Cutoff);
+        command.Parameters.AddWithValue("@batch_size", NpgsqlDbType.Integer, batch.BatchSize);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
-        if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
-        {
-            return new CompactionBatchResult(0, 0);
-        }
-
-        return new CompactionBatchResult(reader.GetInt32(0), reader.GetInt32(1));
+        return await reader.ReadAsync(cancellationToken).ConfigureAwait(false)
+            ? new CompactionBatchResult(reader.GetInt32(0), reader.GetInt32(1))
+            : new CompactionBatchResult(0, 0);
     }
 
     private static async Task RecordCompactedThroughAsync(
@@ -316,8 +316,10 @@ internal sealed class PostgresFeatureChangeCompactor(
         long cutoff,
         CancellationToken cancellationToken)
     {
-        if (!await ColumnExistsAsync(session, "feature_change_prefix", "compacted_through", cancellationToken)
-                .ConfigureAwait(false))
+        if (!await ColumnExistsAsync(
+                session,
+                new HonuaColumnRef("feature_change_prefix", "compacted_through"),
+                cancellationToken).ConfigureAwait(false))
         {
             return;
         }
@@ -332,16 +334,14 @@ internal sealed class PostgresFeatureChangeCompactor(
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    private static async Task<bool> HasPreImageColumnsAsync(
+    private static Task<bool> HasPreImageColumnsAsync(
         CompactionSession session,
         CancellationToken cancellationToken)
-        => await ColumnExistsAsync(session, "feature_changes", "pre_attributes", cancellationToken)
-            .ConfigureAwait(false);
+        => ColumnExistsAsync(session, new HonuaColumnRef("feature_changes", "pre_attributes"), cancellationToken);
 
     private static async Task<bool> ColumnExistsAsync(
         CompactionSession session,
-        string tableName,
-        string columnName,
+        HonuaColumnRef columnRef,
         CancellationToken cancellationToken)
     {
         const string sql = """
@@ -354,18 +354,18 @@ internal sealed class PostgresFeatureChangeCompactor(
             )
             """;
         await using var command = new NpgsqlCommand(sql, session.Connection, session.Transaction);
-        command.Parameters.AddWithValue("@table", NpgsqlDbType.Text, tableName);
-        command.Parameters.AddWithValue("@column", NpgsqlDbType.Text, columnName);
+        command.Parameters.AddWithValue("@table", NpgsqlDbType.Text, columnRef.TableName);
+        command.Parameters.AddWithValue("@column", NpgsqlDbType.Text, columnRef.ColumnName);
         return await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is true;
     }
 
     private static async Task<bool> RelationExistsAsync(
-        NpgsqlConnection connection,
-        NpgsqlTransaction? transaction,
+        CompactionSession session,
         string relationName,
         CancellationToken cancellationToken)
     {
-        await using var command = new NpgsqlCommand("SELECT to_regclass(@rel) IS NOT NULL", connection, transaction);
+        await using var command = new NpgsqlCommand(
+            "SELECT to_regclass(@rel) IS NOT NULL", session.Connection, session.Transaction);
         command.Parameters.AddWithValue("@rel", NpgsqlDbType.Text, relationName);
         return await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is true;
     }
@@ -392,7 +392,13 @@ internal sealed class PostgresFeatureChangeCompactor(
 
     private readonly record struct CompactionRequest(int BatchSize, DateTimeOffset RetentionCutoff);
 
-    private readonly record struct CompactionSession(NpgsqlConnection Connection, NpgsqlTransaction Transaction);
+    private readonly record struct CutoffBounds(long ReadHorizon, DateTimeOffset RetentionCutoff);
+
+    private readonly record struct CompactionBatch(long Cutoff, int BatchSize);
+
+    private readonly record struct HonuaColumnRef(string TableName, string ColumnName);
+
+    private readonly record struct CompactionSession(NpgsqlConnection Connection, NpgsqlTransaction? Transaction);
 
     private readonly record struct CompactionBatchResult(int DeletedCount, int PromotedCount);
 }

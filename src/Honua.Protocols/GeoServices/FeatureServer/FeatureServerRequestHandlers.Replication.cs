@@ -642,7 +642,6 @@ internal static partial class FeatureServerEndpoints
 
         var changeTracker = context.RequestServices.GetRequiredService<IChangeTracker>();
         var currentGen = await changeTracker.GetCurrentGenerationAsync(cancellationToken);
-        var compactedThrough = await changeTracker.GetCompactedThroughGenerationAsync(cancellationToken);
 
         // The replica's recorded cursor is the default lower bound. serverGens / layerServerGens override
         // it so a client can page a large backlog by generation window; the change feed
@@ -660,7 +659,7 @@ internal static partial class FeatureServerEndpoints
             return StandardErrorHelpers.CreateBadRequest(context, "Invalid serverGen parameter", [windowError!]);
         }
 
-        var fullResyncRequired = ApplyCompactionResyncFloor(sinceByLayer, compactedThrough);
+        var fullResyncRequired = await ApplyCompactionResyncFloorAsync(changeTracker, sinceByLayer, cancellationToken);
         var (extract, extractError) = await DeliverExtractWindowAsync(
             context,
             fullResyncRequired ? null : replicaId,
@@ -676,14 +675,8 @@ internal static partial class FeatureServerEndpoints
             return extractError;
         }
 
-        var extractResponse = CreateExtractChangesResponse(replicaId, extract!, returnIdsOnly);
-        if (fullResyncRequired)
-        {
-            extractResponse.FullResyncRequired = true;
-        }
-
         return Results.Json(
-            extractResponse,
+            WithFullResyncFlag(CreateExtractChangesResponse(replicaId, extract!, returnIdsOnly), fullResyncRequired),
             FeatureServerJsonContext.Default.ExtractChangesResponse,
             contentType: "application/json");
     }
@@ -904,7 +897,6 @@ internal static partial class FeatureServerEndpoints
 
         var changeTracker = context.RequestServices.GetRequiredService<IChangeTracker>();
         var currentGen = await changeTracker.GetCurrentGenerationAsync(cancellationToken);
-        var compactedThrough = await changeTracker.GetCompactedThroughGenerationAsync(cancellationToken);
 
         // Without a generation the extract starts at 0, a first full extract.
         if (!TryResolveExtractWindow(
@@ -920,7 +912,7 @@ internal static partial class FeatureServerEndpoints
             return StandardErrorHelpers.CreateBadRequest(context, "Invalid serverGen parameter", [windowError!]);
         }
 
-        var fullResyncRequired = ApplyCompactionResyncFloor(sinceByLayer, compactedThrough);
+        var fullResyncRequired = await ApplyCompactionResyncFloorAsync(changeTracker, sinceByLayer, cancellationToken);
         activity?.SetTag("honua.extractChanges.sinceGen", sinceByLayer.Values.DefaultIfEmpty(0).Min());
         activity?.SetTag("honua.extractChanges.throughGen", throughGeneration);
         activity?.SetTag("honua.extractChanges.returnIdsOnly", returnIdsOnly);
@@ -942,14 +934,8 @@ internal static partial class FeatureServerEndpoints
 
         // No replica: replicaID is omitted and the window is reported through serverGen/minServerGen/
         // maxServerGen and layerServerGens.
-        var extractResponse = CreateExtractChangesResponse(null, extract!, returnIdsOnly);
-        if (fullResyncRequired)
-        {
-            extractResponse.FullResyncRequired = true;
-        }
-
         return Results.Json(
-            extractResponse,
+            WithFullResyncFlag(CreateExtractChangesResponse(null, extract!, returnIdsOnly), fullResyncRequired),
             FeatureServerJsonContext.Default.ExtractChangesResponse,
             contentType: "application/json");
     }
@@ -1263,13 +1249,10 @@ internal static partial class FeatureServerEndpoints
 
             if (!layerEdits.IsDefaultOrEmpty && replayedUpload is null)
             {
-                var uploadCompactedThrough = await changeTracker.GetCompactedThroughGenerationAsync(cancellationToken);
-                if (replica.LastSyncGeneration > 0 && replica.LastSyncGeneration < uploadCompactedThrough)
+                if (await CheckReplicaUploadCompactionAsync(context, replica, cancellationToken) is { } compactionConflict)
                 {
                     await ReleaseReplicaUploadReservationAsync(uploadStore, uploadScope, uploadReservation);
-                    return StandardErrorHelpers.CreateConflict(
-                        context,
-                        $"Replica '{replicaId}' is behind the change-log compaction point ({uploadCompactedThrough}). Perform a full download resync before uploading edits.");
+                    return compactionConflict;
                 }
 
                 FeatureServerReplicaEditApplier? applier = null;
@@ -1457,16 +1440,11 @@ internal static partial class FeatureServerEndpoints
             // because the cursor was then advanced to uploadServerGen (BH2-012), making them
             // undeliverable to this replica forever. The change tracker excludes this replica's own
             // committed edits before collapsing the remaining per-object history.
-            var downloadSinceGen = acknowledgedServerGen is { } acknowledged
+            var requestedSinceGen = acknowledgedServerGen is { } acknowledged
                 ? Math.Min(acknowledged, currentGen)
                 : replica.LastSyncGeneration;
-            var compactedThrough = await changeTracker.GetCompactedThroughGenerationAsync(cancellationToken);
-            if (downloadSinceGen > 0 && downloadSinceGen < compactedThrough)
-            {
-                // History below compactedThrough was compacted; serve a full resync instead of a partial delta.
-                downloadSinceGen = 0;
-                downloadFullResync = true;
-            }
+            (var downloadSinceGen, downloadFullResync) = await ResolveCompactedDownloadStartAsync(
+                changeTracker, requestedSinceGen, cancellationToken);
 
             // A backlog larger than Limits:Replica:MaxChangesPerLayer is delivered in consecutive
             // generation windows: the cursor advances to the generation this delivery reached and the
@@ -1544,26 +1522,6 @@ internal static partial class FeatureServerEndpoints
         };
 
         return Results.Json(response, FeatureServerJsonContext.Default.SynchronizeReplicaResponse, contentType: "application/json");
-    }
-
-    private static bool ApplyCompactionResyncFloor(Dictionary<int, long> sinceByLayer, long compactedThrough)
-    {
-        if (compactedThrough <= 0)
-        {
-            return false;
-        }
-
-        var resyncRequired = false;
-        foreach (var layerId in sinceByLayer.Keys.ToArray())
-        {
-            if (sinceByLayer[layerId] > 0 && sinceByLayer[layerId] < compactedThrough)
-            {
-                sinceByLayer[layerId] = 0;
-                resyncRequired = true;
-            }
-        }
-
-        return resyncRequired;
     }
 
     // The Idempotency-Key header and editsUploadId must agree when both are present.

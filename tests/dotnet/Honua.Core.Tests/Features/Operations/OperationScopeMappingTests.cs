@@ -127,4 +127,33 @@ public sealed class OperationScopeMappingTests
                 out _)
             .Should().BeFalse();
     }
+
+    [Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData("agent.tool-call")]
+    [InlineData("dataset.stage.import")]
+    public void AgentProposal_WithDatasetWriteScope_IsWithinScopeAuthority(string operationId)
+    {
+        OperationScopeMapping.TryResolve(new OperationRequest { OperationId = operationId }, out var operation)
+            .Should().BeTrue();
+        operation.Should().Be(OperatorOperation.Create);
+        OperationScopeMapping.ExceedsScopeAuthority(
+                new OperationRequest { OperationId = operationId },
+                new OperationPolicyContext { ScopeGoverned = true, RecognizedScopes = [OperatorScopeCatalog.Create] })
+            .Should().BeFalse();
+    }
+
+    [Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData("agent.tool-call", OperatorScopeCatalog.Read)]
+    [InlineData("dataset.stage.import", OperatorScopeCatalog.Read)]
+    [InlineData("agent.tool-call", OperatorScopeCatalog.Discover)]
+    [InlineData("dataset.stage.import", OperatorScopeCatalog.Publish)]
+    public void AgentProposal_WithoutDatasetWriteScope_IsRefused(string operationId, string scope)
+    {
+        OperationScopeMapping.ExceedsScopeAuthority(
+                new OperationRequest { OperationId = operationId },
+                new OperationPolicyContext { ScopeGoverned = true, RecognizedScopes = [scope] })
+            .Should().BeTrue();
+    }
 }

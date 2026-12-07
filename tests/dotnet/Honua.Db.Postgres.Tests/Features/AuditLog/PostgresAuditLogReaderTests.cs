@@ -172,20 +172,9 @@ public sealed class PostgresAuditLogReaderTests(PostgresFixture fixture)
         {
             await EnsureAuditLogTableAsync(schema);
             var connectionProvider = new TestConnectionProvider(fixture.DataSource, schema);
-            var sink = new PostgresAuditLog(connectionProvider, NullLogger<PostgresAuditLog>.Instance, schemaName: schema);
-            var baseTime = new DateTimeOffset(2026, 12, 7, 0, 0, 0, TimeSpan.Zero);
-
-            await sink.RecordAsync(BuildEvent(baseTime, "corr-agent", actor: "alice", action: "layer.publish") with
-            {
-                ActorAgent = "claude-code"
-            });
-            for (var index = 1; index <= 30; index++)
-            {
-                await sink.RecordAsync(BuildEvent(baseTime.AddSeconds(index), $"corr-human-{index}", actor: "alice", action: "layer.publish"));
-            }
+            await SeedAgentAndHumanAuditRowsAsync(connectionProvider, schema, humanCount: 30);
 
             var reader = new PostgresAuditLogReader(connectionProvider, schema);
-
             var agentsPage = await reader.ListAsync(new AuditLogFilter { HasAgent = true, PageSize = 25 });
             agentsPage.Items.Should().ContainSingle();
             agentsPage.Items[0].CorrelationId.Should().Be("corr-agent");
@@ -198,8 +187,7 @@ public sealed class PostgresAuditLogReaderTests(PostgresFixture fixture)
                 HasAgent = false,
                 PageSize = 25
             });
-            peoplePage1.Items.Should().HaveCount(25);
-            peoplePage1.Items.Should().OnlyContain(item => item.ActorAgent is null);
+            peoplePage1.Items.Should().HaveCount(25).And.OnlyContain(item => item.ActorAgent is null);
             peoplePage1.NextCursor.Should().NotBeNull();
 
             var peoplePage2 = await reader.ListAsync(new AuditLogFilter
@@ -209,29 +197,51 @@ public sealed class PostgresAuditLogReaderTests(PostgresFixture fixture)
                 PageSize = 25,
                 Cursor = peoplePage1.NextCursor
             });
-            peoplePage2.Items.Should().HaveCount(5);
-            peoplePage2.Items.Should().OnlyContain(item => item.ActorAgent is null);
+            peoplePage2.Items.Should().HaveCount(5).And.OnlyContain(item => item.ActorAgent is null);
 
-            var exporter = new PostgresAuditLogExporter(connectionProvider, schema);
-            var exportedAgents = new List<AuditEventRecord>();
-            await foreach (var record in exporter.ExportAsync(new AuditExportFilter { HasAgent = true }))
-            {
-                exportedAgents.Add(record);
-            }
-            exportedAgents.Should().ContainSingle().Which.CorrelationId.Should().Be("corr-agent");
-
-            var exportedHumans = new List<AuditEventRecord>();
-            await foreach (var record in exporter.ExportAsync(new AuditExportFilter { HasAgent = false }))
-            {
-                exportedHumans.Add(record);
-            }
-            exportedHumans.Should().HaveCount(30);
-            exportedHumans.Should().OnlyContain(item => item.ActorAgent is null);
+            await AssertHasAgentExportsAsync(new PostgresAuditLogExporter(connectionProvider, schema));
         }
         finally
         {
             await fixture.DropSchemaAsync(schema);
         }
+    }
+
+    private static async Task SeedAgentAndHumanAuditRowsAsync(
+        TestConnectionProvider connectionProvider,
+        string schema,
+        int humanCount)
+    {
+        var sink = new PostgresAuditLog(connectionProvider, NullLogger<PostgresAuditLog>.Instance, schemaName: schema);
+        var baseTime = new DateTimeOffset(2026, 12, 7, 0, 0, 0, TimeSpan.Zero);
+
+        await sink.RecordAsync(BuildEvent(baseTime, "corr-agent", actor: "alice", action: "layer.publish") with
+        {
+            ActorAgent = "claude-code"
+        });
+        for (var index = 1; index <= humanCount; index++)
+        {
+            await sink.RecordAsync(BuildEvent(baseTime.AddSeconds(index), $"corr-human-{index}", actor: "alice", action: "layer.publish"));
+        }
+    }
+
+    private static async Task AssertHasAgentExportsAsync(PostgresAuditLogExporter exporter)
+    {
+        var exportedAgents = new List<AuditEventRecord>();
+        await foreach (var record in exporter.ExportAsync(new AuditExportFilter { HasAgent = true }))
+        {
+            exportedAgents.Add(record);
+        }
+
+        exportedAgents.Should().ContainSingle().Which.CorrelationId.Should().Be("corr-agent");
+
+        var exportedHumans = new List<AuditEventRecord>();
+        await foreach (var record in exporter.ExportAsync(new AuditExportFilter { HasAgent = false }))
+        {
+            exportedHumans.Add(record);
+        }
+
+        exportedHumans.Should().HaveCount(30).And.OnlyContain(item => item.ActorAgent is null);
     }
 
     private static AuditEvent BuildEvent(DateTimeOffset timestamp, string correlation,

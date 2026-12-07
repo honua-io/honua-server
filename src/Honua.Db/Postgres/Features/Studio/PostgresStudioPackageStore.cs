@@ -434,6 +434,12 @@ internal sealed partial class PostgresStudioPackageStore : IStudioPackageStore
                 cancellationToken).ConfigureAwait(false);
 
             await LockItemAsync(connection, transaction, draft.ItemId, cancellationToken).ConfigureAwait(false);
+            var versionWrite = new StudioVersionWrite(connection, transaction);
+            if (checkpoint is null)
+            {
+                await EnsureDraftBuildsOnCurrentVersionAsync(versionWrite, draft, cancellationToken).ConfigureAwait(false);
+            }
+
             var versionNumber = await NextVersionNumberAsync(connection, transaction, draft.ItemId, cancellationToken).ConfigureAwait(false);
             var insertSql = $"""
                 INSERT INTO {_versionsTable}
@@ -491,6 +497,8 @@ internal sealed partial class PostgresStudioPackageStore : IStudioPackageStore
                 updatePublished: false,
                 expectedCurrentVersionId: null,
                 cancellationToken).ConfigureAwait(false);
+            await AdvanceDraftBaseVersionAsync(versionWrite, new DraftVersionLink(draft.DraftId, versionId), cancellationToken)
+                .ConfigureAwait(false);
 
             await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
             committed = true;

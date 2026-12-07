@@ -101,9 +101,8 @@ public sealed class StudioPublicationPointerConflictException : InvalidOperation
     private static string Describe(Guid? versionId) => versionId?.ToString("D") ?? "(none)";
 }
 
-/// <summary>
-/// Thrown when a draft attempts to save a version on top of an outdated base version.
-/// </summary>
+// A draft saves a version only on top of the version it was opened from, or of one it saved itself, so a
+// draft opened from an older version cannot silently replace newer work.
 public sealed class StudioVersionBaseConflictException : InvalidOperationException
 {
     public StudioVersionBaseConflictException(Guid itemId, Guid? baseVersionId, Guid currentVersionId)

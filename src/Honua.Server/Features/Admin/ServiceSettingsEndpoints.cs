@@ -109,29 +109,16 @@ internal static partial class ServiceSettingsEndpoints
 
         try
         {
-            var managedConnectionId = await Services.ManagedImportConnection.ResolveOwnerAsync(
-                context.RequestServices, context.RequestAborted).ConfigureAwait(false);
-            if (listQuery.ConnectionId is not null)
-            {
-                listQuery = listQuery with { ManagedConnectionId = managedConnectionId };
-            }
-
+            var (resolvedQuery, scope) = await BuildServiceListContextAsync(listQuery, context).ConfigureAwait(false);
             var snapshot = await graphProvider.GetCurrentAsync(context.RequestAborted).ConfigureAwait(false);
-            var tenantId = context.RequestServices.GetService<ITenantContext>()?.TenantId;
-            if (ServiceCatalogPage.FolderIsMissing(snapshot, listQuery.FolderId, tenantId))
+            if (ServiceCatalogPage.FolderIsMissing(snapshot, resolvedQuery.FolderId, scope.TenantId))
             {
                 return TypedResults.Problem(statusCode: StatusCodes.Status404NotFound, detail: "Folder not found.");
             }
 
-            var scope = new ServiceListScope
-            {
-                TenantId = tenantId,
-                UnlistedProtocols = await ServableProtocolsAsync(context).ConfigureAwait(false),
-                ManagedConnectionId = managedConnectionId
-            };
             context.Response.Headers.ETag = snapshot.Etag;
             return TypedResults.Ok(ApiResponse<ServiceListPage>.CreateSuccess(
-                ServiceCatalogPage.Create(snapshot, listQuery, scope)));
+                ServiceCatalogPage.Create(snapshot, resolvedQuery, scope)));
         }
         catch (Exception ex) when (IsUnexpectedFailure(ex))
         {
@@ -141,6 +128,24 @@ internal static partial class ServiceSettingsEndpoints
                 detail: "An internal error occurred while listing services.",
                 statusCode: StatusCodes.Status500InternalServerError);
         }
+    }
+
+    private static async Task<(AdminListQuery Query, ServiceListScope Scope)> BuildServiceListContextAsync(
+        AdminListQuery listQuery,
+        HttpContext context)
+    {
+        var managedConnectionId = await Services.ManagedImportConnection.ResolveOwnerAsync(
+            context.RequestServices, context.RequestAborted).ConfigureAwait(false);
+        var resolvedQuery = listQuery.ConnectionId is not null
+            ? listQuery with { ManagedConnectionId = managedConnectionId }
+            : listQuery;
+        var scope = new ServiceListScope
+        {
+            TenantId = context.RequestServices.GetService<ITenantContext>()?.TenantId,
+            UnlistedProtocols = await ServableProtocolsAsync(context).ConfigureAwait(false),
+            ManagedConnectionId = managedConnectionId
+        };
+        return (resolvedQuery, scope);
     }
 
     private static async Task<Results<Ok<ApiResponse<ServiceSettingsResponse>>, NotFound<ApiResponse<object>>, ProblemHttpResult>>
