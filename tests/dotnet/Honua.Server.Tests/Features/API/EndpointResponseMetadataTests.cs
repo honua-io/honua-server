@@ -98,6 +98,7 @@ public sealed class EndpointResponseMetadataTests : IDisposable
                      ("POST", "/rest/services/{serviceId}/FeatureServer/{layerId}/deleteFeatures", typeof(Honua.Protocols.GeoServices.FeatureServer.Models.ApplyEditsResponse)),
                      ("GET", "/rest/services/{serviceId}/FeatureServer/replicas", typeof(Honua.Protocols.GeoServices.FeatureServer.Models.ReplicaSummary[])),
                      ("GET", "/rest/services/{serviceId}/FeatureServer/replicas/{replicaId}", typeof(Honua.Protocols.GeoServices.FeatureServer.Models.ReplicaInfoResponse)),
+                     ("GET", "/rest/services/{serviceId}/FeatureServer/replicas/{replicaId}/conflicts/{conflictId}", typeof(Honua.Protocols.GeoServices.FeatureServer.Models.ReplicaConflictReceiptResponse)),
                      ("POST", "/rest/services/{serviceId}/FeatureServer/createReplica", typeof(Honua.Protocols.GeoServices.FeatureServer.Models.CreateReplicaResponse)),
                      ("POST", "/rest/services/{serviceId}/FeatureServer/extractChanges", typeof(Honua.Protocols.GeoServices.FeatureServer.Models.ExtractChangesResponse)),
                      ("POST", "/rest/services/{serviceId}/FeatureServer/synchronizeReplica", typeof(Honua.Protocols.GeoServices.FeatureServer.Models.SynchronizeReplicaResponse)),

@@ -312,6 +312,13 @@ public class CoordinateTransformerTests
         // NAD83(NSRS2007) foot zone
         CoordinateTransformer.LinearUnitToMeters(3451).Should().Be(expected);
         CoordinateTransformer.LinearUnitToMeters(3466).Should().Be(expected);
+        // NAD83 Wisconsin, New Jersey, Ohio and Hawaii ftUS codes
+        CoordinateTransformer.LinearUnitToMeters(2287).Should().Be(expected);
+        CoordinateTransformer.LinearUnitToMeters(2289).Should().Be(expected);
+        CoordinateTransformer.LinearUnitToMeters(3424).Should().Be(expected);
+        CoordinateTransformer.LinearUnitToMeters(3734).Should().Be(expected);
+        CoordinateTransformer.LinearUnitToMeters(3735).Should().Be(expected);
+        CoordinateTransformer.LinearUnitToMeters(3759).Should().Be(expected);
         // NAD83(2011) explicit ftUS codes
         CoordinateTransformer.LinearUnitToMeters(6424).Should().Be(expected);
         CoordinateTransformer.LinearUnitToMeters(6449).Should().Be(expected);
@@ -324,7 +331,7 @@ public class CoordinateTransformerTests
     {
         // Codes just outside foot ranges (or explicit meter zones in 6400..6600) should fall back to 1.0 (meters)
         CoordinateTransformer.LinearUnitToMeters(2221).Should().Be(1.0);
-        CoordinateTransformer.LinearUnitToMeters(2287).Should().Be(1.0);
+        CoordinateTransformer.LinearUnitToMeters(2290).Should().Be(1.0);
         CoordinateTransformer.LinearUnitToMeters(2866).Should().Be(1.0);
         CoordinateTransformer.LinearUnitToMeters(2931).Should().Be(1.0);
         CoordinateTransformer.LinearUnitToMeters(3432).Should().Be(1.0);

@@ -111,9 +111,9 @@ public sealed partial class PublishedContentProjectionTests
         {
             Objects = [graph.Objects[0] with { AccessPolicy = new() { AllowedRoles = ["survey-reader"] } }]
         });
-        using var listed = await ReadContentAsync();
+        using var listed = await ReadContentAsync(reader: _reader);
         Assert.Equal(0, listed.RootElement.GetProperty("total").GetInt32());
-        using var detail = await _admin.GetAsync("/api/v1/console/content/resource");
+        using var detail = await _reader.GetAsync("/api/v1/console/content/resource");
         Assert.Equal(HttpStatusCode.NotFound, detail.StatusCode);
     }
 

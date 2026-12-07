@@ -206,7 +206,7 @@ public sealed class PostgresAuditLogTests(PostgresFixture fixture)
                 entry_hash       CHAR(64),
                 CONSTRAINT chk_audit_log_event_type_{schema} CHECK (event_type IN (
                     'Authentication','Authorization','AdminAction',
-                    'ConfigChange','DataExport','DataDelete')),
+                    'ConfigChange','DataExport','DataDelete','DataCreate','DataUpdate')),
                 CONSTRAINT chk_audit_log_actor_type_{schema} CHECK (actor_type IN (
                     'Anonymous','UserId','ApiKey','System')),
                 CONSTRAINT chk_audit_log_outcome_{schema} CHECK (outcome IN (

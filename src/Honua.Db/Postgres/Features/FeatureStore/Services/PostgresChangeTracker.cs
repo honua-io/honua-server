@@ -76,7 +76,7 @@ internal sealed class PostgresChangeTracker : IChangeTracker
         const string sql = """
             SELECT EXISTS (
                 SELECT 1 FROM honua.feature_changes
-                WHERE generation > $1 AND layer_id = $2)
+                WHERE generation > $1 AND layer_id = $2 AND version_id IS NULL)
             """;
 
         await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
@@ -183,7 +183,7 @@ internal sealed class PostgresChangeTracker : IChangeTracker
         return changes;
     }
 
-    // The native replica reads DEFAULT, so edits in a branch overlay cannot produce its tombstones.
+    // Every reader of this log sees DEFAULT, so edits in a branch overlay never surface until posted.
     private const string IndividualChangesSql = """
         SELECT change_id, generation, layer_id, objectid, public_objectid, operation,
                changed_at, origin_replica_id, NULL::bigint
@@ -214,6 +214,7 @@ internal sealed class PostgresChangeTracker : IChangeTracker
             WHERE generation > $1
               AND ($5::bigint IS NULL OR generation <= $5)
               AND layer_id = ANY($2)
+              AND version_id IS NULL
               AND ($3::bigint[] IS NULL OR objectid = ANY($3) OR public_objectid = ANY($3))
         ),
         ranked AS (
@@ -236,6 +237,7 @@ internal sealed class PostgresChangeTracker : IChangeTracker
                AND matched_objects.objectid = changes.objectid
             WHERE changes.generation > $1
               AND ($5::bigint IS NULL OR changes.generation <= $5)
+              AND changes.version_id IS NULL
               AND ($4::text IS NULL OR changes.origin_replica_id IS DISTINCT FROM $4)
         )
         SELECT change_id, max_gen AS generation, layer_id, objectid, public_objectid,

@@ -23,10 +23,13 @@ internal sealed partial class StreamingFileImportService
     {
         public required ImportTextEncodingChoice TextEncoding { get; init; }
 
-        public string[] AddEncodingWarning(string[] warnings)
-            => TextEncoding.FallbackEncodingName is { } fallback
-                ? [.. warnings, string.Format(null, _shapefileFallbackEncodingWarningFormat, fallback)]
-                : warnings;
+        public string[] AddEncodingWarning(string[] warnings) => TextEncoding switch
+        {
+            { FallbackEncodingName: { } fallback, MismatchedDeclaredName: { } declared } =>
+                [.. warnings, string.Format(null, _shapefileMismatchedEncodingWarningFormat, declared, fallback)],
+            { FallbackEncodingName: { } fallback } => [.. warnings, string.Format(null, _shapefileFallbackEncodingWarningFormat, fallback)],
+            _ => warnings,
+        };
     }
 
     private sealed record ShapefileArchiveSource(Stream Stream, string FileName)
@@ -82,6 +85,11 @@ internal sealed partial class StreamingFileImportService
             _prefix = prefix;
             _inner = inner ?? throw new ArgumentNullException(nameof(inner));
         }
+
+        private bool LeaveOpen { get; init; }
+
+        public static PrefixedReadStream LeavingInnerOpen(ReadOnlyMemory<byte> prefix, Stream inner)
+            => new(prefix, inner) { LeaveOpen = true };
 
         public override bool CanRead => true;
         public override bool CanSeek => false;
@@ -181,7 +189,7 @@ internal sealed partial class StreamingFileImportService
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing)
+            if (disposing && !LeaveOpen)
             {
                 _inner.Dispose();
             }
@@ -191,7 +199,11 @@ internal sealed partial class StreamingFileImportService
 
         public override async ValueTask DisposeAsync()
         {
-            await _inner.DisposeAsync();
+            if (!LeaveOpen)
+            {
+                await _inner.DisposeAsync();
+            }
+
             await base.DisposeAsync();
         }
     }

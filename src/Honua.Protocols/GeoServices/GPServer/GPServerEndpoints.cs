@@ -19,6 +19,7 @@ using Honua.Infrastructure.Validation;
 using Honua.Protocols.GeoServices.GPServer.Models;
 using Honua.Protocols.GeoServices.NAServer;
 using Honua.ServiceDefaults;
+using Microsoft.Extensions.Options;
 
 namespace Honua.Protocols.GeoServices.GPServer;
 
@@ -628,8 +629,10 @@ internal static partial class GPServerEndpoints
                 throw new GeoprocessingNotFoundException($"Job '{job.OperationId}' not found.");
             }
 
+            var resultPackage = await InlineFeatureStreamsAsync(context, terminal.Job!, terminal.ResultPackage!)
+                .ConfigureAwait(false);
             return BuildExecuteSuccessResponse(
-                terminal.ResultPackage!, terminal.Job!, envControls, workingSrid,
+                resultPackage, terminal.Job!, envControls, workingSrid,
                 BaseUrlResolver.GetBaseUrl(context),
                 context.RequestServices
                     .GetService<Honua.Core.Features.Geoprocessing.Abstractions.IGeoprocessingOutputObjectStore>());
@@ -680,6 +683,26 @@ internal static partial class GPServerEndpoints
             taskName,
             user,
             TimeSpan.FromSeconds(10));
+    }
+
+    private static Task<AnalysisResultPackage> InlineFeatureStreamsAsync(
+        HttpContext context,
+        ExecutionJobRecord job,
+        AnalysisResultPackage package)
+    {
+        var services = context.RequestServices;
+        var projection = new FeatureStreamInlineProjection(
+            new FeatureStreamRouteContext(
+                job.OperationId,
+                services.GetService<IGeoprocessingOutputObjectStore>(),
+                BaseUrlResolver.GetBaseUrl(context)),
+            new FeatureStreamMaterializeRequest
+            {
+                Job = job,
+                Reader = services.GetService<Honua.Geoprocessing.Execution.IGeoprocessingFeatureStreamReader>(),
+                MaximumBytes = services.GetService<IOptions<GeoprocessingExecutorOptions>>()?.Value.MaxArtifactBytes ?? 0,
+            });
+        return GeoprocessingFeatureStreamResults.WithFeaturesOrContentRoutesAsync(package, projection, context.RequestAborted);
     }
 
     // A staged artifact result carries the authenticated content route, and when this host cannot serve it the value degrades to the label rather than a link that cannot succeed.
@@ -1189,7 +1212,9 @@ internal static partial class GPServerEndpoints
                 return bindingError;
             }
 
-            var results = await jobService.GetGPServerJobResultsAsync(jobId, serviceId, taskName, context.User, ct);
+            var results = await InlineFeatureStreamsAsync(
+                context, job, await jobService.GetGPServerJobResultsAsync(jobId, serviceId, taskName, context.User, ct))
+                .ConfigureAwait(false);
             var artifact = ResolveArtifactByPublishedOutputName(job, results, paramName, out var publishedName);
 
             if (artifact == null)

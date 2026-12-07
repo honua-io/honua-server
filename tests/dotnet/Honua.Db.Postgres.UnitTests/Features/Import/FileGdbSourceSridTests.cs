@@ -33,7 +33,7 @@ public sealed class FileGdbSourceSridTests
             "the layer must expose its WKT so the import service can resolve it");
 
         var features = new List<IFeature>();
-        await foreach (var feature in FileGdbReader.ReadStreamingAsync(extracted.GdbPath, CancellationToken.None))
+        await foreach (var feature in FileGdbReader.ReadStreamingAsync(extracted.GdbPath, sourceLayer: null, CancellationToken.None))
         {
             features.Add(feature);
         }

@@ -372,6 +372,44 @@ public sealed class OgcWfsImportServiceTests(PostgresFixture fixture)
     }
 
     [Fact]
+    public async Task ImportFeaturesAsync_PageTwoFailureWithoutOverwrite_ReportsNoCopiedFeaturesAndNoSuccess()
+    {
+        var schemaName = await fixture.CreateIsolatedSchemaAsync("wfs_dropped_counts");
+        try
+        {
+            using var failingHandler = new SequencedWfsHandler(
+                BuildPointFeatureCollection(("Copied then dropped", 1, -155, 19))
+                    .Replace("\"numberMatched\":1", "\"numberMatched\":2", StringComparison.Ordinal),
+                "not-json");
+            using var failingClient = new HttpClient(failingHandler);
+
+            var result = await CreateService(failingClient, BuildPointInventory(), targetSchema: schemaName).ImportFeaturesAsync(new OgcWfsImportRequest
+            {
+                ServiceUrl = DefaultServiceUrl,
+                TargetSchema = schemaName,
+                ApplyMode = true,
+                AllowUnsafeLocalUrls = true,
+                PageSize = 1,
+            });
+
+            result.Success.Should().BeFalse();
+            result.PartiallySucceeded.Should().BeFalse();
+            result.ErrorMessage.Should().Contain("No selected feature type was imported");
+            result.FeaturesCopied.Should().Be(0);
+            result.FeatureTypesImported.Should().Be(0);
+            result.FeatureTypesSkipped.Should().Be(1);
+            var featureType = result.FeatureTypes.Should().ContainSingle().Subject;
+            featureType.Classification.Should().Be(MigrationFidelityAutomationStatuses.ManualReview);
+            featureType.FeaturesCopied.Should().Be(0);
+            (await TableExistsAsync(schemaName, "wfs_cities")).Should().BeFalse();
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schemaName);
+        }
+    }
+
+    [Fact]
     public async Task ImportFeaturesAsync_SuccessfulOverwrite_PromotesOnlyCompletedReplacement()
     {
         var schemaName = await fixture.CreateIsolatedSchemaAsync("wfs_atomic_ok");

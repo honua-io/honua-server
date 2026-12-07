@@ -118,6 +118,7 @@ public sealed class RequestTelemetryClassifierTests
     [InlineData("/rest/services/test/FeatureServer/0/queryDensity", "queryDensity")]
     [InlineData("/rest/services/test/FeatureServer/queryDomains", "queryDomains")]
     [InlineData("/rest/services/test/FeatureServer/replicas/abc123", "replicaInfo")]
+    [InlineData("/rest/services/test/FeatureServer/replicas/abc123/conflicts/conflict-1", "replicaConflictReceipt")]
     [InlineData("/ogc/features/collections/1/clusters", "queryClusters")]
     [InlineData("/ogc/features/collections/1/spatialJoin", "spatialJoin")]
     [InlineData("/ogc/features/collections/1/bufferAggregate", "queryBufferAggregate")]

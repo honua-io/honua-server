@@ -45,7 +45,7 @@ public partial class StreamingImportTests
         result.ValidationErrors.Should().ContainSingle(issue =>
             issue.Code == ImportValidationErrorCodes.GeometryMissing &&
             issue.Severity == ImportValidationSeverity.Warning &&
-            issue.FeatureIndex == 3);
+            issue.FeatureIndex == 2);
         (await CountNullGeometryRowsAsync("null_geometry_table")).Should().Be((4, 1));
     }
 

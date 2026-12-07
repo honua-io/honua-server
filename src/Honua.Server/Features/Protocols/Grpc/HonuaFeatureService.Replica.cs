@@ -3,6 +3,7 @@
 
 using System.Security.Cryptography;
 using System.Text;
+using Google.Protobuf;
 using Grpc.Core;
 using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.FeatureStore.Abstractions;
@@ -160,12 +161,14 @@ internal sealed partial class HonuaFeatureService
         using var stream = new MemoryStream();
         using (var writer = new BinaryWriter(stream, Encoding.UTF8, leaveOpen: true))
         {
-            writer.Write(layer.Snapshot!.Revision);
             writer.Write(layer.Service.Metadata.Id);
             writer.Write(layer.Publication.Metadata.Id);
             writer.Write(layer.Resource.Metadata.Id);
             writer.Write(layer.StorageLayerId);
             writer.Write(http.RequestServices.GetService<ITenantContext>()?.TenantId ?? string.Empty);
+            var spatialReference = GrpcConversionHelpers.ToProtoSpatialReference(projection.ResponseSpatialReference).ToByteArray();
+            writer.Write(spatialReference.Length);
+            writer.Write(spatialReference);
             writer.Write(projection.AttributeHiddenFields.Count);
             foreach (var field in projection.AttributeHiddenFields.Order(StringComparer.Ordinal))
             {

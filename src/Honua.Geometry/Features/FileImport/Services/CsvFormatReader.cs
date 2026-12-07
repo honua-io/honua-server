@@ -47,7 +47,10 @@ internal static class CsvFormatReader
             "lng",
             "long",
             "longitude",
-            "x"
+            "londd",
+            "x",
+            "xcoord",
+            "pointx"
         }
         .ToFrozenSet(StringComparer.Ordinal);
 
@@ -55,7 +58,10 @@ internal static class CsvFormatReader
         {
             "lat",
             "latitude",
-            "y"
+            "latdd",
+            "y",
+            "ycoord",
+            "pointy"
         }
         .ToFrozenSet(StringComparer.Ordinal);
 

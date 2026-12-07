@@ -434,6 +434,9 @@ public sealed class FormSubmissionRequest
 
     [JsonPropertyName("attachments")]
     public FormSubmissionAttachmentDescriptor[] Attachments { get; init => field = value ?? []; } = [];
+
+    [JsonPropertyName("repeatRowIds")]
+    public Dictionary<string, string[]>? RepeatRowIds { get; init; }
 }
 
 public sealed class FormSubmissionAttachmentDescriptor
@@ -458,6 +461,12 @@ public sealed class FormSubmissionAttachmentDescriptor
 
     [JsonPropertyName("sha256")]
     public string? Sha256 { get; init; }
+
+    [JsonPropertyName("repeatFieldId")]
+    public string? RepeatFieldId { get; init; }
+
+    [JsonPropertyName("repeatRowId")]
+    public string? RepeatRowId { get; init; }
 }
 
 public sealed class FormSubmissionResponse
@@ -494,6 +503,9 @@ public sealed class FormSubmissionResponse
 
     [JsonPropertyName("idempotentReplay")]
     public bool IdempotentReplay { get; init; }
+
+    [JsonPropertyName("repeatRowIds")]
+    public Dictionary<string, string[]>? RepeatRowIds { get; init; }
 }
 
 public sealed class FormEditOutcome
@@ -533,6 +545,15 @@ public sealed class FormSubmissionAttachmentOutcome
 
     [JsonPropertyName("privacyApplied")]
     public bool PrivacyApplied { get; init; }
+
+    [JsonPropertyName("repeatFieldId")]
+    public string? RepeatFieldId { get; init; }
+
+    [JsonPropertyName("repeatRowId")]
+    public string? RepeatRowId { get; init; }
+
+    [JsonPropertyName("sha256")]
+    public string? Sha256 { get; init; }
 }
 
 public sealed class FormSubmissionRetryGuidance

@@ -135,6 +135,9 @@ public sealed class TablePublishValidationRequest
 
     public string? ServiceName { get; init; }
 
+    // The public name a new service will be published under, when it differs from ServiceName.
+    public string? PublicName { get; init; }
+
     public int? TargetSrid { get; init; }
 
     public string? GeometryColumn { get; init; }
@@ -333,6 +336,14 @@ public sealed class MaterializedFeatureRefreshResult
     public required string Table { get; init; }
 
     public int MaterializedFeatureCount { get; init; }
+
+    // Source table columns the layer does not publish; a refresh never publishes them unless asked to by name.
+    public IReadOnlyList<string> UnpublishedSourceColumns { get; init; } = [];
+}
+
+public sealed record SourceLayerRefreshRequest(string ConnectionString, int LayerId, Guid? ConnectionId)
+{
+    public IReadOnlyList<string> ColumnsToPublish { get; init; } = [];
 }
 
 public enum LayerPublishingErrorKind

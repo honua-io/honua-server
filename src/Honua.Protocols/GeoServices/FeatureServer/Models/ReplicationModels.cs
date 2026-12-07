@@ -374,6 +374,38 @@ public sealed class SynchronizeReplicaConflict
     public string? ConflictId { get; set; }
 }
 
+public sealed class ReplicaConflictReceiptResponse
+{
+    [JsonPropertyName("conflictId")]
+    public string? ConflictId { get; set; }
+
+    [JsonPropertyName("replicaID")]
+    public string? ReplicaId { get; set; }
+
+    [JsonPropertyName("layerId")]
+    public int LayerId { get; set; }
+
+    [JsonPropertyName("objectId")]
+    public long ObjectId { get; set; }
+
+    [JsonPropertyName("status")]
+    public string? Status { get; set; }
+
+    [JsonPropertyName("resolved")]
+    public bool Resolved { get; set; }
+
+    [JsonPropertyName("detectedAt")]
+    public long DetectedAt { get; set; }
+
+    [JsonPropertyName("resolvedAt")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? ResolvedAt { get; set; }
+
+    [JsonPropertyName("resolvedServerGeneration")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? ResolvedServerGeneration { get; set; }
+}
+
 public sealed class SynchronizeReplicaLayerEdits
 {
     [JsonPropertyName("features")]
