@@ -25,6 +25,7 @@ namespace Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer;
 [Protocol(TestProtocols.ImageServer)]
 public class ImageServerParameterValidationTests : IClassFixture<ImageServerParameterFixture>
 {
+    private readonly ImageServerParameterFixture _parameters;
     private readonly WebAppFixture _fixture;
     private readonly HttpClient _client;
     private const int TestLayerId = 0;
@@ -32,6 +33,7 @@ public class ImageServerParameterValidationTests : IClassFixture<ImageServerPara
 
     public ImageServerParameterValidationTests(ImageServerParameterFixture fixture)
     {
+        _parameters = fixture;
         _fixture = fixture.App;
         _client = fixture.Client;
     }
@@ -104,16 +106,20 @@ public class ImageServerParameterValidationTests : IClassFixture<ImageServerPara
     [IntegrationTest]
     [Operation(Operations.Export)]
     [Endpoint("GET /rest/services/{id}/ImageServer/exportImage")]
-    public async Task ExportImage_AdminKeyOutsideAllowedRoles_DoesNotBypassRasterPolicy()
+    public async Task ExportImage_SignedInOutsideAllowedRoles_IsRefusedWhileAdministratorPasses()
     {
-        using var adminClient = _fixture.CreateClient(client =>
-            client.DefaultRequestHeaders.Add("X-API-Key", WebAppFixture.SharedAdminPassword));
+        using var outsider = await _parameters.CreateSignedInClientAsync("imagery-outsider");
+        using var adminClient = _fixture.CreateAdminClient();
+        var exportUrl = $"/rest/services/{TestLayerId}/ImageServer/exportImage?f=image&bbox=0,0,4,2&size=32,32&format=png";
         await RasterIntegrationTestData.RunWithIssue522MosaicAsync(_fixture, async () =>
         {
-            using var response = await adminClient.GetAsync(
-                $"/rest/services/{TestLayerId}/ImageServer/exportImage?f=image&bbox=0,0,4,2&size=32,32&format=png");
-            await response.AssertGeoServicesErrorAsync(403);
-            response.Content.Headers.ContentType?.MediaType.Should().NotStartWith("image/");
+            using var refused = await outsider.GetAsync(exportUrl);
+            await refused.AssertGeoServicesErrorAsync(403);
+            refused.Content.Headers.ContentType?.MediaType.Should().NotStartWith("image/");
+
+            using var admitted = await adminClient.GetAsync(exportUrl);
+            admitted.StatusCode.Should().Be(HttpStatusCode.OK, "a full administrator passes every raster role list");
+            admitted.Content.Headers.ContentType?.MediaType.Should().Be("image/png");
         });
     }
 
@@ -662,17 +668,22 @@ public sealed class ImageServerParameterFixture : IAsyncLifetime
         ImageServerRasterResourceAccess.Restrict(
             App,
             new AccessPolicy { AllowAnonymous = false, AllowedRoles = [EntitledRole] });
+        Client = await CreateSignedInClientAsync(EntitledRole);
+    }
+
+    public async Task<HttpClient> CreateSignedInClientAsync(string role)
+    {
         var token = await App.GetService<IPortalTokenIssuer>().IssueAsync(
             new PortalTokenIssueRequest(
-                "imagery-parameter-reader",
-                "imagery-parameter-reader",
+                $"{role}-user",
+                $"{role}-user",
                 TenantId: null,
-                Roles: [EntitledRole],
+                Roles: [role],
                 PortalTokenClientType.Referer,
                 Referer,
                 DateTimeOffset.UtcNow.AddMinutes(30)),
             CancellationToken.None);
-        Client = App.CreateClient(client =>
+        return App.CreateClient(client =>
         {
             client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token.Token);
             client.DefaultRequestHeaders.Referrer = new Uri(Referer);
