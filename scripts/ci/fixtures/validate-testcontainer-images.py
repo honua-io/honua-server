@@ -33,8 +33,11 @@ python_job = re.split(r"(?m)^  [a-z][a-z0-9-]*:\n", workflow.split("  python-int
 assert "RYUK_CONTAINER_IMAGE: '" + RYUK + "'" in python_job
 assert "run: scripts/ci/prepare-testcontainer-images.sh ryuk postgis18" in python_job
 assert "if [[ \"${SERVER_SHARD}\" == 'Core and Cloud Contracts '[0-9]* ]]; then\n            images+=(postgis16 postgis18)" in workflow
+assert "if [[ \"${SERVER_SHARD}\" == 'Migration Source Imports' || \"${SERVER_SHARD}\" == 'Migration Source Imports '[0-9]* ]]; then\n            images+=(geoserver)" in workflow
 datum = (ROOT / "tests/dotnet/Honua.TestKit/DatumGridPostgresFixture.cs").read_text(encoding="utf-8")
 assert 'const string image = "mirror.gcr.io/postgis/postgis:18-3.6@sha256:60f6ad1d21ea86a67d47780b9a0d1e1d200500f62b19293fa834d0dea80b8677";' in datum
+geoserver_fixture = (ROOT / "tests/dotnet/Honua.TestKit/GeoServerFixture.cs").read_text(encoding="utf-8")
+assert 'private const string GeoServerImage = "docker.osgeo.org/geoserver:2.28.0";' in geoserver_fixture
 for block in re.split(r"(?m)^      - ", workflow):
     if not block.startswith("name: Prepare") or "        run: |\n" not in block:
         continue
@@ -73,13 +76,17 @@ esac
 '''
 
 cases = [
-    ("success", ["postgis18", "postgis17", "postgis16", "mysql", "postgres16", "ryuk"], 0, 6),
+    ("success", ["postgis18", "postgis17", "postgis16", "mysql", "postgres16", "geoserver", "ryuk"], 0, 7),
     ("retry", ["mysql"], 0, 2),
+    ("retry", ["geoserver"], 0, 2),
     ("fallback", ["postgis17", "mysql"], 0, 6),
     ("exhausted", ["mysql"], 1, 4),
+    ("exhausted", ["geoserver"], 1, 3),
     ("exhausted", ["ryuk"], 1, 2),
     ("tag_failure", ["mysql"], 1, 1),
+    ("tag_failure", ["geoserver"], 1, 1),
     ("inspect_failure", ["mysql"], 1, 1),
+    ("inspect_failure", ["geoserver"], 1, 1),
     ("success", ["mysql", "unknown"], 2, 0),
     ("success", [], 2, 0),
 ]
@@ -104,10 +111,14 @@ with tempfile.TemporaryDirectory(prefix="ci-image-fixtures-") as directory:
         requests = [line for line in calls if line.startswith("pull ")]
         assert len(requests) == pulls, (mode, calls)
         assert all("--platform linux/amd64" in line and "@sha256:" in line for line in requests)
-        assert all(line.startswith("timeout 60s docker pull ") for line in calls if line.startswith("timeout "))
+        for line in calls:
+            if not line.startswith("timeout "):
+                continue
+            expected_timeout = "180s" if "docker.osgeo.org/geoserver:" in line else "60s"
+            assert line.startswith(f"timeout {expected_timeout} docker pull "), (mode, args, line)
         if index == 0:
             assert [line.split()[-1] for line in calls if line.startswith("tag ")] == [
                 "postgis/postgis:18-3.6", "postgis/postgis:17-3.5", "postgis/postgis:16-3.4", "mysql:8.0.36",
-                "postgres:16-alpine"]
+                "postgres:16-alpine", "docker.osgeo.org/geoserver:2.28.0"]
         print(f"PASS: {mode} {args} (exit {expected}, {pulls} pulls)")
-print("Required-image fixtures: 10 passed, 0 failed")
+print(f"Required-image fixtures: {len(cases) + 1} passed, 0 failed")

@@ -1612,7 +1612,7 @@ jobs:
           } >> "${GITHUB_STEP_SUMMARY}"
 
       - name: Prepare shard Testcontainers images
-        timeout-minutes: 12
+        timeout-minutes: 15
         shell: bash
         env:
           SERVER_SHARD: ${{ matrix.shard_name }}
@@ -1624,6 +1624,11 @@ jobs:
           # These real-process/seed proofs create their own PostGIS containers.
           if [[ "${SERVER_SHARD}" == 'Core and Cloud Contracts '[0-9]* ]]; then
             images+=(postgis16 postgis18)
+          fi
+          # Pre-pull GeoServer with a bounded timeout and retry loop so a stalled
+          # docker.osgeo.org stream cannot hang Testcontainers inside dotnet test.
+          if [[ "${SERVER_SHARD}" == 'Migration Source Imports' || "${SERVER_SHARD}" == 'Migration Source Imports '[0-9]* ]]; then
+            images+=(geoserver)
           fi
           if (( ${#images[@]} > 0 )); then
             scripts/ci/prepare-testcontainer-images.sh ryuk "${images[@]}"
@@ -2992,22 +2997,17 @@ jobs:
           HONUA_TEST_CONFIGURATION: Release
           COLLECT_COVERAGE: ${{ matrix.collect_coverage }}
           PG_IMAGE: ${{ matrix.pg_image }}
-          # Inner test budget, split from the job-level timeout-minutes the
-          # same way .github/ci-shards.json splits test_timeout_minutes from
-          # timeout_minutes. Healthy legs finish in well under a minute
-          # (33-36s observed across runs), so 10 minutes is ~17x headroom
-          # while the 30-minute job cap stays reserved for checkout, restore,
-          # build and artifact upload. Run 33109819708 hung the 16-3.4 leg for
-          # 24.4 minutes until the job cap killed it — siblings passed in ~34s
-          # — and rejected a whole merge-train batch; the inner bound turns
-          # that hang into a fast failure that names the image and leaves a
-          # complete log.
-          # The full-matrix 16-3.4 leg also collects coverage. Instrumentation
-          # adds ~4 minutes of testhost start-up and slows the 2,000+ tests, so
-          # that leg measured just over 10 minutes on runs 38158644558 and
-          # 38193561888 with every test already finished (#5884). Give only the
-          # coverage leg 20 minutes; the uninstrumented legs keep 10.
-          TEST_TIMEOUT_MINUTES: ${{ matrix.collect_coverage && '20' || '10' }}
+          # Inner test budget, split from the 40-minute job-level timeout-minutes
+          # the same way .github/ci-shards.json splits test_timeout_minutes from
+          # timeout_minutes. Run 33109819708 hung a leg until the job cap killed
+          # it; the inner bound turns hangs into a fast failure that names the
+          # image and leaves a complete log while reserving the remaining job cap
+          # for checkout, restore, build, image preparation and artifact upload.
+          # Both the coverage-instrumented 16-3.4 leg (#5884) and the uninstrumented
+          # 17-3.5 / 18-3.6 legs (following raster-mosaic test expansion, e.g. run
+          # 48000548345 at ~10m15s with 0 failures) now exceed 10 minutes, so every
+          # compatibility leg gets a 20-minute inner budget.
+          TEST_TIMEOUT_MINUTES: '20'
         run: |
           test_args=(
             python3 scripts/ci/run-quarantine-filtered-tests.py
@@ -3036,7 +3036,7 @@ jobs:
           # loss through the leg-flake/leg-hang rule (and, on the common
           # single-leg baseline matrix, attribute it to a PR).
           if [ "${rc}" -eq 124 ] || { [ "${rc}" -eq 137 ] && [ "${elapsed}" -ge $(( TEST_TIMEOUT_MINUTES * 60 )) ]; }; then
-            echo "::error::HONUA_MATRIX_LEG_INNER_TIMEOUT image='${PG_IMAGE}' step='Run Postgres compatibility tests' exceeded its ${TEST_TIMEOUT_MINUTES}m inner test budget (healthy legs finish in under a minute); killed early instead of burning the job cap."
+            echo "::error::HONUA_MATRIX_LEG_INNER_TIMEOUT image='${PG_IMAGE}' step='Run Postgres compatibility tests' exceeded its ${TEST_TIMEOUT_MINUTES}m inner test budget; killed early instead of burning the job cap."
             exit 124
           fi
           if [ "${rc}" -eq 137 ]; then

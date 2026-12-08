@@ -5,13 +5,15 @@
 set -euo pipefail
 
 pull_image() {
+  local pull_timeout="$1" max_attempts="$2"
+  shift 2
   local source attempt
   for source in "$@"; do
-    for attempt in 1 2; do
-      if timeout 60s docker pull --platform linux/amd64 "${source}"; then
+    for (( attempt = 1; attempt <= max_attempts; attempt++ )); do
+      if timeout "${pull_timeout}" docker pull --platform linux/amd64 "${source}"; then
         return 0
       fi
-      if [[ "${attempt}" == 1 ]]; then sleep 5; fi
+      if (( attempt < max_attempts )); then sleep 5; fi
     done
   done
   echo "::error::Could not pull required test image from any verified source." >&2
@@ -20,7 +22,7 @@ pull_image() {
 
 prepare_image() {
   local target="$1" mirror="$2" upstream="$3" digest="$4"
-  pull_image "${mirror}@${digest}" "${upstream}@${digest}"
+  pull_image 60s 2 "${mirror}@${digest}" "${upstream}@${digest}"
   # Both references name the same immutable manifest; select the pulled source.
   if docker image inspect "${mirror}@${digest}" >/dev/null 2>&1; then
     docker tag "${mirror}@${digest}" "${target}"
@@ -30,10 +32,18 @@ prepare_image() {
   docker image inspect "${target}" >/dev/null
 }
 
-[[ "$#" -gt 0 ]] || { echo "Usage: $0 {ryuk|postgis18|postgis17|postgis16|mysql|postgres16} ..." >&2; exit 2; }
+prepare_single_image() {
+  local target="$1" digest="$2" pull_timeout="$3" max_attempts="$4"
+  local pinned="${target}@${digest}"
+  pull_image "${pull_timeout}" "${max_attempts}" "${pinned}"
+  docker tag "${pinned}" "${target}"
+  docker image inspect "${target}" >/dev/null
+}
+
+[[ "$#" -gt 0 ]] || { echo "Usage: $0 {ryuk|postgis18|postgis17|postgis16|mysql|postgres16|geoserver} ..." >&2; exit 2; }
 # Reject unknown inputs before mutating the image cache.
 for image in "$@"; do
-  case "${image}" in ryuk|postgis18|postgis17|postgis16|mysql|postgres16) ;; *) echo "Unknown test image: ${image}" >&2; exit 2 ;; esac
+  case "${image}" in ryuk|postgis18|postgis17|postgis16|mysql|postgres16|geoserver) ;; *) echo "Unknown test image: ${image}" >&2; exit 2 ;; esac
 done
 for image in "$@"; do
   case "${image}" in
@@ -41,7 +51,7 @@ for image in "$@"; do
       # Keep the complete upstream index digest, matching .NET Testcontainers.
       # The workflow selects this mirror explicitly; retain resource cleanup.
       ryuk='mirror.gcr.io/testcontainers/ryuk:0.14.0@sha256:7c1a8a9a47c780ed0f983770a662f80deb115d95cce3e2daa3d12115b8cd28f0'
-      pull_image "${ryuk}"
+      pull_image 60s 2 "${ryuk}"
       docker image inspect "${ryuk}" >/dev/null
       ;;
     postgis18) prepare_image 'postgis/postgis:18-3.6' 'mirror.gcr.io/postgis/postgis:18-3.6' 'docker.io/postgis/postgis:18-3.6' 'sha256:7e00e8c3539fdd43f513b98806c8204714dcd09dea683c259e333d7690317119' ;;
@@ -49,5 +59,6 @@ for image in "$@"; do
     postgis16) prepare_image 'postgis/postgis:16-3.4' 'mirror.gcr.io/postgis/postgis:16-3.4' 'docker.io/postgis/postgis:16-3.4' 'sha256:44126d872ac91993766c341e369c539e8196614321765d36a6f1bab0419a5fa5' ;;
     mysql) prepare_image 'mysql:8.0.36' 'public.ecr.aws/docker/library/mysql:8.0.36' 'docker.io/library/mysql:8.0.36' 'sha256:65ce0889751900d2dd5fc5aa5a5fb59073d401fc43df2eae6bd6afb18e7626dd' ;;
     postgres16) prepare_image 'postgres:16-alpine' 'public.ecr.aws/docker/library/postgres:16-alpine' 'docker.io/library/postgres:16-alpine' 'sha256:1a66d744c1b459e13b05a8fca341da84cb63383e99ce262210efee5a319d4551' ;;
+    geoserver) prepare_single_image 'docker.osgeo.org/geoserver:2.28.0' 'sha256:7b85fe2fd5e6143c93fc2dc71db0a7f07dc966697da78050d327bfef1e05fa2b' 180s 3 ;;
   esac
 done

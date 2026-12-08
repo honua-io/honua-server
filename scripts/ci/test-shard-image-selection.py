@@ -54,7 +54,12 @@ PARENT_IMAGES = {
 assert {contract["originalShard"]["name"] for contract in contracts} == set(PARENT_IMAGES), "Unlisted split parent."
 cases = {child: PARENT_IMAGES[contract["originalShard"]["name"]]
          for contract in contracts for child in contract["children"]}
-cases.update({"Scene": [], "Protocol Units": []})
+cases.update({
+    "Migration Source Imports": ["ryuk", "geoserver"],
+    "Migration Source Imports 1": ["ryuk", "geoserver"],
+    "Scene": [],
+    "Protocol Units": [],
+})
 for name, expected in cases.items():
     result = subprocess.run(["bash", "-c", script], env={**os.environ, "SERVER_SHARD": name},
                             check=True, capture_output=True, text=True)
