@@ -62,7 +62,7 @@ public sealed partial class WfsFallbackGeometryTransactionTests : IAsyncLifetime
         }
 
         using var schemaResponse = await _fixture.Client.GetAsync(
-            $"/wfs?SERVICE=WFS&REQUEST=DescribeFeatureType&VERSION=1.0.0&TYPENAME=honua:{TypeName}");
+            $"/wfs?SERVICE=WFS&REQUEST=DescribeFeatureType&VERSION=1.0.0&TYPENAME=native_edits:{TypeName}");
         var schemaBody = await schemaResponse.Content.ReadAsStringAsync();
         schemaResponse.StatusCode.Should().Be(HttpStatusCode.OK, schemaBody);
         XNamespace xsd = "http://www.w3.org/2001/XMLSchema";
@@ -71,7 +71,7 @@ public sealed partial class WfsFallbackGeometryTransactionTests : IAsyncLifetime
 
         // Stock QGIS 3.44 sends WFS 1.0 / GML 2, including an EPSG URN with XY coordinates.
         var inserted = await SendAsync(LegacyTransaction($$"""
-            <Insert><native_rich_edits_wfs xmlns="http://honua.io/wfs">
+            <Insert><native_rich_edits_wfs xmlns="http://honua.io/wfs/native_edits">
               <name>Lāhainā ' &amp; &lt; &gt; – 東京</name><rank>40</rank><score>42.125</score>
               <active>false</active><observed_at>2025-01-02T03:04:05.678Z</observed_at>
               <cert_owner>fallback-geometry-regression</cert_owner>
@@ -105,14 +105,14 @@ public sealed partial class WfsFallbackGeometryTransactionTests : IAsyncLifetime
         await SendAsync($$"""
             <wfs:Transaction service="WFS" version="2.0.0" xmlns:wfs="http://www.opengis.net/wfs/2.0"
                 xmlns:fes="http://www.opengis.net/fes/2.0" xmlns:gml="http://www.opengis.net/gml/3.2"
-                xmlns:honua="http://honua.io/wfs">
-              <wfs:Replace><honua:native_rich_edits_wfs>
-                <honua:name>replaced-rich-feature</honua:name><honua:rank>42</honua:rank>
-                <honua:score>100.5</honua:score><honua:active>true</honua:active>
-                <honua:cert_owner>fallback-geometry-regression</honua:cert_owner>
-                <honua:geometry><gml:Point srsName="urn:ogc:def:crs:EPSG::4326">
-                  <gml:pos>21.4 -157.8</gml:pos></gml:Point></honua:geometry>
-              </honua:native_rich_edits_wfs>
+                xmlns:native_edits="http://honua.io/wfs/native_edits">
+              <wfs:Replace><native_edits:native_rich_edits_wfs>
+                <native_edits:name>replaced-rich-feature</native_edits:name><native_edits:rank>42</native_edits:rank>
+                <native_edits:score>100.5</native_edits:score><native_edits:active>true</native_edits:active>
+                <native_edits:cert_owner>fallback-geometry-regression</native_edits:cert_owner>
+                <native_edits:geometry><gml:Point srsName="urn:ogc:def:crs:EPSG::4326">
+                  <gml:pos>21.4 -157.8</gml:pos></gml:Point></native_edits:geometry>
+              </native_edits:native_rich_edits_wfs>
                 <fes:Filter><fes:ResourceId rid="{{fid}}" /></fes:Filter>
               </wfs:Replace>
             </wfs:Transaction>
@@ -120,7 +120,7 @@ public sealed partial class WfsFallbackGeometryTransactionTests : IAsyncLifetime
         await AssertStoredAsync(objectId, -157.8, 21.4, "replaced-rich-feature", 42);
 
         await SendAsync(LegacyTransaction(Update(fid,
-            "<Property><Name>honua:geometry</Name><Value xsi:nil=\"true\" /></Property>")), HttpStatusCode.OK);
+            "<Property><Name>native_edits:geometry</Name><Value xsi:nil=\"true\" /></Property>")), HttpStatusCode.OK);
         using var nilState = await ReadStoredAsync(objectId);
         nilState.RootElement.GetProperty("x").ValueKind.Should().Be(JsonValueKind.Null);
         nilState.RootElement.GetProperty("attributes").GetProperty("name").GetString().Should().Be("replaced-rich-feature");
@@ -138,13 +138,13 @@ public sealed partial class WfsFallbackGeometryTransactionTests : IAsyncLifetime
         var action = update
             ? Update($"{TypeName}.1", Property("name", "must-not-commit") + Property("missing_property", Point("-157.8,21.3")))
             : $$"""
-                <Insert><honua:native_rich_edits_wfs>
-                  <honua:name>must-not-commit</honua:name><honua:rank>40</honua:rank>
-                  <honua:score>1.5</honua:score><honua:active>false</honua:active>
-                  <honua:cert_owner>fallback-geometry-regression</honua:cert_owner>
-                  <honua:geometry>{{Point("-157.8,21.3")}}</honua:geometry>
-                  <honua:missing_property>{{Point("-157.8,21.3")}}</honua:missing_property>
-                </honua:native_rich_edits_wfs></Insert>
+                <Insert><native_edits:native_rich_edits_wfs>
+                  <native_edits:name>must-not-commit</native_edits:name><native_edits:rank>40</native_edits:rank>
+                  <native_edits:score>1.5</native_edits:score><native_edits:active>false</native_edits:active>
+                  <native_edits:cert_owner>fallback-geometry-regression</native_edits:cert_owner>
+                  <native_edits:geometry>{{Point("-157.8,21.3")}}</native_edits:geometry>
+                  <native_edits:missing_property>{{Point("-157.8,21.3")}}</native_edits:missing_property>
+                </native_edits:native_rich_edits_wfs></Insert>
                 """;
         var response = await SendAsync(LegacyTransaction(action), HttpStatusCode.BadRequest);
         response.Should().Contain("InvalidParameterValue");
@@ -190,12 +190,12 @@ public sealed partial class WfsFallbackGeometryTransactionTests : IAsyncLifetime
         var before = await ReadLayerStateAsync();
 
         var response = await SendAsync(LegacyTransaction($$"""
-            <Insert><honua:native_rich_edits_wfs>
-              <honua:name>must-not-commit</honua:name><honua:rank>40</honua:rank>
-              <honua:score>1.5</honua:score><honua:active>false</honua:active>
-              <honua:cert_owner>fallback-geometry-regression</honua:cert_owner>
-              <honua:geometry>{{Point("-157.8,21.3")}}</honua:geometry>
-            </honua:native_rich_edits_wfs></Insert>
+            <Insert><native_edits:native_rich_edits_wfs>
+              <native_edits:name>must-not-commit</native_edits:name><native_edits:rank>40</native_edits:rank>
+              <native_edits:score>1.5</native_edits:score><native_edits:active>false</native_edits:active>
+              <native_edits:cert_owner>fallback-geometry-regression</native_edits:cert_owner>
+              <native_edits:geometry>{{Point("-157.8,21.3")}}</native_edits:geometry>
+            </native_edits:native_rich_edits_wfs></Insert>
             """), HttpStatusCode.BadRequest);
 
         response.Should().Contain("InvalidParameterValue")
@@ -252,7 +252,7 @@ public sealed partial class WfsFallbackGeometryTransactionTests : IAsyncLifetime
 
     private static string LegacyTransaction(string action) => $$"""
         <Transaction xmlns="http://www.opengis.net/wfs" version="1.0.0" service="WFS"
-            xmlns:honua="http://honua.io/wfs" xmlns:gml="http://www.opengis.net/gml"
+            xmlns:native_edits="http://honua.io/wfs/native_edits" xmlns:gml="http://www.opengis.net/gml"
             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">{{action}}</Transaction>
         """;
 
@@ -261,10 +261,10 @@ public sealed partial class WfsFallbackGeometryTransactionTests : IAsyncLifetime
         """;
 
     private static string Property(string name, string value)
-        => $"<Property><Name>honua:{name}</Name><Value>{value}</Value></Property>";
+        => $"<Property><Name>native_edits:{name}</Name><Value>{value}</Value></Property>";
 
     private static string Update(string fid, string properties) => $"""
-        <Update typeName="honua:{TypeName}">{properties}<Filter xmlns="http://www.opengis.net/ogc">
+        <Update typeName="native_edits:{TypeName}">{properties}<Filter xmlns="http://www.opengis.net/ogc">
           <FeatureId fid="{fid}" /></Filter></Update>
         """;
 

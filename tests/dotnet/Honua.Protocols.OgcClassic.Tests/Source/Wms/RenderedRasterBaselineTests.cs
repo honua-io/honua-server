@@ -37,7 +37,7 @@ public sealed class RenderedRasterBaselineTests : IAsyncLifetime
     [InterfaceOperation(TestProtocols.Wms13, "GetMap")]
     public Task Wms_GetMap_Point_MatchesCommittedBaseline() => AssertMatchesAsync(
         "wms-getmap-point",
-        $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/WMS?SERVICE=WMS&REQUEST=GetMap&VERSION=1.3.0&BBOX=37.4,-122.6,37.6,-122.4&WIDTH=256&HEIGHT=256&CRS=EPSG:4326&LAYERS={WebAppFixture.TestLayerId}&STYLES=&FORMAT=image/png");
+        $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/WMS?SERVICE=WMS&REQUEST=GetMap&VERSION=1.3.0&BBOX=37.4,-122.6,37.6,-122.4&WIDTH=256&HEIGHT=256&CRS=EPSG:4326&LAYERS={WebAppFixture.TestOgcLayerName}&STYLES=&FORMAT=image/png");
 
     [IntegrationTest]
     [Protocol(TestProtocols.Wms13)]
@@ -46,7 +46,7 @@ public sealed class RenderedRasterBaselineTests : IAsyncLifetime
     [InterfaceOperation(TestProtocols.Wms13, "GetMap")]
     public Task Wms_GetMap_Transparent_MatchesCommittedBaseline() => AssertMatchesAsync(
         "wms-getmap-transparent",
-        $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/WMS?SERVICE=WMS&REQUEST=GetMap&VERSION=1.3.0&BBOX=37.4,-122.6,37.6,-122.4&WIDTH=192&HEIGHT=128&CRS=EPSG:4326&LAYERS={WebAppFixture.TestLayerId}&STYLES=&FORMAT=image/png&TRANSPARENT=true");
+        $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/WMS?SERVICE=WMS&REQUEST=GetMap&VERSION=1.3.0&BBOX=37.4,-122.6,37.6,-122.4&WIDTH=192&HEIGHT=128&CRS=EPSG:4326&LAYERS={WebAppFixture.TestOgcLayerName}&STYLES=&FORMAT=image/png&TRANSPARENT=true");
 
     [IntegrationTest]
     [Protocol(TestProtocols.StaticMap)]

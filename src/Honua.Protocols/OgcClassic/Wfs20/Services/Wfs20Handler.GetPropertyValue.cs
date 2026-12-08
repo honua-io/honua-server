@@ -624,7 +624,7 @@ internal sealed partial class Wfs20Handler
         int offset,
         int count)
     {
-        var typeNames = selectedTypes.Select(descriptor => descriptor.LocalName).ToArray();
+        var typeNames = selectedTypes.Select(descriptor => descriptor.QualifiedName).ToArray();
         var queryParts = new List<string>
         {
             $"SERVICE={Uri.EscapeDataString(Wfs20Utilities.ServiceType)}",

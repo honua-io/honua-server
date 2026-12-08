@@ -123,38 +123,6 @@ internal static class OgcClassicRequestHelpers
         return false;
     }
 
-    internal static string? GetServiceLayerIdentifier(MetadataV2Layer publication)
-    {
-        var identifier = publication.Identifier?.Value;
-        return !string.IsNullOrWhiteSpace(identifier)
-            ? identifier
-            : publication.ServiceLocalId ?? publication.LayerIndex?.ToString(CultureInfo.InvariantCulture);
-    }
-
-    internal static string GetWmsLayerName(MetadataV2Object resource, MetadataV2Layer? publication = null)
-    {
-        ArgumentNullException.ThrowIfNull(resource);
-        var name = resource.Metadata.Name;
-        if (string.IsNullOrWhiteSpace(name))
-        {
-            if (publication?.LayerIndex is int layerIndex)
-            {
-                return layerIndex.ToString(CultureInfo.InvariantCulture);
-            }
-            return resource.Metadata.Id;
-        }
-        return TrimNamespacePrefix(name);
-    }
-
-    private static string TrimNamespacePrefix(string name)
-    {
-        var fullName = name.Trim();
-        var separatorIndex = fullName.LastIndexOf(':');
-        return separatorIndex >= 0 && separatorIndex < fullName.Length - 1
-            ? fullName[(separatorIndex + 1)..]
-            : fullName;
-    }
-
     // Catalog text is also served as JSON and may contain characters XML 1.0 cannot represent.
     // Normalize only at the XML boundary, preserving valid Unicode (including surrogate pairs).
     internal static string EscapeXml(string value) => OutputText.EscapeXml(value);

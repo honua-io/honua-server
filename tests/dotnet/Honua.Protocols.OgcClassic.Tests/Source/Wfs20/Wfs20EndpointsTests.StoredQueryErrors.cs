@@ -15,7 +15,7 @@ public sealed partial class Wfs20EndpointsTests
     [InterfaceOperation(TestProtocols.Wfs20, "GetFeature")]
     public async Task Wfs_GetFeatureById_NonNumericQualifiedId_ReturnsInvalidParameterValue()
     {
-        const string featureId = "pub-layer-0.abc";
+        const string featureId = "Test_Layer.abc";
         var response = await _fixture.Client.GetAsync(
             $"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&STOREDQUERY_ID={Uri.EscapeDataString(GetFeatureByIdStoredQueryId)}&ID={Uri.EscapeDataString(featureId)}");
 

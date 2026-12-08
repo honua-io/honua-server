@@ -1,7 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Globalization;
 using System.Net;
 using FluentAssertions;
 using Honua.TestKit;
@@ -15,7 +14,7 @@ namespace Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wmts;
 public sealed class WmtsGetTileParameterValidationTests : IClassFixture<WebAppFixture>
 {
     private static readonly string WmtsRoot = $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/WMTS";
-    private static readonly string LayerId = WebAppFixture.TestLayerId.ToString(CultureInfo.InvariantCulture);
+    private const string LayerName = WebAppFixture.TestOgcLayerName;
     private readonly WebAppFixture _fixture;
 
     public WmtsGetTileParameterValidationTests(WebAppFixture fixture)
@@ -68,7 +67,7 @@ public sealed class WmtsGetTileParameterValidationTests : IClassFixture<WebAppFi
     [InlineData("default/WebMercatorQuad/0/0/0/128/128/extra/1.txt")]
     public async Task Restful_PathWithUnexpectedSegmentCount_ReturnsNotFound(string pathAfterLayer)
     {
-        var response = await _fixture.Client.GetAsync($"{WmtsRoot}/{LayerId}/{pathAfterLayer}");
+        var response = await _fixture.Client.GetAsync($"{WmtsRoot}/{LayerName}/{pathAfterLayer}");
 
         response.StatusCode.Should().Be(HttpStatusCode.NotFound);
     }
@@ -80,7 +79,7 @@ public sealed class WmtsGetTileParameterValidationTests : IClassFixture<WebAppFi
             ["SERVICE"] = "WMTS",
             ["REQUEST"] = "GetTile",
             ["VERSION"] = "1.0.0",
-            ["LAYER"] = LayerId,
+            ["LAYER"] = LayerName,
             ["STYLE"] = "default",
             ["FORMAT"] = "image/png",
             ["TILEMATRIXSET"] = "WebMercatorQuad",

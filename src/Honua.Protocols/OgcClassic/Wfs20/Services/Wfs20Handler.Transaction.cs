@@ -490,7 +490,7 @@ internal sealed partial class Wfs20Handler
 
         foreach (var featureElement in featureElements)
         {
-            var descriptor = ResolveTransactionFeatureTypeDescriptor(descriptors, featureElement.Name.LocalName);
+            var descriptor = ResolveTransactionFeatureTypeDescriptor(descriptors, featureElement.Name);
             var validationError = await ValidateTransactionLayerWriteAccessAsync(
                 context,
                 (descriptor, descriptors),
@@ -740,7 +740,7 @@ internal sealed partial class Wfs20Handler
                 "Replace");
         }
 
-        var descriptor = ResolveTransactionFeatureTypeDescriptor(descriptors, featureElement.Name.LocalName);
+        var descriptor = ResolveTransactionFeatureTypeDescriptor(descriptors, featureElement.Name);
         // Replace modifies an existing feature, so it authorizes as an Update (BH3-001/BH3-014).
         var validationError = await ValidateTransactionLayerWriteAccessAsync(
             context,
@@ -1408,7 +1408,7 @@ internal sealed partial class Wfs20Handler
             throw new WfsTransactionException("MissingParameterValue", "Transaction action is missing a feature type name.", "typeName");
         }
 
-        var match = descriptors.FirstOrDefault(descriptor => MatchesRequestedType(descriptor, rawTypeName.Trim()));
+        var match = MatchRequestedType(descriptors, rawTypeName).FirstOrDefault();
         if (match is not null)
         {
             return match;
@@ -1416,6 +1416,14 @@ internal sealed partial class Wfs20Handler
 
         throw new WfsTransactionException("InvalidValue", $"Unknown feature type '{rawTypeName}'.", "typeName");
     }
+
+    private static WfsFeatureTypeDescriptor ResolveTransactionFeatureTypeDescriptor(
+        IReadOnlyList<WfsFeatureTypeDescriptor> descriptors,
+        XName featureElementName)
+        => descriptors.FirstOrDefault(descriptor =>
+               string.Equals(descriptor.NamespaceUri, featureElementName.NamespaceName, StringComparison.Ordinal) &&
+               string.Equals(descriptor.LocalName, featureElementName.LocalName, StringComparison.Ordinal))
+           ?? ResolveTransactionFeatureTypeDescriptor(descriptors, featureElementName.LocalName);
 
 
     private static bool IsFallbackTransactionGeometryProperty(MetadataV2Object resource, string rawName)

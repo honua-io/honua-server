@@ -116,7 +116,7 @@ public sealed class MetadataCrosswalkProtocolAgreementTests : IAsyncLifetime
     public async Task OgcCapabilities_DescribeTheLayerFromTheCrosswalk()
     {
         var wms = (await ReadXmlAsync($"/ogc/services/{ServiceName}/wms?SERVICE=WMS&REQUEST=GetCapabilities&VERSION=1.3.0"))
-            .Descendants(Wms + "Layer").Single(layer => layer.Element(Wms + "Name")?.Value == "0");
+            .Descendants(Wms + "Layer").Single(layer => layer.Element(Wms + "Name")?.Value == $"{ServiceName}:{WebAppFixture.TestOgcLayerLocalName}");
         var wfs = (await ReadXmlAsync("/wfs?SERVICE=WFS&REQUEST=GetCapabilities&VERSION=2.0.0"))
             .Descendants(Wfs + "FeatureType").Single(type => type.Element(Wfs + "Name")!.Value.Contains("trails-", StringComparison.Ordinal));
         var wmts = (await ReadXmlAsync($"/ogc/services/{ServiceName}/wmts?SERVICE=WMTS&REQUEST=GetCapabilities&VERSION=1.0.0"))

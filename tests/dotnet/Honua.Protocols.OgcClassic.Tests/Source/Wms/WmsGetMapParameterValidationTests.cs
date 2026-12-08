@@ -76,7 +76,7 @@ public sealed class WmsGetMapParameterValidationTests : IClassFixture<WebAppFixt
             ["SERVICE"] = "WMS",
             ["REQUEST"] = "GetMap",
             ["VERSION"] = version,
-            ["LAYERS"] = WebAppFixture.TestLayerId.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            ["LAYERS"] = WebAppFixture.TestOgcLayerName,
             ["STYLES"] = string.Empty,
             ["CRS"] = "EPSG:4326",
             ["BBOX"] = "-90,-180,90,180",

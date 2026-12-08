@@ -164,18 +164,6 @@
       "reason": "ResourceId is the current metadata graph reference and the names that carry it through canonical APIs and regression fixtures. Retain that schema until the approved kind and wire/SQL migration steps; no new alias is introduced."
     },
     {
-      "path": "src/Honua.Protocols/OgcClassic/Wfs20/Services/Wfs20Handler.Capabilities.cs",
-      "rule": "layer-membership",
-      "line": "                    !seenPublicationIds.Add(featureType.Publication.Metadata.Id))",
-      "reason": "Transition aid naming the current graph publication identity, including regression identifiers and their generated inventory. The coordinated C# kind rename updates these names; public protocol IDs already use the graph Layer ID."
-    },
-    {
-      "path": "src/Honua.Protocols/OgcClassic/Wfs20/Services/Wfs20Handler.Capabilities.cs",
-      "rule": "layer-membership",
-      "line": "        var seenPublicationIds = new HashSet<string>(StringComparer.Ordinal);",
-      "reason": "Transition aid naming the current graph publication identity, including regression identifiers and their generated inventory. The coordinated C# kind rename updates these names; public protocol IDs already use the graph Layer ID."
-    },
-    {
       "path": "src/Honua.Protocols/OgcClassic/Wfs20/Services/Wfs20Handler.GetPropertyValue.cs",
       "rule": "dataset-reference",
       "line": "        var resourceIds = ParseResourceIds(normalizedResourceId, descriptor.LocalName, enforceResourceIdTypeMatch, requireResourceIdQualifier);",
@@ -288,114 +276,6 @@
       "rule": "map-envelope",
       "line": "      \"requiredFields\": [\"mapPackageId\"], \"requiredProperties\": [\"width\", \"height\"]",
       "reason": "Pinned upstream MCP skill contract: mapPackageId is the current standard wire field. Keep the reviewed vendor bytes unchanged until the upstream vocabulary change is qualified and vendored."
-    },
-    {
-      "path": "tests/dotnet/Honua.Protocols.OgcClassic.Tests/Source/Wfs20/Wfs20EndpointsTests.cs",
-      "rule": "dataset-reference",
-      "line": "                  <fes:ResourceId rid=\"pub-layer-0.999999999\" />",
-      "reason": "WFS/FES ResourceId and RESOURCEID are standards-defined feature identifiers, including the variables that carry those identifiers; they are not Honua Dataset references."
-    },
-    {
-      "path": "tests/dotnet/Honua.Protocols.OgcClassic.Tests/Source/Wfs20/Wfs20EndpointsTests.cs",
-      "rule": "dataset-reference",
-      "line": "                  <fes:ResourceId rid=\"pub-layer-0.{{deleteId}}\" />",
-      "reason": "WFS/FES ResourceId and RESOURCEID are standards-defined feature identifiers, including the variables that carry those identifiers; they are not Honua Dataset references."
-    },
-    {
-      "path": "tests/dotnet/Honua.Protocols.OgcClassic.Tests/Source/Wfs20/Wfs20EndpointsTests.cs",
-      "rule": "dataset-reference",
-      "line": "                  <fes:ResourceId rid=\"pub-layer-0.{{featureId}}\" />",
-      "reason": "WFS/FES ResourceId and RESOURCEID are standards-defined feature identifiers, including the variables that carry those identifiers; they are not Honua Dataset references."
-    },
-    {
-      "path": "tests/dotnet/Honua.Protocols.OgcClassic.Tests/Source/Wfs20/Wfs20EndpointsTests.cs",
-      "rule": "dataset-reference",
-      "line": "                  <fes:ResourceId rid=\"pub-layer-0.{{updateId}}\" />",
-      "reason": "WFS/FES ResourceId and RESOURCEID are standards-defined feature identifiers, including the variables that carry those identifiers; they are not Honua Dataset references."
-    },
-    {
-      "path": "tests/dotnet/Honua.Protocols.OgcClassic.Tests/Source/Wfs20/Wfs20EndpointsTests.cs",
-      "rule": "dataset-reference",
-      "line": "            \"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES=pub-layer-0&RESOURCEID=pub-layer-0.1\");",
-      "reason": "WFS/FES ResourceId and RESOURCEID are standards-defined feature identifiers, including the variables that carry those identifiers; they are not Honua Dataset references."
-    },
-    {
-      "path": "tests/dotnet/Honua.Protocols.OgcClassic.Tests/Source/Wfs20/Wfs20EndpointsTests.cs",
-      "rule": "dataset-reference",
-      "line": "            \"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES=pub-layer-0&RESOURCEID=pub-layer-0.1,pub-layer-0.bad\");",
-      "reason": "WFS/FES ResourceId and RESOURCEID are standards-defined feature identifiers, including the variables that carry those identifiers; they are not Honua Dataset references."
-    },
-    {
-      "path": "tests/dotnet/Honua.Protocols.OgcClassic.Tests/Source/Wfs20/Wfs20EndpointsTests.cs",
-      "rule": "dataset-reference",
-      "line": "            \"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES=pub-layer-0&RESOURCEID=pub-layer-0.5\");",
-      "reason": "WFS/FES ResourceId and RESOURCEID are standards-defined feature identifiers, including the variables that carry those identifiers; they are not Honua Dataset references."
-    },
-    {
-      "path": "tests/dotnet/Honua.Protocols.OgcClassic.Tests/Source/Wfs20/Wfs20EndpointsTests.cs",
-      "rule": "dataset-reference",
-      "line": "            \"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES=pub-layer-0&RESOURCEID=test-not-found\");",
-      "reason": "WFS/FES ResourceId and RESOURCEID are standards-defined feature identifiers, including the variables that carry those identifiers; they are not Honua Dataset references."
-    },
-    {
-      "path": "tests/dotnet/Honua.Protocols.OgcClassic.Tests/Source/Wfs20/Wfs20EndpointsTests.cs",
-      "rule": "dataset-reference",
-      "line": "            \"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES=pub-layer-0,pub-layer-1&RESOURCEID=101\");",
-      "reason": "WFS/FES ResourceId and RESOURCEID are standards-defined feature identifiers, including the variables that carry those identifiers; they are not Honua Dataset references."
-    },
-    {
-      "path": "tests/dotnet/Honua.Protocols.OgcClassic.Tests/Source/Wfs20/Wfs20EndpointsTests.cs",
-      "rule": "dataset-reference",
-      "line": "            $\"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES=pub-layer-0&RESOURCEID=pub-layer-0.{deleteId}\");",
-      "reason": "WFS/FES ResourceId and RESOURCEID are standards-defined feature identifiers, including the variables that carry those identifiers; they are not Honua Dataset references."
-    },
-    {
-      "path": "tests/dotnet/Honua.Protocols.OgcClassic.Tests/Source/Wfs20/Wfs20EndpointsTests.cs",
-      "rule": "dataset-reference",
-      "line": "            $\"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES=pub-layer-0&RESOURCEID=pub-layer-0.{updateId}\");",
-      "reason": "WFS/FES ResourceId and RESOURCEID are standards-defined feature identifiers, including the variables that carry those identifiers; they are not Honua Dataset references."
-    },
-    {
-      "path": "tests/dotnet/Honua.Protocols.OgcClassic.Tests/Source/Wfs20/Wfs20EndpointsTests.cs",
-      "rule": "dataset-reference",
-      "line": "            $\"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES=pub-layer-0&RESOURCEID={primaryRid}\");",
-      "reason": "WFS/FES ResourceId and RESOURCEID are standards-defined feature identifiers, including the variables that carry those identifiers; they are not Honua Dataset references."
-    },
-    {
-      "path": "tests/dotnet/Honua.Protocols.OgcClassic.Tests/Source/Wfs20/Wfs20EndpointsTests.cs",
-      "rule": "dataset-reference",
-      "line": "            $\"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES=pub-layer-0&RESOURCEID={resourceId}\");",
-      "reason": "WFS/FES ResourceId and RESOURCEID are standards-defined feature identifiers, including the variables that carry those identifiers; they are not Honua Dataset references."
-    },
-    {
-      "path": "tests/dotnet/Honua.Protocols.OgcClassic.Tests/Source/Wfs20/Wfs20EndpointsTests.cs",
-      "rule": "dataset-reference",
-      "line": "            $\"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES=pub-layer-0&RESOURCEID={rid}&OUTPUTFORMAT=application%2Fjson\");",
-      "reason": "WFS/FES ResourceId and RESOURCEID are standards-defined feature identifiers, including the variables that carry those identifiers; they are not Honua Dataset references."
-    },
-    {
-      "path": "tests/dotnet/Honua.Protocols.OgcClassic.Tests/Source/Wfs20/Wfs20EndpointsTests.cs",
-      "rule": "dataset-reference",
-      "line": "            $\"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES=pub-layer-1&RESOURCEID={relatedRid}\");",
-      "reason": "WFS/FES ResourceId and RESOURCEID are standards-defined feature identifiers, including the variables that carry those identifiers; they are not Honua Dataset references."
-    },
-    {
-      "path": "tests/dotnet/Honua.Protocols.OgcClassic.Tests/Source/Wfs20/Wfs20EndpointsTests.cs",
-      "rule": "dataset-reference",
-      "line": "        var resourceIdMatch = Regex.Match(content, \"rid=\\\"(?<rid>pub-layer-0\\\\.\\\\d+)\\\"\", RegexOptions.CultureInvariant);",
-      "reason": "WFS/FES ResourceId and RESOURCEID are standards-defined feature identifiers, including the variables that carry those identifiers; they are not Honua Dataset references."
-    },
-    {
-      "path": "tests/dotnet/Honua.Protocols.OgcClassic.Tests/Source/Wfs20/Wfs20HiddenFieldTests.cs",
-      "rule": "dataset-reference",
-      "line": "                <fes:Filter><fes:ResourceId rid=\"pub-layer-0.1\" /></fes:Filter>",
-      "reason": "WFS/FES ResourceId and RESOURCEID are standards-defined feature identifiers, including the variables that carry those identifiers; they are not Honua Dataset references."
-    },
-    {
-      "path": "tests/dotnet/Honua.Protocols.OgcClassic.Tests/Source/Wfs20/Wfs20MutationScenarioTests.cs",
-      "rule": "dataset-reference",
-      "line": "                <honua:{{_typeName}} gml:id=\"{{resourceId}}\">",
-      "reason": "WFS/FES ResourceId and RESOURCEID are standards-defined feature identifiers, including the variables that carry those identifiers; they are not Honua Dataset references."
     },
     {
       "path": "tests/dotnet/Honua.Protocols.OgcClassic.Tests/Source/Wfs20/Wfs20MutationScenarioTests.cs",
@@ -572,12 +452,6 @@
       "reason": "Transition aid naming the current graph publication identity, including regression identifiers and their generated inventory. The coordinated C# kind rename updates these names; public protocol IDs already use the graph Layer ID."
     },
     {
-      "path": "tests/dotnet/Honua.Server.Tests/Features/Protocols/PublicPublicationIdentityTests.cs",
-      "rule": "layer-membership",
-      "line": "    public async Task WfsCapabilities_StorageRebound_UsesDistinctEncodedPublicationIds()",
-      "reason": "Transition aid naming the current graph publication identity, including regression identifiers and their generated inventory. The coordinated C# kind rename updates these names; public protocol IDs already use the graph Layer ID."
-    },
-    {
       "path": "tests/dotnet/Honua.Server.Tests/Features/Protocols/Tiles/TileJsonCredentialEndpointTests.cs",
       "rule": "dataset-reference",
       "line": "        .First(publication => publication.ResourceId == \"res-layer-0\" && publication.LayerIndex == WebAppFixture.TestLayerId).Metadata.Id;",
@@ -588,12 +462,6 @@
       "rule": "dataset-reference",
       "line": "        .First(publication => publication.ResourceId == \"res-layer-0\" && publication.LayerIndex == WebAppFixture.TestLayerId).Metadata.Id;",
       "reason": "ResourceId is the current metadata graph reference and the names that carry it through canonical APIs and regression fixtures. Retain that schema until the approved kind and wire/SQL migration steps; no new alias is introduced."
-    },
-    {
-      "path": "tests/dotnet/Honua.Server.Tests/Features/Protocols/Wfs/WfsMultiLayerTransactionLockTests.cs",
-      "rule": "dataset-reference",
-      "line": "                  <fes:Filter><fes:ResourceId rid=\"pub-{layer}.{layer * 11}\" /></fes:Filter>",
-      "reason": "WFS/FES ResourceId and RESOURCEID are standards-defined feature identifiers, including the variables that carry those identifiers; they are not Honua Dataset references."
     },
     {
       "path": "tests/dotnet/Honua.Server.Tests/Features/Operations/SynchronousPublishIdentityTests.cs",
@@ -3251,6 +3119,186 @@
       "path": "src/Honua.Protocols/OgcClassic/Wfs20/Services/Wfs20Handler.GetFeature.cs",
       "rule": "dataset-reference",
       "line": "                        ResourceId = resourceId,",
+      "reason": "WFS/FES ResourceId and RESOURCEID are standards-defined feature identifiers, including the variables that carry those identifiers; they are not Honua Dataset references."
+    },
+    {
+      "path": "tests/dotnet/Honua.Protocols.OgcClassic.Tests/Source/OgcClassicReadableLayerNameTests.cs",
+      "rule": "dataset-reference",
+      "line": "            $\"{GetFeatureQuery}{WebAppFixture.TestOgcLayerName}&RESOURCEID={featureId}\");",
+      "reason": "WFS/FES ResourceId and RESOURCEID are standards-defined feature identifiers, including the variables that carry those identifiers; they are not Honua Dataset references."
+    },
+    {
+      "path": "tests/dotnet/Honua.Protocols.OgcClassic.Tests/Source/Wfs20/Wfs20EndpointsTests.Fixture.cs",
+      "rule": "dataset-reference",
+      "line": "            $\"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES=Test_Layer&RESOURCEID=Test_Layer.{featureId}\");",
+      "reason": "WFS/FES ResourceId and RESOURCEID are standards-defined feature identifiers, including the variables that carry those identifiers; they are not Honua Dataset references."
+    },
+    {
+      "path": "tests/dotnet/Honua.Protocols.OgcClassic.Tests/Source/Wfs20/Wfs20EndpointsTests.cs",
+      "rule": "dataset-reference",
+      "line": "            \"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES=Test_Layer&RESOURCEID=Test_Layer.5\");",
+      "reason": "WFS/FES ResourceId and RESOURCEID are standards-defined feature identifiers, including the variables that carry those identifiers; they are not Honua Dataset references."
+    },
+    {
+      "path": "tests/dotnet/Honua.Protocols.OgcClassic.Tests/Source/Wfs20/Wfs20EndpointsTests.cs",
+      "rule": "dataset-reference",
+      "line": "            \"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES=Test_Layer&RESOURCEID=Test_Layer.1\");",
+      "reason": "WFS/FES ResourceId and RESOURCEID are standards-defined feature identifiers, including the variables that carry those identifiers; they are not Honua Dataset references."
+    },
+    {
+      "path": "tests/dotnet/Honua.Protocols.OgcClassic.Tests/Source/Wfs20/Wfs20EndpointsTests.cs",
+      "rule": "dataset-reference",
+      "line": "            \"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES=Test_Layer,Related_Test_Layer_1&RESOURCEID=101\");",
+      "reason": "WFS/FES ResourceId and RESOURCEID are standards-defined feature identifiers, including the variables that carry those identifiers; they are not Honua Dataset references."
+    },
+    {
+      "path": "tests/dotnet/Honua.Protocols.OgcClassic.Tests/Source/Wfs20/Wfs20EndpointsTests.cs",
+      "rule": "dataset-reference",
+      "line": "            \"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES=Test_Layer&RESOURCEID=Test_Layer.1,Test_Layer.bad\");",
+      "reason": "WFS/FES ResourceId and RESOURCEID are standards-defined feature identifiers, including the variables that carry those identifiers; they are not Honua Dataset references."
+    },
+    {
+      "path": "tests/dotnet/Honua.Protocols.OgcClassic.Tests/Source/Wfs20/Wfs20EndpointsTests.cs",
+      "rule": "dataset-reference",
+      "line": "            \"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES=Test_Layer&RESOURCEID=test-not-found\");",
+      "reason": "WFS/FES ResourceId and RESOURCEID are standards-defined feature identifiers, including the variables that carry those identifiers; they are not Honua Dataset references."
+    },
+    {
+      "path": "tests/dotnet/Honua.Protocols.OgcClassic.Tests/Source/Wfs20/Wfs20EndpointsTests.cs",
+      "rule": "dataset-reference",
+      "line": "        var resourceIdMatch = Regex.Match(content, \"rid=\\\"(?<rid>Test_Layer\\\\.\\\\d+)\\\"\", RegexOptions.CultureInvariant);",
+      "reason": "WFS/FES ResourceId and RESOURCEID are standards-defined feature identifiers, including the variables that carry those identifiers; they are not Honua Dataset references."
+    },
+    {
+      "path": "tests/dotnet/Honua.Protocols.OgcClassic.Tests/Source/Wfs20/Wfs20EndpointsTests.cs",
+      "rule": "dataset-reference",
+      "line": "            $\"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES=Test_Layer&RESOURCEID={resourceId}\");",
+      "reason": "WFS/FES ResourceId and RESOURCEID are standards-defined feature identifiers, including the variables that carry those identifiers; they are not Honua Dataset references."
+    },
+    {
+      "path": "tests/dotnet/Honua.Protocols.OgcClassic.Tests/Source/Wfs20/Wfs20EndpointsTests.cs",
+      "rule": "dataset-reference",
+      "line": "                  <fes:ResourceId rid=\"Test_Layer.{{updateId}}\" />",
+      "reason": "WFS/FES ResourceId and RESOURCEID are standards-defined feature identifiers, including the variables that carry those identifiers; they are not Honua Dataset references."
+    },
+    {
+      "path": "tests/dotnet/Honua.Protocols.OgcClassic.Tests/Source/Wfs20/Wfs20EndpointsTests.cs",
+      "rule": "dataset-reference",
+      "line": "                  <fes:ResourceId rid=\"Test_Layer.{{deleteId}}\" />",
+      "reason": "WFS/FES ResourceId and RESOURCEID are standards-defined feature identifiers, including the variables that carry those identifiers; they are not Honua Dataset references."
+    },
+    {
+      "path": "tests/dotnet/Honua.Protocols.OgcClassic.Tests/Source/Wfs20/Wfs20EndpointsTests.cs",
+      "rule": "dataset-reference",
+      "line": "            $\"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES=Test_Layer&RESOURCEID={primaryRid}\");",
+      "reason": "WFS/FES ResourceId and RESOURCEID are standards-defined feature identifiers, including the variables that carry those identifiers; they are not Honua Dataset references."
+    },
+    {
+      "path": "tests/dotnet/Honua.Protocols.OgcClassic.Tests/Source/Wfs20/Wfs20EndpointsTests.cs",
+      "rule": "dataset-reference",
+      "line": "            $\"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES=Related_Test_Layer_1&RESOURCEID={relatedRid}\");",
+      "reason": "WFS/FES ResourceId and RESOURCEID are standards-defined feature identifiers, including the variables that carry those identifiers; they are not Honua Dataset references."
+    },
+    {
+      "path": "tests/dotnet/Honua.Protocols.OgcClassic.Tests/Source/Wfs20/Wfs20EndpointsTests.cs",
+      "rule": "dataset-reference",
+      "line": "                  <fes:ResourceId rid=\"Test_Layer.{{featureId}}\" />",
+      "reason": "WFS/FES ResourceId and RESOURCEID are standards-defined feature identifiers, including the variables that carry those identifiers; they are not Honua Dataset references."
+    },
+    {
+      "path": "tests/dotnet/Honua.Protocols.OgcClassic.Tests/Source/Wfs20/Wfs20EndpointsTests.cs",
+      "rule": "dataset-reference",
+      "line": "                  <fes:ResourceId rid=\"Test_Layer.999999999\" />",
+      "reason": "WFS/FES ResourceId and RESOURCEID are standards-defined feature identifiers, including the variables that carry those identifiers; they are not Honua Dataset references."
+    },
+    {
+      "path": "tests/dotnet/Honua.Protocols.OgcClassic.Tests/Source/Wfs20/Wfs20EndpointsTests.cs",
+      "rule": "dataset-reference",
+      "line": "            $\"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES=Test_Layer&RESOURCEID={rid}&OUTPUTFORMAT=application%2Fjson\");",
+      "reason": "WFS/FES ResourceId and RESOURCEID are standards-defined feature identifiers, including the variables that carry those identifiers; they are not Honua Dataset references."
+    },
+    {
+      "path": "tests/dotnet/Honua.Protocols.OgcClassic.Tests/Source/Wfs20/Wfs20HiddenFieldTests.cs",
+      "rule": "dataset-reference",
+      "line": "                <fes:Filter><fes:ResourceId rid=\"Test_Layer.1\" /></fes:Filter>",
+      "reason": "WFS/FES ResourceId and RESOURCEID are standards-defined feature identifiers, including the variables that carry those identifiers; they are not Honua Dataset references."
+    },
+    {
+      "path": "tests/dotnet/Honua.Protocols.OgcClassic.Tests/Source/Wfs20/Wfs20MutationScenarioTests.cs",
+      "rule": "dataset-reference",
+      "line": "                <test:{{_typeName}} gml:id=\"{{resourceId}}\">",
+      "reason": "WFS/FES ResourceId and RESOURCEID are standards-defined feature identifiers, including the variables that carry those identifiers; they are not Honua Dataset references."
+    },
+    {
+      "path": "tests/dotnet/Honua.Protocols.OgcClassic.Tests/Source/Wfs20/Wfs20MutationScenarioTests.cs",
+      "rule": "dataset-reference",
+      "line": "            Resources = graph.Resources.Select(candidate => candidate.Metadata.Id == publication.ResourceId",
+      "reason": "WFS/FES ResourceId and RESOURCEID are standards-defined feature identifiers, including the variables that carry those identifiers; they are not Honua Dataset references."
+    },
+    {
+      "path": "tests/dotnet/Honua.Protocols.OgcClassic.UnitTests/Source/Wfs20/Wfs20CanonicalServiceWriteTests.cs",
+      "rule": "dataset-reference",
+      "line": "    [InlineData(\"<wfs:Update typeName=\\\"cities:cities\\\"><wfs:Property><wfs:ValueReference>name</wfs:ValueReference><wfs:Value>changed</wfs:Value></wfs:Property><fes:Filter><fes:ResourceId rid=\\\"cities.1\\\"/></fes:Filter></wfs:Update>\")]",
+      "reason": "WFS/FES ResourceId and RESOURCEID are standards-defined feature identifiers, including the variables that carry those identifiers; they are not Honua Dataset references."
+    },
+    {
+      "path": "tests/dotnet/Honua.Protocols.OgcClassic.UnitTests/Source/Wfs20/Wfs20CanonicalServiceWriteTests.cs",
+      "rule": "dataset-reference",
+      "line": "    [InlineData(\"<wfs:Delete typeName=\\\"cities:cities\\\"><fes:Filter><fes:ResourceId rid=\\\"cities.1\\\"/></fes:Filter></wfs:Delete>\")]",
+      "reason": "WFS/FES ResourceId and RESOURCEID are standards-defined feature identifiers, including the variables that carry those identifiers; they are not Honua Dataset references."
+    },
+    {
+      "path": "tests/dotnet/Honua.Protocols.OgcClassic.UnitTests/Source/Wfs20/Wfs20CanonicalServiceWriteTests.cs",
+      "rule": "dataset-reference",
+      "line": "    [InlineData(\"<wfs:Replace><cities:cities><cities:name>changed</cities:name></cities:cities><fes:Filter><fes:ResourceId rid=\\\"cities.1\\\"/></fes:Filter></wfs:Replace>\")]",
+      "reason": "WFS/FES ResourceId and RESOURCEID are standards-defined feature identifiers, including the variables that carry those identifiers; they are not Honua Dataset references."
+    },
+    {
+      "path": "tests/dotnet/Honua.Protocols.OgcClassic.UnitTests/Source/Wfs20/Wfs20DeclaredEditCapabilityTests.cs",
+      "rule": "dataset-reference",
+      "line": "        \"<wfs:Value>changed</wfs:Value></wfs:Property><fes:Filter><fes:ResourceId rid=\\\"cities.1\\\"/></fes:Filter></wfs:Update>\";",
+      "reason": "WFS/FES ResourceId and RESOURCEID are standards-defined feature identifiers, including the variables that carry those identifiers; they are not Honua Dataset references."
+    },
+    {
+      "path": "tests/dotnet/Honua.Protocols.OgcClassic.UnitTests/Source/Wfs20/Wfs20DeclaredEditCapabilityTests.cs",
+      "rule": "dataset-reference",
+      "line": "        \"<wfs:Delete typeName=\\\"cities:cities\\\"><fes:Filter><fes:ResourceId rid=\\\"cities.1\\\"/></fes:Filter></wfs:Delete>\";",
+      "reason": "WFS/FES ResourceId and RESOURCEID are standards-defined feature identifiers, including the variables that carry those identifiers; they are not Honua Dataset references."
+    },
+    {
+      "path": "tests/dotnet/Honua.Protocols.OgcClassic.UnitTests/Source/Wfs20/Wfs20DeclaredEditCapabilityTests.cs",
+      "rule": "dataset-reference",
+      "line": "           \"</cities:cities><fes:Filter><fes:ResourceId rid=\\\"cities.1\\\"/></fes:Filter></wfs:Replace>\";",
+      "reason": "WFS/FES ResourceId and RESOURCEID are standards-defined feature identifiers, including the variables that carry those identifiers; they are not Honua Dataset references."
+    },
+    {
+      "path": "tests/dotnet/Honua.Server.Tests/Features/Protocols/PublicPublicationIdentityTests.DeclaredEncoding.cs",
+      "rule": "dataset-reference",
+      "line": "        var resourceId = SeparatePrimaryResource();",
+      "reason": "WFS/FES ResourceId and RESOURCEID are standards-defined feature identifiers, including the variables that carry those identifiers; they are not Honua Dataset references."
+    },
+    {
+      "path": "tests/dotnet/Honua.Server.Tests/Features/Protocols/PublicPublicationIdentityTests.Schemas.cs",
+      "rule": "dataset-reference",
+      "line": "        var primaryResourceId = SeparatePrimaryResource();",
+      "reason": "WFS/FES ResourceId and RESOURCEID are standards-defined feature identifiers, including the variables that carry those identifiers; they are not Honua Dataset references."
+    },
+    {
+      "path": "tests/dotnet/Honua.Server.Tests/Features/Protocols/PublicPublicationIdentityTests.Schemas.cs",
+      "rule": "dataset-reference",
+      "line": "        if (graph.Publications.Count(publication => publication.ResourceId == primaryResourceId) > 1)",
+      "reason": "WFS/FES ResourceId and RESOURCEID are standards-defined feature identifiers, including the variables that carry those identifiers; they are not Honua Dataset references."
+    },
+    {
+      "path": "tests/dotnet/Honua.Server.Tests/Features/Protocols/PublicPublicationIdentityTests.Schemas.cs",
+      "rule": "dataset-reference",
+      "line": "        return primaryResourceId;",
+      "reason": "WFS/FES ResourceId and RESOURCEID are standards-defined feature identifiers, including the variables that carry those identifiers; they are not Honua Dataset references."
+    },
+    {
+      "path": "tests/dotnet/Honua.Server.Tests/Features/Protocols/Wfs/WfsMultiLayerTransactionLockTests.cs",
+      "rule": "dataset-reference",
+      "line": "                  <fes:Filter><fes:ResourceId rid=\"layer{layer}.{layer * 11}\" /></fes:Filter>",
       "reason": "WFS/FES ResourceId and RESOURCEID are standards-defined feature identifiers, including the variables that carry those identifiers; they are not Honua Dataset references."
     }
   ]

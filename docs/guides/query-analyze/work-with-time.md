@@ -46,7 +46,7 @@ Temporal behavior is opt-in: a layer advertises a time dimension only after you 
 
 4. Render time slices over WMS with the standard `TIME` parameter. GetCapabilities advertises `<Dimension name="time">` with the layer's live extent:
 
-> Request `/rest/services/{service}/MapServer/WMS?SERVICE=WMS&REQUEST=GetMap&VERSION=1.3.0&LAYERS={layerId}&STYLES=&CRS=EPSG:4326&BBOX=-90,-180,90,180&WIDTH=512&HEIGHT=512&FORMAT=image/png&TIME=2024-06-15T00:00:00Z/2024-06-15T23:59:59Z` with your API key.
+> Request `/rest/services/{service}/MapServer/WMS?SERVICE=WMS&REQUEST=GetMap&VERSION=1.3.0&LAYERS={service}:{layer}&STYLES=&CRS=EPSG:4326&BBOX=-90,-180,90,180&WIDTH=512&HEIGHT=512&FORMAT=image/png&TIME=2024-06-15T00:00:00Z/2024-06-15T23:59:59Z` with your API key.
 
    WMTS GetTile accepts `time=` the same way, including the `default`/`current` tokens that resolve to the layer's maximum timestamp.
 

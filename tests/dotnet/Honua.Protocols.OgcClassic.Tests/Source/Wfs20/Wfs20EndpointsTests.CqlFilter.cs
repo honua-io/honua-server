@@ -43,7 +43,7 @@ public sealed partial class Wfs20EndpointsTests
         string cqlFilter)
     {
         var response = await fixture.Client.GetAsync(
-            $"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES=pub-layer-0&CQL_FILTER={Uri.EscapeDataString(cqlFilter)}");
+            $"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES=Test_Layer&CQL_FILTER={Uri.EscapeDataString(cqlFilter)}");
         return (response.StatusCode, await response.Content.ReadAsStringAsync());
     }
 }

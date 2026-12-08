@@ -297,11 +297,7 @@ internal static partial class WmsRequestHandlers
                 continue;
             }
 
-            var identifier = GetServiceLayerIdentifier(publication);
-            if (string.IsNullOrWhiteSpace(identifier))
-            {
-                continue;
-            }
+            var identifier = OgcLayerName.For(service, routableResource).Qualified;
             layers.Add(new WmsLayer(routableResource, publication, storageLayerId.Value, identifier, snapshot));
         }
 

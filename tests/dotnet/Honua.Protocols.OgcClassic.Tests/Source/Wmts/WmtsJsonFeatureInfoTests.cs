@@ -54,7 +54,7 @@ public sealed class WmtsJsonFeatureInfoTests : IAsyncLifetime
         var pixelI = hasMatch ? 41 : 128;
         var pixelJ = hasMatch ? 99 : 128;
         var service = WebAppFixture.TestServiceId;
-        var layer = WebAppFixture.TestLayerId;
+        var layer = WebAppFixture.TestOgcLayerName;
         var url = route == "restful"
             ? $"/rest/services/{service}/MapServer/WMTS/{layer}/default/WebMercatorQuad/0/0/0/{pixelJ}/{pixelI}.json"
             : (route == "ogc" ? $"/ogc/services/{service}/wmts" : $"/rest/services/{service}/MapServer/WMTS")

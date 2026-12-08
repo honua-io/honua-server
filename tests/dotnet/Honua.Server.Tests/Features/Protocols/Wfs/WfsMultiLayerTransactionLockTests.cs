@@ -257,15 +257,15 @@ public sealed class WfsMultiLayerTransactionLockTests
         public async Task<(int Status, string Body)> ExecuteAsync(string action, bool multiLayer, string holder = "bob")
         {
             static string ActionXml(string action, int layer) => $"""
-                <wfs:{action} typeName="honua:pub-{layer}">
+                <wfs:{action} typeName="parcels:layer{layer}">
                   {(action == "Update" ? "<wfs:Property><wfs:ValueReference>name</wfs:ValueReference><wfs:Value>changed</wfs:Value></wfs:Property>" : "")}
-                  <fes:Filter><fes:ResourceId rid="pub-{layer}.{layer * 11}" /></fes:Filter>
+                  <fes:Filter><fes:ResourceId rid="layer{layer}.{layer * 11}" /></fes:Filter>
                 </wfs:{action}>
                 """;
             var xml = $"""
                 <wfs:Transaction service="WFS" version="2.0.0" rollbackOnFailure="true"
                     xmlns:wfs="http://www.opengis.net/wfs/2.0" xmlns:fes="http://www.opengis.net/fes/2.0"
-                    xmlns:honua="http://honua.io/wfs">
+                    xmlns:parcels="http://honua.io/wfs/parcels">
                   {(multiLayer ? ActionXml(action, 1) : "")}
                   {ActionXml(action, 2)}
                 </wfs:Transaction>

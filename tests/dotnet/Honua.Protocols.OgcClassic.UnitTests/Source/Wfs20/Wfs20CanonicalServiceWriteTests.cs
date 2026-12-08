@@ -44,7 +44,7 @@ public sealed class Wfs20CanonicalServiceWriteTests
     private const string SecondaryServiceName = "cities";
 
     private const string InsertAction =
-        "<wfs:Insert><honua:svc-cities-layer-1><honua:name>created</honua:name></honua:svc-cities-layer-1></wfs:Insert>";
+        "<wfs:Insert><cities:cities><cities:name>created</cities:name></cities:cities></wfs:Insert>";
 
     private static readonly AccessPolicy AnonymousWrites = new() { AllowAnonymous = true, AllowAnonymousWrite = true };
 
@@ -96,9 +96,9 @@ public sealed class Wfs20CanonicalServiceWriteTests
 
     [UnitTheory]
     [InlineData(InsertAction)]
-    [InlineData("<wfs:Update typeName=\"honua:svc-cities-layer-1\"><wfs:Property><wfs:ValueReference>name</wfs:ValueReference><wfs:Value>changed</wfs:Value></wfs:Property><fes:Filter><fes:ResourceId rid=\"svc-cities-layer-1.1\"/></fes:Filter></wfs:Update>")]
-    [InlineData("<wfs:Delete typeName=\"honua:svc-cities-layer-1\"><fes:Filter><fes:ResourceId rid=\"svc-cities-layer-1.1\"/></fes:Filter></wfs:Delete>")]
-    [InlineData("<wfs:Replace><honua:svc-cities-layer-1><honua:name>changed</honua:name></honua:svc-cities-layer-1><fes:Filter><fes:ResourceId rid=\"svc-cities-layer-1.1\"/></fes:Filter></wfs:Replace>")]
+    [InlineData("<wfs:Update typeName=\"cities:cities\"><wfs:Property><wfs:ValueReference>name</wfs:ValueReference><wfs:Value>changed</wfs:Value></wfs:Property><fes:Filter><fes:ResourceId rid=\"cities.1\"/></fes:Filter></wfs:Update>")]
+    [InlineData("<wfs:Delete typeName=\"cities:cities\"><fes:Filter><fes:ResourceId rid=\"cities.1\"/></fes:Filter></wfs:Delete>")]
+    [InlineData("<wfs:Replace><cities:cities><cities:name>changed</cities:name></cities:cities><fes:Filter><fes:ResourceId rid=\"cities.1\"/></fes:Filter></wfs:Replace>")]
     public async Task HandleTransactionAsync_CanonicalGrantWithoutAddressedServiceGrant_IsForbidden(string action)
     {
         var (status, writer) = await ExecuteAsync(
@@ -177,7 +177,7 @@ public sealed class Wfs20CanonicalServiceWriteTests
             "<wfs:Transaction service=\"WFS\" version=\"2.0.0\" " +
             "xmlns:wfs=\"http://www.opengis.net/wfs/2.0\" " +
             "xmlns:fes=\"http://www.opengis.net/fes/2.0\" " +
-            "xmlns:honua=\"http://honua.io/wfs\">" + action + "</wfs:Transaction>"));
+            "xmlns:cities=\"http://honua.io/wfs/cities\">" + action + "</wfs:Transaction>"));
         context.Response.Body = new MemoryStream();
         return context;
     }
