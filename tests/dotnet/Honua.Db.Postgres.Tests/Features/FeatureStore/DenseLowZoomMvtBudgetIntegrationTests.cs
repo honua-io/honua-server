@@ -187,6 +187,74 @@ public sealed partial class DenseLowZoomMvtBudgetIntegrationTests : IAsyncLifeti
         }
     }
 
+    [IntegrationTest]
+    public async Task GetMvtTilePooled_PointLayerDenserThanTheThreshold_SamplesOnePointPerCellInOneEncode()
+    {
+        await InsertDensePointGridAsync();
+        var provider = new FixtureConnectionProvider(_fixture.ConnectionString);
+        var reader = CreateReader(provider, MetadataV2GeometryType.Point);
+        var request = new MvtTileRequest
+        {
+            LayerId = 1,
+            X = 0,
+            Y = 0,
+            Z = 0,
+            Query = new FeatureQuery(),
+            TileOptions = Options,
+            TileLimits = new TileLimits { MaxTileSize = 512_000, MaxFeaturesPerTile = 50_000 },
+        };
+
+        using var first = await reader.GetMvtTilePooledAsync(request);
+        using var second = await reader.GetMvtTilePooledAsync(request);
+
+        provider.Opens.Should().Be(4, "each request runs the density probe and one encode, never the full or attribute-free encode");
+        first!.EncodingStrategy.Should().Be("point-grid-64");
+        MvtTileDecoder.Decode(first.Span.ToArray()).Layer("layer").Features.Should().HaveCountGreaterThan(2_000)
+            .And.HaveCountLessThanOrEqualTo(64 * 64);
+        first.Span.SequenceEqual(second!.Span).Should().BeTrue("the same data always yields the same tile");
+    }
+
+    [IntegrationTest]
+    public async Task BuildMvtTileQuery_ManagedPointLayerDenserThanTheThreshold_ProbesThenSamplesOnePointPerCell()
+    {
+        await InsertDensePointGridAsync();
+        var query = new FeatureQuery { SpatialReferenceSrid = 4326 };
+        var builder = CreateQueryBuilder();
+
+        await using var connection = new NpgsqlConnection(_fixture.ConnectionString);
+        await connection.OpenAsync();
+        var density = builder.BuildMvtPointDensityQuery(1, (0, 0, 0), query, Options, CoreGeometryStorageType.Geometry, null);
+        await using var count = new NpgsqlCommand(density.Sql, connection);
+        foreach (var parameter in density.WhereParameters)
+        {
+            count.Parameters.AddWithValue(parameter);
+        }
+
+        (await count.ExecuteScalarAsync()).Should().Be((long)MvtTileBudgetStep.DensePointThreshold + 1);
+
+        var sampled = await ExecuteScalarAsync(builder.BuildMvtTileQuery(
+            1, 0, 0, 0, query, Options, new TileLimits { MaxFeaturesPerTile = 50_000 },
+            CoreGeometryStorageType.Geometry, null, MvtTileBudgetStep.DensePoint));
+        MvtTileDecoder.Decode(sampled!).Layer("layer").Features.Should().HaveCountGreaterThan(2_000)
+            .And.HaveCountLessThanOrEqualTo(64 * 64);
+    }
+
+    private Task InsertDensePointGridAsync()
+        => _fixture.ExecuteAsync($"""
+            TRUNCATE {_schema}.features;
+            TRUNCATE {_schema}.dense_features;
+            ALTER TABLE {_schema}.dense_features ALTER COLUMN geom TYPE geometry(Point,4326);
+            INSERT INTO {_schema}.dense_features (objectid, geom, name)
+            SELECT g, ST_SetSRID(ST_MakePoint(-170 + (g % 200) * 1.7, -80 + (g / 200) * 1.5), 4326), 'point-' || g::text
+            FROM generate_series(0, 19999) AS g;
+            INSERT INTO {_schema}.features (layer_id, objectid, geometry, attributes)
+            SELECT 1, objectid, geom, jsonb_build_object('name', name) FROM {_schema}.dense_features;
+            CREATE INDEX ON {_schema}.dense_features USING gist (geom);
+            CREATE INDEX ON {_schema}.features USING gist (geometry);
+            ANALYZE {_schema}.dense_features;
+            ANALYZE {_schema}.features;
+            """);
+
     // The ids a tile keeps under a feature cap, in the order the tile query thins them.
     private async Task<long[]> ThinnedTileIdsAsync(int configuredLimit)
     {
@@ -298,7 +366,7 @@ public sealed partial class DenseLowZoomMvtBudgetIntegrationTests : IAsyncLifeti
             reader.GetMvtTileAsync(1, 0, 0, 0, new FeatureQuery { OutputSrid = 4326 }, Options,
                 new TileLimits { MaxTileSize = 1, MaxFeaturesPerTile = 1000 }));
         refusal.EncodedBytes.Should().BeGreaterThan(1);
-        provider.Opens.Should().Be(expectedReads, "full encode, attribute-free encode, typmod check, and five thinning passes run before refusal");
+        provider.Opens.Should().Be(expectedReads, "the point-density probe, full encode, attribute-free encode, and five thinning passes run before refusal");
     }
 
     private static void AssertWithinBudget(byte[]? payload)

@@ -69,8 +69,8 @@ internal sealed partial class PostgresStorageMappedFeatureReader : ITileProvider
                 step => BuildMvtTileSql(spec, step),
                 ExecuteTilePooledAsync)
             {
-                HasPointTypmod = effectiveQuery.VersionContext is not { IsDefault: false } && IsPointLayer
-                    ? HasPointTypmodAsync
+                ProbePointTile = effectiveQuery.VersionContext is not { IsDefault: false } && IsPointLayer
+                    ? token => ProbePointTileAsync(spec, token)
                     : null
             },
             cancellationToken).ConfigureAwait(false);
@@ -78,23 +78,38 @@ internal sealed partial class PostgresStorageMappedFeatureReader : ITileProvider
 
     // Publication metadata is only a hint. A table with an explicit non-point typmod (lines or
     // polygons) keeps topology simplification; Point/MultiPoint or untyped geometry columns on a
-    // published point layer switch to spatial grid thinning once attribute omission still overflows.
-    private async Task<bool> HasPointTypmodAsync(CancellationToken cancellationToken)
+    // published point layer are thinned by screen grid. The count stops one row past the dense
+    // threshold, so a sparse tile reads only its own points and a dense one at most that many.
+    private async Task<PointTileDensity> ProbePointTileAsync(TileBuildSpec spec, CancellationToken cancellationToken)
     {
-        await using var lease = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-        await using var command = new NpgsqlCommand("""
-            SELECT EXISTS (
+        var sql = new SqlBuilder();
+        var tableName = sql.AddParameter(_qualifiedTableName);
+        var columnName = sql.AddParameter(_mapping.GeometryColumn!);
+        var expressions = BuildTileGeometryExpressions(sql, spec, MvtTileBudgetStep.Full);
+        sql.Append(CultureInfo.InvariantCulture, $"""
+            SELECT CASE WHEN EXISTS (
                 SELECT 1 FROM pg_catalog.pg_attribute a
                 JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
-                WHERE a.attrelid = pg_catalog.to_regclass($1) AND a.attname = $2
+                WHERE a.attrelid = pg_catalog.to_regclass({tableName}) AND a.attname = {columnName}
                   AND c.relkind IN ('r', 'p') AND NOT a.attisdropped
                   AND a.atttypid = 'geometry'::regtype
                   AND (a.atttypmod < 0
                        OR pg_catalog.format_type(a.atttypid, a.atttypmod) ~ '^geometry[(](Multi)?Point(,[0-9]+)?[)]$'))
-            """, lease.Connection, lease.Transaction);
-        command.Parameters.AddWithValue(_qualifiedTableName);
-        command.Parameters.AddWithValue(_mapping.GeometryColumn!);
-        return await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is true;
+            THEN (SELECT count(*) FROM (SELECT 1 FROM {BuildFeatureSource(spec.EffectiveQuery, sql)}
+            """);
+        AppendTileSpatialFilter(sql, spec, expressions);
+        sql.Append(CultureInfo.InvariantCulture,
+            $" LIMIT {sql.AddParameter(MvtTileBudgetStep.DensePointThreshold + 1)}) AS _probe) END");
+
+        await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var readRequest = CreateCachedPlanReadRequest(connection, sql, "storage_mapped_point_density");
+        var result = await ExecuteScalarWithPlanHealAsync(readRequest, cancellationToken).ConfigureAwait(false);
+        return result switch
+        {
+            long count when count > MvtTileBudgetStep.DensePointThreshold => PointTileDensity.Dense,
+            long => PointTileDensity.Sparse,
+            _ => PointTileDensity.NotPointColumn
+        };
     }
 
     private readonly record struct TileBuildSpec
@@ -313,6 +328,12 @@ internal sealed partial class PostgresStorageMappedFeatureReader : ITileProvider
         (TileBuildSpec Spec, TileGeometryExpressions Geom, TileSelectParameters Select) tile,
         (string CellX, string CellY) grid)
     {
+        if (tile.Geom.FilterGeometry == tile.Geom.Geometry)
+        {
+            AppendPointSampleTileSql(sql, tile);
+            return;
+        }
+
         sql.Append(CultureInfo.InvariantCulture, $"""
             SELECT ST_AsMVT(tile, 'layer', {tile.Select.ExtentParam}, 'geom')
             FROM (
@@ -339,6 +360,36 @@ internal sealed partial class PostgresStorageMappedFeatureReader : ITileProvider
                 ) AS _mvt
                 WHERE _mvt._tile_geom IS NOT NULL
                 ORDER BY {grid.CellX}, {grid.CellY}, hashint8(_mvt.objectid), _mvt.objectid
+            ) AS tile
+            """);
+    }
+
+    // The filter runs on the stored geometry, so its GiST index answers one nearest-point probe per cell.
+    private void AppendPointSampleTileSql(
+        SqlBuilder sql,
+        (TileBuildSpec Spec, TileGeometryExpressions Geom, TileSelectParameters Select) tile)
+    {
+        var cells = MvtTileBudget.PointSampleCells(tile.Geom.EnvelopeForFilter, tile.Geom.Step.PointGridCells!.Value);
+        sql.Append(CultureInfo.InvariantCulture, $"""
+            SELECT ST_AsMVT(tile, 'layer', {tile.Select.ExtentParam}, 'geom')
+            FROM (
+                SELECT DISTINCT ON (_pick.objectid)
+                    _pick.objectid,
+                    ST_AsMVTGeom(_pick._tile_geom, {tile.Geom.TileEnvelope}, {tile.Select.ExtentParam}, {tile.Select.BufferParam}) AS geom
+                FROM {cells}
+                CROSS JOIN LATERAL (
+                    SELECT
+                        {_primaryKeyColumn}::bigint AS objectid,
+                        {tile.Geom.GeometryForTile} AS _tile_geom
+                    FROM {BuildFeatureSource(tile.Spec.EffectiveQuery, sql)}
+            """);
+        AppendTileSpatialFilter(sql, tile.Spec, tile.Geom);
+        sql.Append(MvtTileBudget.PointSampleCellPick(tile.Geom.Geometry));
+        sql.Append("""
+
+                ) AS _pick
+                WHERE _pick._tile_geom IS NOT NULL
+                ORDER BY _pick.objectid
             ) AS tile
             """);
     }

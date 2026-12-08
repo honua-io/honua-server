@@ -670,7 +670,13 @@ internal sealed partial class PostgresFeatureStoreRefactored : IFeatureDataProvi
                     return bytes is null ? null : Core.Features.Tiles.PooledTileData.FromOwnedArray(bytes);
                 })
             {
-                HasPointTypmod = token => IsManagedPointLayerAsync(layerId, token)
+                ProbePointTile = _dataAccess is FeatureDataAccess postgresDataAccess
+                    ? token => ProbeManagedPointTileAsync(
+                        postgresDataAccess,
+                        postgresBuilder.BuildMvtPointDensityQuery(layerId, (x, y, z), query, tileOptions, geometryStorageType, gridGeometry),
+                        layerId,
+                        token)
+                    : null
             };
             return await MvtTileBudgetFitter.ReadBytesAsync(read, cancellationToken).ConfigureAwait(false);
         }
@@ -705,7 +711,13 @@ internal sealed partial class PostgresFeatureStoreRefactored : IFeatureDataProvi
                         request.TileOptions, request.TileLimits, geometryStorageType, request.GridGeometry, step),
                     (tileQuery, maxTileSize, token) => postgresDataAccess.GetMvtTilePooledAsync(tileQuery, maxTileSize, token))
                 {
-                    HasPointTypmod = token => IsManagedPointLayerAsync(request.LayerId, token)
+                    ProbePointTile = token => ProbeManagedPointTileAsync(
+                        postgresDataAccess,
+                        postgresBuilder.BuildMvtPointDensityQuery(
+                            request.LayerId, (request.X, request.Y, request.Z), effectiveQuery,
+                            request.TileOptions, geometryStorageType, request.GridGeometry),
+                        request.LayerId,
+                        token)
                 },
                 cancellationToken).ConfigureAwait(false);
         }
@@ -714,6 +726,21 @@ internal sealed partial class PostgresFeatureStoreRefactored : IFeatureDataProvi
             request.LayerId, request.X, request.Y, request.Z, effectiveQuery,
             request.TileOptions, request.TileLimits, geometryStorageType, request.GridGeometry);
         return await postgresDataAccess.GetMvtTilePooledAsync(tileQuery, request.TileLimits.MaxTileSize, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<PointTileDensity> ProbeManagedPointTileAsync(
+        FeatureDataAccess dataAccess,
+        Honua.Core.Features.FeatureStore.Domain.ParameterizedQuery densityQuery,
+        int layerId,
+        CancellationToken cancellationToken)
+    {
+        if (!await IsManagedPointLayerAsync(layerId, cancellationToken).ConfigureAwait(false))
+        {
+            return PointTileDensity.NotPointColumn;
+        }
+
+        var points = await dataAccess.CountMvtTilePointsAsync(densityQuery, cancellationToken).ConfigureAwait(false);
+        return points > MvtTileBudgetStep.DensePointThreshold ? PointTileDensity.Dense : PointTileDensity.Sparse;
     }
 
     private async Task<bool> IsManagedPointLayerAsync(int layerId, CancellationToken cancellationToken)

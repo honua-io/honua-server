@@ -602,6 +602,25 @@ internal sealed partial class FeatureQueryBuilder : IFeatureQueryBuilder
             gridGeometry,
             MvtTileBudgetStep.Full);
 
+    internal CoreParameterizedQuery BuildMvtPointDensityQuery(
+        int layerId,
+        (int X, int Y, int Z) tile,
+        FeatureQuery? query,
+        TileOptions tileOptions,
+        CoreGeometryStorageType geometryStorageType,
+        Honua.Core.Features.Tiles.GridGeometry? gridGeometry)
+        => BuildMvtTileQuery(
+            layerId,
+            tile.X,
+            tile.Y,
+            tile.Z,
+            query,
+            tileOptions,
+            new TileLimits(),
+            geometryStorageType,
+            gridGeometry,
+            MvtTileBudgetStep.DensityProbe);
+
     internal CoreParameterizedQuery BuildMvtTileQuery(
         int layerId,
         int x,
@@ -742,6 +761,7 @@ internal sealed partial class FeatureQueryBuilder : IFeatureQueryBuilder
                     GeometryForTile = geometryForTile,
                     OriginalGeometryForTile = originalGeometryForTile,
                     FilterGeometryOperand = filterGeometryOperand,
+                    IndexedGeometry = geometryOperand,
                     TileEnvelopeForFilter = tileEnvelopeForFilter,
                     AttributesSelect = attributesSelect,
                     TileBounds = tileBounds,
@@ -880,6 +900,7 @@ internal sealed partial class FeatureQueryBuilder : IFeatureQueryBuilder
                     GeometryForTile = geometryForTile,
                     OriginalGeometryForTile = originalGeometryForTile,
                     FilterGeometryOperand = filterGeometryOperand,
+                    IndexedGeometry = geometryOperand,
                     TileEnvelopeForFilter = tileEnvelopeForFilter,
                     AttributesSelect = attributesSelect,
                     TileBounds = tileBounds,

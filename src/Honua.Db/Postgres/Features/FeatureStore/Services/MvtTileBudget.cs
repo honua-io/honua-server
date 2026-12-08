@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Globalization;
 using Honua.Core.Exceptions;
 using Honua.Core.Features.Tiles;
 
@@ -12,7 +13,25 @@ namespace Honua.Db.Postgres.Features.FeatureStore.Services;
 internal readonly record struct MvtTileBudgetStep(int Index, double SimplifyScale, bool OmitAttributes)
 {
     public static MvtTileBudgetStep Full { get; } = new(0, 1d, false);
+
+    // Where a tile already known to hold more points than DensePointThreshold starts: encoding every
+    // point first would only be refused, so the first pass keeps one point per 64 x 64 screen cell.
+    public static MvtTileBudgetStep DensePoint { get; } = new(3, 0d, true) { PointFeatureCap = 4_096, PointGridCells = 64 };
+
+    public const int DensePointThreshold = 16_384;
+
+    // Not an encoding pass: the query counts the tile's points up to one past DensePointThreshold.
+    public static MvtTileBudgetStep DensityProbe { get; } = new(-1, 0d, true);
+
     public bool IsFull => Index == 0;
+
+    public string Strategy => this switch
+    {
+        { IsFull: true } => "full",
+        { PointGridCells: int cells and > 0 } => FormattableString.Invariant($"point-grid-{cells}"),
+        { SimplifyScale: > 0 } => FormattableString.Invariant($"simplified-{SimplifyScale}"),
+        _ => "attributes-omitted"
+    };
 
     public int? PointFeatureCap { get; init; }
 
@@ -48,6 +67,13 @@ internal readonly record struct MvtTileBudgetStep(int Index, double SimplifyScal
 internal readonly record struct MvtGeometryEncoding(string Envelope, string Extent, string Buffer);
 
 internal readonly record struct MvtPointGridSpec(string GeometryExpression, TileBounds Bounds, int GridCells);
+
+internal enum PointTileDensity
+{
+    NotPointColumn,
+    Sparse,
+    Dense
+}
 
 // SQL fragments for a budget pass. The full pass reproduces the existing simplification
 // rule so a tile that already fits retains its geometry and attributes.
@@ -90,6 +116,29 @@ internal static class MvtTileBudget
             $"floor((ST_XMin({grid.GeometryExpression}) - {minX}) / {cellX})::bigint",
             $"floor((ST_YMin({grid.GeometryExpression}) - {minY}) / {cellY})::bigint");
     }
+
+    // One row per screen cell of the tile's filter envelope, in the CRS of the indexed geometry, so each cell
+    // is answered by one GiST nearest-neighbour probe instead of a scan of every point in the tile.
+    internal static string PointSampleCells(string filterEnvelope, int gridCells)
+    {
+        var cells = gridCells.ToString(CultureInfo.InvariantCulture);
+        var lastCell = (gridCells - 1).ToString(CultureInfo.InvariantCulture);
+        return $"""
+            (SELECT ST_MakeEnvelope(
+                    _grid.xmin + _i * _grid.width, _grid.ymin + _j * _grid.height,
+                    _grid.xmin + (_i + 1) * _grid.width, _grid.ymin + (_j + 1) * _grid.height, _grid.srid) AS cell
+             FROM (SELECT ST_XMin(_e) AS xmin, ST_YMin(_e) AS ymin,
+                          (ST_XMax(_e) - ST_XMin(_e)) / {cells} AS width, (ST_YMax(_e) - ST_YMin(_e)) / {cells} AS height,
+                          ST_SRID(_e) AS srid
+                   FROM (SELECT ST_Envelope({filterEnvelope}) AS _e) AS _extent) AS _grid,
+                  generate_series(0, {lastCell}) AS _i,
+                  generate_series(0, {lastCell}) AS _j) AS _cell
+            """;
+    }
+
+    // The point nearest the cell centre represents the cell, so the same data always yields the same tile.
+    internal static string PointSampleCellPick(string indexedGeometry)
+        => $" AND {indexedGeometry} && _cell.cell ORDER BY {indexedGeometry} <-> ST_Centroid(_cell.cell) LIMIT 1";
 
     // Map-unit simplification distance for a pass. Full fidelity, and a pass with no
     // simplify scale, return 0 and the caller keeps the geometry it already had.
@@ -182,7 +231,7 @@ internal readonly record struct MvtTileBudgetRead<TQuery>(
     Func<MvtTileBudgetStep, TQuery> Build,
     Func<TQuery, long, CancellationToken, Task<PooledTileData?>> Execute)
 {
-    internal Func<CancellationToken, Task<bool>>? HasPointTypmod { get; init; }
+    internal Func<CancellationToken, Task<PointTileDensity>>? ProbePointTile { get; init; }
 }
 
 internal static class MvtTileBudgetFitter
@@ -220,17 +269,24 @@ internal static class MvtTileBudgetFitter
         ArgumentNullException.ThrowIfNull(read.Build);
         ArgumentNullException.ThrowIfNull(read.Execute);
 
-        var step = MvtTileBudgetStep.Full;
+        var density = read.ProbePointTile is null
+            ? PointTileDensity.NotPointColumn
+            : await read.ProbePointTile(cancellationToken).ConfigureAwait(false);
+        Func<MvtTileBudgetStep, MvtTileBudgetStep?> advanceStep = density == PointTileDensity.NotPointColumn
+            ? static current => current.Next()
+            : static current => current.NextPointStep();
+        var firstStep = density == PointTileDensity.Dense ? MvtTileBudgetStep.DensePoint : MvtTileBudgetStep.Full;
+        var step = firstStep;
         TileSizeLimitExceededException? refusal = null;
-        Func<MvtTileBudgetStep, MvtTileBudgetStep?> advanceStep = static current => current.Next();
         while (true)
         {
             cancellationToken.ThrowIfCancellationRequested();
             try
             {
                 var tile = await read.Execute(read.Build(step), read.MaxTileSize, cancellationToken).ConfigureAwait(false);
-                if (tile is { Length: > 0 } || step.IsFull)
+                if (tile is { Length: > 0 } || step == firstStep)
                 {
+                    tile?.EncodingStrategy = step.Strategy;
                     return tile;
                 }
 
@@ -239,23 +295,14 @@ internal static class MvtTileBudgetFitter
             }
             catch (TileSizeLimitExceededException ex)
             {
-                advanceStep = await ResolveStepAdvancerAsync(step, read.HasPointTypmod, cancellationToken).ConfigureAwait(false)
-                    ?? advanceStep;
                 if (advanceStep(step) is not { } nextStep)
                 {
                     throw;
                 }
+
                 refusal = ex;
                 step = nextStep;
             }
         }
     }
-
-    private static async Task<Func<MvtTileBudgetStep, MvtTileBudgetStep?>?> ResolveStepAdvancerAsync(
-        MvtTileBudgetStep step,
-        Func<CancellationToken, Task<bool>>? hasPointTypmod,
-        CancellationToken cancellationToken)
-        => step.Index == 1 && hasPointTypmod is not null && await hasPointTypmod(cancellationToken).ConfigureAwait(false)
-            ? static current => current.NextPointStep()
-            : null;
 }

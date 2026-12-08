@@ -19,6 +19,7 @@ internal sealed partial class FeatureQueryBuilder
         internal required string GeometryForTile { get; init; }
         internal required string OriginalGeometryForTile { get; init; }
         internal required string FilterGeometryOperand { get; init; }
+        internal required string IndexedGeometry { get; init; }
         internal required string TileEnvelopeForFilter { get; init; }
         internal required string? AttributesSelect { get; init; }
         internal required TileBounds TileBounds { get; init; }
@@ -44,6 +45,19 @@ internal sealed partial class FeatureQueryBuilder
 
     private void AppendMvtTileSql(MvtTileSqlAccumulator state, MvtTileSqlSpec spec)
     {
+        if (spec.BudgetStep == MvtTileBudgetStep.DensityProbe)
+        {
+            AppendPointDensitySql(state, spec);
+            return;
+        }
+
+        if (spec.BudgetStep.PointGridCells is int sampleCells && sampleCells > 0
+            && spec.FilterGeometryOperand == spec.IndexedGeometry)
+        {
+            AppendPointSampleMvtSql(state, spec, sampleCells);
+            return;
+        }
+
         var pointGrid = spec.BudgetStep.PointGridCells is int cells && cells > 0
             ? MvtTileBudget.BuildPointGridCellExpressions(
                 new("_tile_geom", spec.TileBounds, cells),
@@ -97,6 +111,46 @@ internal sealed partial class FeatureQueryBuilder
                 ) AS _mvt
                 WHERE _mvt._tile_geom IS NOT NULL
                 ORDER BY {grid.CellX}, {grid.CellY}, hashint8((_mvt.{DatabaseSchema.ObjectIdColumn})::bigint), _mvt.{DatabaseSchema.ObjectIdColumn}
+            ) AS tile");
+    }
+
+    private void AppendPointDensitySql(MvtTileSqlAccumulator state, MvtTileSqlSpec spec)
+    {
+        state.Sql.Append(CultureInfo.InvariantCulture, $@"
+            SELECT count(*) FROM (
+                SELECT 1
+                FROM {_tableName} f
+                WHERE {DatabaseSchema.LayerIdColumn} = $1");
+        AppendMvtFilters(state, spec, $"(SELECT {spec.TileEnvelopeForFilter})");
+        var limitParam = state.AddParameter(MvtTileBudgetStep.DensePointThreshold + 1);
+        state.Sql.Append(CultureInfo.InvariantCulture, $@"
+                LIMIT {limitParam}
+            ) AS _probe");
+    }
+
+    // The filter runs on the stored geometry, so its GiST index answers one nearest-point probe per cell.
+    private void AppendPointSampleMvtSql(MvtTileSqlAccumulator state, MvtTileSqlSpec spec, int gridCells)
+    {
+        var cells = MvtTileBudget.PointSampleCells(spec.TileEnvelopeForFilter, gridCells);
+        state.Sql.Append(CultureInfo.InvariantCulture, $@"
+            SELECT ST_AsMVT(tile, 'layer', {spec.ExtentParam}, 'geom') AS mvt
+            FROM (
+                SELECT DISTINCT ON (_pick.{DatabaseSchema.ObjectIdColumn})
+                    _pick.{DatabaseSchema.ObjectIdColumn},
+                    ST_AsMVTGeom(_pick._tile_geom, {spec.TileEnvelope}, {spec.ExtentParam}, {spec.BufferParam}) AS geom
+                FROM {cells}
+                CROSS JOIN LATERAL (
+                    SELECT
+                        f.{DatabaseSchema.ObjectIdColumn},
+                        {spec.GeometryForTile} AS _tile_geom
+                    FROM {_tableName} f
+                    WHERE {DatabaseSchema.LayerIdColumn} = $1");
+        AppendMvtFilters(state, spec, $"(SELECT {spec.TileEnvelopeForFilter})");
+        state.Sql.Append(MvtTileBudget.PointSampleCellPick(spec.IndexedGeometry));
+        state.Sql.Append(CultureInfo.InvariantCulture, $@"
+                ) AS _pick
+                WHERE _pick._tile_geom IS NOT NULL
+                ORDER BY _pick.{DatabaseSchema.ObjectIdColumn}
             ) AS tile");
     }
 
