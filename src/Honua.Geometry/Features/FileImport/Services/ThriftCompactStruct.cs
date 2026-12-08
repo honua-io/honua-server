@@ -1,7 +1,10 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-namespace Honua.Infrastructure.Services;
+using System.Buffers.Binary;
+using System.Text;
+
+namespace Honua.Core.Features.FileImport.Services;
 
 // A Thrift compact-protocol struct read into an editable field tree and written back unchanged
 // apart from the fields a caller sets. Parquet footers are Thrift compact structs.
@@ -43,7 +46,26 @@ internal sealed class ThriftCompactStruct
     public IReadOnlyList<object> ListField(short id)
         => (Value(id) as ThriftList ?? throw new InvalidDataException($"Thrift field {id} is not a list.")).Items;
 
+    public string? StringField(short id)
+        => _fields.Find(field => field.Id == id) is { Type: Binary, Value: byte[] bytes } ? Encoding.UTF8.GetString(bytes) : null;
+
     public void SetI32(short id, int value) => Set(id, I32, (long)value);
+
+    public void SetDouble(short id, double value)
+    {
+        var bytes = new byte[sizeof(double)];
+        BinaryPrimitives.WriteDoubleLittleEndian(bytes, value);
+        Set(id, DoubleType, bytes);
+    }
+
+    public void SetString(short id, string value) => Set(id, Binary, Encoding.UTF8.GetBytes(value));
+
+    public void SetI32List(short id, IEnumerable<int> values)
+        => Set(id, ListType, new ThriftList(I32, [.. values.Select(static value => (object)(long)value)]));
+
+    public void Remove(short id) => _fields.RemoveAll(field => field.Id == id);
+
+    public bool Has(short id) => _fields.Exists(field => field.Id == id);
 
     public void SetI64(short id, long value) => Set(id, I64, value);
 

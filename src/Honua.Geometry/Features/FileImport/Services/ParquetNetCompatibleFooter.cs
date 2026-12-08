@@ -1,0 +1,134 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+namespace Honua.Core.Features.FileImport.Services;
+
+// Parquet.Net 5.6.0 predates the Parquet geospatial types and mis-skips them: depending on the CRS
+// text and statistics bytes, a valid GEOMETRY or GEOGRAPHY column makes it throw or misread the
+// footer. ParquetGeospatialSchemaReader reads those annotations directly, so Parquet.Net is handed
+// the same file with them removed: the column becomes a plain BYTE_ARRAY of WKB and the data pages
+// are read in place.
+internal static class ParquetNetCompatibleFooter
+{
+    private const short FileSchema = 2;
+    private const short SchemaElementLogicalType = 10;
+    private const short LogicalTypeGeometry = 17;
+    private const short LogicalTypeGeography = 18;
+    private const short ColumnChunkMetadata = 3;
+    private const short ColumnGeospatialStatistics = 17;
+
+    internal static Stream WithoutGeospatialAnnotations(Stream parquet)
+    {
+        var (metadata, footerStart) = ParquetFooter.Read(parquet);
+        foreach (ThriftCompactStruct element in metadata.ListField(FileSchema))
+        {
+            if (element.Has(SchemaElementLogicalType) &&
+                element.StructField(SchemaElementLogicalType) is var logicalType &&
+                (logicalType.Has(LogicalTypeGeometry) || logicalType.Has(LogicalTypeGeography)))
+            {
+                element.Remove(SchemaElementLogicalType);
+            }
+        }
+
+        foreach (var rowGroup in ParquetFooter.RowGroups(metadata))
+        {
+            foreach (ThriftCompactStruct chunk in ParquetFooter.Columns(rowGroup))
+            {
+                if (chunk.Has(ColumnChunkMetadata))
+                {
+                    chunk.StructField(ColumnChunkMetadata).Remove(ColumnGeospatialStatistics);
+                }
+            }
+        }
+
+        parquet.Position = 0;
+        return new FooterReplacedStream(parquet, footerStart, ParquetFooter.Encode(metadata));
+    }
+
+    // Reads the source up to its original footer, then the replacement footer. The source stays
+    // owned by the caller.
+    private sealed class FooterReplacedStream(Stream source, long footerStart, byte[] footer) : Stream
+    {
+        private long _position;
+
+        public override bool CanRead => true;
+
+        public override bool CanSeek => true;
+
+        public override bool CanWrite => false;
+
+        public override long Length => footerStart + footer.Length;
+
+        public override long Position
+        {
+            get => _position;
+            set => _position = value is >= 0 ? value : throw new ArgumentOutOfRangeException(nameof(value));
+        }
+
+        public override int Read(byte[] buffer, int offset, int count) => Read(buffer.AsSpan(offset, count));
+
+        public override int Read(Span<byte> buffer)
+        {
+            if (_position < footerStart)
+            {
+                source.Position = _position;
+                var read = source.Read(buffer[..(int)Math.Min(buffer.Length, footerStart - _position)]);
+                _position += read;
+                return read;
+            }
+
+            return ReadFooter(buffer);
+        }
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            if (_position < footerStart)
+            {
+                source.Position = _position;
+                var read = await source.ReadAsync(
+                    buffer[..(int)Math.Min(buffer.Length, footerStart - _position)], cancellationToken).ConfigureAwait(false);
+                _position += read;
+                return read;
+            }
+
+            return ReadFooter(buffer.Span);
+        }
+
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
+            => ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+
+        public override long Seek(long offset, SeekOrigin origin)
+        {
+            Position = origin switch
+            {
+                SeekOrigin.Begin => offset,
+                SeekOrigin.Current => _position + offset,
+                SeekOrigin.End => Length + offset,
+                _ => throw new ArgumentOutOfRangeException(nameof(origin)),
+            };
+            return _position;
+        }
+
+        public override void Flush()
+        {
+        }
+
+        public override void SetLength(long value) => throw new NotSupportedException();
+
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        private int ReadFooter(Span<byte> buffer)
+        {
+            if (_position >= Length)
+            {
+                return 0;
+            }
+
+            var available = footer.AsSpan((int)(_position - footerStart));
+            var read = Math.Min(buffer.Length, available.Length);
+            available[..read].CopyTo(buffer);
+            _position += read;
+            return read;
+        }
+    }
+}

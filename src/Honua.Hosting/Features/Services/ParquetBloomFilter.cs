@@ -2,8 +2,8 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Buffers.Binary;
-using System.Text;
 using Apache.Arrow;
+using Honua.Core.Features.FileImport.Services;
 using ParquetSharp.Arrow;
 
 namespace Honua.Infrastructure.Services;
@@ -18,13 +18,8 @@ internal static class ParquetBloomFilter
     private const int MinimumBytes = 32;
     private const int MaximumBytes = 128 * 1024 * 1024;
     private const int BytesPerBlock = 32;
-    private const short FileRowGroups = 4;
-    private const short RowGroupColumns = 1;
-    private const short ColumnChunkMetaData = 3;
-    private const short ColumnPathInSchema = 3;
     private const short ColumnBloomFilterOffset = 14;
     private const short ColumnBloomFilterLength = 15;
-    private static readonly byte[] Magic = "PAR1"u8.ToArray();
 
     private static readonly uint[] Salt =
     [
@@ -37,32 +32,19 @@ internal static class ParquetBloomFilter
         parquet.Position = 0;
         var filters = await BuildRowGroupFiltersAsync(parquet, columnName, cancellationToken).ConfigureAwait(false);
 
-        var trailer = new byte[8];
-        parquet.Seek(-8, SeekOrigin.End);
-        await parquet.ReadExactlyAsync(trailer, cancellationToken).ConfigureAwait(false);
-        var footerLength = BinaryPrimitives.ReadInt32LittleEndian(trailer.AsSpan(0, 4));
-        var footerStart = parquet.Length - 8 - footerLength;
-        var footerBytes = new byte[footerLength];
-        parquet.Position = footerStart;
-        await parquet.ReadExactlyAsync(footerBytes, cancellationToken).ConfigureAwait(false);
-        var footer = ThriftCompactStruct.Read(footerBytes);
+        var (footer, footerStart) = ParquetFooter.Read(parquet);
 
         parquet.Position = footerStart;
-        var rowGroups = footer.ListField(FileRowGroups);
+        var rowGroups = ParquetFooter.RowGroups(footer);
         for (var rowGroup = 0; rowGroup < rowGroups.Count; rowGroup++)
         {
-            var metadata = ColumnMetaData((ThriftCompactStruct)rowGroups[rowGroup], columnName);
+            var metadata = ParquetFooter.ColumnMetadata(rowGroups[rowGroup], columnName);
             metadata.SetI64(ColumnBloomFilterOffset, parquet.Position);
             metadata.SetI32(ColumnBloomFilterLength, filters[rowGroup].Length);
             await parquet.WriteAsync(filters[rowGroup], cancellationToken).ConfigureAwait(false);
         }
 
-        var rewritten = footer.ToArray();
-        await parquet.WriteAsync(rewritten, cancellationToken).ConfigureAwait(false);
-        var length = new byte[4];
-        BinaryPrimitives.WriteInt32LittleEndian(length, rewritten.Length);
-        await parquet.WriteAsync(length, cancellationToken).ConfigureAwait(false);
-        await parquet.WriteAsync(Magic, cancellationToken).ConfigureAwait(false);
+        await parquet.WriteAsync(ParquetFooter.Encode(footer), cancellationToken).ConfigureAwait(false);
         parquet.SetLength(parquet.Position);
         await parquet.FlushAsync(cancellationToken).ConfigureAwait(false);
         parquet.Position = 0;
@@ -111,21 +93,6 @@ internal static class ParquetBloomFilter
         }
 
         return filter;
-    }
-
-    private static ThriftCompactStruct ColumnMetaData(ThriftCompactStruct rowGroup, string columnName)
-    {
-        foreach (ThriftCompactStruct chunk in rowGroup.ListField(RowGroupColumns))
-        {
-            var metadata = chunk.StructField(ColumnChunkMetaData);
-            var path = metadata.ListField(ColumnPathInSchema);
-            if (path.Count == 1 && Encoding.UTF8.GetString((byte[])path[0]) == columnName)
-            {
-                return metadata;
-            }
-        }
-
-        throw new InvalidDataException($"Parquet row group has no column '{columnName}'.");
     }
 
     private static async Task<List<byte[]>> BuildRowGroupFiltersAsync(Stream parquet, string columnName, CancellationToken cancellationToken)

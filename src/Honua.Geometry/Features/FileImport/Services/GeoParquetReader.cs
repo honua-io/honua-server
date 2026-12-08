@@ -49,8 +49,8 @@ internal static class GeoParquetReader
         }
 
         stream.Position = 0;
-        using var reader = await CreateReaderAsync(stream, cancellationToken);
         var nativeColumns = ParquetGeospatialSchemaReader.Read(stream);
+        using var reader = await CreateReaderAsync(stream, nativeColumns, cancellationToken);
         var geoMeta = ParseGeoMetadata(reader.CustomMetadata, nativeColumns);
         ThrowIfUnsupported(geoMeta);
         var primaryColumn = geoMeta.PrimaryColumn;
@@ -194,8 +194,8 @@ internal static class GeoParquetReader
         }
 
         stream.Position = 0;
-        using var reader = await CreateReaderAsync(stream, cancellationToken);
         var nativeColumns = ParquetGeospatialSchemaReader.Read(stream);
+        using var reader = await CreateReaderAsync(stream, nativeColumns, cancellationToken);
         var geoMeta = ParseGeoMetadata(reader.CustomMetadata, nativeColumns);
         var isWkbEncoding = string.Equals(geoMeta.Encoding, "WKB", StringComparison.Ordinal);
 
@@ -286,13 +286,14 @@ internal static class GeoParquetReader
         bool Crs84Implied = false);
 
     private static async Task<ParquetReader> CreateReaderAsync(
-        Stream stream, CancellationToken cancellationToken)
+        Stream stream, IReadOnlyList<ParquetGeospatialColumn> nativeColumns, CancellationToken cancellationToken)
     {
         try
         {
-            return await ParquetReader.CreateAsync(stream, DateOnlyDates, leaveStreamOpen: true, cancellationToken: cancellationToken);
+            var parquet = nativeColumns.Count == 0 ? stream : ParquetNetCompatibleFooter.WithoutGeospatialAnnotations(stream);
+            return await ParquetReader.CreateAsync(parquet, DateOnlyDates, leaveStreamOpen: true, cancellationToken: cancellationToken);
         }
-        catch (Exception ex) when (ex is IOException or FormatException)
+        catch (Exception ex) when (ex is IOException or FormatException or OverflowException)
         {
             throw new InvalidDataException("File is not a valid Parquet file.", ex);
         }
