@@ -16,7 +16,7 @@ public static class ApprovalSummaryText
 
     public static string Quote(string? value)
     {
-        var bounded = value is { Length: > MaxValueLength } ? string.Concat(value.AsSpan(0, MaxValueLength), "…") : value ?? string.Empty;
+        var bounded = value is { Length: > MaxValueLength } ? string.Concat(value.AsSpan(0, BoundaryBefore(value)), "…") : value ?? string.Empty;
         var buffer = new ArrayBufferWriter<byte>();
         using (var writer = new Utf8JsonWriter(buffer, new JsonWriterOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping }))
         {
@@ -25,4 +25,8 @@ public static class ApprovalSummaryText
 
         return Encoding.UTF8.GetString(buffer.WrittenSpan);
     }
+
+    // Never split a surrogate pair: the JSON writer refuses a lone half.
+    private static int BoundaryBefore(string value)
+        => char.IsHighSurrogate(value[MaxValueLength - 1]) ? MaxValueLength - 1 : MaxValueLength;
 }

@@ -70,7 +70,8 @@ internal static class AdminOperationReview
                 or WorkflowSchemaValueType.DecimalNumber or WorkflowSchemaValueType.Flag
             && schema.Format != "uri"
             && !name.Contains("url", StringComparison.OrdinalIgnoreCase)
-            && !name.Contains("uri", StringComparison.OrdinalIgnoreCase)
+            && !name.EndsWith("uri", StringComparison.OrdinalIgnoreCase)
+            && !name.EndsWith("uris", StringComparison.OrdinalIgnoreCase)
             && !name.EndsWith("Reference", StringComparison.OrdinalIgnoreCase)
             && !IsSensitive(name, schema);
 

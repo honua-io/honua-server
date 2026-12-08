@@ -58,5 +58,16 @@ public sealed class McpJobToolProposalDescriptionTests
             "Publish the result of job \"job-7\" as layer \"x' in service 'y\" in service \"parcels\"."));
     }
 
+    [UnitTest]
+    public void CancelJob_LongIdEndingInASurrogatePair_IsBoundedWithoutSplittingIt()
+    {
+        var jobId = new string('j', ApprovalSummaryText.MaxValueLength - 1) + "\U0001F600tail";
+
+        var description = new CancelJobTool(JobService, NullLogger<CancelJobTool>.Instance)
+            .DescribeProposal(Arguments(new { jobId }));
+
+        description.Summary.Should().Be($"Cancel job \"{new string('j', ApprovalSummaryText.MaxValueLength - 1)}…\".");
+    }
+
     private static JsonElement Arguments(object value) => JsonSerializer.SerializeToElement(value);
 }
