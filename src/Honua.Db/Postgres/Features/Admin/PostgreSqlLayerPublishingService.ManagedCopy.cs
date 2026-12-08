@@ -109,24 +109,35 @@ internal sealed partial class PostgreSqlLayerPublishingService
         return (reader.GetString(0), reader.GetInt64(1));
     }
 
-    private async Task PrepareManagedCopyAsync(
-        NpgsqlConnection connection,
+    // Keep the source key as the source identity. The public primary id is the store's physical objectid, which every
+    // reader projects, so the attribute document holds no copy.
+    private static async Task KeepManagedCopySourceIdentityAsync(
         NpgsqlTransaction transaction,
-        int layerId,
-        string managedSchema,
+        ManagedLayerRows rows,
         string sourceIdField,
-        int srid,
         CancellationToken cancellationToken)
     {
-        // Keep the source key as the source identity. The public primary id is the store's
-        // physical objectid, which every reader projects, so the attribute document holds no copy.
-        var featuresTable = $"{SqlIdentifier.QuoteIdentifier(managedSchema)}.\"features\"";
+        var featuresTable = $"{SqlIdentifier.QuoteIdentifier(rows.FeaturesSchema)}.{SqlIdentifier.QuoteIdentifier(ManagedFeaturesTableName)}";
         var sql = $$"""
             UPDATE {{featuresTable}}
             SET attributes = (COALESCE(attributes, '{}'::jsonb) - @primaryKey::text)
                 || jsonb_build_object(@sourceIdentity::text, attributes->@primaryKey::text)
             WHERE layer_id = @layerId;
+            """;
+        await using var command = new NpgsqlCommand(sql, transaction.Connection, transaction) { CommandTimeout = 0 };
+        command.Parameters.AddWithValue("@layerId", rows.LayerId);
+        command.Parameters.AddWithValue("@sourceIdentity", ManagedSourceIdField);
+        command.Parameters.AddWithValue("@primaryKey", sourceIdField);
+        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
 
+    private async Task PointLayerAtManagedCopyAsync(
+        NpgsqlTransaction transaction,
+        ManagedLayerRows rows,
+        int srid,
+        CancellationToken cancellationToken)
+    {
+        var sql = $$"""
             UPDATE {{LayersTable}}
             SET table_schema = @schema, table_name = 'features',
                 primary_key_column = 'objectid', geometry_column = 'geometry',
@@ -135,12 +146,10 @@ internal sealed partial class PostgreSqlLayerPublishingService
                     || '{"sourceBacked":"false","managedCopy":"true","managedStore":"true","attributesColumn":"attributes","layerDiscriminatorColumn":"layer_id"}'::jsonb
             WHERE layer_id = @layerId;
             """;
-        await using var command = new NpgsqlCommand(sql, connection, transaction);
-        command.Parameters.AddWithValue("@layerId", layerId);
-        command.Parameters.AddWithValue("@schema", managedSchema);
+        await using var command = new NpgsqlCommand(sql, transaction.Connection, transaction);
+        command.Parameters.AddWithValue("@layerId", rows.LayerId);
+        command.Parameters.AddWithValue("@schema", rows.FeaturesSchema);
         command.Parameters.AddWithValue("@srid", srid);
-        command.Parameters.AddWithValue("@sourceIdentity", ManagedSourceIdField);
-        command.Parameters.AddWithValue("@primaryKey", sourceIdField);
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 }

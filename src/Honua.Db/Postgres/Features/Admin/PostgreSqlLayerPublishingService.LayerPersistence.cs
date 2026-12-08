@@ -64,6 +64,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
     private async Task<int> InsertLayerAsync(
         NpgsqlConnection connection,
         NpgsqlTransaction transaction,
+        int layerId,
         string layerName,
         string? description,
         string schema,
@@ -80,6 +81,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
     {
         var sql = $"""
             INSERT INTO {LayersTable} (
+                layer_id,
                 layer_name,
                 description,
                 table_schema,
@@ -95,6 +97,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 enabled
             )
             VALUES (
+                @layerId,
                 @name,
                 @description,
                 @schema,
@@ -116,6 +119,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
             """;
 
         await using var command = new NpgsqlCommand(sql, connection, transaction);
+        command.Parameters.AddWithValue("@layerId", layerId);
         command.Parameters.AddWithValue("@name", layerName);
         command.Parameters.AddWithValue("@description", (object?)description ?? DBNull.Value);
         command.Parameters.AddWithValue("@schema", schema);
@@ -134,14 +138,27 @@ internal sealed partial class PostgreSqlLayerPublishingService
         command.Parameters.AddWithValue("@enabled", enabled);
 
         var result = await command.ExecuteScalarAsync(cancellationToken);
-        if (result is not int layerId)
+        if (result is not int insertedLayerId)
         {
             throw new LayerPublishingException(
                 LayerPublishingErrorKind.Unknown,
                 "Failed to create layer.");
         }
 
-        return layerId;
+        return insertedLayerId;
+    }
+
+    // Taken from the layers sequence, so no other publish can be given it, before any catalog row names it.
+    private async Task<int> ReserveLayerIdAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        CancellationToken cancellationToken)
+    {
+        await EnsureLayerSequenceAsync(connection, transaction, cancellationToken).ConfigureAwait(false);
+        await using var command = new NpgsqlCommand(
+            "SELECT nextval(pg_get_serial_sequence(@layersTable, 'layer_id'))::int;", connection, transaction);
+        command.Parameters.AddWithValue("@layersTable", LayersTable);
+        return (int)(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false))!;
     }
 
     private async Task EnsureLayerSequenceAsync(
@@ -158,16 +175,11 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 SELECT last_value, is_called
                 FROM {LayersSequence}
             )
-            SELECT setval(
-                pg_get_serial_sequence(@layersTable, 'layer_id'),
-                GREATEST(layer_state.max_layer_id, sequence_state.last_value),
-                CASE
-                    WHEN layer_state.max_layer_id = 0 AND sequence_state.is_called = FALSE THEN FALSE
-                    ELSE TRUE
-                END
-            )
+            SELECT setval(pg_get_serial_sequence(@layersTable, 'layer_id'), layer_state.max_layer_id, TRUE)
             FROM layer_state
-            CROSS JOIN sequence_state;
+            CROSS JOIN sequence_state
+            WHERE layer_state.max_layer_id > sequence_state.last_value
+               OR (layer_state.max_layer_id = sequence_state.last_value AND NOT sequence_state.is_called);
             """;
 
         await using var command = new NpgsqlCommand(sql, connection, transaction);
