@@ -433,6 +433,90 @@ public sealed class AuditLogMiddlewareUnitTests
         details.RootElement.GetProperty("actorSubject").GetString().Should().Be("auth0|65f0c1");
     }
 
+    [UnitTest]
+    public async Task GenericAdminWrite_WhenHandlerRecordedItsOwnEvent_EmitsOnlyTheHandlerEvent()
+    {
+        var context = WithRequestTracking(
+            BuildContext("DELETE", "/api/v{version:apiVersion}/admin/services/{serviceName}", authenticated: true));
+
+        await InvokeRecordingAsync(context, HandlerEvent("service.delete", AuditEventType.DataDelete));
+
+        _audit.Events.Should().ContainSingle().Which.Action.Should().Be("service.delete");
+    }
+
+    [UnitTest]
+    public async Task GenericAdminWrite_WhenHandlerRecordedOnlyAnAuthorizationDecision_StillEmitsTheAdminRow()
+    {
+        var context = WithRequestTracking(
+            BuildContext("DELETE", "/api/v{version:apiVersion}/admin/roles/{id}", authenticated: true));
+
+        await InvokeRecordingAsync(context, HandlerEvent("roles.elevated", AuditEventType.Authorization));
+
+        _audit.Events.Select(static evt => evt.Action).Should().Equal("roles.elevated", "admin.delete");
+    }
+
+    [UnitTest]
+    public async Task NamedWrite_WhenHandlerRecordedItsOwnEvent_StillEmitsTheNamedRow()
+    {
+        var context = WithOperation(
+            WithRequestTracking(BuildContext("POST", "/api/v{version:apiVersion}/admin/import/upload", authenticated: true)),
+            "admin.import.upload");
+
+        await InvokeRecordingAsync(context, HandlerEvent("import.completed", AuditEventType.AdminAction));
+
+        _audit.Events.Select(static evt => evt.Action).Should().Equal("import.completed", "import.started");
+    }
+
+    [UnitTest]
+    public async Task AuditedWrite_IsStampedWhenRequestedNotWhenTheResponseEnds()
+    {
+        var context = WithOperation(
+            BuildContext("POST", "/api/v{version:apiVersion}/admin/import/upload", authenticated: true),
+            "admin.import.upload");
+
+        await InvokeRecordingAsync(context, HandlerEvent("import.completed", AuditEventType.AdminAction));
+
+        var started = _audit.Events.Single(static evt => evt.Action == "import.started");
+        var completed = _audit.Events.Single(static evt => evt.Action == "import.completed");
+        started.Timestamp.Should().BeOnOrBefore(completed.Timestamp);
+    }
+
+    private static AuditEvent HandlerEvent(string action, AuditEventType eventType) => new()
+    {
+        Timestamp = DateTimeOffset.UtcNow,
+        EventType = eventType,
+        Actor = "operator@example.com",
+        ActorType = AuditActorType.UserId,
+        ResourceType = "test",
+        Action = action,
+        Outcome = AuditOutcome.Success,
+        CorrelationId = "corr",
+    };
+
+    private DefaultHttpContext WithRequestTracking(DefaultHttpContext context)
+    {
+        var services = new ServiceCollection();
+        services.AddScoped<RequestAuditRecords>();
+        services.AddScoped<IAuditLog>(sp => new RequestTrackingAuditLog(_audit, sp.GetRequiredService<RequestAuditRecords>()));
+        context.RequestServices = services.BuildServiceProvider().CreateScope().ServiceProvider;
+        return context;
+    }
+
+    private static async Task InvokeRecordingAsync(HttpContext context, AuditEvent handlerEvent)
+    {
+        var middleware = new AuditLogMiddleware(
+            next: async ctx =>
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(5));
+                await ctx.RequestServices.GetRequiredService<IAuditLog>()
+                    .RecordAsync(handlerEvent with { Timestamp = DateTimeOffset.UtcNow });
+                ctx.Response.StatusCode = StatusCodes.Status200OK;
+            },
+            actionResolver: new DefaultAuditActionResolver());
+
+        await middleware.InvokeAsync(context);
+    }
+
     private static DefaultHttpContext WithOperation(DefaultHttpContext context, string operationId)
     {
         var operation = Substitute.For<IAdminHttpOperationDefinition>();
