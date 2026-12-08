@@ -91,12 +91,10 @@ internal sealed class DescribeLayerTool : IMcpTool
     private static readonly JsonElement InputSchema = Parse(InputSchemaJson);
     private static readonly JsonElement OutputSchema = Parse(OutputSchemaJson);
 
-    private readonly IGeoprocessingJobService _jobService;
     private readonly ILogger<DescribeLayerTool> _logger;
 
-    public DescribeLayerTool(IGeoprocessingJobService jobService, ILogger<DescribeLayerTool> logger)
+    public DescribeLayerTool(ILogger<DescribeLayerTool> logger)
     {
-        _jobService = jobService;
         _logger = logger;
     }
 
@@ -126,10 +124,7 @@ internal sealed class DescribeLayerTool : IMcpTool
         McpTelemetry.EnrichActivity("DescribeLayer");
         McpLog.ToolInvoked(_logger, ToolName, WorkflowFamily);
 
-        var principal = McpAuthorizationHelper.EnsurePrincipal(httpContext);
-        await _jobService
-            .EnsureCallerAuthorizedAsync(principal, OperatorResourceType.Process, OperatorOperation.Read, cancellationToken)
-            .ConfigureAwait(false);
+        McpAuthorizationHelper.EnsurePrincipal(httpContext);
 
         var argument = McpToolHelpers.ParseArguments(arguments, MapToolJsonContext.Default.McpDescribeLayerArgument);
 

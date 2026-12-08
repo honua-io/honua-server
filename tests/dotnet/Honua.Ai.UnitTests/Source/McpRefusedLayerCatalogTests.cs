@@ -48,7 +48,7 @@ public sealed class McpRefusedLayerCatalogTests
     public async Task DescribeLayer_OnTheRefusedLayer_IsDenied()
     {
         using var services = CreateServices();
-        var tool = new DescribeLayerTool(Substitute.For<IGeoprocessingJobService>(), NullLogger<DescribeLayerTool>.Instance);
+        var tool = new DescribeLayerTool(NullLogger<DescribeLayerTool>.Instance);
         using var arguments = JsonDocument.Parse("""{"serviceId":"svc","serviceLayerIndex":1,"includeRowCount":false}""");
 
         var describe = () => tool.InvokeAsync(CreateContext(services), arguments.RootElement, CancellationToken.None);
