@@ -93,7 +93,7 @@ public sealed class McpScopedReadKeyTests
 
         var result = response.Result!.Value;
         result.GetProperty("isError").GetBoolean().Should().BeTrue(result.GetRawText());
-        return result.GetRawText();
+        return result.GetProperty("structuredContent").GetProperty("message").GetString()!;
     }
 
     private static string DescribeArguments(string service)

@@ -15,8 +15,7 @@ public sealed partial class ProposalEndpointsTests
     [Endpoint("POST /api/v1/admin/api-keys")]
     [Endpoint("GET /api/v1/admin/proposals")]
     [Endpoint("GET /api/v1/admin/proposals/{id}")]
-    [Endpoint("POST /api/v1/admin/proposals/{id}/approve")]
-    public async Task Proposals_AgentKeyRequestApprovedByPerson_ShowKeyNameAndApproverName()
+    public async Task Proposals_RequestedByApiKey_ShowTheKeyName()
     {
         var key = await CreateApiKeyAsync("parcel-loader-agent", ["admin:read"]);
         var requester = $"apikey:api-key:{key.ApiKey.Id:D}";
@@ -24,15 +23,24 @@ public sealed partial class ProposalEndpointsTests
 
         using var listed = await _client.GetAsync("/api/v1/admin/proposals");
         listed.StatusCode.Should().Be(HttpStatusCode.OK);
-        using (var list = JsonDocument.Parse(await listed.Content.ReadAsStringAsync()))
-        {
-            var summary = list.RootElement.GetProperty("proposals").EnumerateArray()
-                .Single(item => item.GetProperty("proposalId").GetString() == proposal.ProposalId);
-            summary.GetProperty("requestedBy").GetString().Should().Be(requester);
-            summary.GetProperty("requestedByName").GetString().Should().Be("parcel-loader-agent");
-        }
+        using var list = JsonDocument.Parse(await listed.Content.ReadAsStringAsync());
+        var summary = list.RootElement.GetProperty("proposals").EnumerateArray()
+            .Single(item => item.GetProperty("proposalId").GetString() == proposal.ProposalId);
+        summary.GetProperty("requestedBy").GetString().Should().Be(requester);
+        summary.GetProperty("requestedByName").GetString().Should().Be("parcel-loader-agent");
 
+        using var read = await _client.GetAsync($"/api/v1/admin/proposals/{proposal.ProposalId}");
+        using var detail = JsonDocument.Parse(await read.Content.ReadAsStringAsync());
+        detail.RootElement.GetProperty("requestedByName").GetString().Should().Be("parcel-loader-agent");
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/proposals/{id}/approve")]
+    public async Task ApproveProposal_PersonApproves_RecordsAndShowsTheApproverName()
+    {
+        var proposal = await SeedProposalAsync(requestedBy: "agent:proposer");
         using var human = await SignInAsync("dana.approver");
+
         using var approved = await human.ApproveAsync(proposal.ProposalId);
         var payload = await approved.Content.ReadAsStringAsync();
         approved.StatusCode.Should().Be(HttpStatusCode.OK, payload);
@@ -40,6 +48,6 @@ public sealed partial class ProposalEndpointsTests
         using var detail = JsonDocument.Parse(payload);
         detail.RootElement.GetProperty("resolvedBy").GetString().Should().Be(human.ActorId);
         detail.RootElement.GetProperty("resolvedByName").GetString().Should().Be("dana.approver");
-        detail.RootElement.GetProperty("requestedByName").GetString().Should().Be("parcel-loader-agent");
+        (await _proposalStore.GetAsync(proposal.ProposalId))!.HumanApproval!.ActorDisplayName.Should().Be("dana.approver");
     }
 }
