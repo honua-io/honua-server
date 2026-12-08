@@ -12,6 +12,11 @@ internal sealed class SharedCacheOptions
     public SharedCacheLifetime Tile { get; set; } =
         new() { MaxAgeSeconds = 60, SharedMaxAgeSeconds = 300, StaleWhileRevalidateSeconds = 60 };
 
+    // A tile requested at its layer's current generation (TileGeneration): an edit moves clients to a new
+    // address, so the CDN may keep this one long. Purges still reach it.
+    public SharedCacheLifetime GenerationTile { get; set; } =
+        new() { MaxAgeSeconds = 60, SharedMaxAgeSeconds = OneDaySeconds, StaleWhileRevalidateSeconds = 60 };
+
     public SharedCacheLifetime FeatureQuery { get; set; } =
         new() { MaxAgeSeconds = 0, SharedMaxAgeSeconds = 30, StaleWhileRevalidateSeconds = 30 };
 

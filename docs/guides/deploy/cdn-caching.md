@@ -16,6 +16,7 @@ A response is public only when the route is a read of public content, the reques
 | Response | Browser keeps it | CDN keeps it | Notes |
 | --- | --- | --- | --- |
 | Tile of a public layer | 60 s | 300 s | May be served stale for 60 s while it is refreshed, and for a day if the service is unreachable |
+| Tile of a public layer requested at its current generation | 60 s | 1 day | See [Generation-addressed tiles](#generation-addressed-tiles) |
 | Feature query on a public layer | 0 s (revalidates) | 30 s | May be served stale for 30 s while it is refreshed, and for a day if the service is unreachable |
 | Capabilities and metadata documents, TileJSON, publication styles (`/api/styles/{publicationId}.json`), VectorTileServer style, sprites, glyphs and tilemap | 30 s | 60 s | OGC API Styles (`/ogc/styles/*`) are not shared |
 | Scene assets of a public scene | 60 s | 300 s | The scene's own cache setting replaces these values |
@@ -47,6 +48,14 @@ CloudFront limits how many invalidations may be in progress. When it is busy the
 An admin request that told the CDN carries the response header `Honua-Cdn-Invalidation: submitted`, or `failed` when CloudFront refused. An edit request whose purge was paused by the monthly cap carries `budget`. A failure never undoes the change and never blocks a rollback; a release operation records it in the operation's warnings. Until the invalidation is repeated, cached responses expire with their lifetime; while purge-backed lifetimes are configured, a failed edit purge is retried (see below).
 
 Every invalidation is logged once as a purge record (event 10311): the reason (`admin`, `edit`, `release` or `operation`), the change it belongs to, the task that sent it, the CloudFront outcome and invalidation id, and the paths. For an admin change, the change is the `X-Correlation-ID` returned to the admin request, so you can find the purge a given change caused.
+
+## Generation-addressed tiles
+
+The tile addresses Honua advertises for a layer stored in Honua's managed feature table carry the layer's generation as a `g` query parameter: the VectorTileServer service document (`tiles`), its style (`resources/styles/root.json`), and the layer's TileJSON (`/tiles/{layerId}/tile.json`). The generation is the catalog revision and the layer's latest change, so an edit through Honua, or any catalog change, gives clients new tile addresses as soon as they reload the document; tiles stored under the old addresses are never served for the new ones, whether or not a purge has reached the CDN yet.
+
+A tile requested at the layer's current generation is kept by the CDN for a day (`SharedCache__GenerationTile__SharedMaxAgeSeconds`, default 86400; `SharedCache__GenerationTile__MaxAgeSeconds` keeps the browser lifetime at 60 s). A tile requested at any other generation, or with none, keeps the ordinary tile lifetime. Edit purges still reach every generation of a layer's tiles.
+
+Layers published from a source table have no complete change history (other software can write the table), so their tile addresses carry no generation and keep the ordinary lifetimes. Per-layer, per-tileset and emergency lifetimes win over the generation lifetime.
 
 ## Longer lifetimes for layers written only through Honua
 
@@ -156,9 +165,9 @@ SharedCache__Emergency__Layers__0=parcels/3
 SharedCache__Emergency__Layers__1=roads/1
 ```
 
-5. Invalidate edits by cache tag. Name the same header here and in the distribution's cache-tag configuration (CloudFront reads `x-amz-meta-cache-tag` from objects in S3, so one name serves both). Public responses then carry tags such as `honua-service:parcels`, `honua-layer:parcels/3` and `honua-scope:rest/services/parcels`, and an edit invalidates the scope tags instead of wildcard paths: the same responses, whatever the spelling of the address, without counting toward CloudFront's limit of 15 wildcard paths in progress.
+5. Invalidate edits by cache tag. The AWS installer turns this on: it sets the header below on the service and names the same header in the CloudFront distribution's cache-tag configuration. On another deployment, set both yourself; tags only work when the distribution reads the header the service sends. Public responses then carry tags such as `honua-service:parcels`, `honua-layer:parcels/3` and `honua-scope:rest/services/parcels`, and an edit invalidates the scope tags instead of wildcard paths: the same responses, whatever the spelling of the address, without CloudFront's limit on wildcard invalidations.
 
-Responses the CDN stored before tags were turned on carry none, and edits no longer reach them by path. After every task runs with the setting, invalidate everything once (the operator cache purge does this).
+Responses the CDN stored before tags were turned on carry none, and edits no longer reach them by path. After every task runs with the setting, invalidate everything once (the operator cache purge does this; the installer does it when it turns tags on).
 
 ```bash
 SharedCache__CacheTagHeader=x-amz-meta-cache-tag
@@ -170,6 +179,7 @@ SharedCache__CacheTagHeader=x-amz-meta-cache-tag
 - Request the same tile with an API key and check that `Cache-Control` is `private, no-store`.
 - Secure a layer, then request it anonymously through the CDN: the request is refused.
 - With cache tags on, check that a public tile carries the tag header and that a request with an API key does not.
+- Edit a feature of a managed layer, reload its TileJSON, and check that the `g` value in `tiles` changed and that a tile at the new value has `s-maxage=86400`.
 - Request a public tile twice from the same task and check that `Cache-Status` goes from `Honua; fwd=miss` to `Honua; hit`.
 
 ## Troubleshoot

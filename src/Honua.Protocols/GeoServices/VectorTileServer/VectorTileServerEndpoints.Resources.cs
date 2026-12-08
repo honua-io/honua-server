@@ -148,7 +148,9 @@ internal static partial class VectorTileServerEndpoints
                 resource,
                 cancellationToken).ConfigureAwait(false);
 
-            var tileUrl = BuildTileTemplateUrl(context, service.Metadata.Name);
+            var tileUrl = TileGeneration.Address(
+                BuildTileTemplateUrl(context, service.Metadata.Name),
+                await ResolveTileGenerationAsync(context, resolved.Snapshot!, primary, cancellationToken).ConfigureAwait(false));
             var spriteUrl = BuildSpriteBaseUrl(context, service.Metadata.Name);
             var glyphsUrl = BuildGlyphsTemplateUrl(context, service.Metadata.Name);
             var serviceUrl = BuildServiceUrl(context, service.Metadata.Name);
@@ -237,6 +239,11 @@ internal static partial class VectorTileServerEndpoints
             AuthorizationOperation.Query,
             cancellationToken).ConfigureAwait(false);
 
+        return new PrimaryVectorTilePublication(SelectPrimaryPublication(visible), accessError);
+    }
+
+    private static VectorTilePublicationDescriptor? SelectPrimaryPublication(IEnumerable<VectorTilePublicationDescriptor> visible)
+    {
         VectorTilePublicationDescriptor? best = null;
         foreach (var candidate in visible)
         {
@@ -246,8 +253,22 @@ internal static partial class VectorTileServerEndpoints
             }
         }
 
-        return new PrimaryVectorTilePublication(best, accessError);
+        return best;
     }
+
+    private static int? ResolveStorageLayerId(MetadataV2GraphSnapshot snapshot, VectorTilePublicationDescriptor primary)
+        => snapshot.ResolveStorageLayerId(primary.Publication)
+            ?? snapshot.ResolveStorageLayerId(primary.Resource)
+            ?? primary.Publication.LayerIndex;
+
+    private static async Task<string?> ResolveTileGenerationAsync(
+        HttpContext context,
+        MetadataV2GraphSnapshot snapshot,
+        VectorTilePublicationDescriptor? primary,
+        CancellationToken cancellationToken)
+        => primary is not null && ResolveStorageLayerId(snapshot, primary) is int storageLayerId
+            ? await TileGeneration.ResolveAsync(context, snapshot, primary.Publication, storageLayerId, cancellationToken).ConfigureAwait(false)
+            : null;
 
     private static bool IsPreferredPublication(
         MetadataV2Layer candidate,

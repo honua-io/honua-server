@@ -110,9 +110,7 @@ internal static partial class VectorTileServerEndpoints
             var (publication, resource) = primary;
             SharedCacheResponse.UsePublication(context, service, publication);
 
-            var storageLayerId = snapshot.ResolveStorageLayerId(publication)
-                ?? snapshot.ResolveStorageLayerId(resource)
-                ?? publication.LayerIndex;
+            var storageLayerId = ResolveStorageLayerId(snapshot, primary);
             if (storageLayerId is null)
             {
                 return StandardErrorHelpers.CreateNotFound(context,
@@ -139,6 +137,9 @@ internal static partial class VectorTileServerEndpoints
                     $"Layer '{resource.Metadata.Name}' is backed by data provider '{providerResolution.UnsupportedProviderName}', " +
                     "which does not support vector tile generation.");
             }
+
+            await TileGeneration.UseLifetimeWhenCurrentAsync(
+                context, snapshot, publication, storageLayerId.Value, cancellationToken).ConfigureAwait(false);
 
             // Esri tile/{z}/{y}/{x} -> canonical (tileCol=x, tileRow=y, zoom=z); same top-left origin.
             var result = await VectorTileExecution.ExecuteAsync(

@@ -5,8 +5,10 @@ using System.Text.Json.Serialization;
 
 namespace Honua.Protocols.GeoServices.VectorTileServer.Models;
 
-internal sealed class VectorTileServerMetadataResponse
+internal sealed record VectorTileServerMetadataResponse
 {
+    internal const string RelativeTileTemplate = "tile/{z}/{y}/{x}.pbf";
+
     // No ArcGIS Server version (currentVersion/fullVersion) is advertised. Honua is an
     // independent GeoServices REST server and must not impersonate a specific ArcGIS Server
     // release. Do NOT add a currentVersion/fullVersion field (guarded by NoGeoServicesServerVersionTests).
@@ -21,7 +23,7 @@ internal sealed class VectorTileServerMetadataResponse
     public string Type { get; init; } = "indexedVector";
 
     [JsonPropertyName("tiles")]
-    public string[] Tiles { get; init; } = ["tile/{z}/{y}/{x}.pbf"];
+    public string[] Tiles { get; init; } = [RelativeTileTemplate];
 
     [JsonPropertyName("exportTilesAllowed")]
     public bool ExportTilesAllowed { get; init; }

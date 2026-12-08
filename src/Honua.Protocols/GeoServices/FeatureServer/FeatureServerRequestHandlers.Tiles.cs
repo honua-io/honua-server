@@ -7,6 +7,7 @@ using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
+using Honua.Infrastructure.SharedCaching;
 using Honua.Core.Features.Tiles;
 using Honua.Core.Features.Tiles.Services;
 using Honua.Core.Features.Metadata.Abstractions;
@@ -93,6 +94,9 @@ internal static partial class FeatureServerEndpoints
                 "Not Found",
                 $"Layer '{resource.Metadata.Name ?? layerId.ToString(System.Globalization.CultureInfo.InvariantCulture)}' is not bound to a storage layer.");
         }
+
+        await TileGeneration.UseLifetimeWhenCurrentAsync(
+            context, snapshot, publication, storageLayerId.Value, cancellationToken).ConfigureAwait(false);
 
         var queryValues = ToCaseInsensitiveDictionary(context.Request.Query);
         var where = GetValueString(queryValues, "where");
