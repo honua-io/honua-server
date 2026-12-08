@@ -67,7 +67,7 @@ If an AI agent submits `admin.exports.create`, Honua returns `AwaitingApproval` 
 
 ## 3. Wait for the Version to finish
 
-Poll `GET /api/v1/admin/exports/{exportId}` (operation `admin.exports.get`) until `status` transitions from `running` to `ready` (or `failed`).
+Poll `GET /api/v1/admin/exports/{exportId}` (operation `admin.exports.get`) until `status` transitions from `running` to `ready` (or `failed`, or `cancelled` when the job was cancelled; `message` gives the reason).
 
 When `status` is `ready`, inspect the returned fields:
 

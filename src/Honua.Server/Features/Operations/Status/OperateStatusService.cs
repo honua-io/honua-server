@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Alerts;
 using Honua.ControlPlane;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
@@ -8,6 +9,7 @@ using Honua.Core.Features.Observability.Abstractions;
 using Honua.Core.Features.Observability.Domain;
 using Honua.Infrastructure.Monitoring;
 using Honua.ServiceDefaults;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Options;
 
 namespace Honua.Server.Features.Operations.Status;
@@ -23,14 +25,17 @@ internal sealed class OperateStatusService
     private readonly IOptionsMonitor<OperateSloOptions> _sloOptions;
     private readonly IOptionsMonitor<ControlPlaneOptions> _controlPlaneOptions;
     private readonly IWorkflowOperationStore? _workflowStore;
+    private readonly bool _alertsServed;
 
     public OperateStatusService(
         IOpsHealthSnapshotService healthSnapshot,
         IOpsFindingsService findings,
         IOptionsMonitor<OperateSloOptions> sloOptions,
         IOptionsMonitor<ControlPlaneOptions> controlPlaneOptions,
+        IConfiguration configuration,
         IWorkflowOperationStore? workflowStore = null)
     {
+        _alertsServed = GeofenceAlertsCapability.IsEnabled(configuration);
         _healthSnapshot = healthSnapshot;
         _findings = findings;
         _sloOptions = sloOptions;
@@ -45,7 +50,7 @@ internal sealed class OperateStatusService
         var deploys = await BuildDeploysViewAsync(cancellationToken).ConfigureAwait(false);
 
         var jobs = BuildJobsView(snapshot);
-        var alerts = BuildAlertsView(snapshot);
+        var alerts = BuildAlertsView(snapshot, _alertsServed);
         var migrations = BuildMigrationsView(snapshot);
         var findingsView = BuildFindingsView(findings);
         var telemetryBackends = BuildTelemetryBackendsView();
@@ -174,13 +179,15 @@ internal sealed class OperateStatusService
         };
     }
 
-    private static OperateAlertsView BuildAlertsView(OpsHealthSnapshotResponse snapshot)
+    // Enabled reports whether the alert list it points to is served, not the dispatcher setting:
+    // the dispatcher also runs for operator notices on installs that serve no customer alerts.
+    private static OperateAlertsView BuildAlertsView(OpsHealthSnapshotResponse snapshot, bool alertsServed)
     {
         var dispatch = snapshot.AlertDispatch;
         return new OperateAlertsView
         {
             Source = "GET /api/v1/admin/observability/alerts",
-            Enabled = dispatch.DispatcherEnabled,
+            Enabled = alertsServed,
             DispatcherRunning = dispatch.DispatcherRunning,
             StoragePollFailing = dispatch.StoragePollFailing,
             Open = dispatch.PendingCount,

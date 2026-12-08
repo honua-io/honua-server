@@ -42,6 +42,7 @@ public sealed record ExportResponse
     public const string Running = "running";
     public const string Ready = "ready";
     public const string Failed = "failed";
+    public const string Cancelled = "cancelled";
     public const string Unpublished = "unpublished";
 
     public required string Id { get; init; }
