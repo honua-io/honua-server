@@ -31,7 +31,7 @@ on:
       - 'src/Honua.Core/Core/Configuration/LimitsOptions.cs'
       # Export version selection and the Thrift footer editor behind native GEOMETRY columns.
       - 'src/Honua.Io/Features/Export/BuiltInExportFormats.cs'
-      - 'src/Honua.Hosting/Features/Services/ThriftCompactStruct.cs'
+      - 'src/Honua.Geometry/Features/FileImport/Services/ThriftCompactStruct.cs'
   workflow_dispatch:
   # The twice-daily full CI run calls this workflow, so shared inputs that
   # the narrow PR paths no longer admit still execute it on trunk.

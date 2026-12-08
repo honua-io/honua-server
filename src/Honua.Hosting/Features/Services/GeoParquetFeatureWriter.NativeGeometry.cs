@@ -17,10 +17,12 @@ public static partial class GeoParquetFeatureWriter
 {
     private const short FileSchema = 2;
     private const short SchemaElementName = 4;
+    private const short SchemaElementNumChildren = 5;
     private const short SchemaElementLogicalType = 10;
     private const short LogicalTypeGeometry = 17;
     private const short GeometryTypeCrs = 1;
     private const short ColumnStatistics = 12;
+    private static readonly short[] ByteOrderStatisticsFields = [1, 2, 5, 6, 7, 8];
     private const short ColumnGeospatialStatistics = 17;
     private const int GeometryReadBatchRows = 1024;
 
@@ -40,7 +42,7 @@ public static partial class GeoParquetFeatureWriter
         for (var rowGroup = 0; rowGroup < rowGroups.Count; rowGroup++)
         {
             var chunk = ParquetFooter.ColumnMetadata(rowGroups[rowGroup], column.Name);
-            chunk.Remove(ColumnStatistics);
+            RemoveByteOrderStatistics(chunk);
             if (statistics[rowGroup].ToThrift() is { } geospatial)
             {
                 chunk.SetStruct(ColumnGeospatialStatistics, geospatial);
@@ -71,11 +73,25 @@ public static partial class GeoParquetFeatureWriter
         return new NativeGeometryColumn(name, crs);
     }
 
+    // Min/max over WKB bytes mean nothing; the null count stays.
+    private static void RemoveByteOrderStatistics(ThriftCompactStruct chunk)
+    {
+        if (!chunk.Has(ColumnStatistics))
+        {
+            return;
+        }
+
+        var statistics = chunk.StructField(ColumnStatistics);
+        foreach (var field in ByteOrderStatisticsFields)
+        {
+            statistics.Remove(field);
+        }
+    }
+
     // An omitted Parquet crs means OGC:CRS84, exactly as an omitted `geo` crs does.
     private static void SetGeometryLogicalType(ThriftCompactStruct metadata, NativeGeometryColumn column)
     {
-        var element = metadata.ListField(FileSchema).Cast<ThriftCompactStruct>()
-            .First(candidate => candidate.StringField(SchemaElementName) == column.Name);
+        var element = TopLevelLeaf(metadata.ListField(FileSchema), column.Name);
         var geometry = new ThriftCompactStruct();
         if (column.Crs is { } crs)
         {
@@ -85,6 +101,27 @@ public static partial class GeoParquetFeatureWriter
         var logicalType = new ThriftCompactStruct();
         logicalType.SetStruct(LogicalTypeGeometry, geometry);
         element.SetStruct(SchemaElementLogicalType, logicalType);
+    }
+
+    // The schema is a depth-first list under a root element; skip each top-level field's subtree.
+    private static ThriftCompactStruct TopLevelLeaf(IReadOnlyList<object> elements, string name)
+    {
+        var index = 1;
+        while (index < elements.Count)
+        {
+            var element = (ThriftCompactStruct)elements[index];
+            if (element.StringField(SchemaElementName) == name && !element.Has(SchemaElementNumChildren))
+            {
+                return element;
+            }
+
+            for (var pending = 1; pending > 0; index++)
+            {
+                pending += (int)(((ThriftCompactStruct)elements[index]).IntegerField(SchemaElementNumChildren) ?? 0) - 1;
+            }
+        }
+
+        throw new InvalidDataException($"Parquet schema has no top-level column '{name}'.");
     }
 
     private static List<GeospatialStatistics> ReadGeospatialStatistics(Stream parquet, string columnName)

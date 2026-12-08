@@ -293,7 +293,7 @@ internal static class GeoParquetReader
             var parquet = nativeColumns.Count == 0 ? stream : ParquetNetCompatibleFooter.WithoutGeospatialAnnotations(stream);
             return await ParquetReader.CreateAsync(parquet, DateOnlyDates, leaveStreamOpen: true, cancellationToken: cancellationToken);
         }
-        catch (Exception ex) when (ex is IOException or FormatException or OverflowException)
+        catch (Exception ex) when (ex is IOException or FormatException or OverflowException or InvalidCastException)
         {
             throw new InvalidDataException("File is not a valid Parquet file.", ex);
         }

@@ -67,6 +67,9 @@ internal sealed class ThriftCompactStruct
 
     public bool Has(short id) => _fields.Exists(field => field.Id == id);
 
+    public long? IntegerField(short id)
+        => _fields.Find(field => field.Id == id) is { Type: I16 or I32 or I64, Value: long value } ? value : null;
+
     public void SetI64(short id, long value) => Set(id, I64, value);
 
     public void SetStruct(short id, ThriftCompactStruct value) => Set(id, StructType, value);
@@ -191,10 +194,7 @@ internal sealed class ThriftCompactStruct
 
         public ThriftCompactStruct ReadStruct(int depth)
         {
-            if (depth > MaxDepth)
-            {
-                throw new InvalidDataException("Thrift struct nesting is too deep.");
-            }
+            RequireDepth(depth);
 
             var result = new ThriftCompactStruct();
             short lastId = 0;
@@ -229,6 +229,7 @@ internal sealed class ThriftCompactStruct
 
         private ThriftList ReadList(int depth)
         {
+            RequireDepth(depth);
             var header = ReadByte();
             var count = header >> 4 == 0x0F ? checked((int)ReadVarint()) : header >> 4;
             var elementType = (byte)(header & 0x0F);
@@ -239,6 +240,14 @@ internal sealed class ThriftCompactStruct
             }
 
             return new ThriftList(elementType, items);
+        }
+
+        private static void RequireDepth(int depth)
+        {
+            if (depth > MaxDepth)
+            {
+                throw new InvalidDataException("Thrift struct nesting is too deep.");
+            }
         }
 
         private byte ReadByte()
