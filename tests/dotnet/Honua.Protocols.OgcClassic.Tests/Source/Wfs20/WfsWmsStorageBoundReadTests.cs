@@ -23,6 +23,7 @@ public sealed class WfsWmsStorageBoundReadTests : IAsyncLifetime
     private const string SourceTable = "source_places_6356";
     private const string ServiceName = "source6356";
     private const string TypeName = "source_places";
+    private const string QualifiedLayerName = $"{ServiceName}:{TypeName}";
 
     private readonly WebAppFixture _fixture = new();
 
@@ -81,11 +82,11 @@ public sealed class WfsWmsStorageBoundReadTests : IAsyncLifetime
         }
 
         var wfs20 = await ReadAsync(
-            $"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES={TypeName}&OUTPUTFORMAT=application/json");
+            $"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES={QualifiedLayerName}&OUTPUTFORMAT=application/json");
         wfs20.Should().Contain(Marker, wfs20);
 
         var wfs20Gml = await ReadAsync(
-            $"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES={TypeName}");
+            $"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES={QualifiedLayerName}");
         wfs20Gml.Should().Contain(Marker, wfs20Gml);
         wfs20Gml.Should().Contain("<gml:Point", wfs20Gml);
 
@@ -94,18 +95,18 @@ public sealed class WfsWmsStorageBoundReadTests : IAsyncLifetime
         wfs11.Should().Contain(Marker, wfs11);
 
         var propertyValue = await ReadAsync(
-            $"/wfs?SERVICE=WFS&REQUEST=GetPropertyValue&VERSION=2.0.0&TYPENAMES={TypeName}&VALUEREFERENCE=name");
+            $"/wfs?SERVICE=WFS&REQUEST=GetPropertyValue&VERSION=2.0.0&TYPENAMES={QualifiedLayerName}&VALUEREFERENCE=name");
         propertyValue.Should().Contain(Marker, propertyValue);
 
         var featureInfo = await ReadAsync(
             $"/rest/services/{ServiceName}/MapServer/WMS?SERVICE=WMS&REQUEST=GetFeatureInfo&VERSION=1.3.0" +
-            "&BBOX=9,19,11,21&CRS=CRS:84&WIDTH=10&HEIGHT=10&LAYERS=1&QUERY_LAYERS=1" +
+            $"&BBOX=9,19,11,21&CRS=CRS:84&WIDTH=10&HEIGHT=10&LAYERS={QualifiedLayerName}&QUERY_LAYERS={QualifiedLayerName}" +
             "&INFO_FORMAT=text/plain&I=4&J=4&FEATURE_COUNT=10");
         featureInfo.Should().Contain(Marker, featureInfo);
 
         var mapResponse = await _fixture.Client.GetAsync(
             $"/rest/services/{ServiceName}/MapServer/WMS?SERVICE=WMS&REQUEST=GetMap&VERSION=1.3.0" +
-            "&BBOX=9,19,11,21&CRS=CRS:84&WIDTH=10&HEIGHT=10&LAYERS=1&STYLES=&FORMAT=image/png");
+            $"&BBOX=9,19,11,21&CRS=CRS:84&WIDTH=10&HEIGHT=10&LAYERS={QualifiedLayerName}&STYLES=&FORMAT=image/png");
         var mapBody = await mapResponse.Content.ReadAsStringAsync();
         mapResponse.StatusCode.Should().Be(HttpStatusCode.OK, mapBody);
         mapResponse.Content.Headers.ContentType?.MediaType.Should().Be("image/png");
@@ -117,19 +118,19 @@ public sealed class WfsWmsStorageBoundReadTests : IAsyncLifetime
     [InterfaceOperation(TestProtocols.Wfs20, "GetFeature")]
     public async Task Wfs_GetFeature_AttributeOnlyGmlWithProjectedBbox_SelectsSameSourceFeature()
     {
-        XNamespace honua = "http://honua.io/wfs";
+        XNamespace featureNamespace = $"http://honua.io/wfs/{ServiceName}";
         XNamespace gml = "http://www.opengis.net/gml/3.2";
-        const string query = $"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES={TypeName}" +
+        const string query = $"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES={QualifiedLayerName}" +
             "&BBOX=1100000,2200000,1200000,2300000,EPSG:3857&SRSNAME=EPSG:3857&PROPERTYNAME=name";
 
         var control = XDocument.Parse(await ReadAsync(query + ",geom"))
-            .Descendants(honua + TypeName).Should().ContainSingle().Which;
+            .Descendants(featureNamespace + TypeName).Should().ContainSingle().Which;
         var projected = XDocument.Parse(await ReadAsync(query))
-            .Descendants(honua + TypeName).Should().ContainSingle().Which;
+            .Descendants(featureNamespace + TypeName).Should().ContainSingle().Which;
 
         var id = (string?)control.Attribute(gml + "id");
-        var name = (string?)control.Element(honua + "name");
-        id.Should().Be($"{TypeName}.1");
+        var name = (string?)control.Element(featureNamespace + "name");
+        id.Should().Be($"{ServiceName}.{TypeName}.1");
         name.Should().Be(Marker);
         var point = control.Descendants(gml + "Point").Should().ContainSingle().Which;
         var position = point.Elements(gml + "pos").Should().ContainSingle().Which.Value
@@ -139,8 +140,8 @@ public sealed class WfsWmsStorageBoundReadTests : IAsyncLifetime
         position[1].Should().BeApproximately(2273030.93, 0.01);
 
         ((string?)projected.Attribute(gml + "id")).Should().Be(id);
-        projected.Elements().Select(element => element.Name).Should().Equal(honua + "name");
-        projected.Element(honua + "name")!.Value.Should().Be(name);
+        projected.Elements().Select(element => element.Name).Should().Equal(featureNamespace + "name");
+        projected.Element(featureNamespace + "name")!.Value.Should().Be(name);
     }
 
     private async Task<string> ReadAsync(string url)

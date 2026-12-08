@@ -76,6 +76,29 @@ public sealed class DefaultAuditActionResolverTests
         descriptor.AuditOnSuccess.Should().BeTrue();
     }
 
+    [UnitTheory]
+    [InlineData("POST", "/api/v{version:apiVersion}/studio/maps/generate", "studio.map.create")]
+    [InlineData("DELETE", "/api/v{version:apiVersion}/studio/{kind}/{id:guid}", "studio.content.delete")]
+    [InlineData("POST", "/api/v{version:apiVersion}/studio/package-drafts", "studio.draft.create")]
+    [InlineData("PUT", "/api/v{version:apiVersion}/studio/package-drafts/{draftId:guid}", "studio.draft.save")]
+    [InlineData("DELETE", "/api/v{version:apiVersion}/studio/package-drafts/{draftId:guid}", "studio.draft.delete")]
+    [InlineData("POST", "/api/v{version:apiVersion}/studio/package-drafts/{draftId:guid}/content-versions", "studio.version.save")]
+    [InlineData("POST", "/api/v{version:apiVersion}/studio/content-items/{itemId:guid}/versions/{versionId:guid}/publish-requests", "studio.publish.request")]
+    public void Resolve_StudioContentMutation_IsAuditedOnSuccess(string method, string route, string action)
+    {
+        var descriptor = _resolver.Resolve(method, route);
+
+        descriptor.Should().NotBeNull();
+        descriptor!.Action.Should().Be(action);
+        descriptor.AuditOnSuccess.Should().BeTrue();
+    }
+
+    [UnitTest]
+    public void Resolve_StudioRead_ReturnsNull()
+    {
+        _resolver.Resolve("GET", "/api/v{version:apiVersion}/studio/package-drafts/{draftId:guid}").Should().BeNull();
+    }
+
     [Fact]
     public void Resolve_AdminLoginTokenExchange_ReturnsAuthenticationDescriptor()
     {

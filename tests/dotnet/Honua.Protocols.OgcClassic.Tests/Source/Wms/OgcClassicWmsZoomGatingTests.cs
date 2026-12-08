@@ -53,7 +53,7 @@ public sealed class OgcClassicWmsZoomGatingTests : IAsyncLifetime
             $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/WMS" +
             $"?SERVICE=WMS&REQUEST=GetMap&VERSION=1.3.0&BBOX={Bbox3857}" +
             $"&WIDTH={pixels}&HEIGHT={pixels}&CRS=EPSG:3857" +
-            $"&LAYERS={WebAppFixture.TestLayerId}&STYLES=&FORMAT=image/png&TRANSPARENT=true");
+            $"&LAYERS={WebAppFixture.TestOgcLayerName}&STYLES=&FORMAT=image/png&TRANSPARENT=true");
 
         var content = await response.Content.ReadAsByteArrayAsync();
         response.StatusCode.Should().Be(HttpStatusCode.OK, System.Text.Encoding.UTF8.GetString(content));
@@ -131,8 +131,8 @@ public sealed class OgcClassicWmsZoomGatingTests : IAsyncLifetime
         var response = await _fixture.Client.GetAsync(
             $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/WMS" +
             $"?SERVICE=WMS&REQUEST=GetFeatureInfo&VERSION=1.3.0&BBOX={Bbox3857}" +
-            $"&WIDTH={pixels}&HEIGHT={pixels}&CRS=EPSG:3857&LAYERS={WebAppFixture.TestLayerId}" +
-            $"&QUERY_LAYERS={WebAppFixture.TestLayerId}&STYLES=&I={pixelX}&J={pixelY}" +
+            $"&WIDTH={pixels}&HEIGHT={pixels}&CRS=EPSG:3857&LAYERS={WebAppFixture.TestOgcLayerName}" +
+            $"&QUERY_LAYERS={WebAppFixture.TestOgcLayerName}&STYLES=&I={pixelX}&J={pixelY}" +
             "&INFO_FORMAT=application/json&FEATURE_COUNT=10");
         var body = await response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(HttpStatusCode.OK, body);

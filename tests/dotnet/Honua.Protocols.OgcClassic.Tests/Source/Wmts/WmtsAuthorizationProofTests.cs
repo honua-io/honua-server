@@ -20,7 +20,7 @@ public sealed class WmtsAuthorizationProofTests : OgcClassicAuthorizationProofTe
     {
         var url =
             $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/WMTS?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0" +
-            $"&LAYER={WebAppFixture.TestLayerId}&STYLE=default&FORMAT=image/png" +
+            $"&LAYER={WebAppFixture.TestOgcLayerName}&STYLE=default&FORMAT=image/png" +
             "&TILEMATRIXSET=WebMercatorQuad&TILEMATRIX=0&TILEROW=0&TILECOL=0";
 
         using var denied = await Outsider().GetAsync(url);

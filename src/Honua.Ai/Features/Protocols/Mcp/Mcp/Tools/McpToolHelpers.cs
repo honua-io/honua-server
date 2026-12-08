@@ -412,8 +412,7 @@ internal static partial class McpToolHelpers
         }
         catch (JsonException ex)
         {
-            throw new GeoprocessingValidationException(
-                $"Tool arguments are not valid JSON: {ex.Message}");
+            throw new GeoprocessingValidationException(McpArgumentErrors.Describe(ex, "Tool arguments are not valid"));
         }
     }
 
@@ -436,8 +435,7 @@ internal static partial class McpToolHelpers
         }
         catch (JsonException ex)
         {
-            throw new GeoprocessingValidationException(
-                $"Tool arguments are not valid JSON: {ex.Message}");
+            throw new GeoprocessingValidationException(McpArgumentErrors.Describe(ex, "Tool arguments are not valid"));
         }
     }
 

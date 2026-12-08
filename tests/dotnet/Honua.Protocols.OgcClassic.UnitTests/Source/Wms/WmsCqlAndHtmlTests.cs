@@ -33,6 +33,8 @@ namespace Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wms;
 [Protocol(TestProtocols.Wms13)]
 public sealed class WmsCqlAndHtmlTests
 {
+    internal const string WmsLayerName = "test-service:parcels";
+
     private readonly ISqlFilterTranslator _sql = Substitute.For<ISqlFilterTranslator>();
     private FilterExpression? _translated;
 
@@ -155,7 +157,7 @@ public sealed class WmsCqlAndHtmlTests
         await using var sp = BuildWmsServices(rasterResource, CreateSampleFeatureReader(), _sql);
 
         var (status, _, bytes) = await ExecuteWmsAsync(
-            sp, "?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=parcels&STYLES=&CRS=CRS:84&BBOX=-1,-1,1,1&WIDTH=64&HEIGHT=64&FORMAT=image/png&CQL_FILTER=1%3D0");
+            sp, "?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=" + WmsLayerName + "&STYLES=&CRS=CRS:84&BBOX=-1,-1,1,1&WIDTH=64&HEIGHT=64&FORMAT=image/png&CQL_FILTER=1%3D0");
 
         status.Should().Be(StatusCodes.Status400BadRequest);
         Encoding.UTF8.GetString(bytes).Should()
@@ -233,17 +235,17 @@ public sealed class WmsCqlAndHtmlTests
         await using var sp = BuildWmsServices(CreateResource(popupInfo: popupDoc.RootElement.Clone()), CreateSampleFeatureReader(), _sql);
 
         var (htmlStatus, htmlType, htmlBytes) = await ExecuteWmsAsync(
-            sp, "?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetFeatureInfo&LAYERS=parcels&QUERY_LAYERS=parcels&STYLES=&CRS=CRS:84&BBOX=-1,-1,1,1&WIDTH=64&HEIGHT=64&I=32&J=32&INFO_FORMAT=text/html");
+            sp, "?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetFeatureInfo&LAYERS=" + WmsLayerName + "&QUERY_LAYERS=" + WmsLayerName + "&STYLES=&CRS=CRS:84&BBOX=-1,-1,1,1&WIDTH=64&HEIGHT=64&I=32&J=32&INFO_FORMAT=text/html");
         htmlStatus.Should().Be(StatusCodes.Status200OK);
         htmlType.Should().StartWith("text/html");
         Encoding.UTF8.GetString(htmlBytes).Should().Contain("<h2>City: Honolulu</h2>").And.Contain("<tr><th>Population</th><td>350000</td></tr>");
 
         var (cqlStatus, _, _) = await ExecuteWmsAsync(
-            sp, "?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetFeatureInfo&LAYERS=parcels&QUERY_LAYERS=parcels&STYLES=&CRS=CRS:84&BBOX=-1,-1,1,1&WIDTH=64&HEIGHT=64&I=32&J=32&INFO_FORMAT=text/html&CQL_FILTER=population+%3E+100000");
+            sp, "?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetFeatureInfo&LAYERS=" + WmsLayerName + "&QUERY_LAYERS=" + WmsLayerName + "&STYLES=&CRS=CRS:84&BBOX=-1,-1,1,1&WIDTH=64&HEIGHT=64&I=32&J=32&INFO_FORMAT=text/html&CQL_FILTER=population+%3E+100000");
         cqlStatus.Should().Be(StatusCodes.Status200OK);
 
         var (badCqlStatus, _, badCqlBytes) = await ExecuteWmsAsync(
-            sp, "?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetFeatureInfo&LAYERS=parcels&QUERY_LAYERS=parcels&STYLES=&CRS=CRS:84&BBOX=-1,-1,1,1&WIDTH=64&HEIGHT=64&I=32&J=32&INFO_FORMAT=text/html&CQL_FILTER=population+%3E");
+            sp, "?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetFeatureInfo&LAYERS=" + WmsLayerName + "&QUERY_LAYERS=" + WmsLayerName + "&STYLES=&CRS=CRS:84&BBOX=-1,-1,1,1&WIDTH=64&HEIGHT=64&I=32&J=32&INFO_FORMAT=text/html&CQL_FILTER=population+%3E");
         badCqlStatus.Should().Be(StatusCodes.Status400BadRequest);
         Encoding.UTF8.GetString(badCqlBytes).Should().Contain("InvalidParameterValue");
     }

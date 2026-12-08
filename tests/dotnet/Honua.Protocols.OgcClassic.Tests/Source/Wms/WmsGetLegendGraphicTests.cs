@@ -30,7 +30,7 @@ public sealed class WmsGetLegendGraphicTests : IAsyncLifetime
     public async Task Wms_GetLegendGraphic_ReturnsPngLegend()
     {
         var response = await _fixture.Client.GetAsync(
-            LegendUrl($"VERSION=1.3.0&LAYER={WebAppFixture.TestLayerId}&STYLE=default&FORMAT=image/png"));
+            LegendUrl($"VERSION=1.3.0&LAYER={WebAppFixture.TestOgcLayerName}&STYLE=default&FORMAT=image/png"));
 
         var content = await response.Content.ReadAsByteArrayAsync();
         response.StatusCode.Should().Be(HttpStatusCode.OK, System.Text.Encoding.UTF8.GetString(content));
@@ -50,7 +50,7 @@ public sealed class WmsGetLegendGraphicTests : IAsyncLifetime
     {
         var response = await _fixture.Client.GetAsync(
             $"/ogc/services/{WebAppFixture.TestServiceId}/wms?SERVICE=WMS&REQUEST=GetLegendGraphic"
-            + $"&VERSION=1.3.0&LAYER={WebAppFixture.TestLayerId}&FORMAT=image/png");
+            + $"&VERSION=1.3.0&LAYER={WebAppFixture.TestOgcLayerName}&FORMAT=image/png");
 
         var content = await response.Content.ReadAsByteArrayAsync();
         response.StatusCode.Should().Be(HttpStatusCode.OK, System.Text.Encoding.UTF8.GetString(content));
@@ -65,7 +65,7 @@ public sealed class WmsGetLegendGraphicTests : IAsyncLifetime
     public async Task Wms111_GetLegendGraphic_ReturnsPngLegend()
     {
         var response = await _fixture.Client.GetAsync(
-            LegendUrl($"VERSION=1.1.1&LAYER={WebAppFixture.TestLayerId}&FORMAT=image/png"));
+            LegendUrl($"VERSION=1.1.1&LAYER={WebAppFixture.TestOgcLayerName}&FORMAT=image/png"));
 
         var content = await response.Content.ReadAsByteArrayAsync();
         response.StatusCode.Should().Be(HttpStatusCode.OK, System.Text.Encoding.UTF8.GetString(content));
@@ -79,9 +79,9 @@ public sealed class WmsGetLegendGraphicTests : IAsyncLifetime
     public async Task Wms_GetLegendGraphic_WidthAndHeightSizeTheSwatch()
     {
         var small = await _fixture.Client.GetAsync(
-            LegendUrl($"VERSION=1.3.0&LAYER={WebAppFixture.TestLayerId}&FORMAT=image/png&WIDTH=20&HEIGHT=20"));
+            LegendUrl($"VERSION=1.3.0&LAYER={WebAppFixture.TestOgcLayerName}&FORMAT=image/png&WIDTH=20&HEIGHT=20"));
         var large = await _fixture.Client.GetAsync(
-            LegendUrl($"VERSION=1.3.0&LAYER={WebAppFixture.TestLayerId}&FORMAT=image/png&WIDTH=64&HEIGHT=64"));
+            LegendUrl($"VERSION=1.3.0&LAYER={WebAppFixture.TestOgcLayerName}&FORMAT=image/png&WIDTH=64&HEIGHT=64"));
 
         small.StatusCode.Should().Be(HttpStatusCode.OK);
         large.StatusCode.Should().Be(HttpStatusCode.OK);
@@ -100,7 +100,7 @@ public sealed class WmsGetLegendGraphicTests : IAsyncLifetime
     public async Task Wms_GetLegendGraphic_WithScale_ReturnsPngLegend()
     {
         var response = await _fixture.Client.GetAsync(
-            LegendUrl($"VERSION=1.3.0&LAYER={WebAppFixture.TestLayerId}&FORMAT=image/png&SCALE=50000"));
+            LegendUrl($"VERSION=1.3.0&LAYER={WebAppFixture.TestOgcLayerName}&FORMAT=image/png&SCALE=50000"));
 
         var content = await response.Content.ReadAsByteArrayAsync();
         response.StatusCode.Should().Be(HttpStatusCode.OK, System.Text.Encoding.UTF8.GetString(content));
@@ -140,7 +140,7 @@ public sealed class WmsGetLegendGraphicTests : IAsyncLifetime
     public async Task Wms_GetLegendGraphic_UnsupportedFormat_ReturnsInvalidFormat()
     {
         var response = await _fixture.Client.GetAsync(
-            LegendUrl($"VERSION=1.3.0&LAYER={WebAppFixture.TestLayerId}&FORMAT=image/svg%2Bxml"));
+            LegendUrl($"VERSION=1.3.0&LAYER={WebAppFixture.TestOgcLayerName}&FORMAT=image/svg%2Bxml"));
 
         var content = await response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
@@ -154,7 +154,7 @@ public sealed class WmsGetLegendGraphicTests : IAsyncLifetime
     public async Task Wms_GetLegendGraphic_UnknownStyle_ReturnsStyleNotDefined()
     {
         var response = await _fixture.Client.GetAsync(
-            LegendUrl($"VERSION=1.3.0&LAYER={WebAppFixture.TestLayerId}&STYLE=nope&FORMAT=image/png"));
+            LegendUrl($"VERSION=1.3.0&LAYER={WebAppFixture.TestOgcLayerName}&STYLE=nope&FORMAT=image/png"));
 
         var content = await response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
@@ -168,7 +168,7 @@ public sealed class WmsGetLegendGraphicTests : IAsyncLifetime
     public async Task Wms_GetLegendGraphic_InvalidScale_ReturnsServiceException()
     {
         var response = await _fixture.Client.GetAsync(
-            LegendUrl($"VERSION=1.3.0&LAYER={WebAppFixture.TestLayerId}&FORMAT=image/png&SCALE=0"));
+            LegendUrl($"VERSION=1.3.0&LAYER={WebAppFixture.TestOgcLayerName}&FORMAT=image/png&SCALE=0"));
 
         var content = await response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
@@ -186,7 +186,7 @@ public sealed class WmsGetLegendGraphicTests : IAsyncLifetime
     public async Task Wms_GetLegendGraphic_InvalidSwatchSize_ReturnsInvalidParameterValue(string swatchSize)
     {
         var response = await _fixture.Client.GetAsync(
-            LegendUrl($"VERSION=1.3.0&LAYER={WebAppFixture.TestLayerId}&FORMAT=image/png&{swatchSize}"));
+            LegendUrl($"VERSION=1.3.0&LAYER={WebAppFixture.TestOgcLayerName}&FORMAT=image/png&{swatchSize}"));
 
         var content = await response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest, content);

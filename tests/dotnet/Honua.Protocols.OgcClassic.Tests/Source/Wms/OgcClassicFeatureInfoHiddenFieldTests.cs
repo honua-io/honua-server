@@ -39,7 +39,7 @@ public sealed class OgcClassicFeatureInfoHiddenFieldTests(OgcClassicFeatureInfoH
 {
     private const string WmsGetFeatureInfo =
         $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/WMS?SERVICE=WMS&REQUEST=GetFeatureInfo&VERSION=1.3.0" +
-        "&BBOX=-180,-90,180,90&CRS=CRS:84&WIDTH=256&HEIGHT=256&LAYERS=0&QUERY_LAYERS=0&I=41&J=74";
+        $"&BBOX=-180,-90,180,90&CRS=CRS:84&WIDTH=256&HEIGHT=256&LAYERS={WebAppFixture.TestOgcLayerName}&QUERY_LAYERS={WebAppFixture.TestOgcLayerName}&I=41&J=74";
 
     private readonly WebAppFixture _fixture = fixture.App;
 
@@ -69,7 +69,7 @@ public sealed class OgcClassicFeatureInfoHiddenFieldTests(OgcClassicFeatureInfoH
     {
         using var response = await _fixture.Client.GetAsync(
             $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/WMTS?SERVICE=WMTS&REQUEST=GetFeatureInfo&VERSION=1.0.0" +
-            "&LAYER=0&STYLE=default&FORMAT=image/png&TILEMATRIXSET=WebMercatorQuad&TILEMATRIX=0&TILEROW=0&TILECOL=0" +
+            $"&LAYER={WebAppFixture.TestOgcLayerName}&STYLE=default&FORMAT=image/png&TILEMATRIXSET=WebMercatorQuad&TILEMATRIX=0&TILEROW=0&TILECOL=0" +
             "&I=41&J=99&INFOFORMAT=application/json");
         var content = await response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(HttpStatusCode.OK, content);

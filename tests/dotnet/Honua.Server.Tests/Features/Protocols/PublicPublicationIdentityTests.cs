@@ -3,7 +3,6 @@
 
 using System.Net;
 using System.Text.Json;
-using System.Xml;
 using System.Xml.Linq;
 using FluentAssertions;
 using Honua.Core.Features.Licensing.Domain;
@@ -26,6 +25,9 @@ public sealed partial class PublicPublicationIdentityTests : IAsyncLifetime
     private const string PublicationId = "roads:primary";
     private const string SecondPublicationId = "roads-secondary";
     private const string ServiceName = "public-roads";
+    private const string SecondServiceName = "second-roads";
+    private const string PrimaryTypeName = $"{ServiceName}:Test_Layer";
+    private const string SecondTypeName = $"{SecondServiceName}:Test_Layer";
     private const int OriginalStorageLayerId = 41;
     private const int ReboundStorageLayerId = 73;
     private readonly WebAppFixture _fixture = new WebAppFixture().ConfigureWebHost(builder =>
@@ -61,15 +63,14 @@ public sealed partial class PublicPublicationIdentityTests : IAsyncLifetime
         RebindStorage();
         var after = await WfsNamesAsync();
 
-        var expected = new[] { XmlConvert.EncodeLocalName(PublicationId), XmlConvert.EncodeLocalName(SecondPublicationId) };
-        // Global discovery lists each storage layer once; explicit typenames retain every publication.
-        before.Should().Equal(XmlConvert.EncodeLocalName(SecondPublicationId));
+        // Global discovery lists each storage layer once; each service's type name stays resolvable.
+        before.Should().Equal(SecondTypeName);
         after.Should().Equal(before);
-        foreach (var name in expected)
+        foreach (var name in new[] { PrimaryTypeName, SecondTypeName })
         {
             var schema = await ReadXmlAsync($"/wfs?SERVICE=WFS&REQUEST=DescribeFeatureType&VERSION=2.0.0&TYPENAMES={Uri.EscapeDataString(name)}");
             XNamespace xsd = "http://www.w3.org/2001/XMLSchema";
-            schema.Root!.Elements(xsd + "element").Select(element => element.Attribute("name")!.Value).Should().Equal(name);
+            schema.Root!.Elements(xsd + "element").Select(element => element.Attribute("name")!.Value).Should().Equal("Test_Layer");
         }
     }
 
@@ -86,10 +87,10 @@ public sealed partial class PublicPublicationIdentityTests : IAsyncLifetime
         var after = await WmsNamesAsync();
         var secondAfter = await WmsNamesAsync("second-roads");
 
-        before.Should().Equal("0");
-        after.Should().Equal("0");
-        secondBefore.Should().Equal("0");
-        secondAfter.Should().Equal("0");
+        before.Should().Equal(PrimaryTypeName);
+        after.Should().Equal(PrimaryTypeName);
+        secondBefore.Should().Equal(SecondTypeName);
+        secondAfter.Should().Equal(SecondTypeName);
     }
 
     [IntegrationTest]
@@ -111,7 +112,7 @@ public sealed partial class PublicPublicationIdentityTests : IAsyncLifetime
             }).ToArray(),
         });
 
-        (await WmsNamesAsync()).Should().Equal("0");
+        (await WmsNamesAsync()).Should().Equal(PrimaryTypeName);
     }
 
     [IntegrationTest]
@@ -134,7 +135,7 @@ public sealed partial class PublicPublicationIdentityTests : IAsyncLifetime
             }],
         });
 
-        (await WmsNamesAsync()).Should().Equal("0");
+        (await WmsNamesAsync()).Should().Equal(PrimaryTypeName);
     }
 
     [IntegrationTest]
@@ -171,7 +172,7 @@ public sealed partial class PublicPublicationIdentityTests : IAsyncLifetime
     [Operation(Operations.GetMetadata)]
     [InterfaceOperation(TestProtocols.Wfs20, "GetCapabilities")]
     [Endpoint("GET /wfs")]
-    public async Task WfsCapabilities_EscapedPublicationId_DoesNotCollideWithLiteralEscape()
+    public async Task WfsCapabilities_EscapeLikeLayerIdentifiers_AdvertisesServiceAndDatasetNames()
     {
         ConfigureDistinctStyleResources();
         ConfigureDistinctStorageLayers();
@@ -187,8 +188,7 @@ public sealed partial class PublicPublicationIdentityTests : IAsyncLifetime
         });
 
         var names = await WfsNamesAsync();
-        names.Should().OnlyHaveUniqueItems();
-        names.Select(XmlConvert.DecodeName).Should().BeEquivalentTo(ids);
+        names.Should().BeEquivalentTo(PrimaryTypeName, $"{SecondServiceName}:second-style-resource");
     }
 
     [IntegrationTheory]
@@ -250,7 +250,7 @@ public sealed partial class PublicPublicationIdentityTests : IAsyncLifetime
             }],
         });
 
-        (await WmsNamesAsync()).Should().Equal("0", "7");
+        (await WmsNamesAsync()).Should().Equal($"{PrimaryTypeName}_0", $"{PrimaryTypeName}_7");
     }
 
     [IntegrationTest]
@@ -258,7 +258,7 @@ public sealed partial class PublicPublicationIdentityTests : IAsyncLifetime
     [Operation(Operations.Wms)]
     [InterfaceOperation(TestProtocols.Wms13, "GetCapabilities")]
     [Endpoint("GET /ogc/services/{serviceId}/wms")]
-    public async Task WmsCapabilities_DistinctResourcesShareIdentifier_OmitsAmbiguousName()
+    public async Task WmsCapabilities_DistinctResourcesShareIdentifier_AdvertisesEachDatasetName()
     {
         ConfigureDistinctStyleResources();
         var graph = _fixture.GetCurrentV2GraphSnapshot().Graph;
@@ -268,13 +268,11 @@ public sealed partial class PublicPublicationIdentityTests : IAsyncLifetime
             Revision = graph.Revision + 1,
             Publications = graph.Publications.Select(publication => publication with { ServiceId = primary.ServiceId }).ToArray(),
         });
-        var capabilities = await ReadXmlAsync(
-            $"/ogc/services/{ServiceName}/wms?SERVICE=WMS&REQUEST=GetCapabilities&VERSION=1.3.0");
-        XNamespace wms = "http://www.opengis.net/wms";
-        capabilities.Descendants(wms + "Layer").Elements(wms + "Name").Should().BeEmpty();
+
+        (await WmsNamesAsync()).Should().Equal(PrimaryTypeName, $"{ServiceName}:second-style-resource");
 
         using var response = await _fixture.Client.GetAsync(
-            $"/ogc/services/{ServiceName}/wms?SERVICE=WMS&REQUEST=GetMap&VERSION=1.3.0&LAYERS=0");
+            $"/ogc/services/{ServiceName}/wms?SERVICE=WMS&REQUEST=GetMap&VERSION=1.3.0&LAYERS=0&STYLES=&CRS=EPSG:4326&BBOX=-90,-180,90,180&WIDTH=16&HEIGHT=16&FORMAT=image/png");
 
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         (await response.Content.ReadAsStringAsync()).Should().Contain("LayerNotDefined");
@@ -284,11 +282,7 @@ public sealed partial class PublicPublicationIdentityTests : IAsyncLifetime
     {
         var xml = await ReadXmlAsync("/wfs?SERVICE=WFS&REQUEST=GetCapabilities&VERSION=2.0.0");
         XNamespace wfs = "http://www.opengis.net/wfs/2.0";
-        return xml.Descendants(wfs + "FeatureType").Select(element =>
-        {
-            var name = element.Element(wfs + "Name")!.Value;
-            return name[(name.IndexOf(':', StringComparison.Ordinal) + 1)..];
-        }).ToArray();
+        return xml.Descendants(wfs + "FeatureType").Select(element => element.Element(wfs + "Name")!.Value).ToArray();
     }
 
     private async Task<string[]> WmsNamesAsync(string serviceName = ServiceName)
@@ -348,8 +342,8 @@ public sealed partial class PublicPublicationIdentityTests : IAsyncLifetime
         };
         var secondService = service with
         {
-            Metadata = service.Metadata with { Id = "second-service", Name = "second-roads" },
-            Route = "second-roads",
+            Metadata = service.Metadata with { Id = "second-service", Name = SecondServiceName },
+            Route = SecondServiceName,
             Protocols = [ServiceProtocols.Wfs20, ServiceProtocols.Wms],
         };
         var graph = snapshot.Graph with

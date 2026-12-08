@@ -573,6 +573,10 @@ internal static partial class AdminAuthEndpoints
             {
                 AdminAuthLog.InvalidTokenProjection(logger, provider.Key);
             }
+            else
+            {
+                AdminSignInAudit.RememberSubject(context, validatedClaims);
+            }
 
             return persistResult;
         }

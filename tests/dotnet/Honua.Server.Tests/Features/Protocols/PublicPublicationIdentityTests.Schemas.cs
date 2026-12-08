@@ -3,7 +3,6 @@
 
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using System.Xml;
 using System.Xml.Linq;
 using FluentAssertions;
 using Honua.TestKit.Attributes;
@@ -16,13 +15,13 @@ public sealed partial class PublicPublicationIdentityTests
     [IntegrationTheory]
     [InlineData("1.0.0", "Other", "Other")]
     [InlineData("1.0.0", "Points", "Points")]
-    [InlineData("1.0.0", "normal-resource", "authored:layer")]
+    [InlineData("1.0.0", "authored:layer", "layer")]
     [InlineData("1.1.0", "Other", "Other")]
     [InlineData("1.1.0", "Points", "Points")]
-    [InlineData("1.1.0", "normal-resource", "authored:layer")]
+    [InlineData("1.1.0", "authored:layer", "layer")]
     [InlineData("2.0.0", "Other", "Other")]
     [InlineData("2.0.0", "Points", "Points")]
-    [InlineData("2.0.0", "normal-resource", "authored:layer")]
+    [InlineData("2.0.0", "authored:layer", "layer")]
     [Protocol(TestProtocols.Wfs10, TestProtocols.Wfs11, TestProtocols.Wfs20)]
     [Operation(Operations.GetMetadata)]
     [InterfaceOperation(TestProtocols.Wfs10, "DescribeFeatureType")]
@@ -30,11 +29,10 @@ public sealed partial class PublicPublicationIdentityTests
     [InterfaceOperation(TestProtocols.Wfs20, "DescribeFeatureType")]
     [Endpoint("GET /wfs")]
     public async Task DescribeFeatureType_AdvertisedNamespace_DefinesPublicationInThatNamespace(
-        string version, string resourceName, string publicationId)
+        string version, string resourceName, string localName)
     {
-        ConfigureSchemaPublication(resourceName, publicationId);
+        ConfigureSchemaPublication(resourceName);
         var capabilities = await ReadXmlAsync($"/wfs?SERVICE=WFS&REQUEST=GetCapabilities&VERSION={version}");
-        var localName = XmlConvert.EncodeLocalName(publicationId);
         var advertisedName = capabilities.Descendants().Single(name => name.Name.LocalName == "Name"
             && name.Parent!.Name.LocalName == "FeatureType"
             && name.Value.EndsWith($":{localName}", StringComparison.Ordinal));
@@ -61,7 +59,7 @@ public sealed partial class PublicPublicationIdentityTests
     {
         ConfigureDistinctStyleResources();
         ConfigureDistinctStorageLayers();
-        ConfigureSchemaPublication("Other", "Other");
+        ConfigureSchemaPublication("Other");
         var schema = await ReadXmlAsync($"/wfs?SERVICE=WFS&REQUEST=DescribeFeatureType&VERSION={version}");
         XNamespace xsd = "http://www.w3.org/2001/XMLSchema";
         const string dataNamespace = "http://www.opengis.net/cite/data";
@@ -87,19 +85,32 @@ public sealed partial class PublicPublicationIdentityTests
         });
     }
 
-    private void ConfigureSchemaPublication(string resourceName, string publicationId)
+    private void ConfigureSchemaPublication(string resourceName)
     {
+        var primaryResourceId = SeparatePrimaryResource();
         var graph = _fixture.GetCurrentV2GraphSnapshot().Graph;
-        var primaryResourceId = graph.Publications.Single(publication => publication.Metadata.Id == PublicationId).ResourceId;
         SetGraph(graph with
         {
             Revision = graph.Revision + 1,
             Resources = graph.Resources.Select(resource => resource.Metadata.Id == primaryResourceId
                 ? resource with { Metadata = resource.Metadata with { Name = resourceName }, Extensions = DeclaredWfsExtensions(resourceName) ?? resource.Extensions }
                 : resource).ToArray(),
-            Publications = graph.Publications.Select(publication => publication.Metadata.Id == PublicationId
-                ? publication with { Metadata = publication.Metadata with { Id = publicationId, Name = publicationId } } : publication).ToArray(),
         });
+    }
+
+    // Both services name the type after the resource, so a resource renamed for one service
+    // must not be shared with the other or both would answer to the new name.
+    private string SeparatePrimaryResource()
+    {
+        var graph = _fixture.GetCurrentV2GraphSnapshot().Graph;
+        var primaryResourceId = graph.Publications.Single(publication => publication.Metadata.Id == PublicationId).ResourceId;
+        if (graph.Publications.Count(publication => publication.ResourceId == primaryResourceId) > 1)
+        {
+            ConfigureDistinctStyleResources();
+            ConfigureDistinctStorageLayers();
+        }
+
+        return primaryResourceId;
     }
 
     // "Other" and "Points" stand for resources that follow an external application schema: they

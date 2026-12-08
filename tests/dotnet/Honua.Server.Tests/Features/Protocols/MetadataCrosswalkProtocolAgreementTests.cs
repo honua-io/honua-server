@@ -26,6 +26,7 @@ public sealed class MetadataCrosswalkProtocolAgreementTests : IAsyncLifetime
     private const string ServiceName = "crosswalk-trails";
     private const string PublicationId = "trails-feature";
     private const string StacPublicationId = "trails-stac";
+    private const string LayerName = $"{ServiceName}:{WebAppFixture.TestOgcLayerLocalName}";
     private const string EsriPublicationId = "trails-esri";
     private const string Title = "Park trails";
     private const string Description = "Every trail in the park, surveyed in 2026.";
@@ -116,9 +117,9 @@ public sealed class MetadataCrosswalkProtocolAgreementTests : IAsyncLifetime
     public async Task OgcCapabilities_DescribeTheLayerFromTheCrosswalk()
     {
         var wms = (await ReadXmlAsync($"/ogc/services/{ServiceName}/wms?SERVICE=WMS&REQUEST=GetCapabilities&VERSION=1.3.0"))
-            .Descendants(Wms + "Layer").Single(layer => layer.Element(Wms + "Name")?.Value == "0");
+            .Descendants(Wms + "Layer").Single(layer => layer.Element(Wms + "Name")?.Value == LayerName);
         var wfs = (await ReadXmlAsync("/wfs?SERVICE=WFS&REQUEST=GetCapabilities&VERSION=2.0.0"))
-            .Descendants(Wfs + "FeatureType").Single(type => type.Element(Wfs + "Name")!.Value.Contains("trails-", StringComparison.Ordinal));
+            .Descendants(Wfs + "FeatureType").Single(type => type.Element(Wfs + "Name")!.Value == LayerName);
         var wmts = (await ReadXmlAsync($"/ogc/services/{ServiceName}/wmts?SERVICE=WMTS&REQUEST=GetCapabilities&VERSION=1.0.0"))
             .Descendants(Wmts + "Layer").First();
 

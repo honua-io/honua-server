@@ -1,7 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Globalization;
 using System.Net;
 using System.Xml.Linq;
 using FluentAssertions;
@@ -28,8 +27,8 @@ public sealed class WmsDeclaredDimensionTests : IAsyncLifetime
     private static string WmsUrl(string query)
         => $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/WMS?SERVICE=WMS&VERSION=1.3.0&{query}";
 
-    private static string GetMapQuery(string time)
-        => $"REQUEST=GetMap&BBOX=-90,-180,90,180&WIDTH=256&HEIGHT=256&CRS=EPSG:4326&LAYERS={WebAppFixture.TestLayerId}&STYLES=&FORMAT=image/png&TIME={time}";
+    private static string GetMapQuery(string time, string layerName = WebAppFixture.TestOgcLayerName)
+        => $"REQUEST=GetMap&BBOX=-90,-180,90,180&WIDTH=256&HEIGHT=256&CRS=EPSG:4326&LAYERS={layerName}&STYLES=&FORMAT=image/png&TIME={time}";
 
     [IntegrationTest]
     [Operation(Operations.Wms)]
@@ -47,7 +46,7 @@ public sealed class WmsDeclaredDimensionTests : IAsyncLifetime
         var content = await response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(HttpStatusCode.OK, content);
         var layer = XDocument.Parse(content).Descendants("Layer")
-            .Single(element => element.Element("Name")?.Value == WebAppFixture.TestLayerId.ToString(CultureInfo.InvariantCulture));
+            .Single(element => element.Element("Name")?.Value == WebAppFixture.TestOgcLayerName);
         var dimensions = layer.Elements("Dimension").ToArray();
         var extents = layer.Elements("Extent").ToArray();
 
@@ -92,7 +91,7 @@ public sealed class WmsDeclaredDimensionTests : IAsyncLifetime
             temporal: new MetadataV2ObjectTemporal { StartTimeField = "timestamp" });
 
         var capabilities = await _fixture.Client.GetAsync(WmsUrl("REQUEST=GetCapabilities"));
-        var map = await _fixture.Client.GetAsync(WmsUrl(GetMapQuery("current")));
+        var map = await _fixture.Client.GetAsync(WmsUrl(GetMapQuery("current", $"{WebAppFixture.TestServiceId}:Autos")));
 
         var capabilitiesContent = await capabilities.Content.ReadAsStringAsync();
         capabilities.StatusCode.Should().Be(HttpStatusCode.OK, capabilitiesContent);

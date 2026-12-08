@@ -29,6 +29,9 @@ internal sealed class AuditLogMiddleware(RequestDelegate next, IAuditActionResol
     {
         ArgumentNullException.ThrowIfNull(context);
 
+        // An action is recorded at the moment it was requested, so a row the handler writes while the request runs
+        // (import.completed) never appears to precede the request that started it (import.started).
+        var requestedAt = DateTimeOffset.UtcNow;
         try
         {
             await _next(context).ConfigureAwait(false);
@@ -50,7 +53,7 @@ internal sealed class AuditLogMiddleware(RequestDelegate next, IAuditActionResol
                         context,
                         faultDescriptor,
                         faultStatus,
-                        DateTimeOffset.UtcNow),
+                        requestedAt),
                     CancellationToken.None).ConfigureAwait(false);
             }
 
@@ -77,12 +80,22 @@ internal sealed class AuditLogMiddleware(RequestDelegate next, IAuditActionResol
             return;
         }
 
+        if (descriptor is not null && IsSupersededByHandlerRecord(context, descriptor))
+        {
+            return;
+        }
+
         var auditEvent = descriptor is not null
-            ? HttpAuditEventFactory.CreateDescriptorEvent(context, descriptor, status, DateTimeOffset.UtcNow)
-            : HttpAuditEventFactory.CreateAuthOutcomeEvent(context, status, DateTimeOffset.UtcNow, includeLineage: true);
+            ? HttpAuditEventFactory.CreateDescriptorEvent(context, descriptor, status, requestedAt)
+            : HttpAuditEventFactory.CreateAuthOutcomeEvent(context, status, requestedAt, includeLineage: true);
 
         await TryRecordAsync(context, auditEvent, context.RequestAborted).ConfigureAwait(false);
     }
+
+    // The generic admin.{method} row only stands in for handlers that record nothing themselves.
+    private static bool IsSupersededByHandlerRecord(HttpContext context, AuditActionDescriptor descriptor)
+        => DefaultAuditActionResolver.IsGenericAdminAction(descriptor)
+            && context.RequestServices.GetService<RequestAuditRecords>() is { HasResourceEvent: true };
 
     // Only faults on a route the coverage matrix classifies are recorded: an unclassified
     // route's exception is already covered by logging/telemetry, and auditing every one of
