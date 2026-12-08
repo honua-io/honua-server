@@ -1215,7 +1215,7 @@
           "path": "tests/dotnet/Honua.Server.Tests/Features/Geoprocessing/Execution/ImportDatasetJobExecutorTests.cs",
           "test": "ExecuteAsync_StagedGeoJson_ImportsFlattensRefreshesAndRecordsProvenance",
           "assertion": "Real PostGIS import of staged GeoJSON is queried for schema/rows and provenance/refresh side effects.",
-          "bodyDigest": "sha256:aecd954855ac68f091b266decf51974e299bd9bdbe1b6063885cbc698688e40a"
+          "bodyDigest": "sha256:e5d941a20b86b4dd83f38f601185527dd6626386ca8105ec675cd4cb38a35c2d"
         }
       ]
     },
