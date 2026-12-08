@@ -372,6 +372,7 @@ def stac_runtime() -> Generator[StacCompatibilityRuntime, None, None]:
     try:
         fixture.start()
         fixture.apply_sql_file(seed_path)
+        fixture.apply_raster_storage_migration()
         fixture.seed_metadata_v2_snapshot()
 
         worker_id = _get_worker_id()

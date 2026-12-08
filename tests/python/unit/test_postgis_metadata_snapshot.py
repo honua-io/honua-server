@@ -54,6 +54,23 @@ def test_metadata_seed_applies_configuration_migration_after_snapshot(entry_poin
     assert migration_index > snapshot_index
 
 
+def test_apply_raster_storage_migration_runs_post_260_schema_under_lock(monkeypatch):
+    connection = SnapshotConnection("geometry")
+    fixture = PostGISFixture()
+    monkeypatch.setattr(fixture, "get_connection", lambda schema: nullcontext(connection))
+
+    fixture.apply_raster_storage_migration()
+
+    assert any("pg_advisory_lock" in sql for sql in connection.statements)
+    assert any("pg_advisory_unlock" in sql for sql in connection.statements)
+    raster_migration = next(
+        sql for sql in connection.statements
+        if "CREATE TABLE IF NOT EXISTS honua.raster_blocks" in sql
+    )
+    assert "$HonuaSchema$" not in raster_migration
+    assert "ADD COLUMN IF NOT EXISTS band_nodata" in raster_migration
+
+
 class SnapshotConnection:
     def __init__(self, geometry_field):
         self.geometry_field = geometry_field

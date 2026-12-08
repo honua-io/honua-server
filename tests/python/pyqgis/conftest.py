@@ -427,6 +427,7 @@ def pyqgis_runtime() -> Generator[PyQgisCompatibilityRuntime, None, None]:
     fixture = PostGISFixture()
     fixture.start()
     fixture.apply_sql_file(seed_path)
+    fixture.apply_raster_storage_migration()
 
     worker_id = _get_worker_id()
     port = server_port("HONUA_PYQGIS_PORT", DEFAULT_PORT, _get_worker_index(worker_id))
