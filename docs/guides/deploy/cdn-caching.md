@@ -51,9 +51,9 @@ Every invalidation is logged once as a purge record (event 10311): the reason (`
 
 ## Generation-addressed tiles
 
-The tile addresses Honua advertises for a layer stored in Honua's managed feature table carry the layer's generation as a `g` query parameter: the VectorTileServer service document (`tiles`), its style (`resources/styles/root.json`), and the layer's TileJSON (`/tiles/{layerId}/tile.json`). The generation is the catalog revision and the layer's latest change, so an edit through Honua, or any catalog change, gives clients new tile addresses as soon as they reload the document; tiles stored under the old addresses are never served for the new ones, whether or not a purge has reached the CDN yet.
+The tile addresses Honua advertises for a layer stored in Honua's managed feature table carry the layer's generation as a `g` query parameter: the VectorTileServer service document (`tiles`), its style (`resources/styles/root.json`), the layer's TileJSON (`/tiles/{layerId}/tile.json`) and the layer's style (`/api/styles/{publicationId}.json`). The generation is the catalog revision and the layer's latest change, so an edit through Honua, or any catalog change, gives clients new tile addresses as soon as they reload the document; tiles stored under the old addresses are never served for the new ones, whether or not a purge has reached the CDN yet.
 
-A tile requested at the layer's current generation is kept by the CDN for a day (`SharedCache__GenerationTile__SharedMaxAgeSeconds`, default 86400; `SharedCache__GenerationTile__MaxAgeSeconds` keeps the browser lifetime at 60 s). A tile requested at any other generation, or with none, keeps the ordinary tile lifetime. Edit purges still reach every generation of a layer's tiles.
+While edit purges reach the CDN (cache tags on, see below), a tile requested at the layer's current generation is kept by the CDN for a day (`SharedCache__GenerationTile__SharedMaxAgeSeconds`, default 86400; `SharedCache__GenerationTile__MaxAgeSeconds` keeps the browser lifetime at 60 s). A map that is already open keeps requesting the addresses it loaded, so the purge, not the new address, is what refreshes it. A tile requested at any other generation, or with none, or while purges do not reach the CDN, keeps the ordinary tile lifetime, and no in-process cache stores a tile sent with the long lifetime.
 
 Layers published from a source table have no complete change history (other software can write the table), so their tile addresses carry no generation and keep the ordinary lifetimes. Per-layer, per-tileset and emergency lifetimes win over the generation lifetime.
 
@@ -167,7 +167,7 @@ SharedCache__Emergency__Layers__1=roads/1
 
 5. Invalidate edits by cache tag. The AWS installer turns this on: it sets the header below on the service and names the same header in the CloudFront distribution's cache-tag configuration. On another deployment, set both yourself; tags only work when the distribution reads the header the service sends. Public responses then carry tags such as `honua-service:parcels`, `honua-layer:parcels/3` and `honua-scope:rest/services/parcels`, and an edit invalidates the scope tags instead of wildcard paths: the same responses, whatever the spelling of the address, without CloudFront's limit on wildcard invalidations.
 
-Responses the CDN stored before tags were turned on carry none, and edits no longer reach them by path. After every task runs with the setting, invalidate everything once (the operator cache purge does this; the installer does it when it turns tags on).
+Responses the CDN stored before tags were turned on carry none, and edits no longer reach them by path. After every task runs with the setting, invalidate everything once (the operator cache purge does this).
 
 ```bash
 SharedCache__CacheTagHeader=x-amz-meta-cache-tag

@@ -150,7 +150,7 @@ internal static partial class VectorTileServerEndpoints
 
             var tileUrl = TileGeneration.Address(
                 BuildTileTemplateUrl(context, service.Metadata.Name),
-                await ResolveTileGenerationAsync(context, resolved.Snapshot!, primary, cancellationToken).ConfigureAwait(false));
+                await TileGeneration.ResolveAsync(context, GenerationTarget(resolved.Snapshot!, primary), cancellationToken).ConfigureAwait(false));
             var spriteUrl = BuildSpriteBaseUrl(context, service.Metadata.Name);
             var glyphsUrl = BuildGlyphsTemplateUrl(context, service.Metadata.Name);
             var serviceUrl = BuildServiceUrl(context, service.Metadata.Name);
@@ -261,13 +261,9 @@ internal static partial class VectorTileServerEndpoints
             ?? snapshot.ResolveStorageLayerId(primary.Resource)
             ?? primary.Publication.LayerIndex;
 
-    private static async Task<string?> ResolveTileGenerationAsync(
-        HttpContext context,
-        MetadataV2GraphSnapshot snapshot,
-        VectorTilePublicationDescriptor? primary,
-        CancellationToken cancellationToken)
+    private static TileGenerationTarget? GenerationTarget(MetadataV2GraphSnapshot snapshot, VectorTilePublicationDescriptor? primary)
         => primary is not null && ResolveStorageLayerId(snapshot, primary) is int storageLayerId
-            ? await TileGeneration.ResolveAsync(context, snapshot, primary.Publication, storageLayerId, cancellationToken).ConfigureAwait(false)
+            ? new TileGenerationTarget(snapshot, primary.Publication, storageLayerId)
             : null;
 
     private static bool IsPreferredPublication(

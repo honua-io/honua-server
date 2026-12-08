@@ -676,7 +676,8 @@ internal sealed partial class PostgresFeatureStoreRefactored : IFeatureDataProvi
                         postgresBuilder.BuildMvtPointDensityQuery(layerId, (x, y, z), query, tileOptions, geometryStorageType, gridGeometry),
                         layerId,
                         token)
-                    : null
+                    : null,
+                AtDeepestZoom = z >= tileLimits.MaxTileZoom
             };
             return await MvtTileBudgetFitter.ReadBytesAsync(read, cancellationToken).ConfigureAwait(false);
         }
@@ -717,7 +718,8 @@ internal sealed partial class PostgresFeatureStoreRefactored : IFeatureDataProvi
                             request.LayerId, (request.X, request.Y, request.Z), effectiveQuery,
                             request.TileOptions, geometryStorageType, request.GridGeometry),
                         request.LayerId,
-                        token)
+                        token),
+                    AtDeepestZoom = request.Z >= request.TileLimits.MaxTileZoom
                 },
                 cancellationToken).ConfigureAwait(false);
         }

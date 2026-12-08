@@ -10,6 +10,7 @@ using Honua.Protocols.GeoServices.FeatureServer.Models;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
+using Honua.TestKit.Helpers;
 
 namespace Honua.Server.Tests.Features.Protocols.GeoServices.VectorTileServer;
 
@@ -36,10 +37,11 @@ public sealed class VectorTileServerGenerationAddressedTileTests : IAsyncLifetim
     [Endpoint("GET /rest/services/{serviceId}/VectorTileServer")]
     [Endpoint("GET /rest/services/{serviceId}/VectorTileServer/resources/styles/{**resourcePath}")]
     [Endpoint("GET /tiles/{layerId}/tile.json")]
-    public async Task Edit_MovesEveryAdvertisedTileUrlToTheNewGeneration()
+    [Endpoint("GET /api/styles/{publicationId}.json")]
+    public async Task AdvertisedTileUrls_AfterAnEdit_MoveToTheNewGeneration()
     {
         var before = await AdvertisedGenerationsAsync();
-        before.Distinct().Should().ContainSingle("the service document, its style and the layer TileJSON name one generation");
+        before.Distinct().Should().ContainSingle("the service document, the styles and the layer TileJSON name one generation");
 
         await AddFeatureAsync();
 
@@ -53,14 +55,18 @@ public sealed class VectorTileServerGenerationAddressedTileTests : IAsyncLifetim
         using var metadata = await ReadJsonAsync($"{Service}?f=json");
         using var style = await ReadJsonAsync($"{Service}/resources/styles/root.json");
         using var tileJson = await ReadJsonAsync($"/tiles/{WebAppFixture.TestLayerId}/tile.json");
-        var styleSource = style.RootElement.GetProperty("sources").EnumerateObject().First().Value;
+        using var layerStyle = await ReadJsonAsync(new Uri(tileJson.RootElement.GetProperty("style").GetString()!).PathAndQuery);
         return
         [
             Generation(metadata.RootElement.GetProperty("tiles")[0].GetString()!),
-            Generation(styleSource.GetProperty("tiles")[0].GetString()!),
+            Generation(FirstSourceTile(style)),
             Generation(tileJson.RootElement.GetProperty("tiles")[0].GetString()!),
+            Generation(FirstSourceTile(layerStyle)),
         ];
     }
+
+    private static string FirstSourceTile(JsonDocument style)
+        => style.RootElement.GetProperty("sources").EnumerateObject().First().Value.GetProperty("tiles")[0].GetString()!;
 
     private static string Generation(string tileUrl)
     {

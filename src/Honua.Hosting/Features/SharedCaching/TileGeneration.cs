@@ -6,35 +6,30 @@ using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Options;
 
 namespace Honua.Infrastructure.SharedCaching;
 
+internal sealed record TileGenerationTarget(MetadataV2GraphSnapshot Snapshot, MetadataV2Layer Publication, int StorageLayerId);
+
 // Advertised tile URLs name the catalog revision and the layer's change generation, so an edit or a catalog
 // change gives clients new tile addresses at once and a stored tile never stands for newer data under its own
-// address. Only a layer in Honua's managed feature table has a complete change log; a source table can be
-// written by other software, so its tiles stay unaddressed and rely on lifetimes and purges.
+// address. Only the server's managed feature table has a complete change log; a source table can be written
+// by other software, so its tiles stay unaddressed and rely on lifetimes and purges.
 internal static class TileGeneration
 {
     internal const string QueryParameter = "g";
 
-    internal static async Task<string?> ResolveAsync(
-        HttpContext context,
-        MetadataV2GraphSnapshot snapshot,
-        MetadataV2Layer publication,
-        int storageLayerId,
-        CancellationToken cancellationToken)
+    internal static async Task<string?> ResolveAsync(HttpContext context, TileGenerationTarget? target, CancellationToken cancellationToken)
     {
-        if (snapshot.ResolveResource(publication) is not { } resource
-            || snapshot.ResolveStorageBinding(publication) is not { } binding
-            || !FeatureStorageMapping.IsServerManagedTable(resource, binding)
-            || context.RequestServices.GetService<IChangeTracker>() is not { } changeTracker)
+        if (target is null
+            || !IsManagedFeatureTable(target)
+            || context.RequestServices.GetService<IChangeTracker>() is not { } changeTracker
+            || await changeTracker.GetLayerGenerationAsync(target.StorageLayerId, cancellationToken).ConfigureAwait(false) is not { } generation)
         {
             return null;
         }
 
-        var generation = await changeTracker.GetLayerGenerationAsync(storageLayerId, cancellationToken).ConfigureAwait(false);
-        return string.Create(CultureInfo.InvariantCulture, $"{snapshot.Revision}-{generation}");
+        return string.Create(CultureInfo.InvariantCulture, $"{target.Snapshot.Revision}-{generation}");
     }
 
     internal static string Address(string tileUrl, string? generation)
@@ -51,24 +46,19 @@ internal static class TileGeneration
     // Only a tile requested at the layer's current generation is kept long. An older generation's address
     // was rendered from newer data than it names, and a future one could be requested before the layer
     // reaches it; both keep the ordinary tile lifetime.
-    internal static async Task UseLifetimeWhenCurrentAsync(
-        HttpContext context,
-        MetadataV2GraphSnapshot snapshot,
-        MetadataV2Layer publication,
-        int storageLayerId,
-        CancellationToken cancellationToken)
+    internal static async Task MarkWhenCurrentAsync(HttpContext context, TileGenerationTarget target, CancellationToken cancellationToken)
     {
         var requested = context.Request.Query[QueryParameter].ToString();
-        if (requested.Length == 0
-            || !string.Equals(
-                requested,
-                await ResolveAsync(context, snapshot, publication, storageLayerId, cancellationToken).ConfigureAwait(false),
-                StringComparison.Ordinal))
+        if (requested.Length > 0
+            && string.Equals(requested, await ResolveAsync(context, target, cancellationToken).ConfigureAwait(false), StringComparison.Ordinal))
         {
-            return;
+            SharedCacheResponse.MarkCurrentGeneration(context);
         }
-
-        var options = context.RequestServices.GetService<IOptionsMonitor<SharedCacheOptions>>()?.CurrentValue ?? new SharedCacheOptions();
-        SharedCacheResponse.UseLifetime(context, options.GenerationTile);
     }
+
+    private static bool IsManagedFeatureTable(TileGenerationTarget target)
+        => target.Snapshot.ResolveResource(target.Publication) is { } resource
+           && target.Snapshot.ResolveStorageBinding(target.Publication) is { } binding
+           && FeatureStorageMapping.IsServerManagedTable(resource, binding)
+           && FeatureStorageMapping.FromMetadata(resource, binding).IsManagedFeatureTable;
 }

@@ -119,10 +119,12 @@ internal static class MvtTileBudget
 
     // One row per screen cell of the tile's filter envelope, in the CRS of the indexed geometry, so each cell
     // is answered by one GiST nearest-neighbour probe instead of a scan of every point in the tile.
-    internal static string PointSampleCells(string filterEnvelope, int gridCells)
+    // One point per cell, so the grid shrinks until its cell count fits the feature limit.
+    internal static string PointSampleCells(string filterEnvelope, int gridCells, int featureLimit)
     {
-        var cells = gridCells.ToString(CultureInfo.InvariantCulture);
-        var lastCell = (gridCells - 1).ToString(CultureInfo.InvariantCulture);
+        var side = featureLimit > 0 ? Math.Clamp((int)Math.Sqrt(featureLimit), 1, gridCells) : gridCells;
+        var cells = side.ToString(CultureInfo.InvariantCulture);
+        var lastCell = (side - 1).ToString(CultureInfo.InvariantCulture);
         return $"""
             (SELECT ST_MakeEnvelope(
                     _grid.xmin + _i * _grid.width, _grid.ymin + _j * _grid.height,
@@ -232,6 +234,9 @@ internal readonly record struct MvtTileBudgetRead<TQuery>(
     Func<TQuery, long, CancellationToken, Task<PooledTileData?>> Execute)
 {
     internal Func<CancellationToken, Task<PointTileDensity>>? ProbePointTile { get; init; }
+
+    // No deeper tile shows the points a dense pass leaves out, so the deepest zoom tries every point first.
+    internal bool AtDeepestZoom { get; init; }
 }
 
 internal static class MvtTileBudgetFitter
@@ -275,7 +280,7 @@ internal static class MvtTileBudgetFitter
         Func<MvtTileBudgetStep, MvtTileBudgetStep?> advanceStep = density == PointTileDensity.NotPointColumn
             ? static current => current.Next()
             : static current => current.NextPointStep();
-        var firstStep = density == PointTileDensity.Dense ? MvtTileBudgetStep.DensePoint : MvtTileBudgetStep.Full;
+        var firstStep = density == PointTileDensity.Dense && !read.AtDeepestZoom ? MvtTileBudgetStep.DensePoint : MvtTileBudgetStep.Full;
         var step = firstStep;
         TileSizeLimitExceededException? refusal = null;
         while (true)

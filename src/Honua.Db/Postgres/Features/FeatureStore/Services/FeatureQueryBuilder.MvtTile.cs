@@ -19,7 +19,8 @@ internal sealed partial class FeatureQueryBuilder
         internal required string GeometryForTile { get; init; }
         internal required string OriginalGeometryForTile { get; init; }
         internal required string FilterGeometryOperand { get; init; }
-        internal required string IndexedGeometry { get; init; }
+        // The stored geometry column, when its GiST index can answer nearest-point probes.
+        internal string? IndexedGeometry { get; init; }
         internal required string TileEnvelopeForFilter { get; init; }
         internal required string? AttributesSelect { get; init; }
         internal required TileBounds TileBounds { get; init; }
@@ -131,7 +132,7 @@ internal sealed partial class FeatureQueryBuilder
     // The filter runs on the stored geometry, so its GiST index answers one nearest-point probe per cell.
     private void AppendPointSampleMvtSql(MvtTileSqlAccumulator state, MvtTileSqlSpec spec, int gridCells)
     {
-        var cells = MvtTileBudget.PointSampleCells(spec.TileEnvelopeForFilter, gridCells);
+        var cells = MvtTileBudget.PointSampleCells(spec.TileEnvelopeForFilter, gridCells, spec.EffectiveLimit);
         state.Sql.Append(CultureInfo.InvariantCulture, $@"
             SELECT ST_AsMVT(tile, 'layer', {spec.ExtentParam}, 'geom') AS mvt
             FROM (
@@ -146,7 +147,7 @@ internal sealed partial class FeatureQueryBuilder
                     FROM {_tableName} f
                     WHERE {DatabaseSchema.LayerIdColumn} = $1");
         AppendMvtFilters(state, spec, $"(SELECT {spec.TileEnvelopeForFilter})");
-        state.Sql.Append(MvtTileBudget.PointSampleCellPick(spec.IndexedGeometry));
+        state.Sql.Append(MvtTileBudget.PointSampleCellPick(spec.FilterGeometryOperand));
         state.Sql.Append(CultureInfo.InvariantCulture, $@"
                 ) AS _pick
                 WHERE _pick._tile_geom IS NOT NULL

@@ -138,8 +138,8 @@ internal static partial class VectorTileServerEndpoints
                     "which does not support vector tile generation.");
             }
 
-            await TileGeneration.UseLifetimeWhenCurrentAsync(
-                context, snapshot, publication, storageLayerId.Value, cancellationToken).ConfigureAwait(false);
+            await TileGeneration.MarkWhenCurrentAsync(
+                context, new TileGenerationTarget(snapshot, publication, storageLayerId.Value), cancellationToken).ConfigureAwait(false);
 
             // Esri tile/{z}/{y}/{x} -> canonical (tileCol=x, tileRow=y, zoom=z); same top-left origin.
             var result = await VectorTileExecution.ExecuteAsync(

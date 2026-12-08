@@ -71,23 +71,27 @@ internal sealed class PostgresChangeTracker : IChangeTracker
         return result is long generation ? generation : 0L;
     }
 
-    // Compaction deletes change rows up to compacted_through, so that floor keeps the value from
-    // falling back when a layer's newest row is compacted away.
-    public async Task<long> GetLayerGenerationAsync(int layerId, CancellationToken cancellationToken = default)
+    // Bounded by the committed prefix, published here without waiting: writers commit out of generation
+    // order, so a visible change above it may still have an earlier, uncommitted one beneath it.
+    // Compaction deletes change rows up to compacted_through, so that floor keeps the value from falling
+    // back when a layer's newest row is compacted away.
+    public async Task<long?> GetLayerGenerationAsync(int layerId, CancellationToken cancellationToken = default)
     {
         const string sql = """
             SELECT GREATEST(
                 COALESCE((
                     SELECT MAX(generation) FROM honua.feature_changes
-                    WHERE layer_id = $1 AND version_id IS NULL), 0),
-                COALESCE((
+                    WHERE layer_id = $1 AND version_id IS NULL AND generation <= $2), 0),
+                LEAST(COALESCE((
                     SELECT compacted_through FROM honua.feature_change_prefix
-                    WHERE singleton), 0))::BIGINT
+                    WHERE singleton), 0), $2))::BIGINT
             """;
 
         await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var horizon = await FeatureChangePrefix.PublishAsync(connection, cancellationToken).ConfigureAwait(false);
         await using var command = new NpgsqlCommand(sql, connection);
         command.Parameters.AddWithValue(NpgsqlDbType.Integer, layerId);
+        command.Parameters.AddWithValue(NpgsqlDbType.Bigint, horizon);
         var result = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
         return result is long generation ? generation : 0L;
     }

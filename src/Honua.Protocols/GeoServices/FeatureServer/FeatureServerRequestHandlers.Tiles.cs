@@ -95,8 +95,8 @@ internal static partial class FeatureServerEndpoints
                 $"Layer '{resource.Metadata.Name ?? layerId.ToString(System.Globalization.CultureInfo.InvariantCulture)}' is not bound to a storage layer.");
         }
 
-        await TileGeneration.UseLifetimeWhenCurrentAsync(
-            context, snapshot, publication, storageLayerId.Value, cancellationToken).ConfigureAwait(false);
+        await TileGeneration.MarkWhenCurrentAsync(
+            context, new TileGenerationTarget(snapshot, publication, storageLayerId.Value), cancellationToken).ConfigureAwait(false);
 
         var queryValues = ToCaseInsensitiveDictionary(context.Request.Query);
         var where = GetValueString(queryValues, "where");

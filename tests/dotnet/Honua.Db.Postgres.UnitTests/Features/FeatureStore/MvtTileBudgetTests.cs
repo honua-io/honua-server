@@ -440,6 +440,29 @@ public sealed class MvtTileBudgetTests
     }
 
     [Fact]
+    public async Task ReadAsync_DensePointTileAtTheDeepestZoom_TriesEveryPointFirst()
+    {
+        var seen = new List<MvtTileBudgetStep>();
+        using var tile = await MvtTileBudgetFitter.ReadPooledAsync(
+            new MvtTileBudgetRead<MvtTileBudgetStep>(
+                10,
+                step =>
+                {
+                    seen.Add(step);
+                    return step;
+                },
+                (_, _, _) => Task.FromResult<PooledTileData?>(PooledTileData.FromOwnedArray([1, 2, 3])))
+            {
+                ProbePointTile = _ => Task.FromResult(PointTileDensity.Dense),
+                AtDeepestZoom = true,
+            },
+            CancellationToken.None);
+
+        seen.Should().Equal(MvtTileBudgetStep.Full);
+        tile!.EncodingStrategy.Should().Be("full");
+    }
+
+    [Fact]
     public async Task ReadAsync_DensePointPassOverBudget_ContinuesWithCoarserGrids()
     {
         var grids = new List<int?>();
@@ -498,6 +521,37 @@ public sealed class MvtTileBudgetTests
         result.Sql.Should().Contain("<-> ST_Centroid(_cell.cell) LIMIT 1");
         result.Sql.Should().NotContain("hashint8", "a nearest-point probe per cell replaces sorting every point in the tile");
         result.Sql.Should().NotContain(DatabaseSchema.AttributesColumn);
+    }
+
+    [Fact]
+    public void BuildMvtTileQuery_PointSampleUnderALowerFeatureLimit_ShrinksTheGridToFitTheLimit()
+    {
+        var result = CreateBuilder().BuildMvtTileQuery(
+            1, 0, 0, 9,
+            new FeatureQuery { SpatialReferenceSrid = 3857 },
+            new TileOptions { SimplifyZoom = 12, TileBuffer = 0, TileExtent = 4096 },
+            new TileLimits { MaxFeaturesPerTile = 1_000 },
+            CoreGeometryStorageType.Geometry,
+            gridGeometry: null,
+            MvtTileBudgetStep.DensePoint);
+
+        result.Sql.Should().Contain("generate_series(0, 30)", "31 x 31 cells is the largest grid within 1,000 features");
+    }
+
+    [Fact]
+    public void BuildMvtTileQuery_PointThinningStepOnGeographyStorage_ScansInsteadOfProbingAnIndexThatCannotServeIt()
+    {
+        var result = CreateBuilder().BuildMvtTileQuery(
+            1, 0, 0, 9,
+            new FeatureQuery { SpatialReferenceSrid = 3857 },
+            new TileOptions { SimplifyZoom = 12, TileBuffer = 0, TileExtent = 4096 },
+            new TileLimits { MaxFeaturesPerTile = 50_000 },
+            CoreGeometryStorageType.Geography,
+            gridGeometry: null,
+            MvtTileBudgetStep.DensePoint);
+
+        result.Sql.Should().NotContain("CROSS JOIN LATERAL");
+        result.Sql.Should().Contain("DISTINCT ON");
     }
 
     [Fact]

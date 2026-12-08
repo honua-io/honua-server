@@ -5,6 +5,7 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Honua.Core.Configuration;
+using Honua.Infrastructure.SharedCaching;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
@@ -20,7 +21,12 @@ internal sealed record StyleUrlContext(string BaseUrl, HttpRequest? Request, Til
         BaseUrlResolver.GetBaseUrl(context),
         context.Request,
         context.RequestServices.GetRequiredService<IOptions<LimitsOptions>>().Value.Tiles);
+
+    // The style's own layer, whose tile templates carry its current generation.
+    public LayerTileGeneration? OwnedLayerGeneration { get; init; }
 }
+
+internal readonly record struct LayerTileGeneration(int LayerId, string Generation);
 
 internal static class StyleEndpointUrlResolver
 {
@@ -46,7 +52,7 @@ internal static class StyleEndpointUrlResolver
 
     private static string Resolve(string styleJson, StyleUrlContext urlContext, out bool changed)
     {
-        var (baseUrl, request, tileLimits) = urlContext;
+        var (baseUrl, _, tileLimits) = urlContext;
         changed = false;
 
         JsonNode? node;
@@ -64,8 +70,9 @@ internal static class StyleEndpointUrlResolver
             return styleJson;
         }
 
-        changed = ResolveProperty(root, "sprite", baseUrl);
-        changed |= ResolveProperty(root, "glyphs", baseUrl);
+        var assetContext = urlContext with { Request = null, OwnedLayerGeneration = null };
+        changed = ResolveProperty(root, "sprite", assetContext);
+        changed |= ResolveProperty(root, "glyphs", assetContext);
 
         if (root["sources"] is JsonObject sources)
         {
@@ -76,7 +83,7 @@ internal static class StyleEndpointUrlResolver
                     continue;
                 }
 
-                changed |= ResolveProperty(sourceObject, "url", baseUrl, request);
+                changed |= ResolveProperty(sourceObject, "url", urlContext);
                 if (sourceObject["tiles"] is not JsonArray tiles)
                 {
                     continue;
@@ -86,7 +93,7 @@ internal static class StyleEndpointUrlResolver
                 {
                     if (tiles[index] is JsonValue value && value.TryGetValue<string>(out var url))
                     {
-                        var resolvedUrl = ResolveUrl(url, baseUrl, request);
+                        var resolvedUrl = ResolveUrl(url, urlContext);
                         if (!string.Equals(url, resolvedUrl, StringComparison.Ordinal))
                         {
                             tiles[index] = resolvedUrl;
@@ -105,11 +112,11 @@ internal static class StyleEndpointUrlResolver
         return changed ? root.ToJsonString() : styleJson;
     }
 
-    private static bool ResolveProperty(JsonObject root, string propertyName, string baseUrl, HttpRequest? request = null)
+    private static bool ResolveProperty(JsonObject root, string propertyName, StyleUrlContext urlContext)
     {
         if (root[propertyName] is JsonValue value && value.TryGetValue<string>(out var url))
         {
-            var resolved = ResolveUrl(url, baseUrl, request);
+            var resolved = ResolveUrl(url, urlContext);
             if (!string.Equals(url, resolved, StringComparison.Ordinal))
             {
                 root[propertyName] = resolved;
@@ -121,28 +128,43 @@ internal static class StyleEndpointUrlResolver
     }
 
     // Root-relative only: "//host/..." is scheme-relative and already names an origin.
-    private static string ResolveUrl(string url, string baseUrl, HttpRequest? request = null)
+    private static string ResolveUrl(string url, StyleUrlContext urlContext)
     {
+        var (baseUrl, request, _) = urlContext;
         var resolved = url.StartsWith('/') && !url.StartsWith("//", StringComparison.Ordinal)
             ? string.Concat(baseUrl.TrimEnd('/'), url)
             : url;
+        if (!IsOwnedTileUrl(resolved, baseUrl))
+        {
+            return resolved;
+        }
 
         // Only our known tile/TileJSON routes inherit a URL token. A stored style can
         // reference external sources, redirects, sprites or glyphs; never disclose the
         // caller's credential to those URLs, or overwrite a source's own credential.
-        if (request is null || !IsOwnedTileUrl(resolved, baseUrl))
+        var query = QueryOf(resolved);
+        if (request is not null && !query.ContainsKey("token"))
         {
-            return resolved;
+            resolved = BaseUrlResolver.PreserveToken(request, resolved);
         }
 
-        var queryIndex = resolved.IndexOf('?');
-        if (queryIndex >= 0 && QueryHelpers.ParseQuery(resolved[queryIndex..]).ContainsKey("token"))
-        {
-            return resolved;
-        }
-
-        return BaseUrlResolver.PreserveToken(request, resolved);
+        return urlContext.OwnedLayerGeneration is { } owned
+            && !query.ContainsKey(TileGeneration.QueryParameter)
+            && IsLayerTileTemplate(resolved, baseUrl, owned.LayerId)
+            ? TileGeneration.Address(resolved, owned.Generation)
+            : resolved;
     }
+
+    private static Dictionary<string, Microsoft.Extensions.Primitives.StringValues> QueryOf(string url)
+    {
+        var queryIndex = url.IndexOf('?');
+        return queryIndex >= 0 ? QueryHelpers.ParseQuery(url[queryIndex..]) : [];
+    }
+
+    private static bool IsLayerTileTemplate(string url, string baseUrl, int layerId)
+        => url.Split('?')[0].Equals(
+            string.Concat(baseUrl.TrimEnd('/'), "/tiles/", layerId.ToString(CultureInfo.InvariantCulture), "/{z}/{x}/{y}.mvt"),
+            StringComparison.Ordinal);
 
     private static bool IsServedOnlyByOwnedVectorTiles(JsonArray tiles, string baseUrl)
     {

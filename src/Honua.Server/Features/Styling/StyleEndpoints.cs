@@ -10,11 +10,11 @@ using Honua.Infrastructure.Caching;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Rendering;
+using Honua.Infrastructure.SharedCaching;
 using Honua.Infrastructure.Validation;
 using Honua.Protocols.Ogc.Common;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging;
-using Honua.Infrastructure.SharedCaching;
 
 namespace Honua.Server.Features.Styling;
 
@@ -79,10 +79,18 @@ internal static class StyleEndpoints
         }
 
         var visibleStyle = await VisibleStyleAsync(context, layerValidation.Resource, styleElement.Value);
+        var generation = await TileGeneration.ResolveAsync(
+            context,
+            new TileGenerationTarget(layerValidation.Snapshot!, layerValidation.Publication!, storageLayerId.Value),
+            cancellationToken).ConfigureAwait(false);
+        var urlContext = StyleUrlContext.From(context) with
+        {
+            OwnedLayerGeneration = generation is null ? null : new LayerTileGeneration(storageLayerId.Value, generation),
+        };
 
         if (themeProfile == ThemeProfile.Default)
         {
-            var resolvedStyle = StyleEndpointUrlResolver.Resolve(visibleStyle, StyleUrlContext.From(context));
+            var resolvedStyle = StyleEndpointUrlResolver.Resolve(visibleStyle, urlContext);
             return Results.Json(resolvedStyle, StyleJsonContext.Default.JsonElement, contentType: MediaTypes.Json);
         }
 
@@ -101,11 +109,11 @@ internal static class StyleEndpoints
         var themedElement = StyleJsonUtilities.ParseJsonElement(themed);
         if (!themedElement.HasValue)
         {
-            var resolvedStyle = StyleEndpointUrlResolver.Resolve(visibleStyle, StyleUrlContext.From(context));
+            var resolvedStyle = StyleEndpointUrlResolver.Resolve(visibleStyle, urlContext);
             return Results.Json(resolvedStyle, StyleJsonContext.Default.JsonElement, contentType: MediaTypes.Json);
         }
 
-        var resolvedThemedStyle = StyleEndpointUrlResolver.Resolve(themedElement.Value, StyleUrlContext.From(context));
+        var resolvedThemedStyle = StyleEndpointUrlResolver.Resolve(themedElement.Value, urlContext);
         return Results.Json(resolvedThemedStyle, StyleJsonContext.Default.JsonElement, contentType: MediaTypes.Json);
     }
 

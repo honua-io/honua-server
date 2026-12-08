@@ -71,7 +71,8 @@ internal sealed partial class PostgresStorageMappedFeatureReader : ITileProvider
             {
                 ProbePointTile = effectiveQuery.VersionContext is not { IsDefault: false } && IsPointLayer
                     ? token => ProbePointTileAsync(spec, token)
-                    : null
+                    : null,
+                AtDeepestZoom = request.Z >= request.TileLimits.MaxTileZoom
             },
             cancellationToken).ConfigureAwait(false);
     }
@@ -369,7 +370,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : ITileProvider
         SqlBuilder sql,
         (TileBuildSpec Spec, TileGeometryExpressions Geom, TileSelectParameters Select) tile)
     {
-        var cells = MvtTileBudget.PointSampleCells(tile.Geom.EnvelopeForFilter, tile.Geom.Step.PointGridCells!.Value);
+        var cells = MvtTileBudget.PointSampleCells(tile.Geom.EnvelopeForFilter, tile.Geom.Step.PointGridCells!.Value, tile.Select.EffectiveLimit);
         sql.Append(CultureInfo.InvariantCulture, $"""
             SELECT ST_AsMVT(tile, 'layer', {tile.Select.ExtentParam}, 'geom')
             FROM (
