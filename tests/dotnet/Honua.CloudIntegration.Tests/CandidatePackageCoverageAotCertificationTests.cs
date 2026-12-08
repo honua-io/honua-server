@@ -83,35 +83,53 @@ public sealed class CandidatePackageCoverageAotCertificationTests(ITestOutputHel
 
     private static async Task ImportThenExportGeoParquetAsync(AdminApi api, CandidateServer server)
     {
-        var imported = await ImportGeoParquetAsync(api);
+        var imported = await ImportGeoParquetAsync(api, await File.ReadAllBytesAsync(FixturePath), "aot_smoke_geoparquet");
         var connectionId = await CreateConnectionAsync(api, server);
         var layer = await PublishImportedTableAsync(api, connectionId, imported);
-        var (status, bytes) = await api.GetBytesAsync(
-            $"/api/v1/admin/services/{layer.ServiceName}/layers/{layer.LayerIndex}/export?format=geoparquet");
-        status.Should().Be(HttpStatusCode.OK, Encoding.UTF8.GetString(bytes.AsSpan(0, Math.Min(bytes.Length, 2000))));
-        var fixtureRows = await ParquetRowCountAsync(await File.ReadAllBytesAsync(FixturePath));
+        var fixtureRows = ReadParquet(await File.ReadAllBytesAsync(FixturePath)).Rows;
         fixtureRows.Should().BePositive();
-        (await ParquetRowCountAsync(bytes)).Should().Be(fixtureRows, "the export must carry every imported row");
+
+        foreach (var (format, geoVersion) in new[] { ("geoparquet-1.1", "1.1.0"), ("geoparquet", "2.0.0") })
+        {
+            var exported = await ExportAsync(api, layer, format);
+            var (rows, geo) = ReadParquet(exported);
+            rows.Should().Be(fixtureRows, "the {0} export must carry every imported row", format);
+            JsonNode.Parse(geo)!["version"]!.GetValue<string>().Should().Be(geoVersion);
+            if (geoVersion == "2.0.0")
+            {
+                // The importer accepts a 2.0.0 `geo` key only beside a native Parquet GEOMETRY column.
+                await ImportGeoParquetAsync(api, exported, "aot_smoke_geoparquet_v2");
+            }
+        }
     }
 
-    private static async Task<long> ParquetRowCountAsync(byte[] file)
+    private static async Task<byte[]> ExportAsync(AdminApi api, (string ServiceName, int LayerIndex) layer, string format)
+    {
+        var (status, bytes) = await api.GetBytesAsync(
+            $"/api/v1/admin/services/{layer.ServiceName}/layers/{layer.LayerIndex}/export?format={format}");
+        status.Should().Be(HttpStatusCode.OK, Encoding.UTF8.GetString(bytes.AsSpan(0, Math.Min(bytes.Length, 2000))));
+        return bytes;
+    }
+
+    // Parquet.Net 5.6.0 misreads footers that carry the Parquet geospatial types, so the
+    // exports are read with the Arrow C++ reader.
+    private static (long Rows, string Geo) ReadParquet(byte[] file)
     {
         using var stream = new MemoryStream(file);
-        using var reader = await Parquet.ParquetReader.CreateAsync(stream);
-        return reader.Metadata!.NumRows;
+        using var reader = new ParquetSharp.ParquetFileReader(stream);
+        return (reader.FileMetaData.NumRows, reader.FileMetaData.KeyValueMetadata["geo"]);
     }
 
-    private static async Task<(string Schema, string Table)> ImportGeoParquetAsync(AdminApi api)
+    private static async Task<(string Schema, string Table)> ImportGeoParquetAsync(AdminApi api, byte[] parquet, string tableName)
     {
-        var fixture = await File.ReadAllBytesAsync(FixturePath);
         using var upload = new MultipartFormDataContent();
-        using var file = new ByteArrayContent(fixture);
-        using var tableName = new StringContent("aot_smoke_geoparquet");
+        using var file = new ByteArrayContent(parquet);
+        using var table = new StringContent(tableName);
         using var targetSrid = new StringContent("4326");
         using var overwrite = new StringContent("Replace");
         file.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
         upload.Add(file, "File", "aot-smoke.parquet");
-        upload.Add(tableName, "TableName");
+        upload.Add(table, "TableName");
         upload.Add(targetSrid, "TargetSrid");
         upload.Add(overwrite, "LoadMode");
 

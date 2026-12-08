@@ -110,7 +110,7 @@ public sealed class ExportRetryHeadersTests
         context.Response.Body.Position = 0;
         using var document = await JsonDocument.ParseAsync(context.Response.Body);
         document.RootElement.GetProperty("detail").GetString().Should()
-            .Be("Invalid export format ''. Valid formats: csv, shapefile, gpkg, geoparquet");
+            .Be("Invalid export format ''. Valid formats: csv, shapefile, gpkg, geoparquet, geoparquet-1.1");
     }
 
     private sealed class ExportInvocation

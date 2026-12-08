@@ -290,7 +290,8 @@ internal static partial class ExportEndpoints
                             OutputSrid = outputSrid,
                             SourceSpatial = resource.Spatial,
                             Limits = httpContext.RequestServices.GetService<IOptions<LimitsOptions>>()?.Value ?? new LimitsOptions(),
-                            Logger = logger
+                            Logger = logger,
+                            Version = BuiltInExportFormats.GeoParquetVersion(format)
                         }
                     }),
                 _ => ProblemDetailsHelpers.CreateAdminProblem(
@@ -319,7 +320,7 @@ internal static partial class ExportEndpoints
         var advertised = pluginFormats.AdvertisedFormats.Count > 0
             ? ", " + string.Join(", ", pluginFormats.AdvertisedFormats.Select(f => f.FormatId))
             : string.Empty;
-        return $"Invalid export format '{format}'. Valid formats: csv, shapefile, gpkg, geoparquet{advertised}";
+        return $"Invalid export format '{format}'. Valid formats: csv, shapefile, gpkg, geoparquet, {BuiltInExportFormats.GeoParquet11Token}{advertised}";
     }
 
     private static async Task<IResult> WriteFeatureFormatResponseAsync(

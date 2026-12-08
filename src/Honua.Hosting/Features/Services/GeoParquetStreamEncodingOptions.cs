@@ -19,6 +19,9 @@ public sealed record GeoParquetStreamEncodingOptions
     public GeoParquetLimits? EncodingLimits { get; init; }
     public IReadOnlyDictionary<string, string>? FileMetadata { get; init; }
 
+    // Query responses stay on 1.1 until client SDK readers decode Parquet GEOMETRY columns; exports choose 2.0.
+    public GeoParquetOutputVersion Version { get; init; } = GeoParquetOutputVersion.V1_1;
+
     // Writes the object id column as UTF-8 text, for artifacts whose identity is the object id rendered as text.
     public bool ObjectIdAsText { get; init; }
 }
