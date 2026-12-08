@@ -58,6 +58,7 @@ case "$1" in
   pull)
     count=$(cat "$MOCK_COUNT" 2>/dev/null || echo 0)
     count=$((count + 1)); echo "$count" > "$MOCK_COUNT"
+    if [[ "$MOCK_MODE" == timeout_geoserver ]]; then exit 124; fi
     if [[ "$MOCK_MODE" == exhausted ]]; then exit 1; fi
     if [[ "$MOCK_MODE" == retry && "$count" == 1 ]]; then exit 1; fi
     if [[ "$MOCK_MODE" == fallback && "$*" != *docker.io/* ]]; then exit 1; fi
@@ -69,6 +70,13 @@ case "$1" in
     printf '%s\\n' "$3" >> "$MOCK_IMAGES"
     ;;
   image)
+    if [[ "$3" == "--format" && "$4" == "{{.Id}}" ]]; then
+      if [[ "$MOCK_MODE" == cached_geoserver && "$5" == "docker.osgeo.org/geoserver:2.28.0" ]]; then
+        printf '%s\\n' "sha256:1482183ea32978078f2a416ae7fc91f2d8387dc9da9e6393c409b750031b24f6"
+        exit 0
+      fi
+      exit 1
+    fi
     if [[ "$MOCK_MODE" == inspect_failure && "$3" != *@sha256:* ]]; then exit 1; fi
     grep -Fxq -- "$3" "$MOCK_IMAGES"
     ;;
@@ -79,6 +87,8 @@ cases = [
     ("success", ["postgis18", "postgis17", "postgis16", "mysql", "postgres16", "geoserver", "ryuk"], 0, 7),
     ("retry", ["mysql"], 0, 2),
     ("retry", ["geoserver"], 0, 2),
+    ("cached_geoserver", ["geoserver"], 0, 0),
+    ("timeout_geoserver", ["geoserver"], 1, 1),
     ("fallback", ["postgis17", "mysql"], 0, 6),
     ("exhausted", ["mysql"], 1, 4),
     ("exhausted", ["geoserver"], 1, 2),
@@ -114,7 +124,7 @@ with tempfile.TemporaryDirectory(prefix="ci-image-fixtures-") as directory:
         for line in calls:
             if not line.startswith("timeout "):
                 continue
-            expected_timeout = "600s" if "docker.osgeo.org/geoserver:" in line else "60s"
+            expected_timeout = "1800s" if "docker.osgeo.org/geoserver:" in line else "60s"
             assert line.startswith(f"timeout {expected_timeout} docker pull "), (mode, args, line)
         if index == 0:
             assert [line.split()[-1] for line in calls if line.startswith("tag ")] == [

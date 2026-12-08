@@ -1611,8 +1611,26 @@ jobs:
             echo "- Package / save: \`${package_ms} / ${SAVE_MS:-0} ms\`"
           } >> "${GITHUB_STEP_SUMMARY}"
 
+      - name: Restore cached GeoServer image
+        id: geoserver-cache-restore
+        if: matrix.shard_name == 'Migration Source Imports' || startsWith(matrix.shard_name, 'Migration Source Imports ')
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/geoserver-image-cache
+          key: testcontainer-geoserver-amd64-7b85fe2fd5e6143c93fc2dc71db0a7f07dc966697da78050d327bfef1e05fa2b
+
+      - name: Load cached GeoServer image
+        if: steps.geoserver-cache-restore.outputs.cache-hit == 'true'
+        shell: bash
+        run: |
+          if [[ -f "${RUNNER_TEMP}/geoserver-image-cache/geoserver.tar" ]]; then
+            docker load -i "${RUNNER_TEMP}/geoserver-image-cache/geoserver.tar" || true
+          fi
+          rm -rf "${RUNNER_TEMP}/geoserver-image-cache"
+
       - name: Prepare shard Testcontainers images
-        timeout-minutes: 22
+        timeout-minutes: 33
         shell: bash
         env:
           SERVER_SHARD: ${{ matrix.shard_name }}
@@ -1633,6 +1651,28 @@ jobs:
           if (( ${#images[@]} > 0 )); then
             scripts/ci/prepare-testcontainer-images.sh ryuk "${images[@]}"
           fi
+
+      - name: Export GeoServer image for cache
+        id: geoserver-cache-export
+        if: (matrix.shard_name == 'Migration Source Imports' || startsWith(matrix.shard_name, 'Migration Source Imports ')) && steps.geoserver-cache-restore.outputs.cache-hit != 'true'
+        continue-on-error: true
+        shell: bash
+        run: |
+          mkdir -p "${RUNNER_TEMP}/geoserver-image-cache"
+          docker save docker.osgeo.org/geoserver:2.28.0 -o "${RUNNER_TEMP}/geoserver-image-cache/geoserver.tar"
+
+      - name: Save GeoServer image cache
+        if: steps.geoserver-cache-export.outcome == 'success'
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/geoserver-image-cache
+          key: testcontainer-geoserver-amd64-7b85fe2fd5e6143c93fc2dc71db0a7f07dc966697da78050d327bfef1e05fa2b
+
+      - name: Clean exported GeoServer image tarball
+        if: always() && (matrix.shard_name == 'Migration Source Imports' || startsWith(matrix.shard_name, 'Migration Source Imports '))
+        shell: bash
+        run: rm -rf "${RUNNER_TEMP}/geoserver-image-cache"
 
       - name: Run server test shard
         shell: bash

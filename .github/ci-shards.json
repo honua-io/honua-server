@@ -7190,7 +7190,7 @@
       "dispatch_rank": 4.2,
       "artifact_suffix": "migration-source-imports",
       "log_name": "server-tests-migration-source-imports",
-      "timeout_minutes": 35,
+      "timeout_minutes": 70,
       "test_timeout_minutes": 25,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
