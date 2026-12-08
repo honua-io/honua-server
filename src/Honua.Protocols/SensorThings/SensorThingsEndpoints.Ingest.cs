@@ -34,7 +34,10 @@ internal static partial class SensorThingsIngestEndpoints
             .Produces<StaObservation>(201, "application/json")
             .Produces<StaObservationBulkResult>(201, "application/json")
             .Produces(400)
-            .Produces(404), allowAnonymousWrites);
+            .Produces(401)
+            .Produces(403)
+            .Produces(404)
+            .Produces(409), allowAnonymousWrites);
 
         ConfigureWriteAuthorization(endpoints.MapPost("/sta/v1.1/Datastreams({id:long})/Observations", SensorThingsEndpoints.HandleCoreWrite)
             .WithDisplayName("STA Create Datastream Observation")
@@ -44,7 +47,10 @@ internal static partial class SensorThingsIngestEndpoints
             .Accepts<StaObservationCreate>("application/json")
             .Produces<StaObservation>(201, "application/json")
             .Produces(400)
-            .Produces(404), allowAnonymousWrites);
+            .Produces(401)
+            .Produces(403)
+            .Produces(404)
+            .Produces(409), allowAnonymousWrites);
 
         ConfigureWriteAuthorization(endpoints.MapPost("/sta/v1.1/Datastreams", SensorThingsEndpoints.HandleCoreWrite)
             .WithDisplayName("STA Create Datastream")
@@ -53,7 +59,11 @@ internal static partial class SensorThingsIngestEndpoints
             .WithTags("SensorThings")
             .Accepts<StaDatastreamCreate>("application/json")
             .Produces<StaDatastream>(201, "application/json")
-            .Produces(400), allowAnonymousWrites);
+            .Produces(400)
+            .Produces(401)
+            .Produces(403)
+            .Produces(404)
+            .Produces(409), allowAnonymousWrites);
 
         return endpoints;
     }

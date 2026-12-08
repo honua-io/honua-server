@@ -5,6 +5,13 @@ using System.Text.Json;
 
 namespace Honua.Core.Features.SensorThings.Abstractions;
 
+// Intentional divergence from IFeatureQueryService / IFeatureEditPipeline:
+// OGC SensorThings API v1.0/v1.1 models an eight-entity relational sensing graph backed by
+// dedicated sta_* tables and partitioned observation storage (supporting deep inserts,
+// HistoricalLocation side effects, Table 23 cascade deletes, and navigation-path OData
+// filters) rather than generic feature layers. Shared OData filter parsing and SQL
+// translation primitives (IFilterExpressionService / PostgresSqlFilterTranslator) are reused
+// directly without duplicating filter semantics.
 public interface ISensorThingsEntityStore
 {
     Honua.Core.Queries.Filters.SqlFragment TranslateFilter(string entitySet, Honua.Core.Queries.Filters.FilterExpression expression);

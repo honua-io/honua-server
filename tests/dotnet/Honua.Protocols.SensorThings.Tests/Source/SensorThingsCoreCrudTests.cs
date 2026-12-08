@@ -133,12 +133,12 @@ public sealed class SensorThingsCoreCrudTests : IAsyncLifetime
             _ => $"/sta/v1.1/{set}({Id(entity)})",
         };
         using var patch = await admin.PatchAsync(path, Body(new JsonObject { [property] = value.DeepClone() }));
-        patch.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        patch.StatusCode.Should().Be(HttpStatusCode.OK);
         var updated = await ReadAsync($"{set}({Id(entity)})");
         if (set == "HistoricalLocations") DateTimeOffset.Parse(updated[property]!.GetValue<string>(), System.Globalization.CultureInfo.InvariantCulture).Should().Be(DateTimeOffset.Parse(value.GetValue<string>(), System.Globalization.CultureInfo.InvariantCulture));
         else JsonNode.DeepEquals(updated[property], value).Should().BeTrue();
         using var deleted = await admin.DeleteAsync(path);
-        deleted.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        deleted.StatusCode.Should().Be(HttpStatusCode.OK);
         using var missing = await _fixture.Client.GetAsync(path);
         missing.StatusCode.Should().Be(HttpStatusCode.NotFound);
     }
@@ -169,9 +169,9 @@ public sealed class SensorThingsCoreCrudTests : IAsyncLifetime
         using var patchFeature = await admin.PatchAsync(
             $"/sta/v1.1/FeaturesOfInterest({featureId})",
             Body(new JsonObject { ["description"] = "Updated feature" }));
-        patchFeature.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        patchFeature.StatusCode.Should().Be(HttpStatusCode.OK);
         using var deleteFeature = await admin.DeleteAsync($"/sta/v1.1/FeaturesOfInterest({featureId})");
-        deleteFeature.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        deleteFeature.StatusCode.Should().Be(HttpStatusCode.OK);
 
         using var sensor = await admin.PostAsync(
             "/sta/v1.1/Sensors",
@@ -185,7 +185,7 @@ public sealed class SensorThingsCoreCrudTests : IAsyncLifetime
         sensor.StatusCode.Should().Be(HttpStatusCode.Created, await sensor.Content.ReadAsStringAsync());
         var sensorId = Id(JsonNode.Parse(await sensor.Content.ReadAsStringAsync())!.AsObject());
         using var deleteSensor = await admin.DeleteAsync($"/sta/v1.1/Sensors({sensorId})");
-        deleteSensor.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        deleteSensor.StatusCode.Should().Be(HttpStatusCode.OK);
 
         using var property = await admin.PostAsync(
             "/sta/v1.1/ObservedProperties",
@@ -200,9 +200,9 @@ public sealed class SensorThingsCoreCrudTests : IAsyncLifetime
         using var patchProperty = await admin.PatchAsync(
             $"/sta/v1.1/ObservedProperties({propertyId})",
             Body(new JsonObject { ["description"] = "Updated property" }));
-        patchProperty.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        patchProperty.StatusCode.Should().Be(HttpStatusCode.OK);
         using var deleteProperty = await admin.DeleteAsync($"/sta/v1.1/ObservedProperties({propertyId})");
-        deleteProperty.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        deleteProperty.StatusCode.Should().Be(HttpStatusCode.OK);
     }
 
     [IntegrationTest]
@@ -329,22 +329,23 @@ public sealed class SensorThingsCoreCrudTests : IAsyncLifetime
         var thing = await CreateAsync("Things", new JsonObject { ["name"] = "Device", ["description"] = "Synthetic", ["properties"] = new JsonObject { ["keep"] = 1, ["change"] = 2 }, ["Locations"] = new JsonArray(Reference(Id(first))) });
         var stream = await CreateAsync("Datastreams", Datastream(Id(thing)));
         using var admin = _fixture.CreateAdminClient();
-        using var patch = await admin.PatchAsync($"/sta/v1.1/Things({Id(thing)})", Body(new JsonObject { ["@iot.id"] = 999999, ["properties"] = new JsonObject { ["change"] = 3 }, ["Locations"] = new JsonArray(Reference(Id(second))) }));
-        patch.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        using var patchBody = Body(new JsonObject { ["@iot.id"] = 999999, ["properties"] = new JsonObject { ["change"] = 3 }, ["Locations"] = new JsonArray(Reference(Id(first)), Reference(Id(second))) });
+        using var patch = await admin.PatchAsync($"/sta/v1.1/Things({Id(thing)})", patchBody);
+        patch.StatusCode.Should().Be(HttpStatusCode.OK);
         var updated = await ReadAsync($"Things({Id(thing)})");
         updated["properties"]!["keep"]!.GetValue<int>().Should().Be(1);
         updated["properties"]!["change"]!.GetValue<int>().Should().Be(3);
         var locations = await ReadAsync($"Things({Id(thing)})/Locations");
         locations["value"]!.AsArray().Count.Should().Be(2);
         using var units = await admin.PatchAsync($"/sta/v1.1/Datastreams({Id(stream)})", Body(new JsonObject { ["unitOfMeasurement"] = new JsonObject { ["symbol"] = "degC" } }));
-        units.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        units.StatusCode.Should().Be(HttpStatusCode.OK);
         var changedStream = await ReadAsync($"Datastreams({Id(stream)})");
         changedStream["unitOfMeasurement"]!["name"]!.GetValue<string>().Should().Be("Celsius");
         var history = await ReadAsync($"Locations({Id(first)})/HistoricalLocations");
         history["value"]!.AsArray().Should().NotBeEmpty();
         var historyIds = history["value"]!.AsArray().Select(node => Id(node!.AsObject())).ToArray();
         using var deleted = await admin.DeleteAsync($"/sta/v1.1/Locations({Id(first)})");
-        deleted.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        deleted.StatusCode.Should().Be(HttpStatusCode.OK);
         foreach (var id in historyIds)
         {
             using var response = await _fixture.Client.GetAsync($"/sta/v1.1/HistoricalLocations({id})");
@@ -461,7 +462,7 @@ public sealed class SensorThingsCoreCrudTests : IAsyncLifetime
         reversed["value"]!.AsArray().Should().OnlyContain(node => node!["result"]!.GetValue<double>() > 20);
         using var admin = _fixture.CreateAdminClient();
         using var response = await admin.PatchAsync($"/sta/v1.1/Observations({ids[0]})", Body(new JsonObject { ["phenomenonTime"] = "2026-01-03T00:00:00Z", ["result"] = 14.75 }));
-        response.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
         var patched = await ReadAsync($"Observations({ids[0]})");
         patched["phenomenonTime"]!.GetValue<string>().Should().NotContain("/");
         patched["result"]!.GetValue<double>().Should().Be(14.75);
@@ -580,8 +581,8 @@ public sealed class SensorThingsCoreCrudTests : IAsyncLifetime
         var unit = await ReadAsync($"Datastreams({Id(stream)})?$select=unitOfMeasurement/name");
         unit["unitOfMeasurement"]!.AsObject().Count.Should().Be(1);
         var reference = await ReadAsync($"Datastreams({Id(stream)})/Thing/$ref");
-        reference["value"]!.AsArray().Should().ContainSingle();
-        reference["value"]![0]!["@iot.selfLink"]!.GetValue<string>().Should().EndWith($"Things({Id(thing)})");
+        reference.Count.Should().Be(1);
+        reference["@iot.selfLink"]!.GetValue<string>().Should().EndWith($"Things({Id(thing)})");
         using var unsupported = await _fixture.Client.GetAsync("/sta/v1.1/Things?$search=unsupported");
         unsupported.StatusCode.Should().Be(HttpStatusCode.NotImplemented);
     }
@@ -632,13 +633,20 @@ public sealed class SensorThingsCoreCrudTests : IAsyncLifetime
         var alternate = await CreateAsync("Locations", alternateBody);
         var thing = await CreateAsync("Things", new JsonObject { ["name"] = "Encoding device", ["description"] = "Synthetic", ["Locations"] = new JsonArray(Reference(Id(first))) });
         using var admin = _fixture.CreateAdminClient();
-        using var invalid = await admin.PatchAsync($"/sta/v1.1/Things({Id(thing)})", Body(new JsonObject { ["Locations"] = new JsonArray(Reference(Id(duplicate))) }));
+        using var invalidBody = Body(new JsonObject { ["Locations"] = new JsonArray(Reference(Id(first)), Reference(Id(duplicate))) });
+        using var invalid = await admin.PatchAsync($"/sta/v1.1/Things({Id(thing)})", invalidBody);
         invalid.StatusCode.Should().Be(HttpStatusCode.BadRequest);
-        using var valid = await admin.PatchAsync($"/sta/v1.1/Things({Id(thing)})", Body(new JsonObject { ["Locations"] = new JsonArray(Reference(Id(alternate))) }));
-        valid.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        using var replacedBody = Body(new JsonObject { ["Locations"] = new JsonArray(Reference(Id(duplicate))) });
+        using var replaced = await admin.PatchAsync($"/sta/v1.1/Things({Id(thing)})", replacedBody);
+        replaced.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await ReadAsync($"Things({Id(thing)})/Locations"))["value"]!.AsArray().Select(node => Id(node!.AsObject())).Should().Equal(Id(duplicate));
+        using var validBody = Body(new JsonObject { ["Locations"] = new JsonArray(Reference(Id(first)), Reference(Id(alternate))) });
+        using var valid = await admin.PatchAsync($"/sta/v1.1/Things({Id(thing)})", validBody);
+        valid.StatusCode.Should().Be(HttpStatusCode.OK);
         var before = (await ReadAsync($"Things({Id(thing)})/HistoricalLocations?$count=true"))["@iot.count"]!.GetValue<long>();
-        using var repeated = await admin.PatchAsync($"/sta/v1.1/Things({Id(thing)})", Body(new JsonObject { ["Locations"] = new JsonArray(Reference(Id(alternate))) }));
-        repeated.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        using var repeatedBody = Body(new JsonObject { ["Locations"] = new JsonArray(Reference(Id(first)), Reference(Id(alternate))) });
+        using var repeated = await admin.PatchAsync($"/sta/v1.1/Things({Id(thing)})", repeatedBody);
+        repeated.StatusCode.Should().Be(HttpStatusCode.OK);
         (await ReadAsync($"Things({Id(thing)})/HistoricalLocations?$count=true"))["@iot.count"]!.GetValue<long>().Should().Be(before);
         using var collision = await admin.PatchAsync($"/sta/v1.1/Locations({Id(alternate)})", Body(new JsonObject { ["encodingType"] = "application/geo+json" }));
         collision.StatusCode.Should().Be(HttpStatusCode.BadRequest);
@@ -727,6 +735,7 @@ public sealed class SensorThingsCoreCrudTests : IAsyncLifetime
     }
 
     [IntegrationTest]
+    [SecurityTest]
     [Operation(Operations.Create)]
     [Endpoint("POST /sta/v1.1/Locations")]
     [Endpoint("POST /sta/v1.1/Things({id})/Locations")]
@@ -793,10 +802,12 @@ public sealed class SensorThingsCoreCrudTests : IAsyncLifetime
             candidateBody["encodingType"] = "application/vnd.honua.test-location+json";
             var candidate = await CreateAsync("Locations", candidateBody);
             var thing = await CreateAsync("Things", new JsonObject { ["name"] = "Concurrent " + attempt, ["description"] = "Synthetic", ["Locations"] = new JsonArray(Reference(Id(first))) });
-            var patchEncoding = admin.PatchAsync($"/sta/v1.1/Locations({Id(candidate)})", Body(new JsonObject { ["encodingType"] = "application/geo+json" }));
-            var bind = admin.PatchAsync($"/sta/v1.1/Things({Id(thing)})", Body(new JsonObject { ["Locations"] = new JsonArray(Reference(Id(candidate))) }));
+            using var patchEncodingBody = Body(new JsonObject { ["encodingType"] = "application/geo+json" });
+            using var bindBody = Body(new JsonObject { ["Locations"] = new JsonArray(Reference(Id(first)), Reference(Id(candidate))) });
+            var patchEncoding = admin.PatchAsync($"/sta/v1.1/Locations({Id(candidate)})", patchEncodingBody);
+            var bind = admin.PatchAsync($"/sta/v1.1/Things({Id(thing)})", bindBody);
             var responses = await Task.WhenAll(patchEncoding, bind);
-            try { responses.Select(response => response.StatusCode).Should().BeEquivalentTo(new[] { HttpStatusCode.NoContent, HttpStatusCode.BadRequest }); }
+            try { responses.Select(response => response.StatusCode).Should().BeEquivalentTo(new[] { HttpStatusCode.OK, HttpStatusCode.BadRequest }); }
             finally { foreach (var response in responses) response.Dispose(); }
             var locations = (await ReadAsync($"Things({Id(thing)})/Locations"))["value"]!.AsArray();
             locations.Select(location => location!["encodingType"]!.GetValue<string>()).Should().OnlyHaveUniqueItems();
@@ -834,16 +845,16 @@ public sealed class SensorThingsCoreCrudTests : IAsyncLifetime
         filtered["value"]!.AsArray().Should().ContainSingle("filter geometry must match the computed response geometry");
         using var admin = _fixture.CreateAdminClient();
         using var patch = await admin.PatchAsync($"/sta/v1.1/Observations({observations[0]})", Body(new JsonObject { ["phenomenonTime"] = "2026-01-01T00:00:00Z/2026-01-02T00:00:00Z" }));
-        patch.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        patch.StatusCode.Should().Be(HttpStatusCode.OK);
         var changed = (await ReadAsync($"Datastreams({Id(stream)})"))["phenomenonTime"]!.GetValue<string>().Split('/');
         ParseInstant(changed[1]).Should().Be(ParseInstant("2026-01-03T00:00:00Z"));
         var other = await CreateAsync("Datastreams", Datastream(1));
         using var reparent = await admin.PatchAsync($"/sta/v1.1/Observations({observations[1]})", Body(new JsonObject { ["Datastream"] = Reference(Id(other)) }));
-        reparent.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        reparent.StatusCode.Should().Be(HttpStatusCode.OK);
         changed = (await ReadAsync($"Datastreams({Id(stream)})"))["phenomenonTime"]!.GetValue<string>().Split('/');
         ParseInstant(changed[1]).Should().Be(ParseInstant("2026-01-02T00:00:00Z"));
         using var delete = await admin.DeleteAsync($"/sta/v1.1/Observations({observations[0]})");
-        delete.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        delete.StatusCode.Should().Be(HttpStatusCode.OK);
         var cleared = await ReadAsync($"Datastreams({Id(stream)})");
         cleared.ContainsKey("phenomenonTime").Should().BeFalse();
         cleared.ContainsKey("resultTime").Should().BeFalse();
@@ -917,7 +928,7 @@ public sealed class SensorThingsCoreCrudTests : IAsyncLifetime
             var changeType = admin.PatchAsync($"/sta/v1.1/Datastreams({Id(stream)})", Body(new JsonObject { ["observationType"] = "http://www.opengis.net/def/observationType/OGC-OM/2.0/OM_CountObservation" }));
             var changeResult = admin.PatchAsync($"/sta/v1.1/Observations({Id(observation)})", Body(new JsonObject { ["result"] = 1.5 }));
             var responses = await Task.WhenAll(changeType, changeResult).WaitAsync(TimeSpan.FromSeconds(30));
-            try { responses.Select(response => response.StatusCode).Should().BeEquivalentTo(new[] { HttpStatusCode.NoContent, HttpStatusCode.BadRequest }); }
+            try { responses.Select(response => response.StatusCode).Should().BeEquivalentTo(new[] { HttpStatusCode.OK, HttpStatusCode.BadRequest }); }
             finally { foreach (var response in responses) response.Dispose(); }
             var finalStream = await ReadAsync($"Datastreams({Id(stream)})");
             var finalObservation = await ReadAsync($"Observations({Id(observation)})");
@@ -941,7 +952,7 @@ public sealed class SensorThingsCoreCrudTests : IAsyncLifetime
         await CreateAsync("Datastreams", streamBody);
         using var admin = _fixture.CreateAdminClient();
         using var patch = await admin.PatchAsync($"/sta/v1.1/Things({Id(thing)})", Body(new JsonObject { ["properties"] = new JsonObject { ["identifier"] = Id(thing) } }));
-        patch.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        patch.StatusCode.Should().Be(HttpStatusCode.OK);
         foreach (var filter in new[] { "properties/a eq properties/b", "properties/yes eq properties/alsoYes", "properties/yes ne properties/textYes", "properties/label eq name", "name eq properties/label", "properties/identifier eq id", "id eq properties/identifier", "properties/empty eq properties/missing", "properties/missing eq properties/alsoMissing", "properties/a ne properties/empty", "properties/empty ne name", "Datastreams/properties/label eq Locations/properties/label", "Locations/properties/enabled eq Datastreams/properties/enabled" })
         {
             var page = await ReadAsync("Things?$filter=" + Uri.EscapeDataString($"id eq {Id(thing)} and ({filter})"));
@@ -966,5 +977,105 @@ public sealed class SensorThingsCoreCrudTests : IAsyncLifetime
             var page = await ReadAsync("Things?$filter=" + Uri.EscapeDataString($"id eq {Id(thing)} and ({filter})"));
             page["value"]!.AsArray().Should().ContainSingle(filter);
         }
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Query)]
+    [Endpoint("GET /sta/v1.1/Observations")]
+    [Endpoint("GET /sta/v1.1/Observations({id})/resultTime")]
+    [Endpoint("GET /sta/v1.1/Locations")]
+    [Endpoint("GET /sta/v1.1/FeaturesOfInterest")]
+    public async Task Sta10CiteConformance_QueryPriorityNullPropertyAndGeometryOrderBy()
+    {
+        var locationA = await CreateAsync("Locations", new JsonObject { ["name"] = "STA Loc A", ["description"] = "A", ["encodingType"] = "application/vnd.geo+json", ["location"] = JsonNode.Parse("""{"type":"Point","coordinates":[-117.05,51.05]}""") });
+        var locationB = await CreateAsync("Locations", new JsonObject { ["name"] = "STA Loc B", ["description"] = "B", ["encodingType"] = "application/vnd.geo+json", ["location"] = JsonNode.Parse("""{"type":"Point","coordinates":[-100.05,50.05]}""") });
+        var thing = await CreateAsync("Things", new JsonObject { ["name"] = "STA Priority Thing", ["description"] = "CITE priority ordering", ["Locations"] = new JsonArray(Reference(Id(locationA))) });
+        var stream = await CreateAsync("Datastreams", Datastream(Id(thing)));
+        var feature = await CreateAsync("FeaturesOfInterest", new JsonObject { ["name"] = "STA FoI", ["description"] = "FoI", ["encodingType"] = "application/vnd.geo+json", ["feature"] = locationA["location"]!.DeepClone() });
+
+        long? firstObsId = null;
+        for (var i = 1; i <= 12; i++)
+        {
+            var obs = await CreateAsync("Observations", new JsonObject
+            {
+                ["phenomenonTime"] = $"2015-03-{i:D2}T00:00:00Z",
+                ["result"] = i,
+                ["Datastream"] = Reference(Id(stream)),
+                ["FeatureOfInterest"] = Reference(Id(feature))
+            });
+            firstObsId ??= Id(obs);
+        }
+
+        // Mirrors ets-sta10 Capability3Tests.checkQueriesPriorityOrdering:
+        // lexicographic string comparison on Observation.result ('4'..'9' => 6 rows),
+        // ordered by phenomenonTime asc, skip 2, top 1 => result == 6 (preserved as integer).
+        var priority = await ReadAsync(
+            $"Datastreams({Id(stream)})/Observations?$count=true&$top=1&$skip=2&$orderby={Uri.EscapeDataString("phenomenonTime asc")}&$filter={Uri.EscapeDataString("result gt '3'")}");
+        priority["@iot.count"]!.GetValue<long>().Should().Be(6);
+        priority["value"]!.AsArray().Should().ContainSingle();
+        priority["value"]![0]!["result"]!.GetValue<int>().Should().Be(6);
+
+        // STA 1.0 §9.2.4: JSON property read for a null property returns 200 OK with {"resultTime": null}.
+        var nullResultTime = await ReadAsync($"Observations({firstObsId})/resultTime");
+        nullResultTime.Count.Should().Be(1);
+        nullResultTime.ContainsKey("resultTime").Should().BeTrue();
+        nullResultTime["resultTime"].Should().BeNull();
+
+        // STA 1.0 Level 3 $orderby on location and feature properties must succeed.
+        var orderedLocations = await ReadAsync($"Locations?$filter={Uri.EscapeDataString($"id eq {Id(locationA)} or id eq {Id(locationB)}")}&$orderby={Uri.EscapeDataString("location asc")}");
+        orderedLocations["value"]!.AsArray().Should().HaveCount(2);
+        var orderedFeatures = await ReadAsync($"FeaturesOfInterest?$filter={Uri.EscapeDataString($"id eq {Id(feature)}")}&$orderby={Uri.EscapeDataString("feature desc")}");
+        orderedFeatures["value"]!.AsArray().Should().ContainSingle();
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Update)]
+    [Endpoint("PATCH /sta/v1.1/Locations({id})")]
+    [Endpoint("PATCH /sta/v1.1/Observations({id})")]
+    [Endpoint("GET /sta/v1.1/Observations")]
+    public async Task PatchLocation_ReplacesGeoJsonPayloadAndRejectsInvalidNavigatedFilterLiterals()
+    {
+        using var admin = _fixture.CreateAdminClient();
+        var location = await CreateAsync("Locations", Location("Replaceable GeoJSON"));
+
+        using var featurePatchBody = Body(new JsonObject
+        {
+            ["location"] = new JsonObject
+            {
+                ["type"] = "Feature",
+                ["geometry"] = new JsonObject
+                {
+                    ["type"] = "Point",
+                    ["coordinates"] = new JsonArray(-122.4, 37.8)
+                },
+                ["properties"] = new JsonObject { ["label"] = "SF" }
+            }
+        });
+        using var patchResponse = await admin.PatchAsync($"/sta/v1.1/Locations({Id(location)})", featurePatchBody);
+        patchResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+        var updatedLocation = (await ReadAsync($"Locations({Id(location)})"))["location"]!.AsObject();
+        updatedLocation["type"]!.GetValue<string>().Should().Be("Feature");
+        updatedLocation.ContainsKey("coordinates").Should().BeFalse("PATCH must replace GeoJSON location payloads rather than merging old Point coordinates");
+
+        // resultTime only accepts instants, never ISO 8601 intervals.
+        var thing = await CreateAsync("Things", new JsonObject { ["name"] = "TimeCheck", ["description"] = "TimeCheck" });
+        var stream = await CreateAsync("Datastreams", Datastream(Id(thing)));
+        var feature = await SensorThingsTestData.CreateFeatureAsync(_fixture);
+        var observation = await CreateAsync("Observations", new JsonObject
+        {
+            ["result"] = 10,
+            ["phenomenonTime"] = "2026-01-01T00:00:00Z",
+            ["Datastream"] = Reference(Id(stream)),
+            ["FeatureOfInterest"] = Reference(feature)
+        });
+        using var badResultTimeBody = Body(new JsonObject { ["resultTime"] = "2026-01-01T00:00:00Z/2026-01-02T00:00:00Z" });
+        using var badResultTime = await admin.PatchAsync($"/sta/v1.1/Observations({Id(observation)})", badResultTimeBody);
+        badResultTime.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+
+        // Navigated identifier comparisons and non-datetime timestamp literals must return 400 (not 500).
+        using var badNavId = await admin.GetAsync("/sta/v1.1/Observations?$filter=" + Uri.EscapeDataString("Datastream/id eq 'abc'"));
+        badNavId.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        using var badTimestamp = await admin.GetAsync("/sta/v1.1/Observations?$filter=" + Uri.EscapeDataString("phenomenonTime eq 123"));
+        badTimestamp.StatusCode.Should().Be(HttpStatusCode.BadRequest);
     }
 }

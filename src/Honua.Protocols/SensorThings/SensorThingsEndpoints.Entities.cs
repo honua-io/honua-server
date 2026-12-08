@@ -65,15 +65,34 @@ internal static partial class SensorThingsEndpoints
         ConfigureNavigation(endpoints.MapGet("/sta/v1.1/HistoricalLocations({id:long})/Locations", HandleCoreRead), "HistoricalLocationsLocations");
         ConfigureNavigation(endpoints.MapGet("/sta/v1.1/Observations({id:long})/FeatureOfInterest", HandleCoreRead), "ObservationsFeatureOfInterest");
         ConfigureNavigation(endpoints.MapGet("/sta/v1.1/FeaturesOfInterest({id:long})/Observations", HandleCoreRead), "FeaturesOfInterestObservations");
-        endpoints.MapGet("/sta/v1.1/{**resourcePath}", HandleCoreRead).WithTags("SensorThings").Produces(401).Produces(403);
-        var writes = endpoints.MapMethods("/sta/v1.1/{**resourcePath}", ["POST", "PATCH", "DELETE", "PUT"], HandleCoreWrite).WithTags("SensorThings");
+        endpoints.MapGet("/sta/v1.1/{**resourcePath}", HandleCoreRead)
+            .AddEndpointFilter(EnforceReadAccessAsync)
+            .WithTags("SensorThings")
+            .Produces(401)
+            .Produces(403);
+        var writes = endpoints.MapMethods("/sta/v1.1/{**resourcePath}", ["POST", "PATCH", "DELETE", "PUT"], HandleCoreWrite)
+            .WithTags("SensorThings")
+            .Produces(200)
+            .Produces(201)
+            .Produces(400)
+            .Produces(401)
+            .Produces(403)
+            .Produces(404)
+            .Produces(409);
         if (endpoints.ServiceProvider.GetRequiredService<IConfiguration>().GetValue<bool>(SensorThingsOptions.AllowAnonymousWritesDangerouslyPath)) writes.AllowAnonymous();
         else writes.RequireAdminAuthorization();
     }
 
     private static void ConfigureCoreWrite(RouteHandlerBuilder route, IEndpointRouteBuilder endpoints)
     {
-        route.WithTags("SensorThings").Produces(201).Produces(204).Produces(400).Produces(404);
+        route.WithTags("SensorThings")
+            .Produces(200)
+            .Produces(201)
+            .Produces(400)
+            .Produces(401)
+            .Produces(403)
+            .Produces(404)
+            .Produces(409);
         if (endpoints.ServiceProvider.GetRequiredService<IConfiguration>().GetValue<bool>(SensorThingsOptions.AllowAnonymousWritesDangerouslyPath)) route.AllowAnonymous();
         else route.RequireAdminAuthorization();
     }
@@ -228,17 +247,23 @@ internal static partial class SensorThingsEndpoints
                 {
                     JsonNode? value = shaped;
                     var members = property.Split('/');
-                    foreach (var member in members)
+                    for (var memberIndex = 0; memberIndex < members.Length; memberIndex++)
                     {
+                        var member = members[memberIndex];
                         if (value is null) return Results.NoContent();
                         if (value is not JsonObject complex || !complex.TryGetPropertyValue(member, out value))
                             return StandardErrorHelpers.CreateNotFound(context, "Entity property was not found.");
                     }
-                    if (value is null) return Results.NoContent();
+                    if (value is null)
+                    {
+                        return resource.Raw
+                            ? Results.NoContent()
+                            : JsonResponse(new JsonObject { [members[^1]] = null });
+                    }
                     return resource.Raw ? Results.Text(value is JsonValue scalar && scalar.TryGetValue<string>(out var text) ? text : value.ToJsonString(), "text/plain")
                         : JsonResponse(new JsonObject { [members[^1]] = value.DeepClone() });
                 }
-                if (resource.Reference) return JsonResponse(new JsonObject { ["value"] = new JsonArray(new JsonObject { ["@iot.selfLink"] = $"{StaBase(context)}/{resource.Set}({id.ToString(CultureInfo.InvariantCulture)})" }) });
+                if (resource.Reference) return JsonResponse(new JsonObject { ["@iot.selfLink"] = $"{StaBase(context)}/{resource.Set}({id.ToString(CultureInfo.InvariantCulture)})" });
                 return JsonResponse(shaped);
             }
             budget.ChargeQuery();
@@ -452,7 +477,7 @@ internal static partial class SensorThingsEndpoints
             if (context.Request.Method == "DELETE")
             {
                 if (resource.Id is null) throw new SensorThingsValidationException("DELETE requires an entity identifier.");
-                return await store.DeleteEntityAsync(resource.Set, resource.Id.Value, context.RequestAborted).ConfigureAwait(false) ? Results.NoContent() : StandardErrorHelpers.CreateNotFound(context, "Sensing entity was not found.");
+                return await store.DeleteEntityAsync(resource.Set, resource.Id.Value, context.RequestAborted).ConfigureAwait(false) ? Results.Ok() : StandardErrorHelpers.CreateNotFound(context, "Sensing entity was not found.");
             }
             if (!context.Request.HasJsonContentType()) return StandardErrorHelpers.CreateUnsupportedMediaType(context, "Entity mutation requires application/json.");
             using var document = await JsonDocument.ParseAsync(context.Request.Body, cancellationToken: context.RequestAborted).ConfigureAwait(false);
@@ -470,7 +495,15 @@ internal static partial class SensorThingsEndpoints
             if (context.Request.Method == "PATCH")
             {
                 if (resource.Id is null) throw new SensorThingsValidationException("PATCH requires an entity identifier.");
-                return await store.PatchEntityAsync(resource.Set, resource.Id.Value, body, context.RequestAborted).ConfigureAwait(false) ? Results.NoContent() : StandardErrorHelpers.CreateNotFound(context, "Sensing entity was not found.");
+                if (!await store.PatchEntityAsync(resource.Set, resource.Id.Value, body, context.RequestAborted).ConfigureAwait(false))
+                    return StandardErrorHelpers.CreateNotFound(context, "Sensing entity was not found.");
+                var patched = await store.GetEntityAsync(resource.Set, resource.Id.Value, context.RequestAborted).ConfigureAwait(false);
+                if (patched is null) return Results.Ok();
+                var patchTranslator = context.RequestServices.GetRequiredService<StaFilterTranslator>();
+                var patchPlan = StaQueryPlan.CreateFromOptions(new StaQueryOptions(), StaEntitySchema.For(resource.Set), patchTranslator).Plan!;
+                var patchShaped = await ShapeEntityAsync(context, store, patchTranslator, resource.Set, patched.Value, patchPlan, 0, new ExpansionBudget()).ConfigureAwait(false);
+                CoreMutationLog.Completed(logger, context.Request.Method, resource.Set, resource.Id.Value);
+                return JsonResponse(patchShaped, 200);
             }
             if (resource.Id is not null) throw new SensorThingsValidationException("POST requires an entity collection.");
             if (resource.ParentSet is not null)
@@ -483,11 +516,15 @@ internal static partial class SensorThingsEndpoints
             }
             var id = await store.CreateEntityAsync(resource.Set, body, context.RequestAborted).ConfigureAwait(false);
             var entity = await store.GetEntityAsync(resource.Set, id, context.RequestAborted).ConfigureAwait(false);
-            var translator = context.RequestServices.GetRequiredService<StaFilterTranslator>();
-            var plan = StaQueryPlan.CreateFromOptions(new StaQueryOptions(), StaEntitySchema.For(resource.Set), translator).Plan!;
-            var shaped = await ShapeEntityAsync(context, store, translator, resource.Set, entity!.Value, plan, 0, new ExpansionBudget()).ConfigureAwait(false);
             context.Response.Headers.Location = $"{StaBase(context)}/{resource.Set}({id.ToString(CultureInfo.InvariantCulture)})";
             CoreMutationLog.Completed(logger, context.Request.Method, resource.Set, id);
+            if (entity is null)
+            {
+                return Results.StatusCode(201);
+            }
+            var translator = context.RequestServices.GetRequiredService<StaFilterTranslator>();
+            var plan = StaQueryPlan.CreateFromOptions(new StaQueryOptions(), StaEntitySchema.For(resource.Set), translator).Plan!;
+            var shaped = await ShapeEntityAsync(context, store, translator, resource.Set, entity.Value, plan, 0, new ExpansionBudget()).ConfigureAwait(false);
             return JsonResponse(shaped, 201);
         }
         catch (ResourceNotFoundException) { return StandardErrorHelpers.CreateNotFound(context, "Sensing resource was not found."); }
@@ -496,7 +533,7 @@ internal static partial class SensorThingsEndpoints
         catch (SensorThingsValidationException ex) { return StandardErrorHelpers.CreateBadRequest(context, ex.Message); }
     }
 
-    private static IResult JsonResponse(JsonNode value, int status = 200) => Results.Json(JsonSerializer.SerializeToElement(value, SensorThingsJsonContext.Default.JsonNode), SensorThingsJsonContext.Default.JsonElement, statusCode: status);
+    private static IResult JsonResponse(JsonNode value, int status = 200) => Results.Json(value, SensorThingsJsonContext.Default.JsonNode, statusCode: status);
     private sealed class ResourceNotFoundException : Exception;
     private sealed class UnsupportedQueryOptionException(string message) : Exception(message);
 }

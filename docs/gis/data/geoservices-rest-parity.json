@@ -871,6 +871,25 @@
           "notes": "Hex or square grid binning over Web Mercator. cellSize is meters and is clamped to [Limits.Analytics.MinDensityCellSizeMeters, Limits.Analytics.MaxDensityCellSizeMeters]. Output rows include cellId and featureCount; optional weightField adds a weighted sum column named weight. Shared filters include where, objectIds, geometry/geometryType/inSR/spatialRel, and time/timeRelation; distance-based esri spatial relationships are rejected because distance is operation-specific on the analytics slice. Returns application/geo\u002Bjson with WGS84 coordinates, numberReturned = features.length, and metadata.operation/inputTruncated/resultTruncated/maxInputFeatures/maxOutputRows. FeatureServer-style f is accepted for parity but does not change the response media type; unsupported POST content types return HTTP 415 Unsupported Media Type. Output bounded by Limits.Analytics.MaxDensityCells. Requires the active analytics.density entitlement (ADR-0024); requests without it return HTTP 402 Payment Required. Deployments without a PostGIS-backed analytics reader (for example the DuckDB read-only provider) return HTTP 501 Not Implemented via TryGetAnalyticsReader."
         },
         {
+          "name": "Replica conflict receipt (Honua extension)",
+          "status": "implemented",
+          "geoServicesPaths": [
+            "/FeatureServer/replicas/{replicaId}/conflicts/{conflictId}"
+          ],
+          "honuaEndpoints": [
+            "GET /rest/services/{serviceId}/FeatureServer/replicas/{replicaId}/conflicts/{conflictId}"
+          ],
+          "capabilityMaturity": [
+            "preview"
+          ],
+          "honuaExtension": {
+            "extension": "honua-offline-sync",
+            "edition": "Pro",
+            "featureKey": "fieldops.offline-sync"
+          },
+          "notes": "Owner-scoped, read-only status receipt for a single replica conflict. Enforces strict authenticated replica-owner isolation (no admin override, masked 404 for non-owners) and omits operator-only review details so field workers can confirm finalized resolution of their exact held conflict ID before reopening the site."
+        },
+        {
           "name": "Query H3 (Honua extension)",
           "status": "implemented",
           "geoServicesPaths": [

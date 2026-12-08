@@ -171,12 +171,7 @@ internal static class FeatureRegistrationExtensions
         services.AddStac();
 #endif
 #if !HONUA_EXCLUDE_SENSORTHINGS
-        // Preview gate: SensorThings is off by default. Set
-        // Capabilities__Experimental__serve.sensorthings__Enabled=true to opt in.
-        if (CapabilityFlagOptions.IsExperimentalEnabled(configuration, "serve.sensorthings"))
-        {
-            services.AddSensorThings();
-        }
+        services.AddSensorThings();
 #endif
         services.AddStaticMap();
         services.AddTerrain();
@@ -468,14 +463,12 @@ internal static class FeatureRegistrationExtensions
         }
 #endif
 #if !HONUA_EXCLUDE_SENSORTHINGS
-        if (enabledProtocols.Contains("sensorthings")
-            && CapabilityFlagOptions.IsExperimentalEnabled(configuration, "serve.sensorthings"))
+        if (enabledProtocols.Contains("sensorthings"))
         {
             endpoints.MapSensorThingsEndpoints();
         }
-#else
-        _ = configuration;
 #endif
+        _ = configuration;
 #if HONUA_EXCLUDE_OGC_CLASSIC && HONUA_EXCLUDE_ODATA && HONUA_EXCLUDE_STAC && HONUA_EXCLUDE_SENSORTHINGS
         _ = endpoints;
         _ = enabledProtocols;

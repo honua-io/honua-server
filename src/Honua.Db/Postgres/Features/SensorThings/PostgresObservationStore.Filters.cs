@@ -23,7 +23,7 @@ internal sealed partial class PostgresObservationStore
 
     public SqlFragment TranslateOrderExpression(string entitySet, FilterExpression expression)
     {
-        if (expression is PropertyReference { PropertyName: "unitOfMeasurement" or "properties" or "parameters" or "location" or "feature" or "observedArea" or "resultQuality" })
+        if (expression is PropertyReference { PropertyName: "unitOfMeasurement" or "properties" or "parameters" or "observedArea" or "resultQuality" })
             throw new SensorThingsValidationException("$orderby requires a primitive property or expression.");
         var context = FilterTranslationContext.FromColumns([], "id", "location", 4326, GeometryType.GeometryCollection, entitySet, true);
         return new SensingFilterVisitor(PlanningSensingTables, expression is PropertyReference).Translate(expression, context);
@@ -80,6 +80,10 @@ internal sealed partial class PostgresObservationStore
                 if (column.Type == NpgsqlDbType.Jsonb && column.Name is not ("location" or "feature" or "observedArea")) return rawJsonProperties ? $"NULLIF({sql},'null'::jsonb)" : JsonScalar(sql, null);
                 if (column.Name is "location" or "feature" or "observedArea")
                 {
+                    if (rawJsonProperties && column.Name is "location" or "feature")
+                    {
+                        return sql + "::text";
+                    }
                     return GeoJsonGeometrySql(sql, column.Name is "location" or "feature" ? alias + ".encoding_type" : null);
                 }
                 return sql;
@@ -247,17 +251,32 @@ internal sealed partial class PostgresObservationStore
             {
                 var reference = Reference(property, context);
                 var column = LeafColumn(reference.Set, reference.Path);
-                if (column?.Type == NpgsqlDbType.TimestampTz && literal.Value is string text)
+                if (column?.Type == NpgsqlDbType.TimestampTz && literal.Type != LiteralType.Null)
                 {
-                    if (!DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var instant)) throw new SensorThingsValidationException("Time filter requires an ISO 8601 instant.");
-                    binary = binary.Left is Literal ? binary with { Left = new Literal(instant, LiteralType.DateTime) } : binary with { Right = new Literal(instant, LiteralType.DateTime) };
+                    if (literal.Value is string text)
+                    {
+                        if (!DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var instant)) throw new SensorThingsValidationException("Time filter requires an ISO 8601 instant.");
+                        binary = binary.Left is Literal ? binary with { Left = new Literal(instant, LiteralType.DateTime) } : binary with { Right = new Literal(instant, LiteralType.DateTime) };
+                    }
+                    else if (literal.Type != LiteralType.DateTime)
+                    {
+                        throw new SensorThingsValidationException("Time filter requires an ISO 8601 instant.");
+                    }
                 }
                 if (column?.Type == NpgsqlDbType.Text && literal.Type != LiteralType.Text && literal.Type != LiteralType.Null) throw new SensorThingsValidationException("Text property comparisons require a quoted string.");
-                if (reference.Path is "id" or "@iot.id" && literal.Type != LiteralType.Number) throw new SensorThingsValidationException("Identifier comparisons require an integer.");
+                var leafPath = reference.Path.LastIndexOf('/') is var slashIndex and >= 0 ? reference.Path[(slashIndex + 1)..] : reference.Path;
+                if (leafPath is "id" or "@iot.id" && literal.Type != LiteralType.Number && literal.Type != LiteralType.Null) throw new SensorThingsValidationException("Identifier comparisons require an integer.");
                 if (IsJsonProperty(reference.Set, reference.Path) && literal.Type is LiteralType.Text or LiteralType.Boolean)
                 {
                     var json = ResolveReference(property, context, true);
-                    var result = JsonScalar(json, literal.Type);
+                    // Observation.result is typed as Any in STA 1.0/1.1; ets-sta10 filters
+                    // numeric results against string literals (e.g. "result gt '3'"), so
+                    // project scalar result values as text when compared to a string literal.
+                    var result = literal.Type == LiteralType.Text
+                        && reference.Set == "Observations"
+                        && reference.Path.Equals("result", StringComparison.OrdinalIgnoreCase)
+                        ? $"CASE WHEN jsonb_typeof({json}) IN ('string','number','boolean') THEN {json} #>> '{{}}' END"
+                        : JsonScalar(json, literal.Type);
                     var bound = TranslateExpression(literal, context);
                     var op = binary.Operator switch { BinaryOperator.Equal => "=", BinaryOperator.NotEqual => "<>", BinaryOperator.LessThan => "<", BinaryOperator.LessThanOrEqual => "<=", BinaryOperator.GreaterThan => ">", BinaryOperator.GreaterThanOrEqual => ">=", _ => throw new SensorThingsValidationException("Invalid result comparison.") };
                     return binary.Left is PropertyReference ? $"({result} {op} {bound})" : $"({bound} {op} {result})";

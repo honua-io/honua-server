@@ -71,6 +71,7 @@ CAPABILITY_TO_CITE_SUITES: dict[str, list[str]] = {
     "serve.wps": ["WPS 2.0"],
     "serve.ogc-api-features": ["OGC API Features 1.0"],
     "serve.ogc-api-tiles": ["OGC API Tiles 1.0"],
+    "serve.sensorthings": ["SensorThings API 1.0"],
 }
 # Format-conformance suites (GeoPackage/GML/KML) validate output encodings that
 # span several serving capabilities; they are deliberately surfaced in the

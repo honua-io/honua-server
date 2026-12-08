@@ -22,6 +22,7 @@ SUITES = {
     "gml32": ("ogccite/ets-gml32:latest", "3.2", "applicable", "/wfs", "docker/cite/gml32/compose.yml"),
     "gpkg12": ("ogccite/ets-gpkg12:latest", "1.2", "applicable", "/ogc/features", "docker/cite/gpkg12/compose.yml"),
     "kml22": ("ogccite/ets-kml22:latest", "2.2", "applicable", "/kml", "docker/cite/kml22/compose.yml"),
+    "sta10": ("ogccite/ets-sta10:1.5-teamengine-6.0.0-RC2", "1.0", "default", "/sta/v1.1", "docker/cite/sta10/compose.yml"),
 }
 
 TEAM_ENGINE = re.compile(

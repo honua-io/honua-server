@@ -17,6 +17,13 @@ using Microsoft.AspNetCore.WebUtilities;
 namespace Honua.Protocols.SensorThings;
 
 // A SensorThings system query option the plan cannot honour fails the request instead of being ignored.
+//
+// Intentional divergence from IFeatureQueryService / IFeatureEditPipeline:
+// OGC SensorThings API v1.0/v1.1 models an eight-entity relational sensing graph backed by
+// dedicated sta_* tables and partitioned observation storage via ISensorThingsEntityStore
+// (supporting deep inserts, HistoricalLocation side effects, Table 23 cascade deletes, and
+// navigation-path OData filters) rather than generic feature layers. Shared OData filter parsing
+// and SQL translation primitives are reused directly without duplicating filter semantics.
 internal static partial class SensorThingsEndpoints
 {
     internal const string BasePath = "/sta/v1.1";
@@ -28,6 +35,7 @@ internal static partial class SensorThingsEndpoints
     public static IEndpointRouteBuilder MapSensorThingsEndpoints(this IEndpointRouteBuilder endpoints)
     {
         endpoints.MapGet("/sta/v1.1", HandleServiceRoot)
+            .AddEndpointFilter(EnforceReadAccessAsync)
             .WithDisplayName("STA Service Document")
             .WithName("StaServiceDocument")
             .WithSummary("Discover the available SensorThings entity sets")
@@ -51,6 +59,7 @@ internal static partial class SensorThingsEndpoints
         ConfigureById(endpoints.MapGet("/sta/v1.1/Observations({id:long})", HandleCoreRead), "Observations");
 
         endpoints.MapGet("/sta/v1.1/Datastreams({id:long})/Observations", HandleCoreRead)
+            .AddEndpointFilter(EnforceReadAccessAsync)
             .WithDisplayName("STA Datastream Observations")
             .WithName("StaDatastreamObservations")
             .WithSummary("Get the Observations of a Datastream")
@@ -82,6 +91,7 @@ internal static partial class SensorThingsEndpoints
 
     private static void ConfigureCollection(RouteHandlerBuilder builder, string entitySet) =>
         builder
+            .AddEndpointFilter(EnforceReadAccessAsync)
             .WithDisplayName($"STA {entitySet}")
             .WithName($"Sta{entitySet}")
             .WithSummary($"List {entitySet}")
@@ -94,6 +104,7 @@ internal static partial class SensorThingsEndpoints
 
     private static void ConfigureById(RouteHandlerBuilder builder, string entitySet) =>
         builder
+            .AddEndpointFilter(EnforceReadAccessAsync)
             .WithDisplayName($"STA {entitySet} by id")
             .WithName($"Sta{entitySet}ById")
             .WithSummary($"Get a single {entitySet} entity by id")
@@ -120,8 +131,6 @@ internal static partial class SensorThingsEndpoints
         var unresolved = await store.CountUnresolvedFeaturesAsync(context.RequestAborted).ConfigureAwait(false);
         if (context.RequestServices.GetRequiredService<IConfiguration>().GetValue<bool>("SensorThings:ConformantProfile") && unresolved > 0)
             return StandardErrorHelpers.CreateServiceUnavailable(context, "The conformant sensing profile requires explicit reconciliation of legacy FeatureOfInterest associations.");
-        // This preview adapter implements partial requirement classes. Do not
-        // advertise complete conformance classes or unimplemented entity sets.
         var document = new StaServiceDocument
         {
             Value =

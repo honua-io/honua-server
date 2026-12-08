@@ -77,6 +77,7 @@ public sealed class CapabilityManifestRegistryProjectionTests
 
     [Trait("Tier", "Fast")]
     [Theory]
+    [InlineData("serve.sensorthings", CapabilityMaturity.Implemented)]
     [InlineData("serve.geoservices-imageserver", CapabilityMaturity.Implemented)]
     [InlineData("serve.wmts", CapabilityMaturity.Preview)]
     [InlineData("serve.ogc-api-coverages", CapabilityMaturity.Preview)]
@@ -133,9 +134,8 @@ public sealed class CapabilityManifestRegistryProjectionTests
         "admin.multi-tenancy",
         "sync.offline",
         "alerts.geofence",
-        "serve.sensorthings",
-        // serve.geoservices-imageserver is GA in 2026.1 (2026-10-24 operator ruling), so it is
-        // absent here and Registry_InReleaseManifestDescriptors_StayImplemented asserts it.
+        // serve.sensorthings and serve.geoservices-imageserver are GA (Implemented), so they
+        // are absent here and Registry_InReleaseManifestDescriptors_StayImplemented asserts them.
         "serve.wmts",
         "serve.ogc-api-coverages",
     ];

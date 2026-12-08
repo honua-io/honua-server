@@ -16,6 +16,7 @@ public sealed partial class SensorThingsStreamEndpointsTests
     private static readonly TimeSpan DurableCredentialLifetime = TimeSpan.FromSeconds(120);
 
     [IntegrationTheory]
+    [SecurityTest]
     [Operation(Operations.Streaming)]
     [InlineData(false)]
     [InlineData(true)]
@@ -38,6 +39,7 @@ public sealed partial class SensorThingsStreamEndpointsTests
     }
 
     [IntegrationTheory]
+    [SecurityTest]
     [InlineData(false, false)]
     [InlineData(false, true)]
     [InlineData(true, false)]
