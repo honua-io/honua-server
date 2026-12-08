@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Globalization;
 using System.Text;
 using System.Xml;
 using Honua.Core.Features.Metadata.Domain.V2;
@@ -24,26 +25,70 @@ internal readonly record struct OgcLayerName(string ServicePart, string LayerPar
     {
         ArgumentNullException.ThrowIfNull(snapshot);
         ArgumentNullException.ThrowIfNull(service);
-        var datasets = snapshot.Index.PublicationsByService[service.Metadata.Id]
-            .Select(snapshot.ResolveResource)
-            .OfType<MetadataV2Object>();
-        return ForDatasets(service, datasets);
+        var layers = snapshot.Index.PublicationsByService[service.Metadata.Id]
+            .Select(publication => (Publication: publication, Dataset: snapshot.ResolveResource(publication)))
+            .Where(static layer => layer.Dataset is not null)
+            .Select(static layer => new OgcPublishedLayer(layer.Publication, layer.Dataset!));
+        return ForPublications(service, layers);
     }
 
-    // Names are unique within a service: datasets whose names reduce to the same layer part all
-    // append their dataset id, so no dataset keeps a name another dataset also claims.
-    internal static IReadOnlyDictionary<string, OgcLayerName> ForDatasets(
+    // Names are unique within a service and keyed by publication id. A dataset's publications that
+    // share a service-local identifier (its feature, map and STAC publications) are one layer; a
+    // dataset published under several identifiers is one layer per identifier, each named with its
+    // identifier. Layers whose names still collide all append their layer key.
+    internal static IReadOnlyDictionary<string, OgcLayerName> ForPublications(
         MetadataV2Service service,
-        IEnumerable<MetadataV2Object> datasets)
+        IEnumerable<OgcPublishedLayer> publications)
     {
-        ArgumentNullException.ThrowIfNull(datasets);
+        ArgumentNullException.ThrowIfNull(publications);
         var servicePart = ServicePrefix(service);
-        return WithUniqueNames(
-            datasets.DistinctBy(static dataset => dataset.Metadata.Id, StringComparer.Ordinal),
-            static dataset => dataset.Metadata.Id,
-            LayerPartOf)
-            .ToDictionary(static named => named.Key, named => new OgcLayerName(servicePart, named.Value), StringComparer.Ordinal);
+        var layers = publications
+            .DistinctBy(static published => published.Publication.Metadata.Id, StringComparer.Ordinal)
+            .GroupBy(static published => published.Dataset.Metadata.Id, StringComparer.Ordinal)
+            .SelectMany(LayersOfDataset)
+            .ToArray();
+        var names = WithUniqueNames(layers, static layer => layer.Key, static layer => layer.ReadableName);
+        return layers
+            .SelectMany(layer => layer.LayerIds.Select(layerId => (LayerId: layerId, layer.Key)))
+            .ToDictionary(
+                static named => named.LayerId,
+                named => new OgcLayerName(servicePart, names[named.Key]),
+                StringComparer.Ordinal);
     }
+
+    // STAC collection publications join the dataset's first layer: they never add one of their own
+    // unless the dataset has no other publication.
+    private static IEnumerable<NamedLayer> LayersOfDataset(IGrouping<string, OgcPublishedLayer> publications)
+    {
+        var layerPart = LayerPartOf(publications.First().Dataset);
+        var nonStac = publications.Where(static published => !IsStacCollection(published.Publication)).ToArray();
+        var byIdentifier = (nonStac.Length > 0 ? nonStac : publications.ToArray())
+            .GroupBy(static published => ServiceLocalIdentifier(published.Publication), StringComparer.Ordinal)
+            .OrderByDescending(static layer => layer.Any(static published => published.Publication.IsPrimary))
+            .ThenBy(static layer => layer.Key, StringComparer.Ordinal)
+            .ToArray();
+        var joiningStac = publications.Except(byIdentifier.SelectMany(static layer => layer))
+            .Select(static published => published.Publication.Metadata.Id);
+        if (byIdentifier.Length == 1)
+        {
+            return [new NamedLayer(publications.Key, layerPart, publications.Select(static published => published.Publication.Metadata.Id).ToArray())];
+        }
+
+        return byIdentifier.Select((layer, index) => new NamedLayer(
+            $"{publications.Key}_{layer.Key}",
+            $"{layerPart}_{NameCharacters(layer.Key)}",
+            layer.Select(static published => published.Publication.Metadata.Id)
+                .Concat(index == 0 ? joiningStac : Enumerable.Empty<string>())
+                .ToArray()));
+    }
+
+    private static bool IsStacCollection(MetadataV2Layer publication)
+        => publication.LayerTypeValue.Value == MetadataV2LayerType.StacCollection;
+
+    private static string ServiceLocalIdentifier(MetadataV2Layer publication)
+        => FirstNonBlank(
+            publication.Identifier?.Value,
+            publication.ServiceLocalId ?? publication.LayerIndex?.ToString(CultureInfo.InvariantCulture) ?? string.Empty);
 
     // WFS serves every service from one endpoint, so its namespace prefixes must also be unique
     // across services; services whose names reduce to the same prefix append their service id.
@@ -86,15 +131,16 @@ internal readonly record struct OgcLayerName(string ServicePart, string LayerPar
 
     private static string ToNcName(string value)
     {
-        var name = new StringBuilder(value.Length + 1);
+        var name = NameCharacters(value);
+        return name.Length == 0 || !XmlConvert.IsStartNCNameChar(name[0]) ? $"_{name}" : name;
+    }
+
+    private static string NameCharacters(string value)
+    {
+        var name = new StringBuilder(value.Length);
         foreach (var character in value.Trim())
         {
             name.Append(XmlConvert.IsNCNameChar(character) ? character : '_');
-        }
-
-        if (name.Length == 0 || !XmlConvert.IsStartNCNameChar(name[0]))
-        {
-            name.Insert(0, '_');
         }
 
         return name.ToString();
@@ -116,4 +162,8 @@ internal readonly record struct OgcLayerName(string ServicePart, string LayerPar
             ? trimmed[(separatorIndex + 1)..]
             : trimmed;
     }
+
+    private sealed record NamedLayer(string Key, string ReadableName, IReadOnlyList<string> LayerIds);
 }
+
+internal readonly record struct OgcPublishedLayer(MetadataV2Layer Publication, MetadataV2Object Dataset);

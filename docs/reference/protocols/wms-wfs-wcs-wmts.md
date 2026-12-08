@@ -81,8 +81,11 @@ or starts with `xml` gets a leading `_`.
 
 Layer names are unique within a service. When two layers' names reduce to the
 same string, such as `a b` and `a_b`, or `a:roads` and `b:roads`, each of them
-adds `_` and its dataset id, such as `roads:a_b_res-17`. All three protocols
-apply the same rule, so a layer has the same name in WMS, WMTS and WFS.
+adds `_` and its dataset id, such as `roads:a_b_res-17`. A dataset published
+twice in one service under different layer identifiers is two layers: each adds
+`_` and its identifier, such as `roads:centerlines_0` and
+`roads:centerlines_7`. All three protocols apply the same rule, so a layer has
+the same name in WMS, WMTS and WFS.
 
 In WFS the service part is the XML namespace prefix of the feature type, bound
 to `http://honua.io/wfs/<service>`. WFS serves every service from one

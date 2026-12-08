@@ -25,6 +25,7 @@ namespace Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wfs20;
 public sealed partial class WfsFallbackGeometryTransactionTests : IAsyncLifetime
 {
     private const string TypeName = "native_rich_edits_wfs";
+    private const string FeatureIdPrefix = $"native_edits.{TypeName}.";
     private readonly WebAppFixture _fixture = new WebAppFixture().WithTestLicense(HonuaEdition.Pro)
         .ReplaceService<IMetadataV2GraphProvider>(BuildMetadataProvider());
 
@@ -136,7 +137,7 @@ public sealed partial class WfsFallbackGeometryTransactionTests : IAsyncLifetime
     {
         var before = await ReadLayerStateAsync();
         var action = update
-            ? Update($"{TypeName}.1", Property("name", "must-not-commit") + Property("missing_property", Point("-157.8,21.3")))
+            ? Update($"{FeatureIdPrefix}1", Property("name", "must-not-commit") + Property("missing_property", Point("-157.8,21.3")))
             : $$"""
                 <Insert><native_edits:native_rich_edits_wfs>
                   <native_edits:name>must-not-commit</native_edits:name><native_edits:rank>40</native_edits:rank>
@@ -159,7 +160,7 @@ public sealed partial class WfsFallbackGeometryTransactionTests : IAsyncLifetime
     {
         _fixture.UpdateV2ResourceSchemaField(0,
             new MetadataV2Field { Name = "shape", Type = MetadataV2FieldType.String, Nullable = true, Hidden = true });
-        await SendAsync(LegacyTransaction(Update($"{TypeName}.1", Property("shape", "survey-point"))), HttpStatusCode.OK);
+        await SendAsync(LegacyTransaction(Update($"{FeatureIdPrefix}1", Property("shape", "survey-point"))), HttpStatusCode.OK);
         using var before = await ReadStoredAsync(1);
         before.RootElement.GetProperty("attributes").GetProperty("shape").GetString().Should().Be("survey-point");
 
@@ -168,7 +169,7 @@ public sealed partial class WfsFallbackGeometryTransactionTests : IAsyncLifetime
             SpatialReference = MetadataV2SpatialReference.Wgs84,
             GeometryType = MetadataV2GeometryType.None
         });
-        await SendAsync(LegacyTransaction(Update($"{TypeName}.1", Property("geometry", Point("-157.8,21.3")))),
+        await SendAsync(LegacyTransaction(Update($"{FeatureIdPrefix}1", Property("geometry", Point("-157.8,21.3")))),
             HttpStatusCode.BadRequest);
         using var after = await ReadStoredAsync(1);
         after.RootElement.GetRawText().Should().Be(before.RootElement.GetRawText());

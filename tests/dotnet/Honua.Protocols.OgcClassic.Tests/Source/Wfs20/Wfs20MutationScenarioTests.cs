@@ -58,7 +58,7 @@ public sealed class Wfs20MutationScenarioTests : IAsyncLifetime
         insertBody.Should().Contain("<wfs:totalInserted>1</wfs:totalInserted>");
         var resourceMatch = Regex.Match(
             insertBody,
-            $"rid=\"(?<rid>{Regex.Escape(_typeName)}\\.\\d+)\"",
+            $"rid=\"(?<rid>{Regex.Escape(WebAppFixture.TestServiceId + "." + _typeName)}\\.\\d+)\"",
             RegexOptions.CultureInvariant);
         resourceMatch.Success.Should().BeTrue(insertBody);
         var resourceId = resourceMatch.Groups["rid"].Value;

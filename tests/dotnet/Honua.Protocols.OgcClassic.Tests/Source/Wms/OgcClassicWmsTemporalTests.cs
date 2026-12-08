@@ -15,6 +15,7 @@ namespace Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wms;
 [Protocol(TestProtocols.Wms13)]
 public sealed class OgcClassicWmsTemporalTests : IAsyncLifetime
 {
+    private const string RelatedLayerName = $"{WebAppFixture.TestServiceId}:Related_Test_Layer_1";
     private readonly WebAppFixture _fixture = new();
 
     public async Task InitializeAsync() => await _fixture.InitializeAsync();
@@ -134,7 +135,7 @@ public sealed class OgcClassicWmsTemporalTests : IAsyncLifetime
         _fixture.UpdateV2ResourceMetadata(1, clearTemporal: true);
 
         var response = await _fixture.Client.GetAsync(
-            $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/WMS?SERVICE=WMS&REQUEST=GetMap&VERSION=1.3.0&BBOX=-90,-180,90,180&WIDTH=256&HEIGHT=256&CRS=EPSG:4326&LAYERS={WebAppFixture.TestOgcLayerName},1&STYLES=,&FORMAT=image/png&TIME=2024-06-15T12:00:00Z");
+            $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/WMS?SERVICE=WMS&REQUEST=GetMap&VERSION=1.3.0&BBOX=-90,-180,90,180&WIDTH=256&HEIGHT=256&CRS=EPSG:4326&LAYERS={WebAppFixture.TestOgcLayerName},{RelatedLayerName}&STYLES=,&FORMAT=image/png&TIME=2024-06-15T12:00:00Z");
 
         var content = await response.Content.ReadAsByteArrayAsync();
         response.StatusCode.Should().Be(HttpStatusCode.OK, System.Text.Encoding.UTF8.GetString(content));
@@ -329,7 +330,7 @@ public sealed class OgcClassicWmsTemporalTests : IAsyncLifetime
         _fixture.SetV2ResourceExtension(1, "wms", DeclaredDimensionJson.WmsTime);
 
         var response = await _fixture.Client.GetAsync(
-            $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/WMS?SERVICE=WMS&REQUEST=GetMap&VERSION=1.3.0&BBOX=-90,-180,90,180&WIDTH=256&HEIGHT=256&CRS=EPSG:4326&LAYERS={WebAppFixture.TestOgcLayerName},1&STYLES=,&FORMAT=image/png&TIME=current");
+            $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/WMS?SERVICE=WMS&REQUEST=GetMap&VERSION=1.3.0&BBOX=-90,-180,90,180&WIDTH=256&HEIGHT=256&CRS=EPSG:4326&LAYERS={WebAppFixture.TestOgcLayerName},{RelatedLayerName}&STYLES=,&FORMAT=image/png&TIME=current");
 
         var content = await response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);

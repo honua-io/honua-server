@@ -298,11 +298,11 @@ internal static partial class WmsRequestHandlers
                 continue;
             }
 
-            var identifier = layerNames[routableResource.Metadata.Id].Qualified;
+            var identifier = layerNames[publication.Metadata.Id].Qualified;
             layers.Add(new WmsLayer(routableResource, publication, storageLayerId.Value, identifier, snapshot));
         }
 
-        return layers.GroupBy(static layer => layer.Resource.Metadata.Id, StringComparer.Ordinal)
+        return layers.GroupBy(static layer => layer.Identifier, StringComparer.Ordinal)
             .Select(group => group.OrderByDescending(static layer => layer.Publication.IsPrimary)
                 .ThenBy(static layer => layer.Publication.Metadata.Id, StringComparer.Ordinal).First())
             .OrderBy(static layer => layer.Identifier, StringComparer.Ordinal).ToArray();

@@ -251,15 +251,15 @@ internal sealed partial class Wfs20Handler
             descriptors.Add(CreateFeatureTypeDescriptor(candidate, snapshot, naming));
         }
 
-        return OnePublicationPerDataset(descriptors);
+        return OnePublicationPerLayer(descriptors);
     }
 
-    // A dataset published twice on one service (its feature and STAC collection publications)
+    // A layer published twice on one service (its feature and STAC collection publications)
     // carries one type name; the feature publication answers it because it holds the edit capabilities.
-    private static ImmutableArray<WfsFeatureTypeDescriptor> OnePublicationPerDataset(
+    private static ImmutableArray<WfsFeatureTypeDescriptor> OnePublicationPerLayer(
         IEnumerable<WfsFeatureTypeDescriptor> descriptors)
         => InPublicationPreference(descriptors)
-            .DistinctBy(static featureType => (featureType.Publication.ServiceId, featureType.Resource.Metadata.Id))
+            .DistinctBy(static featureType => (featureType.Publication.ServiceId, featureType.LocalName))
             .OrderBy(static featureType => featureType.Publication.Metadata.Id, StringComparer.Ordinal)
             .ToImmutableArray();
 
@@ -291,7 +291,7 @@ internal sealed partial class Wfs20Handler
         WfsTypeNaming naming)
     {
         var servicePrefix = naming.ServicePrefixOf(candidate.Service);
-        var localName = naming.LayerNameOf(candidate.Service, candidate.Resource);
+        var localName = naming.LayerNameOf(candidate.Service, candidate.Publication);
         var declared = WfsDeclaredEncoding.Read(candidate.Resource);
         if (declared.NamespacePrefix is { } declaredPrefix &&
             !naming.TryClaimDeclaredTypeName(
@@ -336,7 +336,7 @@ internal sealed partial class Wfs20Handler
         public string ServicePrefixOf(MetadataV2Service service)
             => _servicePrefixes.TryGetValue(service.Metadata.Id, out var prefix) ? prefix : OgcLayerName.ServicePrefix(service);
 
-        public string LayerNameOf(MetadataV2Service service, MetadataV2Object dataset)
+        public string LayerNameOf(MetadataV2Service service, MetadataV2Layer publication)
         {
             if (!_layerNames.TryGetValue(service.Metadata.Id, out var names))
             {
@@ -344,7 +344,7 @@ internal sealed partial class Wfs20Handler
                 _layerNames.Add(service.Metadata.Id, names);
             }
 
-            return names[dataset.Metadata.Id].LayerPart;
+            return names[publication.Metadata.Id].LayerPart;
         }
 
         public bool TryClaimDeclaredTypeName(
