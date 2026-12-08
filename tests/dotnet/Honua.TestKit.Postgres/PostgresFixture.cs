@@ -672,12 +672,7 @@ public sealed partial class PostgresFixture : IAsyncLifetime, IIsolatedSchemaFix
             RunUnderSchemaMutationLockAsync,
             () =>
             {
-                var embeddedScripts = new DbUp.ScriptProviders.EmbeddedScriptProvider(
-                    migrationsAssembly,
-                    static name => name.EndsWith(".sql", StringComparison.OrdinalIgnoreCase));
-                var scriptProvider = new Honua.Db.Postgres.Features.Infrastructure.Migrations.PostDropRasterPayloadScriptProvider(
-                    new Honua.Db.Postgres.Features.Infrastructure.Migrations.FeatureStoreSchemaScriptProvider(embeddedScripts),
-                    "Honua.Server.Migrations.055_SetRasterDataExternalStorage.sql");
+                var scriptProvider = CreateEmbeddedMigrationScriptProvider(migrationsAssembly, schemaName);
                 var upgrader = DbUp.DeployChanges.To
                     .PostgresqlDatabase(connectionStringBuilder.ToString(), schemaName)
                     .JournalToPostgresqlTable(schemaName, "schema_versions")
@@ -689,6 +684,24 @@ public sealed partial class PostgresFixture : IAsyncLifetime, IIsolatedSchemaFix
                 return upgrader.PerformUpgrade();
             },
             cancellationToken).ConfigureAwait(false);
+    }
+
+    private static Honua.Db.Postgres.Features.Infrastructure.Migrations.PostDropRasterPayloadScriptProvider CreateEmbeddedMigrationScriptProvider(
+        System.Reflection.Assembly migrationsAssembly,
+        string schemaName)
+    {
+        DbUp.Engine.IScriptProvider embeddedScripts = new DbUp.ScriptProviders.EmbeddedScriptProvider(
+            migrationsAssembly,
+            static name => name.EndsWith(".sql", StringComparison.OrdinalIgnoreCase));
+        if (string.Equals(schemaName, "public", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(schemaName, "honua", StringComparison.OrdinalIgnoreCase))
+        {
+            embeddedScripts = new Honua.Db.Postgres.Features.Infrastructure.Migrations.FeatureStoreSchemaScriptProvider(embeddedScripts);
+        }
+
+        return new Honua.Db.Postgres.Features.Infrastructure.Migrations.PostDropRasterPayloadScriptProvider(
+            embeddedScripts,
+            "Honua.Server.Migrations.055_SetRasterDataExternalStorage.sql");
     }
 
     public Task<string> ProvisionODataDatabaseAsync(string seedPath)

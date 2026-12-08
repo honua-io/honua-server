@@ -783,7 +783,7 @@ class PostGISFixture:
 
                 self._ensure_legacy_raster_external_storage(conn)
                 # Raster reads assemble pixels from raster_blocks and stored header columns.
-                conn.execute(RASTER_BLOCKS_MIGRATION.read_text().replace("$HonuaSchema$", "honua"))
+                self._apply_raster_storage_migration(conn)
                 conn.execute("ALTER TABLE honua.raster_tiles ALTER COLUMN tile_data SET STORAGE EXTERNAL;")
 
                 conn.execute("CREATE INDEX IF NOT EXISTS idx_service_layers_service_name ON honua.service_layers(service_name);")
@@ -939,6 +939,19 @@ class PostGISFixture:
                 conn.commit()
             finally:
                 conn.execute("SELECT pg_advisory_unlock(%s);", (self.CATALOG_LOCK_KEY,))
+
+    def apply_raster_storage_migration(self, schema: str | None = None) -> None:
+        """Apply migration 260 so pre-260 SQL seeds expose raster_blocks and header columns."""
+        with self.get_connection(schema) as conn:
+            conn.execute("SELECT pg_advisory_lock(%s);", (self.CATALOG_LOCK_KEY,))
+            try:
+                self._apply_raster_storage_migration(conn)
+                conn.commit()
+            finally:
+                conn.execute("SELECT pg_advisory_unlock(%s);", (self.CATALOG_LOCK_KEY,))
+
+    def _apply_raster_storage_migration(self, conn: psycopg.Connection) -> None:
+        conn.execute(RASTER_BLOCKS_MIGRATION.read_text().replace("$HonuaSchema$", "honua"))
 
     def seed_metadata_v2_snapshot(self, schema: str | None = None) -> None:
         """Seed a Metadata v2 snapshot from the current v1 compatibility catalog."""
