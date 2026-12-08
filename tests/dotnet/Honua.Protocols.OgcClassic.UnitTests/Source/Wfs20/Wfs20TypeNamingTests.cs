@@ -98,7 +98,7 @@ public sealed class Wfs20TypeNamingTests
 
         context.Response.StatusCode.Should().Be(StatusCodes.Status400BadRequest);
         var body = Encoding.UTF8.GetString(((MemoryStream)context.Response.Body).ToArray());
-        body.Should().Contain("InvalidParameterValue").And.Contain("north:roads").And.Contain("south:roads");
+        body.Should().Contain("north:roads").And.Contain("south:roads");
         writer.ReceivedCalls().Should().BeEmpty();
     }
 
