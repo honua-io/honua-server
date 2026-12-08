@@ -413,39 +413,31 @@ public sealed class CandidateODataDeltaCertificationTests
             }
         }
 
-        private async Task WaitForCandidateReadyAsync()
-        {
-            var deadline = DateTimeOffset.UtcNow + TimeSpan.FromMinutes(3);
-            while (DateTimeOffset.UtcNow < deadline)
-            {
-                try
-                {
-                    using var response = await HttpClient.GetAsync("/healthz/ready");
-                    if (response.StatusCode == HttpStatusCode.OK)
-                    {
-                        return;
-                    }
-                }
-                catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
-                {
-                    // Candidate still starting.
-                }
+        private Task WaitForCandidateReadyAsync()
+            => WaitForHttpOkAsync(
+                "/healthz/ready",
+                TimeSpan.FromMinutes(3),
+                TimeSpan.FromSeconds(2),
+                $"Candidate container '{_resources.Containers.Candidate}' never reached /healthz/ready.");
 
-                await Task.Delay(TimeSpan.FromSeconds(2));
-            }
-
-            throw new TimeoutException($"Candidate container '{_resources.Containers.Candidate}' never reached /healthz/ready.");
-        }
-
-        private async Task WaitForActivatedCatalogAsync()
+        private Task WaitForActivatedCatalogAsync()
         {
             var layerId = TestLayerId.ToString(CultureInfo.InvariantCulture);
-            var deadline = DateTimeOffset.UtcNow + TimeSpan.FromSeconds(15);
+            return WaitForHttpOkAsync(
+                $"/odata/Features({layerId})?$top=0",
+                TimeSpan.FromSeconds(15),
+                TimeSpan.FromMilliseconds(250),
+                $"Candidate container '{_resources.Containers.Candidate}' did not observe activated OData layer {layerId} within 15s.");
+        }
+
+        private async Task WaitForHttpOkAsync(string pathAndQuery, TimeSpan timeout, TimeSpan interval, string timeoutMessage)
+        {
+            var deadline = DateTimeOffset.UtcNow + timeout;
             while (DateTimeOffset.UtcNow < deadline)
             {
                 try
                 {
-                    using var response = await HttpClient.GetAsync($"/odata/Features({layerId})?$top=0");
+                    using var response = await HttpClient.GetAsync(pathAndQuery);
                     if (response.StatusCode == HttpStatusCode.OK)
                     {
                         return;
@@ -453,14 +445,13 @@ public sealed class CandidateODataDeltaCertificationTests
                 }
                 catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
                 {
-                    // Transient transport error while waiting for generation poll.
+                    // Candidate still starting or waiting for generation poll.
                 }
 
-                await Task.Delay(TimeSpan.FromMilliseconds(250));
+                await Task.Delay(interval);
             }
 
-            throw new TimeoutException(
-                $"Candidate container '{_resources.Containers.Candidate}' did not observe activated OData layer {layerId} within 15s.");
+            throw new TimeoutException(timeoutMessage);
         }
 
         private static async Task WaitForPgReadyAsync(string containerName)
