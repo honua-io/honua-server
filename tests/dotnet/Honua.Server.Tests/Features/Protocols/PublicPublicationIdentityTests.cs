@@ -272,7 +272,7 @@ public sealed partial class PublicPublicationIdentityTests : IAsyncLifetime
         (await WmsNamesAsync()).Should().Equal(PrimaryTypeName, $"{ServiceName}:second-style-resource");
 
         using var response = await _fixture.Client.GetAsync(
-            $"/ogc/services/{ServiceName}/wms?SERVICE=WMS&REQUEST=GetMap&VERSION=1.3.0&LAYERS=0");
+            $"/ogc/services/{ServiceName}/wms?SERVICE=WMS&REQUEST=GetMap&VERSION=1.3.0&LAYERS=0&STYLES=&CRS=EPSG:4326&BBOX=-90,-180,90,180&WIDTH=16&HEIGHT=16&FORMAT=image/png");
 
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         (await response.Content.ReadAsStringAsync()).Should().Contain("LayerNotDefined");

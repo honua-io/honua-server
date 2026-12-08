@@ -73,7 +73,7 @@ public sealed class PublicationTenantVisibilityTests
             Resources = [graph.Resources[0] with { Metadata = graph.Resources[0].Metadata with { Name = string.Empty } }, graph.Resources[1]]
         };
         var body = await GetCapabilitiesAsync(graph, protocol, "tenant-a");
-        LayerIdentifiers(body).Should().Contain("maps:private-dataset");
+        LayerIdentifiers(body).Should().Contain("maps:private-dataset_33").And.NotContain("maps:private-dataset_11");
     }
 
     [UnitTheory]
