@@ -69,9 +69,8 @@ the unit their clients actually fetch.
 
 WMS, WMTS and WFS name a layer `<service>:<layer>`: the service name, a colon
 and the layer name, such as `roads:centerlines`. The layer title is the
-`Title`. WMS layer names, WMTS layer identifiers and WFS type names are the
-same string, and requests (`LAYERS`, `QUERY_LAYERS`, `LAYER`, `TYPENAMES`,
-`typeName`) take exactly that string. Layer indexes and internal publication
+`Title`. Requests (`LAYERS`, `QUERY_LAYERS`, `LAYER`, `TYPENAMES`, `typeName`)
+take exactly the advertised name. Layer indexes and internal publication
 identifiers are not layer names.
 
 A character that an XML name cannot hold becomes `_`, so a layer called
@@ -84,8 +83,11 @@ same string, such as `a b` and `a_b`, or `a:roads` and `b:roads`, each of them
 adds `_` and its dataset id, such as `roads:a_b_res-17`. A dataset published
 twice in one service under different layer identifiers is two layers: each adds
 `_` and its identifier, such as `roads:centerlines_0` and
-`roads:centerlines_7`. All three protocols apply the same rule, so a layer has
-the same name in WMS, WMTS and WFS.
+`roads:centerlines_7`. If such a name still matches another layer's, each of
+them adds `_<dataset id>_<identifier>` instead of the dataset id alone. All
+three protocols apply the same rule, so the layer part is the same in WMS,
+WMTS and WFS. In WMS and WMTS the service part is always the service name; in
+WFS it can differ, as described next.
 
 In WFS the service part is the XML namespace prefix of the feature type, bound
 to `http://honua.io/wfs/<service>`. WFS serves every service from one

@@ -675,14 +675,15 @@ internal sealed partial class Wfs20Handler
         return new ResourceIdResolution(null, sawCandidate);
     }
 
-    // An id qualified for the queried type is "<service>.<layer>.<id>"; any other dotted id names another type.
+    // An id qualified for the queried type is "<service>.<layer>.<id>" under the longest matching type prefix;
+    // any other dotted id names another type.
     private static long? ParseFeatureId(
         string rawFeatureId,
         WfsFeatureTypeDescriptor queriedType,
         bool enforceTypeMatch,
         bool requireTypeQualifier)
     {
-        var qualifiedForType = rawFeatureId.StartsWith(queriedType.FeatureIdPrefix, StringComparison.Ordinal);
+        var qualifiedForType = queriedType.OwnsFeatureId(rawFeatureId);
         if (!qualifiedForType && rawFeatureId.Contains('.', StringComparison.Ordinal))
         {
             return enforceTypeMatch
@@ -2055,6 +2056,15 @@ internal sealed partial class Wfs20Handler
         public PublicationEditStore? EditStore { get; set; }
 
         public string FeatureIdPrefix => $"{NamespacePrefix}.{LocalName}.";
+
+        // Feature id prefixes of other types that extend this one, such as "roads.a.b." for "roads.a.";
+        // an id under one of them belongs to that type.
+        public ImmutableArray<string> LongerFeatureIdPrefixes { get; init; } = [];
+
+        public bool OwnsFeatureId(string featureId)
+            => featureId.StartsWith(FeatureIdPrefix, StringComparison.Ordinal)
+                && !LongerFeatureIdPrefixes.Any(prefix => featureId.Length > prefix.Length
+                    && featureId.StartsWith(prefix, StringComparison.Ordinal));
 
         // The encoding the deployer declared for the resource under extensions.wfs.
         public WfsDeclaredEncoding Declared { get; init; } = WfsDeclaredEncoding.None;

@@ -3374,6 +3374,42 @@
       "reason": "WFS/FES ResourceId and RESOURCEID are standards-defined feature identifiers, including the variables that carry those identifiers; they are not Honua Dataset references."
     },
     {
+      "path": "tests/dotnet/Honua.Protocols.OgcClassic.UnitTests/Source/Wfs20/Wfs20TypeNamingTests.cs",
+      "rule": "dataset-reference",
+      "line": "    public async Task ParseResourceIds_IdOwnedByALongerTypePrefix_SkipsItForTheShorterType()",
+      "reason": "WFS/FES ResourceId and RESOURCEID are standards-defined feature identifiers, including the variables that carry those identifiers; they are not Honua Dataset references."
+    },
+    {
+      "path": "tests/dotnet/Honua.Protocols.OgcClassic.UnitTests/Source/Wfs20/Wfs20TypeNamingTests.cs",
+      "rule": "dataset-reference",
+      "line": "        Read<ImmutableArray<long>?>(ParseResourceIds(\"roads.a.b.5,roads.a.3\", shorterType), \"ObjectIds\")!.Value",
+      "reason": "WFS/FES ResourceId and RESOURCEID are standards-defined feature identifiers, including the variables that carry those identifiers; they are not Honua Dataset references."
+    },
+    {
+      "path": "tests/dotnet/Honua.Protocols.OgcClassic.UnitTests/Source/Wfs20/Wfs20TypeNamingTests.cs",
+      "rule": "dataset-reference",
+      "line": "        Read<bool>(ParseResourceIds(\"roads.a.b.5\", shorterType), \"MatchesNothing\").Should().BeTrue();",
+      "reason": "WFS/FES ResourceId and RESOURCEID are standards-defined feature identifiers, including the variables that carry those identifiers; they are not Honua Dataset references."
+    },
+    {
+      "path": "tests/dotnet/Honua.Protocols.OgcClassic.UnitTests/Source/Wfs20/Wfs20TypeNamingTests.cs",
+      "rule": "dataset-reference",
+      "line": "    private static object ParseResourceIds(string resourceIds, object queriedType)",
+      "reason": "WFS/FES ResourceId and RESOURCEID are standards-defined feature identifiers, including the variables that carry those identifiers; they are not Honua Dataset references."
+    },
+    {
+      "path": "tests/dotnet/Honua.Protocols.OgcClassic.UnitTests/Source/Wfs20/Wfs20TypeNamingTests.cs",
+      "rule": "dataset-reference",
+      "line": "        var method = typeof(Wfs20Handler).GetMethod(\"ParseResourceIds\", BindingFlags.NonPublic | BindingFlags.Static)!;",
+      "reason": "WFS/FES ResourceId and RESOURCEID are standards-defined feature identifiers, including the variables that carry those identifiers; they are not Honua Dataset references."
+    },
+    {
+      "path": "tests/dotnet/Honua.Protocols.OgcClassic.UnitTests/Source/Wfs20/Wfs20TypeNamingTests.cs",
+      "rule": "dataset-reference",
+      "line": "        return method.Invoke(null, [resourceIds, queriedType, false, false])!;",
+      "reason": "WFS/FES ResourceId and RESOURCEID are standards-defined feature identifiers, including the variables that carry those identifiers; they are not Honua Dataset references."
+    },
+    {
       "path": "tests/dotnet/Honua.Server.Tests/Features/Protocols/Wfs/WfsMultiLayerTransactionLockTests.cs",
       "rule": "dataset-reference",
       "line": "                  <fes:Filter><fes:ResourceId rid=\"parcels.layer{layer}.{layer * 11}\" /></fes:Filter>",

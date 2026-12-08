@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections;
+using System.Collections.Immutable;
 using System.Reflection;
 using System.Text;
 using System.Text.Json;
@@ -69,6 +70,25 @@ public sealed class Wfs20TypeNamingTests
     }
 
     [UnitTest]
+    public async Task GetPublishedFeatureTypesAsync_HiddenLayerClaimsDeclaredTypeName_VisibleLayerNameDoesNotDependOnCaller()
+    {
+        var declared = DeclaredNamespace("cdf", "http://www.opengis.net/cite/data");
+        var builder = new TestMetadataV2GraphBuilder()
+            .AddService("svc-north", "north", protocols: [MetadataV2ServiceProtocols.Wfs20])
+            .AddService("svc-south", "south", protocols: [MetadataV2ServiceProtocols.Wfs20], accessPolicy: Anonymous)
+            .AddResource("res-a-hidden", "points", fields: Fields(), extensions: declared)
+            .AddStorageBinding("binding-hidden", "res-a-hidden", "test.layers.1", storageLayerId: 1)
+            .AddPublication("pub-a-hidden", "svc-north", "res-a-hidden", layerIndex: 1, storageBindingId: "binding-hidden")
+            .AddResource("res-visible", "points", fields: Fields(), accessPolicy: Anonymous, extensions: declared)
+            .AddStorageBinding("binding-visible", "res-visible", "test.layers.2", storageLayerId: 2)
+            .AddPublication("pub-visible", "svc-south", "res-visible", layerIndex: 2, storageBindingId: "binding-visible");
+
+        var visible = (await GetPublishedFeatureTypesAsync(builder.BuildProvider())).Should().ContainSingle().Subject;
+
+        Read<string>(visible, "QualifiedName").Should().Be("south:points");
+    }
+
+    [UnitTest]
     public async Task FindFeatureIdOwner_NamesHoldingDots_PicksTheLongestTypePrefix()
     {
         var builder = new TestMetadataV2GraphBuilder()
@@ -81,6 +101,21 @@ public sealed class Wfs20TypeNamingTests
         Read<string>(FindFeatureIdOwner(types, "roads.main.x.5")!, "QualifiedName").Should().Be("roads.main:x");
         Read<string>(FindFeatureIdOwner(types, "roads.main.5")!, "QualifiedName").Should().Be("roads:main");
         FindFeatureIdOwner(types, "parks.main.5").Should().BeNull();
+    }
+
+    [UnitTest]
+    public async Task ParseResourceIds_IdOwnedByALongerTypePrefix_SkipsItForTheShorterType()
+    {
+        var builder = new TestMetadataV2GraphBuilder()
+            .AddService("svc-roads", "roads", protocols: [MetadataV2ServiceProtocols.Wfs20], accessPolicy: Anonymous);
+        builder = AddDataset(builder, "svc-roads", ("res-a", "a", 1));
+        builder = AddDataset(builder, "svc-roads", ("res-ab", "a.b", 2));
+        var types = await GetPublishedFeatureTypesAsync(builder.BuildProvider());
+        var shorterType = types.Single(type => Read<string>(type, "QualifiedName") == "roads:a");
+
+        Read<ImmutableArray<long>?>(ParseResourceIds("roads.a.b.5,roads.a.3", shorterType), "ObjectIds")!.Value
+            .Should().Equal(3L);
+        Read<bool>(ParseResourceIds("roads.a.b.5", shorterType), "MatchesNothing").Should().BeTrue();
     }
 
     [UnitTest]
@@ -157,6 +192,12 @@ public sealed class Wfs20TypeNamingTests
         var typed = Array.CreateInstance(types[0].GetType(), types.Length);
         Array.Copy(types, typed, types.Length);
         return method.Invoke(null, [typed, featureId]);
+    }
+
+    private static object ParseResourceIds(string resourceIds, object queriedType)
+    {
+        var method = typeof(Wfs20Handler).GetMethod("ParseResourceIds", BindingFlags.NonPublic | BindingFlags.Static)!;
+        return method.Invoke(null, [resourceIds, queriedType, false, false])!;
     }
 
     private static T Read<T>(object descriptor, string propertyName)

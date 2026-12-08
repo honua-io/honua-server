@@ -251,7 +251,22 @@ internal sealed partial class Wfs20Handler
             descriptors.Add(CreateFeatureTypeDescriptor(candidate, snapshot, naming));
         }
 
-        return OnePublicationPerLayer(descriptors);
+        return WithLongerFeatureIdPrefixes(OnePublicationPerLayer(descriptors));
+    }
+
+    private static ImmutableArray<WfsFeatureTypeDescriptor> WithLongerFeatureIdPrefixes(
+        ImmutableArray<WfsFeatureTypeDescriptor> featureTypes)
+    {
+        var prefixes = featureTypes.Select(static featureType => featureType.FeatureIdPrefix)
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+        return featureTypes.Select(featureType => featureType with
+        {
+            LongerFeatureIdPrefixes = prefixes
+                .Where(prefix => prefix.Length > featureType.FeatureIdPrefix.Length
+                    && prefix.StartsWith(featureType.FeatureIdPrefix, StringComparison.Ordinal))
+                .ToImmutableArray()
+        }).ToImmutableArray();
     }
 
     // A layer published twice on one service (its feature and STAC collection publications)
@@ -293,11 +308,7 @@ internal sealed partial class Wfs20Handler
         var servicePrefix = naming.ServicePrefixOf(candidate.Service);
         var localName = naming.LayerNameOf(candidate.Service, candidate.Publication);
         var declared = WfsDeclaredEncoding.Read(candidate.Resource);
-        if (declared.NamespacePrefix is { } declaredPrefix &&
-            !naming.TryClaimDeclaredTypeName(
-                (declaredPrefix, declared.NamespaceUri!),
-                localName,
-                (candidate.Service.Metadata.Id, candidate.Resource.Metadata.Id)))
+        if (declared.NamespacePrefix is not null && !naming.KeepsDeclaredNamespace(candidate.Publication))
         {
             declared = declared.WithoutNamespace();
         }
@@ -323,15 +334,26 @@ internal sealed partial class Wfs20Handler
 
     // Type names are unique across the WFS endpoint. A declared namespace keeps its prefix only while
     // the prefix and URI belong to no service and no other declaration, and the declared type name
-    // names no other dataset; otherwise the type falls back to its service namespace.
-    private sealed class WfsTypeNaming(MetadataV2GraphSnapshot snapshot)
+    // names no other dataset; otherwise the type falls back to its service namespace. Claims are
+    // settled over every WFS publication, so a caller's view never changes a name.
+    private sealed class WfsTypeNaming
     {
-        private readonly IReadOnlyDictionary<string, string> _servicePrefixes = OgcLayerName.UniqueServicePrefixes(
-            snapshot.Graph.Services.Where(static service =>
-                MetadataV2ServiceProtocols.IsProtocolEnabled(service, MetadataV2ServiceProtocols.Wfs20)));
+        private readonly MetadataV2GraphSnapshot _snapshot;
+        private readonly IReadOnlyDictionary<string, string> _servicePrefixes;
         private readonly Dictionary<string, IReadOnlyDictionary<string, OgcLayerName>> _layerNames = new(StringComparer.Ordinal);
         private readonly Dictionary<string, string> _uriByDeclaredPrefix = new(StringComparer.Ordinal);
         private readonly Dictionary<string, (string ServiceId, string DatasetId)> _ownerByDeclaredTypeName = new(StringComparer.Ordinal);
+        private readonly HashSet<string> _layersKeepingDeclaredNamespace = new(StringComparer.Ordinal);
+
+        public WfsTypeNaming(MetadataV2GraphSnapshot snapshot)
+        {
+            _snapshot = snapshot;
+            _servicePrefixes = OgcLayerName.UniqueServicePrefixes(snapshot.Graph.Services.Where(IsWfsService));
+            SettleDeclaredNamespaces();
+        }
+
+        public bool KeepsDeclaredNamespace(MetadataV2Layer publication)
+            => _layersKeepingDeclaredNamespace.Contains(publication.Metadata.Id);
 
         public string ServicePrefixOf(MetadataV2Service service)
             => _servicePrefixes.TryGetValue(service.Metadata.Id, out var prefix) ? prefix : OgcLayerName.ServicePrefix(service);
@@ -340,14 +362,35 @@ internal sealed partial class Wfs20Handler
         {
             if (!_layerNames.TryGetValue(service.Metadata.Id, out var names))
             {
-                names = OgcLayerName.ForService(snapshot, service);
+                names = OgcLayerName.ForService(_snapshot, service);
                 _layerNames.Add(service.Metadata.Id, names);
             }
 
             return names[publication.Metadata.Id].LayerPart;
         }
 
-        public bool TryClaimDeclaredTypeName(
+        private static bool IsWfsService(MetadataV2Service service)
+            => MetadataV2ServiceProtocols.IsProtocolEnabled(service, MetadataV2ServiceProtocols.Wfs20);
+
+        private void SettleDeclaredNamespaces()
+        {
+            foreach (var publication in _snapshot.Graph.Publications.OrderBy(static publication => publication.Metadata.Id, StringComparer.Ordinal))
+            {
+                if (!_snapshot.Index.ServicesById.TryGetValue(publication.ServiceId, out var service) || !IsWfsService(service)
+                    || _snapshot.ResolveResource(publication) is not { } dataset
+                    || WfsDeclaredEncoding.Read(dataset) is not { NamespacePrefix: { } prefix, NamespaceUri: { } uri })
+                {
+                    continue;
+                }
+
+                if (TryClaimDeclaredTypeName((prefix, uri), LayerNameOf(service, publication), (service.Metadata.Id, dataset.Metadata.Id)))
+                {
+                    _layersKeepingDeclaredNamespace.Add(publication.Metadata.Id);
+                }
+            }
+        }
+
+        private bool TryClaimDeclaredTypeName(
             (string Prefix, string Uri) declaredNamespace,
             string localName,
             (string ServiceId, string DatasetId) owner)
