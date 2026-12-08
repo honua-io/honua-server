@@ -286,9 +286,9 @@ public sealed class CandidateODataDeltaCertificationTests
                 //
                 // Boot the candidate first so its own migrations create the schema (including the
                 // metadata_v2_snapshots family the compat activation below writes into) exactly as
-                // a real deployment would; only then seed and activate the V1-to-V2 projection
-                // against the live database, which the running candidate resolves on its very next
-                // request with no restart or cache-invalidation race.
+                // a real deployment would; then seed and activate the V1-to-V2 projection directly
+                // in SQL and wait for the running candidate's configuration-generation poller to
+                // observe the activated catalog without restarting the container.
                 kms = await TestAwsKmsContainer.StartAsync(networkName);
                 var candidateHostPort = LoopbackTcpPort.GetFree();
                 await Docker.RunCheckedAsync(
@@ -312,6 +312,7 @@ public sealed class CandidateODataDeltaCertificationTests
 
                 await SeedV1CatalogAsync(postgresConnectionStringFromHost);
                 await ActivateCompatSnapshotAsync(postgresConnectionStringFromHost);
+                await env.WaitForActivatedCatalogAsync();
 
                 return env;
             }
@@ -434,6 +435,32 @@ public sealed class CandidateODataDeltaCertificationTests
             }
 
             throw new TimeoutException($"Candidate container '{_resources.Containers.Candidate}' never reached /healthz/ready.");
+        }
+
+        private async Task WaitForActivatedCatalogAsync()
+        {
+            var layerId = TestLayerId.ToString(CultureInfo.InvariantCulture);
+            var deadline = DateTimeOffset.UtcNow + TimeSpan.FromSeconds(15);
+            while (DateTimeOffset.UtcNow < deadline)
+            {
+                try
+                {
+                    using var response = await HttpClient.GetAsync($"/odata/Features({layerId})?$top=0");
+                    if (response.StatusCode == HttpStatusCode.OK)
+                    {
+                        return;
+                    }
+                }
+                catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+                {
+                    // Transient transport error while waiting for generation poll.
+                }
+
+                await Task.Delay(TimeSpan.FromMilliseconds(250));
+            }
+
+            throw new TimeoutException(
+                $"Candidate container '{_resources.Containers.Candidate}' did not observe activated OData layer {layerId} within 15s.");
         }
 
         private static async Task WaitForPgReadyAsync(string containerName)
