@@ -45,7 +45,14 @@ public sealed class VectorTileServerGenerationAddressedTileTests : IAsyncLifetim
 
         await AddFeatureAsync();
 
+        // The committed prefix the generation follows settles once writers still in flight finish.
         var after = await AdvertisedGenerationsAsync();
+        for (var attempt = 0; attempt < 50 && (after.Distinct().Count() > 1 || after.Contains(before[0])); attempt++)
+        {
+            await Task.Delay(TimeSpan.FromMilliseconds(100));
+            after = await AdvertisedGenerationsAsync();
+        }
+
         after.Distinct().Should().ContainSingle();
         after[0].Should().NotBe(before[0]);
     }

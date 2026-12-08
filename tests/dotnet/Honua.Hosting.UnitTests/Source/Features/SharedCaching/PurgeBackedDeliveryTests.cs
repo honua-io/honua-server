@@ -66,6 +66,7 @@ public sealed class PurgeBackedDeliveryTests
             purgeBacked.Tile = new SharedCacheLifetime { SharedMaxAgeSeconds = 600 };
             purgeBacked.FeatureQuery = new SharedCacheLifetime { SharedMaxAgeSeconds = 60 };
         });
+        options.GenerationTile = new SharedCacheLifetime { SharedMaxAgeSeconds = 600 };
         var logger = new RecordingLogger();
         var service = new CdnInvalidationService(
             cdn, logger, new CdnPurgeCoordination { TimeProvider = _time, Options = new StaticOptions(options) });
