@@ -31,7 +31,6 @@ public sealed class AdminSignInAuditTests
         evt.Outcome.Should().Be(AuditOutcome.Success);
         evt.Actor.Should().Be("auth0|65f0c1");
         evt.ActorType.Should().Be(AuditActorType.UserId);
-        evt.ResourceId.Should().Be("oidc");
         evt.RemoteIp.Should().Be("203.0.113.7");
         evt.UserAgent.Should().Be("Browser/1.0");
         using var details = JsonDocument.Parse(evt.Details);

@@ -69,7 +69,6 @@ internal static class AdminSignInAudit
             Actor = string.IsNullOrWhiteSpace(subject) ? AuditEvent.AnonymousActor : subject,
             ActorType = string.IsNullOrWhiteSpace(subject) ? AuditActorType.Anonymous : AuditActorType.UserId,
             ResourceType = ResourceType,
-            ResourceId = outcome.ProviderKey,
             Action = Action,
             Outcome = outcome.Succeeded ? AuditOutcome.Success : AuditOutcome.Failure,
             CorrelationId = AuditContextResolver.ResolveCorrelationId(context),
