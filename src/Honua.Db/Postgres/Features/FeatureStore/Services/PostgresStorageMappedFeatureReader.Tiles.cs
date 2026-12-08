@@ -385,8 +385,8 @@ internal sealed partial class PostgresStorageMappedFeatureReader : ITileProvider
                     FROM {BuildFeatureSource(tile.Spec.EffectiveQuery, sql)}
             """);
         AppendTileSpatialFilter(sql, tile.Spec, tile.Geom);
-        sql.Append(MvtTileBudget.PointSampleCellPick(tile.Geom.Geometry));
-        sql.Append("""
+        sql.Append(CultureInfo.InvariantCulture, MvtTileBudget.PointSampleCellPick(tile.Geom.Geometry));
+        sql.Append(CultureInfo.InvariantCulture, """
 
                 ) AS _pick
                 WHERE _pick._tile_geom IS NOT NULL
