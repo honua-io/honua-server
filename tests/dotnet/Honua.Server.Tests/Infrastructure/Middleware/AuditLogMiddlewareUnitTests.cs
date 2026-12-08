@@ -456,6 +456,17 @@ public sealed class AuditLogMiddlewareUnitTests
     }
 
     [UnitTest]
+    public async Task RequestTracking_WhenTheHandlerEventIsNotWritten_LeavesTheRequestUncovered()
+    {
+        var records = new RequestAuditRecords();
+        var auditLog = new RequestTrackingAuditLog(new UnwrittenAuditLog(), records);
+
+        await auditLog.RecordAsync(HandlerEvent("service.delete", AuditEventType.AdminAction));
+
+        records.HasResourceEvent.Should().BeFalse();
+    }
+
+    [UnitTest]
     public async Task NamedWrite_WhenHandlerRecordedItsOwnEvent_StillEmitsTheNamedRow()
     {
         var context = WithOperation(
@@ -598,5 +609,11 @@ public sealed class AuditLogMiddlewareUnitTests
             Events.Add(auditEvent);
             return Task.FromResult<string?>("audit-test");
         }
+    }
+
+    private sealed class UnwrittenAuditLog : IAuditLog
+    {
+        public Task<string?> RecordAsync(AuditEvent auditEvent, CancellationToken cancellationToken = default)
+            => Task.FromResult<string?>(null);
     }
 }

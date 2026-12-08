@@ -127,6 +127,17 @@ public sealed class OgcLayerNameTests
         prefixes["svc-parks"].Should().Be("parks");
     }
 
+    [UnitTest]
+    public void UniqueServicePrefixes_ServicesThatShareAName_ShareOnePrefix()
+    {
+        var prefixes = OgcLayerName.UniqueServicePrefixes(
+            [Service("test", "svc-test-feature"), Service("test", "svc-test-ogc"), Service("parks", "svc-parks")]);
+
+        prefixes["svc-test-feature"].Should().Be("test");
+        prefixes["svc-test-ogc"].Should().Be("test");
+        prefixes["svc-parks"].Should().Be("parks");
+    }
+
     private static OgcLayerName NameOf(MetadataV2Service service, MetadataV2Object dataset)
         => OgcLayerName.ForPublications(service, [Published(dataset)])[$"pub-{dataset.Metadata.Id}"];
 

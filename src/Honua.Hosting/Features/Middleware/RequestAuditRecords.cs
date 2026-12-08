@@ -26,20 +26,25 @@ internal sealed class RequestTrackingAuditLog(IAuditLog inner, RequestAuditRecor
 {
     public bool IsPersisted => inner.IsPersisted;
 
-    public Task<string?> RecordAsync(AuditEvent auditEvent, CancellationToken cancellationToken = default)
+    // Only a written event covers the request; a failed write leaves the generic admin row to be recorded.
+    public async Task<string?> RecordAsync(AuditEvent auditEvent, CancellationToken cancellationToken = default)
     {
-        records.Observe(auditEvent);
-        return inner.RecordAsync(auditEvent, cancellationToken);
-    }
-
-    public Task RecordBatchAsync(IReadOnlyList<AuditEvent> auditEvents, CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(auditEvents);
-        foreach (var auditEvent in auditEvents)
+        var auditId = await inner.RecordAsync(auditEvent, cancellationToken).ConfigureAwait(false);
+        if (auditId is not null)
         {
             records.Observe(auditEvent);
         }
 
-        return inner.RecordBatchAsync(auditEvents, cancellationToken);
+        return auditId;
+    }
+
+    public async Task RecordBatchAsync(IReadOnlyList<AuditEvent> auditEvents, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(auditEvents);
+        await inner.RecordBatchAsync(auditEvents, cancellationToken).ConfigureAwait(false);
+        foreach (var auditEvent in auditEvents)
+        {
+            records.Observe(auditEvent);
+        }
     }
 }

@@ -90,18 +90,32 @@ internal readonly record struct OgcLayerName(string ServicePart, string LayerPar
             publication.Identifier?.Value,
             publication.ServiceLocalId ?? publication.LayerIndex?.ToString(CultureInfo.InvariantCulture) ?? string.Empty);
 
-    // WFS serves every service from one endpoint, so its namespace prefixes must also be unique
-    // across services; services whose names reduce to the same prefix append their service id.
+    // WFS serves every service from one endpoint, so its namespace prefixes must also be unique across
+    // services. Services that share a name are one logical service (the compatibility feature and OGC
+    // pair) and share its prefix; differently named services whose names reduce to the same prefix
+    // append the service id.
     internal static IReadOnlyDictionary<string, string> UniqueServicePrefixes(IEnumerable<MetadataV2Service> services)
-        => WithUniqueNames(
-            services.DistinctBy(static service => service.Metadata.Id, StringComparer.Ordinal),
-            static service => service.Metadata.Id,
-            ServicePrefix);
+    {
+        var byName = services
+            .DistinctBy(static service => service.Metadata.Id, StringComparer.Ordinal)
+            .GroupBy(ServiceName, StringComparer.Ordinal)
+            .ToArray();
+        var prefixes = WithUniqueNames(byName, RepresentativeId, static group => ServicePrefix(group.First()));
+        return byName
+            .SelectMany(group => group.Select(service => (service.Metadata.Id, Prefix: prefixes[RepresentativeId(group)])))
+            .ToDictionary(static named => named.Id, static named => named.Prefix, StringComparer.Ordinal);
+    }
+
+    private static string RepresentativeId(IGrouping<string, MetadataV2Service> sameName)
+        => sameName.Select(static service => service.Metadata.Id).Min(StringComparer.Ordinal)!;
+
+    private static string ServiceName(MetadataV2Service service)
+        => FirstNonBlank(service.EffectivePublicName, service.Metadata.Id);
 
     internal static string ServicePrefix(MetadataV2Service service)
     {
         ArgumentNullException.ThrowIfNull(service);
-        var prefix = ToNcName(FirstNonBlank(service.EffectivePublicName, service.Metadata.Id));
+        var prefix = ToNcName(ServiceName(service));
         return ReservedPrefixes.Contains(prefix) || prefix.StartsWith("xml", StringComparison.OrdinalIgnoreCase)
             ? $"_{prefix}"
             : prefix;

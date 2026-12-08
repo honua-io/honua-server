@@ -269,12 +269,13 @@ internal sealed partial class Wfs20Handler
         }).ToImmutableArray();
     }
 
-    // A layer published twice on one service (its feature and STAC collection publications)
-    // carries one type name; the feature publication answers it because it holds the edit capabilities.
+    // A dataset published more than once under one type name (its feature and STAC collection publications,
+    // or the same-named compatibility services) is one type; the feature publication answers it because it
+    // holds the edit capabilities.
     private static ImmutableArray<WfsFeatureTypeDescriptor> OnePublicationPerLayer(
         IEnumerable<WfsFeatureTypeDescriptor> descriptors)
         => InPublicationPreference(descriptors)
-            .DistinctBy(static featureType => (featureType.Publication.ServiceId, featureType.LocalName))
+            .DistinctBy(static featureType => (featureType.QualifiedName, featureType.Publication.ResourceId))
             .OrderBy(static featureType => featureType.Publication.Metadata.Id, StringComparer.Ordinal)
             .ToImmutableArray();
 
