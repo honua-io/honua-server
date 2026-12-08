@@ -152,8 +152,18 @@ internal sealed class DefaultAuditActionResolver : IAuditActionResolver
         Add("DELETE", "/api/enrich/datasets/{id}",
             ControlPlane("enrich.dataset.delete", "enrichment-dataset"));
 
-        // Studio maps and apps change outside the admin prefix; each content mutation is recorded with its actor
-        // and the request path that carries the draft, item or map id.
+        AddStudioContentRoutes(pairs);
+
+        return pairs.ToFrozenDictionary(StringComparer.Ordinal);
+    }
+
+    // Studio maps and apps change outside the admin prefix; each content mutation is recorded with its actor
+    // and the request path that carries the draft, item or map id.
+    private static void AddStudioContentRoutes(Dictionary<string, AuditActionDescriptor> pairs)
+    {
+        void Add(string method, string pattern, AuditActionDescriptor descriptor)
+            => pairs[$"{method} {Normalize(pattern)}"] = descriptor;
+
         Add("POST", "/api/v{version:apiVersion}/studio/maps/generate",
             ControlPlane("studio.map.create", "studio-map"));
         Add("POST", "/api/v{version:apiVersion}/studio/apps/generate",
@@ -176,8 +186,6 @@ internal sealed class DefaultAuditActionResolver : IAuditActionResolver
             ControlPlane("studio.publish.request", "studio-content"));
         Add("POST", "/api/v{version:apiVersion}/studio/content-items/{itemId:guid}/rollback-requests",
             ControlPlane("studio.rollback.request", "studio-content"));
-
-        return pairs.ToFrozenDictionary(StringComparer.Ordinal);
     }
 
     private static AuditActionDescriptor ControlPlane(string action, string resourceType) => new()

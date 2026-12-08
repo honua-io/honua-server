@@ -10,7 +10,7 @@ using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Honua.TestKit.Helpers;
 
-namespace Honua.Server.Tests.Features.Protocols.Ogc.Classic;
+namespace Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wms;
 
 public sealed class OgcClassicReadableLayerNameTestsFixture : IAsyncLifetime
 {

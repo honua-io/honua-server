@@ -656,12 +656,13 @@ internal sealed partial class Wfs20Handler
             return new ResourceIdResolution(null, false);
         }
 
+        var rules = new ResourceIdRules(enforceTypeMatch, requireTypeQualifier);
         var ids = ImmutableArray.CreateBuilder<long>();
         var sawCandidate = false;
         foreach (var rawResourceId in resourceId.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
             sawCandidate = true;
-            if (ParseFeatureId(rawResourceId, queriedType, enforceTypeMatch, requireTypeQualifier) is { } parsed)
+            if (ParseFeatureId(rawResourceId, queriedType, rules) is { } parsed)
             {
                 ids.Add(parsed);
             }
@@ -677,16 +678,17 @@ internal sealed partial class Wfs20Handler
 
     // An id qualified for the queried type is "<service>.<layer>.<id>" under the longest matching type prefix;
     // any other dotted id names another type.
+    private readonly record struct ResourceIdRules(bool EnforceTypeMatch, bool RequireTypeQualifier);
+
     private static long? ParseFeatureId(
         string rawFeatureId,
         WfsFeatureTypeDescriptor queriedType,
-        bool enforceTypeMatch,
-        bool requireTypeQualifier)
+        ResourceIdRules rules)
     {
         var qualifiedForType = queriedType.OwnsFeatureId(rawFeatureId);
         if (!qualifiedForType && rawFeatureId.Contains('.', StringComparison.Ordinal))
         {
-            return enforceTypeMatch
+            return rules.EnforceTypeMatch
                 ? throw new WfsQueryException(
                     "InvalidParameterValue",
                     $"resourceId '{rawFeatureId}' does not match queried feature type '{queriedType.QualifiedName}'.",
@@ -694,7 +696,7 @@ internal sealed partial class Wfs20Handler
                 : null;
         }
 
-        if (!qualifiedForType && requireTypeQualifier)
+        if (!qualifiedForType && rules.RequireTypeQualifier)
         {
             throw new WfsQueryException(
                 "InvalidParameterValue",

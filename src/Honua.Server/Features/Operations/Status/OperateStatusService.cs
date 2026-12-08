@@ -50,7 +50,7 @@ internal sealed class OperateStatusService
         var deploys = await BuildDeploysViewAsync(cancellationToken).ConfigureAwait(false);
 
         var jobs = BuildJobsView(snapshot);
-        var alerts = BuildAlertsView(snapshot, _alertsServed);
+        var alerts = BuildAlertsView(snapshot);
         var migrations = BuildMigrationsView(snapshot);
         var findingsView = BuildFindingsView(findings);
         var telemetryBackends = BuildTelemetryBackendsView();
@@ -181,13 +181,13 @@ internal sealed class OperateStatusService
 
     // Enabled reports whether the alert list it points to is served, not the dispatcher setting:
     // the dispatcher also runs for operator notices on installs that serve no customer alerts.
-    private static OperateAlertsView BuildAlertsView(OpsHealthSnapshotResponse snapshot, bool alertsServed)
+    private OperateAlertsView BuildAlertsView(OpsHealthSnapshotResponse snapshot)
     {
         var dispatch = snapshot.AlertDispatch;
         return new OperateAlertsView
         {
             Source = "GET /api/v1/admin/observability/alerts",
-            Enabled = alertsServed,
+            Enabled = _alertsServed,
             DispatcherRunning = dispatch.DispatcherRunning,
             StoragePollFailing = dispatch.StoragePollFailing,
             Open = dispatch.PendingCount,

@@ -84,7 +84,7 @@ public sealed class OgcLayerNameTests
 
         var names = OgcLayerName.ForPublications(
             Service("roads"),
-            [Published(dataset, "pub-feature"), Published(dataset, "pub-map", type: MetadataV2LayerType.EsriMapLayer)]);
+            [Published(dataset, "pub-feature"), OfType(Published(dataset, "pub-map"), MetadataV2LayerType.EsriMapLayer)]);
 
         names["pub-feature"].LayerPart.Should().Be("centerlines");
         names["pub-map"].LayerPart.Should().Be("centerlines");
@@ -97,7 +97,7 @@ public sealed class OgcLayerNameTests
 
         var names = OgcLayerName.ForPublications(
             Service("roads"),
-            [Published(dataset, "pub-main", "0", isPrimary: true), Published(dataset, "pub-alternate", "7")]);
+            [AsPrimary(Published(dataset, "pub-main", "0")), Published(dataset, "pub-alternate", "7")]);
 
         names["pub-main"].LayerPart.Should().Be("centerlines_0");
         names["pub-alternate"].LayerPart.Should().Be("centerlines_7");
@@ -110,7 +110,7 @@ public sealed class OgcLayerNameTests
 
         var names = OgcLayerName.ForPublications(
             Service("roads"),
-            [Published(dataset, "pub-feature", "0"), Published(dataset, "pub-stac", "1", MetadataV2LayerType.StacCollection)]);
+            [Published(dataset, "pub-feature", "0"), OfType(Published(dataset, "pub-stac", "1"), MetadataV2LayerType.StacCollection)]);
 
         names["pub-feature"].LayerPart.Should().Be("centerlines");
         names["pub-stac"].LayerPart.Should().Be("centerlines");
@@ -130,20 +130,23 @@ public sealed class OgcLayerNameTests
     private static OgcLayerName NameOf(MetadataV2Service service, MetadataV2Object dataset)
         => OgcLayerName.ForPublications(service, [Published(dataset)])[$"pub-{dataset.Metadata.Id}"];
 
+    private static OgcPublishedLayer OfType(OgcPublishedLayer layer, MetadataV2LayerType type)
+        => layer with { Publication = layer.Publication with { LayerTypeValue = type } };
+
+    private static OgcPublishedLayer AsPrimary(OgcPublishedLayer layer)
+        => layer with { Publication = layer.Publication with { IsPrimary = true } };
+
     private static OgcPublishedLayer Published(
         MetadataV2Object dataset,
         string? publicationId = null,
-        string identifier = "0",
-        MetadataV2LayerType type = MetadataV2LayerType.OgcCollection,
-        bool isPrimary = false)
+        string identifier = "0")
         => new(
             new MetadataV2Layer
             {
                 Metadata = new MetadataV2ObjectMetadata { Id = publicationId ?? $"pub-{dataset.Metadata.Id}" },
                 ObjectId = dataset.Metadata.Id,
                 Identifier = new MetadataV2LayerIdentifier { Value = identifier, IsNumeric = true },
-                LayerTypeValue = type,
-                IsPrimary = isPrimary,
+                LayerTypeValue = MetadataV2LayerType.OgcCollection,
             },
             dataset);
 
