@@ -7,11 +7,17 @@ set -euo pipefail
 pull_image() {
   local pull_timeout="$1" max_attempts="$2"
   shift 2
-  local source attempt
+  local source attempt rc
   for source in "$@"; do
     for (( attempt = 1; attempt <= max_attempts; attempt++ )); do
-      if timeout "${pull_timeout}" docker pull --platform linux/amd64 "${source}"; then
+      rc=0
+      timeout "${pull_timeout}" docker pull --platform linux/amd64 "${source}" || rc=$?
+      if (( rc == 0 )); then
         return 0
+      fi
+      # Exit 124 means timeout expired; move on instead of burning another full window.
+      if (( rc == 124 )); then
+        break
       fi
       if (( attempt < max_attempts )); then sleep 5; fi
     done
@@ -33,8 +39,15 @@ prepare_image() {
 }
 
 prepare_single_image() {
-  local target="$1" digest="$2" pull_timeout="$3" max_attempts="$4"
+  local target="$1" digest="$2" pull_timeout="$3" max_attempts="$4" expected_id="${5:-}"
   local pinned="${target}@${digest}"
+  if [[ -n "${expected_id}" ]]; then
+    local current_id
+    current_id="$(docker image inspect --format '{{.Id}}' "${target}" 2>/dev/null || true)"
+    if [[ "${current_id}" == "${expected_id}" ]]; then
+      return 0
+    fi
+  fi
   pull_image "${pull_timeout}" "${max_attempts}" "${pinned}"
   docker tag "${pinned}" "${target}"
   docker image inspect "${target}" >/dev/null
@@ -59,6 +72,6 @@ for image in "$@"; do
     postgis16) prepare_image 'postgis/postgis:16-3.4' 'mirror.gcr.io/postgis/postgis:16-3.4' 'docker.io/postgis/postgis:16-3.4' 'sha256:44126d872ac91993766c341e369c539e8196614321765d36a6f1bab0419a5fa5' ;;
     mysql) prepare_image 'mysql:8.0.36' 'public.ecr.aws/docker/library/mysql:8.0.36' 'docker.io/library/mysql:8.0.36' 'sha256:65ce0889751900d2dd5fc5aa5a5fb59073d401fc43df2eae6bd6afb18e7626dd' ;;
     postgres16) prepare_image 'postgres:16-alpine' 'public.ecr.aws/docker/library/postgres:16-alpine' 'docker.io/library/postgres:16-alpine' 'sha256:1a66d744c1b459e13b05a8fca341da84cb63383e99ce262210efee5a319d4551' ;;
-    geoserver) prepare_single_image 'docker.osgeo.org/geoserver:2.28.0' 'sha256:7b85fe2fd5e6143c93fc2dc71db0a7f07dc966697da78050d327bfef1e05fa2b' 600s 2 ;;
+    geoserver) prepare_single_image 'docker.osgeo.org/geoserver:2.28.0' 'sha256:7b85fe2fd5e6143c93fc2dc71db0a7f07dc966697da78050d327bfef1e05fa2b' 1800s 2 'sha256:1482183ea32978078f2a416ae7fc91f2d8387dc9da9e6393c409b750031b24f6' ;;
   esac
 done
