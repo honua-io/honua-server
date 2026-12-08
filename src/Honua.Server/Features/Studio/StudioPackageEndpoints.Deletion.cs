@@ -11,38 +11,48 @@ namespace Honua.Server.Features.Studio;
 
 internal static partial class StudioPackageEndpoints
 {
-    private const string DeleteArtifactRouteTemplate = "/{kind}/{id}";
-
-    private static readonly string[] DeletableStudioKindSegments =
-    [
-        "map", "maps",
-        "app", "apps",
-        "dashboard", "dashboards",
-        "report", "reports",
-        "form", "forms",
-        "query", "queries",
-        "analysis", "analyses",
-        "workflow", "workflows",
-        "gp", "geoprocessing",
-        "etl",
-    ];
-
     private readonly record struct DeleteArtifactTarget(string KindSlug, Guid Id);
 
-    private static void MapDeleteStudioArtifactEndpoints(IEndpointRouteBuilder group)
+    internal static IApplicationBuilder UseStudioArtifactDeleteRouteGuard(this IApplicationBuilder app)
     {
-        // Map each supported Studio artifact kind as a literal prefix rather than a
-        // wildcard /{kind}/{id:guid} so retired two-segment POST routes such as
-        // /map-packages/generate return 404 instead of matching a DELETE-only node with 405.
-        foreach (var kindSegment in DeletableStudioKindSegments)
+        ArgumentNullException.ThrowIfNull(app);
+        return app.Use(static (context, next) =>
         {
-            var segment = kindSegment;
-            group.MapDelete($"/{segment}/{{id:guid}}", (Guid id, HttpContext context) =>
-                    HandleDeleteStudioArtifact(segment, id, context))
-                .WithDisplayName("Delete Studio Artifact")
-                .WithSummary($"Deletes a saved Studio artifact via {DeleteArtifactRouteTemplate} when no other Studio artifact depends on it.")
-                .WithMetadata(new HttpMethodMetadata(new[] { HttpMethods.Delete }));
+            if (IsUnmatchedStudioDeleteMethodRejection(context))
+            {
+                context.SetEndpoint(null);
+            }
+
+            return next(context);
+        });
+    }
+
+    private static bool IsUnmatchedStudioDeleteMethodRejection(HttpContext context)
+    {
+        // ASP.NET Core HttpMethodMatcherPolicy creates a synthetic 405 endpoint on
+        // /{kind}/{id:guid} before evaluating the :guid route constraint. Clear that
+        // rejection when a two-segment /api/v{version}/studio/{kind}/{id} request does
+        // not target a real route (maps/apps generate or a GUID id) so retired routes
+        // such as /map-packages/generate still return 404.
+        if (!string.Equals(context.GetEndpoint()?.DisplayName, "405 HTTP Method Not Supported", StringComparison.Ordinal))
+        {
+            return false;
         }
+
+        var segments = context.Request.Path.Value?.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        if (segments is not ["api", _, "studio", var kind, var id])
+        {
+            return false;
+        }
+
+        if (string.Equals(id, "generate", StringComparison.OrdinalIgnoreCase) &&
+            (string.Equals(kind, "maps", StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(kind, "apps", StringComparison.OrdinalIgnoreCase)))
+        {
+            return false;
+        }
+
+        return !Guid.TryParse(id, out _);
     }
 
     private static async Task<IResult> HandleDeleteStudioArtifact(string kind, Guid id, HttpContext context)
