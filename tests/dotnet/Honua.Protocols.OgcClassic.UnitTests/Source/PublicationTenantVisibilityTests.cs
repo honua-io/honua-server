@@ -73,10 +73,35 @@ public sealed class PublicationTenantVisibilityTests
             Resources = [graph.Resources[0] with { Metadata = graph.Resources[0].Metadata with { Name = string.Empty } }, graph.Resources[1]]
         };
         var body = await GetCapabilitiesAsync(graph, protocol, "tenant-a");
-        var identifiers = XDocument.Parse(body).Descendants()
-            .Where(e => e.Parent?.Name.LocalName == "Layer" && e.Name.LocalName is "Name" or "Identifier").Select(e => e.Value);
-        identifiers.Should().Contain("33").And.NotContain("11");
+        LayerIdentifiers(body).Should().Contain("maps:private-dataset");
     }
+
+    [UnitTheory]
+    [InterfaceOperation(ProtocolNames.Wms13, "GetCapabilities")]
+    [InterfaceOperation(ProtocolNames.Wmts10, "GetCapabilities")]
+    [InlineData("WMS")]
+    [InlineData("WMTS")]
+    public async Task GetCapabilities_LayerNamesThatCollide_NamesEachLayerUniquely(string protocol)
+    {
+        var graph = CreateGraph();
+        graph = graph with
+        {
+            Resources =
+            [
+                graph.Resources[0] with { Metadata = graph.Resources[0].Metadata with { Name = "a b" } },
+                graph.Resources[1] with { Metadata = graph.Resources[1].Metadata with { Name = "a_b" } }
+            ]
+        };
+
+        var body = await GetCapabilitiesAsync(graph, protocol, "tenant-b");
+
+        LayerIdentifiers(body).Should().BeEquivalentTo("maps:a_b_private-dataset", "maps:a_b_public-dataset");
+    }
+
+    private static IEnumerable<string> LayerIdentifiers(string capabilities)
+        => XDocument.Parse(capabilities).Descendants()
+            .Where(e => e.Parent?.Name.LocalName == "Layer" && e.Name.LocalName is "Name" or "Identifier")
+            .Select(e => e.Value);
 
     private static async Task<string> GetCapabilitiesAsync(MetadataV2Graph graph, string protocol, string? tenant)
     {

@@ -18,22 +18,71 @@ internal readonly record struct OgcLayerName(string ServicePart, string LayerPar
 
     public string Qualified => $"{ServicePart}:{LayerPart}";
 
-    internal static OgcLayerName For(MetadataV2Service service, MetadataV2Object resource)
+    internal static IReadOnlyDictionary<string, OgcLayerName> ForService(
+        MetadataV2GraphSnapshot snapshot,
+        MetadataV2Service service)
     {
+        ArgumentNullException.ThrowIfNull(snapshot);
         ArgumentNullException.ThrowIfNull(service);
-        ArgumentNullException.ThrowIfNull(resource);
-        return new OgcLayerName(
-            ToServicePrefix(FirstNonBlank(service.EffectivePublicName, service.Metadata.Id)),
-            ToNcName(FirstNonBlank(TrimNamespacePrefix(resource.Metadata.Name), resource.Metadata.Id)));
+        var datasets = snapshot.Index.PublicationsByService[service.Metadata.Id]
+            .Select(snapshot.ResolveResource)
+            .OfType<MetadataV2Object>();
+        return ForDatasets(service, datasets);
     }
 
-    private static string ToServicePrefix(string serviceName)
+    // Names are unique within a service: datasets whose names reduce to the same layer part all
+    // append their dataset id, so no dataset keeps a name another dataset also claims.
+    internal static IReadOnlyDictionary<string, OgcLayerName> ForDatasets(
+        MetadataV2Service service,
+        IEnumerable<MetadataV2Object> datasets)
     {
-        var prefix = ToNcName(serviceName);
+        ArgumentNullException.ThrowIfNull(datasets);
+        var servicePart = ServicePrefix(service);
+        return WithUniqueNames(
+            datasets.DistinctBy(static dataset => dataset.Metadata.Id, StringComparer.Ordinal),
+            static dataset => dataset.Metadata.Id,
+            LayerPartOf)
+            .ToDictionary(static named => named.Key, named => new OgcLayerName(servicePart, named.Value), StringComparer.Ordinal);
+    }
+
+    // WFS serves every service from one endpoint, so its namespace prefixes must also be unique
+    // across services; services whose names reduce to the same prefix append their service id.
+    internal static IReadOnlyDictionary<string, string> UniqueServicePrefixes(IEnumerable<MetadataV2Service> services)
+        => WithUniqueNames(
+            services.DistinctBy(static service => service.Metadata.Id, StringComparer.Ordinal),
+            static service => service.Metadata.Id,
+            ServicePrefix);
+
+    internal static string ServicePrefix(MetadataV2Service service)
+    {
+        ArgumentNullException.ThrowIfNull(service);
+        var prefix = ToNcName(FirstNonBlank(service.EffectivePublicName, service.Metadata.Id));
         return ReservedPrefixes.Contains(prefix) || prefix.StartsWith("xml", StringComparison.OrdinalIgnoreCase)
             ? $"_{prefix}"
             : prefix;
     }
+
+    private static Dictionary<string, string> WithUniqueNames<T>(
+        IEnumerable<T> items,
+        Func<T, string> idOf,
+        Func<T, string> readableNameOf)
+    {
+        var names = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var sameName in items.GroupBy(readableNameOf, StringComparer.Ordinal))
+        {
+            var collides = sameName.Skip(1).Any();
+            foreach (var item in sameName)
+            {
+                var id = idOf(item);
+                names[id] = collides ? $"{sameName.Key}_{ToNcName(id)}" : sameName.Key;
+            }
+        }
+
+        return names;
+    }
+
+    private static string LayerPartOf(MetadataV2Object dataset)
+        => ToNcName(FirstNonBlank(TrimNamespacePrefix(dataset.Metadata.Name), dataset.Metadata.Id));
 
     private static string ToNcName(string value)
     {

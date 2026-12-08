@@ -244,22 +244,22 @@ internal sealed partial class Wfs20Handler
             candidates.Add((storageLayerId.Value, resource!, publication, service!));
         }
 
+        var naming = new WfsTypeNaming(snapshot);
         var descriptors = ImmutableArray.CreateBuilder<WfsFeatureTypeDescriptor>(candidates.Count);
-        var declaredNamespaces = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var candidate in candidates.OrderBy(static candidate => candidate.Publication.Metadata.Id, StringComparer.Ordinal))
         {
-            descriptors.Add(CreateFeatureTypeDescriptor(candidate, snapshot, declaredNamespaces));
+            descriptors.Add(CreateFeatureTypeDescriptor(candidate, snapshot, naming));
         }
 
-        return OnePublicationPerTypeName(descriptors);
+        return OnePublicationPerDataset(descriptors);
     }
 
-    // A resource published twice on one service (its feature and STAC collection publications)
+    // A dataset published twice on one service (its feature and STAC collection publications)
     // carries one type name; the feature publication answers it because it holds the edit capabilities.
-    private static ImmutableArray<WfsFeatureTypeDescriptor> OnePublicationPerTypeName(
+    private static ImmutableArray<WfsFeatureTypeDescriptor> OnePublicationPerDataset(
         IEnumerable<WfsFeatureTypeDescriptor> descriptors)
         => InPublicationPreference(descriptors)
-            .DistinctBy(static featureType => featureType.QualifiedName, StringComparer.Ordinal)
+            .DistinctBy(static featureType => (featureType.Publication.ServiceId, featureType.Resource.Metadata.Id))
             .OrderBy(static featureType => featureType.Publication.Metadata.Id, StringComparer.Ordinal)
             .ToImmutableArray();
 
@@ -288,20 +288,21 @@ internal sealed partial class Wfs20Handler
     private static WfsFeatureTypeDescriptor CreateFeatureTypeDescriptor(
         (int StorageLayerId, MetadataV2Object Resource, MetadataV2Layer Publication, MetadataV2Service Service) candidate,
         MetadataV2GraphSnapshot snapshot,
-        Dictionary<string, string> claimedNamespaces)
+        WfsTypeNaming naming)
     {
+        var servicePrefix = naming.ServicePrefixOf(candidate.Service);
+        var localName = naming.LayerNameOf(candidate.Service, candidate.Resource);
         var declared = WfsDeclaredEncoding.Read(candidate.Resource);
         if (declared.NamespacePrefix is { } declaredPrefix &&
-            !TryClaimNamespacePrefix(claimedNamespaces, declaredPrefix, declared.NamespaceUri!))
+            !naming.TryClaimDeclaredTypeName(
+                (declaredPrefix, declared.NamespaceUri!),
+                localName,
+                (candidate.Service.Metadata.Id, candidate.Resource.Metadata.Id)))
         {
-            // One prefix names one namespace in a document: the first declaration keeps it
-            // and a conflicting one falls back to the server namespace.
             declared = declared.WithoutNamespace();
         }
 
-        var layerName = OgcLayerName.For(candidate.Service, candidate.Resource);
-        var namespacePrefix = declared.NamespacePrefix ?? layerName.ServicePart;
-        var localName = layerName.LayerPart;
+        var namespacePrefix = declared.NamespacePrefix ?? servicePrefix;
         return new WfsFeatureTypeDescriptor(
             candidate.Resource,
             candidate.Publication,
@@ -310,7 +311,7 @@ internal sealed partial class Wfs20Handler
             $"{namespacePrefix}:{localName}",
             localName,
             namespacePrefix,
-            declared.NamespaceUri ?? ServiceNamespaceUri(layerName.ServicePart),
+            declared.NamespaceUri ?? ServiceNamespaceUri(servicePrefix),
             snapshot)
         {
             Declared = declared
@@ -318,30 +319,70 @@ internal sealed partial class Wfs20Handler
     }
 
     private static string ServiceNamespaceUri(string servicePrefix)
-        => $"{FeatureNamespaceUri}/{Uri.EscapeDataString(servicePrefix)}";
+        => $"{ServiceNamespaceUriPrefix}{Uri.EscapeDataString(servicePrefix)}";
 
-    // A prefix names one namespace and a namespace has one prefix; the server prefix and
-    // namespace cannot be declared.
-    private static bool TryClaimNamespacePrefix(Dictionary<string, string> claimed, string prefix, string uri)
+    // Type names are unique across the WFS endpoint. A declared namespace keeps its prefix only while
+    // the prefix and URI belong to no service and no other declaration, and the declared type name
+    // names no other dataset; otherwise the type falls back to its service namespace.
+    private sealed class WfsTypeNaming(MetadataV2GraphSnapshot snapshot)
     {
-        if (string.Equals(prefix, FeatureNamespacePrefix, StringComparison.Ordinal) ||
-            string.Equals(uri, FeatureNamespaceUri, StringComparison.Ordinal))
+        private readonly IReadOnlyDictionary<string, string> _servicePrefixes = OgcLayerName.UniqueServicePrefixes(
+            snapshot.Graph.Services.Where(static service =>
+                MetadataV2ServiceProtocols.IsProtocolEnabled(service, MetadataV2ServiceProtocols.Wfs20)));
+        private readonly Dictionary<string, IReadOnlyDictionary<string, OgcLayerName>> _layerNames = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, string> _uriByDeclaredPrefix = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, (string ServiceId, string DatasetId)> _ownerByDeclaredTypeName = new(StringComparer.Ordinal);
+
+        public string ServicePrefixOf(MetadataV2Service service)
+            => _servicePrefixes.TryGetValue(service.Metadata.Id, out var prefix) ? prefix : OgcLayerName.ServicePrefix(service);
+
+        public string LayerNameOf(MetadataV2Service service, MetadataV2Object dataset)
         {
-            return false;
+            if (!_layerNames.TryGetValue(service.Metadata.Id, out var names))
+            {
+                names = OgcLayerName.ForService(snapshot, service);
+                _layerNames.Add(service.Metadata.Id, names);
+            }
+
+            return names[dataset.Metadata.Id].LayerPart;
         }
 
-        if (claimed.TryGetValue(prefix, out var claimedUri))
+        public bool TryClaimDeclaredTypeName(
+            (string Prefix, string Uri) declaredNamespace,
+            string localName,
+            (string ServiceId, string DatasetId) owner)
         {
-            return string.Equals(claimedUri, uri, StringComparison.Ordinal);
+            var (prefix, uri) = declaredNamespace;
+            if (!IsDeclarable(prefix, uri) || !TryClaimNamespace(prefix, uri))
+            {
+                return false;
+            }
+
+            var typeName = $"{prefix}:{localName}";
+            return _ownerByDeclaredTypeName.TryAdd(typeName, owner) || _ownerByDeclaredTypeName[typeName] == owner;
         }
 
-        if (claimed.ContainsValue(uri))
-        {
-            return false;
-        }
+        private bool IsDeclarable(string prefix, string uri)
+            => !string.Equals(prefix, FeatureNamespacePrefix, StringComparison.Ordinal)
+                && !_servicePrefixes.Values.Contains(prefix, StringComparer.Ordinal)
+                && !string.Equals(uri, FeatureNamespaceUri, StringComparison.Ordinal)
+                && !uri.StartsWith(ServiceNamespaceUriPrefix, StringComparison.Ordinal);
 
-        claimed.Add(prefix, uri);
-        return true;
+        private bool TryClaimNamespace(string prefix, string uri)
+        {
+            if (_uriByDeclaredPrefix.TryGetValue(prefix, out var claimedUri))
+            {
+                return string.Equals(claimedUri, uri, StringComparison.Ordinal);
+            }
+
+            if (_uriByDeclaredPrefix.ContainsValue(uri))
+            {
+                return false;
+            }
+
+            _uriByDeclaredPrefix.Add(prefix, uri);
+            return true;
+        }
     }
 
     // DescribeFeatureType without TYPENAMES describes the advertised types.
@@ -393,27 +434,31 @@ internal sealed partial class Wfs20Handler
             return selected;
         }
 
-        var namedTypes = new HashSet<string>(StringComparer.Ordinal);
+        var namedLayerIds = new HashSet<string>(StringComparer.Ordinal);
         foreach (var id in resourceId.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
-            var lastDot = id.LastIndexOf('.');
-            if (lastDot <= 0 || lastDot == id.Length - 1)
+            if (FindFeatureIdOwner(selected, id) is not { } owner)
             {
                 return selected;
             }
 
-            namedTypes.Add(FilterExpressionHelpers.NormalizeIdentifier(id[..lastDot]));
+            namedLayerIds.Add(owner.Publication.Metadata.Id);
         }
 
         // A list with no ids (such as ",") is no id filter, so every type stays selected.
-        if (namedTypes.Count == 0)
-        {
-            return selected;
-        }
-
-        var named = selected.Where(featureType => namedTypes.Contains(featureType.LocalName)).ToImmutableArray();
-        return namedTypes.All(name => named.Any(featureType => featureType.LocalName == name)) ? named : selected;
+        return namedLayerIds.Count == 0
+            ? selected
+            : selected.Where(featureType => namedLayerIds.Contains(featureType.Publication.Metadata.Id)).ToImmutableArray();
     }
+
+    // A feature id is "<service>.<layer>.<id>". Names may hold dots, so the longest type prefix owns the id.
+    private static WfsFeatureTypeDescriptor? FindFeatureIdOwner(
+        IEnumerable<WfsFeatureTypeDescriptor> featureTypes,
+        string featureId)
+        => featureTypes
+            .Where(featureType => featureId.Length > featureType.FeatureIdPrefix.Length
+                && featureId.StartsWith(featureType.FeatureIdPrefix, StringComparison.Ordinal))
+            .MaxBy(static featureType => featureType.FeatureIdPrefix.Length);
 
     private static string? ResourceIdSelectingTypes(string? resourceId, string? filter)
         => string.IsNullOrWhiteSpace(filter) ? resourceId : null;
@@ -445,8 +490,24 @@ internal sealed partial class Wfs20Handler
     }
 
     // "<service>:<layer>" names one type. A client that binds the type's namespace to a prefix of
-    // its own still resolves by layer name, which can match the same layer on several services.
+    // its own still resolves by layer name, unless that layer name is published by several services.
     private static WfsFeatureTypeDescriptor[] MatchRequestedType(
+        IReadOnlyCollection<WfsFeatureTypeDescriptor> publishedTypes,
+        string requestedType)
+    {
+        var matches = FindRequestedTypeMatches(publishedTypes, requestedType);
+        if (matches.Length > 1)
+        {
+            throw new WfsQueryException(
+                "InvalidParameterValue",
+                $"Feature type '{requestedType.Trim()}' is ambiguous; use one of: {string.Join(", ", matches.Select(static match => match.QualifiedName))}.",
+                "typeNames");
+        }
+
+        return matches;
+    }
+
+    private static WfsFeatureTypeDescriptor[] FindRequestedTypeMatches(
         IReadOnlyCollection<WfsFeatureTypeDescriptor> publishedTypes,
         string requestedType)
     {
@@ -483,7 +544,7 @@ internal sealed partial class Wfs20Handler
         }
 
         return requestedTypes
-            .Where(requestedType => MatchRequestedType(publishedTypes, requestedType).Length == 0)
+            .Where(requestedType => FindRequestedTypeMatches(publishedTypes, requestedType).Length == 0)
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToArray();
     }

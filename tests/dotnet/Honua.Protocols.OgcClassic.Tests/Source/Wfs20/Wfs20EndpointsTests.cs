@@ -659,9 +659,9 @@ public sealed partial class Wfs20EndpointsTests
     [InterfaceOperation(TestProtocols.Wfs20, "GetFeature")]
     public async Task Wfs_GetFeature_NullAttribute_EmitsXsiNilNotEmptyString()
     {
-        // Seed feature Test_Layer.5 has an explicit null event_date (tests/seed/server.yaml).
+        // Seed feature test.Test_Layer.5 has an explicit null event_date (tests/seed/server.yaml).
         var response = await _fixture.Client.GetAsync(
-            "/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES=Test_Layer&RESOURCEID=Test_Layer.5");
+            "/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES=Test_Layer&RESOURCEID=test.Test_Layer.5");
 
         var content = await response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(HttpStatusCode.OK, content);
@@ -853,7 +853,7 @@ public sealed partial class Wfs20EndpointsTests
         document.RootElement.GetProperty("numberReturned").GetInt32().Should().BeLessOrEqualTo(1);
 
         var feature = features.EnumerateArray().Single();
-        feature.GetProperty("id").GetString().Should().StartWith("Test_Layer.");
+        feature.GetProperty("id").GetString().Should().StartWith("test.Test_Layer.");
         feature.GetProperty("properties").TryGetProperty("id", out _).Should().BeFalse();
         feature.GetProperty("properties").TryGetProperty("objectid", out _).Should().BeFalse();
     }
@@ -936,7 +936,7 @@ public sealed partial class Wfs20EndpointsTests
     public async Task Wfs_GetFeature_DateTimeAttribute_UsesXmlSchemaOffsetLexicalForm()
     {
         var response = await _fixture.Client.GetAsync(
-            "/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES=Test_Layer&RESOURCEID=Test_Layer.1");
+            "/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES=Test_Layer&RESOURCEID=test.Test_Layer.1");
 
         var content = await response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(HttpStatusCode.OK, content);
@@ -1178,7 +1178,7 @@ public sealed partial class Wfs20EndpointsTests
     public async Task Wfs_GetFeature_QualifiedResourceIdWithoutTypeNames_ReturnsFeature(string identifierParameter)
     {
         var response = await _fixture.Client.GetAsync(
-            $"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&{identifierParameter}=Test_Layer.1");
+            $"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&{identifierParameter}=test.Test_Layer.1");
 
         var content = await response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(HttpStatusCode.OK, content);
@@ -1187,7 +1187,7 @@ public sealed partial class Wfs20EndpointsTests
         XNamespace gml = "http://www.opengis.net/gml/3.2";
         var member = document.Root!.Elements(wfs + "member").Should().ContainSingle().Subject;
         member.Elements().Should().ContainSingle().Subject.Attribute(gml + "id")!
-            .Value.Should().Be("Test_Layer.1");
+            .Value.Should().Be("test.Test_Layer.1");
     }
 
     [IntegrationTest]
@@ -1224,7 +1224,7 @@ public sealed partial class Wfs20EndpointsTests
     public async Task Wfs_GetFeature_MixedValidAndMalformedResourceIds_ReturnsExceptionReport()
     {
         var response = await _fixture.Client.GetAsync(
-            "/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES=Test_Layer&RESOURCEID=Test_Layer.1,Test_Layer.bad");
+            "/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES=Test_Layer&RESOURCEID=test.Test_Layer.1,test.Test_Layer.bad");
 
         var content = await response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest, content);
@@ -1637,7 +1637,7 @@ public sealed partial class Wfs20EndpointsTests
         content.Should().Contain("<wfs:totalInserted>1</wfs:totalInserted>");
         content.Should().Contain("handle=\"insert-feature\"");
 
-        var resourceIdMatch = Regex.Match(content, "rid=\"(?<rid>Test_Layer\\.\\d+)\"", RegexOptions.CultureInvariant);
+        var resourceIdMatch = Regex.Match(content, "rid=\"(?<rid>test\\.Test_Layer\\.\\d+)\"", RegexOptions.CultureInvariant);
         resourceIdMatch.Success.Should().BeTrue(content);
         var resourceId = resourceIdMatch.Groups["rid"].Value;
 
@@ -1759,12 +1759,12 @@ public sealed partial class Wfs20EndpointsTests
                   <wfs:Value>WFS Transaction Updated</wfs:Value>
                 </wfs:Property>
                 <fes:Filter>
-                  <fes:ResourceId rid="Test_Layer.{{updateId}}" />
+                  <fes:ResourceId rid="test.Test_Layer.{{updateId}}" />
                 </fes:Filter>
               </wfs:Update>
               <wfs:Delete typeName="Test_Layer">
                 <fes:Filter>
-                  <fes:ResourceId rid="Test_Layer.{{deleteId}}" />
+                  <fes:ResourceId rid="test.Test_Layer.{{deleteId}}" />
                 </fes:Filter>
               </wfs:Delete>
             </wfs:Transaction>
@@ -1808,13 +1808,13 @@ public sealed partial class Wfs20EndpointsTests
     public async Task Wfs_GetFeature_GetFeatureByIdStoredQuery_Kvp_ReturnsSingleFeatureElement()
     {
         var response = await _fixture.Client.GetAsync(
-            $"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&STOREDQUERY_ID={Uri.EscapeDataString(GetFeatureByIdStoredQueryId)}&ID=Test_Layer.1");
+            $"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&STOREDQUERY_ID={Uri.EscapeDataString(GetFeatureByIdStoredQueryId)}&ID=test.Test_Layer.1");
 
         var content = await response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(HttpStatusCode.OK, content);
         response.Content.Headers.ContentType?.MediaType.Should().Be("application/gml+xml");
         content.Should().Contain("<test:Test_Layer");
-        content.Should().Contain("gml:id=\"Test_Layer.1\"");
+        content.Should().Contain("gml:id=\"test.Test_Layer.1\"");
         content.Should().Contain("<gml:name>Test Feature</gml:name>");
         content.Should().NotContain("FeatureCollection");
     }
@@ -1829,7 +1829,7 @@ public sealed partial class Wfs20EndpointsTests
             <wfs:GetFeature service="WFS" version="2.0.0" count="1"
                 xmlns:wfs="http://www.opengis.net/wfs/2.0">
               <wfs:StoredQuery id="{{GetFeatureByIdStoredQueryId}}">
-                <wfs:Parameter name="id">Test_Layer.1</wfs:Parameter>
+                <wfs:Parameter name="id">test.Test_Layer.1</wfs:Parameter>
               </wfs:StoredQuery>
             </wfs:GetFeature>
             """;
@@ -1841,7 +1841,7 @@ public sealed partial class Wfs20EndpointsTests
         response.StatusCode.Should().Be(HttpStatusCode.OK, responseBody);
         response.Content.Headers.ContentType?.MediaType.Should().Be("application/gml+xml");
         responseBody.Should().Contain("<test:Test_Layer");
-        responseBody.Should().Contain("gml:id=\"Test_Layer.1\"");
+        responseBody.Should().Contain("gml:id=\"test.Test_Layer.1\"");
         responseBody.Should().NotContain("FeatureCollection");
     }
 
@@ -1852,7 +1852,7 @@ public sealed partial class Wfs20EndpointsTests
     public async Task Wfs_GetFeature_GetFeatureByIdStoredQuery_UnknownId_Returns404ExceptionReport()
     {
         var response = await _fixture.Client.GetAsync(
-            $"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&STOREDQUERY_ID={Uri.EscapeDataString(GetFeatureByIdStoredQueryId)}&ID=Test_Layer.999999");
+            $"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&STOREDQUERY_ID={Uri.EscapeDataString(GetFeatureByIdStoredQueryId)}&ID=test.Test_Layer.999999");
 
         var content = await response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(HttpStatusCode.NotFound, content);
@@ -1868,7 +1868,7 @@ public sealed partial class Wfs20EndpointsTests
     public async Task Wfs_GetFeature_UnknownStoredQuery_ReturnsInvalidParameterValueException()
     {
         var response = await _fixture.Client.GetAsync(
-            "/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&STOREDQUERY_ID=urn:ogc:def:query:OGC-WFS::UnknownQuery&ID=Test_Layer.1");
+            "/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&STOREDQUERY_ID=urn:ogc:def:query:OGC-WFS::UnknownQuery&ID=test.Test_Layer.1");
 
         var content = await response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest, content);
@@ -1925,9 +1925,9 @@ public sealed partial class Wfs20EndpointsTests
         content.Should().Contain("handle=\"insert-primary\"");
         content.Should().Contain("handle=\"insert-related\"");
 
-        var primaryRidMatch = Regex.Match(content, "rid=\"(?<rid>Test_Layer\\.\\d+)\"", RegexOptions.CultureInvariant);
+        var primaryRidMatch = Regex.Match(content, "rid=\"(?<rid>test\\.Test_Layer\\.\\d+)\"", RegexOptions.CultureInvariant);
         primaryRidMatch.Success.Should().BeTrue(content);
-        var relatedRidMatch = Regex.Match(content, "rid=\"(?<rid>Related_Test_Layer_1\\.\\d+)\"", RegexOptions.CultureInvariant);
+        var relatedRidMatch = Regex.Match(content, "rid=\"(?<rid>test\\.Related_Test_Layer_1\\.\\d+)\"", RegexOptions.CultureInvariant);
         relatedRidMatch.Success.Should().BeTrue(content);
 
         var primaryRid = primaryRidMatch.Groups["rid"].Value;
@@ -1965,7 +1965,7 @@ public sealed partial class Wfs20EndpointsTests
                   <wfs:Value>WFS XPath Name Updated</wfs:Value>
                 </wfs:Property>
                 <fes:Filter>
-                  <fes:ResourceId rid="Test_Layer.{{featureId}}" />
+                  <fes:ResourceId rid="test.Test_Layer.{{featureId}}" />
                 </fes:Filter>
               </wfs:Update>
             </wfs:Transaction>
@@ -1979,7 +1979,7 @@ public sealed partial class Wfs20EndpointsTests
         content.Should().Contain("<wfs:totalUpdated>1</wfs:totalUpdated>");
 
         var queryResponse = await fixture.Client.GetAsync(
-            $"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&STOREDQUERY_ID={Uri.EscapeDataString(GetFeatureByIdStoredQueryId)}&ID=Test_Layer.{featureId}");
+            $"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&STOREDQUERY_ID={Uri.EscapeDataString(GetFeatureByIdStoredQueryId)}&ID=test.Test_Layer.{featureId}");
         var queryContent = await queryResponse.Content.ReadAsStringAsync();
 
         queryResponse.StatusCode.Should().Be(HttpStatusCode.OK, queryContent);
@@ -2013,14 +2013,14 @@ public sealed partial class Wfs20EndpointsTests
                 xmlns:gml="http://www.opengis.net/gml/3.2"
                 xmlns:test="http://honua.io/wfs/test">
               <wfs:Replace>
-                <test:Test_Layer gml:id="Test_Layer.{{featureId}}">
+                <test:Test_Layer gml:id="test.Test_Layer.{{featureId}}">
                   <gml:description>WFS Replace Description</gml:description>
                   <gml:identifier>{{replacementIdentifier}}</gml:identifier>
                   <gml:name>WFS Replace Name</gml:name>
                   <test:name>WFS Replace Name</test:name>
                 </test:Test_Layer>
                 <fes:Filter>
-                  <fes:ResourceId rid="Test_Layer.{{featureId}}" />
+                  <fes:ResourceId rid="test.Test_Layer.{{featureId}}" />
                 </fes:Filter>
               </wfs:Replace>
             </wfs:Transaction>
@@ -2033,7 +2033,7 @@ public sealed partial class Wfs20EndpointsTests
         response.StatusCode.Should().Be(HttpStatusCode.OK, content);
         content.Should().Contain("<wfs:totalReplaced>1</wfs:totalReplaced>");
         content.Should().Contain("<wfs:ReplaceResults>");
-        content.Should().Contain($"rid=\"Test_Layer.{featureId}\"");
+        content.Should().Contain($"rid=\"test.Test_Layer.{featureId}\"");
 
         await using var connection = await fixture.Postgres.GetConnectionAsync(fixture.CurrentSchema!);
         await using var command = connection.CreateCommand();
@@ -2043,7 +2043,7 @@ public sealed partial class Wfs20EndpointsTests
         (await command.ExecuteScalarAsync()).Should().Be(true);
 
         var queryResponse = await fixture.Client.GetAsync(
-            $"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&STOREDQUERY_ID={Uri.EscapeDataString(GetFeatureByIdStoredQueryId)}&ID=Test_Layer.{featureId}");
+            $"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&STOREDQUERY_ID={Uri.EscapeDataString(GetFeatureByIdStoredQueryId)}&ID=test.Test_Layer.{featureId}");
         var queryContent = await queryResponse.Content.ReadAsStringAsync();
 
         queryResponse.StatusCode.Should().Be(HttpStatusCode.OK, queryContent);
@@ -2080,14 +2080,14 @@ public sealed partial class Wfs20EndpointsTests
                 xmlns:gml="http://www.opengis.net/gml/3.2"
                 xmlns:test="http://honua.io/wfs/test">
               <wfs:Replace>
-                <test:Test_Layer gml:id="Test_Layer.{{featureId}}">
+                <test:Test_Layer gml:id="test.Test_Layer.{{featureId}}">
                   <gml:description>Lorem ipsum dolor sit amet.</gml:description>
                   <gml:identifier codeSpace="{{codeSpace}}">{{replacementIdentifier}}</gml:identifier>
                   <gml:name>WFS Replace CodeSpace Name</gml:name>
                   <test:name>WFS Replace CodeSpace Name</test:name>
                 </test:Test_Layer>
                 <fes:Filter>
-                  <fes:ResourceId rid="Test_Layer.{{featureId}}" />
+                  <fes:ResourceId rid="test.Test_Layer.{{featureId}}" />
                 </fes:Filter>
               </wfs:Replace>
             </wfs:Transaction>
@@ -2101,7 +2101,7 @@ public sealed partial class Wfs20EndpointsTests
         content.Should().Contain("<wfs:totalReplaced>1</wfs:totalReplaced>");
 
         var queryResponse = await fixture.Client.GetAsync(
-            $"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&STOREDQUERY_ID={Uri.EscapeDataString(GetFeatureByIdStoredQueryId)}&ID=Test_Layer.{featureId}");
+            $"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&STOREDQUERY_ID={Uri.EscapeDataString(GetFeatureByIdStoredQueryId)}&ID=test.Test_Layer.{featureId}");
         var queryContent = await queryResponse.Content.ReadAsStringAsync();
 
         queryResponse.StatusCode.Should().Be(HttpStatusCode.OK, queryContent);
@@ -2126,7 +2126,7 @@ public sealed partial class Wfs20EndpointsTests
                 xmlns:fes="http://www.opengis.net/fes/2.0">
               <wfs:Delete typeName="Test_Layer">
                 <fes:Filter>
-                  <fes:ResourceId rid="Test_Layer.{{featureId}}" />
+                  <fes:ResourceId rid="test.Test_Layer.{{featureId}}" />
                 </fes:Filter>
               </wfs:Delete>
             </wfs:Transaction>
@@ -2140,7 +2140,7 @@ public sealed partial class Wfs20EndpointsTests
         content.Should().Contain("<wfs:totalDeleted>1</wfs:totalDeleted>");
 
         var queryResponse = await fixture.Client.GetAsync(
-            $"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&STOREDQUERY_ID={Uri.EscapeDataString(GetFeatureByIdStoredQueryId)}&ID=Test_Layer.{featureId}");
+            $"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&STOREDQUERY_ID={Uri.EscapeDataString(GetFeatureByIdStoredQueryId)}&ID=test.Test_Layer.{featureId}");
         var queryContent = await queryResponse.Content.ReadAsStringAsync();
 
         queryResponse.StatusCode.Should().Be(HttpStatusCode.NotFound, queryContent);
@@ -2174,7 +2174,7 @@ public sealed partial class Wfs20EndpointsTests
                   </wfs:Value>
                 </wfs:Property>
                 <fes:Filter>
-                  <fes:ResourceId rid="Test_Layer.{{updateId}}" />
+                  <fes:ResourceId rid="test.Test_Layer.{{updateId}}" />
                 </fes:Filter>
               </wfs:Update>
             </wfs:Transaction>
@@ -2463,7 +2463,7 @@ public sealed partial class Wfs20EndpointsTests
         if (features.GetArrayLength() > 0)
         {
             var feature = features[0];
-            feature.GetProperty("id").GetString().Should().StartWith("Test_Layer.");
+            feature.GetProperty("id").GetString().Should().StartWith("test.Test_Layer.");
             var properties = feature.GetProperty("properties");
             properties.GetProperty("name").GetString().Should().NotBeNullOrWhiteSpace();
             properties.TryGetProperty("id", out _).Should().BeFalse();
@@ -2611,7 +2611,7 @@ public sealed partial class Wfs20EndpointsTests
                 xmlns:fes="http://www.opengis.net/fes/2.0">
               <wfs:Delete typeName="Test_Layer">
                 <fes:Filter>
-                  <fes:ResourceId rid="Test_Layer.999999999" />
+                  <fes:ResourceId rid="test.Test_Layer.999999999" />
                 </fes:Filter>
               </wfs:Delete>
             </wfs:Transaction>
@@ -2644,7 +2644,7 @@ public sealed partial class Wfs20EndpointsTests
                   <wfs:Value>should-not-be-written</wfs:Value>
                 </wfs:Property>
                 <fes:Filter>
-                  <fes:ResourceId rid="Test_Layer.999999999" />
+                  <fes:ResourceId rid="test.Test_Layer.999999999" />
                 </fes:Filter>
               </wfs:Update>
             </wfs:Transaction>
@@ -2708,11 +2708,11 @@ public sealed partial class Wfs20EndpointsTests
 
         var primaryRidMatch = Regex.Match(
             content,
-            "rid=\"(?<rid>Test_Layer\\.\\d+)\"",
+            "rid=\"(?<rid>test\\.Test_Layer\\.\\d+)\"",
             RegexOptions.CultureInvariant);
         var relatedRidMatch = Regex.Match(
             content,
-            "rid=\"(?<rid>Related_Test_Layer_1\\.\\d+)\"",
+            "rid=\"(?<rid>test\\.Related_Test_Layer_1\\.\\d+)\"",
             RegexOptions.CultureInvariant);
         primaryRidMatch.Success.Should().BeTrue(content);
         relatedRidMatch.Success.Should().BeTrue(content);
@@ -2873,7 +2873,7 @@ public sealed partial class Wfs20EndpointsTests
         content.Should().Contain("<wfs:totalInserted>1</wfs:totalInserted>");
 
         // Retrieve the feature and verify the geometry is a 2-vertex LineString, not 3.
-        var ridMatch = Regex.Match(content, "rid=\"(?<rid>Test_Layer\\.\\d+)\"", RegexOptions.CultureInvariant);
+        var ridMatch = Regex.Match(content, "rid=\"(?<rid>test\\.Test_Layer\\.\\d+)\"", RegexOptions.CultureInvariant);
         ridMatch.Success.Should().BeTrue(content);
         var rid = ridMatch.Groups["rid"].Value;
 
@@ -2889,7 +2889,7 @@ public sealed partial class Wfs20EndpointsTests
             .GetProperty("coordinates");
 
         // Check the stored vertex order independently of GeoJSON output normalization.
-        var featureId = long.Parse(rid.AsSpan("Test_Layer.".Length), System.Globalization.CultureInfo.InvariantCulture);
+        var featureId = long.Parse(rid.AsSpan("test.Test_Layer.".Length), System.Globalization.CultureInfo.InvariantCulture);
         var stored = await fixture.GetService<IFeatureReader>().GetAsync(WebAppFixture.TestLayerId, featureId);
         stored.Should().NotBeNull();
         var storedLine = new WKBReader().Read(stored!.Value.Geometry)

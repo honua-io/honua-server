@@ -125,7 +125,7 @@ public sealed class Wfs20NorthingFirstAxisOrderTests : IAsyncLifetime
         var response = await _fixture.Client.PostAsync("/wfs", content);
         var body = await response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(HttpStatusCode.OK, body);
-        var match = Regex.Match(body, $"\"(?<id>{Regex.Escape(TypeName)}\\.\\d+)\"", RegexOptions.CultureInvariant);
+        var match = Regex.Match(body, $"\"(?<id>{Regex.Escape(WebAppFixture.TestServiceId + "." + TypeName)}\\.\\d+)\"", RegexOptions.CultureInvariant);
         match.Success.Should().BeTrue(body);
         return match.Groups["id"].Value;
     }

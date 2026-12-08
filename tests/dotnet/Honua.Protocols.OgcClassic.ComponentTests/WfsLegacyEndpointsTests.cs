@@ -114,7 +114,7 @@ public sealed class WfsLegacyEndpointsTests : IClassFixture<WfsComponentFixture>
         content.Should().Contain("<wfs:FeatureCollection");
         content.Should().Contain("xmlns:gml=\"http://www.opengis.net/gml\"");
         content.Should().Contain("<gml:featureMember>");
-        content.Should().Contain("gml:id=\"Test_Layer.");
+        content.Should().Contain("gml:id=\"test.Test_Layer.");
     }
 
     [IntegrationTest]
@@ -132,7 +132,7 @@ public sealed class WfsLegacyEndpointsTests : IClassFixture<WfsComponentFixture>
         response.StatusCode.Should().Be(HttpStatusCode.OK, content);
         response.Content.Headers.ContentType?.MediaType.Should().Be("application/gml+xml");
         content.Should().Contain("<wfs:FeatureCollection");
-        content.Should().Contain("gml:id=\"Test_Layer.");
+        content.Should().Contain("gml:id=\"test.Test_Layer.");
     }
 
     [IntegrationTest]
@@ -171,7 +171,7 @@ public sealed class WfsLegacyEndpointsTests : IClassFixture<WfsComponentFixture>
         var responseBody = await response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(HttpStatusCode.OK, responseBody);
         responseBody.Should().Contain("<wfs:FeatureCollection");
-        responseBody.Should().Contain("gml:id=\"Test_Layer.");
+        responseBody.Should().Contain("gml:id=\"test.Test_Layer.");
     }
 
     [IntegrationTest]
@@ -279,7 +279,7 @@ public sealed class WfsLegacyEndpointsTests : IClassFixture<WfsComponentFixture>
     public async Task Wfs11_GetFeature_MalformedFeatureId_ReturnsOws10ExceptionReport()
     {
         var response = await _fixture.Client.GetAsync(
-            "/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=1.1.0&TYPENAME=test:Test_Layer&FEATUREID=Test_Layer.bad");
+            "/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=1.1.0&TYPENAME=test:Test_Layer&FEATUREID=test.Test_Layer.bad");
 
         var content = await response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest, content);
@@ -288,7 +288,7 @@ public sealed class WfsLegacyEndpointsTests : IClassFixture<WfsComponentFixture>
         content.Should().Contain("exceptionCode=\"InvalidParameterValue\"");
         content.Should().Contain("locator=\"RESOURCEID\"");
         content.Should().Contain("resourceId");
-        content.Should().Contain("Test_Layer.bad");
+        content.Should().Contain("test.Test_Layer.bad");
         content.Should().Contain("is malformed.");
         content.Should().NotContain("NoApplicableCode");
     }
@@ -500,7 +500,7 @@ public sealed class WfsLegacyEndpointsTests : IClassFixture<WfsComponentFixture>
     public async Task Wfs10_GetFeature_MalformedFeatureId_ReturnsServiceExceptionReport()
     {
         var response = await _fixture.Client.GetAsync(
-            "/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=1.0.0&TYPENAME=test:Test_Layer&FEATUREID=Test_Layer.bad");
+            "/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=1.0.0&TYPENAME=test:Test_Layer&FEATUREID=test.Test_Layer.bad");
 
         var content = await response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest, content);
@@ -509,7 +509,7 @@ public sealed class WfsLegacyEndpointsTests : IClassFixture<WfsComponentFixture>
         content.Should().Contain("code=\"InvalidParameterValue\"");
         content.Should().Contain("locator=\"RESOURCEID\"");
         content.Should().Contain("resourceId");
-        content.Should().Contain("Test_Layer.bad");
+        content.Should().Contain("test.Test_Layer.bad");
         content.Should().Contain("is malformed.");
         content.Should().NotContain("NoApplicableCode");
     }

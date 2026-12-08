@@ -333,6 +333,11 @@ internal static class Wfs20DispatcherEndpoint
             Wfs20DispatcherLog.DescribeFeatureTypeValidationFailed(logger, ex);
             return Wfs20Handler.CreateLegacyWfsException(version, "InvalidParameterValue", ex.Message, "typeName");
         }
+        catch (Wfs20Handler.WfsQueryException ex)
+        {
+            Wfs20DispatcherLog.DescribeFeatureTypeValidationFailed(logger, ex);
+            return Wfs20Handler.CreateLegacyWfsException(version, ex.ExceptionCode, ex.Message, ex.Locator);
+        }
         catch (ResourceAccessDeniedException)
         {
             return Wfs20Handler.CreateLegacyRefusedTypeResult(version);
@@ -501,6 +506,11 @@ internal static class Wfs20DispatcherEndpoint
                 "InvalidParameterValue",
                 ex.Message,
                 "typeNames");
+        }
+        catch (Wfs20Handler.WfsQueryException ex)
+        {
+            Wfs20DispatcherLog.DescribeFeatureTypeValidationFailed(logger, ex);
+            return Wfs20ErrorResults.CreateBadRequest(context, ex.ExceptionCode, ex.Message, ex.Locator);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {

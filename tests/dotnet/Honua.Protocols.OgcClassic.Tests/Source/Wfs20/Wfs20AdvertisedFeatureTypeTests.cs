@@ -123,7 +123,7 @@ public sealed class Wfs20AdvertisedFeatureTypeTests
             var featureId = XDocument.Parse(byTypeContent)
                 .Descendants()
                 .Select(element => element.Attributes().FirstOrDefault(attribute => attribute.Name.LocalName == "id")?.Value)
-                .First(id => id is not null && id.StartsWith(LocalPart(HiddenDuplicate) + ".", StringComparison.Ordinal))!;
+                .First(id => id is not null && id.StartsWith(HiddenDuplicate.Replace(':', '.') + ".", StringComparison.Ordinal))!;
 
             var response = await fixture.Client.GetAsync(
                 $"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&RESOURCEID={Uri.EscapeDataString(featureId)}");

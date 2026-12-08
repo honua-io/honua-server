@@ -75,6 +75,8 @@ public sealed class WebAppFixture : IAsyncLifetime
 
     public const string TestWfsNamespaceUri = $"http://honua.io/wfs/{TestServiceId}";
 
+    public const string TestWfsFeatureIdPrefix = $"{TestServiceId}.{TestOgcLayerLocalName}.";
+
     public const string SharedAdminPassword = "test-admin-password";
 
     public const string SharedAdminActorId = "00000000-0000-0000-0000-000000000002";

@@ -159,7 +159,7 @@ public sealed class WfsTransactionLimitTests : IAsyncLifetime
 
     private static string ResourceFilter(IEnumerable<long> targets) =>
         "<fes:Filter>"
-        + string.Concat(targets.Select(id => $"<fes:ResourceId rid=\"{TypeName}.{id.ToString(CultureInfo.InvariantCulture)}\" />"))
+        + string.Concat(targets.Select(id => $"<fes:ResourceId rid=\"{WebAppFixture.TestServiceId}.{TypeName}.{id.ToString(CultureInfo.InvariantCulture)}\" />"))
         + "</fes:Filter>";
 
     private static string TransactionDocument(string actions) =>

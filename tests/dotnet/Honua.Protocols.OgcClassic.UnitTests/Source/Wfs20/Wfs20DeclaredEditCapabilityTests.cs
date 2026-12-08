@@ -59,10 +59,10 @@ public sealed class Wfs20DeclaredEditCapabilityTests
 
     private const string UpdateAction =
         "<wfs:Update typeName=\"cities:cities\"><wfs:Property><wfs:ValueReference>name</wfs:ValueReference>" +
-        "<wfs:Value>changed</wfs:Value></wfs:Property><fes:Filter><fes:ResourceId rid=\"cities.1\"/></fes:Filter></wfs:Update>";
+        "<wfs:Value>changed</wfs:Value></wfs:Property><fes:Filter><fes:ResourceId rid=\"cities.cities.1\"/></fes:Filter></wfs:Update>";
 
     private const string DeleteAction =
-        "<wfs:Delete typeName=\"cities:cities\"><fes:Filter><fes:ResourceId rid=\"cities.1\"/></fes:Filter></wfs:Delete>";
+        "<wfs:Delete typeName=\"cities:cities\"><fes:Filter><fes:ResourceId rid=\"cities.cities.1\"/></fes:Filter></wfs:Delete>";
 
     [UnitTheory]
     [InlineData(InsertAction)]
@@ -282,7 +282,7 @@ public sealed class Wfs20DeclaredEditCapabilityTests
 
     private static string ReplaceAction(string properties)
         => "<wfs:Replace><cities:cities>" + properties +
-           "</cities:cities><fes:Filter><fes:ResourceId rid=\"cities.1\"/></fes:Filter></wfs:Replace>";
+           "</cities:cities><fes:Filter><fes:ResourceId rid=\"cities.cities.1\"/></fes:Filter></wfs:Replace>";
 
     private static Wfs20Handler.TransactionFeatureChanges Changes(string field, string value)
         => new(

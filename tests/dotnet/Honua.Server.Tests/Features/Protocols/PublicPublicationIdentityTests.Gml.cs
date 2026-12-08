@@ -63,14 +63,17 @@ public sealed partial class PublicPublicationIdentityTests
     }
 
     [IntegrationTheory]
-    [InlineData("Other", "Other")]
-    [InlineData("Points", "Points")]
-    [InlineData("authored:layer", "layer")]
+    [InlineData("Other", "Other", "cdf")]
+    [InlineData("Points", "Points", "cgf")]
+    [InlineData("authored:layer", "layer", ServiceName)]
     [Protocol(TestProtocols.Wfs20)]
     [Operation(Operations.Query)]
     [InterfaceOperation(TestProtocols.Wfs20, "GetFeature")]
     [Endpoint("GET /wfs")]
-    public async Task WfsGetFeature_StoredQuery_QualifiesStandaloneFeatureAndProperties(string resourceName, string localName)
+    public async Task WfsGetFeature_StoredQuery_QualifiesStandaloneFeatureAndProperties(
+        string resourceName,
+        string localName,
+        string typePrefix)
     {
         ConfigureSchemaPublication(resourceName);
         BindPublicationsToSeededFeatures();
@@ -78,7 +81,7 @@ public sealed partial class PublicPublicationIdentityTests
         XNamespace featureNamespace = schema.Root!.Attribute("targetNamespace")!.Value;
         const string storedQuery = "urn:ogc:def:query:OGC-WFS::GetFeatureById";
 
-        var feature = await ReadXmlAsync($"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&STOREDQUERY_ID={Uri.EscapeDataString(storedQuery)}&ID={localName}.1");
+        var feature = await ReadXmlAsync($"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&STOREDQUERY_ID={Uri.EscapeDataString(storedQuery)}&ID={typePrefix}.{localName}.1");
 
         XNamespace gml = "http://www.opengis.net/gml/3.2";
         feature.Root!.Name.Should().Be(featureNamespace + localName);

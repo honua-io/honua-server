@@ -1408,7 +1408,7 @@ internal sealed partial class Wfs20Handler
             throw new WfsTransactionException("MissingParameterValue", "Transaction action is missing a feature type name.", "typeName");
         }
 
-        var match = MatchRequestedType(descriptors, rawTypeName).FirstOrDefault();
+        var match = MatchRequestedType(descriptors, rawTypeName).SingleOrDefault();
         if (match is not null)
         {
             return match;
