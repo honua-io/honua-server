@@ -370,9 +370,9 @@ internal sealed partial class IngestDatasetTool : IMcpApprovedReplayTool
         {
             warnings.Add(catalogConnection.Ambiguous
                 ? "More than one registered secure connection matches the server's catalog database, so 'connectionId' is null. "
-                    + "Choose the intended registered connection name or id explicitly for honua_publish_service."
+                    + "Choose the intended connection id from honua_admin_connections_list for honua_publish_service."
                 : "No unique registered secure connection could be resolved for the server's catalog database, so 'connectionId' is null. "
-                    + "Register a connection for the catalog database and pass its name or id as connectionId to honua_publish_service.");
+                    + "Register a connection for the catalog database and pass its id as connectionId to honua_publish_service.");
         }
 
         return new McpIngestDatasetOutput
@@ -408,21 +408,21 @@ internal sealed partial class IngestDatasetTool : IMcpApprovedReplayTool
     {
         if (await TryEnsureImportedDataConnectionAsync(services, cancellationToken).ConfigureAwait(false) is { } builtIn)
         {
-            return new CatalogConnectionMatch(builtIn, Ambiguous: false);
+            return new CatalogConnectionMatch(builtIn.ToString("D"), Ambiguous: false);
         }
 
         var configuration = services.GetService<IConfiguration>();
         var match = await CatalogConnectionDiscovery.FindUniqueAsync(
             services, configuration?["ConnectionStrings:DefaultConnection"], cancellationToken).ConfigureAwait(false);
-        return new CatalogConnectionMatch(match.Connection?.Name, match.Ambiguous);
+        return new CatalogConnectionMatch(match.Connection?.ConnectionId.ToString("D"), match.Ambiguous);
     }
 
-    private static async Task<string?> TryEnsureImportedDataConnectionAsync(IServiceProvider services, CancellationToken cancellationToken)
+    private static async Task<Guid?> TryEnsureImportedDataConnectionAsync(IServiceProvider services, CancellationToken cancellationToken)
     {
         try
         {
             return services.GetService<IImportedDataConnection>() is { } importedData
-                ? await importedData.EnsureNameAsync(cancellationToken).ConfigureAwait(false)
+                ? await importedData.EnsureConnectionIdAsync(cancellationToken).ConfigureAwait(false)
                 : null;
         }
         catch (Exception exception) when (exception is not OperationCanceledException and not OutOfMemoryException)

@@ -180,7 +180,7 @@ internal sealed class IngestJobArtifactTool(ILogger<IngestJobArtifactTool> logge
         var configuration = services.GetService<IConfiguration>();
         var match = await CatalogConnectionDiscovery.FindUniqueAsync(
             services, configuration?["ConnectionStrings:DefaultConnection"], cancellationToken).ConfigureAwait(false);
-        return new CatalogConnectionMatch(match.Connection?.Name, match.Ambiguous);
+        return new CatalogConnectionMatch(match.Connection?.ConnectionId.ToString("D"), match.Ambiguous);
     }
 
     private readonly record struct CatalogConnectionMatch(string? ConnectionId, bool Ambiguous);

@@ -128,7 +128,8 @@ internal sealed class DeferredServicePublishExecutor(IServiceProvider services)
             services.GetService<IMcpNotificationPublisher>(),
             services.GetService<ILayerPublishJobs>(),
             services.GetService<IPublishedServiceStore>(),
-            sourceProof);
+            sourceProof,
+            services.GetService<ISecureConnectionRegistry>());
         unavailable = null;
         return true;
     }

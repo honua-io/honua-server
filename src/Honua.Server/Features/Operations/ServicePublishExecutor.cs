@@ -27,6 +27,7 @@ internal sealed class ServicePublishExecutor
     private readonly ILayerPublishJobs? _jobs;
     private readonly IPublishedServiceStore? _publishedServices;
     private readonly CommittedSinkPublicationSources? _sourceProof;
+    private readonly ISecureConnectionRegistry? _connectionRegistry;
 
     public ServicePublishExecutor(
         ILayerPublishingService publishingService,
@@ -36,7 +37,8 @@ internal sealed class ServicePublishExecutor
         IMcpNotificationPublisher? notifications = null,
         ILayerPublishJobs? jobs = null,
         IPublishedServiceStore? publishedServices = null,
-        CommittedSinkPublicationSources? sourceProof = null)
+        CommittedSinkPublicationSources? sourceProof = null,
+        ISecureConnectionRegistry? connectionRegistry = null)
     {
         ArgumentNullException.ThrowIfNull(publishingService);
         ArgumentNullException.ThrowIfNull(connectionResolver);
@@ -50,6 +52,7 @@ internal sealed class ServicePublishExecutor
         _jobs = jobs;
         _publishedServices = publishedServices;
         _sourceProof = sourceProof;
+        _connectionRegistry = connectionRegistry;
     }
 
     public string OperationId => ServicePublishOperation.OperationId;
@@ -61,8 +64,29 @@ internal sealed class ServicePublishExecutor
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(context);
-        var pinned = await PinMetadataBaseAsync(request, context, cancellationToken).ConfigureAwait(false);
+        var canonical = await CanonicalizeConnectionAsync(request, context, cancellationToken).ConfigureAwait(false);
+        var pinned = await PinMetadataBaseAsync(canonical, context, cancellationToken).ConfigureAwait(false);
         return await PrepareSourceAsync(pinned, context, cancellationToken).ConfigureAwait(false);
+    }
+
+    // The published layer is recorded against the connection id that deletion and listing look up,
+    // so a connection name is swapped for its id before a proposal seals the request.
+    private async Task<OperationRequest> CanonicalizeConnectionAsync(
+        OperationRequest request, OperationPolicyContext context, CancellationToken cancellationToken)
+    {
+        if (context.ApprovedProposalId is not null ||
+            _connectionRegistry is null ||
+            string.IsNullOrWhiteSpace(request.ConnectionId) ||
+            Guid.TryParse(request.ConnectionId, out _))
+        {
+            return request;
+        }
+
+        var connection = await _connectionRegistry
+            .GetConnectionByNameAsync(request.ConnectionId, cancellationToken).ConfigureAwait(false);
+        return connection is null
+            ? request
+            : request with { ConnectionId = connection.ConnectionId.ToString("D") };
     }
 
     // A proposal records the write base it was made against; approved replay must still find it.
@@ -158,8 +182,17 @@ internal sealed class ServicePublishExecutor
     {
         ArgumentNullException.ThrowIfNull(request);
         VerifyPreparedSink(request);
+        if (!Guid.TryParse(request.ConnectionId, out var connectionId))
+        {
+            return new OperationValidation
+            {
+                IsValid = false,
+                Status = "invalid",
+                Messages = [UnknownConnectionMessage(request.ConnectionId)],
+            };
+        }
 
-        var connectionString = await ResolveConnectionStringAsync(request.ConnectionId, cancellationToken)
+        var connectionString = await _connectionResolver.ResolveConnectionStringAsync(connectionId, cancellationToken)
             .ConfigureAwait(false);
         var validationRequest = new TablePublishValidationRequest
         {
@@ -232,8 +265,9 @@ internal sealed class ServicePublishExecutor
             throw new InvalidOperationException("The committed sink publisher changed after verification.");
         }
 
+        var connectionId = RequireConnectionId(request);
         var connectionString = context.ResolvedConnectionString
-            ?? await ResolveConnectionStringAsync(request.ConnectionId, cancellationToken).ConfigureAwait(false);
+            ?? await _connectionResolver.ResolveConnectionStringAsync(connectionId, cancellationToken).ConfigureAwait(false);
         var publishRequest = new LayerPublishRequest
         {
             Schema = GetRequired(request, "schema"),
@@ -252,7 +286,7 @@ internal sealed class ServicePublishExecutor
                 ? new MetadataV2FolderSelection(folderId) : default,
             PublicName = request.Parameters.GetValueOrDefault("publicName"),
             Namespace = request.Parameters.GetValueOrDefault("namespace"),
-            ConnectionId = Guid.TryParse(request.ConnectionId, out var connectionId) ? connectionId : null,
+            ConnectionId = connectionId,
             ConnectionEndpointFingerprint = GetOptional(request, ConnectionEndpointFingerprint.MetadataKey)
         };
         publishRequest.CommittedSinkPublication = request.VerifiedCommittedSinkPublication;
@@ -269,7 +303,7 @@ internal sealed class ServicePublishExecutor
             var routeId = request.ConnectionId!;
             var admission = await _jobs.SubmitAsync(
                 connectionString,
-                publishRequest.ConnectionId ?? Guid.Empty,
+                connectionId,
                 publishRequest,
                 routeId,
                 cancellationToken).ConfigureAwait(false);
@@ -307,7 +341,7 @@ internal sealed class ServicePublishExecutor
                 publishRequest.CommittedSinkPublication = await (_sourceProof ??
                     throw new LayerPublishingException(LayerPublishingErrorKind.Validation,
                         "Committed sink source evidence is unavailable.")).RevalidateAsync(
-                    claim, publishRequest.ConnectionId ?? Guid.Empty, publishRequest.Schema, publishRequest.Table,
+                    claim, connectionId, publishRequest.Schema, publishRequest.Table,
                     publishRequest.ConnectionEndpointFingerprint, context.TenantId, cancellationToken)
                     .ConfigureAwait(false);
             }
@@ -638,17 +672,15 @@ internal sealed class ServicePublishExecutor
             EvidenceRefs = handle.EvidenceRefs,
         };
 
-    private async Task<string> ResolveConnectionStringAsync(string? connectionId, CancellationToken cancellationToken)
-    {
-        if (string.IsNullOrWhiteSpace(connectionId))
-        {
-            throw new ArgumentException("service.publish requires a 'connectionId' on the operation request.");
-        }
+    private static Guid RequireConnectionId(OperationRequest request)
+        => Guid.TryParse(request.ConnectionId, out var connectionId)
+            ? connectionId
+            : throw new ArgumentException(UnknownConnectionMessage(request.ConnectionId));
 
-        return Guid.TryParse(connectionId, out var id)
-            ? await _connectionResolver.ResolveConnectionStringAsync(id, cancellationToken).ConfigureAwait(false)
-            : await _connectionResolver.ResolveConnectionStringAsync(connectionId, cancellationToken).ConfigureAwait(false);
-    }
+    private static string UnknownConnectionMessage(string? connectionKey)
+        => string.IsNullOrWhiteSpace(connectionKey)
+            ? "service.publish requires a 'connectionId' on the operation request."
+            : $"Connection '{connectionKey}' is not a registered connection. Pass a connection id from the connections list.";
 
     private static string GetRequired(OperationRequest request, string name)
         => request.Parameters.TryGetValue(name, out var value) && !string.IsNullOrWhiteSpace(value)

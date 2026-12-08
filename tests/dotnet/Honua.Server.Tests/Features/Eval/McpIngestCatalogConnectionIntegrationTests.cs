@@ -45,6 +45,8 @@ public sealed class McpIngestCatalogConnectionIntegrationTests
     [Endpoint("POST /mcp tools/call honua_ingest_dataset")]
     [Endpoint("POST /mcp tools/call honua_publish_service")]
     [Endpoint("POST /api/v1/admin/connections")]
+    [Endpoint("DELETE /api/v1/admin/connections/{id}/layers/{storageLayerId}")]
+    [Endpoint("DELETE /api/v1/admin/connections/{id}/services/{serviceName}")]
     public async Task FreshInstall_IngestCreatesTheImportedDataConnection_WhichFeedsPublish_AndStaysTheAnswerBesideAnotherRegistration()
     {
         var postgres = new PostgresFixture();
@@ -53,6 +55,7 @@ public sealed class McpIngestCatalogConnectionIntegrationTests
         var dataset = $"mcpingest{suffix}";
         var secondDataset = $"mcpsecond{suffix}";
         var serviceName = $"mcpingest{suffix}";
+        var namedService = $"mcpnamed{suffix}";
         var aliasName = $"mcpalias{suffix}";
         string? databaseName = null;
         try
@@ -108,15 +111,16 @@ public sealed class McpIngestCatalogConnectionIntegrationTests
             });
             ingested.GetProperty("success").GetBoolean().Should().BeTrue(ingested.GetRawText());
             ingested.GetProperty("rowCount").GetInt32().Should().Be(1);
-            var connectionName = ingested.GetProperty("connectionId").GetString();
-            connectionName.Should().Be("Imported data", "ingest creates the built-in connection on a fresh install");
-            (await registry.GetConnectionByNameAsync("Imported data")).Should().NotBeNull();
+            var importedData = await registry.GetConnectionByNameAsync("Imported data");
+            importedData.Should().NotBeNull("ingest creates the built-in connection on a fresh install");
+            var connectionId = ingested.GetProperty("connectionId").GetString();
+            connectionId.Should().Be(importedData!.ConnectionId.ToString("D"), "publish and delete look layers up by connection id");
             var schema = ingested.GetProperty("schema").GetString();
             var table = ingested.GetProperty("table").GetString();
 
             var published = await CallToolAsync(admin, "honua_publish_service", new
             {
-                connectionId = connectionName,
+                connectionId,
                 schema,
                 table,
                 geometryColumn = ingested.GetProperty("geometryColumn").GetString(),
@@ -154,6 +158,25 @@ public sealed class McpIngestCatalogConnectionIntegrationTests
             features[0].GetProperty("geometry").GetProperty("x").GetDouble().Should().BeApproximately(-157.86, 1e-6);
             features[0].GetProperty("geometry").GetProperty("y").GetDouble().Should().BeApproximately(21.31, 1e-6);
 
+            using var layerDeleted = await person.DeleteAsync(
+                $"/api/v1/admin/connections/{connectionId}/layers/{completed.Result.Details["storageLayerId"]}");
+            layerDeleted.StatusCode.Should().Be(HttpStatusCode.OK, await layerDeleted.Content.ReadAsStringAsync());
+
+            var publishedByName = await CallToolAsync(admin, "honua_publish_service", new
+            {
+                connectionId = importedData.Name,
+                schema,
+                table,
+                geometryColumn = ingested.GetProperty("geometryColumn").GetString(),
+                primaryKey = ingested.GetProperty("primaryKey").GetString(),
+                srid = ingested.GetProperty("srid").GetInt32(),
+                layerName = "Honolulu",
+                serviceName = namedService,
+            });
+            await McpPublicationFixtureSetup.ApprovePublicationAsync(human, admin, publishedByName);
+            using var serviceDeleted = await person.DeleteAsync($"/api/v1/admin/connections/{connectionId}/services/{namedService}");
+            serviceDeleted.StatusCode.Should().Be(HttpStatusCode.OK, await serviceDeleted.Content.ReadAsStringAsync());
+
             // A person registers a second connection to this same database. Imported tables still
             // live behind the built-in connection, so ingest keeps naming it.
             using var created = await person.PostAsJsonAsync("/api/v1/admin/connections", new
@@ -179,7 +202,7 @@ public sealed class McpIngestCatalogConnectionIntegrationTests
                 datasetName = secondDataset
             });
             second.GetProperty("success").GetBoolean().Should().BeTrue(second.GetRawText());
-            second.GetProperty("connectionId").GetString().Should().Be("Imported data");
+            second.GetProperty("connectionId").GetString().Should().Be(connectionId);
         }
         finally
         {
