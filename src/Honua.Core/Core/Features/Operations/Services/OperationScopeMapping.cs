@@ -61,7 +61,8 @@ public static class OperationScopeMapping
             // Every tool whose call can be approved changes data. Before it replays, each operation the tool
             // runs is also held to the proposer's own scope for it.
             "agent.tool-call" => OperatorOperation.Create,
-            "admin.connections.delete" or "admin.exports.delete" or "admin.import.jobs.cancel" => OperatorOperation.Delete,
+            "admin.connections.delete" or "admin.connections.tables.delete" or "admin.exports.delete" or
+                "admin.import.jobs.cancel" => OperatorOperation.Delete,
             "admin.layer.set-enabled" or "admin.layer.fields.set" or "admin.layer.filter.set" or
                 "admin.layer.popup-info.set" or "admin.layer.drawing-info.set" or
                 "admin.layer.style.set" or "admin.layer.style.import-sld" or

@@ -405,6 +405,12 @@
       "path": "/connections/{id}"
     },
     {
+      "operationId": "deleteConnectionTable",
+      "catalogOperationId": null,
+      "method": "DELETE",
+      "path": "/connections/{id}/tables/{schema}/{table}"
+    },
+    {
       "operationId": "deleteExport",
       "catalogOperationId": null,
       "method": "DELETE",

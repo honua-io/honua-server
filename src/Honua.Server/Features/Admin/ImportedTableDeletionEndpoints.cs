@@ -1,0 +1,135 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using System.Text.Json;
+using Honua.Core.Exceptions;
+using Honua.Core.Features.Admin.Abstractions;
+using Honua.Core.Features.Admin.Domain;
+using Honua.Core.Features.AuditLog.Abstractions;
+using Honua.Core.Features.Security.Abstractions;
+using Honua.Infrastructure.Authentication;
+using Honua.Infrastructure.Middleware;
+using Honua.Infrastructure.Models;
+using Honua.Server.Features.Admin.Models;
+using Honua.Server.Features.Operations;
+
+namespace Honua.Server.Features.Admin;
+
+// Drops a table an import left unpublished. A table no import created is refused, and one a Layer still uses
+// returns 409 naming each Layer. An agent's request files a proposal a person approves (AgentApprovalRule).
+internal static partial class ImportedTableDeletionEndpoints
+{
+    internal sealed class ImportedTableDeletionEndpointsLog;
+
+    public static void MapImportedTableDeletionEndpoints(this IEndpointRouteBuilder endpoints)
+    {
+        var group = endpoints.MapGroup("/api/v{version:apiVersion}/admin/connections/{id}/tables")
+            .WithApiVersionSet()
+            .HasApiVersion(1, 0)
+            .WithTags("Admin", "Layers")
+            .RequireAdminAuthorization();
+
+        var delete = AdminHttpOperationRouteBinding.ForConnectImport("admin.connections.tables.delete", "/connections/{id}/tables");
+        group.MapMethods(delete.RoutePattern, delete.Methods, DeleteAsync)
+            .WithAdminOperation(delete.Definition)
+            .WithDisplayName("Delete Unpublished Imported Table")
+            .Produces<ApiResponse<ImportedTableDeletionResult>>(StatusCodes.Status200OK)
+            .Produces<ApiResponse<object>>(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .Produces<ApiResponse<object>>(StatusCodes.Status404NotFound)
+            .Produces<ApiResponse<ImportedTableDeletionResult>>(StatusCodes.Status409Conflict);
+    }
+
+    private static async Task<IResult> DeleteAsync(string id, string schema, string table, HttpContext context)
+    {
+        var logger = context.RequestServices.GetRequiredService<ILogger<ImportedTableDeletionEndpointsLog>>();
+        ImportedTableDeletionResult result;
+        try
+        {
+            var connectionId = await LayerPublishingEndpoints.ResolveConnectionIdAsync(id, context).ConfigureAwait(false);
+            var connectionString = await context.RequestServices.GetRequiredService<ISecureConnectionResolver>()
+                .ResolveConnectionStringAsync(connectionId, context.RequestAborted).ConfigureAwait(false);
+            result = await context.RequestServices.GetRequiredService<IImportedTableDeletionService>()
+                .DeleteAsync(connectionString, schema, table, context.RequestAborted).ConfigureAwait(false);
+        }
+        catch (ResourceNotFoundException)
+        {
+            return TypedResults.NotFound(ApiResponse<object>.Failure("The requested resource was not found."));
+        }
+        catch (ArgumentException exception)
+        {
+            Log.DeleteRefused(logger, exception);
+            return TypedResults.BadRequest(ApiResponse<object>.Failure("Schema and table are required."));
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return TypedResults.Forbid();
+        }
+
+        if (result.Outcome == ImportedTableDeletionOutcome.Deleted)
+        {
+            await RecordAuditAsync(result, context, logger).ConfigureAwait(false);
+        }
+
+        return result.Outcome switch
+        {
+            ImportedTableDeletionOutcome.Deleted => Json(ApiResponse<ImportedTableDeletionResult>.CreateSuccess(
+                result, $"Table '{result.Schema}.{result.Table}' was deleted."), StatusCodes.Status200OK),
+            ImportedTableDeletionOutcome.NotFound => TypedResults.NotFound(ApiResponse<object>.Failure(
+                $"Table '{result.Schema}.{result.Table}' was not found.")),
+            ImportedTableDeletionOutcome.NotImported => TypedResults.BadRequest(ApiResponse<object>.Failure(
+                $"Table '{result.Schema}.{result.Table}' was not created by an import, so it is not deleted here.")),
+            ImportedTableDeletionOutcome.Busy => Json(ApiResponse<ImportedTableDeletionResult>.Failure(
+                $"An import or publish is using table '{result.Schema}.{result.Table}'. Try again when it finishes.", result),
+                StatusCodes.Status409Conflict),
+            _ => Json(ApiResponse<ImportedTableDeletionResult>.Failure(InUseMessage(result), result), StatusCodes.Status409Conflict),
+        };
+    }
+
+    private static string InUseMessage(ImportedTableDeletionResult result)
+        => result.References.Count == 0
+            ? $"Table '{result.Schema}.{result.Table}' is still used by other database objects."
+            : $"Table '{result.Schema}.{result.Table}' is used by "
+              + string.Join(", ", result.References.Select(static layer => $"Layer '{layer.LayerName}' (id {layer.StorageLayerId})"))
+              + ". Delete those Layers first.";
+
+    private static IResult Json(ApiResponse<ImportedTableDeletionResult> response, int statusCode)
+        => Results.Json(response, LayerPublishingJsonContext.Default.ApiResponseImportedTableDeletionResult, statusCode: statusCode);
+
+    private static async Task RecordAuditAsync(
+        ImportedTableDeletionResult result, HttpContext context, ILogger<ImportedTableDeletionEndpointsLog> logger)
+    {
+        var actor = AuditContextResolver.ResolveActor(context, out var actorType);
+        var auditEvent = new AuditEvent
+        {
+            Timestamp = DateTimeOffset.UtcNow,
+            EventType = AuditEventType.DataDelete,
+            Actor = actor,
+            ActorType = actorType,
+            ResourceType = "table",
+            ResourceId = $"{result.Schema}.{result.Table}",
+            Action = "table.delete",
+            Outcome = AuditOutcome.Success,
+            CorrelationId = context.TraceIdentifier,
+            Details = JsonSerializer.Serialize(result, LayerPublishingJsonContext.Default.ImportedTableDeletionResult)
+        };
+        try
+        {
+            await context.RequestServices.GetRequiredService<IAuditLog>()
+                .RecordAsync(auditEvent, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            Log.AuditFailed(logger, exception);
+        }
+    }
+
+    private static partial class Log
+    {
+        [LoggerMessage(EventId = 9671, Level = LogLevel.Warning, Message = "Imported table deletion refused")]
+        public static partial void DeleteRefused(ILogger logger, Exception exception);
+
+        [LoggerMessage(EventId = 9672, Level = LogLevel.Error, Message = "Imported table deleted but the audit record failed")]
+        public static partial void AuditFailed(ILogger logger, Exception exception);
+    }
+}
