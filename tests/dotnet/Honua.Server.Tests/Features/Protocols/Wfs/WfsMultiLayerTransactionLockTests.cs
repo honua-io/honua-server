@@ -259,7 +259,7 @@ public sealed class WfsMultiLayerTransactionLockTests
             static string ActionXml(string action, int layer) => $"""
                 <wfs:{action} typeName="parcels:layer{layer}">
                   {(action == "Update" ? "<wfs:Property><wfs:ValueReference>name</wfs:ValueReference><wfs:Value>changed</wfs:Value></wfs:Property>" : "")}
-                  <fes:Filter><fes:ResourceId rid="layer{layer}.{layer * 11}" /></fes:Filter>
+                  <fes:Filter><fes:ResourceId rid="parcels.layer{layer}.{layer * 11}" /></fes:Filter>
                 </wfs:{action}>
                 """;
             var xml = $"""

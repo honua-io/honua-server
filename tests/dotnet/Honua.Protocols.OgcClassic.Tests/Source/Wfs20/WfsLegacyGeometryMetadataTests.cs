@@ -279,7 +279,7 @@ public sealed class WfsLegacyGeometryMetadataTests
         {
             return await fixture.Client.GetAsync(
                 $"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION={version}&TYPENAME={typeName}" +
-                $"&FEATUREID={typeName}.{id}&SRSNAME=urn:ogc:def:crs:EPSG::4326" +
+                $"&FEATUREID=legacy_geometry.{typeName}.{id}&SRSNAME=urn:ogc:def:crs:EPSG::4326" +
                 (propertyName is null ? string.Empty : $"&PROPERTYNAME={propertyName}"));
         }
 
@@ -293,7 +293,7 @@ public sealed class WfsLegacyGeometryMetadataTests
                 xmlns:wfs="http://www.opengis.net/wfs" xmlns:ogc="http://www.opengis.net/ogc">
               <wfs:Query typeName="{typeName}" srsName="urn:ogc:def:crs:EPSG::4326">
                 {property}
-                <ogc:Filter><ogc:FeatureId fid="{typeName}.{id}" /></ogc:Filter>
+                <ogc:Filter><ogc:FeatureId fid="legacy_geometry.{typeName}.{id}" /></ogc:Filter>
               </wfs:Query>
             </wfs:GetFeature>
             """, Encoding.UTF8, "application/xml");

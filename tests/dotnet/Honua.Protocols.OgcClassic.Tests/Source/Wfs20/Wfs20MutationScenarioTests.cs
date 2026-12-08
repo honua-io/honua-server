@@ -157,7 +157,7 @@ public sealed class Wfs20MutationScenarioTests : IAsyncLifetime
             """;
         (await SendTransactionAsync(invalidDelete, HttpStatusCode.BadRequest))
             .Should().Contain("ExceptionReport");
-        (await ReadFeatureAsync($"Test_Layer.{existingId}"))
+        (await ReadFeatureAsync($"test.Test_Layer.{existingId}"))
             .Should().Contain("wfs-mutation-original");
     }
 

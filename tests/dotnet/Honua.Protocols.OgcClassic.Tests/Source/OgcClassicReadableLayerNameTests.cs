@@ -134,6 +134,28 @@ public sealed class OgcClassicReadableLayerNameTests : IClassFixture<OgcClassicR
     }
 
     [IntegrationTest]
+    [Protocol(TestProtocols.Wmts10)]
+    [Operation(Operations.Wmts)]
+    [InterfaceOperation(TestProtocols.Wmts10, "GetCapabilities")]
+    [InterfaceOperation(TestProtocols.Wmts10, "GetTile")]
+    [Endpoint("GET /rest/services/{serviceId}/MapServer/WMTS")]
+    public async Task WmtsGetCapabilities_ReadableLayerName_EscapesLayerInTileResourceUrl()
+    {
+        var capabilities = await GetXmlAsync($"{WmtsPath}?SERVICE=WMTS&REQUEST=GetCapabilities&VERSION=1.0.0");
+        var layer = capabilities.Descendants(WmtsNamespace + "Layer")
+            .Single(candidate => candidate.Element(OwsNamespace + "Identifier")?.Value == WebAppFixture.TestOgcLayerName);
+        var template = layer.Elements(WmtsNamespace + "ResourceURL")
+            .First(resource => resource.Attribute("resourceType")?.Value == "tile")
+            .Attribute("template")!.Value;
+
+        template.Should().Contain($"/{Uri.EscapeDataString(WebAppFixture.TestOgcLayerName)}/{{Style}}/");
+        var response = await _fixture.Client.GetAsync(new Uri(SubstituteTileTemplate(template, layer)).PathAndQuery);
+        var body = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, body);
+        response.Content.Headers.ContentType?.MediaType.Should().Be("image/png");
+    }
+
+    [IntegrationTest]
     [Protocol(TestProtocols.Wfs20)]
     [Operation(Operations.Metadata)]
     [InterfaceOperation(TestProtocols.Wfs20, "GetCapabilities")]
@@ -167,7 +189,7 @@ public sealed class OgcClassicReadableLayerNameTests : IClassFixture<OgcClassicR
             .Descendants(XNamespace.Get(WebAppFixture.TestWfsNamespaceUri) + WebAppFixture.TestOgcLayerLocalName)
             .Should().ContainSingle().Subject;
         feature.Attribute(XNamespace.Get("http://www.opengis.net/gml/3.2") + "id")!.Value
-            .Should().StartWith($"{WebAppFixture.TestOgcLayerLocalName}.");
+            .Should().StartWith(WebAppFixture.TestWfsFeatureIdPrefix);
     }
 
     [IntegrationTest]
@@ -177,7 +199,7 @@ public sealed class OgcClassicReadableLayerNameTests : IClassFixture<OgcClassicR
     [Endpoint("GET /wfs")]
     public async Task WfsGetFeature_ReadableFeatureId_ReturnsThatFeature()
     {
-        var featureId = $"{WebAppFixture.TestOgcLayerLocalName}.1";
+        var featureId = $"{WebAppFixture.TestWfsFeatureIdPrefix}1";
 
         var response = await _fixture.Client.GetAsync(
             $"{GetFeatureQuery}{WebAppFixture.TestOgcLayerName}&RESOURCEID={featureId}");
@@ -200,6 +222,23 @@ public sealed class OgcClassicReadableLayerNameTests : IClassFixture<OgcClassicR
         var body = await response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest, body);
         body.Should().Contain("InvalidParameterValue");
+    }
+
+    private static string SubstituteTileTemplate(string template, XElement layer)
+    {
+        var tileUrl = template.Replace("{Style}", "default", StringComparison.Ordinal)
+            .Replace("{TileMatrixSet}", "WebMercatorQuad", StringComparison.Ordinal)
+            .Replace("{TileMatrix}", "0", StringComparison.Ordinal)
+            .Replace("{TileRow}", "0", StringComparison.Ordinal)
+            .Replace("{TileCol}", "0", StringComparison.Ordinal);
+        foreach (var dimension in layer.Elements(WmtsNamespace + "Dimension"))
+        {
+            var identifier = dimension.Element(OwsNamespace + "Identifier")!.Value;
+            var defaultValue = dimension.Element(WmtsNamespace + "Default")!.Value;
+            tileUrl = tileUrl.Replace($"{{{identifier}}}", Uri.EscapeDataString(defaultValue), StringComparison.Ordinal);
+        }
+
+        return tileUrl;
     }
 
     private async Task<XDocument> GetXmlAsync(string requestUri)

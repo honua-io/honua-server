@@ -810,11 +810,9 @@ internal sealed partial class Wfs20Handler
         string featureId)
     {
         var trimmedFeatureId = featureId.Trim();
-        var lastDot = trimmedFeatureId.LastIndexOf('.');
-        if (lastDot > 0)
+        if (trimmedFeatureId.Contains('.', StringComparison.Ordinal))
         {
-            var typeName = trimmedFeatureId[..lastDot];
-            return MatchRequestedType(descriptors, typeName).FirstOrDefault();
+            return FindFeatureIdOwner(descriptors, trimmedFeatureId);
         }
 
         return descriptors.Count == 1

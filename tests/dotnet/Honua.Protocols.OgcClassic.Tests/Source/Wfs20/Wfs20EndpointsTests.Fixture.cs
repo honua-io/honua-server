@@ -51,7 +51,7 @@ public sealed partial class Wfs20EndpointsTests : IClassFixture<Wfs20EndpointsTe
     private static async Task<string> GetTestLayerFeatureByIdAsync(WebAppFixture application, long featureId)
     {
         var response = await application.Client.GetAsync(
-            $"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES=Test_Layer&RESOURCEID=Test_Layer.{featureId}");
+            $"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES=Test_Layer&RESOURCEID=test.Test_Layer.{featureId}");
         var body = await response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(HttpStatusCode.OK, body);
         return body;

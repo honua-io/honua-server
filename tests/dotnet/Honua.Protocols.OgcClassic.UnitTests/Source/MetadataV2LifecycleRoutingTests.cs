@@ -45,9 +45,9 @@ public sealed class MetadataV2LifecycleRoutingTests
         var service = snapshot.Graph.Services.Single();
 
         ReadLayerIdentifiers(InvokeLayerResolver(typeof(WmsRequestHandlers), "ResolveWmsLayers", snapshot, service))
-            .Should().Equal("ogc:layer-7");
+            .Should().Equal("_ogc:layer-7");
         ReadLayerIdentifiers(InvokeLayerResolver(typeof(WmtsRequestHandlers), "ResolveWmtsLayers", snapshot, service))
-            .Should().Equal("ogc:layer-7");
+            .Should().Equal("_ogc:layer-7");
     }
 
     [UnitTest]

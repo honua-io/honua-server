@@ -90,7 +90,7 @@ public sealed class Wfs20HiddenFieldTests : IClassFixture<Wfs20HiddenFieldTestsF
                   <wfs:ValueReference>category</wfs:ValueReference>
                   <wfs:Value>private-update-5614</wfs:Value>
                 </wfs:Property>
-                <fes:Filter><fes:ResourceId rid="Test_Layer.1" /></fes:Filter>
+                <fes:Filter><fes:ResourceId rid="test.Test_Layer.1" /></fes:Filter>
               </wfs:Update>
             </wfs:Transaction>
             """;

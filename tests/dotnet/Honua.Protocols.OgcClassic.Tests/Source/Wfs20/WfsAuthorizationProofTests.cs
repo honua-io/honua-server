@@ -33,7 +33,7 @@ public sealed class WfsAuthorizationProofTests : IAsyncLifetime
     private const string ReadProtectedType = "Test_Layer";
 
     private const string WriteType = "Related_Test_Layer_1";
-    private const string TargetFeature = WriteType + ".101";
+    private const string TargetFeature = WebAppFixture.TestServiceId + "." + WriteType + ".101";
     private const int WriteLayerId = 1;
     private const int SeededWriteFeatureCount = 4;
     private const string MutatedName = "changed-by-wfs";

@@ -1051,6 +1051,7 @@ internal static partial class WmtsRequestHandlers
     private static WmtsLayer[] ResolveWmtsLayers(MetadataV2GraphSnapshot snapshot, MetadataV2Service service, HttpContext context)
     {
         var byResource = new Dictionary<string, WmtsLayer>(StringComparer.Ordinal);
+        var layerNames = OgcLayerName.ForService(snapshot, service);
         foreach (var publication in snapshot.Index.PublicationsByService[service.Metadata.Id])
         {
             var resource = snapshot.ResolveResource(publication);
@@ -1067,7 +1068,7 @@ internal static partial class WmtsRequestHandlers
                 continue;
             }
 
-            var identifier = OgcLayerName.For(service, routableResource).Qualified;
+            var identifier = layerNames[routableResource.Metadata.Id].Qualified;
             var candidate = new WmtsLayer(routableResource, publication, storageLayerId.Value, identifier)
             {
                 Snapshot = snapshot
@@ -1468,6 +1469,7 @@ internal static partial class WmtsRequestHandlers
             foreach (var layer in visibleLayers)
             {
                 var layerId = layer.Identifier;
+                var layerPath = Uri.EscapeDataString(layerId);
                 var isQueryable = IsWmtsLayerQueryable(layer);
                 MetadataV2TemporalRange? layerTemporalRange = wmtsTemporalRanges.TryGetValue(layer.StorageLayerId, out var fetchedRange)
                     ? fetchedRange
@@ -1486,10 +1488,10 @@ internal static partial class WmtsRequestHandlers
                 // WebMapTileServiceImageryProvider, so the advertised template was
                 // unusable even though the route itself is positional and
                 // case-insensitive. Only the advertised name changes here.
-                var tileTemplate = BaseUrlResolver.PreserveToken(request, $"{wmtsRestEndpoint}/{layerId}/{{Style}}/{{TileMatrixSet}}/{{TileMatrix}}/{{TileRow}}/{{TileCol}}.png{dimensionTemplateSuffix}");
-                var featureInfoTextTemplate = BaseUrlResolver.PreserveToken(request, $"{wmtsRestEndpoint}/{layerId}/{{Style}}/{{TileMatrixSet}}/{{TileMatrix}}/{{TileRow}}/{{TileCol}}/{{J}}/{{I}}.txt{dimensionTemplateSuffix}");
-                var featureInfoJsonTemplate = BaseUrlResolver.PreserveToken(request, $"{wmtsRestEndpoint}/{layerId}/{{Style}}/{{TileMatrixSet}}/{{TileMatrix}}/{{TileRow}}/{{TileCol}}/{{J}}/{{I}}.json{dimensionTemplateSuffix}");
-                var legendHref = BaseUrlResolver.PreserveToken(request, $"{wmtsEndpoint[..^"WMTS".Length]}WMS?SERVICE=WMS&REQUEST=GetLegendGraphic&VERSION=1.3.0&LAYER={Uri.EscapeDataString(layer.Identifier)}&STYLE=default&FORMAT=image/png{legendDimensionSuffix}");
+                var tileTemplate = BaseUrlResolver.PreserveToken(request, $"{wmtsRestEndpoint}/{layerPath}/{{Style}}/{{TileMatrixSet}}/{{TileMatrix}}/{{TileRow}}/{{TileCol}}.png{dimensionTemplateSuffix}");
+                var featureInfoTextTemplate = BaseUrlResolver.PreserveToken(request, $"{wmtsRestEndpoint}/{layerPath}/{{Style}}/{{TileMatrixSet}}/{{TileMatrix}}/{{TileRow}}/{{TileCol}}/{{J}}/{{I}}.txt{dimensionTemplateSuffix}");
+                var featureInfoJsonTemplate = BaseUrlResolver.PreserveToken(request, $"{wmtsRestEndpoint}/{layerPath}/{{Style}}/{{TileMatrixSet}}/{{TileMatrix}}/{{TileRow}}/{{TileCol}}/{{J}}/{{I}}.json{dimensionTemplateSuffix}");
+                var legendHref = BaseUrlResolver.PreserveToken(request, $"{wmtsEndpoint[..^"WMTS".Length]}WMS?SERVICE=WMS&REQUEST=GetLegendGraphic&VERSION=1.3.0&LAYER={layerPath}&STYLE=default&FORMAT=image/png{legendDimensionSuffix}");
 
                 sb.AppendLine("    <Layer>");
                 var descriptive = DescriptiveMetadataResolver.ForDataset(graph, new(layer.Resource, authoredService, layer.Publication));

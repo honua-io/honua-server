@@ -79,11 +79,28 @@ A character that an XML name cannot hold becomes `_`, so a layer called
 an XML prefix the server reserves (`gml`, `wfs`, `xsi`, `honua` and similar)
 or starts with `xml` gets a leading `_`.
 
+Layer names are unique within a service. When two layers' names reduce to the
+same string, such as `a b` and `a_b`, or `a:roads` and `b:roads`, each of them
+adds `_` and its dataset id, such as `roads:a_b_res-17`. All three protocols
+apply the same rule, so a layer has the same name in WMS, WMTS and WFS.
+
 In WFS the service part is the XML namespace prefix of the feature type, bound
-to `http://honua.io/wfs/<service>`; a layer that declares its own WFS namespace
-(see [Declaring a WFS application schema](#declaring-a-wfs-application-schema))
-uses the declared prefix instead. A feature id is `<layer>.<id>`, such as
-`centerlines.42`, in `gml:id`, GeoJSON `id` and WFS feature-identifier filters.
+to `http://honua.io/wfs/<service>`. WFS serves every service from one
+endpoint, so two services whose names reduce to the same prefix each add `_`
+and their service id. A layer that declares its own WFS namespace (see
+[Declaring a WFS application schema](#declaring-a-wfs-application-schema))
+uses the declared prefix instead, unless that prefix or namespace URI is a
+service's, or the declared type name is already taken by another layer; then
+it uses the service prefix.
+
+A type name without a prefix, or with a prefix the server does not publish,
+resolves by layer name. If more than one service publishes that layer name,
+the request fails with `InvalidParameterValue` and the message lists the full
+names to use.
+
+A feature id is `<service>.<layer>.<id>`, such as `roads.centerlines.42`, in
+`gml:id`, GeoJSON `id` and WFS feature-identifier filters. For a layer with a
+declared namespace, the first part is the declared prefix.
 
 ## WMS operations
 

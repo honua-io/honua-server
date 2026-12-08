@@ -96,9 +96,9 @@ public sealed class Wfs20CanonicalServiceWriteTests
 
     [UnitTheory]
     [InlineData(InsertAction)]
-    [InlineData("<wfs:Update typeName=\"cities:cities\"><wfs:Property><wfs:ValueReference>name</wfs:ValueReference><wfs:Value>changed</wfs:Value></wfs:Property><fes:Filter><fes:ResourceId rid=\"cities.1\"/></fes:Filter></wfs:Update>")]
-    [InlineData("<wfs:Delete typeName=\"cities:cities\"><fes:Filter><fes:ResourceId rid=\"cities.1\"/></fes:Filter></wfs:Delete>")]
-    [InlineData("<wfs:Replace><cities:cities><cities:name>changed</cities:name></cities:cities><fes:Filter><fes:ResourceId rid=\"cities.1\"/></fes:Filter></wfs:Replace>")]
+    [InlineData("<wfs:Update typeName=\"cities:cities\"><wfs:Property><wfs:ValueReference>name</wfs:ValueReference><wfs:Value>changed</wfs:Value></wfs:Property><fes:Filter><fes:ResourceId rid=\"cities.cities.1\"/></fes:Filter></wfs:Update>")]
+    [InlineData("<wfs:Delete typeName=\"cities:cities\"><fes:Filter><fes:ResourceId rid=\"cities.cities.1\"/></fes:Filter></wfs:Delete>")]
+    [InlineData("<wfs:Replace><cities:cities><cities:name>changed</cities:name></cities:cities><fes:Filter><fes:ResourceId rid=\"cities.cities.1\"/></fes:Filter></wfs:Replace>")]
     public async Task HandleTransactionAsync_CanonicalGrantWithoutAddressedServiceGrant_IsForbidden(string action)
     {
         var (status, writer) = await ExecuteAsync(
