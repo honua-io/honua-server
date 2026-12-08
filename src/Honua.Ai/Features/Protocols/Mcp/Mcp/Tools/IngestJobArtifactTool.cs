@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Globalization;
 using System.Text.Json;
 using Honua.Core.Features.FileImport.Abstractions;
 using Honua.Core.Features.Guardrails.Domain;
@@ -32,13 +33,16 @@ internal sealed class IngestJobArtifactTool(ILogger<IngestJobArtifactTool> logge
 
     public McpProposalDescription DescribeProposal(JsonElement arguments)
     {
-        var table = McpApprovedToolCall.StringArgument(arguments, "table");
-        var srid = arguments.TryGetProperty("targetSrid", out var value) && value.TryGetInt32(out var targetSrid)
-            ? $", stored as EPSG:{targetSrid}"
-            : string.Empty;
+        var table = ApprovalSummaryText.Quote(McpApprovedToolCall.StringArgument(arguments, "table"));
+        var artifact = ApprovalSummaryText.Quote(McpApprovedToolCall.StringArgument(arguments, "artifactId"));
+        var srid = arguments.ValueKind == JsonValueKind.Object
+            && arguments.TryGetProperty("targetSrid", out var value)
+            && value.ValueKind == JsonValueKind.Number
+            && value.TryGetInt32(out var targetSrid)
+                ? $", stored as EPSG:{targetSrid.ToString(CultureInfo.InvariantCulture)}"
+                : string.Empty;
         return new(OperationClass.DataImport,
-            $"Create table {table} from artifact {McpApprovedToolCall.StringArgument(arguments, "artifactId")} "
-            + $"of job {SourceJobId(arguments)}{srid}.");
+            $"Create table {table} from artifact {artifact} of job {ApprovalSummaryText.Quote(SourceJobId(arguments))}{srid}.");
     }
 
     public string WorkflowFamily => McpTelemetry.WorkflowFamily.Lifecycle;

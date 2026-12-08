@@ -55,7 +55,7 @@ public sealed class AdminOperationApprovalBridgeTests
         mapped.CorrelationId.Should().Be("corr-123");
         mapped.Plan.Should().NotBeNull();
         mapped.Plan!.ExecutionPayload.Should().Be(mapped.ExecutionPayload);
-        mapped.Plan.Summary.Should().Be("Publish table public.roads as layer 'Roads' in service 'roads'.");
+        mapped.Plan.Summary.Should().Be("Publish table \"public.roads\" as layer \"Roads\" in service \"roads\".");
         mapped.ExecutionPayload.Should().Contain("\"layerName\":\"Roads\"");
         mapped.ExecutionPayload.Should().Contain("\"dryRun\":true");
         mapped.ExecutionPayload.Should().Contain("\"tenantId\":\"tenant-a\"");

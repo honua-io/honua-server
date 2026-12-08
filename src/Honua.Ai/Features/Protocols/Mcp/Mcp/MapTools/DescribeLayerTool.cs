@@ -124,7 +124,7 @@ internal sealed class DescribeLayerTool : IMcpTool
         McpTelemetry.EnrichActivity("DescribeLayer");
         McpLog.ToolInvoked(_logger, ToolName, WorkflowFamily);
 
-        McpAuthorizationHelper.EnsurePrincipal(httpContext);
+        McpAuthorizationHelper.EnsureScopePermits(httpContext, OperatorOperation.Read);
 
         var argument = McpToolHelpers.ParseArguments(arguments, MapToolJsonContext.Default.McpDescribeLayerArgument);
 

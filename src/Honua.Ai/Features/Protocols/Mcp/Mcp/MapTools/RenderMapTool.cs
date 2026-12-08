@@ -59,7 +59,7 @@ internal sealed class RenderMapTool : IMcpTool
         McpTelemetry.EnrichActivity("RenderMap");
         McpLog.ToolInvoked(_logger, ToolName, WorkflowFamily);
 
-        McpAuthorizationHelper.EnsurePrincipal(httpContext);
+        McpAuthorizationHelper.EnsureScopePermits(httpContext, OperatorOperation.Read);
 
         var argument = McpToolHelpers.ParseArguments(arguments, MapToolJsonContext.Default.McpRenderMapArgument);
 

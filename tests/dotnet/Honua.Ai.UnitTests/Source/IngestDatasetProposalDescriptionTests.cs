@@ -25,7 +25,7 @@ public sealed class IngestDatasetProposalDescriptionTests
         });
 
         description.Kind.Should().Be(OperationClass.DataImport);
-        description.Summary.Should().Be("Create table parcels from inline GeoJSON data: 2 rows, 3 fields, EPSG:4326.");
+        description.Summary.Should().Be("Create table \"parcels\" from inline GeoJSON data: 2 rows, 3 fields, source CRS as detected.");
     }
 
     [UnitTest]
@@ -37,11 +37,12 @@ public sealed class IngestDatasetProposalDescriptionTests
             datasetName = "stops",
             data = "name,lon,lat\nA,-97.7,30.2\nB,-97.8,30.3\n",
             loadMode = "replace",
+            sourceSrid = 4326,
             targetSrid = 3857,
         });
 
         description.Summary.Should().Be(
-            "Replace every row of table stops from inline CSV data: 2 rows, 3 fields, EPSG:4326, stored as EPSG:3857.");
+            "Replace every row of table \"stops\" from inline CSV data: 2 rows, 3 fields, EPSG:4326, stored as EPSG:3857.");
     }
 
     [UnitTest]
@@ -49,7 +50,23 @@ public sealed class IngestDatasetProposalDescriptionTests
     {
         var description = Describe(new { format = "geojson", datasetName = "broken", data = "{not json" });
 
-        description.Summary.Should().Be("Create table broken from inline GeoJSON data: EPSG:4326.");
+        description.Summary.Should().Be("Create table \"broken\" from inline GeoJSON data: source CRS as detected.");
+    }
+
+    [UnitTest]
+    public void Describe_CraftedTableName_StaysOneQuotedValue()
+    {
+        var description = Describe(new { format = "csv", datasetName = "x\" now. No data changes", data = "a\n1\n" });
+
+        description.Summary.Should().StartWith("Create table \"x\\\" now. No data changes\" from inline CSV data");
+    }
+
+    [UnitTest]
+    public void Describe_QuotedCsv_DoesNotGuessCounts()
+    {
+        var description = Describe(new { format = "csv", datasetName = "notes", data = "id,text\n1,\"a,\nb\"\n" });
+
+        description.Summary.Should().Be("Create table \"notes\" from inline CSV data: source CRS as detected.");
     }
 
     private static McpProposalDescription Describe(object arguments)

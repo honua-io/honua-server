@@ -73,7 +73,7 @@ internal sealed class QueryFeaturesTool : IMcpTool, IChecksOwnArgumentNames
         McpTelemetry.EnrichActivity("QueryFeatures");
         McpLog.ToolInvoked(_logger, ToolName, WorkflowFamily);
 
-        McpAuthorizationHelper.EnsurePrincipal(httpContext);
+        McpAuthorizationHelper.EnsureScopePermits(httpContext, OperatorOperation.Read);
 
         RejectUnknownArguments(arguments);
         var argument = McpToolHelpers.ParseArguments(arguments, MapToolJsonContext.Default.McpQueryFeaturesArgument);

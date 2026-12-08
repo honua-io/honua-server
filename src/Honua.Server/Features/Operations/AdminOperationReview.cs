@@ -6,6 +6,7 @@ using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using Honua.Core.Features.ControlPlane.Domain;
+using Honua.Core.Features.Guardrails.Domain;
 using Honua.Core.Features.Operations.Abstractions;
 using Honua.Core.Features.Operations.Domain;
 using Honua.Core.Features.WorkflowPackages.Domain;
@@ -43,16 +44,15 @@ internal static class AdminOperationReview
     }
 
     private const int MaxSummaryTargets = 3;
-    private const int MaxSummaryValueLength = 64;
 
-    // "Delete Layer: storageLayerId 15." The plain scalar parameters name what the call changes.
+    // 'Delete Layer: storageLayerId "15".' The plain scalar parameters name what the call changes.
     private static string Summarize(IOperationDescriptor descriptor, OperationRequest request)
     {
         var targets = request.Parameters
             .Where(parameter => IsSummaryValue(descriptor, parameter.Key, parameter.Value))
             .OrderBy(static parameter => parameter.Key, StringComparer.Ordinal)
-            .Select(static parameter => $"{parameter.Key} {parameter.Value}")
-            .Prepend(request.ServiceName is { Length: > 0 and <= MaxSummaryValueLength } service ? $"service {service}" : null)
+            .Select(static parameter => $"{parameter.Key} {ApprovalSummaryText.Quote(parameter.Value)}")
+            .Prepend(request.ServiceName is { Length: > 0 } service ? $"service {ApprovalSummaryText.Quote(service)}" : null)
             .OfType<string>()
             .Take(MaxSummaryTargets)
             .ToArray();
@@ -63,12 +63,15 @@ internal static class AdminOperationReview
     }
 
     private static bool IsSummaryValue(IOperationDescriptor descriptor, string name, string? value)
-        => value is { Length: > 0 and <= MaxSummaryValueLength }
+        => value is { Length: > 0 and <= ApprovalSummaryText.MaxValueLength }
+            && !value.Contains("://", StringComparison.Ordinal)
             && descriptor.InputSchema.FirstOrDefault(input => input.Name == name)?.Schema is { } schema
             && schema.Type is WorkflowSchemaValueType.Text or WorkflowSchemaValueType.WholeNumber
                 or WorkflowSchemaValueType.DecimalNumber or WorkflowSchemaValueType.Flag
             && schema.Format != "uri"
             && !name.Contains("url", StringComparison.OrdinalIgnoreCase)
+            && !name.Contains("uri", StringComparison.OrdinalIgnoreCase)
+            && !name.EndsWith("Reference", StringComparison.OrdinalIgnoreCase)
             && !IsSensitive(name, schema);
 
     private static string DisplayValue(string name, string? value, WorkflowSchemaDefinition? schema)

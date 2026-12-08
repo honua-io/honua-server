@@ -56,11 +56,11 @@ internal sealed class PublishResultTool : IMcpApprovedReplayTool, IMcpInputRequi
     public McpProposalDescription DescribeProposal(JsonElement arguments)
     {
         var layer = McpApprovedToolCall.StringArgument(arguments, "layerName") is { } layerName
-            ? $"layer '{layerName}'"
+            ? $"layer {ApprovalSummaryText.Quote(layerName)}"
             : "a layer named after the result";
-        var service = McpApprovedToolCall.StringArgument(arguments, "serviceName") ?? "default";
+        var service = ApprovalSummaryText.Quote(McpApprovedToolCall.StringArgument(arguments, "serviceName") ?? "default");
         return new(OperationClass.ServicePublish,
-            $"Publish the result of job {SourceJobId(arguments)} as {layer} in service '{service}'.");
+            $"Publish the result of job {ApprovalSummaryText.Quote(SourceJobId(arguments))} as {layer} in service {service}.");
     }
 
     public string WorkflowFamily => McpTelemetry.WorkflowFamily.Lifecycle;

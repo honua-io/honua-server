@@ -84,6 +84,34 @@ public sealed class McpScopedReadKeyTests
         }
     }
 
+    [UnitTest]
+    [Operation(Operations.Query)]
+    [Endpoint("POST /mcp tools/call honua_describe_layer")]
+    [Endpoint("POST /mcp tools/call honua_list_layers")]
+    [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
+    public async Task MapTools_BearerTokenWithoutReadScope_AreRefusedEvenWhenTheRoleCanRead()
+    {
+        var reader = BearerToken("honua.mcp.create");
+
+        var describe = await DispatchAsync(DescribeLayerTool.ToolName, DescribeArguments(GrantedService), reader);
+        var list = await DispatchAsync(ListLayersTool.ToolName, "{}", reader);
+
+        RefusalMessage(describe).Should().Contain("scopes do not permit 'Read'");
+        RefusalMessage(list).Should().Contain("scopes do not permit 'Discover'");
+    }
+
+    [UnitTest]
+    [Operation(Operations.Query)]
+    [Endpoint("POST /mcp tools/call honua_describe_layer")]
+    [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
+    public async Task DescribeLayer_BearerTokenWithReadScope_DescribesTheLayerItsRoleCanRead()
+    {
+        var response = await DispatchAsync(DescribeLayerTool.ToolName, DescribeArguments(GrantedService), BearerToken("honua.mcp.read"));
+
+        response.Error.Should().BeNull();
+        response.Result!.Value.GetProperty("structuredContent").GetProperty("fieldCount").GetInt32().Should().Be(2);
+    }
+
     private static string RefusalMessage(McpJsonRpcResponse response)
     {
         if (response.Error is { } error)
@@ -99,7 +127,8 @@ public sealed class McpScopedReadKeyTests
     private static string DescribeArguments(string service)
         => $$"""{"serviceId":"svc-{{service}}","serviceLayerIndex":0,"includeRowCount":false}""";
 
-    private static async Task<McpJsonRpcResponse> DispatchAsync(string toolName, string argumentsJson)
+    private static async Task<McpJsonRpcResponse> DispatchAsync(
+        string toolName, string argumentsJson, ClaimsPrincipal? caller = null)
     {
         var surface = new McpDataAccessSurface(
             [
@@ -111,7 +140,7 @@ public sealed class McpScopedReadKeyTests
             [],
             NullLogger<McpDataAccessSurface>.Instance);
         await using var services = BuildServices();
-        var context = new DefaultHttpContext { RequestServices = services, User = ServiceScopedReadKey() };
+        var context = new DefaultHttpContext { RequestServices = services, User = caller ?? ServiceScopedReadKey() };
         using var idDoc = JsonDocument.Parse("\"scoped-read\"");
         using var paramsDoc = JsonDocument.Parse($$"""{"name":"{{toolName}}","arguments":{{argumentsJson}}}""");
         return (await surface.DispatchAsync(context, new McpJsonRpcRequest
@@ -130,6 +159,14 @@ public sealed class McpScopedReadKeyTests
             new Claim("permission", $"read:{GrantedService}/*"),
         ],
         "ApiKey"));
+
+    private static ClaimsPrincipal BearerToken(string scope) => new(new ClaimsIdentity(
+        [
+            new Claim(ClaimTypes.NameIdentifier, "oauth-agent"),
+            new Claim(ClaimTypes.Role, "reader"),
+            new Claim(OperatorScopeCatalog.ScopeClaimType, scope),
+        ],
+        "Bearer"));
 
     private static ServiceProvider BuildServices()
     {

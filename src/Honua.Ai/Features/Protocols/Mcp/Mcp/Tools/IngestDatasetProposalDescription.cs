@@ -11,8 +11,6 @@ namespace Honua.Ai.Protocols.Mcp.Tools;
 // "Create table parcels from inline GeoJSON data: 25 rows, 4 fields, EPSG:4326."
 internal static class IngestDatasetProposalDescription
 {
-    private const int Wgs84 = 4326;
-
     public static McpProposalDescription Describe(JsonElement arguments)
     {
         var argument = arguments.Deserialize(McpJsonContext.Default.McpIngestDatasetArgument)
@@ -26,7 +24,9 @@ internal static class IngestDatasetProposalDescription
             details.Add(Count(counted.Fields, "field"));
         }
 
-        details.Add($"EPSG:{(argument.SourceSrid ?? Wgs84).ToString(CultureInfo.InvariantCulture)}");
+        details.Add(argument.SourceSrid is { } sourceSrid
+            ? $"EPSG:{sourceSrid.ToString(CultureInfo.InvariantCulture)}"
+            : "source CRS as detected");
         if (argument.TargetSrid is { } target)
         {
             details.Add($"stored as EPSG:{target.ToString(CultureInfo.InvariantCulture)}");
@@ -34,7 +34,7 @@ internal static class IngestDatasetProposalDescription
 
         if (!string.IsNullOrWhiteSpace(argument.AddressColumn))
         {
-            details.Add($"geocoding the addresses in column '{argument.AddressColumn.Trim()}'");
+            details.Add($"geocoding the addresses in column {ApprovalSummaryText.Quote(argument.AddressColumn.Trim())}");
         }
 
         var source = $"inline {(isCsv ? "CSV" : "GeoJSON")} data";
@@ -45,9 +45,9 @@ internal static class IngestDatasetProposalDescription
 
     private static string Action(string? loadMode, string? table) => loadMode?.Trim() switch
     {
-        "append" => $"Append rows to table {table}",
-        "replace" => $"Replace every row of table {table}",
-        _ => $"Create table {table}",
+        "append" => $"Append rows to table {ApprovalSummaryText.Quote(table)}",
+        "replace" => $"Replace every row of table {ApprovalSummaryText.Quote(table)}",
+        _ => $"Create table {ApprovalSummaryText.Quote(table)}",
     };
 
     private static string Count(int value, string noun)
@@ -87,9 +87,15 @@ internal static class IngestDatasetProposalDescription
         }
     }
 
+    // Quoted CSV can hold separators and line breaks inside a field; such data is not counted.
     private static DatasetShape? CsvShape(string? data)
     {
-        var lines = data?.Split('\n')
+        if (data is null || data.Contains('"', StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        var lines = data.Split('\n')
             .Select(static line => line.TrimEnd('\r'))
             .Where(static line => line.Length > 0)
             .ToArray();

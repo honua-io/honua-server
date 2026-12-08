@@ -104,7 +104,7 @@ public sealed class McpIngestCatalogConnectionIntegrationTests
                 datasetName = dataset
             });
             await AssertApproverReadsAsync(person, ingestProposal, "DataImport",
-                $"Create table {dataset} from inline GeoJSON data: 1 row, 1 field, EPSG:4326.");
+                $"Create table \"{dataset}\" from inline GeoJSON data: 1 row, 1 field, source CRS as detected.");
 
             var ingested = await CallHumanIngestToolAsync(factory.Services, new
             {
@@ -133,7 +133,7 @@ public sealed class McpIngestCatalogConnectionIntegrationTests
                 serviceName,
             });
             await AssertApproverReadsAsync(person, published.GetProperty("proposalId").GetString()!, "ServicePublish",
-                $"Publish table {schema}.{table} as layer 'Honolulu' in service '{serviceName}'.");
+                $"Publish table \"{schema}.{table}\" as layer \"Honolulu\" in service \"{serviceName}\".");
             using var human = await HumanApprovalHttpClient.AuthenticateAsync(() => factory.CreateClient(), identityProvider);
             var completed = await McpPublicationFixtureSetup.ApprovePublicationAsync(human, admin, published);
             completed.Result!.Details["storageLayerId"].Should().NotBeNullOrWhiteSpace();

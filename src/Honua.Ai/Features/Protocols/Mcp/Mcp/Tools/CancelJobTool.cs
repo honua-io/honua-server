@@ -34,7 +34,7 @@ internal sealed class CancelJobTool : IMcpApprovedReplayTool
     public string? SourceJobId(JsonElement arguments) => McpApprovedToolCall.StringArgument(arguments, "jobId");
 
     public McpProposalDescription DescribeProposal(JsonElement arguments)
-        => new(OperationClass.Geoprocess, $"Cancel job {SourceJobId(arguments)}.");
+        => new(OperationClass.Geoprocess, $"Cancel job {ApprovalSummaryText.Quote(SourceJobId(arguments))}.");
 
     public string WorkflowFamily => McpTelemetry.WorkflowFamily.Lifecycle;
 

@@ -48,7 +48,7 @@ internal sealed class ListLayersTool : IMcpTool
         McpTelemetry.EnrichActivity("ListLayers");
         McpLog.ToolInvoked(_logger, ToolName, WorkflowFamily);
 
-        McpAuthorizationHelper.EnsurePrincipal(httpContext);
+        McpAuthorizationHelper.EnsureScopePermits(httpContext, OperatorOperation.Discover);
 
         string? filter = null;
         var limit = MapToolSchemas.DefaultLayerLimit;
