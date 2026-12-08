@@ -13,7 +13,7 @@ internal sealed class SharedCacheOptions
         new() { MaxAgeSeconds = 60, SharedMaxAgeSeconds = 300, StaleWhileRevalidateSeconds = 60 };
 
     // A tile requested at its layer's current generation (TileGeneration): an edit moves clients to a new
-    // address, so the CDN may keep this one long. Purges still reach it.
+    // address, but a map already open keeps this one, so it is a purge-backed lifetime.
     public SharedCacheLifetime GenerationTile { get; set; } =
         new() { MaxAgeSeconds = 60, SharedMaxAgeSeconds = OneDaySeconds, StaleWhileRevalidateSeconds = 60 };
 
@@ -43,6 +43,15 @@ internal sealed class SharedCacheOptions
     public CdnPurgeBudgetOptions PurgeBudget { get; set; } = new();
 
     internal bool CacheTagsEnabled => !string.IsNullOrWhiteSpace(CacheTagHeader);
+
+    // Generation-addressed tiles get a purge-backed lifetime whenever tags are on, so edit purges then always need
+    // their retries and the failure shared between tasks.
+    internal bool IssuesPurgeBackedLifetimes => CacheTagsEnabled;
+
+    // How long a CDN may still hold a copy stored with a purge-backed lifetime, including stale-while-revalidate.
+    internal TimeSpan LongestPurgeBackedLifetime => TimeSpan.FromSeconds(Math.Max(
+        PurgeBacked.LongestSharedLifetimeSeconds,
+        Math.Max(0, GenerationTile.SharedMaxAgeSeconds) + Math.Max(0, GenerationTile.StaleWhileRevalidateSeconds)));
 
     internal SharedCacheLifetime DefaultFor(ResponseCacheClass cacheClass) => cacheClass switch
     {

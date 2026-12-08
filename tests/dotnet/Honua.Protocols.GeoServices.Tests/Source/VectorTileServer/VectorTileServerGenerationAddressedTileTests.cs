@@ -50,6 +50,26 @@ public sealed class VectorTileServerGenerationAddressedTileTests : IAsyncLifetim
         after[0].Should().NotBe(before[0]);
     }
 
+    [IntegrationTest]
+    [Operation(Operations.GetTile)]
+    [Endpoint("GET /rest/services/{serviceId}/VectorTileServer/tile/{z}/{y}/{x}.pbf")]
+    [Endpoint("GET /tiles/{layerId}/{z}/{x}/{y}.mvt")]
+    public async Task AdvertisedTileUrls_Requested_AreServed()
+    {
+        using var metadata = await ReadJsonAsync($"{Service}?f=json");
+        using var tileJson = await ReadJsonAsync($"/tiles/{WebAppFixture.TestLayerId}/tile.json");
+        var vectorTileServerTemplate = $"{Service}/{metadata.RootElement.GetProperty("tiles")[0].GetString()}";
+        var layerTemplate = new Uri(tileJson.RootElement.GetProperty("tiles")[0].GetString()!).GetComponents(
+            UriComponents.PathAndQuery, UriFormat.Unescaped);
+
+        foreach (var template in new[] { vectorTileServerTemplate, layerTemplate })
+        {
+            using var tile = await _fixture.Client.GetAsync(template.Replace("{z}", "0", StringComparison.Ordinal)
+                .Replace("{x}", "0", StringComparison.Ordinal).Replace("{y}", "0", StringComparison.Ordinal));
+            tile.StatusCode.Should().BeOneOf([HttpStatusCode.OK, HttpStatusCode.NoContent], template);
+        }
+    }
+
     private async Task<string[]> AdvertisedGenerationsAsync()
     {
         using var metadata = await ReadJsonAsync($"{Service}?f=json");

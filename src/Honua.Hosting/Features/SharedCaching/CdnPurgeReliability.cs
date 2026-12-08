@@ -74,7 +74,7 @@ internal sealed partial class CdnPurgeReliability(
     internal void RecordFailedPurge()
     {
         // Only a deployment that gives purge-backed lifetimes needs the other tasks to know.
-        var share = _options?.CurrentValue is { CacheTagsEnabled: true, PurgeBacked.Configured: true };
+        var share = _options?.CurrentValue is { IssuesPurgeBackedLifetimes: true };
         lock (_gate)
         {
             _lastFailure = _clock.GetUtcNow();
