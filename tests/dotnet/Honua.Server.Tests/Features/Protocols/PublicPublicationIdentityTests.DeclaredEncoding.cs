@@ -33,7 +33,7 @@ public sealed partial class PublicPublicationIdentityTests
         });
         BindPublicationsToSeededFeatures();
 
-        var feature = await ReadFirstLegacyFeatureAsync(version, "ext:roads_primary");
+        var feature = await ReadFirstLegacyFeatureAsync(version, "ext:Test_Layer");
 
         XNamespace declared = DeclaredNamespaceUri;
         feature.Name.Namespace.Should().Be(declared);
@@ -41,7 +41,7 @@ public sealed partial class PublicPublicationIdentityTests
         feature.Elements().Last().Descendants().Should().Contain(
             element => element.Name.Namespace == LegacyGml, "the geometry follows the attributes");
         var schema = await ReadXmlAsync(
-            $"/wfs?SERVICE=WFS&REQUEST=DescribeFeatureType&VERSION={version}&TYPENAME=ext:roads_primary");
+            $"/wfs?SERVICE=WFS&REQUEST=DescribeFeatureType&VERSION={version}&TYPENAME=ext:Test_Layer");
         XNamespace xsd = "http://www.w3.org/2001/XMLSchema";
         var propertyNames = schema.Descendants(xsd + "sequence").Single().Elements(xsd + "element")
             .Select(element => element.Attribute("name")!.Value);
@@ -67,23 +67,20 @@ public sealed partial class PublicPublicationIdentityTests
     public async Task WfsLegacyGetFeature_FixtureNameWithoutMetadata_GetsNoSpecialTreatment()
     {
         // A conformance fixture layer name alone selects nothing: only metadata does.
+        var resourceId = SeparatePrimaryResource();
         var graph = _fixture.GetCurrentV2GraphSnapshot().Graph;
-        var resourceId = graph.Publications.Single(publication => publication.Metadata.Id == PublicationId).ResourceId;
         SetGraph(graph with
         {
             Revision = graph.Revision + 1,
             Resources = graph.Resources.Select(resource => resource.Metadata.Id == resourceId
                 ? resource with { Metadata = resource.Metadata with { Name = "Other" } }
                 : resource).ToArray(),
-            Publications = graph.Publications.Select(publication => publication.Metadata.Id == PublicationId
-                ? publication with { Metadata = publication.Metadata with { Id = "Other" } }
-                : publication).ToArray(),
         });
         BindPublicationsToSeededFeatures();
 
         var feature = await ReadFirstLegacyFeatureAsync("1.0.0", "Other");
 
-        feature.Name.Should().Be(XNamespace.Get("http://honua.io/wfs") + "Other");
+        feature.Name.Should().Be(XNamespace.Get($"http://honua.io/wfs/{ServiceName}") + "Other");
         feature.Elements(LegacyGml + "boundedBy").Should().BeEmpty();
         feature.Elements().First().Descendants().Should().Contain(
             element => element.Name.Namespace == LegacyGml, "the geometry leads the attributes by default");
@@ -120,17 +117,14 @@ public sealed partial class PublicPublicationIdentityTests
             ["namespace"] = new JsonObject { ["prefix"] = "ext", ["uri"] = DeclaredNamespaceUri },
             ["legacyEncoding"] = legacyEncoding
         };
+        var resourceId = SeparatePrimaryResource();
         var graph = _fixture.GetCurrentV2GraphSnapshot().Graph;
-        var resourceId = graph.Publications.Single(publication => publication.Metadata.Id == PublicationId).ResourceId;
         SetGraph(graph with
         {
             Revision = graph.Revision + 1,
             Resources = graph.Resources.Select(resource => resource.Metadata.Id == resourceId
                 ? resource with { Extensions = new Dictionary<string, JsonElement> { ["wfs"] = JsonSerializer.SerializeToElement(declared) } }
                 : resource).ToArray(),
-            Publications = graph.Publications.Select(publication => publication.Metadata.Id == PublicationId
-                ? publication with { Metadata = publication.Metadata with { Id = "roads_primary" } }
-                : publication).ToArray(),
         });
     }
 }

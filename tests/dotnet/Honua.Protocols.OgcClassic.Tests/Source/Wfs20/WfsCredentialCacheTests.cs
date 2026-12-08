@@ -20,8 +20,8 @@ namespace Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wfs20;
 [Protocol(TestProtocols.Wfs20)]
 public sealed class WfsCredentialCacheTests
 {
-    private const string ReadProtectedType = "pub-layer-0";
-    private const string WriteType = "pub-layer-1";
+    private const string ReadProtectedType = "Test_Layer";
+    private const string WriteType = "Related_Test_Layer_1";
     private const string Referer = "https://wfs-credential-cache.example/";
 
     [IntegrationTheory]
@@ -64,14 +64,14 @@ public sealed class WfsCredentialCacheTests
                     var names = XDocument.Parse(body).Descendants()
                         .Where(element => element.Name.LocalName == "FeatureType")
                         .Select(element => element.Elements().Single(child => child.Name.LocalName == "Name").Value);
-                    names.Should().Contain($"honua:{WriteType}");
+                    names.Should().Contain($"test:{WriteType}");
                     if (client == authorized || client == administrator)
                     {
-                        names.Should().Contain($"honua:{ReadProtectedType}");
+                        names.Should().Contain($"test:{ReadProtectedType}");
                     }
                     else
                     {
-                        names.Should().NotContain($"honua:{ReadProtectedType}");
+                        names.Should().NotContain($"test:{ReadProtectedType}");
                     }
                 }
             }

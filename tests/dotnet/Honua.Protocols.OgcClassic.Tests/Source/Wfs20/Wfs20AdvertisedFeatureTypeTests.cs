@@ -19,14 +19,14 @@ namespace Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wfs20;
 
 // A storage layer published through two WFS-enabled services (the compat snapshot's svc-*-ogc and
 // svc-*-feature pair) is advertised once by the global WFS, in storage-layer order, while each
-// publication typename and feature id stays resolvable.
+// service's "<service>:<layer>" type name and feature id stays resolvable.
 [Collection("Database")]
 [Protocol(TestProtocols.Wfs20)]
 public sealed class Wfs20AdvertisedFeatureTypeTests
 {
-    private const string AdvertisedDuplicate = "pub-dup-feature-0";
-    private const string HiddenDuplicate = "pub-dup-ogc-0";
-    private const string ProjectedPublication = "pub-a-projected";
+    private const string AdvertisedDuplicate = "dup_feature:Test_Layer";
+    private const string HiddenDuplicate = "dup_ogc:Test_Layer";
+    private const string ProjectedLayer = "a_projected:Projected_Layer";
     private static readonly string[] CapabilitiesVersions = ["2.0.0", "1.1.0"];
     private static readonly AccessPolicy Anonymous = new() { AllowAnonymous = true };
 
@@ -55,10 +55,10 @@ public sealed class Wfs20AdvertisedFeatureTypeTests
                 var names = XDocument.Parse(content)
                     .Descendants()
                     .Where(element => element.Name.LocalName == "FeatureType")
-                    .Select(element => LocalPart(element.Elements().First(child => child.Name.LocalName == "Name").Value))
+                    .Select(element => element.Elements().First(child => child.Name.LocalName == "Name").Value)
                     .ToArray();
 
-                names.Should().Equal([AdvertisedDuplicate, ProjectedPublication], $"WFS {version} capabilities");
+                names.Should().Equal([AdvertisedDuplicate, ProjectedLayer], $"WFS {version} capabilities");
             }
         });
     }
@@ -76,14 +76,19 @@ public sealed class Wfs20AdvertisedFeatureTypeTests
             var content = await response.Content.ReadAsStringAsync();
             response.StatusCode.Should().Be(HttpStatusCode.OK, content);
 
-            var elements = XDocument.Parse(content)
-                .Root!
-                .Elements()
+            var schema = XDocument.Parse(content).Root!;
+            var elements = schema.Elements()
                 .Where(element => element.Name.LocalName == "element")
                 .Select(element => element.Attribute("name")?.Value)
                 .ToArray();
+            var importedLocations = schema.Elements()
+                .Where(element => element.Name.LocalName == "import" &&
+                    element.Attribute("namespace")?.Value == "http://honua.io/wfs/a_projected")
+                .Select(element => Uri.UnescapeDataString(element.Attribute("schemaLocation")!.Value))
+                .ToArray();
 
-            elements.Should().Equal(AdvertisedDuplicate, ProjectedPublication);
+            elements.Should().Equal(LocalPart(AdvertisedDuplicate));
+            importedLocations.Should().ContainSingle().Which.Should().EndWith($"typeNames={ProjectedLayer}");
         });
     }
 
@@ -118,7 +123,7 @@ public sealed class Wfs20AdvertisedFeatureTypeTests
             var featureId = XDocument.Parse(byTypeContent)
                 .Descendants()
                 .Select(element => element.Attributes().FirstOrDefault(attribute => attribute.Name.LocalName == "id")?.Value)
-                .First(id => id is not null && id.StartsWith(HiddenDuplicate + ".", StringComparison.Ordinal))!;
+                .First(id => id is not null && id.StartsWith(LocalPart(HiddenDuplicate) + ".", StringComparison.Ordinal))!;
 
             var response = await fixture.Client.GetAsync(
                 $"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&RESOURCEID={Uri.EscapeDataString(featureId)}");
@@ -175,10 +180,10 @@ public sealed class Wfs20AdvertisedFeatureTypeTests
                 protocols: [MetadataV2ServiceProtocols.OgcFeatures, MetadataV2ServiceProtocols.Wfs20])
             .AddService("svc-dup-feature", "dup_feature", accessPolicy: Anonymous,
                 protocols: [MetadataV2ServiceProtocols.Wfs20])
-            .AddPublication(HiddenDuplicate, "svc-dup-ogc", "res-dup-layer", layerIndex: 0,
+            .AddPublication("pub-dup-ogc-0", "svc-dup-ogc", "res-dup-layer", layerIndex: 0,
                 storageBindingId: "binding-dup-layer", serviceLocalId: "dup_layer",
                 publicationType: MetadataV2LayerType.WfsFeatureType)
-            .AddPublication(AdvertisedDuplicate, "svc-dup-feature", "res-dup-layer", layerIndex: 0,
+            .AddPublication("pub-dup-feature-0", "svc-dup-feature", "res-dup-layer", layerIndex: 0,
                 storageBindingId: "binding-dup-layer", serviceLocalId: "dup_layer",
                 publicationType: MetadataV2LayerType.WfsFeatureType);
 
@@ -204,7 +209,7 @@ public sealed class Wfs20AdvertisedFeatureTypeTests
                 storageLayerId: ProjectedExtentLayerCatalog.LayerId)
             .AddService("svc-a-projected", "a_projected", accessPolicy: Anonymous,
                 protocols: [MetadataV2ServiceProtocols.Wfs20])
-            .AddPublication(ProjectedPublication, "svc-a-projected", "res-projected-layer", layerIndex: 0,
+            .AddPublication("pub-a-projected", "svc-a-projected", "res-projected-layer", layerIndex: 0,
                 storageBindingId: "binding-projected-layer", serviceLocalId: "projected_layer",
                 publicationType: MetadataV2LayerType.WfsFeatureType);
 }

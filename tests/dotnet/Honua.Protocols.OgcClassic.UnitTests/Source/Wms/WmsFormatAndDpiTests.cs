@@ -188,7 +188,7 @@ public sealed class WmsFormatAndDpiTests
             .And.Contain("<Format>text/html</Format>");
 
         var (cqlStatus, _, _) = await WmsCqlAndHtmlTests.ExecuteWmsAsync(
-            sp, "?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=parcels&STYLES=&CRS=CRS:84&BBOX=-1,-1,1,1&WIDTH=64&HEIGHT=64&FORMAT=image/png&CQL_FILTER=population+%3E+100");
+            sp, "?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=" + WmsCqlAndHtmlTests.WmsLayerName + "&STYLES=&CRS=CRS:84&BBOX=-1,-1,1,1&WIDTH=64&HEIGHT=64&FORMAT=image/png&CQL_FILTER=population+%3E+100");
         cqlStatus.Should().Be(StatusCodes.Status200OK);
         capturedQuery.Should().NotBeNull();
         capturedQuery!.Value.SqlFilter.Should().NotBeNull();
@@ -204,19 +204,19 @@ public sealed class WmsFormatAndDpiTests
             WmsCqlAndHtmlTests.CreateResource(), WmsCqlAndHtmlTests.CreateSampleFeatureReader(), _sql);
 
         var (png8Status, png8Type, png8Bytes) = await WmsCqlAndHtmlTests.ExecuteWmsAsync(
-            sp, "?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=parcels&STYLES=&CRS=CRS:84&BBOX=-1,-1,1,1&WIDTH=64&HEIGHT=64&FORMAT=image/png8");
+            sp, "?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=" + WmsCqlAndHtmlTests.WmsLayerName + "&STYLES=&CRS=CRS:84&BBOX=-1,-1,1,1&WIDTH=64&HEIGHT=64&FORMAT=image/png8");
         png8Status.Should().Be(StatusCodes.Status200OK);
         png8Type.Should().Be("image/png");
         png8Bytes[25].Should().Be(3);
 
         var (webpStatus, webpType, webpBytes) = await WmsCqlAndHtmlTests.ExecuteWmsAsync(
-            sp, "?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=parcels&STYLES=&CRS=CRS:84&BBOX=-1,-1,1,1&WIDTH=64&HEIGHT=64&FORMAT=image/webp");
+            sp, "?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=" + WmsCqlAndHtmlTests.WmsLayerName + "&STYLES=&CRS=CRS:84&BBOX=-1,-1,1,1&WIDTH=64&HEIGHT=64&FORMAT=image/webp");
         webpStatus.Should().Be(StatusCodes.Status200OK);
         webpType.Should().Be("image/webp");
         Encoding.ASCII.GetString(webpBytes, 8, 4).Should().Be("WEBP");
 
         var (jpegStatus, jpegType, jpegBytes) = await WmsCqlAndHtmlTests.ExecuteWmsAsync(
-            sp, "?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=parcels&STYLES=&CRS=CRS:84&BBOX=-1,-1,1,1&WIDTH=64&HEIGHT=64&FORMAT=image/jpeg");
+            sp, "?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=" + WmsCqlAndHtmlTests.WmsLayerName + "&STYLES=&CRS=CRS:84&BBOX=-1,-1,1,1&WIDTH=64&HEIGHT=64&FORMAT=image/jpeg");
         jpegStatus.Should().Be(StatusCodes.Status200OK);
         jpegType.Should().Be("image/jpeg");
         jpegBytes[0..2].Should().Equal(0xFF, 0xD8);
@@ -232,15 +232,15 @@ public sealed class WmsFormatAndDpiTests
             WmsCqlAndHtmlTests.CreateResource(), WmsCqlAndHtmlTests.CreateSampleFeatureReader(), _sql);
 
         var (defaultStatus, _, defaultBytes) = await WmsCqlAndHtmlTests.ExecuteWmsAsync(
-            sp, "?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=parcels&STYLES=&CRS=CRS:84&BBOX=-1,-1,1,1&WIDTH=64&HEIGHT=64&FORMAT=image/png");
+            sp, "?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=" + WmsCqlAndHtmlTests.WmsLayerName + "&STYLES=&CRS=CRS:84&BBOX=-1,-1,1,1&WIDTH=64&HEIGHT=64&FORMAT=image/png");
         var (dpiStatus, _, dpiBytes) = await WmsCqlAndHtmlTests.ExecuteWmsAsync(
-            sp, "?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=parcels&STYLES=&CRS=CRS:84&BBOX=-1,-1,1,1&WIDTH=64&HEIGHT=64&FORMAT=image/png&FORMAT_OPTIONS=dpi:270");
+            sp, "?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=" + WmsCqlAndHtmlTests.WmsLayerName + "&STYLES=&CRS=CRS:84&BBOX=-1,-1,1,1&WIDTH=64&HEIGHT=64&FORMAT=image/png&FORMAT_OPTIONS=dpi:270");
         defaultStatus.Should().Be(StatusCodes.Status200OK);
         dpiStatus.Should().Be(StatusCodes.Status200OK);
         CountNonWhitePixels(dpiBytes).Should().BeGreaterThan(CountNonWhitePixels(defaultBytes));
 
         var (badDpiStatus, _, badDpiBytes) = await WmsCqlAndHtmlTests.ExecuteWmsAsync(
-            sp, "?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=parcels&STYLES=&CRS=CRS:84&BBOX=-1,-1,1,1&WIDTH=64&HEIGHT=64&FORMAT=image/png&FORMAT_OPTIONS=dpi:notanumber");
+            sp, "?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=" + WmsCqlAndHtmlTests.WmsLayerName + "&STYLES=&CRS=CRS:84&BBOX=-1,-1,1,1&WIDTH=64&HEIGHT=64&FORMAT=image/png&FORMAT_OPTIONS=dpi:notanumber");
         badDpiStatus.Should().Be(StatusCodes.Status400BadRequest);
         Encoding.UTF8.GetString(badDpiBytes).Should().Contain("InvalidParameterValue");
     }

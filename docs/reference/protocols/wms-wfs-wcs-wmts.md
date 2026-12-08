@@ -65,6 +65,26 @@ addresses its records through the request rather than the path, while vector
 tiles (`/tiles/{layerId}`) and scenes (`/api/scenes/{sceneId}`) are scoped by
 the unit their clients actually fetch.
 
+## Layer names
+
+WMS, WMTS and WFS name a layer `<service>:<layer>`: the service name, a colon
+and the layer name, such as `roads:centerlines`. The layer title is the
+`Title`. WMS layer names, WMTS layer identifiers and WFS type names are the
+same string, and requests (`LAYERS`, `QUERY_LAYERS`, `LAYER`, `TYPENAMES`,
+`typeName`) take exactly that string. Layer indexes and internal publication
+identifiers are not layer names.
+
+A character that an XML name cannot hold becomes `_`, so a layer called
+`Street Centerlines` is `roads:Street_Centerlines`. A service whose name is
+an XML prefix the server reserves (`gml`, `wfs`, `xsi`, `honua` and similar)
+or starts with `xml` gets a leading `_`.
+
+In WFS the service part is the XML namespace prefix of the feature type, bound
+to `http://honua.io/wfs/<service>`; a layer that declares its own WFS namespace
+(see [Declaring a WFS application schema](#declaring-a-wfs-application-schema))
+uses the declared prefix instead. A feature id is `<layer>.<id>`, such as
+`centerlines.42`, in `gml:id`, GeoJSON `id` and WFS feature-identifier filters.
+
 ## WMS operations
 
 | Operation | Key parameters |
@@ -79,7 +99,7 @@ labels or MapLibre `symbol` layers; see [Feature labeling is not served](../../g
 
 Axis-order quirk: WMS 1.3.0 `BBOX` follows the CRS-defined axis order (lat,lon for EPSG:4326); WMS 1.1.1 always uses lon,lat. Honua applies the correct order per negotiated version.
 
-> Open `https://server.example.com/ogc/services/roads/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=0&STYLES=&CRS=EPSG:4326&BBOX=37.7,-122.5,37.9,-122.3&WIDTH=800&HEIGHT=600&FORMAT=image/png` in a browser.
+> Open `https://server.example.com/ogc/services/roads/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=roads:centerlines&STYLES=&CRS=EPSG:4326&BBOX=37.7,-122.5,37.9,-122.3&WIDTH=800&HEIGHT=600&FORMAT=image/png` in a browser.
 
 ### GetFeatureInfo JSON
 
@@ -175,7 +195,7 @@ All WFS versions share `GET/POST /wfs`. WFS 2.0 operations:
 | `Transaction` | Insert/Update/Delete (CITE-validated transactional slice). |
 | `ListStoredQueries`, `DescribeStoredQueries`, `CreateStoredQuery`, `DropStoredQuery` | Stored query management. |
 
-> Open `https://server.example.com/wfs?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES=roads&COUNT=10` in a browser.
+> Open `https://server.example.com/wfs?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES=roads:centerlines&COUNT=10` in a browser.
 
 ### Transaction property values
 
@@ -284,7 +304,7 @@ deferred to release/2027.1.
 | `GetTile` | `LAYER`, `STYLE`, `TILEMATRIXSET`, `TILEMATRIX`, `TILEROW`, `TILECOL`, `FORMAT`, optional `TIME` (temporal layers) and `ELEVATION` (elevation-aware layers); serves built-in and custom gridsets. RESTful tile paths also supported. |
 | `GetFeatureInfo` | Tile-coordinate identify with `I`/`J` and `INFOFORMAT`; resolves the requested gridset through the same `ITileMatrixSetRegistry` as `GetTile`, so the built-in `WebMercatorQuad`/`WorldCRS84Quad` gridsets and operator-defined custom gridsets are supported. The clicked pixel is mapped to a world coordinate using the gridset's own origin, cell size and matrix dimensions (WebMercatorQuad stays byte-identical to before); unsupported gridsets are rejected with `InvalidParameterValue`. |
 
-> Open `https://server.example.com/ogc/services/roads/wmts?SERVICE=WMTS&VERSION=1.0.0&REQUEST=GetTile&LAYER=0&STYLE=default&TILEMATRIXSET=WebMercatorQuad&TILEMATRIX=12&TILEROW=1586&TILECOL=655&FORMAT=image/png` in a browser.
+> Open `https://server.example.com/ogc/services/roads/wmts?SERVICE=WMTS&VERSION=1.0.0&REQUEST=GetTile&LAYER=roads:centerlines&STYLE=default&TILEMATRIXSET=WebMercatorQuad&TILEMATRIX=12&TILEROW=1586&TILECOL=655&FORMAT=image/png` in a browser.
 
 WMTS GetTile and GetFeatureInfo ignore unknown KVP parameters, including
 unadvertised `TIME` and `ELEVATION` dimensions. Known parameters and advertised
@@ -374,9 +394,9 @@ top-level keys of its layer `metadata` JSON.
 
 ## Declaring a WFS application schema
 
-By default every WFS feature type is in the server namespace
-(`honua`, `http://honua.io/wfs`) and its schema is generated from the layer's
-fields. A layer that must follow an application schema defined elsewhere
+By default every WFS feature type is in its service namespace
+(`<service>`, `http://honua.io/wfs/<service>`) and its schema is generated
+from the layer's fields. A layer that must follow an application schema defined elsewhere
 declares that under `extensions.wfs` on its catalog resource.
 
 ```json
@@ -414,10 +434,10 @@ Rules to know:
 - A prefix must be a valid XML name. The prefixes `honua`, `xml`, `xmlns`,
   `xsi`, `xsd`, `xs`, `xlink`, `wfs`, `gml`, `ogc`, `ows` and `fes` cannot be
   declared. A namespace with an unusable prefix or a URI without a scheme
-  is ignored, and the feature type stays in the server namespace.
+  is ignored, and the feature type stays in its service namespace.
 - A prefix names one namespace and a namespace has one prefix. When two layers
   visible to a caller disagree, the layer whose publication identifier sorts
-  first keeps its declaration and the other stays in the server namespace. The
+  first keeps its declaration and the other stays in its service namespace. The
   server namespace `http://honua.io/wfs` cannot be declared.
 - `hiddenFields` does not hide the geometry and does not change the schema the
   server generates for WFS 1.1 and 2.0.

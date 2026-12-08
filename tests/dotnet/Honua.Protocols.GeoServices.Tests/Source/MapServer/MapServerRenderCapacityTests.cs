@@ -87,7 +87,7 @@ public sealed class MapServerRenderCapacityTests : IClassFixture<MapServerRender
     public async Task WmsGetMap_WhenRasterCapacityUnavailable_ReturnsServiceUnavailableXml()
     {
         var response = await _fixture.Client.GetAsync(
-            $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/WMS?SERVICE=WMS&REQUEST=GetMap&VERSION=1.3.0&BBOX=-90,-180,90,180&WIDTH=256&HEIGHT=256&CRS=EPSG:4326&LAYERS={WebAppFixture.TestLayerId}&STYLES=&FORMAT=image/png");
+            $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/WMS?SERVICE=WMS&REQUEST=GetMap&VERSION=1.3.0&BBOX=-90,-180,90,180&WIDTH=256&HEIGHT=256&CRS=EPSG:4326&LAYERS={WebAppFixture.TestOgcLayerName}&STYLES=&FORMAT=image/png");
 
         var content = await response.Content.ReadAsStringAsync();
         // WMS 1.3.0 §7.3.3.4 defines the ServiceExceptionReport payload; it does

@@ -204,7 +204,7 @@ def actual_client(*, template="http://fixture/protected/WMTS/{TileMatrixSet}/{Ti
           <ows:AllowedValues><ows:Value>KVP</ows:Value><ows:Value>RESTful</ows:Value></ows:AllowedValues>
         </ows:Constraint></ows:Get>
       </ows:HTTP></ows:DCP></ows:Operation></ows:OperationsMetadata>
-      <Contents><Layer><ows:Identifier>2010</ows:Identifier><ows:Title>Fixture</ows:Title>
+      <Contents><Layer><ows:Identifier>cert_auth_raster:Fixture</ows:Identifier><ows:Title>Fixture</ows:Title>
         <Style isDefault="true"><ows:Identifier>default</ows:Identifier></Style><Format>image/png</Format>
         <TileMatrixSetLink><TileMatrixSet>WebMercatorQuad</TileMatrixSet></TileMatrixSetLink>
         <ResourceURL format="image/png" resourceType="tile" template="{template}"/>

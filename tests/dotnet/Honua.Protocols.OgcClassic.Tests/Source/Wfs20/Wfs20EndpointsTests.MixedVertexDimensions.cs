@@ -31,17 +31,17 @@ public sealed partial class Wfs20EndpointsTests
             <wfs:Transaction service="WFS" version="2.0.0"
                 xmlns:wfs="http://www.opengis.net/wfs/2.0"
                 xmlns:gml="http://www.opengis.net/gml/3.2"
-                xmlns:honua="http://honua.io/wfs">
+                xmlns:test="http://honua.io/wfs/test">
               <wfs:Insert>
-                <honua:pub-layer-0>
-                  <honua:name>Mixed z line</honua:name>
-                  <honua:shape>
+                <test:Test_Layer>
+                  <test:name>Mixed z line</test:name>
+                  <test:shape>
                     <gml:LineString srsName="urn:ogc:def:crs:EPSG::4326" srsDimension="2">
                       <gml:pos>37.1 -122.1</gml:pos>
                       <gml:pos srsDimension="3">37.2 -122.2 20.0</gml:pos>
                     </gml:LineString>
-                  </honua:shape>
-                </honua:pub-layer-0>
+                  </test:shape>
+                </test:Test_Layer>
               </wfs:Insert>
             </wfs:Transaction>
             """;

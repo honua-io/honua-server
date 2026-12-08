@@ -54,12 +54,12 @@ public sealed partial class LayerPublishingIntegrationTests
     [Endpoint("GET /rest/services/{serviceId}/MapServer/WMTS")]
     public async Task WmtsGetTile_RowInsertedAfterPublish_IsDrawn()
     {
-        var layerIndex = await PublishThenInsertFarRowAsync();
+        await PublishThenInsertFarRowAsync();
 
         // Tile 3/2/5 of WebMercatorQuad holds (50, 50) and not the row present at publish, at (1, 1).
         var image = await GetImageAsync(
             $"/rest/services/{_serviceName}/MapServer/WMTS?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0"
-            + $"&LAYER={layerIndex}&STYLE=default&FORMAT=image/png&TILEMATRIXSET=WebMercatorQuad&TILEMATRIX=3&TILEROW=2&TILECOL=5");
+            + $"&LAYER={_serviceName}:Layer_{_tableName}&STYLE=default&FORMAT=image/png&TILEMATRIXSET=WebMercatorQuad&TILEMATRIX=3&TILEROW=2&TILECOL=5");
 
         CountDrawnPixels(image).Should().BePositive();
     }

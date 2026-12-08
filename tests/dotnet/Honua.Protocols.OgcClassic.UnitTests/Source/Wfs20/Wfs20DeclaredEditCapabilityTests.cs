@@ -41,6 +41,11 @@ public sealed class Wfs20DeclaredEditCapabilityTests
 {
     private const string PublicationId = "svc-cities-layer-1";
 
+    private const string TypeName = "cities:cities";
+
+    // The same layer published by the "cities-catalog" service.
+    private const string CatalogTypeName = "cities-catalog:cities";
+
     // Sorts before PublicationId, like the published "pub-stac-..." beside "pub-svc-...".
     private const string StacPublicationId = "stac-svc-cities-layer-1";
 
@@ -50,14 +55,14 @@ public sealed class Wfs20DeclaredEditCapabilityTests
     private sealed record Publications(string[]? Capabilities, string? StacServiceId = null);
 
     private const string InsertAction =
-        "<wfs:Insert><honua:svc-cities-layer-1><honua:name>created</honua:name></honua:svc-cities-layer-1></wfs:Insert>";
+        "<wfs:Insert><cities:cities><cities:name>created</cities:name></cities:cities></wfs:Insert>";
 
     private const string UpdateAction =
-        "<wfs:Update typeName=\"honua:svc-cities-layer-1\"><wfs:Property><wfs:ValueReference>name</wfs:ValueReference>" +
-        "<wfs:Value>changed</wfs:Value></wfs:Property><fes:Filter><fes:ResourceId rid=\"svc-cities-layer-1.1\"/></fes:Filter></wfs:Update>";
+        "<wfs:Update typeName=\"cities:cities\"><wfs:Property><wfs:ValueReference>name</wfs:ValueReference>" +
+        "<wfs:Value>changed</wfs:Value></wfs:Property><fes:Filter><fes:ResourceId rid=\"cities.1\"/></fes:Filter></wfs:Update>";
 
     private const string DeleteAction =
-        "<wfs:Delete typeName=\"honua:svc-cities-layer-1\"><fes:Filter><fes:ResourceId rid=\"svc-cities-layer-1.1\"/></fes:Filter></wfs:Delete>";
+        "<wfs:Delete typeName=\"cities:cities\"><fes:Filter><fes:ResourceId rid=\"cities.1\"/></fes:Filter></wfs:Delete>";
 
     [UnitTheory]
     [InlineData(InsertAction)]
@@ -163,7 +168,7 @@ public sealed class Wfs20DeclaredEditCapabilityTests
     public async Task HandleTransactionAsync_InsertXsdLexicalForm_StoresTheValue(string field, string value, object expected)
     {
         var (status, writer) = await ExecuteAsync(
-            $"<wfs:Insert><honua:svc-cities-layer-1><honua:{field}>{value}</honua:{field}></honua:svc-cities-layer-1></wfs:Insert>",
+            $"<wfs:Insert><cities:cities><cities:{field}>{value}</cities:{field}></cities:cities></wfs:Insert>",
             ["Query", "Create"]);
 
         status.Should().Be(StatusCodes.Status200OK);
@@ -178,7 +183,7 @@ public sealed class Wfs20DeclaredEditCapabilityTests
     public async Task HandleTransactionAsync_InsertNonFiniteDouble_IsRejectedBeforeWriting(string value)
     {
         var (status, writer) = await ExecuteAsync(
-            $"<wfs:Insert><honua:svc-cities-layer-1><honua:reading>{value}</honua:reading></honua:svc-cities-layer-1></wfs:Insert>",
+            $"<wfs:Insert><cities:cities><cities:reading>{value}</cities:reading></cities:cities></wfs:Insert>",
             ["Query", "Create"]);
 
         status.Should().Be(StatusCodes.Status400BadRequest);
@@ -191,7 +196,7 @@ public sealed class Wfs20DeclaredEditCapabilityTests
     public async Task HandleTransactionAsync_ReplaceChangingProtectedField_IsRejectedBeforeWriting(string field)
     {
         var (status, writer) = await ExecuteAsync(
-            ReplaceAction($"<honua:name>after</honua:name><honua:{field}>B</honua:{field}>"),
+            ReplaceAction($"<cities:name>after</cities:name><cities:{field}>B</cities:{field}>"),
             ["Query", "Update"]);
 
         status.Should().Be(StatusCodes.Status400BadRequest);
@@ -203,7 +208,7 @@ public sealed class Wfs20DeclaredEditCapabilityTests
     {
         // A rid ("cities.1") qualified with a type name that is not advertised.
         var (status, writer) = await ExecuteAsync(
-            "<wfs:Replace><honua:svc-cities-layer-1><honua:name>after</honua:name></honua:svc-cities-layer-1>" +
+            "<wfs:Replace><cities:cities><cities:name>after</cities:name></cities:cities>" +
             "<fes:Filter><fes:ResourceId rid=\"cities.1\"/></fes:Filter></wfs:Replace>",
             ["Query", "Update"]);
 
@@ -215,7 +220,7 @@ public sealed class Wfs20DeclaredEditCapabilityTests
     public async Task HandleTransactionAsync_ReplaceOmittingNonEditableField_PreservesStoredValue()
     {
         var (status, writer) = await ExecuteAsync(
-            ReplaceAction("<honua:name>after</honua:name>"), ["Query", "Update"]);
+            ReplaceAction("<cities:name>after</cities:name>"), ["Query", "Update"]);
 
         status.Should().Be(StatusCodes.Status200OK);
         var call = writer.ReceivedCalls().Should().ContainSingle().Which;
@@ -230,7 +235,7 @@ public sealed class Wfs20DeclaredEditCapabilityTests
     public async Task HandleTransactionAsync_InsertInitializingNonEditableField_KeepsCreateBehavior()
     {
         var (status, writer) = await ExecuteAsync(
-            "<wfs:Insert><honua:svc-cities-layer-1><honua:name>created</honua:name><honua:code>A</honua:code></honua:svc-cities-layer-1></wfs:Insert>",
+            "<wfs:Insert><cities:cities><cities:name>created</cities:name><cities:code>A</cities:code></cities:cities></wfs:Insert>",
             ["Query", "Create"]);
 
         status.Should().Be(StatusCodes.Status200OK);
@@ -238,7 +243,7 @@ public sealed class Wfs20DeclaredEditCapabilityTests
     }
 
     // Publishing writes a STAC collection publication beside the feature publication, and its id
-    // sorts first. It must not be the advertised type, and its name must not lose the edits.
+    // sorts first. The layer's one type name must answer with the feature publication and its edits.
     [UnitTest]
     public async Task HandleGetCapabilitiesAsync_LayerWithStacSibling_AdvertisesTheFeaturePublication()
     {
@@ -249,19 +254,17 @@ public sealed class Wfs20DeclaredEditCapabilityTests
             CreateContext(provider, InsertAction), null, null, "http://localhost");
 
         capabilities.FeatureTypeList!.FeatureTypes.Select(static type => type.Name)
-            .Should().Equal("honua:" + PublicationId);
+            .Should().Equal(TypeName);
     }
 
     [UnitTest]
-    public async Task HandleTransactionAsync_StacSiblingTypeName_UsesTheFeaturePublicationCapabilities()
+    public async Task HandleTransactionAsync_LayerWithStacSibling_UsesTheFeaturePublicationCapabilities()
     {
-        var insert = InsertAction.Replace(PublicationId, StacPublicationId, StringComparison.Ordinal);
-        var (insertStatus, insertWriter) = await ExecuteAsync(insert, StacSibling);
+        var (insertStatus, insertWriter) = await ExecuteAsync(InsertAction, StacSibling);
         insertStatus.Should().Be(StatusCodes.Status200OK);
         await insertWriter.ReceivedWithAnyArgs(1).ApplyEditsAsync(default, default!, default);
 
-        var delete = DeleteAction.Replace(PublicationId, StacPublicationId, StringComparison.Ordinal);
-        var (deleteStatus, deleteWriter) = await ExecuteAsync(delete, StacSibling);
+        var (deleteStatus, deleteWriter) = await ExecuteAsync(DeleteAction, StacSibling);
         deleteStatus.Should().Be(StatusCodes.Status403Forbidden);
         deleteWriter.ReceivedCalls().Should().BeEmpty();
     }
@@ -269,7 +272,7 @@ public sealed class Wfs20DeclaredEditCapabilityTests
     [UnitTest]
     public async Task HandleTransactionAsync_StacPublicationOfAnotherService_KeepsItsOwnCapabilities()
     {
-        var insert = InsertAction.Replace(PublicationId, StacPublicationId, StringComparison.Ordinal);
+        var insert = InsertAction.Replace(TypeName, CatalogTypeName, StringComparison.Ordinal);
         var (status, writer) = await ExecuteAsync(
             insert, new Publications(["Query", "Create"], StacServiceId: "svc-cities-catalog"));
 
@@ -278,8 +281,8 @@ public sealed class Wfs20DeclaredEditCapabilityTests
     }
 
     private static string ReplaceAction(string properties)
-        => "<wfs:Replace><honua:svc-cities-layer-1>" + properties +
-           "</honua:svc-cities-layer-1><fes:Filter><fes:ResourceId rid=\"svc-cities-layer-1.1\"/></fes:Filter></wfs:Replace>";
+        => "<wfs:Replace><cities:cities>" + properties +
+           "</cities:cities><fes:Filter><fes:ResourceId rid=\"cities.1\"/></fes:Filter></wfs:Replace>";
 
     private static Wfs20Handler.TransactionFeatureChanges Changes(string field, string value)
         => new(
@@ -326,7 +329,8 @@ public sealed class Wfs20DeclaredEditCapabilityTests
             "<wfs:Transaction service=\"WFS\" version=\"2.0.0\" " +
             "xmlns:wfs=\"http://www.opengis.net/wfs/2.0\" " +
             "xmlns:fes=\"http://www.opengis.net/fes/2.0\" " +
-            "xmlns:honua=\"http://honua.io/wfs\">" + action + "</wfs:Transaction>"));
+            "xmlns:cities=\"http://honua.io/wfs/cities\" " +
+            "xmlns:cities-catalog=\"http://honua.io/wfs/cities-catalog\">" + action + "</wfs:Transaction>"));
         context.Response.Body = new MemoryStream();
         return context;
     }

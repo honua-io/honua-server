@@ -39,6 +39,18 @@ public sealed class MetadataV2LifecycleRoutingTests
     }
 
     [UnitTest]
+    public void WmsAndWmtsResolvers_WithPublishedLayer_NameLayerByServiceAndLayerName()
+    {
+        var snapshot = CreateSnapshot(publicationLifecycle: MetadataV2LifecycleStatus.Active);
+        var service = snapshot.Graph.Services.Single();
+
+        ReadLayerIdentifiers(InvokeLayerResolver(typeof(WmsRequestHandlers), "ResolveWmsLayers", snapshot, service))
+            .Should().Equal("ogc:layer-7");
+        ReadLayerIdentifiers(InvokeLayerResolver(typeof(WmtsRequestHandlers), "ResolveWmtsLayers", snapshot, service))
+            .Should().Equal("ogc:layer-7");
+    }
+
+    [UnitTest]
     public void WmsAndWmtsResolvers_WithRetiredService_OmitLayer()
     {
         var snapshot = CreateSnapshot(
@@ -112,6 +124,11 @@ public sealed class MetadataV2LifecycleRoutingTests
         method.Should().NotBeNull();
         return (Array)method!.Invoke(null, [snapshot, service, new DefaultHttpContext()])!;
     }
+
+    private static string[] ReadLayerIdentifiers(Array layers)
+        => layers.Cast<object>()
+            .Select(layer => (string)layer.GetType().GetProperty("Identifier")!.GetValue(layer)!)
+            .ToArray();
 
     private static MetadataV2GraphSnapshot CreateSnapshot(
         MetadataV2LifecycleStatus publicationLifecycle,

@@ -21,9 +21,9 @@ public sealed class WfsTransactionLimitTests : IAsyncLifetime
 {
     private const int MaxFeaturesPerEdit = 2;
     private const int MaxEditsPerTransaction = 3;
-    private const string TypeName = "pub-layer-0";
+    private const string TypeName = "Test_Layer";
     private const string InsertShape =
-        "<honua:shape><gml:Point srsName=\"urn:ogc:def:crs:EPSG::4326\"><gml:pos>37.1 -122.4</gml:pos></gml:Point></honua:shape>";
+        "<test:shape><gml:Point srsName=\"urn:ogc:def:crs:EPSG::4326\"><gml:pos>37.1 -122.4</gml:pos></gml:Point></test:shape>";
     private const string TransactionLimitMessage = "Transaction exceeds the maximum of 3 edits.";
 
     private static readonly XNamespace Ows = "http://www.opengis.net/ows/1.1";
@@ -147,7 +147,7 @@ public sealed class WfsTransactionLimitTests : IAsyncLifetime
     private static string Insert(int featureCount) =>
         "<wfs:Insert>"
         + string.Concat(Enumerable.Range(0, featureCount)
-            .Select(index => $"<honua:{TypeName}><honua:name>limit-insert-{index}</honua:name>{InsertShape}</honua:{TypeName}>"))
+            .Select(index => $"<test:{TypeName}><test:name>limit-insert-{index}</test:name>{InsertShape}</test:{TypeName}>"))
         + "</wfs:Insert>";
 
     private static string Update(IEnumerable<long> targets) =>
@@ -165,7 +165,7 @@ public sealed class WfsTransactionLimitTests : IAsyncLifetime
     private static string TransactionDocument(string actions) =>
         "<wfs:Transaction service=\"WFS\" version=\"2.0.0\" "
         + "xmlns:wfs=\"http://www.opengis.net/wfs/2.0\" xmlns:fes=\"http://www.opengis.net/fes/2.0\" "
-        + "xmlns:gml=\"http://www.opengis.net/gml/3.2\" xmlns:honua=\"http://honua.io/wfs\">"
+        + "xmlns:gml=\"http://www.opengis.net/gml/3.2\" xmlns:test=\"http://honua.io/wfs/test\">"
         + actions
         + "</wfs:Transaction>";
 }

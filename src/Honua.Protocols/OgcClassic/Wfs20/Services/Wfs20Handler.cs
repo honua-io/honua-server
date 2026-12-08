@@ -944,7 +944,7 @@ internal sealed partial class Wfs20Handler
     {
         var typeNames = request.PagingTypeNames is { Count: > 0 }
             ? request.PagingTypeNames
-            : request.SelectedTypes.Select(descriptor => descriptor.LocalName).ToArray();
+            : request.SelectedTypes.Select(descriptor => descriptor.QualifiedName).ToArray();
         var queryParts = new List<string>
         {
             $"SERVICE={Uri.EscapeDataString(Wfs20Utilities.ServiceType)}",
@@ -1020,6 +1020,7 @@ internal sealed partial class Wfs20Handler
             writer.WriteStartElement("wfs", "FeatureCollection", Wfs20Utilities.WfsNamespace);
             writer.WriteAttributeString("xmlns", "gml", null, Wfs20Utilities.GmlNamespace);
             writer.WriteAttributeString("xmlns", FeatureNamespacePrefix, null, FeatureNamespaceUri);
+            WriteFeatureTypeNamespaces(writer, planSet.Plans.Select(static plan => plan.Descriptor));
             writer.WriteAttributeString("xmlns", "xsi", null, Wfs20Utilities.XsiNamespace);
             writer.WriteAttributeString("timeStamp", DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture));
             writer.WriteAttributeString("numberMatched", planSet.TotalMatched.ToString(CultureInfo.InvariantCulture));
