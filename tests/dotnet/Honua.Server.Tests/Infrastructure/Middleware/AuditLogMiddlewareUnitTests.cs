@@ -498,7 +498,7 @@ public sealed class AuditLogMiddlewareUnitTests
         var services = new ServiceCollection();
         services.AddScoped<RequestAuditRecords>();
         services.AddScoped<IAuditLog>(sp => new RequestTrackingAuditLog(_audit, sp.GetRequiredService<RequestAuditRecords>()));
-        context.RequestServices = services.BuildServiceProvider().CreateScope().ServiceProvider;
+        context.RequestServices = services.BuildServiceProvider();
         return context;
     }
 
